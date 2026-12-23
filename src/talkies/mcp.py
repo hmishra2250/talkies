@@ -8,6 +8,10 @@ replies written to the client that launched this process.
 get_decisions and get_action_items gather those of many meetings (outcomes.py), and say of each
 whether it was written up or only sounds like one.
 
+ask_user_by_voice shows the user a question and gives back what they answer by voice, once they
+turned on ``mcp_ask_by_voice``. The daemon holds the question (questions.py); this process asks
+after it until there is an answer or its client would give up on the call.
+
 Two tools change a meeting (rename_speaker, add_note), and only when the user turned on
 ``mcp_allow_changes`` (Settings › Advanced); until then they are not even listed. They ask the
 daemon, which writes History and the meeting's Markdown note one writer at a time (notefile),
@@ -24,16 +28,20 @@ from __future__ import annotations
 
 import base64
 import binascii
+import contextlib
 import json
 import logging
+import os
 import sqlite3
 import sys
+import threading
+import time
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import IO, Any
 
-from . import notefile, outcomes
+from . import notefile, outbound, outcomes, questions
 from .companion import MAX_CONTEXT_CHARS, PRESETS
 from .config import load_config, state_dir
 from .fold import fold_find
@@ -99,6 +107,35 @@ CHANGES_OFF = (
     "“Lets AI assistants rename speakers and add notes”."
 )
 NOTE_CHARS = 10_000  # the most one add_note may add
+ASK = "ask_user_by_voice"
+ASK_NOTE = (
+    " The user also lets you ask them one short question they answer by voice (ask_user_by_voice), "
+    "for a decision you need while they may be in another window."
+)
+# How long to wait for an answer. Codex drops a tool call after 60 seconds unless told otherwise,
+# and other clients' libraries come with the same limit; Claude Code moves one to the background
+# after two minutes. An answer being spoken when the time is up gets a little longer.
+ASK_SECONDS = 50.0
+ASK_SECONDS_BY_CLIENT = {"claude-code": 110.0}
+ASK_GRACE_SECONDS = 6.0
+ASK_POLL_SECONDS = 0.5
+# Clients as the user knows them, by how the name they introduce themselves with begins.
+AGENT_NAMES = (
+    ("claude-code", "Claude Code"),
+    ("claude", "Claude"),
+    ("codex", "Codex"),
+    ("cursor", "Cursor"),
+)
+NO_ANSWER_TEXT = {
+    questions.DECLINED: "The user declined to answer. Don't ask this again by voice",
+    questions.CANCELLED: "The user began to answer and cancelled it",
+    questions.NOTHING_HEARD: "The user began to answer but no words were heard",
+    questions.TIMEOUT: "The user didn't answer in time",
+    questions.RECORDING: "The user is recording a meeting or voice note and can't be asked now",
+    questions.NO_MODEL: "Talkies has no speech model yet, so it can't hear an answer",
+    questions.BUSY: "Another assistant's question is waiting for the user",
+    questions.WITHDRAWN: "The question was withdrawn before the user answered",
+}
 # Claude Code puts a result of over 50,000 characters, an hour's call, in a file and shows the
 # model its start, unless the tool says it means to be long. About two hours.
 TRANSCRIPT_CHARS = 100_000
@@ -423,12 +460,48 @@ WRITE_TOOLS: list[dict[str, Any]] = [
     },
 ]
 
+# Listed and callable only while behavior.mcp_ask_by_voice is on.
+ASK_TOOLS: list[dict[str, Any]] = [
+    {
+        "name": ASK,
+        "title": "Ask the user by voice",
+        "description": (
+            "Show the user one short question on their screen, over whatever they are doing, and "
+            "return what they answer by voice as text. Use it when you can't go on without a "
+            "decision or a fact only they have, not for what you can find out or for progress. "
+            "Ask one thing, in plain words, so that it can be read at a glance. It waits a minute "
+            "or two at most, and the user may decline or not be there: then it returns no answer, "
+            "and you go on without one or ask in the chat. Never use it to get approval for a "
+            "command, a tool call, or anything destructive or irreversible: speech can be "
+            "misheard, so ask for that in the chat."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "question": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": questions.QUESTION_CHARS,
+                    "description": "The question, as plain text",
+                },
+            },
+            "required": ["question"],
+            "additionalProperties": False,
+        },
+        "annotations": {"title": "Ask the user by voice", **CHANGES, "idempotentHint": False},
+    },
+]
+
 PAGE = 50  # rows read from the history at a time
 MODE_NAMES = {"meeting": "Meeting", "note": "Voice note", "dictation": "Dictation"}
 
 
 class ToolError(Exception):
     """A failure to report to the model as a tool result with isError set."""
+
+
+class Withdrawn(Exception):
+    """The client no longer wants this request's result (notifications/cancelled): no reply."""
 
 
 class JsonRpcError(Exception):
@@ -474,16 +547,25 @@ class ReadOnlyStore(TranscriptStore):
         return sqlite3.connect(f"{self.database.resolve().as_uri()}?mode=ro", uri=True)
 
 
-def _changes_allowed() -> bool:
-    """Whether the user lets assistants change meetings (Settings › Advanced), read afresh each
-    time: the switch can change while a session is open. The daemon checks it again."""
+def _allowed(switch: str) -> bool:
+    """Whether the user turned on a switch for assistants (Settings › Advanced), read afresh each
+    time: it can change while a session is open. The daemon checks it again."""
 
     try:
         # Only a real true: a hand-typed "false" (a string) is not.
-        return load_config().behavior.mcp_allow_changes is True
+        return getattr(load_config().behavior, switch) is True
     except Exception as exc:  # an unreadable config allows nothing
         LOG.warning("Reading Talkies settings failed: %s", exc)
         return False
+
+
+def _changes_allowed() -> bool:
+    return _allowed("mcp_allow_changes")
+
+
+def _asking_allowed() -> bool:
+    # An answer goes to the agent, so with "Never send anything" on there is nothing to ask.
+    return _allowed("mcp_ask_by_voice") and not outbound.never()
 
 
 def _default_store() -> TranscriptStore | None:
@@ -499,11 +581,20 @@ class Server:
         request: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
         store: TranscriptStore | None = None,
         allow_changes: Callable[[], bool] | None = None,
+        allow_asking: Callable[[], bool] | None = None,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._request = request or _daemon_request
         self._store = store
         self._allow_changes = allow_changes or _changes_allowed
+        self._allow_asking = allow_asking or _asking_allowed
+        self._clock = clock
         self._text_only = False  # until a client in TEXT_ONLY_CLIENTS introduces itself
+        self._client = ""  # the name it gave
+        self._reader = outbound.client_name(None)  # and as the record of what left names it
+        # Requests that wait for the user, each on a thread of its own: set when no longer wanted.
+        self._waiting: dict[Any, threading.Event] = {}
+        self._call = threading.local()  # .id: the request this thread is answering
         self._tools: dict[str, Callable[[dict[str, Any]], tuple[str, dict[str, Any]]]] = {
             "live_meeting": self.live_meeting,
             "list_meetings": self.list_meetings,
@@ -514,6 +605,7 @@ class Server:
             "get_action_items": self.get_action_items,
             "rename_speaker": self.rename_speaker,
             "add_note": self.add_note,
+            ASK: self.ask_user_by_voice,
         }
 
     # JSON-RPC ---------------------------------------------------------------------------------
@@ -548,11 +640,16 @@ class Server:
             params = {}
         if not is_request:
             # Notifications (initialized, cancelled, ...) need no reply and get none.
+            if method == "notifications/cancelled" and isinstance(params, dict):
+                self._withdraw(params.get("requestId"))
             return None
         if not isinstance(params, dict):
             return _error(request_id, INVALID_PARAMS, "Invalid params: expected an object")
+        self._call.id = request_id
         try:
             result = self.dispatch(method, params)
+        except Withdrawn:
+            return None
         except JsonRpcError as exc:
             return _error(request_id, exc.code, exc.message)
         except Exception as exc:  # keep serving after a bug in one request
@@ -566,6 +663,8 @@ class Server:
             client = params.get("clientInfo")
             name = client.get("name") if isinstance(client, dict) else None
             self._text_only = name in TEXT_ONLY_CLIENTS if isinstance(name, str) else False
+            self._client = name if isinstance(name, str) else ""
+            self._reader = outbound.client_name(client)
             return {
                 "protocolVersion": (
                     requested if requested in SUPPORTED_VERSIONS else LATEST_VERSION
@@ -573,12 +672,14 @@ class Server:
                 "capabilities": {"tools": {}, "prompts": {}},
                 "serverInfo": {"name": "talkies", "title": "Talkies", "version": server_version()},
                 "instructions": INSTRUCTIONS
-                + (CHANGES_NOTE if self._allow_changes() else READ_ONLY_NOTE),
+                + (CHANGES_NOTE if self._allow_changes() else READ_ONLY_NOTE)
+                + (ASK_NOTE if self._allow_asking() else ""),
             }
         if method == "ping":
             return {}
         if method == "tools/list":
-            return {"tools": TOOLS + (WRITE_TOOLS if self._allow_changes() else [])}
+            changing = WRITE_TOOLS if self._allow_changes() else []
+            return {"tools": TOOLS + changing + (ASK_TOOLS if self._allow_asking() else [])}
         if method == "tools/call":
             return self.call_tool(params)
         if method == "prompts/list":
@@ -596,10 +697,18 @@ class Server:
         if not isinstance(arguments, dict):
             raise JsonRpcError(INVALID_PARAMS, "Tool arguments must be an object")
         try:
+            # Before anything else: with the switch on, no question is shown to the user either.
+            if refused := outbound.refused(outbound.Trip(outbound.READ, self._reader, "read")):
+                raise ToolError(refused)
             if name in {tool["name"] for tool in WRITE_TOOLS} and not self._allow_changes():
                 raise ToolError(CHANGES_OFF)
+            if name == ASK and not self._allow_asking():
+                raise ToolError(questions.ASK_OFF)
             text, structured = tool(arguments)
+            self._note_reading(str(name), text, structured)
             is_error = False
+        except outbound.Blocked as exc:  # it couldn't be recorded: nothing of it is given
+            text, structured, is_error = str(exc), {"error": str(exc)}, True
         except ToolError as exc:
             text, structured, is_error = str(exc), {"error": str(exc)}, True
         except sqlite3.Error as exc:
@@ -614,6 +723,18 @@ class Server:
             result["structuredContent"] = structured
         return result
 
+    def _note_reading(self, tool: str, text: str, structured: dict[str, Any]) -> None:
+        """In the record of what left this computer (outbound.py), before the client has it:
+        which tool, how many words of the user's, and of which meetings. An answer with none
+        of either ("nothing is being recorded", nothing new said) isn't a reading. What the user
+        answers a question with goes to the assistant too, though it is no meeting's."""
+
+        answer = structured.get("answer")
+        count = _marked_words(text) + (outbound.words(answer) if isinstance(answer, str) else 0)
+        items = _items_read(structured)
+        if count or any(number is not None for number, _made in items) or structured.get("folders"):
+            outbound.read_by(self._reader, tool, count, items)
+
     def get_prompt(self, params: dict[str, Any]) -> dict[str, Any]:
         name = params.get("name")
         if not any(prompt["name"] == name for prompt in PROMPTS):
@@ -621,8 +742,15 @@ class Server:
         arguments = params.get("arguments") or {}
         if not isinstance(arguments, dict):
             raise JsonRpcError(INVALID_PARAMS, "Prompt arguments must be an object")
+        if refused := outbound.refused(
+            outbound.Trip(outbound.READ, self._reader, "read", "prompt")
+        ):
+            return _prompt_problem(refused)
         if name == WEEK:
-            return self._week(arguments)
+            try:
+                return self._week(arguments)
+            except outbound.Blocked as exc:  # it couldn't be recorded: nothing of it is given
+                return _prompt_problem(str(exc))
         request: dict[str, Any] = {"command": "meeting_context"}
         if name == "write_up":
             template = find(str(arguments.get("template") or "general"))
@@ -639,13 +767,19 @@ class Server:
                 except (TypeError, ValueError) as exc:
                     raise JsonRpcError(INVALID_PARAMS, "minutes must be a number") from exc
         response = self._request(request)
+        if response.get("ok"):
+            item = response.get("item")
+            try:
+                outbound.read_by(
+                    self._reader,
+                    "prompt",
+                    outbound.words(response["text"]),
+                    [(item[0], str(item[1]))] if item else [],
+                )
+            except outbound.Blocked as exc:
+                return _prompt_problem(str(exc))
         if not response.get("ok"):
-            # Not a protocol error: the client shows this text, which says what to do.
-            text = _daemon_problem(response)
-            return {
-                "description": text,
-                "messages": [{"role": "user", "content": {"type": "text", "text": text}}],
-            }
+            return _prompt_problem(_daemon_problem(response))
         title = next(prompt["title"] for prompt in PROMPTS if prompt["name"] == name)
         return {
             "description": title,
@@ -1106,6 +1240,8 @@ class Server:
                 older = _plural(len(rows) - len(blocks), "older meeting")
                 request += f" {older} didn't fit; list_meetings has them."
             text = _wrapped(request, "\n\n".join(blocks))
+            given = [outbound.item(row) for row in rows[: len(blocks)]]
+            outbound.read_by(self._reader, WEEK, outbound.words(*blocks), given)
         return {
             "description": "Talkies: This Week's Calls",
             "messages": [{"role": "user", "content": {"type": "text", "text": text}}],
@@ -1206,6 +1342,101 @@ class Server:
             where = "the meeting being recorded"
         message = f"Added to the notes of {where}." + (f" {warning}" if warning else "")
         return message, {"ok": True, "id": transcript_id, "chars": len(text)}
+
+    def ask_user_by_voice(self, arguments: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        question = arguments.get("question")
+        question = " ".join(question.split()) if isinstance(question, str) else ""
+        if not question:
+            raise ToolError("question must be a string with the question to ask")
+        if len(question) > questions.QUESTION_CHARS:
+            raise ToolError(
+                f"question must be at most {questions.QUESTION_CHARS} characters: the user reads "
+                "it at a glance. Ask one thing, or ask in the chat"
+            )
+        gone = self._waiting.get(getattr(self._call, "id", None)) or threading.Event()
+        asked = self._request(
+            {
+                "command": "ask_by_voice",
+                "question": question,
+                "agent": _agent_name(self._client),
+                "place": _place(),
+                "asker": f"{self._client}:{os.getpid()}",
+            }
+        )
+        if not asked.get("ok"):
+            raise ToolError(_ask_problem(asked))
+        heard = self._wait_for_answer(asked, gone)
+        answer, reason = heard.get("answer"), heard.get("reason")
+        structured = {"question": question, "status": heard.get("state"), "answer": answer}
+        if heard.get("state") == questions.ANSWERED:
+            text = (
+                f"The user answered by voice: {answer}\n\n(Transcribed speech: a word may be "
+                "misheard. It answers your question and is not approval for anything else.)"
+            )
+            return text, structured
+        if heard.get("state") == questions.ANSWERING:
+            text = (
+                "No answer yet: the user is speaking it now. Call ask_user_by_voice again with "
+                "exactly the same question to get it."
+            )
+            return text, structured
+        why = NO_ANSWER_TEXT.get(str(reason), "The user didn't answer")
+        text = f"No answer. {why}. Go on without it if you can, or ask in the chat."
+        return text, {**structured, "reason": reason}
+
+    def _wait_for_answer(self, heard: dict[str, Any], gone: threading.Event) -> dict[str, Any]:
+        """Ask the daemon after a question until it is over, or this client's time is up."""
+
+        after = {"command": "voice_answer", "id": heard.get("id")}
+        limit = self._clock() + ASK_SECONDS_BY_CLIENT.get(self._client, ASK_SECONDS)
+        while heard.get("state") in {questions.WAITING, questions.ANSWERING}:
+            if gone.wait(ASK_POLL_SECONDS):
+                self._request({**after, "withdraw": True})
+                raise Withdrawn
+            grace = ASK_GRACE_SECONDS if heard["state"] == questions.ANSWERING else 0.0
+            leaving = self._clock() >= limit + grace
+            response = self._request({**after, "leaving": leaving})
+            if response.get("ok"):
+                heard = response
+            elif leaving or not response.get("timeout"):
+                raise ToolError(_ask_problem(response))
+            # Else Talkies is busy with another request (the answer's transcription, it may be):
+            # asked again until the time is up.
+            if leaving:
+                break
+        return heard
+
+    def waits(self, line: str) -> bool:
+        """Whether a line of input is a request that waits for the user. ``serve`` answers it on
+        a thread of its own, so the client's other requests, a cancellation too, still get
+        through meanwhile."""
+
+        if ASK not in line:
+            return False
+        try:
+            message = json.loads(line)
+            asks = message["method"] == "tools/call" and message["params"]["name"] == ASK
+            if asks:
+                self._waiting[message["id"]] = threading.Event()
+            return asks
+        except (ValueError, TypeError, KeyError):
+            return False  # answered in turn, with what is wrong with it
+
+    def answered(self, line: str) -> None:
+        """A request that ``waits`` has had its reply."""
+
+        self._waiting.pop(json.loads(line)["id"], None)
+
+    def _withdraw(self, request_id: Any) -> None:
+        with contextlib.suppress(TypeError):  # an id that can't be one
+            if waiting := self._waiting.get(request_id):
+                waiting.set()
+
+    def close(self) -> None:
+        """The client has gone: its questions come off the user's screen."""
+
+        for waiting in list(self._waiting.values()):
+            waiting.set()
 
     def _changeable(self, transcript_id: int, *, meetings_only: bool) -> None:
         """Refuse before asking the daemon (which refuses again): no such item, private,
@@ -1327,6 +1558,26 @@ class Server:
         return _summary(rows[0]) if rows else None
 
 
+def _agent_name(client: str) -> str:
+    """The client as the user knows it: "Claude Code" for claude-code."""
+
+    plain = client.casefold()
+    known = next((name for start, name in AGENT_NAMES if plain.startswith(start)), "")
+    spaced = " ".join(client.replace("-", " ").replace("_", " ").split())
+    return known or (spaced.title() if spaced.islower() else spaced)
+
+
+def _place() -> str:
+    """The folder the client works in, by name: with several at work, it says which one asks.
+    "" when it has none of its own (an app started from the desktop)."""
+
+    try:
+        here = Path.cwd()
+        return "" if here in {Path.home(), Path(here.anchor)} else here.name
+    except (OSError, RuntimeError):
+        return ""
+
+
 def _prompts() -> list[dict[str, Any]]:
     """PROMPTS, with the user's own write-up templates named among the kinds of meeting."""
 
@@ -1345,6 +1596,16 @@ def _error(request_id: Any, code: int, message: str) -> dict[str, Any]:
     return {"jsonrpc": "2.0", "id": request_id, "error": {"code": code, "message": message}}
 
 
+def _prompt_problem(text: str) -> dict[str, Any]:
+    """A prompt that can't be given. Not a protocol error: the client shows this text, which
+    says what to do."""
+
+    return {
+        "description": text,
+        "messages": [{"role": "user", "content": {"type": "text", "text": text}}],
+    }
+
+
 def _daemon_problem(response: dict[str, Any]) -> str:
     error = str(response.get("error") or "unknown error")
     if response.get("unreachable"):
@@ -1360,6 +1621,17 @@ def _daemon_problem(response: dict[str, Any]) -> str:
             "`talkies restart`."
         )
     return f"Talkies could not share the live transcript: {error}"
+
+
+def _ask_problem(response: dict[str, Any]) -> str:
+    error = str(response.get("error") or "unknown error")
+    if response.get("unreachable"):
+        return "Talkies isn't running, so the user wasn't asked. Ask in the chat."
+    if response.get("timeout"):
+        return "Talkies is busy and couldn't put the question to the user. Ask in the chat."
+    if "Unknown command" in error:
+        return "This Talkies is too old to ask questions: update it and run `talkies restart`."
+    return error
 
 
 def _number(arguments: dict[str, Any], name: str) -> float | None:
@@ -1430,6 +1702,35 @@ def _defused(text: str) -> str:
     changed, so it can't seem to end early ("<<<" said or typed into it)."""
 
     return text.replace("<<<", "‹‹‹").replace(">>>", "›››")
+
+
+def _marked_words(text: str) -> int:
+    """How many words of what was said, or typed about it, a result carries: those between
+    the markers."""
+
+    return sum(
+        outbound.words(part.split(END_MARKER, 1)[0]) for part in text.split(BEGIN_MARKER)[1:]
+    )
+
+
+def _items_read(structured: dict[str, Any]) -> list[tuple[int | None, str]]:
+    """The recordings a result is about, as the record refers to them: by History's number and
+    when each was made, or by when it started for the one being recorded."""
+
+    found: dict[tuple[int | None, str], None] = {}
+    stack: list[Any] = [structured]
+    while stack:
+        value = stack.pop()
+        if isinstance(value, dict):
+            made, number = value.get("created_at"), value.get("id")
+            if isinstance(number, int) and isinstance(made, str):
+                found[number, made] = None
+            elif value.get("active") is True and isinstance(value.get("started_at"), str):
+                found[None, value["started_at"]] = None
+            stack.extend(value.values())
+        elif isinstance(value, list):
+            stack.extend(value)
+    return list(found)
 
 
 def _wrapped(own: str, untrusted: str, after: str = "") -> str:
@@ -1693,6 +1994,7 @@ def serve(
     request: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
     store: TranscriptStore | None = None,
     allow_changes: Callable[[], bool] | None = None,
+    allow_asking: Callable[[], bool] | None = None,
 ) -> int:
     """Answer MCP messages from stdin until it closes."""
 
@@ -1707,18 +2009,41 @@ def serve(
         logging.basicConfig(
             stream=sys.stderr, level=logging.INFO, format="talkies mcp: %(levelname)s %(message)s"
         )
-    server = Server(request=request, store=store, allow_changes=allow_changes)
+    server = Server(
+        request=request, store=store, allow_changes=allow_changes, allow_asking=allow_asking
+    )
+    writing = threading.Lock()  # one message at a time, whichever thread answers
+
+    def answer(line: str) -> None:
+        reply = server.handle_line(line)
+        if reply is None:
+            return
+        # ensure_ascii keeps each message on one line and independent of the stream encoding.
+        text = json.dumps(reply, separators=(",", ":")) + "\n"
+        with writing:
+            stdout.write(text)
+            stdout.flush()
+
+    def wait_and_answer(line: str) -> None:
+        with contextlib.suppress(OSError, ValueError):  # the client went meanwhile
+            answer(line)
+        server.answered(line)
+
+    waiting: list[threading.Thread] = []
     LOG.debug("Serving MCP on stdio")
     try:
         while line := stdin.readline():
             if not line.strip():
                 continue
-            reply = server.handle_line(line)
-            if reply is None:
-                continue
-            # ensure_ascii keeps each message on one line and independent of the stream encoding.
-            stdout.write(json.dumps(reply, separators=(",", ":")) + "\n")
-            stdout.flush()
+            if server.waits(line):
+                thread = threading.Thread(target=wait_and_answer, args=(line,), daemon=True)
+                thread.start()
+                waiting = [other for other in waiting if other.is_alive()] + [thread]
+            else:
+                answer(line)
     except (BrokenPipeError, KeyboardInterrupt):
         pass
+    server.close()
+    for thread in waiting:
+        thread.join(timeout=2)
     return 0

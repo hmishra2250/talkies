@@ -29,6 +29,18 @@ def nowhere_real(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return home
 
 
+def install(key: str) -> str:
+    """What `talkies mcp install <key>` says, the user having agreed."""
+
+    change = mcp_install.plan(CLIENTS[key], COMMAND)
+    return change if isinstance(change, str) else change.make()
+
+
+def remove(key: str) -> str:
+    change = mcp_install.plan_removal(CLIENTS[key])
+    return change if isinstance(change, str) else change.make()
+
+
 def backups(path: Path) -> list[Path]:
     return sorted(path.parent.glob(path.name + ".before-talkies-*"))
 
@@ -99,7 +111,7 @@ def test_json_gains_one_entry_and_nothing_else_moves(
     nowhere_real: Path, before: str, after: str
 ) -> None:
     path = write(nowhere_real / ".cursor" / "mcp.json", before)
-    said = mcp_install.install(CLIENTS["cursor"], COMMAND)
+    said = install("cursor")
     assert path.read_text() == after
     assert json.loads(after)["mcpServers"]["talkies"] == ENTRY
     (backup,) = backups(path)
@@ -110,8 +122,8 @@ def test_json_gains_one_entry_and_nothing_else_moves(
 @pytest.mark.parametrize("before", [before for before, _after in JSON_FILES if before.strip("{}")])
 def test_json_installed_then_removed_holds_what_it_did(nowhere_real: Path, before: str) -> None:
     path = write(nowhere_real / ".cursor" / "mcp.json", before)
-    mcp_install.install(CLIENTS["cursor"], COMMAND)
-    mcp_install.remove(CLIENTS["cursor"])
+    install("cursor")
+    remove("cursor")
     left = json.loads(path.read_text())
     expected = json.loads(before)
     if "mcpServers" not in expected:
@@ -124,9 +136,9 @@ def test_json_installed_then_removed_holds_what_it_did(nowhere_real: Path, befor
 def test_installing_twice_changes_nothing_the_second_time(nowhere_real: Path) -> None:
     for key, name in (("cursor", ".cursor/mcp.json"), ("codex", ".codex/config.toml")):
         path = write(nowhere_real / name, "")
-        mcp_install.install(CLIENTS[key], COMMAND)
+        install(key)
         once, kept = path.read_text(), backups(path)
-        assert "already connected" in mcp_install.install(CLIENTS[key], COMMAND)
+        assert "already connected" in install(key)
         assert path.read_text() == once
         assert backups(path) == kept
 
@@ -139,7 +151,7 @@ def test_an_older_entry_is_pointed_at_this_talkies_and_keeps_its_other_settings(
         '{\n  "mcpServers": {\n    "talkies": {\n      "command": "talkies",\n'
         '      "env": {"A": "b"}\n    },\n    "z": {"url": "http://localhost:1"}\n  }\n}\n',
     )
-    mcp_install.install(CLIENTS["cursor"], COMMAND)
+    install("cursor")
     servers = json.loads(path.read_text())["mcpServers"]
     assert servers["talkies"] == {**ENTRY, "env": {"A": "b"}}
     assert path.read_text().endswith('    "z": {"url": "http://localhost:1"}\n  }\n}\n')
@@ -149,7 +161,7 @@ def test_an_older_entry_is_pointed_at_this_talkies_and_keeps_its_other_settings(
         '[mcp_servers.talkies]\ncommand = "talkies" # old\nargs = ["mcp"]\n'
         "tool_timeout_sec = 90\n\n# mine\n[tui]\nx = 1\n",
     )
-    mcp_install.install(CLIENTS["codex"], COMMAND)
+    install("codex")
     assert toml.read_text() == (
         '[mcp_servers.talkies]\ncommand = "/opt/bin/talkies"\nargs = ["mcp"]\n'
         "tool_timeout_sec = 90\n\n# mine\n[tui]\nx = 1\n"
@@ -162,11 +174,11 @@ def test_codex_keeps_its_comments_and_the_table_goes_again(nowhere_real: Path) -
         'args = [\n  "[not a table]",\n]\n'
     )
     path = write(nowhere_real / ".codex" / "config.toml", before)
-    mcp_install.install(CLIENTS["codex"], COMMAND)
+    install("codex")
     assert path.read_text() == (
         before + '\n[mcp_servers.talkies]\ncommand = "/opt/bin/talkies"\nargs = ["mcp"]\n'
     )
-    mcp_install.remove(CLIENTS["codex"])
+    remove("codex")
     assert path.read_text() == before
 
 
@@ -176,7 +188,7 @@ def test_codex_removal_takes_its_own_tables_only(nowhere_real: Path) -> None:
         'a = 1\n\n[mcp_servers.talkies]\ncommand = "talkies"\n\n[mcp_servers.talkies.env]\n'
         'K = "v"\n\n# about the other one\n[mcp_servers.talkies2]\ncommand = "other"\n',
     )
-    mcp_install.remove(CLIENTS["codex"])
+    remove("codex")
     assert path.read_text() == (
         'a = 1\n\n# about the other one\n[mcp_servers.talkies2]\ncommand = "other"\n'
     )
@@ -235,13 +247,116 @@ def test_print_changes_nothing(nowhere_real: Path, capsys: pytest.CaptureFixture
     assert not (nowhere_real / ".codex").exists()
 
 
+# Asking first -------------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def answers(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """What the user types, at a terminal."""
+
+    typed: list[str] = []
+
+    def answer(_prompt: str) -> str:
+        if not typed:
+            raise EOFError
+        return typed.pop(0)
+
+    monkeypatch.setattr(mcp_install, "_at_a_terminal", lambda: True)
+    monkeypatch.setattr("builtins.input", answer)
+    return typed
+
+
+def test_the_change_is_shown_and_made_only_after_a_yes(
+    nowhere_real: Path, answers: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = write(nowhere_real / ".codex" / "config.toml", 'model = "x"\n')
+    table = '    [mcp_servers.talkies]\n    command = "/opt/bin/talkies"\n    args = ["mcp"]\n'
+    for typed in ("", "n", "yess", None):  # Return alone, no, a slip, and Ctrl-D
+        answers[:] = [] if typed is None else [typed]
+        assert cli.main(["mcp", "install", "codex"]) == 1
+        said = capsys.readouterr().out
+        assert f"This would be added to {path}:\n\n{table}" in said
+        assert said.endswith("Nothing was changed.\n")
+        assert path.read_text() == 'model = "x"\n'
+        assert backups(path) == []
+    answers[:] = ["Y"]
+    assert cli.main(["mcp", "install", "codex"]) == 0
+    assert "talkies" in tomllib.loads(path.read_text())["mcp_servers"]
+
+    answers[:] = ["no"]
+    assert cli.main(["mcp", "install", "codex", "--remove"]) == 1
+    assert f"taken out of {path}" in capsys.readouterr().out
+    assert "talkies" in tomllib.loads(path.read_text())["mcp_servers"]
+    answers[:] = ["yes"]
+    assert cli.main(["mcp", "install", "codex", "--remove"]) == 0
+    assert path.read_text() == 'model = "x"\n'
+
+
+def test_without_a_terminal_it_changes_nothing_until_told_yes(
+    nowhere_real: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def never(_prompt: str) -> str:
+        raise AssertionError("asked, with nobody there to answer")
+
+    monkeypatch.setattr("builtins.input", never)
+    monkeypatch.setattr(mcp_install, "_at_a_terminal", lambda: False)
+    path = write(nowhere_real / ".cursor" / "mcp.json", "{}")
+    assert cli.main(["mcp", "install", "cursor"]) == 1
+    shown = capsys.readouterr()
+    assert '"command": "/opt/bin/talkies"' in shown.out
+    assert "Nothing was changed" in shown.err
+    assert "--yes" in shown.err
+    assert path.read_text() == "{}"
+    assert cli.main(["mcp", "install", "cursor", "--yes"]) == 0
+    assert '"command": "/opt/bin/talkies"' in capsys.readouterr().out  # said all the same
+    assert json.loads(path.read_text())["mcpServers"]["talkies"] == ENTRY
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '{"mcpServers": {"notes": {"command": "n", "env": {"KEY": "s3cret"}}}}',
+        '{\n  "mcpServers": {\n    "notes": {"command": "n", "env": {"KEY": "s3cret"}}\n  }\n}\n',
+        '{\n  "mcpServers": {\n    "talkies": {"command": "old", "args": ["mcp"], '
+        '"env": {"KEY": "s3cret"}}\n  }\n}\n',
+    ],
+)
+def test_the_change_shown_holds_nothing_of_the_other_servers(nowhere_real: Path, text: str) -> None:
+    write(nowhere_real / ".cursor" / "mcp.json", text)
+    change = mcp_install.plan(CLIENTS["cursor"], COMMAND)
+    assert "/opt/bin/talkies" in change.shown
+    assert "s3cret" not in change.shown + change.done
+    assert "notes" not in change.shown
+    change.make()
+    assert "s3cret" not in mcp_install.plan_removal(CLIENTS["cursor"]).shown
+
+
+def test_an_older_entry_is_shown_as_what_it_starts_before_and_after(nowhere_real: Path) -> None:
+    write(
+        nowhere_real / ".codex" / "config.toml",
+        '[mcp_servers.talkies]\ncommand = "/old place/talkies"\nargs = ["mcp"]\n',
+    )
+    shown = mcp_install.plan(CLIENTS["codex"], COMMAND).shown
+    assert "from  '/old place/talkies' mcp\n" in shown
+    assert shown.endswith("to    /opt/bin/talkies mcp")
+
+
+def test_nothing_to_do_asks_nothing(
+    nowhere_real: Path, answers: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(nowhere_real / ".cursor" / "mcp.json", "{}")
+    install("cursor")
+    assert cli.main(["mcp", "install", "cursor"]) == 0
+    assert capsys.readouterr().out.startswith("Cursor is already connected")
+
+
 def test_a_linked_file_stays_a_link_and_keeps_its_permissions(nowhere_real: Path) -> None:
     real = write(nowhere_real / "dotfiles" / "mcp.json", "{}")
     real.chmod(0o600)
     link = nowhere_real / ".cursor" / "mcp.json"
     link.parent.mkdir()
     link.symlink_to(real)
-    mcp_install.install(CLIENTS["cursor"], COMMAND)
+    install("cursor")
     assert link.is_symlink()
     assert "talkies" in json.loads(real.read_text())["mcpServers"]
     assert stat.S_IMODE(real.stat().st_mode) == 0o600
@@ -276,16 +391,20 @@ def claude(nowhere_real: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 def test_claude_code_is_asked_to_do_it_itself(nowhere_real: Path, claude: Path) -> None:
     path = write(nowhere_real / ".claude.json", '{"projects": {}}')
-    said = mcp_install.install(CLIENTS["claude-code"], COMMAND)
+    shown = mcp_install.plan(CLIENTS["claude-code"], COMMAND).shown
+    assert f"{claude.parent / 'claude'} mcp add --scope user talkies -- /opt/bin/talkies" in shown
+    assert str(path) in shown
+    assert not claude.exists()  # nothing has been run to find that out
+    said = install("claude-code")
     assert claude.read_text() == "mcp add --scope user talkies -- /opt/bin/talkies mcp\n"
     assert path.read_text() == '{"projects": {}}'  # its command writes it, not Talkies
     assert backups(path)[0].read_text() == '{"projects": {}}'
     assert "company that runs its model" in said
 
     path.write_text(json.dumps({"mcpServers": {"talkies": ENTRY}}))
-    assert "already connected" in mcp_install.install(CLIENTS["claude-code"], COMMAND)
+    assert "already connected" in install("claude-code")
     assert claude.read_text().count("\n") == 1  # not asked again
-    mcp_install.remove(CLIENTS["claude-code"])
+    remove("claude-code")
     assert claude.read_text().endswith("mcp remove --scope user talkies\n")
 
 
@@ -296,13 +415,13 @@ def test_claude_codes_refusal_is_passed_on(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     monkeypatch.setenv("FAKE_CLAUDE", "MCP servers are managed by your organisation")
-    assert cli.main(["mcp", "install", "claude-code"]) == 1
+    assert cli.main(["mcp", "install", "claude-code", "--yes"]) == 1
     assert "managed by your organisation" in capsys.readouterr().err
 
 
 def test_claude_code_without_its_command_has_its_file_changed(nowhere_real: Path) -> None:
     path = write(nowhere_real / ".claude.json", '{\n  "numStartups": 4\n}')
-    mcp_install.install(CLIENTS["claude-code"], COMMAND)
+    install("claude-code")
     assert json.loads(path.read_text()) == {"numStartups": 4, "mcpServers": {"talkies": ENTRY}}
 
 
@@ -310,10 +429,10 @@ def test_the_plugin_already_connects_claude_code(nowhere_real: Path, claude: Pat
     write(
         nowhere_real / ".claude" / "settings.json", '{"enabledPlugins": {"talkies@talkies": true}}'
     )
-    assert "already has the Talkies plugin" in mcp_install.install(CLIENTS["claude-code"], COMMAND)
+    assert "already has the Talkies plugin" in install("claude-code")
     assert not claude.exists()
     write(nowhere_real / ".claude" / "settings.json", '{"enabledPlugins": {"talkies@x": false}}')
-    mcp_install.install(CLIENTS["claude-code"], COMMAND)
+    install("claude-code")
     assert claude.exists()
 
 

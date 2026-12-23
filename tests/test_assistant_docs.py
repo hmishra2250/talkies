@@ -21,7 +21,7 @@ def read(page: str) -> str:
 
 def test_every_tool_is_described() -> None:
     page = read("docs/mcp.md")
-    for tool in (*mcp.TOOLS, *mcp.WRITE_TOOLS):
+    for tool in (*mcp.TOOLS, *mcp.WRITE_TOOLS, *mcp.ASK_TOOLS):
         assert f"| `{tool['name']}`" in page
         for argument in tool["inputSchema"].get("properties", {}):
             assert re.search(rf"\| `{tool['name']}` `{{[^`]*\b{argument}\b", page), argument
