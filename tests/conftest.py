@@ -10,6 +10,7 @@ from talkies import (
     gnome_window,
     injector,
     install,
+    mac_microphone,
     macos_notify,
     media,
     qwen,
@@ -27,6 +28,14 @@ def linux_platform(request, monkeypatch):
         return
     for module in (audio, cli, daemon, injector, install, media):
         monkeypatch.setattr(module, "IS_MACOS", False)
+
+
+@pytest.fixture(autouse=True)
+def no_real_microphone(monkeypatch):
+    """A test that records on a Mac never opens its microphone: Core Audio finds none, and the
+    recorder goes on to FFmpeg's input, which tests stand in for (capture.DeviceSource)."""
+
+    monkeypatch.setattr(mac_microphone.CoreAudio, "find", lambda _self, _name: None)
 
 
 @pytest.fixture(autouse=True)

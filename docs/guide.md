@@ -1061,8 +1061,9 @@ Settings shows only what applies to the computer it runs on. On a Mac, Parakeet 
 with MLX, so there is no device to choose and the CPU threads and precision are Whisper's
 alone; on Linux, **Runs Whisper on** appears where there is an NVIDIA driver, and the 16-bit
 precisions only for CUDA (CTranslate2 can't load them on the CPU). **Records with** lists the
-ffmpeg program where it is installed and the built-in recorder (PyAV) where it can open the
-microphones (always in the packaged Mac app); the `TALKIES_RECORDER` environment variable, set,
+ffmpeg program where it is installed and the built-in recorder where it can open the
+microphones (always on a Mac, where Automatic uses it: the ffmpeg program loses about an eighth
+of the sound there, a hundredth of a second at a time); the `TALKIES_RECORDER` environment variable, set,
 overrides the setting, and Settings then doesn't offer it. Rates other than 16 kHz turn off live
 transcription and the pill's live words, since the speech models hear 16 kHz.
 
@@ -1132,7 +1133,7 @@ Useful defaults:
 | `transcription.initial_prompt` | `""` | Words Whisper should expect; a "Glossary: ..." list is also spelled your way ([How dictionary spelling works](#how-dictionary-spelling-works)) |
 | `transcription.model_idle_timeout_seconds` | `1800` | Keeps the model loaded this long after the last dictation (about 1 GB of memory); `0` keeps it always |
 | `transcription.cpu_threads` | `0` | CPU threads for transcription; `0` picks 4–8 by core count |
-| `audio.recorder` | `"auto"` | `"auto"` (the ffmpeg program where there is one, else, on a Mac, PyAV in-process), `"ffmpeg"` or `"pyav"` |
+| `audio.recorder` | `"auto"` | `"auto"` (the ffmpeg program on Linux, the built-in recorder on a Mac), `"ffmpeg"` or `"pyav"` (built in) |
 | `audio.sample_rate`, `audio.channels` | `16000`, `1` | What dictations and notes record at; meetings are always stereo (you and the call) |
 
 Set names and product vocabulary in `[replacements]` (the Dictionary page writes there too).

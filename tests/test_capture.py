@@ -20,11 +20,12 @@ def _pcm(*samples: int) -> bytes:
 # ---- choosing a recorder ----------------------------------------------------------------------
 
 
-def test_the_ffmpeg_binary_records_where_there_is_one() -> None:
+def test_a_mac_records_in_process_even_where_there_is_ffmpeg() -> None:
     def which(_name):
         return "/opt/homebrew/bin/ffmpeg"
 
-    assert recorder_kind(AudioConfig(), environ={}, which=which, macos=True) == "ffmpeg"
+    # The ffmpeg program loses about an eighth of a Mac's microphone (mac_microphone.py).
+    assert recorder_kind(AudioConfig(), environ={}, which=which, macos=True) == "pyav"
     assert recorder_kind(AudioConfig(), environ={}, which=which, macos=False) == "ffmpeg"
 
 
@@ -49,7 +50,8 @@ def test_the_recorder_can_be_chosen_for_testing() -> None:
     environ = {"TALKIES_RECORDER": "PyAV"}
     assert recorder_kind(config, environ=environ, which=which, macos=True) == "pyav"
     environ = {"TALKIES_RECORDER": "sox"}
-    assert recorder_kind(AudioConfig(), environ=environ, which=which, macos=True) == "ffmpeg"
+    assert recorder_kind(AudioConfig(), environ=environ, which=which, macos=True) == "pyav"
+    assert recorder_kind(AudioConfig(), environ=environ, which=which, macos=False) == "ffmpeg"
 
 
 def test_make_recorder_builds_the_chosen_one(monkeypatch) -> None:

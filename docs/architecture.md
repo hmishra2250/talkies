@@ -29,8 +29,8 @@ runs on both platforms. Only the edges differ, selected with `platform.IS_MACOS`
 
 | Concern | Linux | macOS |
 | --- | --- | --- |
-| Hold key | `XInputHotkeyListener` (`xinput test-xi2`); on Wayland `EvdevHotkeyListener` (`evdev_keys.py`) | `MacHotkeyListener`: Quartz event tap (`macos.py`) |
-| Capture | ffmpeg + PulseAudio/PipeWire, sink monitor for meetings | ffmpeg + AVFoundation, BlackHole-style loopback for meetings |
+| Hold key, side button | `XInputHotkeyListener` (`xinput test-xi2`; `x11_keys.py` asks the X server what is still held and takes the button); on Wayland `EvdevHotkeyListener` (`evdev_keys.py`) | `MacHotkeyListener`: Quartz event tap (`macos.py`; `mac_keys.py` for real key state and permissions) |
+| Capture | ffmpeg + PulseAudio/PipeWire, sink monitor for meetings | Core Audio's Audio Queue in-process (`mac_microphone.py`), `talkies-systap` or a loopback device for meetings |
 | Paste | `xclip` + `xdotool`; on Wayland the RemoteDesktop and Clipboard portals (`wayland.py`, `wayland_helper.py`) | `pbcopy` + a posted Command+V CGEvent |
 | Microphone ranking | `pactl` sources: bus, form factor, class, port availability | `system_profiler SPAudioDataType` transports, then names (`audio.rank_microphones`) |
 | Screen context, fixes in the app | AT-SPI in a system-Python helper (`linux_context.py`) | Accessibility (`context.py`), Vision OCR fallback in `talkies-ocr` (`ocr.py`) |

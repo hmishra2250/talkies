@@ -676,9 +676,8 @@ def recorder_kind(
     """ffmpeg | pyav: which recorder records, chosen once when the service starts.
 
     TALKIES_RECORDER, else [audio] recorder, picks one outright (for testing either). "auto"
-    keeps the ffmpeg binary where there is one, so development installs record as before; on
-    a Mac without one (always so in the packaged app, which can't carry Homebrew's GPL build)
-    the FFmpeg libraries in PyAV's wheel record in-process instead.
+    is the ffmpeg binary on Linux and in-process on a Mac ("pyav", capture.py), where the ffmpeg
+    program loses about an eighth of what the microphone hears (mac_microphone.py says why).
     """
 
     environ = os.environ if environ is None else environ
@@ -688,9 +687,7 @@ def recorder_kind(
         return choice
     if choice != "auto":
         LOG.warning("Unknown recorder %r; choosing one automatically", choice)
-    if which("ffmpeg") or not macos:
-        return "ffmpeg"
-    return "pyav" if importlib.util.find_spec("av") is not None else "ffmpeg"
+    return "pyav" if macos and importlib.util.find_spec("av") is not None else "ffmpeg"
 
 
 def recorder_choices(
