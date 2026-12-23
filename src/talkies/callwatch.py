@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import threading
 import time
 from collections.abc import Callable
@@ -30,6 +31,12 @@ LOG = logging.getLogger(__name__)
 REMIND_AFTER = 120.0  # an offer not taken is made once more, this far into the call
 ASK_ALWAYS_AFTER = 6.0  # the pill says "Meeting saved" first
 OFFER_HIDE_MS = 20000
+# How long detection waits after each failure in a row before it tries again: not at all at first,
+# then longer. With the 3 s between two looks at most 15 s of a call are lost once a microphone
+# plugged back in would record.
+TRY_AGAIN_AFTER = (0.0, 0.0, 0.0, 3.0, 6.0, 12.0)
+REASONS_TOLD = 3  # of one call: an error that is worded anew each time isn't told each time
+_CHANGING = re.compile(r"0x[0-9a-f]+|\d+", re.IGNORECASE)  # ffmpeg's addresses, a file's time
 
 
 def named(text: str) -> list[str]:
@@ -59,6 +66,37 @@ def recordable() -> list[str]:
     return sorted((names | {"Google Meet"}) - meetings.ASK_FIRST)
 
 
+class Tries:
+    """What detection does without the user, and does again while it fails: record a call, or
+    stop its recording. The user is told once for each reason; the tries go on, further apart."""
+
+    def __init__(self, clock: Callable[[], float]) -> None:
+        self.clock = clock
+        self.afresh()
+
+    def afresh(self) -> None:
+        """Another call."""
+
+        self.failures = 0
+        self._next = 0.0
+        self._told: set[tuple[str, str]] = set()
+
+    def due(self) -> bool:
+        return self.clock() >= self._next
+
+    def failed(self, exc: BaseException) -> bool:
+        """It went wrong; whether the user is to be told, as they weren't of this reason yet.
+        Waiting for Talkies to be free is no failure, and doesn't come here."""
+
+        self._next = self.clock() + TRY_AGAIN_AFTER[min(self.failures, len(TRY_AGAIN_AFTER) - 1)]
+        self.failures += 1
+        reason = (type(exc).__name__, _CHANGING.sub("", str(exc)))
+        if reason in self._told or len(self._told) >= REASONS_TOLD:
+            return False
+        self._told.add(reason)
+        return True
+
+
 class CallWatch:
     def __init__(
         self,
@@ -81,6 +119,7 @@ class CallWatch:
         self._reminded = False
         self._handled = False  # recorded, or the user stopped a recording of it
         self._joining = threading.Lock()
+        self.starts, self.stops = (Tries(lambda: self.clock()) for _ in range(2))
 
     # ---- what may be recorded without asking -------------------------------------------------
 
@@ -134,6 +173,19 @@ class CallWatch:
 
     def started(self) -> None:
         self._offered, self._owed, self._reminded, self._handled = None, None, False, False
+        self.starts.afresh()
+
+    def failed(self, command: str, exc: BaseException) -> bool:
+        """Detection's own start or stop of a recording went wrong; whether to tell the user."""
+
+        if command != "record_meeting":
+            return self.stops.failed(exc)
+        call = self.service.meeting_watcher.current
+        if call is not None:
+            # Not the error itself, which can name a device: the list keeps apps and times.
+            why = str(getattr(exc, "title", "the recording couldn’t start"))
+            self.log.decided(call.app, "failed", why.replace("The ", "the ", 1))
+        return self.starts.failed(exc)
 
     def offered(self, app: str, match: Any) -> None:
         self._offered = (match, self.clock())
