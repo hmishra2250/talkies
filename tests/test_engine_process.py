@@ -51,6 +51,7 @@ class Engine:
 
 class Told(Engine):  # a Whisper for many languages
     def in_language(self, language): return transcriber.InLanguage(self, language)
+    def spoken_language(self, samples): return ("de", 0.75) if samples.any() else ("", 0.0)
     def transcribe(self, path, *, language=None): return f"heard in {language}", {}
     def transcribe_samples(self, samples, *, language=None): return [(0.0, 1.0, f"{language}")]
 
@@ -355,6 +356,14 @@ def test_a_modes_language_reaches_the_model_in_the_child(engine) -> None:
     assert made.transcribe(Path("two.wav"))[0] == "heard in None"
     assert made.transcribe_samples(samples) == [(0.0, 1.0, "None")]
     assert transcriber.in_language(made, "") is made
+
+
+def test_the_model_in_the_child_says_which_language_it_hears(engine) -> None:
+    made, samples = engine("told"), np.ones(1600, dtype=np.float32)
+    assert made.spoken_language(samples) == ("de", 0.75)
+    assert made.spoken_language(0 * samples) == ("", 0.0)
+    assert transcriber.in_language(made, "de").spoken_language is None  # it was told
+    assert engine().spoken_language(samples) is None  # as Parakeet v3
 
 
 def test_a_model_that_hears_the_language_itself_is_not_told_one(engine) -> None:

@@ -16,7 +16,7 @@ import functools
 import logging
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import AbstractContextManager
 from pathlib import Path
 from types import SimpleNamespace
@@ -24,12 +24,15 @@ from typing import Any
 
 from . import chunks
 from .live import wav_data_offset
+from .transcriber import in_language, keep_heard, whisper_language
 
 LOG = logging.getLogger(__name__)
 
 TURN_SECONDS = 0.05  # how often it is looked whether the work may go on
 REST_MAX_SECONDS = 10.0
 RATE = chunks.SAMPLE_RATE
+PIECE = int(chunks.MAX_SECONDS * RATE)
+SURE = 0.5  # of a language, from 0 to 1: under it faster-whisper would look further too
 READ_FRAMES = 60 * RATE
 
 
@@ -85,6 +88,43 @@ class ModelTurns:
         return active.pauses.since is not None or time.monotonic() >= self._rest_until
 
 
+def hears_the_language(engine: Any) -> bool:
+    """Whether Settings leave the language to the model."""
+
+    return whisper_language(getattr(getattr(engine, "config", None), "language", None)) is None
+
+
+def one_language(
+    engine: Any, stretches: Iterable[Any], turn: Callable[[], AbstractContextManager[Any]]
+) -> tuple[str, float] | None:
+    """The language of a recording heard in pieces, and how sure the model is of it. Decided once,
+    as for a recording given whole: left to itself a Whisper would hear a language in each piece,
+    and could write the middle of a recording in another, or translate it.
+
+    From the first of ``stretches`` with speech in it, and from the next one too if the model isn't
+    sure of the first. None if there is nothing to decide: Settings or the mode name a language, the
+    model knows only one, or it hears the language for itself as Parakeet does."""
+
+    ask = getattr(engine, "spoken_language", None)
+    if ask is None or not hears_the_language(engine):
+        return None
+    unsure = None
+    for stretch in stretches:
+        if chunks.silent(stretch):
+            continue
+        with turn():
+            heard = ask(stretch)
+        if heard is None:
+            return None
+        if not heard[0]:  # no speech in it
+            continue
+        if unsure is None and heard[1] < SURE:
+            unsure = heard
+            continue
+        return max(unsure or heard, heard, key=lambda found: found[1])
+    return unsure
+
+
 class InTurns:
     """A speech model that waits its turn before each piece of a recording. The pieces are cut
     and joined as Parakeet does it with a long recording (chunks.hear); they are only asked for
@@ -94,6 +134,7 @@ class InTurns:
     def __init__(self, engine: Any, turn: Callable[[], AbstractContextManager[Any]]) -> None:
         self._engine = engine
         self._turn = turn
+        self._language: tuple[str, float] | None = None  # heard, where that was left to it
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._engine, name)
@@ -115,8 +156,10 @@ class InTurns:
             return self._ask(self._engine.transcribe, audio_path)
         text = " ".join(str(result[2]) for result in hear(samples))
         config = getattr(self._engine, "config", None)
+        language, sure = self._language or (getattr(self._engine, "language", None), None)
         return text.strip(), {
-            "language": getattr(config, "language", None),
+            "language": language or getattr(config, "language", None),
+            **({"language_probability": sure} if sure is not None else {}),
             "duration": round(len(samples) / RATE, 2),
             "model": getattr(config, "model", None),
             "backend": self._engine.backend,
@@ -135,16 +178,20 @@ class InTurns:
         return self._hear(samples, words=True, careful=careful)
 
     def _hear(self, samples: Any, *, words: bool, careful: bool = False) -> list[chunks.Result]:
-        from .transcriber import keep_heard
-
+        engine = self._engine
+        if len(samples) > PIECE:  # else it is one piece, as if it were given whole
+            parts = (samples[at : at + PIECE] for at in range(0, len(samples), PIECE))
+            self._language = one_language(engine, parts, self._turn)
+        if self._language is not None:  # a Whisper, which has no word times
+            engine, words = in_language(engine, self._language[0]), False
         timed = words
 
         def recognise(audio: Any, careful: bool) -> list[Any]:
             nonlocal timed
             if not words:
-                return self._ask(self._engine.transcribe_samples, audio)
+                return self._ask(engine.transcribe_samples, audio)
             options = {"careful": True} if careful else {}
-            found = self._ask(functools.partial(self._engine.transcribe_words, **options), audio)
+            found = self._ask(functools.partial(engine.transcribe_words, **options), audio)
             if found and not any(starts for _start, _end, _text, starts in found):
                 timed = False  # another model stands in, or this one failed to give them
             return found
@@ -188,8 +235,26 @@ def _mono(path: Path, offset: int, channels: int) -> Any:
     with path.open("rb") as handle:
         handle.seek(offset)
         for first in range(0, len(mixed), READ_FRAMES):
-            sound = handle.read(min(READ_FRAMES, len(mixed) - first) * size)
-            part = np.frombuffer(sound[: len(sound) - len(sound) % size], dtype="<i2")
-            part = (part.astype(np.float32) / 32768.0).reshape(-1, channels).mean(axis=1)
+            part = _mix(handle.read(min(READ_FRAMES, len(mixed) - first) * size), channels)
             mixed[first : first + len(part)] = part
     return mixed
+
+
+def stretches(path: Path) -> Iterator[Any]:
+    """The sound of a 16 kHz WAV, mono, as much at a time as a piece may be long."""
+
+    with path.open("rb") as handle:
+        found = wav_data_offset(handle.read(4096))
+        if found is None:
+            return
+        offset, channels, _rate = found
+        handle.seek(offset)
+        while sound := handle.read(PIECE * 2 * channels):
+            yield _mix(sound, channels)
+
+
+def _mix(sound: bytes, channels: int) -> Any:
+    import numpy as np
+
+    samples = np.frombuffer(sound[: len(sound) - len(sound) % (2 * channels)], dtype="<i2")
+    return (samples.astype(np.float32) / 32768.0).reshape(-1, channels).mean(axis=1)

@@ -224,6 +224,33 @@ def test_pieces_are_long_only_where_the_model_is_quick(talkies, monkeypatch) -> 
     assert max(talkies.transcriber.asked) <= 12.0
 
 
+def test_a_file_has_one_language(talkies) -> None:
+    """Its pieces are given to a Whisper one by one: each would be heard in one of its own."""
+
+    from talkies.transcriber import InLanguage
+
+    told: list[str | None] = []
+
+    class ManyLanguages(Engine):
+        config = SimpleNamespace(model="small", language="auto")
+
+        def spoken_language(self, _samples: Any) -> tuple[str, float]:
+            return "de", 0.9
+
+        def in_language(self, language: str) -> Any:
+            return InLanguage(self, language)
+
+        def transcribe_samples(self, samples: Any, *, language: str | None = None) -> list[Any]:
+            told.append(language)
+            return super().transcribe_samples(samples)
+
+    talkies.transcriber = ManyLanguages()
+    done = finished(talkies, add(talkies))
+    assert len(told) >= 3 and set(told) == {"de"}
+    metadata = json.loads(talkies.store.get(done["transcript_id"])["metadata_json"])
+    assert metadata["language"] == "de"
+
+
 def test_cancelling_leaves_nothing(talkies) -> None:
     going, on = threading.Event(), threading.Event()
 
