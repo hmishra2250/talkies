@@ -1368,10 +1368,18 @@ def main(argv: list[str] | None = None) -> int:
             level=logging.INFO,
             format="%(asctime)s %(levelname)s %(name)s: %(message)s",
         )
-        if not one_service.claim(lambda: _listening(socket_path())):
+        other = one_service.claim(
+            lambda: _listening(socket_path()),
+            lambda: bool(client.request({"command": "status"}, timeout=2).get("ok")),
+        )
+        if other is one_service.Other.RUNNING:
             # Not a failure: systemd and launchd would start it again, and again.
             print("Talkies is already running.", file=sys.stderr)
             return 0
+        if other is one_service.Other.SILENT:
+            # A failure, so that they do: the user would be left without a Talkies.
+            print("Another Talkies hasn’t shut down yet. Try again in a minute.", file=sys.stderr)
+            return 1
         Daemon().serve()
         return 0
     if args.command == "install":
