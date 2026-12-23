@@ -13,13 +13,14 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from itertools import islice
 from typing import Any
 
 from .fold import fold, fold_find, plain_lines
 from .found import around, invited, names, title
 from .passages import Line, meeting_lines, row_metadata
 from .store import TranscriptStore
-from .terms import IRREGULAR, STOPWORDS, question_words, term_hits
+from .terms import IRREGULAR, MAX_TERMS, STOPWORDS, question_words, term_hits
 
 SHOWN = 5  # recordings given, at most
 READ = 50  # and looked at line by line: the newest of those that hold the words
@@ -115,7 +116,8 @@ def _words(query: str) -> dict[str, tuple[str, set[str]]]:
         # "Go", which is "golang" to terms.py, and Hindi, whose spelling it makes regular.
         ways |= set() if word.key in written else {written}
         found[word.key] = (word.written, ways)
-    return found
+    # Each is looked for through the whole history: a long path or branch name is many.
+    return dict(islice(found.items(), MAX_TERMS))
 
 
 def _worth(keys: set[str] | frozenset[str], weight: Mapping[str, float]) -> float:

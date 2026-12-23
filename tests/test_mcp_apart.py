@@ -13,6 +13,7 @@ from test_mcp import call, inner
 
 from talkies import apart, mcp
 from talkies.store import TranscriptStore
+from talkies.terms import MAX_TERMS
 
 LAUNCH = "So the loyalty launch moves to November."
 
@@ -165,6 +166,16 @@ def test_private_and_discarded_ones_are_not_found_nor_hinted_at(store, metadata)
     store.update_metadata(item, {"private": True})
     result = _search(store, "harbour rent")
     assert _ids(result) == [] and result["structuredContent"]["nowhere"] == ["harbour", "rent"]
+
+
+def test_a_name_of_many_parts_is_not_looked_for_without_end(store, monkeypatch) -> None:
+    looked = []
+    search = mcp.ReadOnlyStore.search
+    monkeypatch.setattr(
+        mcp.ReadOnlyStore, "search", lambda self, **by: looked.append(by) or search(self, **by)
+    )
+    _search(store, "-".join(f"part{number}" for number in range(200)))
+    assert len(looked) <= 1 + MAX_TERMS
 
 
 def test_folder_and_kind_hold_for_words_apart(store) -> None:
