@@ -393,7 +393,8 @@ Notion itself.**
 
 - **Style by app** (Settings › Style by app, or `[styles]`): messages (Slack, WhatsApp, Messages,
   Discord, Teams) are casual by default, without a final full stop; email, code and everything
-  else are written as said. Styles: "as-said", "formal", "casual", "lowercase".
+  else are written as said. Styles: "as-said", "formal", "casual", "lowercase". An app can have
+  its own.
 - **Rewrite by app** (Settings › Rewrite by app, or `[transforms]`): save an instruction for an
   app, such as "Turn this into a short, friendly Slack message", and the model under **Edit text
   with** rewrites each dictation into that app before it is pasted. If it fails, takes too long

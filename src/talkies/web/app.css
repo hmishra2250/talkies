@@ -1073,6 +1073,9 @@ html[data-skin="gnome"][data-side="open"] .sidebar { display: flex; position: fi
 .addform.missp .form-tick { display: flex; gap: 8px; align-items: baseline; font-size: 13px; line-height: 20px; color: var(--ink); }
 .missp .form-tick input { flex: none; margin: 0; align-self: start; margin-top: 4px; }
 .missp .form-tick .s { font-size: 11.5px; color: var(--ink2); }
+.missp details { font-size: 13px; line-height: 20px; }
+.missp details > .form-tick { margin-top: 4px; }
+.missp summary { color: var(--accInk); }
 .missp .acts { margin: 20px 0 0; }
 html[data-skin="gnome"] .missp legend, html[data-skin="gnome"] .missp .form-tick .s { font-size: 13px; }
 html[data-skin="gnome"] .addform.missp .form-tick { font-size: 15px; }

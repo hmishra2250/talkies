@@ -971,13 +971,14 @@ def _letters(word: str) -> int:
 
 
 def _replace_words(text: str, replacements: dict[str, str]) -> str:
-    """The dictionary's phrases replaced, in its order, whole words in any case."""
+    """The dictionary's phrases replaced, whole words in any case. Those of more words come first,
+    or "grafanna" would leave nothing of "grafanna clout" to find; otherwise in its order."""
 
     def special(value: str) -> bool:  # the two letters that re and casefold pair differently
         return "ı" in value or "İ" in value
 
     folded, odd = text.casefold(), special(text)
-    for source, target in replacements.items():
+    for source, target in sorted(replacements.items(), key=lambda entry: -entry[0].count(" ")):
         # Looked for first: a pattern for each of thousands of phrases would take a tenth of a
         # second for every dictation.
         if not (odd or special(source) or source.casefold() in folded):

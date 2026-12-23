@@ -254,6 +254,13 @@ def test_dashboard_settings_include_dictionary_and_repaste_uses_service(tmp_path
             f"{handle.url}api/styles", "POST", {"category": "email", "style": "formal"}
         )
         assert styled["settings"]["styles"] == {"messages": "casual", "email": "formal"}
+        for style in ("formal", None):  # one app's own, and taken away again
+            _send_json(f"{handle.url}api/styles", "POST", {"app": "Slack", "style": style})
+            assert service.requests[-1] == {
+                "command": "set_app_style",
+                "app": "Slack",
+                "style": style,
+            }
         switched = _send_json(f"{handle.url}api/options", "POST", {"key": "paste", "value": False})
         assert switched["settings"]["switches"]["paste"] is False
         assert service.requests[-1] == {"command": "set_option", "key": "paste", "value": False}

@@ -118,6 +118,7 @@ class CleanupProfile:
     styles: dict[str, str] | None = None  # None: no style, whatever the app
     transforms: dict[str, str] = field(default_factory=dict)  # app -> its instruction
     rewrite: tuple[str, str] | None = None  # a mode's (name, instruction), whatever the app
+    writes: str = ""  # what that writes, if the user chose: "edit" or "new" (transforms.rewrite)
     language: str = ""  # the one set, if any: "um" is a word in German (other_languages.py)
 
     @classmethod
