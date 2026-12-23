@@ -1891,7 +1891,7 @@ return {
   title: nodes.page.querySelector('[data-region="mtg-title"]').innerHTML.includes("Launch sync"),
   brief: ["Before this meeting", "Ana: draft the post", "Ship on Friday"]
     .every((text) => html.includes(text)),
-  past: html.includes("Launch sync, 1 min") && html.includes("Zoom call, 1 min"),
+  past: html.includes('<span class="say">Launch sync</span>') && html.includes("Zoom call, 1 min"),
   open: html.includes('data-action="open-item" data-id="4"'),
 };
 """,
