@@ -352,6 +352,14 @@ to move it (a click on its Stop or Undo still clicks): later pills on that scree
 same spot, after a restart or a change of resolution too. Double-click the pill, or use
 Settings › Speech › Where the pill sits › Reset, to put it back in its own place.
 
+While you dictate, the pill shows the icon of the app your words will go to, and changes it when you
+change apps. If you chose to go back to where you started, it stays the same. If you chose to be asked, it
+turns faint once you are in another app, and the pill says **Will ask**. When the keyboard is in a
+list or on a button of an ordinary Mac window, it says **No text field**. Talkies says that only
+when it is certain: not of web pages and chat apps, which may take what you type wherever you are in
+them, nor of an app that doesn't say. An app without an icon shows none. On Linux the icon can be
+up to two seconds behind, and "No text field" is never said.
+
 ### Where your words go
 
 A dictation is pasted where the keyboard is when it is ready, even if you moved while it was
@@ -449,6 +457,60 @@ and it stays so for as long as you like; if Talkies quits meanwhile, the recordi
 when it starts again. The time limit for dictations counts only the time recorded. Dictating with
 the key held there is no pause: letting go ends it. Another letter for the key, or none, is chosen
 in Settings, Keys (`behavior.pause_key`). The same key pauses a voice note or a meeting.
+
+### It stops when you do
+
+With Settings, "Finishes when you stop talking" (`behavior.finish_when_quiet`; off by default), a
+hands-free dictation ends by itself. The pill's microphone has a thin ring round it. After a silence
+the ring starts to empty; any speech fills it at once; when it is empty, the text is pasted. Return
+is pressed only if you said "press enter". There are three lengths:
+
+| | The ring starts to empty after | The dictation ends after |
+|---|---|---|
+| Short | 1 second | 2.5 seconds |
+| Normal | 1.5 seconds | 3.5 seconds |
+| Long | 2.5 seconds | 6 seconds |
+
+If you say nothing for the first 6 seconds, the microphone closes, the pill says **Didn’t hear
+anything**, and nothing is transcribed. The recording is in History all the same, where **Retry
+transcription** takes it to the speech model. After a pause, or once you lock a held key, you also
+have 6 seconds to begin.
+
+It is only for dictations without a key held. A voice note is for thinking aloud, a meeting has
+others in it, and an answer to a coding agent is sent the moment it ends, so those go on until you
+end them. While a dictation is paused nothing is counted.
+
+What counts as silence is decided by the voice detector that comes with the speech model, not by
+loudness. It was tried on five synthetic voices, at three levels, that stopped to think for 1, 2 and
+3 seconds in a quiet room, beside a fan, beside a loud fan and beside somebody typing:
+
+| | Ordinary and quiet voices | A very quiet voice |
+|---|---|---|
+| Longest silence counted while somebody spoke | 0.1 seconds | 0 in the room and by the fan, 2.4 by the keyboard, 3.3 by the loud fan |
+| The end of the speech was found | 0.1 seconds late, 0.3 at most | 0.1 to 0.2 seconds late, 0.3 at most |
+
+None of the four rooms was taken for speech in 30 seconds without a voice. So if you speak very
+quietly beside something loud, choose Long. These are computer voices and made-up noise, not a test
+with people. Listening takes 2 to 3% of one processor core while you dictate. If the voice detector
+can't run, nothing ends by itself and the ring goes away.
+
+### Return finishes and sends
+
+On a Mac, with Settings, "Return finishes and sends" (`behavior.return_finishes`; off by default),
+**Return** ends a hands-free dictation, pastes it and presses Return in the app. **Shift+Return** ends
+it and only pastes, even if you said "press enter". Return on the number pad does the same.
+
+Every check that a spoken "press enter" has holds here too. With words missing, or after a rewrite
+you haven't read, the text is pasted and the pill says **Not sent: press Return**. If you said
+nothing, Return isn't pressed.
+
+While you dictate this way Return doesn't reach the app you are in, so Talkies takes it only when
+it can't mean anything else: without a key held, not while the dictation is paused, not in a voice
+note, a meeting or an answer to an agent, and not within 2 seconds of another key you typed there.
+
+The pill mentions it once, after your fifth hands-free dictation into a chat app, with a button that
+turns it on. On Linux Talkies can hear the keys but not keep one from the app, so there is no such
+key there: say "press enter".
 
 ### When coding agents wait for you
 
@@ -2262,6 +2324,8 @@ Useful defaults:
 | `behavior.remove_fillers` | `true` | Drops um, uh, er and hmm (Whisper's own words stay in history as the raw text); also in meetings. "Um" and "er" stay where they are words: German "um drei Uhr", Portuguese "um café", Dutch and Scandinavian "er" |
 | `behavior.backtrack` | `true` | "Scratch that" and "never mind" take back the last sentence; "at 2, actually 3" keeps only the correction (not in meetings) |
 | `behavior.press_enter_command` | `true` | Ending a dictation with "press enter" pastes it and then presses Return |
+| `behavior.return_finishes` | `false` | macOS: Return ends a hands-free dictation, pastes it and presses Return; Shift+Return ends and pastes it; see [Return finishes and sends](#return-finishes-and-sends) |
+| `behavior.finish_when_quiet` | `"off"` | A hands-free dictation ends by itself once you have stopped talking for 2.5 (`"short"`), 3.5 (`"normal"`) or 6 seconds (`"long"`); see [It stops when you do](#it-stops-when-you-do) |
 | `behavior.spoken_edits` | `false` | A dictation that is only "change X to Y", "delete that", "undo that", "make that a list" and the like edits the dictation pasted just before, in the same app within 2 minutes, once Talkies has checked it is still there ([Spoken edits](#spoken-edits)) |
 | `behavior.remove_verbal_tics` | `true` | Leave out "you know", "I mean", filler "like", a stray "yeah" and words said twice, in dictations and notes (meetings keep them). Each goes only where it is plainly a filler: between pauses ("it was, like, hard"), before a pause where a sentence opens ("You know, we should wait"), or in a few patterns that mean nothing else ("it was like really slow", "and like we could wait"). In doubt it stays: "someone like you", "like 500", "she was like, no way", "let me know what you know", "she said yeah", "I mean it". So do numbers, "sorry sorry" and "dot dot dot" said twice, and what Hindi doubles on purpose ("ek ek karke", "alag alag"; "do do" where the words around it are Hindi). A word that ends one clause and begins the next stays twice ("once you find it it becomes easy"). Earlier rules, which took out more, were measured against Wispr Flow's cleanup of 2,453 dictations: 94% of the words removed were ones it removed too |
 | `behavior.spell_vocabulary` | `true` | Dictionary and glossary words are spelled your way when the transcript nearly has them |

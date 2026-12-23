@@ -210,6 +210,8 @@ NEXT_AGENT = "next_agent"  # agents.NEXT
 # 1 to 4 by where they are, on the row and on the number pad: a French keyboard types "&" with
 # the key that says 1.
 _DIGITS = {18: 1, 19: 2, 20: 3, 21: 4, 83: 1, 84: 2, 85: 3, 86: 4}
+_TAB_KEYCODE = 48
+_RETURN_KEYCODES = {36, 76}  # and Enter on the number pad
 TYPING_SECONDS = 2.0  # a digit this soon after another key belongs to what is being typed
 
 
@@ -353,6 +355,7 @@ class MacHotkeyListener(HotkeyListener):
         self._pause_letter = pause_key  # with Control and Command, while something can be paused
         self._agent_letter = agent_key  # the same, while a coding agent waits
         self._typed_at = float("-inf")  # when a key that is no modifier last went down
+        self._app_typed_at = float("-inf")  # and one that the app in front was given
         self._shortcuts = dict(MAC_COMMAND_SHORTCUTS if shortcuts is None else shortcuts)
         # Transforms' shortcuts: keycode -> the modifier flags it is one with (swallowed, so
         # the app in front never sees them).
@@ -564,6 +567,19 @@ class MacHotkeyListener(HotkeyListener):
                     self._events.put("read_stop")
                     return True
                 if (
+                    keycode in _RETURN_KEYCODES
+                    and not autorepeat
+                    and not flags & _SHORTCUT_FLAGS & ~_SHIFT_FLAG
+                    and not self._tap_listen_only  # the app would get it too
+                    and self.returns()
+                    # In the middle of typing, or of picking from a list, it is part of that.
+                    and self._moment() - self._app_typed_at >= TYPING_SECONDS
+                ):
+                    # Ends the hands-free dictation and sends it; with Shift it is only pasted.
+                    self._swallowed[keycode] = False
+                    self._events.put("finish_paste" if flags & _SHIFT_FLAG else "finish_send")
+                    return True
+                if (
                     not autorepeat
                     and keycode in _CHOICE_KEYCODES
                     and not flags & _SHORTCUT_FLAGS
@@ -600,6 +616,7 @@ class MacHotkeyListener(HotkeyListener):
                     self._queue(KEY_PRESS, keycode)
                     return True
             if autorepeat:
+                self._app_typed_at = self._moment()
                 return False
             kind = KEY_PRESS
         elif event_type == _KEY_UP:
@@ -621,6 +638,8 @@ class MacHotkeyListener(HotkeyListener):
         else:
             return False
         self._queue(kind, keycode)
+        if event_type == _KEY_DOWN and not (keycode == _TAB_KEYCODE and flags & _COMMAND_FLAG):
+            self._app_typed_at = self._typed_at  # ⌘Tab only changes the app
         return False
 
     def _command(self, command: str) -> None:

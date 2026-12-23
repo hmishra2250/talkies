@@ -71,6 +71,9 @@ PAUSE_BAR_GAP = 3
 PLAY = (8, 10)  # the resume button's triangle
 # The stop button's centre is the capsule end's: 5 px from its top, bottom and end.
 STOP_OVERHANG = PAD - (HEIGHT - STOP) // 2  # 7
+RING_W = 1.75  # the ring round the microphone, as large as the stop button
+TARGET = 18  # the icon of the app the words will go to
+TARGET_FAINT = 0.45  # when they may not get there
 HIT = 28  # the controls' hit area, as on the Mac
 CHIP_H = 22
 CHIP_PAD = 10
@@ -100,6 +103,7 @@ QUIET = rgba("#F4F2EE", 0.75)
 DOTS_COLOUR = rgba("#F4F2EE", 0.6)
 MIC = rgba("#9DDDDD")
 BARS_COLOUR = rgba("#85CED1")  # Aqua Splash
+RING_TRACK = rgba("#F4F2EE", 0.18)
 REST = rgba("#98A3A5")  # the bars of a paused recording
 OK = rgba("#7FD6AA")
 CORAL = rgba("#E0574A")
@@ -114,7 +118,9 @@ CONTROL_TEXT = {"undo_paste": "Ctrl+Z"}
 
 @dataclass(frozen=True, slots=True)
 class Part:
-    name: str  # mic, bars, dots, glyph, error, label, quiet, side, stop, chip, second
+    # mic, ring (with the microphone in it), bars, dots, glyph, error, label, quiet, target, note,
+    # side, stop, chip, second
+    name: str
     x: int
     width: int
 
@@ -190,7 +196,8 @@ def pill_layout(
     def parts(detail: bool, label_width: int | None = None) -> list[tuple[str, int]]:
         found: list[tuple[str, int]] = []
         if content.shape == "listening":
-            found += [("mic", GLYPH), ("bars", BARS_W)]
+            microphone = ("ring", STOP) if content.ring else ("mic", GLYPH)
+            found += [microphone, ("bars", BARS_W)]
         elif content.shape == "resting":
             found.append(("bars", BARS_W))
         elif content.shape == "working":
@@ -206,6 +213,10 @@ def pill_layout(
             found.append(("label", width if label_width is None else label_width))
         if quiet and (detail or content.clock or content.control == "hint"):
             found.append(("quiet", math.ceil(measure_quiet(quiet))))
+        if content.target:
+            found.append(("target", TARGET))
+        if content.target_note:
+            found.append(("note", math.ceil(measure_quiet(content.target_note))))
         if content.side:
             found.append(("side", STOP))
         if content.control == "stop":
@@ -220,13 +231,20 @@ def pill_layout(
         return pill_row(
             [width for _, width in found],
             tight_end=content.control == "stop" or bool(content.second),
+            tight_start=content.ring,
             pad=PAD,
             gap=GAP,
             min_width=MIN_WIDTH,
             overhang=STOP_OVERHANG,
         )
 
-    limit = HELD_MAX_WIDTH if wide else WORDS_MAX_WIDTH if content.partial else MAX_WIDTH
+    limit = (
+        HELD_MAX_WIDTH
+        if wide
+        else WORDS_MAX_WIDTH
+        if content.partial or content.target_note
+        else MAX_WIDTH
+    )
     shows_detail = True
     found = parts(detail=True)
     laid = row(found)

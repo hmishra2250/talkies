@@ -99,6 +99,7 @@ option backtrack|option beam_size|option channels|option check_edits|option chec
 option clipboard_restore_delay_ms|option compute_type|option context_awareness
 option copy_while_talking|option cpu_threads
 option device|option dictation_audio_retention_days|option dictation_text|option file_mentions
+option finish_when_quiet
 option fit_cursor|option hold_hotkey|option keep_dictation_audio|option keep_meeting_audio
 option keep_note_audio|option learn_from_edits|option live_speakers|option live_transcription
 option live_words|option max_dictation_minutes|option mcp_allow_changes|option mcp_ask_by_voice
@@ -106,8 +107,9 @@ option meeting_audio_retention_days|option meeting_detection|option model_idle_t
 option never_send|option note_audio_retention_days|option note_key|option offline
 option open_live_panel|option other_sound|option paste|option paste_where
 option press_enter_command|option readable_terminals|option recorder|option remember_voices
-option remove_fillers|option remove_verbal_tics|option restore_clipboard|option sample_rate
-option screen_ocr|option search_by_meaning|option search_by_meaning_older|option separate_channels
+option remove_fillers|option remove_verbal_tics|option restore_clipboard|option return_finishes
+option sample_rate|option screen_ocr|option search_by_meaning|option search_by_meaning_older
+option separate_channels
 option separate_speakers|option sound_cues|option speaker_separation|option spell_vocabulary
 option spoken_code|option spoken_commands|option spoken_edits|option spoken_lists
 option spoken_numbers|option stop_with_call|option talk_button|option transform_timeout_seconds

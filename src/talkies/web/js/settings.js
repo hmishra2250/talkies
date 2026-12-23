@@ -63,7 +63,7 @@ const PANE_GROUPS = {
   speech: (c) => [
     // An older service has no pickers: the model as text, as before.
     ["", S.speech ? speechRows(S.speech, c.service, modelLoaded(c.service)) : [plainModelRow(c.settings, c.service)]],
-    ["While you speak", [...c.sw("dictate"), ...c.opt("other_sound", "max_dictation_minutes"), pillRow()]],
+    ["While you speak", [...c.sw("dictate"), ...c.opt("finish_when_quiet", "other_sound", "max_dictation_minutes"), pillRow()]],
     ["Where your words go", landingRows(c.switches, c.options)],
   ],
   cleanup: (c) => {

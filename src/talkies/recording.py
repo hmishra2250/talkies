@@ -47,6 +47,14 @@ class ActiveRecording:
     call_lost_noticed: bool = False  # the "not hearing the call" notification was shown
     endings_noticed: int = 0  # how many of the recorder's ended inputs were told about
     hearing: Any = None  # its wait for the microphone's first sound (hearing.Hearing)
+    whereto: Any = None  # a dictation's: where its words will go (whereto.Whereto)
+    # Hands-free: what ends it once the speaker is quiet (stopping.Stopping), if that is chosen;
+    # and whether it did so without a word having been said.
+    stopping: Any = None
+    unsaid: bool = False
+    # Return ended it (True: and is to be pressed after the paste), or Shift and Return (False: it
+    # isn't, whatever was said). None: neither.
+    send: bool | None = None
     failure_stage: str = "capture_error"
     wall_seconds: float | None = None
     raw_words: int | None = None

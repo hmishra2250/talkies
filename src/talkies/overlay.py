@@ -121,6 +121,50 @@ def copies_update(item: Any) -> list[dict[str, Any]] | None:
     return None
 
 
+RING_KIND = "ring"
+
+
+def ring_update(item: Any) -> tuple[float | None, float] | None:
+    """The ring round a hands-free pill's microphone, carried by a queue item that is only that:
+    the seconds it has left (None: it is full again) and those it takes to empty (stopping.py)."""
+
+    if not isinstance(item, dict) or item.get("kind") != RING_KIND:
+        return None
+    try:
+        left, of = item.get("left"), max(0.1, float(item.get("of") or 1.0))
+        return (None if left is None else max(0.0, min(float(left), of))), of
+    except (TypeError, ValueError):
+        return None, 1.0
+
+
+class Ring:
+    """How full that ring is, from one frame to the next: it empties by the clock, and fills at
+    once (REFILL seconds, so that the eye sees it happen)."""
+
+    REFILL = 0.12
+
+    def __init__(self) -> None:
+        self.full()
+
+    def full(self) -> None:
+        self._from, self._at, self._of = 1.0, float("-inf"), 0.0  # _of: 0 while it fills
+
+    def take(self, update: tuple[float | None, float], now: float) -> None:
+        left, of = update
+        if left is None:
+            self._from, self._at, self._of = self.share(now), now, 0.0
+        else:
+            self._from, self._at, self._of = left / of, now, of
+
+    def share(self, now: float) -> float:
+        """How much of the ring is there, 0 to 1."""
+
+        passed = now - self._at
+        if self._of:
+            return max(0.0, self._from - passed / self._of)
+        return min(1.0, self._from + passed / self.REFILL)
+
+
 PARTIAL_KIND = "partial"
 # The words as you speak (Settings, "Shows words as you speak"): the pill shows at most the
 # last few, one line, cut from the left, so the newest word is always in view.
@@ -159,7 +203,7 @@ def take_pill_updates(
     shown_start = clock_base
     changed = False
     for item in items:
-        if reader_card.word_update(item) is not None:
+        if reader_card.word_update(item) is not None or ring_update(item) is not None:
             continue
         said = partial_update(item)
         if said is not None:
@@ -231,6 +275,7 @@ class OverlayHandle:
                 level_update(state) is not None
                 or partial_update(state) is not None
                 or copies_update(state) is not None
+                or ring_update(state) is not None
                 or pill_reset_update(state)
                 or reader_card.word_update(state) is not None
             )
@@ -532,6 +577,9 @@ def _read_actions(handle: OverlayHandle) -> None:
 #   auto_hide_ms  hide after this long; 0 keeps the overlay up until the next state
 #   started_at    epoch seconds when the recording began (live kinds), else 0.0
 #   key           the shortcut that does what the button does (paused only, where there is one)
+#   ring          whether it ends by itself, which a ring round the microphone shows (handsfree)
+#   target        the app the words will go to: its name, its icon's file, and a note where there
+#                 is one (live kinds; whereto.py)
 #   hint          how to answer (question only); its message is the question, its detail who asks
 #   options       what it can be answered with, up to four, numbered (question only, where given)
 KINDS = (
@@ -565,6 +613,7 @@ ACTIONS = (
     "use_builtin_mic",
     "resume",
     "bring_back",
+    "use_return",
     *second_pill.ACTIONS,
     *reader_card.ACTIONS,
 )
@@ -689,10 +738,19 @@ def _normalise_state(state: OverlayState) -> dict[str, Any]:
             if kind == "question" and state.get("options")
             else {}
         ),
+        **({"ring": True} if kind == "handsfree" and state.get("ring") else {}),
+        **_target(state, kind),
         **({"key": str(state["key"])} if kind == "paused" and state.get("key") else {}),
         **second_pill.kept(state, kind),
         **reader_card.kept(state, kind),
     }
+
+
+def _target(state: dict[str, Any], kind: str) -> dict[str, Any]:
+    found = state.get("target")
+    if kind not in LIVE_KINDS or not isinstance(found, dict):
+        return {}
+    return {"target": {key: str(found.get(key) or "") for key in ("name", "icon", "note")}}
 
 
 def _default_message(status: str) -> str:
@@ -742,6 +800,7 @@ _PILL_CONTROL_TEXT = {
     "use_builtin_mic": "Built-in",
     "resume": "Go on",
     "bring_back": "Undo",
+    "use_return": "Turn on",
 }
 _PILL_SECOND_TEXT = {**_PILL_CONTROL_TEXT, "stop": "Finish"}
 _PILL_CONTROL_NAMES = {
@@ -759,6 +818,7 @@ _PILL_CONTROL_NAMES = {
     "decline_question": "Decline to answer",
     "use_builtin_mic": "Use the built-in microphone",
     "bring_back": "Undo cancelling: paste it",
+    "use_return": "Turn on: Return finishes and sends",
 }
 
 
@@ -783,6 +843,10 @@ class PillContent:
     control_key: str = ""  # the chip's shortcut, written after its word
     glyph: str = ""  # "pencil" in place of the microphone (second_pill.py)
     struck: int = 0  # how many of the text's first characters are struck through
+    ring: bool = False  # round the microphone: it ends by itself (Ring)
+    target: str = ""  # the file of the icon of the app the words will go to
+    target_name: str = ""  # and what it is called, for who can't see it
+    target_note: str = ""  # what is to be known about that place: its icon is then faint
 
     @property
     def live(self) -> bool:
@@ -868,6 +932,7 @@ def pill_content(
         shape = "error"
         if kind != "error":
             detail = ""  # "Didn't catch that" says it all
+    target = state.get("target", {})
     control = ""
     if action == "stop":
         control = "stop"
@@ -900,13 +965,17 @@ def pill_content(
         second=state["second_action"],
         second_text=_PILL_SECOND_TEXT.get(state["second_action"], ""),
         max_width=PILL_HELD_MAX_WIDTH
-        if held or kind == "agent" or state["second_action"]
+        if held or kind == "agent" or state["second_action"] or action == "use_return"
         else PILL_WORDS_MAX_WIDTH
-        if words
+        if words or target.get("note")
         else PILL_MAX_WIDTH,
         side=state["side"],
         side_name=_PILL_CONTROL_NAMES.get(state["side"], ""),
         control_key=state.get("key", "") if control == "chip" else "",
+        ring=bool(state.get("ring")),
+        target=target.get("icon", ""),
+        target_name=target.get("name", ""),
+        target_note=target.get("note", ""),
     )
 
 
@@ -929,12 +998,14 @@ def pill_row(
     widths: list[float],
     *,
     tight_end: bool = False,
+    tight_start: bool = False,
     pad: float = PILL_PAD,
     gap: float = PILL_GAP,
     min_width: float = PILL_MIN_WIDTH,
     overhang: float = PILL_STOP_OVERHANG,
 ) -> PillRow:
-    """Lay parts of the given widths out left to right; ``tight_end`` for a stop button last.
+    """Lay parts of the given widths out left to right; ``tight_end`` for a stop button last,
+    ``tight_start`` for the ring round the microphone, as large, first.
 
     The defaults are the Mac pill's points; the GNOME pill (linux_pill.py) passes its pixels.
     """
@@ -942,9 +1013,11 @@ def pill_row(
     content = sum(widths) + gap * max(0, len(widths) - 1)
     if tight_end:
         content -= overhang
+    if tight_start:
+        content -= overhang
     natural = pad * 2 + content
     width = max(min_width, natural)
-    x = pad + (width - natural) / 2
+    x = pad + (width - natural) / 2 - (overhang if tight_start else 0)
     xs = []
     for part in widths:
         xs.append(x)

@@ -866,6 +866,8 @@ class HotkeyListener:
         # and whether it is paused: the user is busy elsewhere, and Esc is the app's.
         self.pausable: Callable[[], bool] = lambda: False
         self.resting: Callable[[], bool] = lambda: False
+        # Whether Return ends the dictation being recorded, and isn't the app's (Mac).
+        self.returns: Callable[[], bool] = lambda: False
         # Whether two places wait to be chosen between on the pill, which 1 and 2 do (Mac).
         self.choice_up: Callable[[], bool] = lambda: False
         # Whether something is being read aloud, which Esc stops (Mac).

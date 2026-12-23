@@ -17,6 +17,7 @@ from typing import Any
 import Quartz
 from Foundation import NSURL
 
+from talkies import app_icons
 from talkies import macos_overlay as mo
 from talkies.macos_copies import GAP, CopyChips
 from talkies.macos_question import QuestionCard
@@ -27,12 +28,45 @@ from talkies.stepback import card as recall_content
 
 PAUSED = {"kind": "paused", "message": "Paused", "detail": "0:42"}
 GO_ON = {"action": "resume", "second_action": "stop", "key": "⌃⌘P"}
+HANDS_FREE = {
+    **{"kind": "handsfree", "message": "Hands-free", "started_at": time.time() - 42},
+    "side": "pause",
+}
+
+
+def _app(name: str) -> dict[str, str]:
+    """An app every Mac has, with its icon as the service finds it."""
+
+    return {"name": name, "icon": str(app_icons.icon(name) or "")}
+
+
+TARGET, FINDER = _app("Notes"), _app("Finder")
 STATES: dict[str, dict[str, Any]] = {
     "listening": {"kind": "live", "message": "Listening"},
     "hands-free": {
         **{"kind": "handsfree", "message": "Hands-free", "started_at": time.time() - 42},
         "side": "pause",
     },
+    "ends-by-itself": {**HANDS_FREE, "ring": True},
+    "ends-half": {**HANDS_FREE, "ring": True, "left": 0.55},
+    "ends-nearly": {**HANDS_FREE, "ring": True, "left": 0.12},
+    "listening-to-app": {"kind": "live", "message": "Listening", "target": TARGET},
+    "hands-free-to-app": {**HANDS_FREE, "ring": True, "left": 0.7, "target": TARGET},
+    "to-app-no-field": {
+        **{"kind": "live", "message": "Listening"},
+        "target": {**FINDER, "note": "No text field"},
+    },
+    "hands-free-no-field": {**HANDS_FREE, "target": {**FINDER, "note": "No text field"}},
+    "to-app-will-ask": {**HANDS_FREE, "target": {**TARGET, "note": "Will ask"}},
+    "to-app-in-a-mode": {
+        **{"kind": "live", "message": "Exact", "started_at": time.time() - 5},
+        "target": TARGET,
+    },
+    "return-offer": {
+        **{"kind": "info", "message": "Return can finish and send"},
+        **{"action": "use_return", "auto_hide_ms": 9000},
+    },
+    "return-on": {"kind": "info", "message": "↩ sends, ⇧↩ only pastes"},
     "paused": {**PAUSED, **GO_ON},
     "paused-five-minutes": {
         **{**PAUSED, "message": "Still paused. Your words are safe."},
@@ -112,7 +146,7 @@ SCALE = 2.0
 def draw(state: dict[str, Any], look: str) -> tuple[Any, float, float]:
     """One state's picture and its size, in points."""
 
-    chips = state.get("chips")
+    chips, left = state.get("chips"), state.get("left")
     state = _normalise_state(state)
     if (question := card_content(state)) is not None:
         card = QuestionCard(queue.Queue(), appearance=look, reduce_transparency=True)
@@ -129,6 +163,8 @@ def draw(state: dict[str, Any], look: str) -> tuple[Any, float, float]:
         content = pill_content(state)
         assert content is not None
         controller.render(content, state)
+        if left is not None:  # the ring, on its way
+            controller.ring.draw(left)
         root = controller.root
         if chips:
             return _with_chips(root, chips, look)

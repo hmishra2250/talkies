@@ -243,6 +243,12 @@ class BehaviorConfig:
     # The pill shows the words heard so far while you dictate (the pasted text is still the
     # final transcription). Off until it is verified on the real pill on both platforms.
     live_words: bool = False
+    # A hands-free dictation ends, and is pasted, once nothing has been said for a while
+    # (stopping.py): "off", "short" (2.5 s), "normal" (3.5 s) or "long" (6 s).
+    finish_when_quiet: str = "off"
+    # On a Mac, Return ends a hands-free dictation, pastes it and is pressed after it, as "press
+    # enter" does; with Shift it only ends and pastes. The app in front doesn't get that Return.
+    return_finishes: bool = False
     # What is copied while dictating goes into the text, at the "this" it was copied at
     # (while_talking.py; Mac only). Off: a copy can be for something else, and the text for
     # somebody who shouldn't see it.
@@ -369,6 +375,7 @@ SWITCHES = (
     "search_by_meaning_older",
     "backtrack",
     "press_enter_command",
+    "return_finishes",
     "spoken_edits",
     "check_edits",
     "spoken_lists",
@@ -411,6 +418,7 @@ CHOICES: dict[str, tuple[str | int, ...]] = {
     "speaker_separation": ("auto", "nemotron", "classic"),
     "dictation_text": ("pieces", "whole", "pauses"),
     "other_sound": OTHER_SOUND,
+    "finish_when_quiet": ("off", "short", "normal", "long"),
     "recorder": ("auto", "ffmpeg", "pyav"),
     "sample_rate": (16000, 22050, 32000, 44100, 48000),
     "channels": (1, 2),
@@ -670,6 +678,9 @@ remove_fillers = true
 backtrack = true
 # End a dictation with "press enter" to paste it and press Return (to send a chat message).
 press_enter_command = true
+# On a Mac, in a hands-free dictation: Return ends it, pastes it and presses Return; Shift and
+# Return ends and pastes it.
+return_finishes = false
 # Say only "change Tuesday to Wednesday", "delete that" or "make that a list" to edit the
 # dictation you just pasted (within 2 minutes, in the same app).
 spoken_edits = false
@@ -716,6 +727,9 @@ other_sound = "leave"
 sound_cues = false
 # Show the words heard so far in the pill while you dictate.
 live_words = false
+# End a hands-free dictation, and paste it, once you have stopped talking: "off", or after a
+# "short" (2.5 seconds), "normal" (3.5) or "long" (6) silence.
+finish_when_quiet = "off"
 # Put what you copy while you dictate into the text: "why is this null" with a copy at "this" is
 # "why is [1] null", and what you copied follows (Mac only).
 copy_while_talking = false

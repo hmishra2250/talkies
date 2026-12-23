@@ -71,6 +71,26 @@ def test_a_recording_that_can_be_paused_has_a_button_for_it_before_stop() -> Non
     assert (content.side, content.side_name, content.action) == ("resume", "Resume", "stop")
 
 
+def test_the_ring_round_the_microphone_is_as_large_as_stop_and_as_far_from_its_end() -> None:
+    state = {"kind": "handsfree", "message": "Hands-free", "started_at": 1.0, "ring": True}
+    laid = layout(state, elapsed=42)
+    assert names(laid) == ["ring", "bars", "quiet", "stop"]
+    ring, stop = laid.part("ring"), laid.part("stop")
+    assert ring.width == stop.width == lp.STOP
+    assert ring.x == laid.width - (stop.x + stop.width)
+
+
+def test_the_app_the_words_go_to_sits_before_the_buttons() -> None:
+    target = {"name": "Slack", "icon": "/icons/slack.png", "note": ""}
+    state = {"kind": "handsfree", "message": "Hands-free", "started_at": 1.0, "side": "pause"}
+    laid = layout({**state, "target": target}, elapsed=42)
+    assert names(laid) == ["mic", "bars", "quiet", "target", "side", "stop"]
+    assert laid.part("target").width == lp.TARGET and laid.width <= lp.MAX_WIDTH
+    laid = layout({**state, "target": {**target, "note": "Will ask"}}, elapsed=42)
+    assert names(laid) == ["mic", "bars", "quiet", "target", "note", "side", "stop"]
+    assert names(layout({"kind": "live", "target": target})) == ["mic", "bars", "target"]
+
+
 @pytest.mark.parametrize(
     "state",
     [

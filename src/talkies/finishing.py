@@ -38,6 +38,7 @@ from . import (
     outbound,
     place,
     questions,
+    return_key,
     second_try,
     shortfall,
     unheard,
@@ -462,12 +463,13 @@ def recognise(run: Finish, capture: Capture) -> Words:
     service, active = run.service, run.active
     engine = active.transcriber
     run.publish({"kind": "work", "message": "Transcribing"})  # a model still loading is waited for
-    if active.mode == "dictation" and heard.nothing_said(capture.path, engine):
+    if active.unsaid or active.mode == "dictation" and heard.nothing_said(capture.path, engine):
         # Never shown to the model, which would make a word of it ("Yeah.") now and then.
         service._stop_words(active, wait=True)
         if active.live is not None:
             active.live.cancel()
-        LOG.info("Nothing said id=%s: no sound in it lasts", active.capture_id)
+        why = "no speech until it ended itself" if active.unsaid else "no sound in it lasts"
+        LOG.info("Nothing said id=%s: %s", active.capture_id, why)
         run.timing["transcribe"] = run.since_last()
         return Words("", {"nothing_heard": True})
     run.notify("Transcribing locally…", service._name_of(engine), urgency="low")
@@ -591,8 +593,11 @@ def expand(run: Finish, words: Words, profile: CleanupProfile) -> Words:
     """Take a closing "press enter" off, then put saved snippets in. In that order: a saved
     text that mentions "press enter" never sends a message by itself."""
 
-    if profile.press_enter_command:
-        text, submit = take_submit_command(words.text)
+    if profile.press_enter_command or run.active.send is not None:
+        text, submit = words.text, False
+        if profile.press_enter_command:
+            text, submit = take_submit_command(text)
+        submit = return_key.asked(run.active, submit, text)  # the Return key can have ended it
         submit = submit and run.pastes and not run.cancelled
         words = replace(
             words,
@@ -1441,6 +1446,8 @@ def _announce_dictation(
     else:
         detail = f"→ {app}" if app else ""
     run.publish({"kind": "done", "message": count, "detail": detail, **undo})
+    if route.paste:
+        return_key.pasted(run.service, run.active, run.publish)
 
 
 def respond(run: Finish, words: Words, saved: Saved, delivery: Delivery) -> Response:
