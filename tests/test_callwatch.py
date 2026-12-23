@@ -181,7 +181,7 @@ def test_a_stop_that_went_wrong_is_done_even_with_detection_off(desk, monkeypatc
 class Refusing(WavRecorder):
     """A recorder that can't start, or stop, for as long as there is an error to raise."""
 
-    process = object()  # so a stop that failed is taken to be recording on
+    process = None  # as the real ones: something while it records, and after a stop that failed
 
     def __init__(self, clock, error=None) -> None:
         super().__init__()
@@ -193,11 +193,13 @@ class Refusing(WavRecorder):
         if self.error is not None:
             raise self.error.with_traceback(None)  # or it grows with each time it is raised
         super().start(path, include_system_audio=include_system_audio)
+        self.process = self
 
     def stop(self) -> Path:
         if self.stuck is not None:
             self.tried.append(self.clock())
             raise self.stuck.with_traceback(None)
+        self.process = None
         return super().stop()
 
 
