@@ -866,6 +866,8 @@ class HotkeyListener:
         self.choice_up: Callable[[], bool] = lambda: False
         # Whether something is being read aloud, which Esc stops (Mac).
         self.reading: Callable[[], bool] = lambda: False
+        # Whether what is copied now goes into the dictation (while_talking.py).
+        self.copying: Callable[[], bool] = lambda: False
 
     @property
     def running(self) -> bool:

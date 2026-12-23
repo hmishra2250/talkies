@@ -243,6 +243,10 @@ class BehaviorConfig:
     # The pill shows the words heard so far while you dictate (the pasted text is still the
     # final transcription). Off until it is verified on the real pill on both platforms.
     live_words: bool = False
+    # What is copied while dictating goes into the text, at the "this" it was copied at
+    # (while_talking.py; Mac only). Off: a copy can be for something else, and the text for
+    # somebody who shouldn't see it.
+    copy_while_talking: bool = False
     # Where a dictation that is transcribed in pieces while it is spoken gets its text (whole.py):
     # "whole", the recording transcribed again in one go once the key is up, when that is
     # expected to add under 0.3 s, and joined from the pieces otherwise; "pieces", always joined;
@@ -380,6 +384,7 @@ SWITCHES = (
     "keep_meeting_audio",
     "live_transcription",
     "live_words",
+    "copy_while_talking",
     "separate_channels",
     "stop_with_call",
     "open_live_panel",
@@ -707,6 +712,9 @@ other_sound = "leave"
 sound_cues = false
 # Show the words heard so far in the pill while you dictate.
 live_words = false
+# Put what you copy while you dictate into the text: "why is this null" with a copy at "this" is
+# "why is [1] null", and what you copied follows (Mac only).
+copy_while_talking = false
 # A long dictation (over 12 or 24 seconds, by how fast this computer is): "whole" transcribes it
 # again in one go once you let go, if that adds under 0.3 seconds, which makes fewer mistakes;
 # "pieces" joins what was transcribed as you spoke; "pauses" transcribes all of it at each pause

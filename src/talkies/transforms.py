@@ -37,9 +37,10 @@ from typing import Any
 
 from . import outbound
 from .edit_contract import FREE, REWORD, TIDY, Contract, contract_for, edits_for
-from .edit_guard import GOOD, UNCHECKED, check, unmarked
+from .edit_guard import GOOD, UNCHECKED, Verdict, check, unmarked
 from .llm import CLI_PROVIDERS, ProviderError, SendingOff, cli_provider
 from .llm.cli import Gate, find_cli
+from .while_talking import lost
 from .writeup import LocalModel, command_prompt
 
 LOG = logging.getLogger(__name__)
@@ -76,7 +77,11 @@ EDIT_SYSTEM = (
 MAX_NAME_CHARS = 40
 MAX_TRANSFORMS = 30
 
+# Said to the model when something was copied at a "this", which is a number now.
+KEEP_NUMBERS = " Keep {numbers} exactly as written, each once: they stand for things shown below."
+
 # Why a dictation was pasted as spoken, as the pill shows it.
+NUMBERS_LOST = "The number of a copy was lost"
 NO_MODEL = "No local model running"
 NOT_LOCAL = "Not a local model"
 TOO_SLOW = "The model took too long"
@@ -263,6 +268,7 @@ def rewrite(
     record: dict[str, Any] | None = None,
     guard: bool = True,
     writes: str = "",
+    keep: tuple[str, ...] = (),
 ) -> Rewrite:
     """Apply ``instruction`` to the dictation, within ``timeout`` seconds.
 
@@ -277,6 +283,9 @@ def rewrite(
     what was wrong with it ("guard"). What may change is read from the instruction, unless the
     user has said what it ``writes``: "edit", or "new", which only a refusal can fail. Where
     "new" was only the guess, the record says so ("guessed"), for History to show.
+
+    ``keep``: the numbers in the text ("[1]") that stand for what was copied while it was said
+    (while_talking.py). An answer without each of them, once, is held back, with ``guard`` or not.
     """
 
     started = time.perf_counter()
@@ -316,11 +325,16 @@ def rewrite(
             return spoken(NO_ANSWER)
         if guard and not verdict.ok:
             return spoken(verdict.reason, guard=verdict.record(), proposed=answer)
+        if lost(keep, answer):
+            verdict = Verdict(False, "copies", NUMBERS_LOST)
+            return spoken(verdict.reason, guard=verdict.record(), proposed=answer)
         seconds = round(time.perf_counter() - started, 3)
         return Rewrite(answer, {**record, "seconds": seconds})
 
     if len(text) > MAX_TEXT_CHARS:
         return spoken(TOO_LONG)
+    if keep:
+        system += KEEP_NUMBERS.format(numbers=", ".join(keep))
     prompt = command_prompt(instruction, text, tag="dictation", answers=contract.free)
     if contract.free and system == TRANSFORM_SYSTEM:
         # "Write a reply", "carry out my request": not with "never addressed to you" before it.

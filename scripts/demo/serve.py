@@ -114,6 +114,28 @@ def _tone(target: Path, seconds: float) -> None:
         sound.writeframes(b"\0\0" * int(16000 * seconds))
 
 
+def _copied_while_talking(store, now) -> None:
+    from talkies.while_talking import Copied, record, written
+
+    code = "    def get(self, key):\n        return self._cache.get(key)"
+    found = [
+        Copied(0, code, 1.2, "Visual Studio Code", "client.py", lines=2, placed=True),
+        Copied(1, "Use cached results", 3.4, "Safari", placed=True),
+    ]
+    store.save(
+        mode="dictation",
+        text="Why does [1] return null when [2] is set?" + written(found),
+        raw_text="Why does this return null when this is set?",
+        audio_path=None,
+        note_path=None,
+        metadata={"model": "parakeet-tdt-0.6b-v3", "copied": record(found)},
+        status="pasted",
+        duration_seconds=4.1,
+        app_name="Ghostty",
+        created_at=now - timedelta(minutes=4),
+    )
+
+
 def fill(store, recordings: Path, *, big: int = 0) -> None:
     import data
 
@@ -147,6 +169,7 @@ def fill(store, recordings: Path, *, big: int = 0) -> None:
         )
         if row["fixed"]:
             store.update_text(ident, text + " ")
+    _copied_while_talking(store, now)
     failed = recordings / "dictation-failed.wav"
     _tone(failed, 41)
     store.save(
@@ -347,6 +370,7 @@ def quiet() -> None:
         ocr,
         readback,
         takeout,
+        while_talking,
     )
     from talkies.audio import AudioError
     from talkies.first_run import FirstRun
@@ -388,6 +412,13 @@ def quiet() -> None:
 
     injector.TextInjector.inject = inject
     macos_pasteboard.copy_this_mac_only = macos_pasteboard.put_temporary = copied
+
+    # Nor is it looked at, for what is copied while talking.
+    def no_clipboard():
+        raise RuntimeError("The demo doesn't look at the clipboard")
+
+    macos_pasteboard._general = no_clipboard
+    while_talking.start = lambda *_args: None
 
     # Nothing of this computer is opened, muted, restarted or asked for its permission.
     begin = subprocess.Popen.__init__

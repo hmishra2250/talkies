@@ -112,6 +112,15 @@ def level_update(item: Any) -> float | None:
     return None
 
 
+def copies_update(item: Any) -> list[dict[str, Any]] | None:
+    """The chips of what was copied while talking, carried by a queue item that is only those
+    (maybe none), else None (while_talking.shown; Mac only)."""
+
+    if isinstance(item, dict) and item.get("kind") == "copies":
+        return [chip for chip in item.get("chips") or () if isinstance(chip, dict)]
+    return None
+
+
 PARTIAL_KIND = "partial"
 # The words as you speak (Settings, "Shows words as you speak"): the pill shows at most the
 # last few, one line, cut from the left, so the newest word is always in view.
@@ -221,6 +230,7 @@ class OverlayHandle:
             passes = (
                 level_update(state) is not None
                 or partial_update(state) is not None
+                or copies_update(state) is not None
                 or pill_reset_update(state)
                 or reader_card.word_update(state) is not None
             )

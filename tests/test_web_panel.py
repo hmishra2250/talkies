@@ -221,8 +221,8 @@ return { answer, asked, posts: posts(), foot: foot() };
     assert "Maya has it" in result["answer"] and "Weekly planning" in result["answer"]
     assert result["asked"] == [{"panel": "paste", "what": "answer"}]
     assert [body for _path, body in result["posts"]] == [
-        {"question": "who has pricing", "preview": True},
-        {"question": "who has pricing"},
+        {"panel": True, "question": "who has pricing", "preview": True},
+        {"panel": True, "question": "who has pricing"},
     ]
     assert result["foot"] == "Paste into Slack|Copy|Back|"
 

@@ -779,6 +779,25 @@ class MacHotkeyListener(HotkeyListener):
             return "toggle_pause" if self.pausable() else None
         return self._shortcuts.get(letter)
 
+    def _as_copy(self, keycode: int, flags: int) -> int:
+        """The flags ⌘C goes to the app with, pressed while the talk key is held and copies go
+        into the dictation (while_talking.py): without the talk key's own. Fn+⌘C or ⌥⌘C is
+        another shortcut, or none. Every other key is as it was pressed."""
+
+        if not (flags & _COMMAND_FLAG and self.recording and self.copying()):
+            return flags
+        plain = flags
+        others = 0  # the modifiers held beside it, which the user means
+        for code in self._down_modifiers:
+            generic = _MODIFIER_GENERIC_FLAGS.get(code, 0)
+            if {mac_key_name(code), f"keycode:{code}"} & self._hold_tokens:
+                plain &= ~(_MODIFIER_FLAG_BITS.get(code, 0) | generic)
+            else:
+                others |= generic
+        plain |= others & flags
+        only = plain & _SHORTCUT_FLAGS == _COMMAND_FLAG
+        return plain if only and keylayout.current.letter(keycode) == "c" else flags
+
     # ---- the tap itself ------------------------------------------------------------
 
     def _run_tap(self) -> None:
@@ -919,9 +938,12 @@ class MacHotkeyListener(HotkeyListener):
                 autorepeat = bool(
                     quartz.CGEventGetIntegerValueField(event, quartz.kCGKeyboardEventAutorepeat)
                 )
-                swallow = self._on_event(
-                    int(event_type), int(keycode), int(quartz.CGEventGetFlags(event)), autorepeat
-                )
+                flags = int(quartz.CGEventGetFlags(event))
+                swallow = self._on_event(int(event_type), int(keycode), flags, autorepeat)
+                if not swallow and event_type in (_KEY_DOWN, _KEY_UP):
+                    plain = self._as_copy(int(keycode), flags)
+                    if plain != flags:
+                        quartz.CGEventSetFlags(event, plain)
             except Exception:
                 LOG.exception("Could not read a key event")
                 return event
@@ -1101,15 +1123,16 @@ def write_clipboard(text: str, *, temporary: bool = False) -> bool:
 
     if temporary:
         return macos_pasteboard.put_temporary(text)
-    result = subprocess.run(
-        ["pbcopy"],
-        input=text,
-        text=True,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        check=False,
-        env=_utf8_env(),
-    )
+    with macos_pasteboard.own():
+        result = subprocess.run(
+            ["pbcopy"],
+            input=text,
+            text=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+            env=_utf8_env(),
+        )
     return result.returncode == 0
 
 

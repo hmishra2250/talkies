@@ -165,6 +165,11 @@ under the pointer.
   speech). The waveform is an activity indicator, not a meter.
 - **At rest**: a paused recording has flat grey bars that don't move, "Paused 0:42", Go on (with
   its key) and Finish. Nothing on it is the live colour, as the microphone is closed.
+- **Copies** (Settings, "Adds what you copy while you talk"): a chip for each thing copied while a
+  dictation records, in a row 6px above the pill (`macos_copies.py`): `[1]` in the live colour,
+  the file or the app it is from, "first 40 lines" when it was cut, and a cross. 22px tall, 460
+  wide at most, then a second row. A click leaves that copy out and the others move up a number.
+  They go when the recording ends, as nothing can be left out after that.
 - **Stepping back** (⌃⌘ held, V tapped again): a card 420 wide in the pill's place, always the same
   size: two lines of what was said, "Slack, 18:46 · 2 of 9" under them, and how to paste or leave.
 - **Contract**: unchanged. `run_overlay(state_queue, action_queue)`, states from

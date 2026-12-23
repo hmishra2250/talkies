@@ -689,6 +689,11 @@ def _mac_snapshot(board) -> tuple[int, list[dict[str, object]]]:
 
 
 def _mac_restore_pasteboard(board, saved: list[dict[str, object]]) -> None:
+    with macos_pasteboard.own():
+        _mac_put_back(board, saved)
+
+
+def _mac_put_back(board, saved: list[dict[str, object]]) -> None:
     from AppKit import NSPasteboardItem
 
     if any(macos_pasteboard.CONCEALED in kinds for kinds in saved):
@@ -1653,7 +1658,8 @@ class TextInjector:
 
         self.settle()
         if IS_MACOS:
-            return self._copy_selection_macos(unmoved)
+            with macos_pasteboard.own():  # the app's copy, but asked for by Talkies
+                return self._copy_selection_macos(unmoved)
         if wayland.is_wayland():
             return self._copy_selection_wayland(unmoved)
         return self._copy_selection_x11(unmoved)

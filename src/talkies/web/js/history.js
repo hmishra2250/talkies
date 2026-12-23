@@ -291,9 +291,9 @@ function lookFor(query) {
 
 function histRow(item, { selectable = false, stop = false, dated = !selectable } = {}) {
   const failed = item.status === "failed";
-  const text = failed ? recoveryTitle(item) : compact(item.text) || "No speech";
+  const text = failed ? recoveryTitle(item) : compact(item.said || item.text) || "No speech";
   // A word the dictionary corrected is underlined here as in the pane.
-  const diff = !failed && item.raw_text && !item.metadata?.source && !rewritten(item) ? wordDiff(compact(item.raw_text), compact(item.text)) : null;
+  const diff = !failed && item.raw_text && !item.metadata?.source && !rewritten(item) ? fixesIn(item) : null;
   const begins = diff && diff.pairs.length ? diff.html : esc(text);
   // Searched, a row shows the words around the match instead of how the text begins: in the
   // line of its words, or in one of its own where that line says something else.
@@ -439,8 +439,8 @@ function detailCard(item) {
   }
   // Imported dictations: the other app's own formatting, not Talkies' dictionary, made the changes.
   // A rewrite by app changes far more than the dictionary does: no word-by-word comparison.
-  const diff = item.raw_text && !item.metadata?.source && !rewritten(item) && !item.metadata?.spoken_edit ? wordDiff(item.raw_text, item.text) : null;
-  const body = diff && diff.pairs.length ? diff.html : esc(item.text);
+  const diff = item.raw_text && !item.metadata?.source && !rewritten(item) && !item.metadata?.spoken_edit ? fixesIn(item) : null;
+  const body = diff && diff.pairs.length ? diff.html + esc(item.said ? item.text.slice(item.said.length) : "") : esc(item.text);
   let note = "";
   // The names of the project are listed by themselves (projectNote), with a way to refuse each.
   const names = projectWords(item);
@@ -545,6 +545,19 @@ function audioMissing(item) {
   const m = item.metadata?.audio_missing;
   if (!m || !(m.missing_seconds > 0)) return "";
   return `<p class="why">About ${esc(fmtSeconds(m.missing_seconds))} of this recording’s ${esc(fmtSeconds(m.recorded_seconds))} was never captured, so some words may be missing.</p>`;
+}
+
+// The words that differ from what was heard. ``said``: the text without what was copied while
+// talking, whose numbers in the sentence are no corrections either (while_talking.py).
+function fixesIn(item) {
+  const diff = wordDiff(item.raw_text, item.said || item.text);
+  if (!diff || !item.said) return diff;
+  const numbers = String.raw`(?:\[\d\][^\s<]*\s?)+`;
+  return {
+    ...diff,
+    html: diff.html.replace(new RegExp(`<mark class="fix">(${numbers})</mark>`, "g"), "$1"),
+    pairs: diff.pairs.filter(([wrote]) => !new RegExp(`^${numbers}$`).test(wrote)),
+  };
 }
 
 // A dictation the local model rewrote for its app (not one pasted as spoken, or put back).

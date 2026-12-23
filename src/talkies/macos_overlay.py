@@ -63,6 +63,7 @@ from .overlay import (
     PillContent,
     _normalise_state,
     clamp_origin,
+    copies_update,
     is_drag,
     level_update,
     load_pill_spots,
@@ -477,6 +478,7 @@ class OverlayController:
         self.drag: dict[str, Any] | None = None  # a press on the pill, until it is let go
         self.spoken = ""
         self.undo_monitors: list[Any] = []
+        self.moved: Any = lambda: None  # told where the pill goes, and that it goes away
         self.dark = False
         self.opaque = False
         self.contrast = False
@@ -1142,8 +1144,9 @@ class OverlayController:
         self.generation += 1
         generation = self.generation
         self.final_rect = final
-        if not self.visible:
-            self.visible = True
+        appearing, self.visible = not self.visible, True
+        self.moved()
+        if appearing:
             start_y = y if self.reduce_motion else y - SLIDE
             self.panel.setFrame_display_(self._panel_rect(x, start_y, width), True)
             self.panel.orderFrontRegardless()
@@ -1210,6 +1213,7 @@ class OverlayController:
         self.anchor = (area, x + self.width / 2, y)
         self.screen_name = name
         self.panel.setFrameOrigin_((x - MARGIN, y - MARGIN))
+        self.moved()
 
     def drag_end(self) -> None:
         """Remember where a dragged pill was let go, on that screen."""
@@ -1247,6 +1251,7 @@ class OverlayController:
             return
         self.visible = False
         self.anchor = None
+        self.moved()
         generation = self.generation
         frame = self.panel.frame()
 
@@ -1412,6 +1417,17 @@ def run_overlay(state_queue: Any, action_queue: Any) -> None:
     # In the pill's place, each made for the first one: a coding agent's question, an earlier
     # dictation stepped back to, and what is read aloud.
     cards: dict[str, Any] = {}
+    chips: list[Any] = []  # what is copied while talking, above the pill: made for the first copy
+
+    def show_copies(items: list[dict[str, Any]]) -> None:
+        if not chips:
+            if not items:
+                return
+            from .macos_copies import CopyChips
+
+            chips.append(CopyChips(action_queue))
+            controller.moved = lambda: chips[0].follow(controller)
+        chips[0].show(items, controller)
 
     def show(state: dict[str, Any]) -> None:
         reads = state.get("kind") == reader_card.KIND and state.get("status") != "hidden"
@@ -1461,6 +1477,10 @@ def run_overlay(state_queue: Any, action_queue: Any) -> None:
             if word is not None:  # the word being read aloud
                 if player := cards.get(reader_card.KIND):
                     player.follow(word)
+                continue
+            copies = copies_update(item)
+            if copies is not None:
+                show_copies(copies)
                 continue
             words = partial_update(item)
             if words is not None:  # the words so far: the listening pill's label, nothing else

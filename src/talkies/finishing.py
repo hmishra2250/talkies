@@ -42,6 +42,7 @@ from . import (
     shortfall,
     unheard,
     voice_route,
+    while_talking,
 )
 from .audio import NothingRecorded
 from .cleanup import CleanupProfile
@@ -176,6 +177,14 @@ class Words:
     engine_stats: dict[str, Any] | None = None  # the experimental Nano's counts and times
     named: landing.Named | None = None  # "Type in Slack, ...": the app, and the words for it
     elsewhere: bool = False  # an app was named and not found: Return isn't for this one
+    copies: tuple[while_talking.Copied, ...] = ()  # made while it was said
+    copied: str = ""  # those, as they stand at the end of ``text``
+
+    @property
+    def said(self) -> str:
+        """The text without what was copied: only that is counted, compared and learnt from."""
+
+        return self.text.removesuffix(self.copied)
 
     @property
     def spoken(self) -> str:
@@ -283,11 +292,13 @@ def finish(run: Finish, capture: Capture) -> Response:
             elif run.active.warning == MIC_SILENT:
                 what += ". Check the microphone input"
         return keep_for_retry(run, words, what)
+    words = while_talking.point(run, capture, words)
     rewrite = rewrite_for_app(run, words, profile)
     if rewrite is not None:
         if not rewrite.text.strip():
             return keep_for_retry(run, words, "Rewrite returned no text")
         words = take_rewrite(run, words, rewrite)
+    words = while_talking.follow(words)  # after the rewrite: no model is given what was copied
     saved = save(run, capture, words)
     delivery = deliver(run, words, saved.transcript_id)
     words = words.noting(**delivery.metadata)
@@ -316,6 +327,8 @@ def stop_capture(run: Finish, *, at_once: bool = False) -> Capture | Response:
         if waited:
             run.timing["last_word"] = waited
     service._stop_words(active)  # at once: no words after the key is let go
+    if active.copies is not None:
+        active.copies.stop()
     if active.hearing is not None:
         active.hearing.stop()  # or the start sound could follow the stop
     with contextlib.suppress(RuntimeError):  # no thread to be had: the microphone still goes off
@@ -771,6 +784,7 @@ def rewrite_for_app(run: Finish, words: Words, profile: CleanupProfile) -> Rewri
         transform=active.transform,
         profile=profile,
         item=outbound.recording(active.started_at),
+        keep=while_talking.markers(words.copies),
     )
 
 
@@ -1022,11 +1036,16 @@ def deliver(run: Finish, words: Words, transcript_id: int | None) -> Delivery:
             )
         if route.paste:
             run.history_out = not note_on_row(service.store.set_delivery, transcript_id, "pasted")
-            paste = remember_paste(service, text, transcript_id, submit=route.submit)
+            paste = remember_paste(
+                service, text, transcript_id, submit=route.submit, copied=words.copied
+            )
             delivery = replace(delivery, last=paste)
             # A message sent: nothing left to fix. No row: nothing to learn a fix for.
             if transcript_id is not None and not (route.submit and pressed):
-                service._watch_edits(text, transcript_id, run.active.app_name, paste.target)
+                about = {"said": words.said} if words.copied else {}
+                service._watch_edits(
+                    text, transcript_id, run.active.app_name, paste.target, **about
+                )
     except NotWhereStarted as exc:
         service._typed = None
         if isinstance(exc, NewerBeganThere) or service.newer(run.active):
@@ -1101,11 +1120,19 @@ def _fitted(run: Finish, words: Words, route: Route) -> str:
         return words.text
     keep = [*run.service.config.replacements.values(), *run.service._context_terms(run.active)]
     injector = run.service.injector
-    return landing.fitted(injector, words.text, injector.capture_target(), keep)
+    target = injector.capture_target()
+    if words.copied:
+        return landing.fitted(injector, words.said, target, keep, followed=True) + words.copied
+    return landing.fitted(injector, words.text, target, keep)
 
 
 def remember_paste(
-    service: TalkiesService, text: str, transcript_id: int | None, *, submit: bool = False
+    service: TalkiesService,
+    text: str,
+    transcript_id: int | None,
+    *,
+    submit: bool = False,
+    copied: str = "",
 ) -> LastPaste:
     """What Undo and spoken edits act on, until the next recording starts: that can be at once,
     so the answer is what to read here. A spoken edit changes the row too: without one, none."""
@@ -1126,6 +1153,7 @@ def remember_paste(
             transcript_id=transcript_id,
             versions=[text],
             field=focused(into) if focused else None,
+            copied=copied,
         )
         if into and not submit and transcript_id is not None
         else None
@@ -1184,7 +1212,7 @@ def follow_up(
         service.shadow.submit(
             saved.transcript_id,
             words.raw,
-            words.text,
+            words.said,
             private=bool(run.active.private or words.metadata.get("private")),
         )
     if saved.separating:
@@ -1223,7 +1251,10 @@ def announce(
     """How it ended, on the pill and in a notification."""
 
     publish, notify = run.publish, run.notify
-    count = words_label(len(words.text.split()))
+    count = words_label(len(words.said.split()))
+    if words.copies:
+        copies = len(words.copies)
+        count += f", {copies} {'copy' if copies == 1 else 'copies'}"
     if saved.unsaved is not None:
         _announce_unsaved(run, words, delivery, saved)
     elif not words.text:

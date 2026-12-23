@@ -247,3 +247,25 @@ def test_the_row_shown_stays_marked_under_the_pointer_and_more_opens_without_mov
     assert not [
         line for line in css.splitlines() if line.startswith(".det {") and "animation" in line
     ]
+
+
+def test_what_was_copied_while_talking_is_no_correction_of_the_dictionary(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        ROWS
+        + """
+const said = "Why does [1] in Ghostty return null when [2] is set?";
+const text = said
+  + "\\n\\n[1] client.py, Code:\\ndef get(self):\\n    return None\\n\\n[2] Safari: On <b>";
+await show(item(9, { text, said, raw_text: "Why does this in ghosty return null when this is set?",
+  metadata: { copied: [{ app: "Code", name: "client.py" }, { app: "Safari", name: "" }] } }));
+return { row: list().innerHTML, pane: pane().innerHTML };
+""",
+    )
+    pane = result["pane"]
+    # The numbers aren't underlined, the dictionary's word is, and the copies keep their lines.
+    assert "Why does [1] in " in pane and " return null when [2] is set?" in pane
+    assert '<mark class="fix">Ghostty</mark>' in pane
+    assert "def get(self):\n    return None\n\n[2] Safari: On &lt;b&gt;" in pane
+    assert "Talkies wrote <b>Ghostty</b> where it heard “ghosty”, from your dictionary" in pane
+    assert "client.py" not in result["row"] and "[2] is set?" in result["row"]

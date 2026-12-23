@@ -21,7 +21,7 @@ serve.apart(Path(sys.argv[1]))
 import av
 opened = []
 av.open = lambda *args, **kwargs: opened.append((args, kwargs))
-from talkies import capture, first_run, mic, mic_meter
+from talkies import capture, first_run, macos_pasteboard, mic, mic_meter
 from talkies.audio import AudioError
 from talkies.config import AudioConfig
 serve.quiet()
@@ -61,6 +61,12 @@ for _ in range(40):
         break
     time.sleep(0.05)
 assert [what[0] for what in heard] == ["word", "word", "done"], heard
+try:
+    macos_pasteboard.mark()
+except RuntimeError as exc:
+    assert "clipboard" in str(exc)
+else:
+    raise AssertionError("the demo looks at the clipboard")
 print("sealed")
 """
 

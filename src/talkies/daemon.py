@@ -80,6 +80,7 @@ from . import (
     unheard,
     update_flow,
     wayland,
+    while_talking,
     whole,
     window_home,
 )
@@ -2040,6 +2041,9 @@ class TalkiesService:
             _or_without("its name in the calendar", find_name.start)
         _or_without("its level on the pill", lambda: self._start_level_meter(recording))
         _or_without("its words on the pill", lambda: self._start_words(recording))
+        _or_without(
+            "what is copied meanwhile", lambda: while_talking.start(self, recording, publish)
+        )
         if mode == "command":
             # Copied while the app still has focus; the recording is already running.
             self.active.destination = self._edit_destination(target_window_id)
@@ -4035,9 +4039,14 @@ class TalkiesService:
             return None
         current = typed.versions[-1]
         previous = typed.versions[-2] if len(typed.versions) > 1 else None
-        result = edits.apply(spoken, current, previous)
+        # What was copied while talking follows the words: it goes with them, and isn't changed.
+        copied = typed.copied
+        before = previous.removesuffix(copied) if previous is not None else None
+        result = edits.apply(spoken, current.removesuffix(copied), before)
         if result is None:
             return None
+        if copied and result.text:
+            result = replace(result, text=result.text + copied)
         unsure = heard[2].get("words_missing") or active.cut_short
         if unsure or unheard.missing(path, heard[1], active.transcriber):
             # Said after speech that gave no words, or not to its end: not known to be about the
@@ -4174,11 +4183,13 @@ class TalkiesService:
         profile: CleanupProfile | None = None,
         item: tuple[int | None, str] | None = None,
         told: str | None = None,
+        keep: tuple[str, ...] = (),
     ) -> Rewrite | None:
         """The dictation rewritten before it is pasted, by the edit provider; None when nothing
         asks for it (no model is asked anything then). ``item``: the dictation, for the record of
         what left this computer (_left_item). ``told``: the company a page said the words would go
         to ("" for none); it raises if another would get them. Which rewrite: _rewrite_asked.
+        ``keep``: numbers in the text that have to come back in it (while_talking.markers).
         """
 
         behavior = self.config.behavior
@@ -4239,6 +4250,7 @@ class TalkiesService:
                 record=extra,
                 guard=behavior.check_edits,
                 writes=str(extra.get("writes") or ""),
+                keep=keep,
             )
         if result.fallback:
             why = result.metadata.get("error") or result.fallback
@@ -4470,6 +4482,9 @@ class TalkiesService:
         if not isinstance(record, dict) or not isinstance(record.get("original"), str):
             raise ValueError("That dictation wasn’t rewritten")
         original = record["original"]
+        # The three versions are of the sentence alone: what was copied while it was said stays
+        # under whichever is chosen, and no model is given it here either.
+        copied = while_talking.split(str(row.get("text") or ""), metadata.get("copied"))[1]
         if action == "undo":
             text, record = original, {**record, "undone": True}
         elif action == "use":
@@ -4515,6 +4530,7 @@ class TalkiesService:
                 announce=False,
                 profile=own,
                 item=_left_item(row),
+                keep=while_talking.numbers(metadata.get("copied")) if copied else (),
             )
             assert result is not None
             if problem := _changed_since(row, self.store.get(transcript_id)):
@@ -4522,13 +4538,14 @@ class TalkiesService:
             if result.held and (record.get("fallback") or record.get("undone")):
                 # Held back again: the text stays as spoken, beside the newest version.
                 self.store.update_metadata(transcript_id, {"transform": result.metadata})
-                return {"ok": True, "transcript_id": transcript_id, "text": original}
+                return {"ok": True, "transcript_id": transcript_id, "text": original + copied}
             if result.fallback:
                 # The row keeps what it had: a failed retry changes nothing.
                 return {"ok": False, "error": f"Not rewritten: {result.fallback}"}
             text, record = result.text, result.metadata
         else:
             raise ValueError(f"Not an action: {action}")
+        text = text.rstrip() + copied if copied else text
         # Every other key as the row has it when written (a name given meanwhile stays).
         updated = self.store.update_transcription(
             transcript_id,
@@ -5045,6 +5062,9 @@ class TalkiesService:
             raise NoTranscriptError(
                 "No speech recognized. The recording and previous text are unchanged."
             )
+        copies = while_talking.restored(str(item["text"] or ""), previous.get("copied"))
+        turned = model_turns.InTurns(engine, self.model_turns.turn)
+        text, copies = while_talking.again(text, copies, path, turned, raw_text, chosen)
         if profile is not None:
             self.model_turns.wait()  # a dictation under way may want its own rewrite
             # The words go to a model now: not if the item was corrected, discarded or made
@@ -5062,6 +5082,7 @@ class TalkiesService:
                 announce=False,  # the window that asked says how it went
                 item=_left_item(item),
                 told=sends_to,
+                keep=while_talking.markers(copies),
             )
             assert rewrite is not None
             if rewrite.fallback == CANCELLED:  # by the user: then nothing at all changes
@@ -5073,6 +5094,9 @@ class TalkiesService:
                 self._keep_compared(transcript_id, f"as spoken in {mode}", (raw_text, metadata))
                 why = again.not_rewritten(rewrite.metadata)
                 return {**self._unchanged(item, why), "as_spoken": True}
+        if copies:
+            text = text.rstrip() + while_talking.written(copies)
+            metadata = {**metadata, "copied": while_talking.record(copies)}
         same = same_mode and (text, raw_text) == (item["text"], item["raw_text"])
         if same and item["mode"] == "dictation":
             record = metadata.get("transform") or {}
@@ -7867,10 +7891,17 @@ class TalkiesService:
         return {"ok": True, "transcript_id": transcript_id, "delivery": "clipboard"}
 
     def _watch_edits(
-        self, pasted: str, transcript_id: int, app: str | None, target: str | None
+        self,
+        pasted: str,
+        transcript_id: int,
+        app: str | None,
+        target: str | None,
+        *,
+        said: str | None = None,
     ) -> None:
         """Watch the field a dictation went into for fixes (field_watch.py), in the background; the
-        previous watch looks once more and ends."""
+        previous watch looks once more and ends. ``said``: the words of it that were dictated,
+        when the rest was copied: a change to that is no fix."""
 
         self._edit_watch.set()
         self.dictionary_offers.after_dictation()
@@ -7883,7 +7914,7 @@ class TalkiesService:
         def found(region: str) -> None:
             # Turned off since: what the field holds now is not looked at, let alone kept.
             if token == self._watch_token and self.config.behavior.learn_from_edits:
-                self._learn_from_edit(pasted, region, transcript_id, app)
+                self._learn_from_edit(pasted, region, transcript_id, app, said=said)
 
         def work() -> None:
             try:
@@ -7898,7 +7929,13 @@ class TalkiesService:
         threading.Thread(target=work, name="talkies-edits", daemon=True).start()
 
     def _learn_from_edit(
-        self, pasted: str, region: str, transcript_id: int, app: str | None
+        self,
+        pasted: str,
+        region: str,
+        transcript_id: int,
+        app: str | None,
+        *,
+        said: str | None = None,
     ) -> list[dict[str, Any]]:
         """Suggestions from a dictation as the user left it in the app; new ones are kept for
         Settings' Dictionary and History, and said in a notification."""
@@ -7912,6 +7949,8 @@ class TalkiesService:
             vocabulary_terms(self.config.transcription.initial_prompt, replacements),
             skipped=skipped,
         )
+        if said is not None:
+            pairs = [pair for pair in pairs if pair["heard"] in said]
         added = []
         with self._learned_lock:
             # A fix changed again meanwhile: only how it is now is offered.
@@ -8843,6 +8882,12 @@ class TalkiesService:
                     return self.stepback.step(1 if command == stepback.BACK else -1)
             except (ValueError, sqlite3.Error) as exc:
                 return {"ok": False, "error": str(exc)}
+        if command == while_talking.DROP:
+            # A click on a copy's chip. Outside the lock: refused as busy while the dictation
+            # before is transcribed, what the user took out would be pasted all the same.
+            copies = getattr(self.active, "copies", None)
+            which = str(request.get("copy", ""))
+            return {"ok": copies is not None and which.isdigit() and copies.drop(int(which))}
         if command in {"pause", "resume", "toggle_pause"}:
             # Outside the operation lock too: a pause means now, whatever else is under way.
             try:
@@ -9603,9 +9648,10 @@ class Daemon:
         if action == "cancel":
             self.service.begin({"command": action})
             return
+        command, _, which = action.partition(":")  # a chip of what was copied while talking
         threading.Thread(
             target=self.service.handle,
-            args=({"command": action},),
+            args=({"command": command, **({"copy": which} if which else {})},),
             name="talkies-pill-action",
             daemon=True,
         ).start()
@@ -9635,6 +9681,7 @@ class Daemon:
             setter = getattr(self.hotkeys, "set_correct_key", None)
             if setter is not None:
                 setter(self.service.config.behavior.correct_key)
+            self.hotkeys.copying = lambda: while_talking.watching(self.service.active)
             # A dictation can be ready to paste while the talk key is held for the next one.
             self.service.injector.wait_for_keys = self.hotkeys.wait_for_release
             self.hotkeys.start()

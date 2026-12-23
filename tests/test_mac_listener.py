@@ -12,6 +12,7 @@ from mac_keyboard import (
     ESCAPE,
     FLAGS_CHANGED,
     FN,
+    GENERIC,
     KEY_DOWN,
     NOTE_N,
     OPTION_R,
@@ -378,3 +379,51 @@ def test_the_listener_rests_between_keys(mac, listen):
     assert listener._until_tick() >= 0.5
     mac.press(FN)
     assert eventually(lambda: (FLAGS_CHANGED, FN) not in mac.to_app and listener.recording)
+
+
+# ---- copying while the talk key is held (while_talking.py) -----------------------------------
+
+COMMAND, SHIFT, KEY_C, KEY_X = 55, 56, 8, 7
+
+
+def _to_app(mac, code: int) -> int:
+    """The modifiers the app was given with the last press of ``code``."""
+
+    assert eventually(lambda: (KEY_DOWN, code) in mac.to_app)
+    last = max(i for i, sent in enumerate(mac.to_app) if sent == (KEY_DOWN, code))
+    return mac.flags_to_app[last]
+
+
+@pytest.mark.parametrize("key, name", [(OPTION_R, "Alt_R"), (FN, "Fn")])
+def test_command_c_with_the_talk_key_held_is_a_plain_copy(mac, listen, key, name) -> None:
+    listener, said = listen(hold_key=name)
+    listener.copying = lambda: True
+    mac.press(key)
+    assert eventually(lambda: said == ["start"])
+    mac.press(COMMAND)
+    mac.press(KEY_C)
+    assert _to_app(mac, KEY_C) & 0x9E0000 == 0x100000  # Command, and neither Fn nor Option
+    mac.release(KEY_C)
+    mac.press(KEY_X)
+    assert _to_app(mac, KEY_X) & GENERIC[key]  # every other key is as it was pressed
+    mac.release(KEY_X)
+    mac.release(COMMAND)
+    assert said == ["start"]  # and the dictation goes on
+    mac.release(key)
+    assert eventually(lambda: said == ["start", "stop"])
+
+
+def test_command_c_is_as_pressed_when_copies_go_nowhere_or_shift_is_held(mac, listen) -> None:
+    listener, said = listen(hold_key="Fn")
+    mac.press(FN)
+    assert eventually(lambda: said == ["start"])
+    mac.press(COMMAND)
+    mac.press(KEY_C)
+    assert _to_app(mac, KEY_C) & GENERIC[FN]
+    mac.release(KEY_C)
+    listener.copying = lambda: True
+    mac.press(SHIFT)
+    mac.to_app.clear()
+    mac.flags_to_app.clear()
+    mac.press(KEY_C)
+    assert _to_app(mac, KEY_C) & GENERIC[FN]
