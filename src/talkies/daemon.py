@@ -1691,7 +1691,10 @@ class TalkiesService:
         hear = with_another_try(self._pace.timed(engine), engine)
         if self.config.behavior.dictation_text == "pieces" or not whole.suits(engine):
             return LiveTranscript(path, hear)
-        return whole.WholeTranscript(path, hear, functools.partial(self._pace.expected, engine))
+        expected = functools.partial(self._pace.expected, engine)
+        if self.config.behavior.dictation_text == "whole":
+            return whole.WholeTranscript(path, hear, expected)
+        return whole.ReadyAtPauses(path, hear, expected, ready=lambda: bool(engine.loaded))
 
     def _finish_live(self, active: ActiveRecording) -> tuple[str, dict[str, Any]] | None:
         """The live transcript, finished; None when there was none or it failed."""
