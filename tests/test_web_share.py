@@ -116,3 +116,23 @@ return { page: S.page, open: shareSheet.open, land };
 """,
     )
     assert result == {"page": "settings", "open": False, "land": "destination-new"}
+
+
+def test_the_keys_are_never_left_on_close(tmp_path: Path) -> None:
+    """Return would shut the sheet: while the notes load, and after a click in the Mac's window,
+    which doesn't focus a button by itself."""
+    result = run_page(
+        tmp_path,
+        SHEET
+        + """
+const opening = openShare(shownItem());
+const loading = document.activeElement === shareSheet;
+await opening;
+const chip = shareSheet.querySelector('[data-focus="share-mine"]');
+chip.closest = () => chip;
+for (const heard of [shareSheet.listeners.click].flat()) heard({ target: chip });
+await H.advance(0);
+return { loading, clicked: document.activeElement?.dataset?.focus };
+""",
+    )
+    assert result == {"loading": True, "clicked": "share-mine"}
