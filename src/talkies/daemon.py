@@ -795,6 +795,10 @@ class TalkiesService:
         recovered = self.store.recover_orphaned_audio(data_dir() / "recordings")
         if recovered:
             LOG.warning("Recovered %d untranscribed recording(s) into history", len(recovered))
+        for row in filter(None, map(self.store.get, recovered)):
+            outbound.saved(
+                row["id"], started_at=row["created_at"], get=self.store.get, followed=True
+            )
         self._last_audio_prune = time.monotonic()
         self.active: ActiveRecording | None = None
         self._operation_lock = threading.Lock()
@@ -2676,6 +2680,23 @@ class TalkiesService:
             if self.active is not active:
                 # Answered by now, or never: the agent isn't left waiting.
                 self.questions.settle(active.question, cancelled=cancelled)
+                if not active.history_saved:  # not even a row to transcribe it again from
+                    self._number_trips(active, None)
+
+    def _number_trips(self, active: ActiveRecording, transcript_id: int | None) -> None:
+        """What left this computer about a recording before it was in History (its rewrite, its
+        chat) points to its row; None: it couldn't be saved, and the record says so."""
+
+        followed = active.mode != "dictation"  # an assistant may have read it as it went
+        if transcript_id is None:
+            outbound.lost(active.started_at, followed=followed)
+        else:
+            outbound.saved(
+                transcript_id,
+                started_at=active.started_at,
+                get=self.store.get,
+                followed=followed,
+            )
 
     def _save_failed_recording(
         self,
@@ -2723,6 +2744,7 @@ class TalkiesService:
             app_name=active.app_name,
         )
         active.history_saved = True
+        self._number_trips(active, key)
         with contextlib.suppress(OSError):
             recording_sidecar(path).unlink(missing_ok=True)
         LOG.warning(
@@ -2931,9 +2953,11 @@ class TalkiesService:
         polish: bool = False,
         announce: bool = True,
         profile: CleanupProfile | None = None,
+        item: tuple[int | None, str] | None = None,
     ) -> Rewrite | None:
         """The dictation rewritten before it is pasted, by the edit provider; None when nothing
-        asks for it (no model is asked anything then).
+        asks for it (no model is asked anything then). ``item``: the dictation, for the record of
+        what left this computer (_left_item).
 
         One rewrite at most, the first of: the transform whose shortcut was held while it was
         said; the instruction saved for its app (Rewrite by app); the Polished cleanup level.
@@ -2986,12 +3010,12 @@ class TalkiesService:
                 clean=_strip_fences,
                 cloud=cloud,
                 cancel=edit.cancel,
-                gate=(about := outbound.about(edit.gate, "rewrite", words=outbound.words(text))),
+                gate=outbound.about(
+                    edit.gate, "rewrite", words=outbound.words(text), items=[item] if item else []
+                ),
                 system=EDIT_SYSTEM if explicit else TRANSFORM_SYSTEM,
                 record=extra,
             )
-        if about.row:  # sent: the record points to the dictation once it is saved
-            result.metadata["left"] = about.row
         if result.fallback:
             LOG.info(
                 "Not rewritten for %s: %s", app, result.metadata.get("error") or result.fallback
@@ -3070,12 +3094,13 @@ class TalkiesService:
         prompt: str,
         *,
         label: str,
+        started_at: datetime,
         timeout: float = COMMAND_TIMEOUT,
         edit: _Edit | None = None,
     ) -> tuple[str, dict[str, Any]]:
-        """One edit asked for by the user (Command Mode, a transform of the selection): the
-        reply and who gave it. Raises ValueError with what the pill and the caller should say,
-        or EditCancelled."""
+        """One edit asked for by the user (Command Mode, a transform of the selection), begun at
+        ``started_at``: the reply and who gave it. Raises ValueError with what the pill and the
+        caller should say, or EditCancelled."""
 
         behavior = self.config.behavior
         chosen, cloud = self._cloud_choice()
@@ -3085,11 +3110,10 @@ class TalkiesService:
             raise ValueError(f"{name} isn't installed: choose another way to edit text in Settings")
         if cloud is not None:
             who = {"model": cloud.name, "server": cloud.program, "destination": cloud.company}
-            about = outbound.about(None, "edit")
-
-            def work(gate: Any) -> str:
-                about.gate = gate
-                return cloud.complete(system, prompt, timeout=timeout, gate=about)
+            began = [outbound.recording(started_at)]
+            work: Callable[[Any], str] = lambda gate: cloud.complete(  # noqa: E731
+                system, prompt, timeout=timeout, gate=outbound.about(gate, "edit", items=began)
+            )
 
             label = f"{label} with {cloud.name}"
         else:
@@ -3097,11 +3121,7 @@ class TalkiesService:
             if local is None:
                 raise ValueError("No local model is running (Ollama, LM Studio)")
             who = {"model": local.model, "server": local.server}
-            about = None
-
-            def work(gate: Any) -> str:
-                return chat(local, system, prompt, timeout=timeout)
-
+            work = lambda _gate: chat(local, system, prompt, timeout=timeout)  # noqa: E731
         with self._editing(label, edit=edit) as edit:
             cancel = edit.cancel
             try:
@@ -3115,8 +3135,6 @@ class TalkiesService:
         reply = _strip_fences(reply)
         if not reply.strip():
             raise ValueError("The model gave no answer")
-        if about is not None and about.row:  # for outbound.saved, once it is in History
-            who["left"] = about.row
         return reply, who
 
     def transform_transcript(self, transcript_id: int, action: str) -> dict[str, Any]:
@@ -3165,6 +3183,7 @@ class TalkiesService:
                 transform=held,
                 polish=kind == "polish",
                 announce=False,
+                item=_left_item(row),
             )
             assert result is not None
             if result.fallback:
@@ -3183,8 +3202,6 @@ class TalkiesService:
             note_path=None,
             keep=tuple(key for key in metadata if key != "transform"),
         )
-        if action != "undo":
-            outbound.saved(transcript_id, rewrite=record, get=self.store.get)
         return {"ok": True, "transcript_id": transcript_id, "text": text}
 
     def update_transform(self, app: str, instruction: str | None) -> dict[str, Any]:
@@ -3347,7 +3364,11 @@ class TalkiesService:
             return {"ok": False, "error": message}
         try:
             result, who = self._edit_text(
-                EDIT_SYSTEM, command_prompt(instruction, selection), label=name, edit=edit
+                EDIT_SYSTEM,
+                command_prompt(instruction, selection),
+                label=name,
+                started_at=started_at,
+                edit=edit,
             )
         except EditCancelled:
             publish({"kind": "quiet", "message": "Cancelled", "detail": "Nothing changed"})
@@ -3375,7 +3396,7 @@ class TalkiesService:
             duration_seconds=(datetime.now().astimezone() - started_at).total_seconds(),
             app_name=app,
         )
-        outbound.saved(transcript_id, rewrite=who, get=self.store.get)
+        outbound.saved(transcript_id, started_at=started_at, get=self.store.get)
         error = None
         self._typed = None  # the app's text changed: no spoken edit of the dictation before
         paste = self.config.behavior.paste
@@ -4388,7 +4409,10 @@ class TalkiesService:
         heard = time.perf_counter() - clock
         try:
             result, who = self._edit_text(
-                COMMAND_SYSTEM, command_prompt(instruction, selection), label="Working on it"
+                COMMAND_SYSTEM,
+                command_prompt(instruction, selection),
+                label="Working on it",
+                started_at=active.started_at,
             )
         except EditCancelled:
             publish({"kind": "quiet", "message": "Cancelled", "detail": "Nothing changed"})
@@ -4423,7 +4447,7 @@ class TalkiesService:
             duration_seconds=(datetime.now().astimezone() - active.started_at).total_seconds(),
             app_name=active.app_name,
         )
-        outbound.saved(transcript_id, rewrite=who, get=self.store.get)
+        outbound.saved(transcript_id, started_at=active.started_at, get=self.store.get)
         error = None
         self._typed = None  # the app's text changed: no spoken edit of the dictation before
         paste = self.config.behavior.paste

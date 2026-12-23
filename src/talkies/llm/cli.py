@@ -365,8 +365,6 @@ def run_cli(
             raise SendingOff(str(exc)) from None
         raise
     going.stop = kill
-    if isinstance(gate, outbound.About):
-        gate.row = going.row
     timer = threading.Timer(timeout, expire)
     timer.daemon = True
     writer = threading.Thread(target=feed, name="talkies-llm-stdin", daemon=True)

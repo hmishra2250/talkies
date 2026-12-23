@@ -143,6 +143,7 @@ def check(trip: Trip) -> None:
 
 
 def _columns(trip: Trip) -> dict[str, Any]:
+    _unnumbered.update(made for item, made in trip.items if item is None)
     return {
         "kind": trip.kind,
         "who": trip.who,
@@ -256,30 +257,40 @@ def item(row: Any) -> ledger.Item:
 
 
 def recording(started_at: Any) -> ledger.Item:
-    """The reference to what is being recorded now, until ``saved`` gives its number."""
+    """The reference to what is being recorded now, or an edit under way: by its start, until
+    ``saved`` gives its number in History."""
 
     return None, started_at if isinstance(started_at, str) else started_at.isoformat()
 
 
-def saved(
-    transcript_id: int, *, started_at: Any = None, rewrite: Any = None, get: Callable[[int], Any]
-) -> None:
-    """A recording is in History now: what was sent about it while it had no number (its chat,
-    an assistant reading along, the rewrite before it was pasted) points to it. Never raises."""
+_unnumbered: set[str] = set()  # starts of recordings this process wrote trips about
 
+
+def saved(
+    transcript_id: int, *, started_at: Any, get: Callable[[int], Any], followed: bool = False
+) -> None:
+    """A recording is in History now, as said, or as one to transcribe again: what was sent
+    about it before (its rewrite, its chat) points to it. ``followed``: other processes may have
+    written about it too (an assistant reading along through MCP). Never raises."""
+
+    _number(started_at, followed, lambda: (transcript_id, str(get(transcript_id)["created_at"])))
+
+
+def lost(started_at: Any, *, followed: bool = False) -> None:
+    """The recording couldn't be saved at all, though words of it may have left: the page says
+    so where it would have linked to it. Nothing to do when ``saved`` was called. Never raises."""
+
+    _number(started_at, followed, lambda: (ledger.LOST, recording(started_at)[1]))
+
+
+def _number(started_at: Any, followed: bool, number: Callable[[], tuple[int, str]]) -> None:
+    started = recording(started_at)[1]
+    if not followed and started not in _unnumbered:
+        return  # nothing was sent about it: a dictation doesn't wait for the record
+    _unnumbered.discard(started)
     try:
-        row = rewrite.get("left") if isinstance(rewrite, dict) else None
-        if started_at is None and not row:
-            return
-        made = get(transcript_id)
-        if made is not None:
-            ledger.link(
-                transcript_id,
-                str(made["created_at"]),
-                started=recording(started_at)[1] if started_at is not None else "",
-                rows=[int(row)] if row else [],
-            )
-    except Exception as exc:  # noqa: BLE001 - the recording is saved; only the link is missing
+        ledger.link(started, *number())
+    except Exception as exc:  # noqa: BLE001 - what is in History stays; only the link is missing
         LOG.warning("Couldn't link a trip to its recording: %s", exc)
 
 
@@ -288,13 +299,12 @@ def saved(
 
 class About:
     """The gate a cloud program's run passes just before the prompt is written to it
-    (llm.cli.run_cli), with what the run is for. ``row`` is its row in the record after."""
+    (llm.cli.run_cli), with what the run is for."""
 
     def __init__(self, gate: Any, why: str, count: int, what: str, items: Any) -> None:
         self.gate = gate
         self.why, self.words, self.what = why, count, what
         self.items = tuple(items)
-        self.row = 0
 
     def __call__(self, kill: Callable[[], None]) -> Callable[[], None]:
         return self.gate(kill) if self.gate is not None else lambda: None
@@ -523,14 +533,14 @@ def page(
     for entry in (entry for row in rows for entry in row["items"]):
         key = (entry["id"], entry["made"])
         if key not in known:
-            found = get(entry["id"]) if entry["id"] is not None else None
+            found = get(entry["id"]) if entry["id"] else None
             # Its number may have gone to a later recording since it was deleted.
             here_now = found is not None and str(found.get("created_at")) == entry["made"]
             known[key] = (
                 {"title": title(found), "mode": found.get("mode")} if here_now else {"gone": True}
             )
         entry.update(known[key])
-        if entry["id"] is None:
+        if not entry["id"]:
             entry.pop("gone", None)
-            entry["unsaved"] = True
+            entry["lost" if entry["id"] == ledger.LOST else "unsaved"] = True
     return {**summary(), "trips": rows, "more": more}

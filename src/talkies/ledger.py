@@ -35,9 +35,10 @@ UNSENT = "unsent"  # nothing left: it couldn't connect, or was stopped first
 BLOCKED = "blocked"  # nothing left: "Never send anything" is on
 UNKNOWN = "unknown"  # Talkies stopped while it was going: it may have left
 
-# A recording an item stands for: (History's number, when it was made). The number is None while
-# it is still being recorded, and the time is then when it started (see link).
+# A recording an item stands for: (History's number, when it was made). The number is None until
+# the recording has one, and the time is then when it started (see link).
 Item = tuple[int | None, str]
+LOST = 0  # the number of one that never got any: it couldn't be saved. History's begin at 1
 
 WAIT_SECONDS = 3.0  # for another process writing at the same moment
 SCHEMA = """
@@ -192,17 +193,17 @@ def end(row: int, state: str) -> None:
         db.execute("UPDATE trips SET state = ?, until = ? WHERE id = ?", (state, now(), row))
 
 
-def link(item: int, made: str, *, started: str = "", rows: Iterable[int] = ()) -> None:
-    """A recording got its number in History: the trips made while it was being recorded
-    (``started``), and those in ``rows``, are about it."""
+def link(started: str, item: int, made: str) -> None:
+    """The recording that began at ``started`` got its number in History, or LOST: the trips
+    made about it before that point to it. To the second, as History keeps the start of one
+    recovered after a crash; two never begin in the same one."""
 
     with connect() as db:
-        if started:
-            db.execute(
-                "UPDATE items SET item = ?, made = ? WHERE item IS NULL AND made = ?",
-                (item, made, started),
-            )
-        db.executemany("INSERT INTO items VALUES (?, ?, ?)", [(row, item, made) for row in rows])
+        db.execute(
+            "UPDATE items SET item = ?, made = ? WHERE item IS NULL "
+            "AND substr(made, 1, 19) = substr(?, 1, 19)",
+            (item, made, started),
+        )
 
 
 def settle() -> None:

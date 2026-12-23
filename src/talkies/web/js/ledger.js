@@ -132,6 +132,15 @@ function tripEnd(trip) {
   return "";
 }
 
+// What it was about, where History has no row to open: words that left are listed all the same.
+function tripMissing(trip, items) {
+  const never = items.some((item) => item.lost);
+  if (!never && !items.some((item) => item.unsaved)) return "";
+  if (trip.why === "edit") return trip.state === "going" ? "" : "The edit isn’t in History";
+  if (trip.why === "rewrite") return never ? "The dictation itself couldn’t be saved" : "A dictation that isn’t in History yet";
+  return never ? "The recording itself couldn’t be saved" : "A recording that wasn’t saved, or is still going";
+}
+
 function tripRow(trip) {
   const items = trip.items || [];
   const shown = items.filter((item) => item.title);
@@ -145,7 +154,8 @@ function tripRow(trip) {
   const links = shown.slice(0, 5).map((item) => `<button type="button" class="link" data-action="open-item" data-id="${Number(item.id)}">${esc(item.title)}, ${esc(shortWhen(item.made))}</button>`);
   if (shown.length > 5) links.push(`and ${fmt(shown.length - 5)} more`);
   if (gone) links.push(gone === 1 ? "An item deleted since" : `${fmt(gone)} items deleted since`);
-  if (items.some((item) => item.unsaved)) links.push("A recording that wasn’t saved, or is still going");
+  const missing = tripMissing(trip, items);
+  if (missing) links.push(missing);
   const end = tripEnd(trip);
   const stopped = trip.state === "blocked" || trip.state === "unsent";
   return `<div class="row trip${stopped ? " dim" : ""}"><span><span class="say">${esc(trip.who)}${esc(via)}</span><span class="app-n">${esc(about)}</span>${
