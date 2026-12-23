@@ -4920,9 +4920,10 @@ class TalkiesService:
             hearing.last_word(self, active)
         if active.hearing is not None:
             active.hearing.stop()
-        self.speakers.restore()
-        if self.config.behavior.sound_cues:
-            self.speakers.play("stop")
+        with contextlib.suppress(RuntimeError):  # no thread to be had: see stop_capture
+            self.speakers.restore()
+            if self.config.behavior.sound_cues:
+                self.speakers.play("stop")
         if active.clock is not None:
             active.clock.stop()
         try:
@@ -4933,10 +4934,10 @@ class TalkiesService:
             active.transcriber = self.transcriber
             return path
         finally:
+            self.active = None  # first: whatever fails below, nothing is recorded any more
             if active.live is not None:
                 active.live.cancel()
             self._stop_speakers(active)
-            self.active = None
 
     def _finish_command(
         self, active: ActiveRecording, path: Path, clock: float, *, cancelled: bool
