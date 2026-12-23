@@ -7,6 +7,12 @@
 //   swiftc -O systap.swift -o talkies-systap
 //   talkies-systap               stream PCM to stdout
 //   talkies-systap --preflight   print authorized | denied | undetermined, without prompting
+//   talkies-systap --test S      S seconds of samples that count up, through all but the tap
+//
+// "started host_ns=N" on stderr, before the first sample, is that sample's moment on the clock of
+// CLOCK_UPTIME_RAW and Python's time.monotonic(); every later one is N plus its place in the
+// stream, however slowly the stream is read. Writing has a queue of its own: when it shared the
+// capture's, a reader that wasn't ready yet (a microphone still opening) held the capture up.
 //
 // The first capture asks for "System Audio Recording" permission. macOS asks the responsible
 // app (Talkies, which launched us), and until the user answers no audio arrives. A keep-alive
@@ -89,6 +95,9 @@ var size = UInt32(MemoryLayout<AudioObjectID>.size)
 var status = AudioObjectGetPropertyData(
     AudioObjectID(kAudioObjectSystemObject), &translate, UInt32(MemoryLayout<pid_t>.size),
     &ownPid, &size, &ownObject)
+let testSeconds = CommandLine.arguments.firstIndex(of: "--test").flatMap {
+    Double(CommandLine.arguments.dropFirst($0 + 1).first ?? "")
+}
 let excluded: [AudioObjectID] = status == 0 && ownObject != kAudioObjectUnknown ? [ownObject] : []
 
 // ---- 1. a private, global tap ------------------------------------------------------------------
@@ -98,13 +107,20 @@ description.isPrivate = true
 description.muteBehavior = .unmuted
 description.name = "Talkies meeting audio"
 var tap = AudioObjectID(kAudioObjectUnknown)
-status = AudioHardwareCreateProcessTap(description, &tap)
+status = testSeconds == nil ? AudioHardwareCreateProcessTap(description, &tap) : 0
 if status != 0 { fail("could not create the process tap", status) }
 
 var formatAddress = address(kAudioTapPropertyFormat)
 var streamFormat = AudioStreamBasicDescription()
 size = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
-status = AudioObjectGetPropertyData(tap, &formatAddress, 0, nil, &size, &streamFormat)
+if testSeconds == nil {
+    status = AudioObjectGetPropertyData(tap, &formatAddress, 0, nil, &size, &streamFormat)
+} else {
+    streamFormat = AudioStreamBasicDescription(
+        mSampleRate: 16000, mFormatID: kAudioFormatLinearPCM,
+        mFormatFlags: kAudioFormatFlagsNativeFloatPacked, mBytesPerPacket: 4, mFramesPerPacket: 1,
+        mBytesPerFrame: 4, mChannelsPerFrame: 1, mBitsPerChannel: 32, mReserved: 0)
+}
 if status != 0 { AudioHardwareDestroyProcessTap(tap); fail("could not read the tap format", status) }
 
 // ---- 2. a private aggregate device holding the tap ---------------------------------------------
@@ -120,7 +136,9 @@ let aggregateDescription: [String: Any] = [
     ],
 ]
 var aggregate = AudioObjectID(kAudioObjectUnknown)
-status = AudioHardwareCreateAggregateDevice(aggregateDescription as CFDictionary, &aggregate)
+if testSeconds == nil {
+    status = AudioHardwareCreateAggregateDevice(aggregateDescription as CFDictionary, &aggregate)
+}
 if status != 0 { AudioHardwareDestroyProcessTap(tap); fail("could not create the aggregate device", status) }
 
 func release() {
@@ -153,14 +171,34 @@ var convertedSamples = 0
 var nonzeroSamples = 0
 var lastReport = started
 
+// Only this queue waits for the reader. What it hasn't written yet stays in memory, 32 kB for
+// each second the reader is behind; past ten minutes the reader is gone for good.
+let writing = DispatchQueue(label: "talkies.systap.writing", qos: .userInitiated)
+let waiting = UnsafeMutablePointer<Int64>.allocate(capacity: 1)  // bytes; atomic
+waiting.initialize(to: 0)
+
 func write(_ data: Data) {
-    do {
-        try stdout.write(contentsOf: data)
-    } catch {
-        exit(0)  // Talkies closed the pipe: the recording is over
-    }
+    if written == 0 { log("started host_ns=\(started.uptimeNanoseconds)") }
     written += data.count / 2
     lastWrite = DispatchTime.now()
+    guard OSAtomicAdd64Barrier(Int64(data.count), waiting) < 600 * 32000 else {
+        fail("nothing has read the audio for ten minutes")
+    }
+    writing.async {
+        do {
+            try stdout.write(contentsOf: data)
+        } catch {
+            exit(0)  // Talkies closed the pipe: the recording is over
+        }
+        OSAtomicAdd64Barrier(-Int64(data.count), waiting)
+    }
+}
+
+/// Silence up to where sound captured at `host` (nanoseconds) belongs, before it is written.
+func catchUp(to host: UInt64) {
+    guard host > started.uptimeNanoseconds else { return }
+    let short = Int(Double(host - started.uptimeNanoseconds) / 1e9 * 16000) - written
+    if short > 1600 { write(Data(count: short * 2)) }  // 0.1 s: never for clocks drifting apart
 }
 
 // Follow the tap's format when the output device changes, on the same queue as the IO block.
@@ -177,8 +215,11 @@ AudioObjectAddPropertyListenerBlock(tap, &formatAddress, queue) { _, _ in
     log("output format changed: \(format)")
 }
 
-var ioProc: AudioDeviceIOProcID?
-status = AudioDeviceCreateIOProcIDWithBlock(&ioProc, aggregate, queue) { _, input, _, _, _ in
+var timebase = mach_timebase_info_data_t()
+mach_timebase_info(&timebase)
+
+/// One buffer from the tap, on `queue`.
+func receive(_ input: UnsafePointer<AudioBufferList>, _ time: AudioTimeStamp) {
     // Even a zero-filled or unusable buffer proves the callback is still running.
     watchdog.observed(at: Double(DispatchTime.now().uptimeNanoseconds) / 1e9)
     callbacks += 1
@@ -203,7 +244,16 @@ status = AudioDeviceCreateIOProcIDWithBlock(&ioProc, aggregate, queue) { _, inpu
         nonzeroSamples += UnsafeBufferPointer(start: samples[0], count: count).reduce(0) {
             $0 + ($1 == 0 ? 0 : 1)
         }
+        if time.mFlags.contains(.hostTimeValid) {
+            catchUp(to: time.mHostTime * UInt64(timebase.numer) / UInt64(timebase.denom))
+        }
         write(Data(bytes: samples[0], count: count * 2))
+    }
+}
+var ioProc: AudioDeviceIOProcID?
+if testSeconds == nil {
+    status = AudioDeviceCreateIOProcIDWithBlock(&ioProc, aggregate, queue) { _, input, time, _, _ in
+        receive(input, time.pointee)
     }
 }
 if status != 0 { release(); fail("could not attach to the aggregate device", status) }
@@ -248,7 +298,30 @@ keepAlive.setEventHandler {
 }
 keepAlive.resume()
 
-status = AudioDeviceStart(aggregate, ioProc)
+if let testSeconds {
+    // Buffers of 10 ms at a device's pace, each sample its place in the stream (1 to 32767).
+    let first = Double(DispatchTime.now().uptimeNanoseconds)
+    Thread.detachNewThread {
+        let data = UnsafeMutablePointer<Float>.allocate(capacity: 160)
+        for block in 0..<Int(testSeconds * 100) {
+            let at = first + Double(block) * 1e7
+            while Double(DispatchTime.now().uptimeNanoseconds) < at + 1e7 { usleep(1000) }
+            for index in 0..<160 { data[index] = Float((block * 160 + index) % 32767 + 1) / 32768 }
+            var list = AudioBufferList(
+                mNumberBuffers: 1,
+                mBuffers: AudioBuffer(mNumberChannels: 1, mDataByteSize: 640, mData: data))
+            var time = AudioTimeStamp()
+            time.mFlags = .hostTimeValid
+            time.mHostTime = UInt64(at) * UInt64(timebase.denom) / UInt64(timebase.numer)
+            queue.sync { receive(&list, time) }
+        }
+        queue.sync { log("done written=\(written)") }
+        writing.sync {}
+        exit(0)
+    }
+} else {
+    status = AudioDeviceStart(aggregate, ioProc)
+}
 if status != 0 { release(); fail("could not start capturing", status) }
 
 // ---- 4. run until stopped ----------------------------------------------------------------------
@@ -256,7 +329,13 @@ for stopSignal in [SIGINT, SIGTERM] {
     signal(stopSignal, SIG_IGN)
     let source = DispatchSource.makeSignalSource(signal: stopSignal, queue: .main)
     source.setEventHandler {
-        exit(0)  // the private tap and device go with the process; stopping them can block
+        // The private tap and device go with the process: stopping them can block. What was
+        // captured until now is written first, for as long as someone reads it.
+        queue.async {
+            log("done written=\(written)")
+            writing.async { exit(0) }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { exit(0) }
     }
     source.resume()
     _ = Unmanaged.passRetained(source)

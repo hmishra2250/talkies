@@ -155,6 +155,34 @@ def test_a_written_decision_is_matched_to_where_it_was_said(store: TranscriptSto
     assert "not proof" in text_of(result)
 
 
+def test_decisions_in_hindi_and_about_short_names_are_matched_too(store: TranscriptStore) -> None:
+    lines = [
+        (5, "you", "चलो शुरू करते हैं। Let's go."),
+        (40, "them-1", "लॉन्च की तारीख सोमवार रहेगी।"),
+        (90, "them-2", "The worker moves to Go, the parser stays in C++."),
+        (130, "you", "Anything else before we go?"),
+    ]
+    items = ("लॉन्च सोमवार को होगा", "Worker in Go", "Keep C++ for the parser")
+    save(store, lines, summary="## Decisions\n" + "".join(f"- {item}\n" for item in items))
+    (found,) = call(store, "get_decisions")["structuredContent"]["meetings"]
+    assert [item.get("at") for item in found["items"]] == ["00:40", "01:30", "01:30"]
+
+
+def test_a_name_written_as_one_word_is_matched_where_it_was_heard_as_two(
+    store: TranscriptStore,
+) -> None:
+    lines = [
+        (5, "you", "Shall we start with the billing?"),
+        (40, "them-1", "We retire the auth service once everyone has moved."),
+        (90, "them-2", "The sign up page should be simpler."),
+        (130, "you", "Let's go with node js for the worker."),
+    ]
+    items = ("Retire auth-service", "Simplify the sign-up page", "Node.js for the worker")
+    save(store, lines, summary="## Decisions\n" + "".join(f"- {item}\n" for item in items))
+    (found,) = call(store, "get_decisions")["structuredContent"]["meetings"]
+    assert [item.get("at") for item in found["items"]] == ["00:40", "01:30", "02:10"]
+
+
 def test_action_items_have_their_owner_and_leave_out_the_ticked(store: TranscriptStore) -> None:
     save(store, summary=WRITE_UP)
     result = call(store, "get_action_items")
@@ -386,6 +414,26 @@ def test_claude_code_and_codex_get_the_marked_text_alone(store: TranscriptStore)
             assert mcp.BEGIN_MARKER in text_of(result)
     for name, arguments in calls:
         assert "structuredContent" in call(store, name, arguments, client="something-else")
+
+
+def test_short_timed_lines_are_in_the_text_they_get(store: TranscriptStore) -> None:
+    said = (
+        "The importer reads one row at a time now, which is slower but safe.",
+        "The old one read the whole file first, and fell over on the large ones.",
+    )
+    meeting = save(store, [(10, "them-1", said[0]), (16, "them-1", said[1])])
+    for client in ("claude-code", "something-else"):
+        asked = {"id": meeting}
+        body, _ = between(text_of(call(store, "get_transcript", asked, client=client)))
+        assert f"[00:10] Priya: {said[0]} {said[1]}" in body
+        body, _ = between(
+            text_of(call(store, "get_transcript", {**asked, "lines": True}, client=client))
+        )
+        assert f"[00:10] Priya: {said[0]}\n[00:16] Priya: {said[1]}" in body
+    # Times that were not kept are not made up.
+    store.update_text(meeting, "Corrected by hand.")
+    body, _ = between(text_of(call(store, "get_transcript", {"id": meeting, "lines": True})))
+    assert "Corrected by hand." in body and "[00:" not in body
 
 
 def test_a_transcript_is_not_sent_twice(store: TranscriptStore) -> None:

@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Print draft release notes: how to install each file, and what changed since the release before,
+# from the commits' subjects. The owner edits them on GitHub before publishing.
+#
+#   scripts/release-notes.sh TAG FOLDER      FOLDER: the release's files
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+TAG="${1:?release-notes.sh needs a tag}"
+FOLDER="${2:?release-notes.sh needs the folder of files}"
+name() { (cd "$FOLDER" && find . -maxdepth 1 -name "$1" | sed 's|^\./||' | sort | head -1); }
+signed="$(name "Talkies-*-arm64.dmg")"
+adhoc="$(name "Talkies-*-arm64-adhoc.dmg")"
+deb="$(name "talkies_*_amd64.deb")"
+
+echo "## What changed"
+echo
+previous="$(git describe --tags --abbrev=0 --match 'v*' "$TAG^" 2>/dev/null || true)"
+if [[ -n "$previous" ]]; then
+  git log --no-merges --reverse --format='- %s' "$previous..$TAG"
+else
+  echo "The first release."
+fi
+echo
+echo "## Installing"
+if [[ -n "$signed" ]]; then
+  printf '\n**Mac** (Apple Silicon, macOS 14.2 or later): download `%s`, open it, and drag Talkies to Applications.\n' "$signed"
+elif [[ -n "$adhoc" ]]; then
+  printf '\n**Mac** (Apple Silicon, macOS 14.2 or later): download `%s`, open it, and drag Talkies to Applications. ' "$adhoc"
+  printf 'This build is not signed by a developer registered with Apple, so macOS blocks it the first time: click Done, then open System Settings, Privacy & Security, and click Open Anyway. It cannot update itself.\n'
+fi
+if [[ -n "$deb" ]]; then
+  printf '\n**Ubuntu 24.04** (GNOME, x86_64): download `%s`, then run `sudo apt install ./%s` in the folder it is in.\n' "$deb" "$deb"
+fi
+printf '\nThe first time, Talkies offers to download a speech model. After that, transcribing needs no internet.\n'
+printf '\nTo check a download, compare `shasum -a 256 FILE` with `SHA256SUMS.txt`. `THIRD-PARTY-LICENCES-*.txt` lists what each package carries, and `sbom.cdx.json` the same for tools.\n'

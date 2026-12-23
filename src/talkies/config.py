@@ -53,8 +53,9 @@ class AudioConfig:
     microphone: str = "auto"
     sample_rate: int = 16000
     channels: int = 1
-    # "auto": the ffmpeg binary where there is one, else (macOS) PyAV in-process. "ffmpeg" or
-    # "pyav" picks one; the TALKIES_RECORDER environment variable overrides this.
+    # "auto": the ffmpeg program on Linux, Talkies' own microphone helper on a Mac (mic.py).
+    # "ffmpeg" or "pyav" picks one (on a Mac, ffmpeg loses about a tenth of the sound); the
+    # TALKIES_RECORDER environment variable overrides this.
     recorder: str = "auto"
 
 
@@ -107,6 +108,10 @@ class BehaviorConfig:
     # "calendar" records the calls the calendar confirms (an event under way whose call link is
     # that app's) as "auto" does and offers the rest; with the calendar off, as "notify".
     meeting_detection: str = "notify"
+    # Calls recorded by themselves whatever ``meeting_detection`` says (unless it is "off"):
+    # their names, with commas ("Zoom, Google Meet"). Empty until the user names one here or
+    # says yes to "Always record Zoom calls" on the pill, offered once (callwatch.py).
+    always_record: str = ""
     # A meeting recording running when its call ends stops then, however it was started.
     stop_with_call: bool = True
     # The live panel (a small window over the call: the live transcript and the meeting's
@@ -245,6 +250,9 @@ class BehaviorConfig:
     # and add to its typed notes. Off: the server only reads. Never for a private or discarded
     # meeting, and always through the daemon (mcp.py).
     mcp_allow_changes: bool = False
+    # Ask GitHub once a day whether there is a newer Talkies, and say so when there is
+    # (updater.py). Off: Talkies asks only when the user does. Nothing is ever downloaded unasked.
+    check_for_updates: bool = False
     # Let coding agents using that server ask one question at a time, shown on the pill and
     # answered by holding the talk key (questions.py). Off: the tool isn't there.
     mcp_ask_by_voice: bool = False
@@ -300,6 +308,7 @@ SWITCHES = (
     "vad_filter",
     "offline",
     "mcp_allow_changes",
+    "check_for_updates",
     "mcp_ask_by_voice",
     "never_send",
 )
@@ -332,6 +341,7 @@ NUMBERS: dict[str, tuple[str, type, float, float]] = {
 }
 # A line of text, at most this long.
 TEXTS: dict[str, int] = {
+    "always_record": 200,
     "notes_model_url": 300,
     "notes_model": 200,
     "notes_provider_model": 200,
@@ -490,6 +500,8 @@ live_transcription = true
 # "calendar" records calls your calendar has a meeting for and offers the others (needs
 # calendar_names; without it, as "notify").
 meeting_detection = "notify"
+# Calls to record by themselves whatever is chosen above: "Zoom, Google Meet".
+always_record = ""
 # Stop a meeting recording when the call it records ends (when calls are detected).
 stop_with_call = true
 # Open the live panel (the live transcript and the meeting's chat, over the call) when a
@@ -579,6 +591,9 @@ check_edits = true
 # Anthropic or OpenAI. Private dictations and meetings never have one.
 shadow_provider = ""
 shadow_model = ""
+# Ask GitHub once a day whether there is a newer Talkies. Off, Talkies asks only when you do
+# (Settings, Updates, or `talkies update`). Nothing is downloaded either way until you say so.
+check_for_updates = false
 # Nothing leaves this computer while this is true, whatever else is chosen here: no Claude Code
 # or Codex, no send to Slack, Notion or a webhook, no assistant reading through MCP, no calendar
 # address, no download. What has left is listed in the window under "What left this computer".

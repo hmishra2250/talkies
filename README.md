@@ -605,7 +605,8 @@ Known limits:
 - **Meetings:** the microphone and output chosen when a meeting starts are the ones recorded.
   "You" and "Them" come from the louder channel while live; the labels people on the call get
   during it are replaced by a more careful pass after it. A reply of a word or two over someone else stays in their
-  line. FaceTime calls aren't detected; record them from the menu bar.
+  line. FaceTime calls are only
+  offered, never recorded by themselves.
 - **Calendar:** macOS reads Calendar's accounts through EventKit; Linux reads GNOME Calendar's
   through Evolution Data Server; both can use an iCal address or `.ics` file instead. The
   iCalendar reader covers common recurring rules and time zones, not all of them

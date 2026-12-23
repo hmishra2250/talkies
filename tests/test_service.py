@@ -3645,6 +3645,29 @@ def test_a_failed_transcription_stores_the_recording_length(tmp_path: Path, monk
     assert 1.0 <= failed["duration_seconds"] < 1.2
 
 
+@pytest.mark.parametrize("mode", ["meeting", "note"])
+def test_a_no_to_the_microphone_question_is_said_while_it_records(
+    tmp_path: Path, monkeypatch, mode: str
+) -> None:
+    instance = service(tmp_path, monkeypatch)
+    notes: list[tuple[str, str]] = []
+    monkeypatch.setattr("talkies.daemon.publish", lambda _event: None)
+    monkeypatch.setattr(
+        "talkies.daemon.notify", lambda title, body="", **_k: notes.append((title, body))
+    )
+    instance.recorder.endings = []
+    instance.handle({"command": "start", "mode": mode})
+    begun = instance.active.started_at.timestamp()
+    instance.recorder.refusal = "Not allowed. Turn it on in Settings."
+    instance.recorder.endings.append({"input": "microphone", "at": None, "error": "refused"})
+    instance.check_recording(now=begun + 2.0)
+    instance.check_recording(now=begun + 3.0)
+    said = [body for title, body in notes if title == "Talkies can’t use the microphone"]
+    going_on = " The call is still being recorded." if mode == "meeting" else ""
+    assert said == ["Not allowed. Turn it on in Settings." + going_on]
+    assert not [title for title, _ in notes if title == "Your microphone stopped"]
+
+
 def test_a_meeting_says_when_the_microphone_stopped(tmp_path: Path, monkeypatch) -> None:
     from datetime import datetime
 

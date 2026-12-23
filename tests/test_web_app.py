@@ -1375,65 +1375,203 @@ const submitQuestion = () => onSubmit({
 const answerText = () => nodes.page.querySelector('[data-region="ask-answer"]').innerHTML;
 const goText = () => nodes.page.querySelector('[data-region="ask-go"]').innerHTML;
 const source = (ref, id, extra = {}) => ({ ref, id, created_at: new Date().toISOString(),
-  app_name: "Zoom", duration_seconds: 1800, text: `meeting ${id}`, ...extra });
+  app_name: "Zoom", duration_seconds: 1800, text: `meeting ${id}`, lines: [], ...extra });
+const said = (ref, meeting, id, start, speaker, quote) => ({ ref, meeting, id, kind: "said",
+  start, end: start + 6, time: "", speaker, quote });
+const untimed = (ref, meeting, id, kind, quote) => ({ ref, meeting, id, kind, start: null,
+  end: null, time: "", speaker: "", quote });
 H.routes["/api/notes-model"] = () => ({ ok: true, templates: [], model: { provider: "claude-cli",
   server: "Claude Code", model: "Claude", cloud: true, destination: "Anthropic" } });
 """
 
 
-def test_asking_about_meetings_shows_where_it_goes_then_cites_them(tmp_path: Path) -> None:
+CONSENT = (
+    "Excerpts from the matching meetings, with their titles and dates, are sent to "
+    "Anthropic (Claude) when you ask."
+)
+
+
+def test_asking_about_meetings_shows_where_it_goes_then_cites_the_lines(tmp_path: Path) -> None:
     result = run_page(
         tmp_path,
         MEETING
         + ASK_MEETINGS
+        + f"const consent = {json.dumps(CONSENT)};"
         + """
-const consent = "Excerpts from the matching meetings are sent to Anthropic (Claude) when you ask.";
-const sources = [source("M1", 11), source("M2", 12)];
+const first = said("L2", "M1", 11, 65, "Daniel", "We release on the third.");
+const moved = said("L5", "M2", 12, 763, "Priya", "It goes live on <Monday> the tenth.");
+const sources = [source("M1", 11, { lines: [first], rank: 1, title: "Lantern weekly" }),
+  source("M2", 12, { lines: [moved], rank: 0, audio: true }),
+  source("M3", 13, { lines: [untimed("L9", "M3", 13, "text", "Release notes are late.")],
+    rank: 2 })];
 let answer;
 H.routes["/api/meetings/ask"] = ({ body }) => body.preview
   ? { ok: true, preview: true, answer: null, sources, consent,
       model: { model: "Claude", cloud: true } }
   : new Promise((resolve) => { answer = resolve; });
-H.routes["/api/transcripts/12"] = () => ({ ok: true, item: meeting(12) });
 go("meetings");
 await H.advance(0);
 const before = answerText();
-typeQuestion("What did we decide about the launch date?");
+typeQuestion("When will we ship?");
 const asking = submitQuestion();
 await H.advance(0);
 const during = { text: answerText(), go: goText() };
-answer({ ok: true, answer: "It moved to 17 March [M2], from 3 March [M1] and [M7].", sources,
-  cited: ["M2", "M1"], consent, model: { model: "Claude", cloud: true } });
+answer({ ok: true, answer: "On the tenth [L5], not the third [L2].\\n- Legal agreed. [no source]",
+  sources, cited: ["M2", "M1"], citations: [moved, first], invented: ["L40"], supported: true,
+  consent, model: { model: "Claude", cloud: true } });
 await asking;
 const done = answerText();
-const cites = [...done.matchAll(/class="cite" data-action="open-item" data-id="(\\d+)"/g)]
-  .map((m) => m[1]);
-const after = goText();
-// A citation opens its meeting.
-await click({ action: "open-item", id: "12" });
-await H.advance(0);
-return { before, during, done, cites, go: after, page: S.page, sel: S.sel,
+// Drawn again with nothing new, the answer is left alone: a citation in focus stays so.
+nodes.page.querySelector('[data-region="ask-answer"]').innerHTML = "untouched";
+updateMeetings();
+return { before, during, done, again: answerText(), go: goText(),
   posts: H.sent("/api/meetings/ask").map((r) => r.body) };
 """,
     )
-    consent = "Excerpts from the matching meetings are sent to Anthropic (Claude) when you ask."
-    assert consent in result["before"] and "Private meetings are never searched" in result["before"]
-    assert "Asking Claude about 2 meetings" in result["during"]["text"]
-    assert consent in result["during"]["text"]
-    assert result["during"]["text"].count('data-action="open-item"') == 2
+    assert CONSENT in result["before"] and "Private meetings are never searched" in result["before"]
+    during = result["during"]["text"]
+    assert "Asking Claude about 3 meetings" in during and CONSENT in during
+    # The lines found are there while the model writes, the likeliest meeting's first.
+    assert during.index("It goes live on") < during.index("We release on the third.")
     assert "disabled" in result["during"]["go"] and "Asking" in result["during"]["go"]
-    assert result["cites"] == ["12", "11"]
-    assert "[M7]" in result["done"]  # no such meeting: not a link
-    assert "Answered by Claude from 2 meetings." in result["done"]
+    done = result["done"]
+    cites = re.findall(r'class="cite" data-action="cite-open" data-ref="(\w+)"[^>]*>([^<]*)<', done)
+    assert cites == [("L5", "12:43 Priya"), ("L2", "1:05 Daniel")]
+    # The line itself, and whose meeting, without leaving the page.
+    assert 'class="cite-pop"' in done and "It goes live on &lt;Monday&gt; the tenth." in done
+    assert "Lantern weekly" in done and "<Monday>" not in done
+    assert ">no source</span>" in done and "[no source]" not in done
+    assert "One of its references was to a line it was not given" in done
+    assert "Answered by Claude from 3 meetings." in done
+    assert "1 more meeting read, not cited" in done
+    assert result["again"] == "untouched"
     assert "disabled" not in result["go"]
     assert result["posts"] == [
-        {"question": "What did we decide about the launch date?", "preview": True},
-        {"question": "What did we decide about the launch date?"},
+        {"question": "When will we ship?", "preview": True},
+        {"question": "When will we ship?"},
     ]
-    assert result["page"] == "history" and result["sel"] == 12
     # Sentence case and no middle dots or arrows, as the design system has it.
-    for text in (result["before"], result["during"]["text"], result["done"]):
+    for text in (result["before"], during, done):
         assert "·" not in text and "→" not in text
+
+
+CITED = """
+const segments = [
+  { start: 0, end: 4, speaker: "you", text: "So when do we ship?" },
+  { start: 763, end: 766, speaker: "them", voice: "them-1", text: "It goes live on Monday" },
+  { start: 766, end: 769, speaker: "them", voice: "them-1", text: "the tenth." },
+  { start: 770, end: 775, speaker: "them", voice: "them-1", text: "Lunch is at one." },
+];
+const kept = (id, extra = {}) => ({ ...meeting(id), text: "So when do we ship? It goes live.",
+  metadata: { segments, voices: { "them-1": { name: "Priya" } } }, ...extra });
+nodes.player.readyState = 1;
+nodes.player.play = async () => { nodes.player.started = (nodes.player.started || 0) + 1; };
+nodes.player.pause = () => {};
+loadPlayer = async () => {};
+const cite = (line, item) => {
+  H.routes[`/api/transcripts/${line.id}`] = () => ({ ok: true, item });
+  S.askMtg = { question: "q", phase: "done", error: "",
+    result: { answer: "x", sources: [source("M1", line.id)], citations: [line] } };
+  return click({ action: "cite-open", ref: line.ref });
+};
+const detail = () => nodes.page.querySelector('[data-region="detail"]').innerHTML;
+"""
+
+
+def test_a_citation_opens_the_meeting_at_its_line_and_plays_it(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + ASK_MEETINGS
+        + CITED
+        + """
+go("meetings");
+await H.advance(0);
+await cite({ ...said("L1", "M1", 12, 763, "Priya", "It goes live on Monday the tenth."), end: 769 },
+  kept(12, { audio_path: "x.wav" }));
+await H.advance(0);
+const played = { page: S.page, sel: S.sel, at: nodes.player.currentTime, playing: S.playing,
+  started: nodes.player.started, html: detail() };
+// A time in the transcript plays from there.
+await click({ action: "play-at", start: "770" });
+const later = nodes.player.currentTime;
+// Another item chosen in History is not marked.
+await click({ action: "select", id: "12" });
+return { ...played, later, after: detail() };
+""",
+    )
+    assert result["page"] == "history" and result["sel"] == 12
+    assert result["at"] == 763 and result["playing"] == 12 and result["started"] == 1
+    # The two segments of the line are one mark, and what she said next isn't in it.
+    assert '<mark class="at">It goes live on Monday the tenth.</mark> Lunch' in result["html"]
+    assert 'data-action="play-at" data-start="763"' in result["html"]
+    assert result["later"] == 770
+    assert "<mark" not in result["after"]
+
+
+def test_a_citation_without_a_recording_or_a_time_still_shows_the_line(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + ASK_MEETINGS
+        + CITED
+        + """
+go("meetings");
+await H.advance(0);
+await cite(said("L1", "M1", 12, 0, "You", "So when do we ship?"), kept(12));
+await H.advance(0);
+const silent = { html: detail(), started: nodes.player.started || 0 };
+go("meetings");
+await H.advance(0);
+// Corrected by hand: found by its words, however its lines are broken.
+await cite(untimed("L2", "M1", 13, "text", "It goes live (at last)."),
+  kept(13, { edited: true, text: "Hello.\\nIt goes\\nlive (at last). <b>" }));
+await H.advance(0);
+return { silent, text: detail(), started: nodes.player.started || 0,
+  gone: markQuote("other words", "It goes live") };
+""",
+    )
+    assert '<mark class="at">So when do we ship?</mark>' in result["silent"]["html"]
+    assert "play-at" not in result["silent"]["html"]
+    assert result["silent"]["started"] == result["started"] == 0
+    assert '<mark class="at">It goes\nlive (at last).</mark> &lt;b&gt;' in result["text"]
+    assert result["gone"] == "other words"
+
+
+def test_an_answer_with_nothing_to_check_it_against_says_so(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + ASK_MEETINGS
+        + """
+const lines = [said("L1", "M1", 11, 5, "Priya", "The permits run out in June.")];
+const found = { ok: true, sources: [source("M1", 11, { lines, rank: 0 })], loose: true,
+  model: { model: "Claude", cloud: true }, consent: "" };
+H.routes["/api/meetings/ask"] = ({ body }) => body.preview
+  ? { ...found, preview: true, answer: null }
+  : { ...found, answer: "It is on Tuesday.", cited: [], citations: [], invented: [],
+      supported: false };
+go("meetings");
+await H.advance(0);
+typeQuestion("When is it?");
+await submitQuestion();
+const unsupported = answerText();
+// No model: the lines are shown all the same, and nothing more is asked for.
+H.routes["/api/meetings/ask"] = () => ({ ...found, loose: false, preview: true, answer: null,
+  model: null, missing: "No local model is running. Start Ollama" });
+await submitQuestion();
+return { unsupported, lines: answerText(), asks: H.sent("/api/meetings/ask").length };
+""",
+    )
+    assert "It is on Tuesday." in result["unsupported"]
+    assert "This answer points to no line in your meetings" in result["unsupported"]
+    assert "These lines share few of the words you used" in result["unsupported"]
+    assert "The permits run out in June." in result["unsupported"]
+    assert "No local model is running. Start Ollama" in result["lines"]
+    assert (
+        "The permits run out in June." in result["lines"] and "Answered by" not in result["lines"]
+    )
+    assert result["asks"] == 3
 
 
 def test_asking_with_no_match_or_no_model_says_so(tmp_path: Path) -> None:
@@ -2015,6 +2153,22 @@ return {
     )
     assert f"Your microphone stopped at {clock}." in result["dictation"]
     assert "stopped at" not in result["none"]
+
+
+def test_history_says_how_much_of_a_recording_is_missing(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + """
+const audio_missing = { recorded_seconds: 754.2, missing_seconds: 83.1, missing_percent: 11 };
+return {
+  short: detailCard(meeting(1, { metadata: { audio_missing } })),
+  whole: detailCard(meeting(2)),
+};
+""",
+    )
+    assert "About 1 min 23 s of this recording’s 12 min 34 s was never captured" in result["short"]
+    assert "never captured" not in result["whole"]
 
 
 def test_notes_an_assistant_adds_show_up_and_are_kept(tmp_path: Path) -> None:
