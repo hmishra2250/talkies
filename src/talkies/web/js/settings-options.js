@@ -17,6 +17,7 @@ const SWITCHES = [
   ["mute_while_dictating", "Mutes the speakers while you dictate", "And while you record a voice note", "dictate"],
   ["sound_cues", "Plays a tone when recording starts and stops", "", "dictate"],
   ["live_words", "Shows words as you speak", "In the pill while you hold the key; what’s pasted is the final transcription", "dictate"],
+  ["check_edits", "Checks each edit before it’s pasted", "If the model answers you, does what you said, or changes a name, a number or a “not”, your own words are pasted. History keeps its version", "editing"],
   ["hold_hotkey", "Listens for the talk key", "When off, only the shortcuts start a dictation", "keys"],
   ["keep_dictation_audio", "Keeps dictation audio", "So you can listen, and transcribe again, from History", "recordings"],
   ["keep_note_audio", "Keeps voice note audio", "Beside the note’s text, to listen to again", "recordings"],

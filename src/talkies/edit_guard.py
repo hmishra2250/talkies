@@ -218,7 +218,7 @@ _ONLY_REFUSES = re.compile(
     r"|\A\W*(?:(?:i'm|i am) sorry|sorry|i apologi[sz]e|unfortunately)?[\s,.]*(?:but\s+)?"
     r"i(?:'m| am)?\s*(?:can't|cannot|can not|unable to|not able to|won't)\s+(?:be able to\s+)?"
     r"(?:(?:help|assist|comply)(?:\s+(?:you\s+)?with (?:that|this|your request)\b[^.\n]*)?"
-    r"|(?:fulfil|complete|do) (?:that|this|your)\b[^.\n]*)\W*(?:\Z|\n|[A-Z])",
+    r"|(?:fulfil|complete|do) (?:that|this|your)\b[^.\n]*)(?:\W*(?:\Z|\n)|[.!]\s)",
     re.IGNORECASE,
 )
 _OPENING = re.compile(
@@ -305,6 +305,8 @@ _CUE_WORDS = frozenset(
 )
 # How far either side of the cue the two halves of a correction may be, in tokens.
 _REACH = 14
+# And how near the cue an ordinary word must be to have been taken back with it.
+_NEAR_WORDS = 8
 
 
 @dataclass(frozen=True, slots=True)
@@ -401,34 +403,46 @@ class _Comparison:
         return bool(words[0] & words[1]) or (cue.kind == "strong" and len(words[1]) <= 3)
 
     def _restated(self, cue: _Cue, kind: str, at: int) -> bool:
-        """Whether what follows the cue replaces what was said at ``at``. A cue takes back as
-        many facts as it puts in their place, nearest first: after "Dana and Luis, no, Marco",
-        Dana is still invited."""
+        """Whether what follows the cue replaces what was said at ``at``."""
 
-        after = range(cue.end, cue.end + _REACH)
-        facts = self._alike.get(kind)
-        if facts is not None:
-            before = [fact for fact in facts if cue.at - _REACH <= fact[0] < cue.at]
-            again = {
-                key for place, key in facts if place in after and not self.ruled_out(place, kind)
-            }
-            fresh = again - {key for _, key in before}
-            withdrawn = [place for place, key in before if key not in again]
-            if fresh:
-                return at in withdrawn[-len(fresh) :]
-            if kind == "number":
-                return False
-            if withdrawn and at != withdrawn[-1]:
-                return False
-        said = {stem(key) for place, key in self.said.words if place < cue.at}
-        words = [
+        withdrawn, fresh = self._withdrawn(cue, kind)
+        if fresh:
+            return at in withdrawn
+        if kind in {"number", "date"} or (withdrawn and at != withdrawn[-1]):
+            return False
+        after = [
             key
             for place, key in self.said.words
-            if place in after and key not in FUNCTION and key not in FILLER
+            if cue.end <= place < cue.end + _REACH
+            and key not in FUNCTION
+            and key not in FILLER
+            and key not in DATES
         ]
         if kind == "word":
-            return bool(words) or any(number.at in after for number in self.said.numbers)
-        return any(stem(key) not in said for key in words)
+            if after:
+                return cue.at - at <= _NEAR_WORDS
+            # Only a day or a number was corrected: with it go the words after the old one
+            # ("at 5 in the evening, no, 6"), not the rest of the sentence.
+            places, fresh = self._withdrawn(cue, "date")
+            return bool(fresh and places) and at > places[0]
+        said = {stem(key) for place, key in self.said.words if place < cue.at}
+        return any(stem(key) not in said for key in after)
+
+    def _withdrawn(self, cue: _Cue, kind: str) -> tuple[list[int], int]:
+        """The facts of a kind that a cue takes back, and how many it puts in their place: as
+        many as those, nearest first. After "Dana and Luis, no, Marco", Dana is still invited.
+        With nothing of the kind after the cue, all those before it that could be meant."""
+
+        facts = self._alike.get(kind, [])
+        before = [fact for fact in facts if cue.at - _REACH <= fact[0] < cue.at]
+        again = {
+            key
+            for place, key in facts
+            if cue.end <= place < cue.end + _REACH and not self.ruled_out(place, kind)
+        }
+        fresh = len(again - {key for _, key in before})
+        places = [place for place, key in before if key not in again]
+        return places[-fresh:] if fresh else places, fresh
 
     @cached_property
     def _alike(self) -> dict[str, list[tuple[int, str]]]:
@@ -624,7 +638,9 @@ def _talking(both: _Comparison, contract: Contract) -> Verdict | None:
             return Verdict(False, "opening", REPLIED)
     aside = _ASIDE.search(edit)
     if aside and not _ASIDE.search(said):
-        return Verdict(False, "aside", REPLIED)
+        words = [fold(word) for word in re.findall(r"[^\W\d_]+", aside.group(0))]
+        if not all(word in both.said.keys for word in words):
+            return Verdict(False, "aside", REPLIED)
     return None
 
 
