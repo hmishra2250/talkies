@@ -15,6 +15,7 @@ import tempfile
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -31,16 +32,16 @@ class Daemon:
         print(len(daemon.TalkiesService().store.recent(10)), "in History", flush=True)
 
 cli.Daemon = Daemon
-one_service.claim.__defaults__ = (0.5,)  # seconds to wait
+one_service.RUNNING_SECONDS, one_service.SILENT_SECONDS = 0.5, float(sys.argv[1])
 sys.exit(cli.main(["daemon"]))
 """
 FIRST = """
-import socket, subprocess, sys, time, wave
+import json, socket, subprocess, sys, time, wave
 from talkies import one_service
 from talkies.config import data_dir
 from talkies.daemon import socket_path
 
-assert one_service.claim(lambda: False)
+one_service.claim(lambda: False, lambda: False)
 folder = data_dir() / "recordings"
 folder.mkdir(parents=True)
 recording = wave.open(str(folder / "2026-12-23_10-00-00-000000-meeting.wav"), "wb")
@@ -53,7 +54,12 @@ server.bind(str(socket_path()))
 server.listen()
 helper = subprocess.Popen(["sleep", "120"], close_fds=False)
 print(helper.pid, flush=True)
-time.sleep(120)
+while sys.argv[1] == "answers":
+    asked = server.accept()[0]
+    if asked.recv(1000):
+        asked.sendall(json.dumps({"ok": True}).encode() + b"\\n")
+    asked.close()
+time.sleep(120)  # shutting down: the socket takes connections still, and nobody reads them
 """
 
 
@@ -74,10 +80,15 @@ def folders(tmp_path, monkeypatch):
 
 
 @pytest.fixture
-def first(folders):
-    """A service with a meeting under way, and a helper that outlives it."""
+def first(folders, request):
+    """A service with a meeting under way, and a helper that outlives it. It answers requests,
+    unless the test's parameter is "silent"."""
 
-    process = subprocess.Popen([sys.executable, "-c", FIRST], stdout=subprocess.PIPE, text=True)
+    process = subprocess.Popen(
+        [sys.executable, "-c", FIRST, getattr(request, "param", "answers")],
+        stdout=subprocess.PIPE,
+        text=True,
+    )
     helper = int(process.stdout.readline())
     yield process, helper
     process.kill()
@@ -85,9 +96,12 @@ def first(folders):
     os.kill(helper, signal.SIGKILL)
 
 
-def start() -> subprocess.CompletedProcess[str]:
+def start(silent_seconds: float = 40) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        [sys.executable, "-c", SERVICE], capture_output=True, text=True, timeout=60
+        [sys.executable, "-c", SERVICE, str(silent_seconds)],
+        capture_output=True,
+        text=True,
+        timeout=60,
     )
 
 
@@ -103,8 +117,10 @@ def content(path: Path) -> bytes:
     return path.read_bytes() if path.is_file() else b""
 
 
-def free(wait: float = 0.0) -> bool:
-    return one_service.claim(lambda: cli._listening(socket_path()), wait)
+def free(monkeypatch, wait: float = 0.0) -> bool:
+    monkeypatch.setattr(one_service, "SILENT_SECONDS", wait)
+    listens = lambda: cli._listening(socket_path())  # noqa: E731
+    return one_service.claim(listens, lambda: False) is one_service.Other.NONE
 
 
 def test_a_second_one_changes_nothing_and_takes_over_once_the_first_has_ended(
@@ -122,32 +138,79 @@ def test_a_second_one_changes_nothing_and_takes_over_once_the_first_has_ended(
     assert start().stdout == "1 in History\n"  # recovered now, not while it was being written
 
 
-def test_a_helper_that_outlives_a_crash_doesnt_keep_the_next_one_out(first) -> None:
-    assert not free()
+@pytest.mark.parametrize("first", ["silent"], indirect=True)
+def test_one_that_never_finishes_shutting_down_is_a_failure_to_try_again_after(
+    folders, first
+) -> None:
+    before = everything(folders)
+    second = start(silent_seconds=1.5)
+    # 1: systemd and launchd start it again; with 0 there would be no Talkies once this one ends.
+    assert (second.returncode, second.stdout) == (1, "")
+    assert second.stderr.strip().endswith("Try again in a minute.")
+    assert everything(folders) == before
+
+
+def test_one_that_shuts_down_for_longer_than_a_running_one_is_waited_for(
+    folders, monkeypatch
+) -> None:
+    monkeypatch.setattr(one_service, "RUNNING_SECONDS", 0.1)
+    one_service.lock_path().parent.mkdir(parents=True)
+    ending = one_service.lock_path().open("a")
+    fcntl.flock(ending, fcntl.LOCK_EX)
+    threading.Timer(0.6, ending.close).start()
+    assert free(monkeypatch, wait=20)
+
+
+def test_an_older_one_shutting_down_isnt_asked_until_it_seems_gone(folders, monkeypatch) -> None:
+    """macOS refuses connections to a socket nobody reads from once 64 of them wait."""
+
+    now = 0.0
+    connections = 0
+
+    def passes(seconds: float) -> None:
+        nonlocal now
+        now += seconds
+
+    def connects(answer: bool, seconds: float) -> bool:
+        nonlocal connections
+        connections += 1
+        passes(seconds)
+        return answer
+
+    clock = SimpleNamespace(monotonic=lambda: now, sleep=passes)
+    monkeypatch.setattr(one_service, "time", clock)
+    # Connecting takes no time; nobody answers for the 2 s that cli.py waits.
+    other = one_service.claim(lambda: connects(True, 0), lambda: connects(False, 2))
+    assert other is one_service.Other.SILENT
+    assert now >= 60 and connections < 64
+
+
+def test_a_helper_that_outlives_a_crash_doesnt_keep_the_next_one_out(first, monkeypatch) -> None:
+    assert not free(monkeypatch)
     first[0].send_signal(signal.SIGKILL)
     first[0].wait(10)
     os.kill(first[1], 0)
-    assert free()
+    assert free(monkeypatch)
 
 
-def test_a_restart_waits_for_the_one_before_to_end(folders) -> None:
+def test_a_restart_waits_for_the_one_before_to_end(folders, monkeypatch) -> None:
     one_service.lock_path().parent.mkdir(parents=True)
     ending = one_service.lock_path().open("a")
     fcntl.flock(ending, fcntl.LOCK_EX)
     threading.Timer(0.4, ending.close).start()
     began = time.monotonic()
-    assert free(wait=10)
+    assert free(monkeypatch, wait=10)
     assert 0.3 < time.monotonic() - began < 9
 
 
-def test_one_from_before_the_lock_is_seen_by_its_socket(folders) -> None:
+def test_one_from_before_the_lock_is_seen_by_its_socket(folders, monkeypatch) -> None:
     socket_path().parent.mkdir(parents=True, exist_ok=True)
     older = socket.socket(socket.AF_UNIX)
     older.bind(str(socket_path()))
     older.listen()
-    assert not free()
+    assert not free(monkeypatch)
     older.close()  # crashed: the file is left
-    assert socket_path().exists() and free()
+    assert socket_path().exists() and free(monkeypatch)
 
 
 def test_a_disk_without_locks_doesnt_keep_talkies_from_starting(folders, monkeypatch) -> None:
@@ -155,10 +218,10 @@ def test_a_disk_without_locks_doesnt_keep_talkies_from_starting(folders, monkeyp
         raise OSError(45, "Operation not supported")
 
     monkeypatch.setattr(one_service.fcntl, "flock", refuse)
-    assert free()
+    assert free(monkeypatch)
 
 
-def test_only_the_owner_can_open_the_lock(folders) -> None:
-    assert free()
+def test_only_the_owner_can_open_the_lock(folders, monkeypatch) -> None:
+    assert free(monkeypatch)
     assert one_service.lock_path().stat().st_mode & 0o777 == 0o600
     assert not os.get_inheritable(one_service._held)

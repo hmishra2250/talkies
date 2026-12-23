@@ -79,7 +79,7 @@ login item dev.talkies.login (/usr/bin/open -g -a Talkies.app)
   exponential backoff (reset after 30 s of healthy uptime), and stops it on Quit. A daemon that
   already answers on the socket (the pre-app LaunchAgent, or `talkies daemon` in a terminal) is
   adopted, never duplicated; one left by a crashed app instance (recorded in `app-daemon.pid`) is
-  stopped first. A daemon that finds another one running exits with 0; the app tries again after a
+  stopped first. A daemon that finds another one running exits; the app tries again after a
   growing pause (up to 60 s), so it takes over once the other has ended.
 - **Status.** A background thread polls `status` every 0.5 s with a 1.5 s timeout; a timeout means
   "busy" (the single-threaded socket loop is transcribing), a refused connection means "gone". Menu
@@ -192,9 +192,10 @@ login item dev.talkies.login (/usr/bin/open -g -a Talkies.app)
   record is its own file, not a table in History, so that neither a lock on it nor damage to it
   can hold up saving a dictation.
 - One service at a time (`one_service.py`): `talkies daemon` takes a lock in the state folder before
-  it opens anything, and holds it until its process has ended. A second one waits up to 10 s, for a
-  restart, then says that Talkies is already running and exits with 0, so that systemd and launchd
-  don't start it again.
+  it opens anything, and holds it until its process has ended. A second one waits. If the first still
+  answers requests after 10 s, it says that Talkies is already running and exits with 0, so that
+  systemd and launchd don't start it again. If the first doesn't answer (it is shutting down, with a
+  recording to finish), it waits up to 60 s and then exits with 1, so that they do.
 - A single operation lock prevents overlapping stop/transcribe requests.
 - The dashboard binds only to localhost and rejects non-local hosts; write requests require
   same-origin localhost access.
