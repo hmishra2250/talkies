@@ -517,7 +517,8 @@ learn_from_edits = true
 # On a Mac, read an app's window from the screen when it shows no text otherwise (needs the
 # Screen Recording permission; the picture is never kept).
 screen_ocr = false
-# Mute the speakers while you dictate or record a note (not meetings); unmuted afterwards.
+# Other sound while you dictate or record a note (not meetings): "leave" it, "lower" it, "mute"
+# it, or "pause" music and mute the rest. Put back as it was afterwards.
 other_sound = "leave"
 # A short tone when a dictation or note starts and stops.
 sound_cues = false
