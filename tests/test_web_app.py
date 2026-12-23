@@ -751,7 +751,7 @@ return {
     assert 'data-action="model-download"' in result["step"] and ">Download<" in result["step"]
     assert result["first"]  # above everything there is to start: nothing is transcribed without it
     assert result["status"] == {
-        "state": "ready",
+        "state": "busy",
         "title": "Almost ready",
         "detail": "Download the speech model",
     }
