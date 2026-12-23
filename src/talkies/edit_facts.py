@@ -501,6 +501,8 @@ _INVERTED = (
     r"|anyone|everyone|someone|anybody|a|an)\b|(?-i:[A-Z]\w+))"
     r"|(?:do|have|had|don't)\s+(?:i|you|we|they)\b"
 )
+# "whats the time" asks as "what's the time" does.
+_NO_APOSTROPHE = re.compile(r"\b(what|who|where|how|when)s\b", re.IGNORECASE)
 _ASKING = re.compile(
     r"(?:^|[.!?।\n])\s*" + _LEAD + r"(?:(?:what|where|when|who|why|how|which)"
     r"(?:(?:'s|'re|'d|'ll)?\s+" + _BE + r"\b|'s\b)"
@@ -1167,7 +1169,7 @@ class Reading:
 
     @cached_property
     def _plain_quotes(self) -> str:
-        return self.text.replace("’", "'")
+        return _NO_APOSTROPHE.sub(r"\1's", self.text.replace("’", "'"))
 
     @cached_property
     def orders(self) -> list[str]:
