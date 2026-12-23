@@ -21,10 +21,11 @@ function itemCommands(item) {
     !failed && Boolean(item.metadata?.summary) && { action: "copy-notes", name: "Copy notes", menu: true },
     canShare(item) && { action: "share-open", name: "Share…", key: "s", menu: true },
     canRead(item) && { action: "read-out", name: "Read aloud", menu: true },
-    !failed && { action: "edit", name: "Fix a word", key: "f" },
+    !failed && !isGone(item) && { action: "edit", name: "Fix a word", key: "f" },
     canLook(item) && { action: "look-over", name: "Look it over", key: "l", menu: true },
     canPlay && { action: "play", name: S.playing === item.id ? "Pause" : "Play", key: " " },
-    item.status === "cancelled" ? { action: "restore", name: "Restore", key: "r" } : { action: "discard", name: "Discard", key: "Backspace", last: true },
+    item.status === "cancelled" ? { action: "restore", name: "Restore", key: "r" } : null,
+    item.status === "cancelled" ? { action: "delete-ask", name: "Delete…", key: "Backspace", last: true } : { action: "discard", name: "Discard", key: "Backspace", last: true },
   ].filter(Boolean);
 }
 
@@ -100,7 +101,7 @@ function openItemMenu(x, y) {
     `<button type="button" role="menuitem" tabindex="-1" data-action="${action}"${folder === undefined ? "" : ` data-folder="${folder ?? ""}"`}${busy ? " disabled" : ""}><span>${esc(name)}</span>${key ? `<kbd aria-hidden="true">${esc(keyName(key))}</kbd>` : ""}</button>`;
   let groups;
   if (S.multi.size > 1) {
-    groups = [S.folders.map((f) => ({ action: "menu-folder", name: `Move to ${f.name}`, folder: f.id })), [{ action: "menu-folder", name: "Take out of its folder", folder: null }], [{ action: "multi-clear", name: "Clear selection", key: "Escape" }]];
+    groups = [S.folders.map((f) => ({ action: "menu-folder", name: `Move to ${f.name}`, folder: f.id })), [{ action: "menu-folder", name: "Take out of its folder", folder: null }], bulkCommands(chosenItems()), [{ action: "multi-clear", name: "Clear selection", key: "Escape" }]];
   } else {
     const all = itemCommands(item);
     const again = S.again?.id === item.id && S.again.offered && canAgain(item);
@@ -203,9 +204,13 @@ function itemKey(event) {
     return take();
   }
   if (at.matches?.("input, textarea, select") || at.isContentEditable || S.editing) return false;
-  if (event.key === "Escape" && S.multi.size > 1) {
-    doItem("multi-clear");
-    return take();
+  if (S.multi.size > 1) {
+    const key = event.key === "Delete" || (event.key === "Backspace" && mac()) ? "Backspace" : event.key;
+    const act = key === "Escape" ? (S.wiping ? "wipe-cancel" : "multi-clear") : key.length > 1 && key !== "Backspace" ? "" : bulkCommands(chosenItems()).find((one) => one.key === key)?.action;
+    if (act) {
+      if (!event.repeat) doItem(act);
+      return take();
+    }
   }
   const row = Boolean(at.closest?.('[data-action="select"]'));
   const free = row || !at.closest?.('button, a, summary, [role="slider"]');

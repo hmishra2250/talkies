@@ -81,7 +81,8 @@ async function showStep(step) {
   if (ids.length && ["history", "meeting"].includes(step.page)) {
     if (S.page === "meeting" && S.meeting?.id === ids[0]) return updatePage();
     if (S.page !== "history" || (ids.length === 1 && !S.hist.items.some((item) => item.id === ids[0]))) return openItem(ids[0]);
-    if (ids.length > 1) S.multi = new Set(ids);
+    const listed = ids.filter((id) => S.hist.items.some((item) => item.id === id));
+    if (ids.length > 1) S.multi = new Set(listed.length > 1 ? listed : []);
     else if (S.sel !== ids[0]) showItem(ids[0]);
     updateHistory();
     if (document.activeElement === document.body) focusRow();
@@ -101,6 +102,7 @@ async function showStep(step) {
 async function putStatus(id, status) {
   const { item } = await sendJson(`/api/transcripts/${id}/status`, "POST", { status });
   replaceEverywhere(item);
+  await settleList(item);
   S.insights.clear();
   loadStats(); // not waited for: the way back is there at once
 }

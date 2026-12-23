@@ -130,7 +130,8 @@ function historyQuery(extra = {}) {
   if (["dictation", "note", "meeting"].includes(S.hist.filter)) query.set("mode", S.hist.filter);
   if (S.hist.filter === "failed") query.set("recovery", "all");
   if (S.hist.filter.startsWith("recovery:")) query.set("recovery", S.hist.filter.slice(9));
-  if (S.hist.filter === "status:failed") query.set("status", "failed");
+  if (S.hist.filter.startsWith("status:")) query.set("status", S.hist.filter.slice(7));
+  else query.set("discarded", "no"); // counted, and listed under their own filter (discard.js)
   return query;
 }
 
@@ -143,7 +144,7 @@ async function loadHistory({ reset = false, append = false } = {}) {
     const items = response.items || [];
     S.hist.items = append ? [...S.hist.items, ...items] : items;
     S.hist.shownFor = asked;
-    if (!append) Object.assign(S.hist, { total: response.total ?? null, held: response.held || null, day: response.day || null, forms: Boolean(response.forms) });
+    if (!append) Object.assign(S.hist, { total: response.total ?? null, gone: response.discarded || 0, held: response.held || null, day: response.day || null, forms: Boolean(response.forms) });
     S.hist.hasMore = Boolean(response.has_more);
     S.hist.next = response.next_before_id;
     S.hist.nextAt = response.next_before_at || "";

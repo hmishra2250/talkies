@@ -1335,16 +1335,19 @@ the note and in what is sent, with **Rewrite** beside it in History. If the note
 full disk, a read-only folder), the fix is kept in History, the note keeps its earlier version
 whole, and Talkies says which file still has it.
 
-**Copy** puts saved text on the clipboard; paste it into the desired application. **Discard** keeps
-an item in History, marked discarded, but it no longer counts in your stats (Home and Insights), and
-Ask about your meetings, MCP and the dictionary's counts leave it out; its files stay. A discarded
+**Copy** puts saved text on the clipboard; paste it into the desired application. **Discard** (⌫)
+takes an item out of the list. It is kept under **Discarded**, in the list's filter and in a line at
+its end, until you restore it or delete it for good. It no longer counts in your stats (Home and
+Insights), and Ask about your meetings, MCP and the dictionary's counts leave it out; its files
+stay. To discard several, choose them with ⌘-click or Shift-click (Ctrl-click on Linux) and press ⌫;
+**Discard everything I dictated today** is in ⌘K. A discarded
 meeting isn't handed to Claude Code, Codex or another assistant either, nor sent to other tools
 after its write-up, even when you discard it while that is about to happen: a model on this computer
 can still write it up, and you can send it yourself. Discarding doesn't call back what Claude Code
 or Codex already has: it goes on writing its answer, though the next part of a long meeting isn't
 sent. Making the meeting private does stop it. **Restore** undoes a discard. A discarded item also
-has **Delete permanently…** (in its **More** menu): after you confirm, it removes the item from
-History together with its recording, the sidecar beside it, its Markdown note, its voice samples and
+has **Delete permanently…** (⌫ again), and the list of them **Delete all…**: after you confirm, it
+removes the item from History together with its recording, the sidecar beside it, its Markdown note, its voice samples and
 anything else Talkies keeps with it under the same name. That can't be undone. A file another
 History item also names is kept.
 

@@ -55,7 +55,7 @@ def test_history_filters_by_folder_and_files_an_item_from_its_pane(tmp_path: Pat
         tmp_path,
         HISTORY
         + """
-const offered = histFilters().slice(-2);
+const offered = histFilters().slice(-3);
 const picker = detail().includes('data-input="item-folder"')
   && detail().includes('<option value="new">New folder…</option>');
 await change("hist-filter", "folder:1");
@@ -81,9 +81,13 @@ return { offered, picker, asked, filtered, filed, naming, unsaved,
 """,
     )
     assert result == {
-        "offered": [["folder:1", "Work (0)"], ["folder:none", "Not in a folder"]],
+        "offered": [
+            ["folder:1", "Work (0)"],
+            ["folder:none", "Not in a folder"],
+            ["status:cancelled", "Discarded"],
+        ],
         "picker": True,
-        "asked": "limit=40&folder=1",
+        "asked": "limit=40&folder=1&discarded=no",
         "filtered": [3],
         # The item shown while filtered stays chosen when the filter goes.
         "filed": {

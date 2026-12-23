@@ -1472,6 +1472,12 @@ html[data-skin="gnome"] .page[data-layout="split"] .day { margin-bottom: 8px; }
 .kinds { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 16px; }
 .kinds .num { margin-left: 3px; font-variant-numeric: tabular-nums; opacity: 0.8; }
 
+/* What was discarded: a line above its own list, and one at the end of any other. */
+.gone-note { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 16px; }
+.gone-note .note { margin: 0; }
+.gone-note .btn { flex: none; }
+.gone-end { margin: 16px 0 0; padding-left: 16px; font-variant-numeric: tabular-nums; }
+
 /* A row, 52 high: the app, what was said, where and how long, and when. */
 .row.it { position: relative; isolation: isolate; grid-template-columns: 20px minmax(0, 1fr) auto; align-items: start; column-gap: 12px; min-height: 52px; padding: 8px 14px 9px 16px; }
 .row.it::before { content: ""; position: absolute; inset: 1px 4px; z-index: -1; border-radius: 8px; }

@@ -25,9 +25,9 @@ function bulkCard() {
   const chosen = S.hist.items.filter((item) => S.multi.has(item.id));
   const folders = new Set(chosen.map((item) => item.folder_id ?? null));
   const current = folders.size === 1 ? [...folders][0] : undefined;
-  return `<div class="det"><div class="dh"><b>${fmt(ids.length)} selected</b><span><button type="button" class="link" data-action="multi-clear">Clear selection</button></span></div>
+  return `<div class="it-card"><div class="det"><div class="dh"><b>${fmt(ids.length)} selected</b><span><button type="button" class="link" data-action="multi-clear">Clear selection</button></span></div>
     <p class="why">${current === undefined ? "They’re in different folders." : current == null ? "None of them is in a folder." : `They’re in ${esc(S.folders.find((f) => f.id === current)?.name || "a folder")}.`} Choose a folder to move them all there.</p>
-    <div class="acts folder-row"><span class="note">Move to</span><select class="field sel" data-input="bulk-folder" aria-label="Move to folder">${current === undefined ? '<option value="-" selected disabled>Choose…</option>' : ""}${folderOptions(current)}</select></div>${newFolderForm(ids)}</div>`;
+    <div class="acts folder-row"><span class="note">Move to</span><select class="field sel" data-input="bulk-folder" aria-label="Move to folder">${current === undefined ? '<option value="-" selected disabled>Choose…</option>' : ""}${folderOptions(current)}</select></div>${newFolderForm(ids)}${bulkWipe(ids)}</div>${bulkBar(chosen)}</div>`;
 }
 
 // Click with ⌘ (Ctrl) to add or take out one more; with Shift, everything from the one shown.
@@ -48,6 +48,7 @@ function selectMany(id, range) {
     S.multi.clear();
   }
   S.newFolder = null;
+  S.wiping = null;
   S.editing = false;
   updateHistory();
 }
