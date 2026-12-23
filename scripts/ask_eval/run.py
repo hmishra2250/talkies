@@ -139,7 +139,6 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--set", choices=("dev", "heldout", "blind"), default="dev")
     parser.add_argument("--misses", action="store_true", help="show the questions not answered")
-    parser.add_argument("--model", type=Path, help="folder of the embedding model, for hybrid")
     options = parser.parse_args()
     names = ("dev", "heldout", "blind") if options.set == "blind" else ("dev", "heldout")
     sets = {name: testset.load(HERE / f"{name}.txt") for name in names}

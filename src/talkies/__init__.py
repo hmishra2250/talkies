@@ -1,8 +1,13 @@
 """Talkies: private, local-first speech tools."""
 
+import os
 from pathlib import Path
 
 __version__ = "0.1.0"
+
+# Before anything imports huggingface_hub, which reads this once. Otherwise it fetches a list from
+# its site once a day, for its own statistics, even when only looking for a model already on disk.
+os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
 
 
 def build() -> str:

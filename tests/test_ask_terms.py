@@ -6,7 +6,7 @@ from __future__ import annotations
 import pytest
 
 from talkies import synonyms
-from talkies.terms import MAX_TERMS, question_terms, stem, words
+from talkies.terms import MAX_TERMS, question_terms, stem, term_hits, words
 from talkies.translit import across
 
 
@@ -166,3 +166,20 @@ def test_synonyms_go_both_ways_and_say_how_close_they_are() -> None:
     assert ship in synonyms.others(release)
     assert synonyms.others(("js",))[(stem("javascript"),)] is True  # the same thing
     assert synonyms.others(("zebra",)) == {}
+
+
+@pytest.mark.parametrize(
+    ("asked", "said", "hits"),
+    [
+        ("the launch date", "We launched. The dates moved, the launch did not.", 3),
+        ("लॉन्च की तारीख", "लॉन्च की तारीख बदल गई", 2),
+        ("C++ or Rust?", "C is fine, but the parser is in C++", 1),
+        ("Rewrite it in Go", "Let's go, everyone is going", 0),
+        ("Rewrite it in Go", "I would rewrite the worker in Go", 2),
+        ("AI budget", "We aim to say it again", 0),
+        ("auth", "Authentication is in auth-service", 2),
+        ("", "Anything at all", 0),
+    ],
+)
+def test_terms_are_counted_as_words_of_what_was_said(asked: str, said: str, hits: int) -> None:
+    assert term_hits(said, question_terms(asked)).total() == hits

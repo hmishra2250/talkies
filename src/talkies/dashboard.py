@@ -356,6 +356,18 @@ class _DashboardContext:
             raise DashboardError(HTTPStatus.BAD_REQUEST, str(error or "The service refused"))
         return response
 
+    def import_from(self, payload: dict[str, object]) -> dict[str, object]:
+        """Move from another app: preview, apply or undo. Where the app keeps its data is
+        Talkies' to know: a page never names a folder to read."""
+
+        request = {
+            key: payload[key] for key in ("action", "app", "kinds", "worked_on") if key in payload
+        }
+        response = self.service_call({"command": "import", **request})
+        if request.get("action") in {"apply", "undo"}:
+            response = {**response, "settings": self.settings()}
+        return response
+
     def learned(self, before: str, after: str) -> list[dict[str, str]]:
         """Dictionary entries an edit suggests (see text.learn_corrections)."""
 
@@ -1046,6 +1058,9 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
             if parsed.path == "/api/folders":
                 self._send_json(self.server.context.change_folder(self._read_json()))
                 return
+            if parsed.path == "/api/import":
+                self._send_json(self.server.context.import_from(self._read_json()))
+                return
             if parsed.path == "/api/destinations":
                 self._send_json(self.server.context.change_destination(self._read_json()))
                 return
@@ -1290,6 +1305,11 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/folders":
             self._send_json(context.folders())
+            return
+        if path == "/api/import":
+            # Which apps' folders are here, by name: asked for when Move from another app is
+            # opened, never as Settings loads.
+            self._send_json(context.service_call({"command": "import"}))
             return
         if path == "/api/destinations":
             self._send_json(context.destinations())

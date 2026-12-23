@@ -375,7 +375,7 @@ def test_the_download_command_shows_progress_then_loads_without_a_restart(
     assert status["model_download"]["percent"] == 50
     assert instance.handle({"command": "download_model"})["started"] is False  # one at a time
     assert instance.handle({"command": "hold_for_update"})["held"] is False  # nor an update
-    assert not instance.should_recycle_model(now=time.monotonic() + 10**6)
+    assert not instance.should_release_model(now=time.monotonic() + 10**6)
 
     _have(monkeypatch, PARAKEET)  # the files are in
     go.set()

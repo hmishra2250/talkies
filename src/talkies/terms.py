@@ -20,6 +20,8 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections import Counter
+from collections.abc import Iterable
 from dataclasses import dataclass
 from functools import lru_cache
 
@@ -366,3 +368,19 @@ def question_terms(question: str) -> list[str]:
     """The question's distinctive words as they are compared: "launch", "releas", "c++"."""
 
     return [word.key for word in question_words(question)]
+
+
+def term_hits(said: str | list[Word], terms: Iterable[str]) -> Counter[str]:
+    """How often each of ``terms`` (from question_terms) is in what was said (or its ``words``,
+    to look more than once): as a word, a part of a joined one, or the start of a longer one
+    ("auth" in "authentication"). One or two letters are a word of their own only: "ai" is not
+    in "aim"."""
+
+    hits: Counter[str] = Counter()
+    terms = list(terms)
+    for word in words(said) if isinstance(said, str) else said:
+        for term in terms:
+            whole = term == word.key or term in word.parts
+            if whole or (len(term) > 2 and word.key.startswith(term)):
+                hits[term] += 1
+    return hits
