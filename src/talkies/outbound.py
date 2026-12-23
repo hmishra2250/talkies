@@ -275,13 +275,22 @@ _unnumbered: set[str] = set()  # starts of recordings this process wrote trips a
 
 
 def saved(
-    transcript_id: int, *, started_at: Any, get: Callable[[int], Any], followed: bool = False
+    transcript_id: int,
+    *,
+    started_at: Any,
+    get: Callable[[int], Any],
+    followed: bool = False,
+    found: bool = False,
 ) -> None:
     """A recording is in History now, as said, or as one to transcribe again: what was sent
     about it before (its rewrite, its chat) points to it. ``followed``: other processes may have
-    written about it too (an assistant reading along through MCP). Never raises."""
+    written about it too (an assistant reading along through MCP). ``found``: by its audio, at
+    the start after one that may have given it up as lost. Never raises."""
 
-    _number(started_at, followed, lambda: (transcript_id, str(get(transcript_id)["created_at"])))
+    def number() -> tuple[int, str]:
+        return transcript_id, str(get(transcript_id)["created_at"])
+
+    _number(started_at, followed or found, number, found=found)
 
 
 def lost(started_at: Any, *, followed: bool = False) -> None:
@@ -291,13 +300,15 @@ def lost(started_at: Any, *, followed: bool = False) -> None:
     _number(started_at, followed, lambda: (ledger.LOST, recording(started_at)[1]))
 
 
-def _number(started_at: Any, followed: bool, number: Callable[[], tuple[int, str]]) -> None:
+def _number(
+    started_at: Any, followed: bool, number: Callable[[], tuple[int, str]], *, found: bool = False
+) -> None:
     started = recording(started_at)[1]
     if not followed and started not in _unnumbered:
         return  # nothing was sent about it: a dictation doesn't wait for the record
     _unnumbered.discard(started)
     try:
-        ledger.link(started, *number())
+        ledger.link(started, *number(), found=found)
     except Exception as exc:  # noqa: BLE001 - what is in History stays; only the link is missing
         LOG.warning("Couldn't link a trip to its recording: %s", exc)
 

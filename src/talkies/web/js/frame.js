@@ -274,6 +274,10 @@ function renderStatus() {
     state = "busy"; // not green yet: nothing is transcribed without it
     title = "Almost ready";
     detail = "Download the speech model";
+  } else if (settingUp() && !stepDone("access")) {
+    state = "busy"; // the key it would name isn't heard yet
+    title = "Almost ready";
+    detail = S.setup.talk_key?.needs_restart ? "Talkies needs a restart" : mac() ? "Permissions still needed" : "Keyboard and pasting still needed";
   }
   S.status = { state, title, detail };
   nativeSync();

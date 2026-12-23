@@ -137,6 +137,33 @@ def test_a_talkies_that_is_recording_is_left_alone(account, state, capsys) -> No
     assert "talkies:" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize(
+    ("macos", "agent", "way_out"),
+    [
+        (True, True, "/dev.talkies.daemon`"),  # from before the app: no menu to quit it from
+        (True, False, "quit Talkies from its menu"),
+        (False, False, "`systemctl --user stop talkies.service`"),
+    ],
+)
+def test_a_talkies_that_never_answers_can_still_be_taken_out(
+    account, monkeypatch, capsys, macos, agent, way_out
+) -> None:
+    plist = account / "agent.plist"
+    if agent:
+        plist.write_text("x")
+    install = uninstall.install
+    monkeypatch.setattr(install, "IS_MACOS", macos)
+    monkeypatch.setattr(install, "launch_agent_path", lambda: plist)
+    monkeypatch.setattr(install, "busy_with", lambda: install.NO_ANSWER)
+    desk = Desk()
+    before = _files(account, data_dir(), state_dir())
+    assert _go(desk, quits="busy") == 1
+    assert _files(account, data_dir(), state_dir()) == before and desk.ran == []
+    said = capsys.readouterr().err
+    assert "does not answer" in said and way_out in said
+    assert "may be lost), then run `talkies uninstall` again" in said
+
+
 def test_a_folder_that_is_a_link_is_unlinked_not_followed(account, tmp_path) -> None:
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()

@@ -281,6 +281,30 @@ return { elsewhere, open: open_, heard, hidden, left: asked().slice(before) };
     assert result["hidden"] == [{}] and result["left"] == [{}]
 
 
+def test_a_microphone_that_fails_says_why_only_in_talkies_own_words(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        SETUP
+        + """
+let meter = { state: "failed", error: "avfoundation: Input/output error -5" };
+H.routes["/api/setup/live"] = () => ({ ok: true, meter });
+await open();
+await step("microphone");
+await H.advance(500);
+const library = part("step-state");
+const says = "Run: sudo apt install ffmpeg. <b>";
+meter = { state: "failed", error: says, says };
+await click({ action: "setup-mic" });
+await H.advance(500);
+return { library, own: part("step-state") };
+""",
+    )
+    assert "This microphone won’t open" in result["library"]
+    assert "avfoundation" not in result["library"]
+    assert "Run: sudo apt install ffmpeg. &lt;b&gt;" in result["own"]
+    assert "won’t open" not in result["own"] and "Try again" in result["own"]
+
+
 def test_macos_is_not_made_to_ask_for_the_microphone_unprompted(tmp_path: Path) -> None:
     result = run_page(
         tmp_path,
@@ -430,6 +454,32 @@ return { missing, going, failed: part("step-main"), status: part("status-model")
     assert set(result["going"]["said"]) == {"Downloading the speech model"}  # not every percent
     assert "The connection was lost" in result["failed"] and "Try again" in result["failed"]
     assert "The download stopped" in result["status"]
+
+
+def test_the_sidebar_names_no_key_that_cannot_be_heard_yet(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        SETUP
+        + """
+await open();
+const at = async () => {
+  S.setupAt = 0;
+  await H.advance(3000);
+  await loadHealth();
+  return { ...S.status };
+};
+const needed = await at();
+setup.access.forEach((item) => { item.state = "allowed"; });
+setup.talk_key = { on: true, works: false, needs_restart: true };
+const restart = await at();
+setup.talk_key = { on: true, works: true, needs_restart: false };
+return { needed, restart, allowed: await at() };
+""",
+    )
+    needed = {"state": "busy", "title": "Almost ready", "detail": "Permissions still needed"}
+    assert result["needed"] == needed
+    assert result["restart"] == {**needed, "detail": "Talkies needs a restart"}
+    assert result["allowed"]["title"] == "Ready" and "Hold" in result["allowed"]["detail"]
 
 
 def test_why_a_download_was_refused_stays_until_the_next_press(tmp_path: Path) -> None:

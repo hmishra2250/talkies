@@ -34,22 +34,29 @@ REFUSAL_SECONDS = 0.15
 
 
 class AudioError(RuntimeError):
-    pass
+    pill = "Check microphone"  # beside "Can’t record", in the little room the pill has
+
+
+class NoCallSound(AudioError):
+    """There is nothing to record the other side of a call from."""
+
+    pill = "No speaker sound"
 
 
 class FfmpegMissing(AudioError):
-    """The ffmpeg program is to record and isn't here: how to get it. On a Mac only somebody who
-    chose it needs it, so the way back is said first."""
+    """The ffmpeg program is to record and isn't here: how to get it, within the 80 characters
+    the menu shows. On a Mac only somebody who chose it needs it, so the way back is said first."""
 
     title = "The ffmpeg program isn’t installed"  # a notification's, instead of "went wrong"
+    pill = "Install ffmpeg"
 
     def __init__(self) -> None:
         super().__init__(
-            "Talkies is set to record with the ffmpeg program, which isn’t on this Mac. Set "
-            "Records with to Automatic in Settings › Advanced, or run: brew install ffmpeg"
+            "Set Records with to Automatic (Settings › Advanced) or run: brew install ffmpeg. "
+            "Talkies is set to record with the ffmpeg program, which isn’t on this Mac."
             if IS_MACOS
-            else "Talkies records with the ffmpeg program, which isn’t installed. Run: "
-            "sudo apt install ffmpeg"
+            else "Run: sudo apt install ffmpeg. Talkies records with the ffmpeg program, which "
+            "isn’t installed."
         )
 
 
@@ -608,7 +615,7 @@ class AudioRecorder:
                 self.monitor = None if IS_MACOS else monitor
                 self._checked_at, self._call_moved = time.monotonic(), False
             if not monitor:
-                raise AudioError(
+                raise NoCallSound(
                     "Meeting recording needs the speaker audio: install the Xcode Command Line "
                     "Tools (xcode-select --install) on macOS 14.2 or later, or install BlackHole "
                     "and route your output through it."

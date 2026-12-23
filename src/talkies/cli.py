@@ -1380,7 +1380,16 @@ def _restart_linux(*, force: bool = False) -> int:
 
 def _restart_macos() -> int:
     bundle = _app_bundle()
-    if not _end_service():
+    again = "or quit Talkies from its menu and open it again."
+    if launch_agent_path().exists():
+        # The agent from before the app is what runs, and has no menu: installing takes it out,
+        # and one that was refused because it is busy has built the app all the same.
+        again = (
+            f"or run `launchctl kickstart -k {launchd_domain()}/{LAUNCH_AGENT_LABEL}` to restart "
+            "it all the same. That cuts off a recording under way, whose sound comes back at the "
+            "next start (what else it is working on may be lost)."
+        )
+    if not _end_service(again):
         return 1
     if bundle is None:
         if launch_agent_path().exists():
@@ -1399,11 +1408,11 @@ def _restart_macos() -> int:
     return print_response(send_request({"command": "status"}, autostart=False, timeout=10))
 
 
-def _end_service() -> bool:
+def _end_service(again: str) -> bool:
     """Ask the service to end, for a restart, and wait until it has. When it is busy, doesn't
-    answer or takes long, says so: nothing is started beside it, and False."""
+    answer or takes long, says so, and ``again`` as the way to do it all the same: nothing is
+    started beside it, and False."""
 
-    again = "or quit Talkies from its menu and open it again."
     not_now = f"It was not restarted. Try again when it is done, {again}"
     if why := busy_with():
         print(f"talkies: {why}. {not_now}", file=sys.stderr)

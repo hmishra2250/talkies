@@ -16,15 +16,16 @@ function meaningRows(label, detail, on) {
     rows.push(speechDownloadRow(download, "meaning-download"));
   } else if (asking || (on && !state.ready)) {
     rows.push(
-      `<div class="fr wraps"><span><b>${esc(state.label || "The model")} isn’t downloaded yet</b><span class="s">Downloaded once from Hugging Face. It then reads the last ${fmt(state.days || 90)} days of your meetings on ${where()}, in the background and only on mains power, at about two minutes of processor time for an hour of talk. Older meetings are found by their words alone unless you ask for them too. Nothing is sent anywhere</span></span><span class="acts" style="margin:0"><button type="button" class="btn pri" data-action="meaning-download">Download and use${size ? ` (${esc(size)})` : ""}</button><button type="button" class="btn" data-action="meaning-cancel">Cancel</button></span></div>`,
+      `<div class="fr wraps"><span><b>${esc(state.label || "The model")} isn’t downloaded yet</b><span class="s">Downloaded once from Hugging Face. It then reads the last ${fmt(state.days || 90)} days of your meetings on ${where()}, in the background and only on mains power, at a few minutes of processor time for an hour of talk. Older meetings are found by their words alone unless you ask for them too. Nothing is sent anywhere</span></span><span class="acts" style="margin:0"><button type="button" class="btn pri" data-action="meaning-download">Download and use${size ? ` (${esc(size)})` : ""}</button><button type="button" class="btn" data-action="meaning-cancel">Cancel</button></span></div>`,
     );
   }
   return rows;
 }
 
-// What reading so much talk takes, at two minutes of the processor for an hour of it.
+// What reading so much talk takes, at three minutes of the processor for an hour of it: what an
+// Apple M5 needed (docs/meetings.md).
 function readingTime(seconds) {
-  const minutes = seconds / 1800;
+  const minutes = seconds / 1200;
   if (minutes < 90) return `${fmt(Math.max(1, Math.round(minutes)))} ${plural(Math.max(1, Math.round(minutes)), "minute")}`;
   return `${fmt(Math.round(minutes / 60))} hours`;
 }

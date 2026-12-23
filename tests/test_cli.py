@@ -663,7 +663,7 @@ def mac_restart(monkeypatch, tmp_path):
     """`talkies restart` on a Mac, with a stand-in for the service: ``go(answer)`` is the exit
     status and what was done. The socket goes only when ``ends``."""
 
-    def go(answer: dict, *, busy="", app=True, open_already=True, ends=True):
+    def go(answer: dict, *, busy="", app=True, open_already=True, ends=True, agent=False):
         done: list[str] = []
         there = [not answer.get("unreachable")]
 
@@ -684,7 +684,9 @@ def mac_restart(monkeypatch, tmp_path):
         monkeypatch.setattr(cli, "send_request", send)
         monkeypatch.setattr(cli, "_wait_for_socket", wait)
         monkeypatch.setattr(cli, "_app_bundle", lambda: tmp_path if app else None)
-        monkeypatch.setattr(cli, "launch_agent_path", lambda: tmp_path / "none.plist")
+        plist = tmp_path / "agent.plist"
+        plist.touch() if agent else plist.unlink(missing_ok=True)
+        monkeypatch.setattr(cli, "launch_agent_path", lambda: plist)
         monkeypatch.setattr(cli, "_open_app", lambda bundle: done.append("open the app"))
         monkeypatch.setattr(cli, "_start_daemon", lambda: done.append("start the service"))
         monkeypatch.setattr("talkies.macos_app.app_running", lambda path=None: open_already)
@@ -721,6 +723,22 @@ def test_restart_on_a_mac_says_when_talkies_is_busy_and_leaves_it(mac_restart, c
     assert mac_restart(ENDS, busy="Talkies is recording", app=app) == (1, [])
     said = capsys.readouterr()
     assert said.out == "" and said.err.startswith("talkies: Talkies is recording. It was not")
+    assert "quit Talkies from its menu" in said.err
+
+
+@pytest.mark.macos
+@pytest.mark.parametrize("app", [False, True])  # True: `talkies install` was refused, as it hangs
+def test_restart_on_a_mac_names_a_way_out_where_talkies_has_no_menu(
+    mac_restart, capsys, app
+) -> None:
+    # The background agent from before the app, whose service hangs: it would refuse for ever.
+    assert mac_restart(ENDS, busy="Talkies does not answer", app=app, agent=True) == (1, [])
+    said = capsys.readouterr().err
+    assert "its menu" not in said
+    assert "run `launchctl kickstart -k gui/" in said and "/dev.talkies.daemon` to restart" in said
+    # The same advice is given while it records.
+    assert "cuts off a recording under way, whose sound comes back" in said
+    assert "what else it is working on may be lost" in said
 
 
 @pytest.mark.macos
@@ -746,15 +764,15 @@ def test_restart_on_a_mac_never_says_it_is_done_while_the_old_service_is_there(
 
 @pytest.mark.macos
 def test_restart_on_a_mac_with_the_old_launch_agent_asks_before_it_is_ended(
-    mac_restart, monkeypatch, tmp_path
+    mac_restart, monkeypatch
 ) -> None:
     ran: list[list[str]] = []
     run = lambda command, **_: ran.append(command) or subprocess.CompletedProcess(command, 0)  # noqa: E731
     monkeypatch.setattr(cli.subprocess, "run", run)
-    (tmp_path / "none.plist").touch()
-    assert mac_restart({"ok": False, "error": "Talkies is busy"}, app=False)[0] == 1
+    refused = {"ok": False, "error": "Talkies is busy"}
+    assert mac_restart(refused, app=False, agent=True)[0] == 1
     assert ran == []
-    assert mac_restart(ENDS, app=False) == (0, ["shutdown"])
+    assert mac_restart(ENDS, app=False, agent=True) == (0, ["shutdown"])
     assert [command[:3] for command in ran] == [["launchctl", "kickstart", "-k"]]
 
 

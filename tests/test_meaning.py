@@ -949,11 +949,11 @@ state = { ...state, on: true, ready: true, waiting: 2, days: 90, older: 212,
   older_seconds: 230 * 3600, on_battery: true };
 await loadHealth();
 updatePage();
-const shown = [older(), page().includes("212 older meetings: about 8 hours of processor time"),
+const shown = [older(), page().includes("212 older meetings: about 12 hours of processor time"),
   page().includes("2 meetings still to read, once this Mac is on mains power")
     || page().includes("2 meetings still to read, once this computer is on mains power")];
 await click({ action: "option", key: "search_by_meaning_older" });
-return { off, without, shown, times: [0, 1800, 3600 * 40, 3600 * 45].map(readingTime),
+return { off, without, shown, times: [0, 1800, 3600 * 25, 3600 * 45].map(readingTime),
   sent: H.sent("/api/options").map((r) => r.body.key) };
 """,
     )
@@ -961,7 +961,7 @@ return { off, without, shown, times: [0, 1800, 3600 * 40, 3600 * 45].map(reading
         "off": False,
         "without": False,
         "shown": [True, True, True],
-        "times": ["1 minute", "1 minute", "80 minutes", "2 hours"],
+        "times": ["1 minute", "2 minutes", "75 minutes", "2 hours"],
         "sent": ["search_by_meaning_older"],
     }
 

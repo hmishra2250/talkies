@@ -52,23 +52,37 @@ For each release:
    belongs to a commit from before the previews.
    Write what changed for the people who use it in `docs/releases/VERSION.md`. The draft's notes
    are made from it, and from the commits' subjects where there is no such file.
-2. Tag that commit and push the tag. A tag that doesn't name the version in the code is refused.
+2. If you like, build and check both files here before anybody sees a tag, from that very commit
+   with nothing uncommitted. Each build takes ten to twenty minutes, and nothing is installed or
+   opened. `scripts/release-tag.sh v0.2.0` says whether the tag will be accepted.
+
+   ```sh
+   scripts/package-macos.sh && scripts/check-dmg.sh dist/Talkies-*.dmg   # on a Mac
+   TALKIES_PACKAGE_ONLINE=1 scripts/package-linux.sh   # on Ubuntu, with the versions in uv.lock
+   docker run --rm -v "$PWD/dist:/debs:ro" -v "$PWD/scripts/check-deb.sh:/check-deb.sh:ro" \
+     ubuntu:24.04 bash /check-deb.sh "/debs/$(basename dist/talkies_*_amd64.deb)"
+   ```
+
+   Where uv's cache lacks something, the Mac's build stops and names it: add `--online`. This is a
+   rehearsal: what is released is built again from the tag. A commit added or squashed afterwards
+   gives the files another name.
+3. Tag that commit and push the tag. A tag that doesn't name the version in the code is refused.
 
    ```sh
    git tag -a v0.2.0 -m "Talkies 0.2.0" && git push origin v0.2.0      # or v0.2.0-preview.1
    ```
 
-3. Wait for the Release workflow. It runs the tests, builds every file, installs and removes the
+4. Wait for the Release workflow. It runs the tests, builds every file, installs and removes the
    Ubuntu package in a clean container, checks the Mac app inside the disk image and opens it on
    another machine, and makes a **draft** release with checksums, the licences in each file and a
    parts list (SBOM). It never publishes, and never changes a release that is published. The
    draft doesn't wait for "Open the Mac app": if that job is red, find out why before publishing.
-4. Open the draft on GitHub, read the notes through, and download and try the disk image and the
+5. Open the draft on GitHub, read the notes through, and download and try the disk image and the
    Ubuntu package: on a Mac without ffmpeg, go through setup to the first dictation.
-5. Click **Publish release**. From then on Talkies offers it to people who check for updates.
+6. Click **Publish release**. From then on Talkies offers it to people who check for updates.
    Previews are offered while there is no full release yet, and after that only to
    `talkies update --previews`.
-6. Point the README's download links at it. They name one release each (preview 2 now), so they
+7. Point the README's download links at it. They name one release each (preview 2 now), so they
    keep offering that one until they are changed. Put the sizes of its files there and on this page.
 
 A release also carries Talkies as a Python package, as the previews did: the wheel, and
@@ -387,7 +401,7 @@ itself up for you:
 3. The speech model. From the app grid, Talkies opens its window, whose Home page shows
    **Download the speech model** with its size and a Download button: Parakeet v3, about
    670 MB, or Whisper small.en, about 490 MB, where English dictation runs on an NVIDIA GPU
-   (faster there, with about as many mistakes; see the README's Speech models). Then the
+   (faster there; see the README's Speech models). Then the
    download's progress. Talkies uses the model as soon as it is in, without a restart. From a terminal,
    `talkies` downloads the speech models there instead (up to about 1.6 GB: that model, Whisper
    small.en as a fallback, and the models that tell meeting speakers apart), showing their

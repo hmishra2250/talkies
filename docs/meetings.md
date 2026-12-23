@@ -627,9 +627,11 @@ lines closest to a question are ranked, and that order is merged with the one by
 - It never holds a private or discarded meeting. The database deletes a meeting's part with the
   meeting, when it is made private or discarded, and when its words change. Turning the setting
   off deletes all of it (the downloaded model stays in the Hugging Face cache).
-- On an M-series Mac busy with other work, reading 608 lines, about an hour of talk, took 106 s of
-  processor time and at most 420 MB of memory; a question took 0.25 s, or 3 s when the model had
-  to be loaded first. That was with two threads; it has one since, which was not measured yet.
+- On a MacBook with an Apple M5, busy with other work, reading 608 lines of the invented meetings
+  below (5,955 words) took 106 s of processor time and at most 420 MB of memory: nearly three
+  minutes for an hour of talk, at 150 words a minute. A question took 0.25 s, or 3 s when the
+  model had to be loaded first. That was with two threads; it has one since, which was not
+  measured yet, nor was any other computer.
 
 **Privacy.** Private and discarded meetings are left out in the database query itself, and looked
 for again just before anything is sent. A preview first says which meetings would be sent, and to

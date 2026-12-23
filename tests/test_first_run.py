@@ -13,6 +13,7 @@ import pytest
 from test_service import service
 
 from talkies import first_run, window_home
+from talkies.audio import FfmpegMissing
 from talkies.config import state_dir
 from talkies.hotkeys import KEY_PRESS, KEY_RELEASE, HotkeyListener, KeyEvent
 from talkies.mic_meter import RATE, MicMeter, peak_of
@@ -131,7 +132,14 @@ def test_a_muted_microphone_and_one_that_fails_are_told_apart() -> None:
 
     failed = MicMeter(broken)
     reading = until(lambda: r if (r := failed.read("auto"))["state"] == "failed" else None)
-    assert reading["error"] == "no such device"
+    assert reading["error"] == "no such device" and "says" not in reading  # a library's words
+
+    def missing(_device: str) -> FakeSource:
+        raise FfmpegMissing
+
+    failed = MicMeter(missing)
+    reading = until(lambda: r if (r := failed.read("auto"))["state"] == "failed" else None)
+    assert reading["says"] == str(FfmpegMissing())  # Talkies' own: the page shows them
 
 
 def test_a_recording_takes_the_microphone_from_the_meter(tmp_path, monkeypatch) -> None:

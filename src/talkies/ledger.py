@@ -209,16 +209,17 @@ def end(row: int, state: str) -> None:
         db.execute("UPDATE trips SET state = ?, until = ? WHERE id = ?", (state, now(), row))
 
 
-def link(started: str, item: int, made: str) -> None:
+def link(started: str, item: int, made: str, *, found: bool = False) -> None:
     """The recording that began at ``started`` got its number in History, or LOST: the trips
     made about it before that point to it. To the second, as History keeps the start of one
-    recovered after a crash; two never begin in the same one."""
+    recovered after a crash; two never begin in the same one. ``found``: it was LOST, perhaps,
+    until its audio was found at the next start."""
 
     with connect() as db:
         db.execute(
-            "UPDATE items SET item = ?, made = ? WHERE item IS NULL "
+            "UPDATE items SET item = ?, made = ? WHERE (item IS NULL OR (? AND item = ?)) "
             "AND substr(made, 1, 19) = substr(?, 1, 19)",
-            (item, made, started),
+            (item, made, found, LOST, started),
         )
 
 
