@@ -921,6 +921,9 @@ def _put(run: Finish, text: str, route: Route) -> bool:
 
     injector = run.service.injector
     if route.forward:
+        # Brought to the front, the app would take the newer one's words too.
+        if injector.capture_target() != route.target and run.service.newer(run.active):
+            raise NewerBeganThere
         return landing.paste_into_app(
             injector, text, str(route.target), submit=route.submit, strict=route.strict
         )

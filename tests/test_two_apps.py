@@ -17,7 +17,7 @@ from test_overlapping import START, STOP, dictate, eventually
 from test_overlapping import talkies as talkies
 from test_wayland import FakeWayland
 
-from talkies import injector, landing, place, wayland
+from talkies import apps, injector, landing, place, wayland
 from talkies.injector import NewerBeganThere
 from talkies.recording import ActiveRecording
 
@@ -125,6 +125,62 @@ def test_words_that_would_be_asked_about_are_copied_while_the_pill_is_taken(
     assert eventually(lambda: desk.clipboard == "old words 1")
     assert eventually(lambda: ASIDE in talkies.pills)
     assert desk.text == {} and talkies._held is None
+
+
+@pytest.mark.parametrize("ended", [False, True])  # the newer one, before the first is ready
+@pytest.mark.parametrize("at", [HERE, THERE])  # where the newer one is for
+def test_an_app_it_names_does_not_come_forward_under_the_next_one(
+    talkies,
+    desk,  # noqa: F811
+    monkeypatch,
+    at,
+    ended,
+) -> None:
+    """ "Type in Slack, ...", and at once the next dictation: that one went to Slack too."""
+
+    def forward(target, _front) -> bool:
+        desk.at = (target, "one", "body")
+        return True
+
+    monkeypatch.setattr(apps, "available", lambda: True)
+    monkeypatch.setattr(apps, "running", lambda: {"Slack": THIRD[0], "Mail": HERE[0]})
+    monkeypatch.setattr(apps, "bring_forward", forward)
+    talkies.config.behavior.voice_routing = True
+    say = talkies.transcriber.transcribe
+
+    def heard(path):
+        text, about = say(path)
+        return text.replace("old words 1", "Type in Slack, old words 1"), about
+
+    monkeypatch.setattr(talkies.transcriber, "transcribe", heard)
+    dictate(talkies)
+    desk.at = at
+    talkies.handle(START)
+    if ended:
+        talkies.begin(STOP)
+    talkies.transcriber.go.set()
+    assert ended or eventually(lambda: not talkies._finishing)
+    if not ended:
+        talkies.begin(STOP)
+    assert eventually(lambda: talkies.idle)
+    assert desk.text == {at: "old words 2"} and desk.clipboard.casefold() == "old words 1"
+    assert ASIDE in talkies.pills
+
+
+def test_an_app_it_names_that_is_in_front_gets_its_words(talkies, desk, monkeypatch) -> None:  # noqa: F811
+    monkeypatch.setattr(apps, "available", lambda: True)
+    monkeypatch.setattr(apps, "running", lambda: {"Slack": THERE[0], "Mail": HERE[0]})
+    talkies.config.behavior.voice_routing = True
+    say = talkies.transcriber.transcribe
+    monkeypatch.setattr(
+        talkies.transcriber, "transcribe", lambda path: (f"Type in Slack, {say(path)[0]}", {})
+    )
+    dictate(talkies)
+    desk.at = THERE
+    talkies.handle(START)
+    talkies.transcriber.go.set()
+    assert eventually(lambda: THERE in desk.text)
+    assert desk.text[THERE].casefold() == "old words 1"
 
 
 def test_a_clipboard_that_cant_be_written_is_said_too(talkies, desk, monkeypatch) -> None:  # noqa: F811
