@@ -220,6 +220,38 @@ def test_an_install_from_source_gets_the_library_versions_in_uv_lock(tmp_path) -
         assert "\nscripts/install-tool.sh" in text and "uv tool install" not in text
 
 
+@pytest.mark.parametrize(
+    ("chip", "macos", "installs", "says"),
+    [
+        ("arm64", "14.2", "--constraints", ""),
+        ("arm64", "13.7.1", "", "needs macOS 14 or later"),
+        ("x86_64", "13.7.1", "talkies-local .", "An Intel Mac"),
+    ],
+)
+def test_an_install_from_source_fits_the_mac_it_is_on(
+    tmp_path, chip, macos, installs, says
+) -> None:
+    """uv.lock's libraries have no builds for an Intel Mac, nor for macOS 13 on Apple silicon."""
+
+    said = tmp_path / "said"
+    said.touch()
+    for name, answer in {
+        "uname": f'[[ "$1" == -m ]] && echo {chip} || echo Darwin',
+        "sw_vers": f"echo {macos}",
+        "uv": f'[[ "$1" == export ]] && echo "numpy==1" > "${{@: -1}}" || echo "$*" >> "{said}"',
+    }.items():
+        fake = tmp_path / "bin" / name
+        fake.parent.mkdir(exist_ok=True)
+        fake.write_text(f"#!/bin/bash\n{answer}\n")
+        fake.chmod(0o755)
+    path = f"{tmp_path / 'bin'}:{os.environ['PATH']}"
+    done = _script("install-tool.sh", "--managed-python", PATH=path)
+    assert (done.returncode == 0) == bool(installs), done.stderr
+    assert installs in said.read_text() and says in done.stderr
+    assert bool(said.read_text()) == bool(installs)
+    assert ("--constraints" in said.read_text()) == (chip == "arm64" and bool(installs))
+
+
 def test_a_release_still_carries_the_wheel_and_its_constraints(tmp_path) -> None:
     """The README sends people to them, and the workflow must not lose them unnoticed."""
 

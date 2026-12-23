@@ -321,6 +321,7 @@ def test_a_packaged_install_enables_the_packaged_unit(tmp_path, monkeypatch) -> 
     monkeypatch.setattr(install, "IS_MACOS", False)
     monkeypatch.setattr(install, "ensure_user_dirs", lambda: None)
     monkeypatch.setattr(install, "_run", lambda command, **_: calls.append(command))
+    monkeypatch.setattr(install, "busy", lambda: False)
     assert install.install_service(home=home) == vendor
     assert not own.exists()  # it would shadow the package's unit
     assert "/old/venv" in own.with_name("talkies.service.before-package").read_text()
@@ -329,6 +330,25 @@ def test_a_packaged_install_enables_the_packaged_unit(tmp_path, monkeypatch) -> 
         ["systemctl", "--user", "reenable", "talkies.service"],
         ["systemctl", "--user", "restart", "talkies.service"],
     ]
+
+
+def test_installing_over_a_talkies_that_records_leaves_it_running(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    """Every update of an install from source ends in `talkies install`."""
+
+    calls: list[str] = []
+    monkeypatch.setattr(install, "IS_MACOS", False)
+    monkeypatch.setattr(install, "ensure_user_dirs", lambda: None)
+    monkeypatch.setattr(install, "_run", lambda command, **_: calls.append(command[2]))
+    monkeypatch.setattr(install, "busy", lambda: True)
+    unit = install.install_service(home=tmp_path)
+    assert "ExecStart=" in unit.read_text()  # the new one, for the next start
+    assert calls == ["daemon-reload", "reenable"]
+    assert "talkies restart" in capsys.readouterr().out
+    monkeypatch.setattr(install, "busy", lambda: False)
+    install.install_service(home=tmp_path)
+    assert calls[-1] == "restart"
 
 
 def test_a_packaged_install_uses_its_own_app_grid_entry(tmp_path, monkeypatch) -> None:
