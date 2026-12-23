@@ -27,6 +27,9 @@ async function onClick(event) {
       await downloadModel({ for: "meetings" });
       await loadSpeech();
       break;
+    case "update":
+      await updateStep(target.dataset.step);
+      break;
     case "pill-reset":
       try {
         await sendJson("/api/pill/reset", "POST", {});
@@ -51,6 +54,9 @@ async function onClick(event) {
     case "private":
       await setPrivate(target);
       if (S.chat.key) await loadChat(); // who may answer its chat changed
+      break;
+    case "join-parts":
+      await joinParts(Number(target.dataset.id), Number(target.dataset.first));
       break;
     case "mtg-start":
       await meetingCommand("start", {});
@@ -114,6 +120,12 @@ async function onClick(event) {
     case "open-item":
       await openItem(Number(target.dataset.id));
       break;
+    case "cite-open":
+      await openCited(target.dataset.ref);
+      break;
+    case "play-at":
+      if (item) await playFrom(item, Number(target.dataset.start));
+      break;
     case "select":
       if ((event.metaKey || event.ctrlKey || event.shiftKey) && !narrow()) {
         selectMany(Number(target.dataset.id), event.shiftKey);
@@ -124,6 +136,7 @@ async function onClick(event) {
       S.titleEdit = null;
       S.send = null;
       S.sel = Number(target.dataset.id);
+      S.at = null;
       S.anchor = S.sel;
       S.editing = false;
       S.reading = narrow();
@@ -222,6 +235,19 @@ async function onClick(event) {
       S.learned = null;
       updateHistory();
       break;
+    case "file-choose":
+      nodes.filePick.click();
+      break;
+    case "file-cancel":
+      await cancelFile(target.dataset.file);
+      break;
+    case "file-open":
+      await openFile(target.dataset.file);
+      break;
+    case "save-as":
+      target.closest("details")?.removeAttribute("open");
+      if (item) await saveAs(item, target.dataset.format);
+      break;
     case "discard":
     case "restore":
       S.deleting = null;
@@ -260,6 +286,14 @@ async function onClick(event) {
     case "left-more":
       await loadTrips({ append: true });
       updatePage();
+      break;
+    case "left-clear":
+    case "left-clear-cancel":
+      S.clearing = action === "left-clear";
+      updatePage();
+      break;
+    case "left-clear-confirm":
+      if (S.clearing) await clearLeft();
       break;
     case "calendar-option":
       await setCalendar(target.dataset.key, target.getAttribute("aria-checked") !== "true");

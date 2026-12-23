@@ -418,6 +418,7 @@ html[data-skin="gnome"] .btn.icon { width: 34px; padding: 0; }
 .more > summary { list-style: none; }
 .more > summary::-webkit-details-marker { display: none; }
 .more[open] > .menu-pop { display: flex; }
+.acts.end { flex-wrap: nowrap; margin-left: auto; }
 .menu-pop {
   display: none;
   position: absolute;
@@ -813,6 +814,21 @@ html[data-skin="gnome"] .page[data-layout="split"] .list { overflow-y: auto; min
 html[data-skin="gnome"] .day { height: 20px; margin: 0 0 10px; font-size: 14.5px; line-height: 20px; font-weight: 700; }
 html[data-skin="gnome"] .day ~ .day { margin-top: 24px; }
 .list > .older { margin-top: 16px; }
+.day:has(> .link) { display: flex; justify-content: space-between; gap: 12px; }
+
+/* Files being transcribed, above the days: a name, where it has got to, and Cancel or Open. */
+.files { margin-bottom: 24px; }
+.row.file { align-items: center; }
+.row.file .say { -webkit-line-clamp: 1; }
+.row.file .app-n { font-variant-numeric: tabular-nums; }
+.row.file.failed .app-n { color: var(--danger); }
+.row.file .acts { flex-wrap: nowrap; }
+
+/* A file dragged over the window. */
+.drop { position: fixed; inset: 12px; z-index: 40; display: grid; place-items: center; border: 2px dashed var(--accInk); border-radius: 18px; background: color-mix(in srgb, var(--solid) 88%, transparent); pointer-events: none; }
+.drop[hidden] { display: none; }
+.drop p { margin: 0; padding: 20px 28px; border-radius: 14px; background: var(--solid); text-align: center; font-size: 20px; line-height: 28px; font-weight: var(--ui-strong); }
+.drop span { display: block; font-size: 13px; line-height: 20px; font-weight: 400; color: var(--ink2); }
 
 /* The reading pane: the one raised surface, a fill and a shadow, no outline. Its top is the first
    group's top (the day header and its gap above), its bottom the list's. */
@@ -830,8 +846,8 @@ html[data-skin="gnome"] .day ~ .day { margin-top: 24px; }
 html[data-skin="gnome"] .det { border-radius: 12px; box-shadow: var(--cardsh); padding: 16px; margin-top: 30px; height: calc(100% - 30px); }
 @keyframes pane-in { from { opacity: 0; transform: translateY(4px); } }
 .dh { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-size: 12.5px; line-height: 16px; }
-.dh b { font-weight: var(--ui-strong); }
-.dh span { color: var(--ink2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.dh b { min-width: 0; font-weight: var(--ui-strong); overflow-wrap: anywhere; }
+.dh span { flex: none; color: var(--ink2); font-variant-numeric: tabular-nums; white-space: nowrap; }
 html[data-skin="gnome"] .dh { font-size: 13px; line-height: 18px; }
 html[data-skin="gnome"] .dh b { font-weight: 700; }
 .txt { margin: 12px 0 16px; font-size: 17px; line-height: 26px; white-space: pre-wrap; overflow-wrap: anywhere; max-width: 64ch; }
@@ -901,19 +917,45 @@ select.field.sel { width: auto; height: 28px; padding: 0 8px; font-size: 12.5px;
 html[data-skin="gnome"] [data-region="ask-panel"] > .sh:first-child { margin-top: 24px; }
 
 /* Ask about your meetings: the question on one line with its button; the answer reads as notes
-   do, each citation a small button that opens its meeting. */
+   do. Each citation is a small button named by its moment ("12:43 Priya"): the line itself shows
+   under it on hover or focus, and it opens the meeting there. */
 .askq { display: flex; gap: 8px; align-items: center; }
 .askq .field { flex: 1; min-width: 0; }
 .askq .btn { flex: none; }
 .note.err { color: var(--danger); }
-.answer { margin: 12px 0 0; }
+.note.warn { color: var(--ink1); padding-left: 10px; border-left: 3px solid var(--danger); }
+.answer { position: relative; margin: 12px 0 0; }
 .answer > :first-child { margin-top: 0; }
-.cite { display: inline-block; height: 18px; padding: 0 6px; margin: 0 1px; border: 0; border-radius: 9px; font-size: 11px; line-height: 18px; font-weight: 600; font-variant-numeric: tabular-nums; vertical-align: 1px; background: var(--hover); color: var(--accInk); }
-.cite:hover { background: var(--sel); }
-.srcs { margin-top: 12px; background: none; box-shadow: inset 0 0 0 1px var(--hair); }
-.srcs .ref { margin-right: 8px; font-size: 12px; font-weight: var(--ui-strong); color: var(--accInk); font-variant-numeric: tabular-nums; }
+.cite { display: inline-block; max-width: 100%; height: 18px; padding: 0 6px; margin: 0; border: 0; border-radius: 9px; font-size: 11px; line-height: 18px; font-weight: 600; font-variant-numeric: tabular-nums; vertical-align: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: var(--hover); color: var(--accInk); }
+.cite:hover, .cite:focus-visible { background: var(--sel); }
+/* The width of the answer, just under the line the citation is on: never past the window's edge. */
+.cite-pop { position: absolute; left: 0; right: 0; z-index: 5; max-width: 460px; margin-top: 24px; padding: 10px 12px; border-radius: 12px; background: var(--solid); box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.18), 0 12px 30px -10px rgba(0, 0, 0, 0.35); display: none; pointer-events: none; }
+.cited:hover .cite-pop, .cite:focus-visible + .cite-pop { display: block; }
+.cite-pop .q { display: block; font-size: 14px; line-height: 20px; color: var(--ink1); white-space: normal; }
+.cite-pop .app-n { display: block; margin-top: 4px; font-size: 12px; line-height: 16px; color: var(--ink2); }
+.nosrc { display: inline-block; padding: 0 6px; border-radius: 9px; font-size: 11px; line-height: 17px; color: var(--ink2); box-shadow: inset 0 0 0 1px var(--hair); vertical-align: 1px; }
+.srcs { margin: 12px -8px 0; display: grid; gap: 12px; }
+.src { display: grid; }
+.src-h, .src-l { display: grid; gap: 0 12px; width: 100%; padding: 4px 8px; margin: 0; border: 0; border-radius: 8px; background: none; color: inherit; text-align: left; font: inherit; cursor: default; }
+.src-h { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; font-size: 13px; line-height: 18px; }
+.src-h b { font-weight: var(--ui-strong); overflow-wrap: anywhere; }
+.src-h .app-n { font-size: 12px; color: var(--ink2); font-variant-numeric: tabular-nums; }
+.src-l { grid-template-columns: 96px minmax(0, 1fr); }
+.src-l .tm { font-size: 12px; line-height: 20px; color: var(--accInk); font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.src-l .q { font-size: 14px; line-height: 20px; overflow-wrap: anywhere; }
+.src-h:hover, .src-l:hover { background: var(--hover); }
+.more-srcs summary { padding: 4px 0; font-size: 12.5px; line-height: 18px; color: var(--ink2); cursor: default; }
+.more-srcs[open] summary { margin-bottom: 8px; }
+.more-srcs .src + .src { margin-top: 12px; }
+.srcs.in { margin: 0 -8px; }
+/* The line a citation opened a meeting at. */
+mark.at, .summary .at { background: var(--sel); color: inherit; border-radius: 4px; outline: none; }
+mark.at { padding: 1px 3px; margin: 0 -3px; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.ln .who small .link { font: inherit; }
 
 .mtg { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(260px, 1fr); gap: 0 20px; align-items: start; }
+.mtg > div > .sh:first-child, [data-region="mtg-brief"] > .sh:first-child { margin-top: 28px; }
+html[data-skin="gnome"] .mtg > div > .sh:first-child, html[data-skin="gnome"] [data-region="mtg-brief"] > .sh:first-child { margin-top: 24px; }
 .lines { max-height: min(62vh, 560px); overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding-right: 4px; }
 .ln { display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 12px; }
 .ln .who { font-size: 12px; line-height: 16px; font-weight: var(--ui-strong); color: var(--ink2); padding-top: 3px; display: flex; flex-direction: column; overflow-wrap: anywhere; }
@@ -1219,6 +1261,13 @@ html[data-skin="gnome"][data-side="open"] .sidebar { display: flex; position: fi
 /* Settings > Calendar: the address on a line of its own, under what it does. */
 .grp > .fr + .calform { box-shadow: inset 0 1px 0 var(--hair); }
 .fr.calform { grid-template-columns: minmax(0, 1fr); row-gap: 8px; }
+
+/* Settings, Updates: the rows an answer from GitHub brings, the command to run and the notes. */
+[data-region="updates"] + .fr { box-shadow: inset 0 1px 0 var(--hair); }
+.fr.tall { align-items: start; }
+.cmd { display: block; margin-top: 6px; padding: 6px 8px; border-radius: 6px; background: var(--hover); font-weight: 400; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.update-notes { max-height: 260px; overflow-y: auto; margin: 8px 0 0; font-size: 12.5px; user-select: text; -webkit-user-select: text; }
+.update-notes > :first-child { margin-top: 0; }
 .calform .acts { display: flex; gap: 8px; margin: 0; }
 .calform .field { flex: 1; min-width: 0; }
 

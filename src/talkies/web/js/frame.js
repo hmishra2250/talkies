@@ -293,6 +293,12 @@ function renderBanner() {
     // Setup has a step for them, which says more than this line can.
     const names = missing.map(([key]) => PERMISSION_LABELS[key]?.[0] || key).join(" and ");
     html = `<span>Talkies needs ${esc(names)} to hear the talk key and paste.</span><a class="btn pri" href="x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility">Open Settings</a>`;
+  } else if (service.call_unrecorded && S.page !== "meetings" && S.page !== "live") {
+    // The offer on the pill hides itself; here it stays for as long as the call does. Those two
+    // pages say it themselves.
+    html = `<span>${esc(service.call_unrecorded.app)} call in progress, not recorded.</span><button type="button" class="btn pri" data-action="mtg-start">Record</button>`;
+  } else if (service.update?.waiting) {
+    html = `<span>An update to Talkies is installed. ${UPDATE_WAITS}.</span>`;
   }
   nodes.banner.hidden = !html;
   nodes.banner.dataset.tone = tone;

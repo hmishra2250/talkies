@@ -546,6 +546,32 @@ def test_a_microphone_that_fails_while_connected_is_not_hidden(tmp_path: Path, m
     assert response["ok"] is False and "Device busy" in response["error"]
 
 
+def test_a_refused_microphone_is_a_failed_start_that_names_the_setting(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from talkies import mic
+
+    instance, _warmed = _service(tmp_path, monkeypatch)
+    _set(instance, "microphone", "Shure MV7")
+    monkeypatch.setattr(daemon, "input_devices", lambda: [])  # and it is unplugged as well
+    notes: list[tuple] = []
+    monkeypatch.setattr(daemon, "notify", lambda *args, **_kwargs: notes.append(args))
+    tried: list[str] = []
+
+    class Refused(FakeRecorder):
+        config = instance.config.audio
+
+        def start(self, path: Path, *, include_system_audio: bool = False) -> None:
+            tried.append(self.config.microphone)
+            raise mic.MicrophoneRefused(mic.REFUSALS["denied"])
+
+    instance.recorder = Refused()
+    response = instance.handle({"command": "start", "mode": "dictation"})
+    assert response["ok"] is False and instance.active is None
+    assert notes == [("Talkies can’t use the microphone", mic.REFUSALS["denied"])]
+    assert tried == ["Shure MV7"]  # no other microphone is tried
+
+
 def test_the_window_reads_the_pickers_and_sends_a_choice(tmp_path: Path) -> None:
     from urllib.request import Request, urlopen
 
