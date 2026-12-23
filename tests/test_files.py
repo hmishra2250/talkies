@@ -200,10 +200,10 @@ def test_a_meeting_gets_half_of_the_time(talkies) -> None:
     try:
         item = files.Job("a", "a.mp3", 1, Path("a"))
         turns = talkies.model_turns
-        turns._rest_until = time.monotonic() + 0.3  # the last piece took that long
-        with talkies.files.turn(item) as waited:
-            assert waited >= 0.25
+        turns._rest_until = rested = time.monotonic() + 0.3  # the last piece took that long
+        with talkies.files.turn(item):
             began = time.monotonic()
+            assert began >= rested
             time.sleep(0.02)
         assert turns._rest_until >= began + 0.04  # as long again as this piece took
         turns._rest_until = time.monotonic() + 3600
