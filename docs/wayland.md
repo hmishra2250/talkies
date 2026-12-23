@@ -181,4 +181,4 @@ Log out, choose **Ubuntu** (not "Ubuntu on Xorg") at the login screen's gear but
 7. `talkies restart` twice: GNOME doesn't ask again. Pasting still works.
 8. Note whether a remote-desktop icon shows in the top bar. If it does, choosing Stop there
    should leave Talkies copying only, until `talkies restart`.
-9. Settings, Shortcuts, Capture key press: press F12, and Settings shows it.
+9. The Shortcuts page, **Detect key…**: press F12, and the page shows it.

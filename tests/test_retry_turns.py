@@ -148,8 +148,7 @@ def test_a_retry_asked_over_the_socket_does_not_keep_out_the_stop(talkies, tmp_p
     """One thread answers the socket. The retry waits for the dictation to end, and on Wayland the
     `talkies toggle` that ends it comes in there too."""
 
-    loop = daemon.Daemon.__new__(daemon.Daemon)
-    loop.service, loop.running = talkies, True
+    loop = daemon.Daemon(talkies)
     asked: queue.SimpleQueue[socket.socket] = queue.SimpleQueue()
 
     def serve() -> None:

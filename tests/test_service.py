@@ -464,22 +464,32 @@ def test_daemon_shutdown_finishes_an_active_recording(tmp_path, monkeypatch) -> 
     assert service.active is None
 
 
-class _HungUpConnection:
-    def recv(self, _size: int) -> bytes:
-        return b'{"command": "status"}\n'
+@pytest.mark.parametrize("command", ["start", "status"])  # answered by the loop, by a thread
+def test_daemon_survives_a_client_that_hangs_up_before_the_reply(command, monkeypatch) -> None:
+    import socket
 
-    def sendall(self, _data: bytes) -> None:
-        raise BrokenPipeError(32, "Broken pipe")
-
-
-def test_daemon_survives_a_client_that_hangs_up_before_the_reply(monkeypatch) -> None:
-    from talkies import daemon as daemon_module
     from talkies.daemon import Daemon
 
-    monkeypatch.setattr(daemon_module, "peer_uid", lambda connection: os.getuid())
-    daemon = Daemon.__new__(Daemon)
-    daemon.service = SimpleNamespace(begin=lambda request: {"ok": True, "state": "idle"})
-    assert daemon._serve_connection(_HungUpConnection()) == {"ok": True, "state": "idle"}
+    replied = threading.Event()
+    reply = Daemon._reply
+
+    def noted(connection, response) -> None:
+        reply(connection, response)
+        replied.set()
+
+    monkeypatch.setattr(Daemon, "_reply", staticmethod(noted))
+    answer = {"ok": True, "state": "idle"}
+
+    def begin(_request) -> dict:
+        client.close()
+        return answer
+
+    daemon = Daemon(SimpleNamespace(begin=begin))
+    client, server = socket.socketpair()
+    with server:
+        client.sendall(json.dumps({"command": command}).encode() + b"\n")
+        assert daemon._serve_connection(server) == (answer if command == "start" else {})
+        assert replied.wait(60)  # and raised nothing
 
 
 class OneWordTranscriber(FakeTranscriber):
@@ -3037,8 +3047,7 @@ def test_the_socket_refuses_another_user(monkeypatch) -> None:
     handled: list[object] = []
     sent: list[bytes] = []
     monkeypatch.setattr(daemon_module, "peer_uid", lambda connection: os.getuid() + 1)
-    daemon = Daemon.__new__(Daemon)
-    daemon.service = SimpleNamespace(begin=handled.append)
+    daemon = Daemon(SimpleNamespace(begin=handled.append))
     connection = SimpleNamespace(
         recv=lambda size: b'{"command": "paste_last"}\n', sendall=sent.append
     )

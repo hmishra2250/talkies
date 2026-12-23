@@ -562,8 +562,7 @@ def test_a_key_pressed_during_a_meeting_is_told_why_nothing_happens(talkies, mon
 
 
 def test_a_toggle_waiting_for_its_words_does_not_hold_up_the_next(talkies) -> None:
-    daemon = Daemon.__new__(Daemon)
-    daemon.service, daemon.running = talkies, True
+    daemon = Daemon(talkies)
 
     def ask(request: dict) -> socket.socket:
         client, server = socket.socketpair()

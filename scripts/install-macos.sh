@@ -4,15 +4,6 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
 
-if ! command -v ffmpeg >/dev/null 2>&1; then
-  if ! command -v brew >/dev/null 2>&1; then
-    printf 'Talkies needs ffmpeg. Install Homebrew (https://brew.sh) or ffmpeg, then rerun.\n' >&2
-    exit 1
-  fi
-  printf 'Installing ffmpeg with Homebrew…\n'
-  brew install ffmpeg
-fi
-
 if ! command -v uv >/dev/null 2>&1; then
   printf 'Installing uv…\n'
   curl -LsSf https://astral.sh/uv/install.sh | sh
@@ -53,7 +44,7 @@ macOS asks for three permissions, each for "Talkies":
   • Accessibility     (pasting, and keeping fn and Esc to Talkies while you dictate)
   • Microphone        (asked on your first recording)
 The Talkies menu bar menu shows which are missing and opens the right System Settings pane.
-After allowing Input Monitoring or Accessibility, run
+If one is allowed and still shown as missing, macOS has not told Talkies yet: run
   talkies restart
 
 Hold fn, speak, and let go to paste. Press fn+Space for hands-free and fn to finish; Esc cancels.

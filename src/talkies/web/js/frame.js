@@ -86,7 +86,7 @@ function pageSubtitle() {
   if (S.page === "history") return S.count ? `${fmt(S.count)} ${plural(S.count, "transcript")}` : "";
   if (S.page === "insights") {
     const data = S.insights.get(S.insightDays);
-    return data ? `${longDate(data.since)} to ${longDate(data.until)}` : "";
+    return data ? `${dayMonth(data.since)} to ${dayMonth(data.until)}` : "";
   }
   if (S.page === "dictionary") {
     const n = S.settings?.replacements?.length || 0;

@@ -757,6 +757,9 @@ def test_settings_say_why_the_hold_key_is_off_on_wayland(monkeypatch) -> None:
     info = TalkiesService.hotkey_info(fake)
     assert info["session"] == "wayland" and info["available"] is False
     assert "sudo usermod -aG input $USER" in info["recommendation_reason"]
+    monkeypatch.setenv("XDG_SESSION_TYPE", "x11")
+    info = TalkiesService.hotkey_info(fake)
+    assert info["recommendation_reason"] == "The hold key is off, so Talkies can’t detect a key."
 
 
 SLOW_HELPER = """

@@ -184,7 +184,7 @@ from .overlay import (
     start_overlay,
     stop_overlay,
 )
-from .platform import IS_MACOS
+from .platform import IS_MACOS, settings_page
 from .project_folder import FrontProject
 from .project_terms import WrittenBefore
 from .project_words import ProjectWords
@@ -714,6 +714,22 @@ CAPTURE_COMMANDS = frozenset(
         "use_builtin_mic",
     }
 )
+# What the one thread that takes requests from the socket sees to itself, in the order they come:
+# what begins, ends or pauses a recording, and the end of Talkies. None of them waits for a model.
+# Anything else may (a chat's answer, a recording transcribed again), and is answered from a thread
+# of its own: `talkies toggle`, the menu's Stop and the look at how long a recording runs all wait
+# for this one.
+ANSWERED_IN_TURN = CAPTURE_COMMANDS | {"pause", "resume", "shutdown"}
+# How long that thread waits for a client to send its request, or to take an answer from it: they
+# send it as they connect. One that is slower is read, and answered, on a thread.
+AT_ONCE_SECONDS = 0.25
+REQUEST_SECONDS = 10.0  # for the rest of a request, there
+ANSWER_SECONDS = 60.0  # for an answer to be taken, there
+# How many are answered at once, and how many read: a script gone wild is told that Talkies is busy.
+# What is ANSWERED_IN_TURN never counts, nor does the wait for the text of a recording.
+ANSWERS_AT_ONCE = 32
+LAST_ANSWERS_SECONDS = 2.0  # what Talkies gives the answers under way as it ends
+BUSY = "Talkies is busy"
 UPDATE_HOLD_SECONDS = 60.0  # how long an installer's hold refuses new recordings, at most
 # The pill's level meter: the peak of the last tenth of a second, sent about 12 times a second.
 LEVEL_WINDOW_SECONDS = 0.1
@@ -1033,6 +1049,8 @@ class TalkiesService:
         self._alternate: tuple[str, Any] | None = None  # (model, transcriber) to compare with
         self._alternate_used = 0.0
         self._compare_lock = threading.Lock()
+        self._notes_lock = threading.Lock()  # two assistants may add to the same notes at once
+        self._sidecar_lock = threading.Lock()  # nothing else is waited for with it
         self._compared: dict[tuple[int, str], tuple[str, dict[str, Any]]] = {}
         # A meeting's voices are read, changed and saved whole by naming one and by telling
         # them apart: one at a time, or the later would save the voices the earlier replaced.
@@ -1979,7 +1997,7 @@ class TalkiesService:
             # A list with only loopback or phone inputs: the system default may be one of them.
             raise AudioError(
                 "No microphone to record with: only virtual or iPhone microphones are "
-                "connected. Choose one in Settings › Microphone to use it."
+                f"connected. Choose one in {settings_page()} › Microphone to use it."
             )
         return str(device["value"]) if device else DEFAULT_MICROPHONE
 
@@ -3943,7 +3961,9 @@ class TalkiesService:
         if chosen and cloud is None:
             program = CLI_PROVIDERS[behavior.edit_provider][1]
             name = "Claude Code" if program == "claude" else "Codex"
-            raise ValueError(f"{name} isn't installed: choose another way to edit text in Settings")
+            raise ValueError(
+                f"{name} isn't installed: choose another way to edit text in {settings_page()}"
+            )
         if cloud is not None:
             who = {"model": cloud.name, "server": cloud.program, "destination": cloud.company}
             began = [outbound.recording(started_at)]
@@ -4899,21 +4919,22 @@ class TalkiesService:
             )
         return count
 
-    @staticmethod
-    def _write_sidecar(recording: ActiveRecording) -> None:
+    def _write_sidecar(self, recording: ActiveRecording) -> None:
         """Private and the typed notes beside a meeting or note being recorded, so a quit or a
-        crash before it is saved doesn't recover it without them."""
+        crash before it is saved doesn't recover it without them. One at a time, each reading what
+        the recording is set to as its turn comes: the last to write has all of it."""
 
         if recording.mode not in {"note", "meeting"}:
             return
         try:
-            write_sidecar(
-                recording.path,
-                private=recording.private,
-                notes=recording.notes,
-                chat_thread=recording.chat_thread,
-                pauses=recording.pauses.gaps,
-            )
+            with self._sidecar_lock:
+                write_sidecar(
+                    recording.path,
+                    private=recording.private,
+                    notes=recording.notes,
+                    chat_thread=recording.chat_thread,
+                    pauses=recording.pauses.gaps,
+                )
         except OSError as exc:  # recovered without one, it is kept private
             LOG.warning("Couldn't note what the recording was set to: %s", exc)
 
@@ -5103,7 +5124,7 @@ class TalkiesService:
         if refused := self._assistant_refusal(request or {}, row):
             raise ValueError(refused)
         path = Path(str(row["note_path"])) if row.get("note_path") else None
-        with notefile.lock(path) if path else contextlib.nullcontext():
+        with notefile.lock(path) if path else self._notes_lock:
             row = self.store.get(transcript_id)
             if row is None:
                 raise ValueError("That recording no longer exists")
@@ -5745,12 +5766,14 @@ class TalkiesService:
             LOG.info("Released %s", alternate[0])
 
     def release_alternate_if_idle(self, now: float | None = None) -> None:
-        if self._alternate is None or self._compare_lock.locked():
-            return
-        current = now if now is not None else time.monotonic()
-        if current - self._alternate_used >= self.ALTERNATE_IDLE_SECONDS:
-            with self._compare_lock:
+        if self._alternate is None or not self._compare_lock.acquire(blocking=False):
+            return  # never waits: the service's loop asks, and a comparison may take minutes
+        try:
+            current = now if now is not None else time.monotonic()
+            if current - self._alternate_used >= self.ALTERNATE_IDLE_SECONDS:
                 self._release_alternate()
+        finally:
+            self._compare_lock.release()
 
     def models(self) -> dict[str, Any]:
         from .transcriber import installed_models
@@ -6322,7 +6345,7 @@ class TalkiesService:
                 if self.config.behavior.notes_provider in CLI_PROVIDERS:
                     raise ValueError(
                         "The CLI chosen to write up notes isn't installed. Choose another "
-                        "in Settings, or write up the notes with Claude or ChatGPT"
+                        f"in {settings_page()}, or write up the notes with Claude or ChatGPT"
                     )
                 raise ValueError(
                     "No local model is running. Start Ollama or LM Studio, "
@@ -6695,11 +6718,11 @@ class TalkiesService:
             self._notes_provider(),
             preview=preview,
             missing=(
-                "The CLI chosen to write up notes isn't installed. Choose another in Settings to "
-                "ask about your meetings"
+                "The CLI chosen to write up notes isn't installed. Choose another in "
+                f"{settings_page()} to ask about your meetings"
                 if chosen
                 else "No local model is running. Start Ollama or LM Studio to ask about your "
-                "meetings, or choose Claude Code or Codex in Settings"
+                f"meetings, or choose Claude Code or Codex in {settings_page()}"
             ),
             timeout=ASK_TIMEOUT,
             gate=lambda ids, refusal: self._ask_gate(ids, may_leave, refusal),
@@ -6837,12 +6860,12 @@ class TalkiesService:
             return provider, ""
         if behavior.notes_provider in CLI_PROVIDERS:
             return None, (
-                "The CLI chosen for meeting notes isn't installed. Choose another in Settings "
-                "to chat about meetings"
+                "The CLI chosen for meeting notes isn't installed. Choose another in "
+                f"{settings_page()} to chat about meetings"
             )
         return None, (
             "To chat about a meeting, run Ollama or LM Studio, or choose Claude Code or Codex "
-            "for meeting notes in Settings"
+            f"for meeting notes in {settings_page()}"
         )
 
     def chat_thread(
@@ -7967,13 +7990,14 @@ class TalkiesService:
             "session": wayland.session_type(),
             "talk_button_reaches_apps": bool(listener and listener.talk_button_reaches_apps),
             "recommendation": recommendation or "Capture your Copilot key",
-            "recommendation_reason": (
-                "The X11 key map cannot confirm a physical key. Select Capture key press, then "
-                "press your Copilot key once to identify its actual signal."
-            ),
+            "recommendation_reason": "The X11 key map can’t confirm a physical key.",
         }
-        if info["session"] == wayland.WAYLAND and not info["available"]:
-            info["recommendation_reason"] = "The hold key is off. " + wayland.hold_key_advice()
+        if not info["available"]:
+            info["recommendation_reason"] = (
+                "The hold key is off. " + wayland.hold_key_advice()
+                if info["session"] == wayland.WAYLAND
+                else "The hold key is off, so Talkies can’t detect a key."
+            )
         return info
 
     def start_hotkey_capture(self) -> dict[str, Any]:
@@ -8159,14 +8183,8 @@ class TalkiesService:
     def begin(self, request: dict[str, Any]) -> dict[str, Any] | Callable[[], dict[str, Any]]:
         """The same without that wait, for the talk key, whose next press may come any moment.
         The answer to the end of a recording is then a function, which waits for it. What goes
-        wrong is logged and told either way.
+        wrong is logged and told either way."""
 
-        So is the answer to Transcribe again, which only begins once it is called: it waits while
-        a dictation is recorded, and the request that ends the dictation may come to the thread
-        that asked for this one."""
-
-        if request.get("command") == "retry_transcript":
-            return functools.partial(self._retry_asked, request)
         turn = self._handle(request)
         if not isinstance(turn, turns.Turn):
             return turn
@@ -8184,23 +8202,6 @@ class TalkiesService:
 
         turn.add_done_callback(finished)
         return answer.result
-
-    def _retry_asked(self, request: dict[str, Any]) -> dict[str, Any]:
-        """Outside the operation lock: it can take minutes, and dictation goes on meanwhile. The
-        window that asked shows any failure; the recording and its text are unchanged."""
-
-        try:
-            return self.retry_transcript(
-                int(request["transcript_id"]),
-                str(request["model"]) if request.get("model") else None,
-                mode=str(request["mode"]) if request.get("mode") else None,
-                as_spoken=request.get("as_spoken") is True,
-                sends_to=str(request.get("sends_to") or ""),
-                replace_corrected=request.get("replace_corrected") is True,
-                shown=str(request.get("shown") or ""),
-            )
-        except Exception as exc:  # noqa: BLE001
-            return {"ok": False, "error": str(exc)}
 
     def _handle(self, request: dict[str, Any]) -> turns.Turn | dict[str, Any]:
         command = request.get("command")
@@ -8290,22 +8291,23 @@ class TalkiesService:
             if refused := self._assistant_refusal(request, target):
                 return {"ok": False, "error": refused}
             text = str(request.get("text") or "")
-            if appending:
-                # Added to what is there (an assistant's note), not in place of it.
-                added = text.strip()
-                if not added:
-                    return {"ok": False, "error": "There is no note to add"}
-                text = target.notes.rstrip() + ("\n\n" if target.notes.strip() else "") + added
-            if len(text) > MEETING_NOTES_CHARS:
-                # Refused, not cut: a cut would drop the newest lines while reporting success.
-                return {
-                    "ok": False,
-                    "error": f"Notes are limited to {MEETING_NOTES_CHARS:,} characters; "
-                    "these were not saved",
-                }
-            target.notes = text
-            self._write_sidecar(target)
-            return {"ok": True, "chars": len(target.notes)}
+            with self._notes_lock:
+                if appending:
+                    # Added to what is there (an assistant's note), not in place of it.
+                    added, there = text.strip(), target.notes
+                    if not added:
+                        return {"ok": False, "error": "There is no note to add"}
+                    text = there.rstrip() + ("\n\n" if there.strip() else "") + added
+                if len(text) > MEETING_NOTES_CHARS:
+                    # Refused, not cut: a cut would drop the newest lines while reporting success.
+                    return {
+                        "ok": False,
+                        "error": f"Notes are limited to {MEETING_NOTES_CHARS:,} characters; "
+                        "these were not saved",
+                    }
+                target.notes = text
+                self._write_sidecar(target)
+            return {"ok": True, "chars": len(text)}
         if command == "name_live_voice":
             # A voice on the call named while the meeting records (or is being saved).
             target = self._taking_notes(lambda one: one.speakers is not None, request)
@@ -8370,6 +8372,21 @@ class TalkiesService:
                 return self._handle_unlocked(command, request)
             except (ValueError, RuntimeError, OSError) as exc:
                 return {"ok": False, "error": str(exc)}
+        if command == "retry_transcript":
+            # Outside the operation lock: it can take minutes, and dictation goes on meanwhile.
+            # The window that asked shows any failure; the recording and its text are unchanged.
+            try:
+                return self.retry_transcript(
+                    int(request["transcript_id"]),
+                    str(request["model"]) if request.get("model") else None,
+                    mode=str(request["mode"]) if request.get("mode") else None,
+                    as_spoken=request.get("as_spoken") is True,
+                    sends_to=str(request.get("sends_to") or ""),
+                    replace_corrected=request.get("replace_corrected") is True,
+                    shown=str(request.get("shown") or ""),
+                )
+            except Exception as exc:  # noqa: BLE001
+                return {"ok": False, "error": str(exc)}
         if command == "set_option" and self._only_keeps_here(
             str(request.get("key", "")), request.get("value")
         ):
@@ -8406,7 +8423,7 @@ class TalkiesService:
         elif not self._take_operation(command):
             if request.get("source") == "hotkey":
                 self._say({"kind": "error", "message": "Talkies is busy", "detail": "Try again"})
-            return {"ok": False, "error": "Talkies is busy"}
+            return {"ok": False, "error": BUSY}
         try:
             named = request.get("recording")
             if named and (self.active is None or self.active.capture_id != named):
@@ -8760,7 +8777,7 @@ def _mac_hotkey_reason(binding: str) -> str:
             f" macOS also uses the Globe key to {action}: set System Settings → Keyboard → "
             "Press 🌐 key to → Do Nothing."
         )
-    return keys + " Select Capture key press to use another key."
+    return keys
 
 
 class Daemon:
@@ -8772,6 +8789,9 @@ class Daemon:
         self.hotkeys: HotkeyListener | None = None
         self.key_watch = KeyWatch(self._listening)
         self._failed_at: dict[str, float] = {}  # the loop's jobs that failed, when last logged
+        # The threads that answer requests, and what each is at: "reading" the request,
+        # "answering" it, or "ending" a recording. Only the loop's thread adds to them.
+        self._answering: dict[threading.Thread, str] = {}
 
     def _listening(self) -> bool | None:
         """Whether the talk key is listened for; None when Settings has it off."""
@@ -9029,11 +9049,36 @@ class Daemon:
             return listener[0]
         return None
 
+    def _serve_requests(self) -> None:
+        """The loop: what comes over the socket, and between that what is seen to now and then."""
+
+        assert self.server is not None
+        while self.running:
+            self._between_requests()
+            if not self.running:
+                break
+            try:
+                connection, _ = self.server.accept()
+            except TimeoutError:
+                continue
+            except OSError:
+                if not self.running:
+                    break
+                raise
+            with connection:
+                response = self._serve_connection(connection)
+                if response.get("shutdown"):
+                    self.running = False
+
     def _serve_connection(self, connection: socket.socket) -> dict[str, Any]:
-        """Answer one request. A client that hangs up early must not take the daemon down. {}
-        when the answer has to wait for a recording to be finished, or for one under way to end
-        (Transcribe again): a thread sends it then, as the next request may be the one that ends
-        this recording or starts the next."""
+        """Answer one request. A client that hangs up early must not take the daemon down, and one
+        that says nothing, or doesn't read its answer, keeps nobody else waiting.
+
+        What is ANSWERED_IN_TURN is done here, one after another. Anything else is done and
+        answered on a thread of its own, and {} returned: beside other requests, as the window's
+        always were. Who waits for each answer before asking for the next, as every client of
+        Talkies does, has them done in that order. The text of a recording that ends is waited for
+        on a thread too."""
 
         # The socket is 0600 in a 0700 folder, so only its owner can connect. Ask the kernel
         # as well, refusing anyone else (and anyone it can't name): a request can start the
@@ -9045,31 +9090,135 @@ class Daemon:
                 connection.sendall(b'{"ok": false, "error": "Not Talkies\' owner"}\n')
             return {}
         try:
-            payload = b""
-            while not payload.endswith(b"\n") and len(payload) < 1_048_576:
-                chunk = connection.recv(65536)
-                if not chunk:
-                    break
-                payload += chunk
+            payload, whole = self._read_request(connection, b"", AT_ONCE_SECONDS)
         except OSError as exc:
             LOG.warning("Client disconnected before sending a request: %s", exc)
             return {}
+        answer: Any
+        doing = "answering"
+        if not whole:
+            doing = "reading"
+
+            def answer(own: socket.socket) -> Any:
+                sent, whole = self._read_request(own, payload, REQUEST_SECONDS)
+                if not whole:
+                    return {"ok": False, "error": "The request didn't come within its time"}
+                request = json.loads(sent.decode("utf-8"))
+                doing = "ending" if request.get("command") in ANSWERED_IN_TURN else "answering"
+                if not self._room_for(doing):
+                    return {"ok": False, "error": BUSY}
+                self._answering[threading.current_thread()] = doing
+                return self.service.begin(request)
+
+        else:
+            try:
+                request = json.loads(payload.decode("utf-8"))
+                if request.get("command") in ANSWERED_IN_TURN:
+                    done, doing = self.service.begin(request), "ending"
+                    answer = (lambda *_own: done()) if callable(done) else done
+                else:
+
+                    def answer(_own: socket.socket) -> Any:
+                        return self.service.begin(request)
+
+            except Exception as exc:
+                answer = {"ok": False, "error": f"Invalid request: {exc}"}
+        if callable(answer):
+            if self._room_for(doing) and self._answer_apart(connection, answer, doing):
+                return {}
+            # The words of a recording that has ended are waited for even without a thread.
+            ended = doing == "ending"
+            answer = self._waited_for(answer) if ended else {"ok": False, "error": BUSY}
+        connection.settimeout(AT_ONCE_SECONDS)
+        self._reply(connection, answer)
+        return answer
+
+    @staticmethod
+    def _read_request(
+        connection: socket.socket, payload: bytes, seconds: float
+    ) -> tuple[bytes, bool]:
+        """``payload`` with what the client sends within ``seconds``, and whether that is all."""
+
+        until = time.monotonic() + seconds
+        while not payload.endswith(b"\n") and len(payload) < 1_048_576:
+            left = until - time.monotonic()
+            if left <= 0:
+                return payload, False
+            connection.settimeout(left)
+            try:
+                chunk = connection.recv(65536)
+            except TimeoutError:
+                return payload, False
+            if not chunk:
+                break
+            payload += chunk
+        return payload, True
+
+    def _room_for(self, doing: str) -> bool:
+        """Whether one more request can be read or answered; a recording can always be ended."""
+
+        return doing == "ending" or list(self._answering.values()).count(doing) < ANSWERS_AT_ONCE
+
+    def _answer_apart(self, connection: socket.socket, answer: Any, doing: str) -> bool:
+        """Have a thread wait for ``answer`` and send it. False if the computer has none."""
+
         try:
-            request = json.loads(payload.decode("utf-8"))
-            response = self.service.begin(request)
-        except Exception as exc:
-            response = {"ok": False, "error": f"Invalid request: {exc}"}
-        if not callable(response):
-            self._reply(connection, response)
-            return response
-        waiting, answer = connection.dup(), response  # the caller closes its own
+            own = connection.dup()  # the caller closes its own
+        except OSError as exc:
+            LOG.warning("No thread for a request: %s", exc)
+            return False
 
         def later() -> None:
-            with waiting:
-                self._reply(waiting, answer())
+            try:
+                with own:
+                    response = self._waited_for(answer, own)
+                    own.settimeout(ANSWER_SECONDS)
+                    self._reply(own, response)
+                if response.get("shutdown"):
+                    self.running = False
+            finally:
+                self._answering.pop(threading.current_thread(), None)
 
-        threading.Thread(target=later, name="talkies-reply", daemon=True).start()
-        return {}
+        thread = threading.Thread(target=later, name="talkies-reply", daemon=True)
+        self._answering[thread] = doing
+        try:
+            thread.start()
+        except RuntimeError as exc:
+            self._answering.pop(thread, None)
+            own.close()
+            LOG.warning("No thread for a request: %s", exc)
+            return False
+        return True
+
+    @staticmethod
+    def _waited_for(answer: Any, *given: Any) -> dict[str, Any]:
+        """The answer itself: ``answer`` has still to be asked for with what is ``given``, and may
+        then have to be waited for as well (the end of a recording)."""
+
+        try:
+            answer = answer(*given)
+            return answer() if callable(answer) else answer
+        except Exception as exc:
+            return {"ok": False, "error": f"Invalid request: {exc}"}
+
+    def _wind_up(self) -> None:
+        """What has to be done before Talkies ends. The Mac's app gives it five seconds and then
+        ends it: the user's sound is put back beside the rest, whatever that waits for."""
+
+        self._finish_active_recording()
+        sound = self.service.speakers.restore()
+        self._let_answers_go()
+        self.service.injector.settle()  # the user's clipboard, after a paste just made
+        self._stop_companions()
+        sound.result(timeout=10)
+
+    def _let_answers_go(self) -> None:
+        """At the end, a moment for what is about to be answered. A model still at work is left:
+        its client is told that Talkies has gone, and the threads end with Talkies."""
+
+        until = time.monotonic() + LAST_ANSWERS_SECONDS
+        for thread in list(self._answering):
+            thread.join(max(0.0, until - time.monotonic()))
 
     @staticmethod
     def _reply(connection: socket.socket, response: dict[str, Any]) -> None:
@@ -9159,27 +9308,9 @@ class Daemon:
             LOG.info("Talkies dashboard listening at %s", self.dashboard.url)
         self.service.warm_model_in_background()  # ready for the first dictation after login
         try:
-            while self.running:
-                self._between_requests()
-                if not self.running:
-                    break
-                try:
-                    connection, _ = self.server.accept()
-                except TimeoutError:
-                    continue
-                except OSError:
-                    if not self.running:
-                        break
-                    raise
-                with connection:
-                    response = self._serve_connection(connection)
-                    if response.get("shutdown"):
-                        self.running = False
+            self._serve_requests()
         finally:
-            self._finish_active_recording()
-            self.service.injector.settle()  # the user's clipboard, after a paste just made
-            self._stop_companions()
-            self.service.speakers.restore().result(timeout=10)
+            self._wind_up()
             path.unlink(missing_ok=True)
             dashboard_token_path().unlink(missing_ok=True)
             dashboard_port_path().unlink(missing_ok=True)

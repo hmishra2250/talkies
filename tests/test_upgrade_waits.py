@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import pytest
 from test_service import FakeTranscriber, service
 
-from talkies import cli
+from talkies import cli, install
 from talkies.daemon import TalkiesService
 
 RESTARTED = [["systemctl", "--user", "try-restart", "talkies.service"], "tray", "marked"]
@@ -136,3 +136,41 @@ def test_the_window_is_told_that_an_update_waits(tmp_path, monkeypatch) -> None:
     assert talkies.handle({"command": "update_status"})["update"]["build"] == "0.1.0+400.g0a0a0a0a0"
     package.clear()  # halfway through dpkg's work, or removed
     assert waiting() == ""
+
+
+def test_setup_while_talkies_is_busy_leaves_the_restart_to_be_done(
+    talkies, monkeypatch, capsys
+) -> None:
+    """The .deb's first run from the app grid, over a Talkies installed another way: marked as
+    done, that one ran on, and nobody saw the line that said so."""
+
+    told: list[str] = []
+    ran: list[str] = []
+
+    def systemctl(command, **_how):
+        if command[0] == "systemctl":
+            ran.append(command[2])
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr("talkies.daemon.notify", lambda summary, *_a, **_k: told.append(summary))
+    monkeypatch.setattr(install.package, "info", lambda: {"version": "0.2.0"})
+    monkeypatch.setattr(install, "_run", systemctl)
+    monkeypatch.setattr(cli.subprocess, "run", systemctl)
+    monkeypatch.setattr(cli, "send_request", lambda request, **_how: talkies.handle(request))
+    for name in ("install_tray", "install_desktop_entry", "install_hotkey"):
+        monkeypatch.setattr(install, name, lambda *_a, **_k: None)
+    monkeypatch.setattr(cli, "install_tray", lambda: None)
+    monkeypatch.setattr(cli.sys.stdin, "isatty", lambda: False, raising=False)
+
+    talkies.handle({"command": "start", "mode": "dictation"})
+    assert cli._first_run("dashboard") is None
+    assert "restart" not in ran and talkies.active
+    assert "The new version starts once" in capsys.readouterr().err
+    assert cli._first_run("dashboard") is None
+    assert told.count("Talkies was updated") == 1
+    talkies.handle({"command": "stop"})
+    assert cli._first_run("dashboard") is None
+    assert ran[-1] == "try-restart"
+    ran.clear()
+    assert cli._first_run("dashboard") is None
+    assert ran == []  # done

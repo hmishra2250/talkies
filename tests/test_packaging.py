@@ -3,6 +3,7 @@ package the .deb depends on."""
 
 from __future__ import annotations
 
+import ast
 import plistlib
 import re
 import shutil
@@ -174,6 +175,8 @@ def _deb_depends() -> set[str]:
     script = (SCRIPTS / "package-linux.sh").read_text()
     line = re.search(r"^Depends: (.*)$", script, re.MULTILINE)
     assert line, "package-linux.sh has no Depends line"
+    # Its own Python checks HTTPS against Ubuntu's certificates: downloads and updates need them.
+    assert "ca-certificates" in line.group(1).split(", ")
     names = set()
     for entry in line.group(1).split(","):
         # "a (>= 1) | b": the first choice, without its version.
@@ -214,6 +217,27 @@ def test_the_source_install_asks_for_the_debs_minimum_versions() -> None:
 
 
 @pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
+def test_the_deb_leaves_out_of_its_import_check_only_what_needs_a_mac() -> None:
+    """The .deb's build imports every module. One that needs PyObjC as it loads can't be there,
+    and one left out for no reason would go unchecked."""
+    mac = {"AppKit", "ApplicationServices", "Foundation", "Quartz", "WebKit", "objc"}
+    needs_a_mac = set()
+    for source in (REPO / "src/talkies").glob("*.py"):
+        for node in ast.parse(source.read_text()).body:
+            if isinstance(node, ast.Import):
+                names = {alias.name for alias in node.names}
+            elif isinstance(node, ast.ImportFrom) and not node.level:
+                names = {node.module or ""}
+            else:
+                continue
+            if mac & {name.split(".")[0] for name in names}:
+                needs_a_mac.add(source.stem)
+    script = (SCRIPTS / "package-linux.sh").read_text()
+    left_out = re.search(r"if module\.name not in (\(.*?\)):", script)
+    assert left_out, "package-linux.sh no longer says what its import check leaves out"
+    assert set(ast.literal_eval(left_out.group(1))) - {"__main__"} == needs_a_mac
+
+
 def test_the_install_scripts_parse() -> None:
     for name in ("install.sh", "build-id.sh", "package-linux.sh", "package-macos.sh"):
         subprocess.run(["bash", "-n", str(SCRIPTS / name)], check=True)

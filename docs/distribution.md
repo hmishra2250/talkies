@@ -45,24 +45,38 @@ Once, in this order:
 For each release:
 
 1. Set the version in `pyproject.toml` and `src/talkies/__init__.py`, run `uv lock`, commit, and
-   push `main`. A second preview of the same version (`-preview.4` after `-preview.3`) needs no
-   change: builds are told apart by their commit.
+   push `main`. A second preview of the same version (`-preview.2` after `-preview.1`) needs no
+   change: builds are told apart by their commit. pip can't tell them apart, though. It leaves a
+   wheel alone when the same version is installed, so people who use the Python package have to add
+   `--force-reinstall`. The version after 0.1.0 preview 2 is 0.2.0: the tag `v0.1.0`
+   belongs to a commit from before the previews.
+   Write what changed for the people who use it in `docs/releases/VERSION.md`. The draft's notes
+   are made from it, and from the commits' subjects where there is no such file.
 2. Tag that commit and push the tag. A tag that doesn't name the version in the code is refused.
 
    ```sh
    git tag -a v0.2.0 -m "Talkies 0.2.0" && git push origin v0.2.0      # or v0.2.0-preview.1
    ```
 
-3. Wait for the Release workflow. It runs the tests, builds both files, installs and removes the
+3. Wait for the Release workflow. It runs the tests, builds every file, installs and removes the
    Ubuntu package in a clean container, checks the Mac app inside the disk image and opens it on
    another machine, and makes a **draft** release with checksums, the licences in each file and a
    parts list (SBOM). It never publishes, and never changes a release that is published. The
    draft doesn't wait for "Open the Mac app": if that job is red, find out why before publishing.
-4. Open the draft on GitHub, rewrite the notes (they start as the list of commit subjects), and
-   download and try both files.
+4. Open the draft on GitHub, read the notes through, and download and try the disk image and the
+   Ubuntu package: on a Mac without ffmpeg, go through setup to the first dictation.
 5. Click **Publish release**. From then on Talkies offers it to people who check for updates.
    Previews are offered while there is no full release yet, and after that only to
    `talkies update --previews`.
+6. Point the README's download links at it. They name one release each (preview 2 now), so they
+   keep offering that one until they are changed. Put the sizes of its files there and on this page.
+
+A release also carries Talkies as a Python package, as the previews did: the wheel, and
+`Talkies-constraints.txt` with the library versions in `uv.lock` (`scripts/release-wheel.sh` makes
+them, and installs them with pip once). It gives the `talkies` command alone. A wheel is named
+after the version only, so two previews of 0.1.0 have wheels of the same name: they belong with
+the constraints of their own release. The previews' source kit isn't made again, because GitHub adds
+the source to every release, with the same install scripts.
 
 The first signed release can't be offered to earlier copies of the Mac app: those are signed ad
 hoc, so they have no team to compare it with, and Talkies tells their users to download it from
@@ -314,7 +328,7 @@ On an x86_64 Linux machine with [uv](https://docs.astral.sh/uv/), `dpkg-deb` and
 scripts/package-linux.sh
 ```
 
-It writes `dist/talkies_<build>_amd64.deb` (about 80 MB; about 380 MB installed). `<build>` is
+It writes `dist/talkies_<build>_amd64.deb` (about 79 MB; about 367 MB installed). `<build>` is
 the version and the commit built (`scripts/build-id.sh`, as for the Mac), and is the package's
 version, so apt installs each new build over the last, and `talkies-package.json` records it,
 so the first command after an upgrade sets the user up again even when the version number has
@@ -383,7 +397,9 @@ If a download fails, for example when you're offline, press Retry in the window,
 `talkies setup` to try again. Run `talkies doctor` to check the setup. After an upgrade, the
 next `talkies` command (opening Talkies is one) restarts the service and the top-bar icon on the new
 version. While anything is being recorded, transcribed or written up it leaves them alone, the window
-says that an update is waiting, and the next command that finds Talkies idle restarts them.
+says that an update is waiting (a notification does too, once), and the next command that finds
+Talkies idle restarts them. The same goes for the setup itself, when another Talkies is busy as the
+package is first opened.
 
 On Xorg, dictation pastes with xdotool and xclip. On Wayland ("Ubuntu", the default), GNOME asks
 once to allow remote interaction (choose Share), and the hold key needs the user in the `input`

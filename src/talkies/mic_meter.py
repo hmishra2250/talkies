@@ -24,7 +24,7 @@ import time
 from collections.abc import Callable
 from typing import Any, Protocol
 
-from .audio import AudioError, _input_args, recorder_kind
+from .audio import AudioError, FfmpegMissing, _input_args, recorder_kind
 from .config import AudioConfig
 from .overlay import mic_level
 from .platform import IS_MACOS
@@ -62,7 +62,7 @@ class _FfmpegSource:
                 command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE
             )
         except FileNotFoundError as exc:
-            raise AudioError("ffmpeg is not installed") from exc
+            raise FfmpegMissing from exc
 
     def read(self) -> bytes | None:
         assert self._process.stdout is not None
@@ -94,11 +94,21 @@ class _FfmpegSource:
 def open_microphone(device: str, config: AudioConfig) -> Source:
     """The device a recording would open, with the recorder a recording would use."""
 
-    if recorder_kind(config) == "pyav":
-        from .capture import DeviceSource
+    kind = recorder_kind(config)
+    if kind == "ffmpeg":
+        return _FfmpegSource(device)
+    from .capture import DeviceSource
 
+    def through_pyav() -> Source:
         return DeviceSource(device, sample_rate=RATE, channels=1)
-    return _FfmpegSource(device)
+
+    if kind == "native":  # a Mac, which may have no ffmpeg program at all
+        from . import mic
+
+        if (helper := mic.ready()) is not None:
+            with contextlib.suppress(OSError):  # it can't be run at all
+                return mic.start(helper, device, sample_rate=RATE, instead=through_pyav)
+    return through_pyav()
 
 
 def peak_of(pcm: bytes) -> float:

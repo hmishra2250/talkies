@@ -843,7 +843,7 @@ def test_automatic_never_falls_back_to_a_default_that_may_be_loopback(
         tmp_path, monkeypatch, [{"value": "BlackHole 2ch", "label": "BlackHole 2ch"}]
     )
     response = instance.handle({"command": "start", "mode": "dictation"})
-    assert response["ok"] is False and "Choose one in Settings" in response["error"]
+    assert response["ok"] is False and "Choose one in Preferences" in response["error"]
     assert instance.recorder.opened == []
     listing.clear()
     instance.rank_microphones()

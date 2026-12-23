@@ -31,6 +31,7 @@ from .cleanup import EXACT as EXACT_FIELDS
 from .cleanup import LEVEL_SWITCHES, CleanupProfile
 from .config import MODE_CHOICES, MODE_LISTS, MODE_SWITCHES, MODE_TEXTS, TEXTS
 from .injector import TERMINAL_APPS, TERMINAL_WINDOW_CLASSES
+from .platform import settings_page
 from .text import APP_CATEGORIES
 from .wayland import WAYLAND_TERMINALS
 
@@ -320,7 +321,9 @@ def trouble(name: str, table: Mapping[str, Any]) -> str:
         return ""
     said = []
     if (level := table.get("level", "settings")) not in MODE_CHOICES["level"]:
-        said.append(f"There is no cleanup level called {level}, so it cleans as in Settings.")
+        said.append(
+            f"There is no cleanup level called {level}, so it cleans as in {settings_page()}."
+        )
     if (writes := table.get("writes") or "") not in ("", *MODE_CHOICES["writes"]):
         said.append(f"What it writes is edit or new, not {writes}, so the instruction decides.")
     if (size := len(_lines(table.get("instruction")))) > MAX_INSTRUCTION_CHARS:
