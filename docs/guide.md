@@ -215,8 +215,9 @@ History:
 - While a Mac's screen is locked, nothing is pasted and the clipboard stays as it was.
 - On Linux with X11, when no app asks for the text after the paste key, the pill says "Couldn't
   paste" and the words stay on the clipboard, unless you copied something else just then, which
-  stays instead. Plain xterm does this: it has no Ctrl+Shift+V unless you give it one. Talkies
-  can only tell when it puts your clipboard back afterwards.
+  stays instead. Plain xterm does this: it has no Ctrl+Shift+V unless you give it one, and may
+  show a stray character where the words should be. Talkies can only tell when it puts your
+  clipboard back afterwards.
 
 If a dictation can't be saved in History (the disk is full, say, or another program holds the
 database for more than two seconds), it is pasted all the same, and saved after that if it can be
