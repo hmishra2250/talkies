@@ -226,6 +226,7 @@ from .store import (
     write_sidecar,
 )
 from .takeout import TakeOut
+from .taking_back import Replaced
 from .templates import all_templates
 from .templates import resolve as resolve_template
 from .text import (
@@ -1097,6 +1098,7 @@ class TalkiesService:
         self._notes_lock = threading.Lock()  # two assistants may add to the same notes at once
         self._sidecar_lock = threading.Lock()  # nothing else is waited for with it
         self._compared: dict[tuple[int, str], tuple[str, dict[str, Any]]] = {}
+        self.replaced = Replaced()  # texts replaced in the window, for ⌘Z there
         # A meeting's voices are read, changed and saved whole by naming one and by telling
         # them apart: one at a time, or the later would save the voices the earlier replaced.
         self._voices_lock = threading.RLock()
@@ -6752,6 +6754,7 @@ class TalkiesService:
         if deleted is None:
             raise ValueError("It was restored meanwhile, so it wasn't deleted")
         self.drop_held(transcript_id)
+        self.replaced.forget(transcript_id)
         for key in [key for key in self._compared if key[0] == transcript_id]:
             self._compared.pop(key, None)  # its id may be given to the next recording
         left = notefile.delete_meeting_assets(deleted, in_use=self.store.files_in_use())
@@ -6801,6 +6804,8 @@ class TalkiesService:
                 self._deleting -= ids
         for key in [key for key in self._compared if key[0] in ids]:
             self._compared.pop(key, None)
+        for transcript_id in ids:
+            self.replaced.forget(transcript_id)
         importers.remove_files(deleted, self.store)
         for row in deleted:
             self._drop_meeting_chat(row)
@@ -7276,6 +7281,11 @@ class TalkiesService:
                     f"({exc.reason}): {path.name} still has the earlier version."
                 )
         return ""
+
+    def sync_note(self, transcript_id: int) -> str:
+        """For the dashboard, once it has put a text back (taking_back.py)."""
+
+        return self._sync_note(transcript_id)
 
     def correct_text(self, transcript_id: int, text: str) -> dict[str, Any] | None:
         """The user's correction in History, kept in History and in the meeting's or voice

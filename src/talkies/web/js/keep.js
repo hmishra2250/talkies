@@ -90,7 +90,16 @@ function keepBeforeMeeting() {
     <div class="grp pad">${keepChoices()}</div><p class="note">${keepNote(S.settings.retention)} Change it any time in ${pageLabel("settings")}.</p>`;
 }
 
-async function saveKeep(body, { confirmed = false } = {}) {
+// What was kept until now, to be put back; null for a mix no single choice stands for.
+function keepWas(body) {
+  const now = S.settings?.retention;
+  const days = body.setting ? S.settings?.options?.[body.setting] : now?.days;
+  if (body.setting) return days === undefined ? null : { setting: body.setting, days };
+  return !now || now.preset === "custom" ? null : { preset: now.preset, days };
+}
+
+async function saveKeep(body, { confirmed = false, step = true } = {}) {
+  const was = keepWas(body);
   try {
     const response = await sendJson("/api/retention", "POST", { ...body, ...(confirmed ? { confirmed } : {}) });
     if (response.saved === false) {
@@ -98,8 +107,17 @@ async function saveKeep(body, { confirmed = false } = {}) {
     } else {
       S.keep.ask = null;
       if (S.setup && !body.setting && !S.setup.steps.includes("keep")) S.setup.steps.push("keep");
-      showToast("Saved");
       await loadSettings();
+      // Taken back, it asks again if that would delete anything.
+      const put = (to) => async () => {
+        await saveKeep(to, { step: false });
+        return S.keep.ask ? "That would delete audio: see the question on this page" : "";
+      };
+      if (confirmed) cannot("The audio was deleted, which can’t be undone");
+      else if (step && !was) cannot("What Talkies kept before was a choice of your own: set it by hand");
+      if (!step) return;
+      if (confirmed || !was) showToast("Saved");
+      else did({ said: "What Talkies keeps is changed", undone: "Talkies keeps what it did before", back: put(was), again: put(body) });
     }
   } catch (error) {
     S.keep.ask = null;

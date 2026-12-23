@@ -41,17 +41,35 @@ function todoItem(item, index, input, words = item.text) {
 // Ticks it in its meeting's write-up; back as it was if that fails.
 async function tickTodo(item, done) {
   if (!item) return;
-  item.done = done;
-  item.turned = true;
-  updatePage();
   try {
-    const response = await sendJson("/api/home/action", "POST", { meeting_id: item.meeting_id, text: item.text, done });
-    S.hist.stale = true; // the meeting's write-up changed with it
-    if (response.note_error) showToast(response.note_error, "error");
+    const { at, note_error: problem } = await putTick(item, done);
+    const words = `“${firstWords(item.say || item.text, 48)}”`;
+    const [said, undone] = done ? [`Done: ${words}`, `Still to do: ${words}`] : [`Still to do: ${words}`, `Done: ${words}`];
+    const put = (to, when) => () => putTick(item, to, when).then((response) => response.note_error || "");
+    did({ said, undone, back: put(!done, at), again: put(done) }, { quiet: Boolean(problem) });
+    if (problem) showToast(problem, "error");
   } catch (error) {
-    item.done = !done;
-    updatePage();
     showToast(error.message, "error");
+  }
+}
+
+// In both lists it may be in, which are fetched again now and then. ``at``: when it was done, for a
+// tick that is put back.
+async function putTick(item, done, at = "") {
+  const mark = (to) => {
+    for (const one of new Set([item, ...(S.todos.items || []), ...(S.recall?.actions || [])])) {
+      if (todoKey(one) === todoKey(item)) Object.assign(one, { done: to, turned: true });
+    }
+    updatePage();
+  };
+  mark(done);
+  try {
+    const response = await sendJson("/api/home/action", "POST", { meeting_id: item.meeting_id, text: item.text, done, ...(at ? { at } : {}) });
+    S.hist.stale = true; // the meeting's write-up changed with it
+    return response;
+  } catch (error) {
+    mark(!done);
+    throw error;
   }
 }
 

@@ -1242,6 +1242,15 @@ History together with its recording, the sidecar beside it, its Markdown note, i
 anything else Talkies keeps with it under the same name. That can't be undone. A file another
 History item also names is kept.
 
+**⌘Z** (Ctrl+Z on Linux) in the window takes back what you last did there, and **⇧⌘Z** does it
+again, up to 20 steps: a recording discarded, a text corrected or rewritten, a title, a folder, a
+to-do ticked, a word or snippet deleted, a mode, a template, a setting. A short message says what
+happened, with an **Undo** button. While the cursor is in a text field, the keys undo your typing
+there. The steps are forgotten when the window closes. What can't be taken back asks you first, and
+⌘Z then says why: audio or an item deleted for good, a voice forgotten, something already sent.
+Undo also leaves alone who gets your words: Never send anything, the services you chose, and what AI
+assistants may do.
+
 ## Read aloud
 
 Press **Control+Command+R** (Control+Super+R on Linux) and Talkies reads the text you selected, in

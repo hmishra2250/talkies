@@ -181,10 +181,11 @@ const same = sent.length;
 const row = { dataset: { write: "Priya" } };
 await key("Backspace", { closest: (sel) => (sel.startsWith(".word") ? row : null) });
 await H.advance(0);
-const gone = list();
-await key("z", { closest: () => null }, { metaKey: true });
+const gone = { list: list(), said: nodes.toast.textContent };
+await takeBack("undo");
 await H.advance(0);
-return { rows, form, changed, same, gone, deleted: sent.at(-2), undone: sent.at(-1), last: list() };
+return { rows, form, changed, same, gone, deleted: sent.at(-2), undone: sent.at(-1), last: list(),
+  said: nodes.toast.textContent };
 """,
     )
     assert (
@@ -201,10 +202,11 @@ return { rows, form, changed, same, gone, deleted: sent.at(-2), undone: sent.at(
         "open": None,
     }
     assert result["same"] == 1  # nothing changed, nothing saved
-    assert "Deleted <b>Priya</b>" in result["gone"] and 'data-action="word-undo"' in result["gone"]
+    assert "Priya" not in result["gone"]["list"] and result["gone"]["said"] == "Deleted Priya"
     assert result["deleted"] == {"remove": ["Priya"]}
     assert result["undone"] == {"set": {"Priya": "Priya"}}
     assert 'data-write="Priya"' in result["last"]
+    assert result["said"] == "Priya is back in your dictionary"
 
 
 def test_snippets_are_added_changed_and_deleted_the_same_way(tmp_path: Path) -> None:
@@ -220,8 +222,8 @@ await press("snip-open", { trigger: "sign off" });
 const form = region("snips").innerHTML;
 await send("snip-edit", { trigger: "goodbye", expansion: "Best,\\nSam" }, "sign off");
 await press("snip-delete", { trigger: "goodbye" });
-const gone = region("snips").innerHTML;
-await press("snip-undo");
+const gone = nodes.toast.textContent;
+await takeBack("undo");
 return { rows, form, gone, sent, last: snippets };
 """,
     )
@@ -231,7 +233,7 @@ return { rows, form, gone, sent, last: snippets };
         and "2 lines" in result["rows"]
     )
     assert 'data-form="snip-edit"' in result["form"]
-    assert "Deleted <b>goodbye</b>" in result["gone"]
+    assert result["gone"] == "Deleted “goodbye”"
     assert result["sent"] == [
         {"trigger": "my link", "expansion": "https://cal.com/sam"},
         {"trigger": "goodbye", "expansion": "Best,\nSam"},

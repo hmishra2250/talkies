@@ -194,8 +194,8 @@ def test_history_says_that_it_shows_other_forms(store) -> None:
     try:
         answer = _read_json(f"{handle.url}api/history?query=launching")
         assert answer["forms"] is True and answer["total"] == 1
-        # The whole words are marked, not only how they start.
-        assert answer["items"][0]["found"]["passage"][1::2] == ["launched", "launches"]
+        # The whole word is marked, not only how it starts.
+        assert answer["items"][0]["found"]["passage"][1::2] == ["launched"]
         assert "forms" not in _read_json(f"{handle.url}api/history?query=launched")
     finally:
         handle.shutdown()

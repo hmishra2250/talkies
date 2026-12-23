@@ -105,6 +105,7 @@ async function sendNow(id) {
     const response = await sendJson(`/api/transcripts/${id}/send`, "POST", { destination: x.destination, parts: x.parts, fingerprint: x.preview.fingerprint });
     if (response.item) replaceItem(response.item);
     if (S.send === x) S.send = null;
+    cannot("What was sent can’t be taken back");
     showToast(response.message || "Sent");
   } catch (error) {
     x.busy = false;
@@ -153,6 +154,10 @@ function destinationGroup() {
   const rows = S.destinations
     .filter((dest) => dest.id !== d.editing)
     .map((dest) => {
+      if (d.removing === dest.id) {
+        const what = dest.kind === "notion" ? "key" : "address";
+        return `<div class="fr" role="alertdialog" aria-label="Remove ${esc(dest.name)}"><span><b>Remove ${esc(dest.name)}?</b><span class="s">Its ${what} is deleted at once, and this can’t be undone. What was sent there stays there</span></span><span class="acts" style="margin:0"><button type="button" class="btn del" data-action="dest-remove" data-id="${esc(dest.id)}">Remove</button><button type="button" class="btn" data-action="dest-keep">Cancel</button></span></div>`;
+      }
       const auto = dest.auto_send ? dest.auto_parts.join(",") : "";
       const select = `<select class="pop" data-input="dest-auto" data-id="${esc(dest.id)}" aria-label="When ${esc(dest.name)} gets meetings">${DEST_AUTO.map(([value, label]) => `<option value="${value}"${value === auto ? " selected" : ""}>${label}</option>`).join("")}</select>`;
       return `<div class="fr" data-row="destination-${esc(dest.id)}"><span><b>${esc(dest.name)} <span class="tag">${esc(dest.kind_label)}</span></b><span class="s">Sends to ${esc(dest.where)}</span></span><span class="acts" style="margin:0">${select}<button type="button" class="btn" data-action="dest-edit" data-id="${esc(dest.id)}">Edit</button><button type="button" class="icon-btn" data-action="dest-delete" data-id="${esc(dest.id)}" aria-label="Remove ${esc(dest.name)}" title="Remove">${svg("x")}</button></span></div>`;
@@ -191,6 +196,7 @@ async function changeDestination(body, done) {
     const response = await sendJson("/api/destinations", "POST", body);
     S.destinations = response.destinations || S.destinations;
     if (body.action === "save") S.dest = { ...destDraft(null), open: false };
+    cannot(SENDING);
     showToast(done(response.destination));
   } catch (error) {
     if (body.action === "save") {

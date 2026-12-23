@@ -220,6 +220,7 @@ async function clearChat() {
   const key = S.chat.key;
   const done = await chatCommand("clear");
   if (!done || S.chat.key !== key) return;
+  cannot("A cleared chat can’t be brought back");
   chatGen += 1; // a question stopped by the clear doesn't bring the chat back
   Object.assign(S.chat, { thread: null, confirmClear: false, busy: false, asking: false });
   showToast(done.kept?.length ? `Chat cleared. ${done.kept.join(" and ")} still has a copy` : "Chat cleared", done.kept?.length ? "error" : "ok");

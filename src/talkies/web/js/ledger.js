@@ -186,6 +186,7 @@ async function clearLeft() {
   try {
     await sendJson("/api/left", "POST", { action: "clear" });
     S.trips = { who: "", items: [], more: false, loaded: false };
+    cannot("The record was cleared, which can’t be undone");
     showToast("The record is cleared");
     await loadTrips();
   } catch (error) {

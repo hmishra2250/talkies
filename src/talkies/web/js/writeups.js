@@ -70,12 +70,21 @@ async function setPrivate(target) {
   await saveMeetingNotes();
   try {
     await sendJson("/api/meeting/private", "POST", body);
-    showToast(body.private ? "Private: kept away from AI assistants" : "Can be shared with assistants again");
   } catch (error) {
     showToast(error.message, "error");
     return;
   }
-  if (body.transcript_id) await refreshWritten([body.transcript_id]);
+  const said = (on) => (on ? "Private: kept away from AI assistants" : "Can be shared with assistants again");
+  const put = (on) => async () => {
+    await sendJson("/api/meeting/private", "POST", { ...body, private: on });
+    await sawPrivate(body.transcript_id);
+  };
+  await sawPrivate(body.transcript_id);
+  did({ item: body.transcript_id, said: said(body.private), undone: said(!body.private), back: put(!body.private), again: put(body.private) });
+}
+
+async function sawPrivate(id) {
+  if (id) await refreshWritten([id]);
   if (S.page === "meetings") {
     await Promise.all([loadLive(), loadMeetings()]);
     mountMeetings();

@@ -246,11 +246,17 @@ function applyBackground() {
 
 async function setBackground(select) {
   const before = S.settings?.background || "rich";
-  if (S.settings) S.settings.background = select.value;
-  applyBackground();
-  try {
-    const response = await sendJson("/api/appearance", "POST", { background: select.value });
+  const put = async (background) => {
+    if (S.settings) S.settings.background = background;
+    applyBackground();
+    const response = await sendJson("/api/appearance", "POST", { background });
     S.settings = response.settings || S.settings;
+    applyBackground();
+  };
+  const now = select.value;
+  try {
+    await put(now);
+    if (now !== before) did({ said: "The background is changed", undone: "The background is as it was", back: () => put(before), again: () => put(now) }, { quiet: true });
   } catch (error) {
     if (S.settings) S.settings.background = before;
     select.value = before;

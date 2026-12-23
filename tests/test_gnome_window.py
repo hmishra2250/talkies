@@ -428,6 +428,18 @@ def test_a_toast_on_its_own_keeps_the_sub_page_and_its_back_button() -> None:
     bridge.receive({"toast": {"text": "Copied", "tone": "ok"}})
     assert bridge.back and bridge.heading() == ("Slack", "Today")
     assert bridge.page == "history" and bridge.toasts == ["Copied"]
+    # One with a button is the page's Undo; any other command is only a line.
+    offer = {
+        "text": "Discarded",
+        "tone": "ok",
+        "button": "Undo",
+        "command": "undo",
+        "keys": "Ctrl+Z",
+    }
+    bridge.receive({"toast": offer})
+    bridge.receive({"toast": {**offer, "command": "updates"}})
+    assert bridge.offers == [("Discarded", "Undo", "undo")]
+    assert bridge.toasts == ["Copied", "Discarded"]
     # Nor is a toast the page saying it is ready for a page asked for while it loads.
     waiting, _, scripts = make_bridge()
     waiting.open(URL, None)

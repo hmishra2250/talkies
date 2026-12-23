@@ -43,11 +43,13 @@ function rewriteGroup(settings) {
 }
 
 async function saveRewrite(app, instruction) {
+  const was = savedInstruction(app) || null;
   try {
     const response = await sendJson("/api/transforms", "POST", { app, instruction });
     S.settings = response.settings || S.settings;
     S.xform = { app: "", text: "", editing: "" };
-    showToast(instruction ? `Dictations into ${app} are rewritten` : `Dictations into ${app} go in as said`);
+    const said = (text) => (text ? `Dictations into ${app} are rewritten` : `Dictations into ${app} go in as said`);
+    didSend(said(instruction), was && instruction ? `What rewrites dictations into ${app} is as it was` : said(was), "/api/transforms", { app, instruction: was }, { app, instruction }, takeSettings);
   } catch (error) {
     showToast(error.message, "error");
   }
@@ -174,6 +176,7 @@ async function saveShadowProvider(value) {
   try {
     const response = await sendJson("/api/options", "POST", { key: "shadow_provider", value });
     S.settings = response.settings || S.settings;
+    cannot(SENDING);
   } catch (error) {
     showToast(error.message, "error");
   }
@@ -181,9 +184,10 @@ async function saveShadowProvider(value) {
 }
 
 async function setCleanupLevel(value) {
+  const was = optionNow("cleanup_level");
   try {
-    const response = await sendJson("/api/options", "POST", { key: "cleanup_level", value });
-    S.settings = response.settings || S.settings;
+    await saveOption("cleanup_level", value);
+    didOption("cleanup_level", was, value);
   } catch (error) {
     showToast(error.message, "error");
   }
@@ -246,6 +250,7 @@ async function saveEditProvider(value) {
   try {
     const response = await sendJson("/api/options", "POST", { key: "edit_provider", value });
     S.settings = response.settings || S.settings;
+    cannot(SENDING);
   } catch (error) {
     showToast(error.message, "error");
   }
@@ -285,13 +290,16 @@ function transformsGroup(settings) {
 
 async function saveTransform(name, instruction, key) {
   const previous = S.tx.editing;
+  const was = savedTransform(previous || name);
   try {
     const body = instruction === null ? { name, instruction } : { name, instruction, key, previous, adding: !previous };
     const response = await sendJson("/api/named-transforms", "POST", body);
     S.settings = response.settings || S.settings;
     S.tx = { name: "", text: "", key: "", editing: "" };
     S.txState = "";
-    showToast(instruction === null ? `Removed ${name}` : previous ? `Saved ${name}` : `Added ${name}`);
+    const keep = (one, from) => ({ name: one.name, instruction: one.instruction, key: one.key || "", previous: from, adding: !from });
+    const back = instruction === null ? keep(was, "") : previous ? keep(was, name) : { name, instruction: null };
+    didSend(instruction === null ? `Removed ${name}` : previous ? `Saved ${name}` : `Added ${name}`, instruction === null ? `${name} is back` : previous ? `${was.name} is as it was` : `Removed ${name}`, "/api/named-transforms", back, body, takeSettings);
   } catch (error) {
     S.txState = error.message;
     if (instruction === null) showToast(error.message, "error");
@@ -368,24 +376,28 @@ function styleGroup(settings) {
 
 async function setStyle(select) {
   if (select.dataset.app) {
-    await saveAppStyle(select.dataset.app, select.value);
+    await saveAppStyle(select.dataset.app, select.value, `${select.dataset.app}’s style is changed`);
     return;
   }
+  const was = S.settings?.styles?.[select.dataset.kind];
   try {
     const response = await sendJson("/api/styles", "POST", { category: select.dataset.kind, style: select.value });
     S.settings = response.settings || S.settings;
+    const kind = STYLE_KINDS.find(([key]) => key === select.dataset.kind)?.[1];
+    didSend(`Style in ${kind} is changed`, `Style in ${kind} is as it was`, "/api/styles", { category: select.dataset.kind, style: was }, { category: select.dataset.kind, style: select.value }, takeSettings);
   } catch (error) {
     showToast(error.message, "error");
   }
 }
 
 // style null: the app reads like the others of its kind again.
-async function saveAppStyle(app, style, said = "") {
+async function saveAppStyle(app, style, said) {
+  const was = S.settings?.styles?.[app] ?? null;
   try {
     const response = await sendJson("/api/styles", "POST", { app, style });
     S.settings = response.settings || S.settings;
     S.ownStyle = { app: "", style: "" };
-    if (said) showToast(said);
+    didSend(said, was === null ? `${app} reads like other apps of its kind` : `${app}’s style is as it was`, "/api/styles", { app, style: was }, { app, style }, takeSettings);
   } catch (error) {
     showToast(error.message, "error");
   }

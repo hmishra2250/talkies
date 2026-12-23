@@ -78,6 +78,7 @@ def web_script() -> str:
 
 WEB_BUILD = _web_build()
 MAX_BODY_BYTES = 64_000
+MAX_FOLDER_BYTES = 2_000_000  # the numbers of a folder's items
 # A meeting's notes may be long (the daemon takes up to 100,000 characters, refusing more):
 # room for that many, even written as JSON escapes.
 MAX_NOTES_BODY_BYTES = 700_000
@@ -453,13 +454,14 @@ class _DashboardContext:
             raise DashboardError(HTTPStatus.BAD_REQUEST, "Transcript text cannot be empty")
         if not hasattr(self.store, "update_text"):
             raise DashboardError(HTTPStatus.NOT_IMPLEMENTED, "Store text updates are unavailable")
+        before = self._before(transcript_id)
         # The service keeps a meeting's or voice note's Markdown file in step (correct_text).
         correct = getattr(self.target, "correct_text", None)
         if callable(correct):
             result = correct(transcript_id, text)
             if not result:
                 raise DashboardError(HTTPStatus.NOT_FOUND, "Transcript not found")
-            item = self.get(transcript_id)
+            item = self._with_way_back(before, self.get(transcript_id))
             if result.get("note_error"):
                 item["note_error"] = str(result["note_error"])
             return item
@@ -467,6 +469,38 @@ class _DashboardContext:
         if not updated:
             raise DashboardError(HTTPStatus.NOT_FOUND, "Transcript not found")
         return self.get(transcript_id)
+
+    def _before(self, transcript_id: int) -> dict[str, Any] | None:
+        """An item's row before the window changes its text, for ⌘Z there (taking_back.py)."""
+
+        return self.store.get(transcript_id) if hasattr(self.target, "replaced") else None
+
+    def _with_way_back(
+        self, before: dict[str, Any] | None, item: dict[str, object]
+    ) -> dict[str, object]:
+        """``item`` with the key to the text it had, if it has another now."""
+
+        if before is not None:
+            key = self.target.replaced.keep(before, self.store.get(int(before["id"])))
+            if key:
+                item["undo"] = key
+        return item
+
+    def take_back(self, key: str) -> dict[str, object]:
+        """Put back a text replaced in the window; the item, with the key to do it again."""
+
+        if not hasattr(self.target, "replaced"):
+            raise DashboardError(HTTPStatus.NOT_IMPLEMENTED, "This needs the Talkies service")
+        try:
+            transcript_id, again = self.target.replaced.put_back(self.store, key)
+        except ValueError as exc:
+            raise DashboardError(HTTPStatus.CONFLICT, str(exc)) from exc
+        note_error = self.target.sync_note(transcript_id)  # its Markdown file goes back with it
+        return {
+            **self.get(transcript_id),
+            "undo": again,
+            **({"note_error": note_error} if note_error else {}),
+        }
 
     def service_call(self, request: dict[str, object]) -> dict[str, object]:
         """A command for the service, its error as a 400."""
@@ -743,6 +777,7 @@ class _DashboardContext:
         try:
             made = None
             moved = 0
+            held: list[int] = []
             if action == "create":
                 ids = payload.get("move") or []
                 ids = [int(i) for i in ids] if isinstance(ids, list) else []
@@ -758,12 +793,19 @@ class _DashboardContext:
                     folder_id, name=payload.get("name"), rule=payload.get("rule")
                 )
             elif action == "delete" and folder_id is not None:
+                # What was in it, for the window to put back with it (⌘Z): "restore" then.
+                held = self.store.in_folder(folder_id)
                 moved = self.store.delete_folder(folder_id)
+            elif action == "restore" and folder_id is not None:
+                ids = payload.get("move") or []
+                made = self.store.restore_folder(
+                    folder_id, payload.get("name"), payload.get("rule") or "", ids
+                )
             else:
                 raise DashboardError(HTTPStatus.BAD_REQUEST, f"Unknown action: {action}")
         except (ValueError, TypeError) as exc:
             raise DashboardError(HTTPStatus.BAD_REQUEST, str(exc)) from exc
-        return {**self.folders(), "folder": made, "moved": moved}
+        return {**self.folders(), "folder": made, "moved": moved, "held": held}
 
     def move_to_folder(self, payload: dict[str, object]) -> dict[str, object]:
         ids = payload.get("ids")
@@ -878,9 +920,10 @@ class _DashboardContext:
         template_id = str(payload.get("id") or "")
         try:
             made = None
-            if action == "save":
+            if action in {"save", "restore"}:
                 made = templates.save(
                     template_id=template_id or None,
+                    restore=action == "restore",
                     name=payload.get("name"),
                     instructions=payload.get("instructions"),
                     sections=payload.get("sections"),
@@ -993,6 +1036,7 @@ class _DashboardContext:
         for key in ("replace_corrected", "as_spoken"):
             if payload.get(key) is True:
                 request[key] = True
+        before = self._before(transcript_id)
         response = self.target.handle(request)
         if not isinstance(response, dict):
             raise DashboardError(
@@ -1005,6 +1049,9 @@ class _DashboardContext:
                 str(response.get("error", "Retry failed")),
             )
         item = self.get(transcript_id)
+        if before is not None and before["mode"] != "meeting" and before["status"] != "failed":
+            # A meeting's lines, voices and names hang together (earlier_text.py): none is kept.
+            item = self._with_way_back(before, item)
         if response.get("note_error"):
             item["note_error"] = str(response["note_error"])
         for key in ("unchanged", "as_spoken"):  # why nothing changed, and what else there is
@@ -1145,6 +1192,7 @@ class _DashboardContext:
 
         if not hasattr(self.target, "handle"):
             raise DashboardError(HTTPStatus.NOT_IMPLEMENTED, "This requires the Talkies service")
+        before = self._before(transcript_id)
         response = self.target.handle(
             {"command": "transform_transcript", "transcript_id": transcript_id, "action": action}
         )
@@ -1152,7 +1200,7 @@ class _DashboardContext:
             raise DashboardError(HTTPStatus.INTERNAL_SERVER_ERROR, "Invalid response")
         if not response.get("ok"):
             raise DashboardError(HTTPStatus.CONFLICT, str(response.get("error") or "Failed"))
-        return self.get(transcript_id)
+        return self._with_way_back(before, self.get(transcript_id))
 
     def update_snippet(self, trigger: str, expansion: str | None) -> dict[str, object]:
         if not hasattr(self.target, "handle"):
@@ -1337,8 +1385,15 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                 # The page's Clear the record, the only way to (outbound.clear).
                 self._send_json(self.server.context.change_left(self._read_json()))
                 return
+            if parsed.path == "/api/undo":
+                item = self.server.context.take_back(str(self._read_json().get("key") or ""))
+                self._send_json({"ok": True, "item": item})
+                return
             if parsed.path == "/api/folders":
-                self._send_json(self.server.context.change_folder(self._read_json()))
+                # A deleted folder comes back with all that was in it, however much that was.
+                self._send_json(
+                    self.server.context.change_folder(self._read_json(MAX_FOLDER_BYTES))
+                )
                 return
             if parsed.path == "/api/import":
                 self._send_json(self.server.context.import_from(self._read_json()))

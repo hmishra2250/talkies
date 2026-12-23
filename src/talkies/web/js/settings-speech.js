@@ -214,15 +214,16 @@ async function saveSpeech(key, value, { download = false } = {}) {
   S.speechPending = null;
   if (key === "microphone") Object.assign(S, { meter: null, micHeard: false }); // setup tests it afresh
   const before = S.speech?.model;
+  const was = optionNow(key);
   try {
-    const response = await sendJson("/api/options", "POST", { key, value });
-    S.settings = response.settings || S.settings;
+    const response = { settings: await saveOption(key, value) };
+    didOption(key, was, value, { quiet: true });
     if (download) await downloadModel(key === "meeting_model" ? { for: "meetings" } : {});
-    await loadSpeech();
+    if (download) await loadSpeech();
     const now = (S.speech?.models || []).find((choice) => choice.value === S.speech?.model);
     if (key === "language" && S.speech?.model !== before && now) showToast(`The speech model is now ${now.label}`);
-    else if (key === "meeting_model") showToast(response.settings?.pending ? "Saved. It applies at the next meeting" : "Saved");
-    else if (!download) showToast(S.service?.state === "recording" ? "Used from the next recording" : "Saved");
+    else if (key === "meeting_model") showToast(response.settings?.pending ? "Saved. It applies at the next meeting" : "Saved", "ok", "undo");
+    else if (!download) showToast(S.service?.state === "recording" ? "Used from the next recording" : "Saved", "ok", "undo");
   } catch (error) {
     showToast(error.message, "error");
     await loadSpeech();

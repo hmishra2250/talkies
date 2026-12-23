@@ -53,20 +53,21 @@ function selectMany(id, range) {
 }
 
 async function moveToFolder(ids, folderId, name = "") {
+  const before = placesOf(ids);
+  const after = new Map(ids.map((id) => [id, folderId]));
   try {
-    const response = await sendJson("/api/folders/move", "POST", { ids, folder_id: folderId });
-    S.folders = response.folders || S.folders;
+    await fileItems(after);
     const folder = S.folders.find((f) => f.id === folderId);
-    for (const item of new Set([...S.hist.items, ...(S.meetings || []), ...(S.meeting?.item ? [S.meeting.item] : [])])) {
-      if (ids.includes(item.id)) {
-        item.folder_id = folderId;
-        item.folder = folder?.name || null;
-      }
-    }
-    const what = ids.length > 1 ? `${fmt(ids.length)} items` : "It";
-    showToast(folderId == null ? `${what} ${ids.length > 1 ? "are" : "is"} in no folder now` : `Moved ${ids.length > 1 ? what.toLowerCase() : "it"} to ${folder?.name || name}`);
+    const several = ids.length > 1;
+    const what = several ? `${fmt(ids.length)} items` : "It";
+    did({
+      items: ids,
+      said: folderId == null ? `${what} ${several ? "are" : "is"} in no folder now` : `Moved ${several ? what : "it"} to ${folder?.name || name}`,
+      undone: `Moved ${several ? what : "it"} back`,
+      back: () => fileItems(before),
+      again: () => fileItems(after),
+    });
     S.multi.clear();
-    if (S.hist.filter.startsWith("folder:")) await loadHistory({ reset: true });
   } catch (error) {
     showToast(error.message, "error");
   }
@@ -86,38 +87,55 @@ async function chooseFolder(select, ids) {
 
 async function makeFolder(name) {
   const ids = S.newFolder?.ids || [];
+  const before = placesOf(ids);
   try {
-    const response = await sendJson("/api/folders", "POST", { action: "create", name, move: ids });
-    S.folders = response.folders || S.folders;
-    for (const item of S.hist.items) {
-      if (ids.includes(item.id)) {
-        item.folder_id = response.folder.id;
-        item.folder = response.folder.name;
-      }
-    }
+    const { folder } = await sendFolder({ action: "create", name, move: ids });
+    filedAs(ids, folder.id);
     S.newFolder = null;
     S.multi.clear();
-    showToast(`Made ${response.folder.name}${ids.length ? ` and moved ${ids.length > 1 ? `${fmt(ids.length)} items` : "it"} there` : ""}`);
+    did({
+      items: ids,
+      said: `Made ${folder.name}${ids.length ? ` and moved ${ids.length > 1 ? `${fmt(ids.length)} items` : "it"} there` : ""}`,
+      undone: `Removed ${folder.name}`,
+      back: async () => {
+        await fileItems(before);
+        await removeFolder(folder);
+      },
+      again: async () => {
+        await fileItems(new Map(ids.map((id) => [id, null])));
+        await bringFolder(folder, ids);
+      },
+    });
   } catch (error) {
     showToast(error.message, "error");
   }
   updatePage();
 }
 
+// A title, and the folder that goes with it: a rule may file a meeting by its name.
+async function putTitle(id, title, folderId) {
+  const { item } = await sendJson(`/api/transcripts/${id}/title`, "POST", { title });
+  replaceEverywhere(item);
+  if (folderId !== undefined && (item.folder_id ?? null) !== folderId) await fileItems(new Map([[id, folderId]]));
+  return item;
+}
+
 async function saveTitle(id, title) {
+  const known = knownItem(id);
+  const before = { title: String(known?.metadata?.title || ""), folder: known?.folder_id ?? null };
   try {
-    const response = await sendJson(`/api/transcripts/${id}/title`, "POST", { title });
-    const before = knownItem(id)?.folder_id;
-    replaceItem(response.item);
-    for (const list of [S.meetings || [], S.notes || []]) {
-      const at = list.findIndex((candidate) => candidate.id === id);
-      if (at >= 0) list[at] = response.item;
-    }
+    const item = await putTitle(id, title);
+    const folder = item.folder_id ?? null;
     S.titleEdit = null;
-    if (response.item.folder_id != null && response.item.folder_id !== before) {
-      await loadFolders();
-      showToast(`Renamed, and filed in ${response.item.folder} by its rule`);
-    } else showToast("Renamed");
+    const filed = folder !== null && folder !== before.folder;
+    if (filed) await loadFolders();
+    did({
+      item: id,
+      said: filed ? `Renamed, and filed in ${item.folder} by its rule` : "Renamed",
+      undone: before.title ? `It is called ${before.title} again` : "It has no name of its own again",
+      back: () => putTitle(id, before.title, before.folder).then(() => ""),
+      again: () => putTitle(id, title, folder).then(() => ""),
+    });
   } catch (error) {
     showToast(error.message, "error");
   }
@@ -146,16 +164,35 @@ function folderGroup() {
   return ["Folders", rows, "A meeting is filed by a rule when it’s saved or renamed, unless you’ve filed it already. Deleting a folder keeps what’s in it, in no folder.", true];
 }
 
-async function changeFolder(body, done) {
+async function changeFolder(body) {
+  const was = S.folders.find((folder) => folder.id === body.id);
   try {
-    const response = await sendJson("/api/folders", "POST", body);
-    S.folders = response.folders || S.folders;
+    const { folder } = await sendFolder(body);
     S.fold = { open: false, editing: null, name: "", rule: "", error: "" };
-    S.hist.stale = true;
-    showToast(done(response));
+    const put = ({ id, name, rule }) => sendFolder({ action: "update", id, name, rule: rule || "" }).then(() => "");
+    if (was) did({ said: `Saved ${folder.name}`, undone: `${was.name} is as it was`, back: () => put(was), again: () => put(folder) });
+    else did({ said: `Made ${folder.name}`, undone: `Removed ${folder.name}`, back: () => removeFolder(folder).then(() => ""), again: () => bringFolder(folder, []) });
   } catch (error) {
-    if (body.action === "delete") showToast(error.message, "error");
-    else S.fold.error = error.message;
+    S.fold.error = error.message;
+  }
+  updatePage();
+}
+
+async function deleteFolder(folder) {
+  if (!folder) return;
+  try {
+    let { held, moved } = await removeFolder(folder);
+    const items = !moved ? "" : moved === 1 ? "its item" : `its ${fmt(moved)} items`;
+    did({
+      said: `Deleted ${folder.name}${items ? `; ${items} ${moved === 1 ? "stays" : "stay"} in History` : ""}`,
+      undone: `${folder.name} is back${items ? `, with ${items}` : ""}`,
+      back: () => bringFolder(folder, held),
+      again: async () => {
+        ({ held } = await removeFolder(folder));
+      },
+    });
+  } catch (error) {
+    showToast(error.message, "error");
   }
   updatePage();
 }

@@ -231,11 +231,14 @@ function showMode(name) {
 
 // One change to one mode, saved at once; the page shows what the service then says.
 async function changeMode(body, done = "") {
+  const before = S.modes;
   try {
     S.modes = await sendJson("/api/modes", "POST", body);
+    const made = !before?.modes?.some((mode) => mode.name === (body.previous || body.name));
+    const undone = body.fields === null ? `${body.name} is back` : made ? `Removed ${body.name}` : `${body.previous || body.name} is as it was`;
+    didModes(before, { said: done || `Changed ${body.name}`, undone, was: body.previous, name: body.name });
     S.modeState = "";
     if (body.fields) for (const key of Object.keys(body.fields)) delete S.modeDraft[key];
-    if (done) showToast(done);
     updatePage();
     return true;
   } catch (error) {
@@ -320,9 +323,14 @@ async function useExactInTerminals() {
 }
 
 async function nextMode(name) {
+  const was = S.modes?.next || "";
+  const said = (mode) => (mode ? `${mode} for your next dictation` : "No mode picked");
+  const put = (mode) => async () => {
+    S.modes = await sendJson("/api/modes/next", "POST", { name: mode });
+  };
   try {
-    S.modes = await sendJson("/api/modes/next", "POST", { name });
-    showToast(name ? `${name} for your next dictation` : "No mode picked");
+    await put(name)();
+    did({ said: said(name), undone: said(was), back: put(was), again: put(name) });
   } catch (error) {
     showToast(error.message, "error");
   }
@@ -331,7 +339,7 @@ async function nextMode(name) {
 
 async function setDefaultMode(name) {
   await setValue("default_mode", name);
-  await loadModes();
+  await loadModes(); // which the page shows
   updatePage();
 }
 

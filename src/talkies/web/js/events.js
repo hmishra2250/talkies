@@ -249,7 +249,6 @@ async function onClick(event) {
       const pair = S.learned?.pairs[Number(target.dataset.index)];
       if (pair && (await updateReplacement(pair.heard, pair.written))) {
         S.learned.pairs = S.learned.pairs.filter((p) => p !== pair);
-        showToast(`Added ${pair.written} to your dictionary`);
       }
       updateHistory();
       break;
@@ -470,6 +469,13 @@ async function onClick(event) {
       await useExactInTerminals();
       break;
     case "forget-person":
+    case "forget-person-no":
+      S.forgetting = action === "forget-person" ? target.dataset.name : "";
+      updatePage();
+      nodes.page.querySelector(`[data-action="forget-person-${S.forgetting ? "no" : "yes"}"]`)?.focus();
+      break;
+    case "forget-person-yes":
+      S.forgetting = "";
       await forgetPerson(target.dataset.name);
       break;
     case "voice-accept":
@@ -530,7 +536,18 @@ async function onClick(event) {
       updatePage();
       break;
     case "dest-delete": {
+      S.dest = { ...destDraft(null), open: false, removing: target.dataset.id };
+      updatePage();
+      nodes.page.querySelector('[data-action="dest-keep"]')?.focus();
+      break;
+    }
+    case "dest-keep":
+      S.dest = { ...destDraft(null), open: false };
+      updatePage();
+      break;
+    case "dest-remove": {
       const name = S.destinations.find((d) => d.id === target.dataset.id)?.name || "it";
+      S.dest = { ...destDraft(null), open: false };
       await changeDestination({ action: "delete", id: target.dataset.id }, () => `Removed ${name}`);
       break;
     }
@@ -566,9 +583,7 @@ async function onClick(event) {
       updatePage();
       break;
     case "fold-delete": {
-      const folder = S.folders.find((f) => f.id === Number(target.dataset.id));
-      if (S.hist.filter === `folder:${target.dataset.id}`) S.hist.filter = "all";
-      await changeFolder({ action: "delete", id: Number(target.dataset.id) }, (r) => `Deleted ${folder?.name || "the folder"}${r.moved ? `; its ${fmt(r.moved)} ${plural(r.moved, "item")} stay in History` : ""}`);
+      await deleteFolder(S.folders.find((f) => f.id === Number(target.dataset.id)));
       break;
     }
     case "tpl-new":
@@ -587,9 +602,7 @@ async function onClick(event) {
       await changeTemplate({ action: "duplicate", id: target.dataset.id }, (made) => `Made ${made?.label || "a copy"}: change it below`);
       break;
     case "tpl-delete": {
-      const label = templateLabel(target.dataset.id);
-      await changeTemplate({ action: "delete", id: target.dataset.id }, () => `Deleted ${label}`);
-      if (S.template === target.dataset.id) S.template = "general";
+      await deleteTemplate(S.templates.find((t) => t.id === target.dataset.id));
       break;
     }
     case "style-remove":
@@ -913,11 +926,8 @@ async function onSubmit(event) {
     event.preventDefault();
     const data = new FormData(folderForm);
     const body = { name: String(data.get("name") || ""), rule: String(data.get("rule") || "") };
-    if (S.fold.editing != null) {
-      await changeFolder({ action: "update", id: S.fold.editing, ...body }, (r) => `Saved ${r.folder.name}`);
-    } else {
-      await changeFolder({ action: "create", ...body }, (r) => `Made ${r.folder.name}`);
-    }
+    if (S.fold.editing != null) await changeFolder({ action: "update", id: S.fold.editing, ...body });
+    else await changeFolder({ action: "create", ...body });
     return;
   }
   const newFolder = event.target.closest('[data-form="new-folder"]');

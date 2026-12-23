@@ -11,10 +11,8 @@ S.words = {
   said: "", // the last answer, under the field
   fresh: [], // the words just added, which the list marks
   open: null, // the word being changed, as it is written
-  gone: null, // the word just deleted, for Undo: { write, entries }
   at: "", // the row the arrow keys are on
   snipOpen: null,
-  snipGone: null, // { trigger, expansion }
   snipSaid: "",
 };
 
@@ -28,7 +26,7 @@ const keyCap = (...keys) => keys.map((key) => `<kbd>${key}</kbd>`).join("");
 const dictionary = () => S.settings?.replacements || [];
 
 function mountDictionary() {
-  Object.assign(S.words, { said: "", fresh: [], open: null, gone: null, snipOpen: null, snipGone: null, snipSaid: "" });
+  Object.assign(S.words, { said: "", fresh: [], open: null, snipOpen: null, snipSaid: "" });
   nodes.page.innerHTML = `
     ${mac() ? "" : `<div class="tools-row">${searchTool(toolSpec())}</div>`}
     <div data-region="dict-add"></div>
@@ -175,16 +173,23 @@ async function addWords(entries, said) {
   if (S.words.adding) return;
   S.words.adding = true;
   updateWordState();
+  const before = wordsNow();
+  const written = [...new Set(Object.values(entries))];
   try {
     await changeWords({ set: entries });
-    Object.assign(S.words, { fresh: Object.values(entries), gone: null, open: null });
-    clearWordField(said);
+    Object.assign(S.words, { fresh: written, open: null });
+    // Said here, where the eyes are, and the field keeps the cursor: its ⌘Z is its own.
+    clearWordField(`${said} ${undoLink()}`);
+    const what = written.length === 1 ? written[0] : `${fmt(written.length)} words`;
+    didWords(before, { said: `Added ${what} to your dictionary`, undone: `${what} ${written.length === 1 ? "is" : "are"} out of your dictionary`, write: written[0] }, { quiet: true });
   } catch (error) {
     showToast(error.message, "error");
   }
   S.words.adding = false;
   updateDictionary();
 }
+
+const undoLink = () => '<button type="button" class="link" data-action="undo">Undo</button>';
 
 async function submitWord() {
   const { text, parts } = S.words;
@@ -242,10 +247,7 @@ function wordsFrom(rows) {
 }
 
 function wordRow(row, manyFrom) {
-  const { open, gone, fresh, at } = S.words;
-  if (gone?.write === row.write && row.gone) {
-    return `<li class="word gone"><span>Deleted <b>${esc(row.write)}</b></span><button type="button" class="link" data-action="word-undo">Undo ${keyCap(cmd(), "Z")}</button></li>`;
-  }
+  const { open, fresh, at } = S.words;
   if (open === row.write) return `<li class="word-edit">${wordForm(row)}</li>`;
   const from = manyFrom.has(wordFrom(row)) ? "" : wordFrom(row);
   const about = [row.heard.length ? `heard as ${row.heard.join(", ")}` : "", row.used ? `written ${timesOver(row.used)}` : "", from].filter(Boolean).join(", ");
@@ -277,8 +279,6 @@ function updateDictionary() {
   if (!S.settings) return;
   const q = S.dictQuery.trim().toLowerCase();
   const rows = wordRows();
-  const { gone } = S.words;
-  if (gone && !rows.some((row) => row.write === gone.write)) rows.push({ write: gone.write, own: "", heard: Object.keys(gone.entries), gone: true, from: new Set() });
   const shown = rows.filter((row) => !q || [row.write, ...row.heard].some((text) => text.toLowerCase().includes(q))).sort(byWord);
   if (!rows.length) {
     draw(list, `<div class="sh"><h2>Your words</h2></div><div class="grp words"><p class="empty">None yet. Add a name or a term Talkies gets wrong, and it is spelled your way from then on. For example:</p><ul class="eg">${EXAMPLES.map(([write, heard]) => `<li class="word">${heard ? `${heard} → ` : ""}${write}</li>`).join("")}</ul></div>`);
@@ -288,15 +288,14 @@ function updateDictionary() {
     draw(list, q && snippetsShown().length ? "" : `<div class="grp"><p class="empty">Nothing here has “${esc(S.dictQuery.trim())}”. <button type="button" class="link" data-action="word-from-search">Add it as a word</button></p></div>`);
     return;
   }
-  if (!shown.some((row) => row.write === S.words.at)) S.words.at = shown.find((row) => !row.gone)?.write || "";
+  if (!shown.some((row) => row.write === S.words.at)) S.words.at = shown[0].write;
   const letters = new Map();
   for (const row of shown) {
     const letter = shown.length < LETTERS_FROM ? "" : wordLetter(row.write);
     letters.set(letter, [...(letters.get(letter) || []), row]);
   }
   const manyFrom = wordsFrom(shown);
-  const live = shown.filter((row) => !row.gone).length;
-  const count = q ? `${fmt(live)} of ${fmt(rows.filter((row) => !row.gone).length)}` : fmt(live);
+  const count = q ? `${fmt(shown.length)} of ${fmt(rows.length)}` : fmt(shown.length);
   draw(list, `<div class="sh"><h2>Your words</h2><span class="aside"><span class="word-keys">${keyCap("↵")} change ${keyCap(mac() ? "⌫" : "Delete")} delete</span>${count}</span></div><div class="grp words">${[...letters]
     .map(([letter, group]) => `<section${letter ? ` class="by" aria-label="${esc(letter)}"` : ""}>${letter ? `<h3 aria-hidden="true">${esc(letter)}</h3>` : ""}<ul>${group.map((row) => wordRow(row, manyFrom)).join("")}</ul></section>`)
     .join("")}</div>${manyFrom.size ? `<p class="note">${[...manyFrom].map(([from, n]) => `${fmt(n)} of these are ${esc(from)}.`).join(" ")}</p>` : ""}`);
@@ -306,7 +305,7 @@ const cssQuoted = (value) => value.replace(/["\\]/g, "\\$&");
 const wordButton = (write) => region("dict")?.querySelector(`[data-write="${cssQuoted(write)}"]`);
 
 function openWord(write) {
-  Object.assign(S.words, { open: write, at: write, gone: null });
+  Object.assign(S.words, { open: write, at: write });
   // Asked for from under the field, while the search shows other words.
   if (!wordRows().some((row) => row.write === write && [row.write, ...row.heard].some((text) => text.toLowerCase().includes(S.dictQuery.trim().toLowerCase())))) {
     S.dictQuery = "";
@@ -342,8 +341,10 @@ async function saveWord(form) {
   const now = Object.keys(set);
   const same = write === row.write && before.length === now.length && before.every((text) => text in set);
   if (!same) {
+    const was = wordsNow();
     try {
       await changeWords({ set, remove: before.filter((text) => !now.some((one) => sameWord(one, text))) });
+      didWords(was, { said: `Changed ${write}`, undone: `${row.write} is as it was`, write: row.write });
     } catch (error) {
       return showToast(error.message, "error");
     }
@@ -355,30 +356,21 @@ async function saveWord(form) {
 async function deleteWord(write) {
   const entries = Object.fromEntries(dictionary().filter((one) => one.replacement === write).map((one) => [one.phrase, one.replacement]));
   if (!Object.keys(entries).length) return;
+  const before = wordsNow();
+  const shown = wordRows().sort(byWord);
+  const at = shown.findIndex((row) => row.write === write);
+  const next = (shown[at + 1] || shown[at - 1])?.write || "";
   try {
     await changeWords({ remove: Object.keys(entries) });
   } catch (error) {
     showToast(error.message, "error");
     return;
   }
-  Object.assign(S.words, { gone: { write, entries }, open: null, fresh: [], said: "" });
+  Object.assign(S.words, { open: null, fresh: [], said: "", at: next });
   document.activeElement?.blur?.();
   updateDictionary();
-  region("dict")?.querySelector('[data-action="word-undo"]')?.focus();
-}
-
-async function undoWord() {
-  const { gone } = S.words;
-  if (!gone) return;
-  try {
-    await changeWords({ set: gone.entries });
-  } catch (error) {
-    showToast(error.message, "error");
-    return;
-  }
-  Object.assign(S.words, { gone: null, at: gone.write });
-  updateDictionary();
-  wordButton(gone.write)?.focus();
+  wordButton(next)?.focus({ preventScroll: true }); // the arrow keys, and ⌫ again, go on from there
+  didWords(before, { said: `Deleted ${write}`, undone: `${write} is back in your dictionary`, write });
 }
 
 /* ---- snippets ---- */
@@ -408,11 +400,7 @@ function updateSnippetState() {
 const SNIPPET_EXAMPLES = [["my calendar link", "https://cal.com/you"], ["my address", "14 Hill Road, Pune 411001"], ["sign off", "Thanks, and talk soon. Priya"]];
 
 function snippetRow({ trigger, expansion }) {
-  const { snipOpen, snipGone } = S.words;
-  if (snipGone?.trigger === trigger) {
-    return `<li class="word gone"><span>Deleted <b>${esc(trigger)}</b></span><button type="button" class="link" data-action="snip-undo">Undo ${keyCap(cmd(), "Z")}</button></li>`;
-  }
-  if (snipOpen === trigger) {
+  if (S.words.snipOpen === trigger) {
     return `<li class="word-edit"><form class="edit" data-form="snip-edit" data-offered="${esc(trigger)}">
       <label>When you say<input class="field" name="trigger" value="${esc(trigger)}" maxlength="60" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
       <label>It writes<textarea class="field" name="expansion" maxlength="4000" rows="${Math.min(12, Math.max(3, expansion.split("\n").length + 1))}" spellcheck="false">${esc(expansion)}</textarea></label>
@@ -428,14 +416,13 @@ function updateSnippets() {
   if (!list) return;
   updateSnippetState();
   const all = snippets();
-  const { snipGone } = S.words;
   const cap = region("snip-cap");
   if (cap) cap.textContent = all.length ? fmt(all.length) : "";
-  if (!all.length && !snipGone) {
+  if (!all.length) {
     draw(list, `<div class="grp words snips"><p class="empty">None yet. For example:</p><ul class="eg">${SNIPPET_EXAMPLES.map(([trigger, text]) => `<li class="word">${trigger} → ${text}</li>`).join("")}</ul></div>`);
     return;
   }
-  const shown = [...snippetsShown(), ...(snipGone && !snippetNamed(snipGone.trigger) ? [snipGone] : [])].sort((a, b) => a.trigger.localeCompare(b.trigger, undefined, { sensitivity: "base" }));
+  const shown = snippetsShown().sort((a, b) => a.trigger.localeCompare(b.trigger, undefined, { sensitivity: "base" }));
   draw(list, shown.length ? `<div class="grp words snips"><ul>${shown.map(snippetRow).join("")}</ul></div>` : "");
 }
 
@@ -443,6 +430,7 @@ async function saveSnippet(trigger, expansion, { was = "" } = {}) {
   const name = compact(trigger);
   const text = expansion.replace(/^\n+|\s+$/g, "");
   if (!name || !text) return false;
+  const before = snippetsNow();
   try {
     let response = await sendJson("/api/snippets", "POST", { trigger: name, expansion: text });
     if (was && !sameWord(was, name)) response = await sendJson("/api/snippets", "POST", { trigger: was, expansion: null });
@@ -451,6 +439,9 @@ async function saveSnippet(trigger, expansion, { was = "" } = {}) {
     showToast(error.message, "error");
     return false;
   }
+  // A new one is said under its field.
+  if (was) didSnippets(before, { said: `Changed “${name}”`, undone: `“${was}” is as it was` });
+  else didSnippets(before, { said: `Added “${name}”`, undone: `“${name}” is gone again` }, { quiet: true });
   return true;
 }
 
@@ -465,6 +456,7 @@ function closeSnippet() {
 async function deleteSnippet(trigger) {
   const gone = snippetNamed(trigger);
   if (!gone) return;
+  const before = snippetsNow();
   try {
     const response = await sendJson("/api/snippets", "POST", { trigger: gone.trigger, expansion: null });
     S.settings = response.settings || S.settings;
@@ -472,18 +464,10 @@ async function deleteSnippet(trigger) {
     showToast(error.message, "error");
     return;
   }
-  Object.assign(S.words, { snipGone: { trigger: gone.trigger, expansion: gone.expansion }, snipOpen: null, snipSaid: "" });
+  Object.assign(S.words, { snipOpen: null, snipSaid: "" });
   document.activeElement?.blur?.();
   updateSnippets();
-  region("snips")?.querySelector('[data-action="snip-undo"]')?.focus();
-}
-
-async function undoSnippet() {
-  const { snipGone } = S.words;
-  if (!snipGone || !(await saveSnippet(snipGone.trigger, snipGone.expansion))) return;
-  S.words.snipGone = null;
-  updateSnippets();
-  region("snips")?.querySelector(`[data-trigger="${cssQuoted(snipGone.trigger)}"]`)?.focus();
+  didSnippets(before, { said: `Deleted “${gone.trigger}”`, undone: `“${gone.trigger}” is back` });
 }
 
 /* ---- what is pressed, typed and sent: each says whether it was one of the page's ---- */
@@ -500,8 +484,8 @@ async function wordAction(action, target) {
     case "word-delete":
       await deleteWord(write);
       break;
-    case "word-undo":
-      await undoWord();
+    case "undo":
+      await takeBack("undo");
       break;
     case "word-list":
       await submitWordList();
@@ -529,7 +513,7 @@ async function wordAction(action, target) {
       updateDictionary();
       break;
     case "snip-open":
-      Object.assign(S.words, { snipOpen: trigger, snipGone: null });
+      S.words.snipOpen = trigger;
       if (!snippetsShown().some((one) => one.trigger === trigger)) {
         S.dictQuery = "";
         renderHeader();
@@ -543,9 +527,6 @@ async function wordAction(action, target) {
       break;
     case "snip-delete":
       await deleteSnippet(trigger);
-      break;
-    case "snip-undo":
-      await undoSnippet();
       break;
     default:
       return false;
@@ -603,8 +584,7 @@ async function wordSubmit(form) {
       S.words.snipOpen = compact(trigger);
       closeSnippet();
     } else {
-      S.words.snipSaid = `Added. Say “${esc(compact(trigger))}” to write it.`;
-      S.words.snipGone = null;
+      S.words.snipSaid = `Added. Say “${esc(compact(trigger))}” to write it. ${undoLink()}`;
       drawSnippetField();
       updateSnippets();
       region("snip-add")?.querySelector('[name="trigger"]')?.focus();
@@ -638,10 +618,6 @@ function wordKey(event) {
     return false;
   }
   if (typesText(target)) return false;
-  if (command && !event.shiftKey && key.toLowerCase() === "z") {
-    if (S.words.gone) return done(undoWord);
-    if (S.words.snipGone) return done(undoSnippet);
-  }
   const row = target.closest?.(".word[data-action]");
   if (!row) return false;
   if (key === "Delete" || key === "Backspace") return done(() => (row.dataset.write !== undefined ? deleteWord(row.dataset.write) : deleteSnippet(row.dataset.trigger)));
@@ -689,11 +665,12 @@ async function loadMisspelled() {
 }
 
 async function answerMisspelled(payload, done) {
+  const before = wordsNow();
   try {
     const response = await sendJson("/api/misspelled", "POST", payload);
     S.misspelled = response;
     S.settings = response.settings || S.settings;
-    if (done) showToast(done);
+    if (done) didWords(before, { said: done, undone: `${payload.name} is out of your dictionary`, write: payload.name });
   } catch (error) {
     showToast(error.message);
   }

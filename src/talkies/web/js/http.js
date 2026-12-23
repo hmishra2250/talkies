@@ -4,8 +4,14 @@
 
 let toastTimer = null;
 
-function showToast(text, tone = "ok") {
-  if (nativePost({ toast: { text, tone } })) return; // the shell shows it
+const TOAST_MS = 2400;
+const TOAST_BUTTON_MS = 6000; // long enough to read what happened and reach for the button
+const TOAST_BUTTONS = { undo: "Undo", redo: "Redo" };
+
+// ``button``: "undo" or "redo", for what has just been done or taken back (undo.js).
+function showToast(text, tone = "ok", button = "") {
+  const offer = button ? { button: TOAST_BUTTONS[button], command: button, keys: undoKeys(button) } : {};
+  if (nativePost({ toast: { text, tone, ...offer, ...(button ? { above: footHeight() } : {}) } })) return; // the shell shows it
   window.clearTimeout(toastTimer);
   nodes.toast.hidden = false;
   nodes.toast.dataset.tone = tone;
@@ -15,13 +21,24 @@ function showToast(text, tone = "ok") {
   nodes.toast.setAttribute("aria-live", failed ? "assertive" : "polite");
   nodes.toast.textContent = text;
   if (failed) nodes.toast.insertAdjacentHTML?.("beforeend", `<button type="button" aria-label="Dismiss" title="Dismiss">${svg("x")}</button>`);
+  if (button) nodes.toast.insertAdjacentHTML?.("beforeend", `<button type="button" class="undo" data-action="${button}">${TOAST_BUTTONS[button]} <kbd aria-hidden="true">${undoKeys(button)}</kbd></button>`);
   nodes.toast.style.animation = "none";
   void nodes.toast.offsetWidth;
   nodes.toast.style.animation = "";
-  if (failed) return;
-  toastTimer = window.setTimeout(() => {
-    nodes.toast.hidden = true;
-  }, 2400);
+  if (!failed) toastTimer = window.setTimeout(endToast, button ? TOAST_BUTTON_MS : TOAST_MS);
+}
+
+// How far from the window's foot a message has to stand to leave the item's buttons free, or the
+// player's: 0 where there are none.
+function footHeight() {
+  const top = nodes.page.querySelector(".it-bar, .mt .listen")?.getBoundingClientRect().top;
+  return top ? Math.round(window.innerHeight - top) : 0;
+}
+
+// It stays while the pointer or the keyboard is on it.
+function endToast() {
+  if (nodes.toast.matches?.(":hover, :focus-within")) toastTimer = window.setTimeout(endToast, 1000);
+  else nodes.toast.hidden = true;
 }
 
 async function getJson(path) {

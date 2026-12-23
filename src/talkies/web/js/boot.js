@@ -36,7 +36,10 @@ function boot() {
   nodes.page.addEventListener("paste", pasteWords);
   nodes.banner.addEventListener("click", onClick);
   nodes.toast.addEventListener("click", (event) => {
-    if (event.target.closest("button")) nodes.toast.hidden = true;
+    const button = event.target.closest("button");
+    if (!button) return;
+    nodes.toast.hidden = true;
+    if (button.dataset?.action) takeBack(button.dataset.action);
   });
   listenForFiles();
   listenForItems();

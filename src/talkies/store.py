@@ -12,7 +12,7 @@ import sqlite3
 import threading
 import wave
 from bisect import bisect_right
-from collections.abc import Callable, Collection, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -1272,6 +1272,42 @@ class TranscriptStore:
             raise ValueError("That folder no longer exists")
         return folder
 
+    def in_folder(self, folder_id: int) -> list[int]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT id FROM transcripts WHERE folder_id = ? ORDER BY id", (folder_id,)
+            )
+            return [int(row[0]) for row in rows]
+
+    def restore_folder(
+        self, folder_id: int, name: object, rule: object, transcript_ids: Sequence[int]
+    ) -> dict[str, object]:
+        """A deleted folder as it was, by its own number, with what was in it: whatever hasn't
+        been filed elsewhere since."""
+
+        clean, clean_rule = self._folder_name(name), self._folder_rule(rule)
+        try:
+            with self._connect() as connection:
+                connection.execute("BEGIN IMMEDIATE")
+                connection.execute(
+                    "INSERT INTO folders (id, name, rule, created_at) VALUES (?, ?, ?, ?)",
+                    (
+                        folder_id,
+                        clean,
+                        clean_rule,
+                        datetime.now().astimezone().isoformat(timespec="seconds"),
+                    ),
+                )
+                connection.executemany(
+                    "UPDATE transcripts SET folder_id = ? WHERE id = ? AND folder_id IS NULL",
+                    [(folder_id, int(one)) for one in transcript_ids],
+                )
+        except sqlite3.IntegrityError:
+            raise self._taken(clean) from None
+        folder = self.folder(folder_id)
+        assert folder is not None
+        return folder
+
     def delete_folder(self, folder_id: int) -> int:
         """Delete a folder; what was in it stays in History, in no folder. How many items."""
 
@@ -1434,6 +1470,40 @@ class TranscriptStore:
                 (text, datetime.now().astimezone().isoformat(timespec="seconds"), transcript_id),
             )
         return self.get(transcript_id) if result.rowcount else None
+
+    def swap_text(
+        self,
+        transcript_id: int,
+        now: Mapping[str, object],
+        was: Mapping[str, object],
+        about: Mapping[str, object],
+    ) -> bool:
+        """Put an item's text back as it ``was`` (taking_back.py), with the entries of its
+        metadata that belong to it (``about``; None takes one out). False, and nothing changed,
+        unless its text is still what it is ``now``."""
+
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                "SELECT metadata_json, text, raw_text, edited_at FROM transcripts WHERE id = ?",
+                (transcript_id,),
+            ).fetchone()
+            if row is None or row[1:] != (now["text"], now["raw_text"], now["edited_at"]):
+                return False
+            metadata = {**json.loads(row[0] or "{}"), **about}
+            metadata = {k: v for k, v in metadata.items() if v is not None or k not in about}
+            connection.execute(
+                """UPDATE transcripts SET text = ?, raw_text = ?, edited_at = ?, metadata_json = ?
+                   WHERE id = ?""",
+                (
+                    was["text"],
+                    was["raw_text"],
+                    was["edited_at"],
+                    json.dumps(metadata, sort_keys=True),
+                    transcript_id,
+                ),
+            )
+        return True
 
     def record_spoken_edit(
         self, transcript_id: int, text: str | None, record: dict[str, object]
