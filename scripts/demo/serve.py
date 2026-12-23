@@ -18,6 +18,7 @@ import subprocess
 import sys
 import time
 import wave
+import webbrowser
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -225,7 +226,18 @@ def quiet() -> None:
 
     import socket
 
-    from talkies import daemon, hearing, injector, macos_notify, media
+    from talkies import (
+        daemon,
+        hearing,
+        injector,
+        mac_keys,
+        macos,
+        macos_notify,
+        macos_pasteboard,
+        media,
+        ocr,
+    )
+    from talkies.first_run import FirstRun
 
     daemon.input_devices = lambda: []
     hearing.input_devices = lambda: []
@@ -234,10 +246,38 @@ def quiet() -> None:
     media._run = media._spawn = media._mac_sound = lambda *_args, **_kwargs: None
     daemon.notify = lambda *_args, **_kwargs: None
 
-    def no_paste(self, *_args, **_kwargs):
-        raise RuntimeError("The demo doesn't paste")
+    # What is copied goes to a file in the demo's home, never to this computer's clipboard.
+    clipboard = Path(os.environ["HOME"]) / "clipboard.txt"
 
-    injector.TextInjector.inject = no_paste
+    def copied(text: str) -> bool:
+        clipboard.write_text(text)
+        return True
+
+    def inject(self, text, *_args, paste=True, **_kwargs):
+        if paste:
+            raise RuntimeError("The demo doesn't paste")
+        copied(text)
+        return False
+
+    injector.TextInjector.inject = inject
+    macos_pasteboard.copy_this_mac_only = macos_pasteboard.put_temporary = copied
+
+    # Nothing of this computer is opened, muted, restarted or asked for its permission.
+    begin = subprocess.Popen.__init__
+
+    def only_harmless(self, args, *rest, **options):
+        words = args.split() if isinstance(args, str) else [str(word) for word in args]
+        name = Path(words[0]).name
+        harmless = name in {"git", "sw_vers", "uname"} or name.startswith("python")
+        if not harmless and not (name == "say" and "-o" in words):
+            raise FileNotFoundError(f"The demo doesn't run {name}")
+        begin(self, args, *rest, **options)
+
+    subprocess.Popen.__init__ = only_harmless
+    webbrowser.open = lambda *_args, **_kwargs: True
+    mac_keys.request_permission = macos.request_permission = lambda _name: None
+    ocr.request_permission = lambda: "denied"
+    FirstRun.ask_to_paste = lambda _self: {"ok": True}
     daemon.TalkiesService._permissions = lambda self: {
         "accessibility": True,
         "input_monitoring": True,
