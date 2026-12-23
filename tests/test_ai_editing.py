@@ -118,7 +118,8 @@ def test_settings_offer_each_installed_cli_and_say_what_it_sends() -> None:
     for choice, company in ((claude, "Anthropic"), (codex, "OpenAI")):
         consent = choice["consent"]
         assert f"sent to {company}" in consent
-        for what in ("Command Mode", "transform", "rewrite", "Polished", "History", "no audio"):
+        assert "apps you set a rewrite for" in consent
+        for what in ("Command Mode", "transform", "in a mode", "Polished", "History", "no audio"):
             assert what in consent
     # Codex's caveat, as when it writes up meetings: a tool it doesn't know could act first.
     assert "a new one could act on this computer first" in codex["consent"]

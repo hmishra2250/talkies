@@ -351,7 +351,7 @@ A mode is a way to dictate, with a name. Three come ready, and there is nothing 
 | Mode | What it does |
 | --- | --- |
 | **Everyday** (default) | The cleanup, styles and rewrites chosen in Settings |
-| **Exact** | For when every word counts. Only "um" and "uh" are left out: "like", repeats and corrections stay, with no lists, styles, snippets, rewrites or model, and Talkies doesn't read the window. Spoken punctuation, your dictionary and a closing "press enter" still work, as Settings has them |
+| **Exact** | For when every word counts. Only "um" and "uh" are left out: "like", repeats and corrections stay, with no lists, styles, snippets, rewrites or model, and Talkies doesn't read the window. [Code said aloud](#spoken-code) is written as code, and [names from a project](#names-from-your-projects) you allowed are spelled its way. Spoken punctuation, numbers as digits, your dictionary, @ mentions and a closing "press enter" work as Settings has them |
 | **Polished** | The Polished [cleanup level](#cleanup-levels), whatever level Settings has. It needs a model under [Edit text with](#who-edits-text), and sends the dictation away if that is Claude Code or Codex |
 
 Talkies uses the mode whose shortcut you hold, then the one you picked for the next dictation,
@@ -374,10 +374,16 @@ your default.
 Each mode's card shows one sentence before and after, cleaned by the same code as your
 dictations. A model's part isn't shown there. To make a mode of your own, copy one and change its
 name, apps, shortcut, cleanup level, any one switch, or its rewrite: an instruction for the model
-under [Edit text with](#who-edits-text), of up to 4,000 characters, with its line breaks kept. A
-long one suits Claude Code or Codex better than a small model on your computer; those two send
-the dictation away. With a Whisper that knows many languages, a mode can also have its own
-language; Parakeet and Qwen3-ASR hear the language for themselves.
+under [Edit text with](#who-edits-text), of up to 4,000 characters, with its line breaks kept.
+Keep it short all the same: a model on your computer may miss rules in a long one, and has 4
+seconds before your words are pasted as the mode cleaned them (`transform_timeout_seconds`).
+Claude Code and Codex have 30, and send the dictation away. What a model makes of it is
+[checked](#kept-your-words) by one reading of the whole instruction: a single line that asks for a
+reply, or for a name or number to be changed, loosens the check for every dictation in that mode.
+Leave out examples with real names or numbers, which can end up in your text.
+
+With a Whisper that knows many languages, a mode can also have its own language; Parakeet and
+Qwen3-ASR hear the language for themselves.
 
 One rewrite at most is applied to a dictation. The shortcut of a [transform](#transforms) held
 while you speak works in every mode: the mode cleans your words, then the transform rewrites them
@@ -399,7 +405,8 @@ An instruction over 4,000 characters there is never cut, since half of one can a
 else. It isn't used, and the Modes page, `talkies mode`, the pill and the log say so.
 
 `level` is `"settings"` (the cleanup Settings has), `"exact"` or a cleanup level. A switch named
-as under `[behavior]`, or `snippets` or `styles`, changes that part only.
+as under `[behavior]`, such as `spoken_code` or `file_mentions`, or `snippets`, `styles` or
+`project_names`, changes that part only.
 
 ## Transforms
 
@@ -468,8 +475,8 @@ was, the result, and who edited it.
 
 ## Who edits text
 
-Settings › AI editing › **Edit text with** chooses the model for Command Mode, transforms,
-Rewrite by app and the Polished cleanup level (`behavior.edit_provider`):
+Settings › AI editing › **Edit text with** chooses the model for Command Mode, transforms, a
+mode's rewrite, Rewrite by app and the Polished cleanup level (`behavior.edit_provider`):
 
 - **A model on this computer** (`"local"`, the default): Ollama, LM Studio or llama-server, the
   same one that writes meeting notes. Nothing leaves the computer.
@@ -478,8 +485,10 @@ Rewrite by app and the Polished cleanup level (`behavior.edit_provider`):
   read-only sandbox, stopped if it tries to use a tool. It only offers the CLIs it
   finds. Choosing one shows exactly what is sent and waits for you to confirm: the selection and
   your spoken instruction in Command Mode, the selection or dictation for a transform, dictations
-  into apps you set a rewrite for, every dictation at the Polished level, and what you said in a
-  dictation you rewrite again from History. No audio, meetings or other history. `behavior.edit_provider_model` picks the CLI's model; empty uses its default.
+  into apps you set a rewrite for, dictations in a mode with a rewrite, every dictation at the
+  Polished level, and what you said in a dictation you rewrite again from History. No audio,
+  meetings or other history. `behavior.edit_provider_model` picks the CLI's model; empty uses its
+  default.
 
 If the chosen CLI is later uninstalled, the pill says so: dictations are pasted as spoken, and a
 selection is left as it was. Talkies never switches to another provider by itself.

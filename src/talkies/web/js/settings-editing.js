@@ -210,7 +210,7 @@ function editGroup(settings) {
     })
     .join("");
   const rows = [
-    `<div class="fr"><span><b>Edit text with</b><span class="s">Command Mode, transforms, Rewrite by app and Polished cleanup</span></span><select class="pop" data-input="edit-provider" aria-label="Edit text with">${options}</select></div>`,
+    `<div class="fr"><span><b>Edit text with</b><span class="s">Command Mode, transforms, a mode’s rewrite, Rewrite by app and Polished cleanup</span></span><select class="pop" data-input="edit-provider" aria-label="Edit text with">${options}</select></div>`,
   ];
   const pending = S.editPending && choices.find((choice) => choice.id === S.editPending);
   if (pending) {
