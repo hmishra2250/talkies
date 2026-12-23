@@ -43,7 +43,7 @@ from urllib.parse import urlsplit
 from . import ics, outbound
 from .config import data_dir, state_dir
 from .ics import Attendee, Event
-from .platform import IS_MACOS
+from .platform import IS_MACOS, settings_page
 
 LOG = logging.getLogger(__name__)
 
@@ -890,7 +890,9 @@ class CalendarReader:
     def _ics_events(self, start: datetime, end: datetime, generation: int) -> list[Event]:
         address = self.address()
         if not address:
-            raise CalendarError("Paste your calendar’s address in Settings", "unavailable")
+            raise CalendarError(
+                f"Paste your calendar’s address in {settings_page()}", "unavailable"
+            )
         text = self._feed_text(address, generation)
         return ics.events(text, start, end)
 

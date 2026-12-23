@@ -905,6 +905,7 @@ html[data-skin="gnome"] .facts dd { font-size: 14.5px; }
 
 .side-note { margin: 0 0 16px; padding: 12px 0; border-top: 1px solid var(--hair); display: grid; gap: 8px; justify-items: start; }
 .side-note .note { margin: 0; }
+[data-region="app-learned"] > .side-note:first-child { border-top: 0; padding-top: 0; } /* the Dictionary's first line */
 .learn-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; }
 .learn-row > .btn, .learn-row > .acts { flex: none; }
 .learn-row .s { display: block; font-size: 11.5px; line-height: 16px; color: var(--ink2); }
@@ -1249,6 +1250,10 @@ html[data-skin="gnome"][data-side="open"] .sidebar { display: flex; position: fi
 /* Phone width: the list alone; a row opens its own page, with Back. */
 @media (max-width: 639px) {
   .fr.wraps { grid-template-columns: minmax(0, 1fr); row-gap: 8px; }
+  /* A menu or a field that would leave its words no room goes under them. */
+  .grp > .fr:has(> select.pop, > input.field) { display: flex; flex-wrap: wrap; row-gap: 8px; }
+  .fr:has(> select.pop, > input.field) > span:first-child { flex: 1 1 160px; min-width: 0; }
+  .fr > select.pop, .fr > input.field { max-width: 100%; }
   .page[data-layout="split"] { display: block; height: auto; }
   .scroller[data-fill] { overflow: auto; }
   html[data-skin="gnome"] .page[data-layout="split"] > .cols { display: block; }

@@ -21,6 +21,7 @@ from talkies import (
     macos_notify,
     media,
     outbound,
+    platform,
     project_folder,
     qwen,
     speech_model,
@@ -43,7 +44,7 @@ def linux_platform(request, monkeypatch):
     """
     if request.node.get_closest_marker("macos"):
         return
-    for module in (apps, audio, cli, daemon, injector, install, media):
+    for module in (apps, audio, cli, daemon, injector, install, media, platform):
         monkeypatch.setattr(module, "IS_MACOS", False)
 
 
