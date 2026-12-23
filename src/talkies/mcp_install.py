@@ -413,6 +413,9 @@ def _run_claude(asks: tuple[str, ...]) -> None:
             text=True,
             timeout=CLI_TIMEOUT,
             check=False,
+            # It only changes a file: without this it would also look for an update and report on
+            # itself (as in llm.cli.child_env).
+            env={**os.environ, "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"},
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise InstallError(f"Claude Code didn't answer ({exc}).") from exc

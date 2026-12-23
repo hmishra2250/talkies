@@ -38,7 +38,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from .base import ProviderError, SessionMissing, ToolUseAttempted
+from .. import outbound
+from .base import ProviderError, SendingOff, SessionMissing, ToolUseAttempted
 
 LOG = logging.getLogger(__name__)
 
@@ -193,6 +194,9 @@ def child_env(executable: str, environ: dict[str, str] | None = None) -> dict[st
     folders += [str(Path(folder).expanduser()) for folder in INSTALL_DIRS]
     path = [part for part in env.get("PATH", "/usr/bin:/bin").split(os.pathsep) if part]
     env["PATH"] = os.pathsep.join(dict.fromkeys(folders + path))
+    # What Claude Code sends besides the prompt (telemetry, error reports, its update check) is
+    # turned off: the settings files that would say so aren't read (--setting-sources).
+    env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1"
     return env
 
 
@@ -287,8 +291,15 @@ def run_cli(
     timeout: float,
     on_line: Callable[[str], None] | None = None,
     gate: Gate | None = None,
+    who: str = "",
+    via: str = "",
 ) -> tuple[int, str, str]:
     """Run ``argv`` in ``cwd`` with ``prompt`` on stdin; (exit code, stdout, stderr).
+
+    ``who`` is the company the prompt goes to and ``via`` the program, for the record of what
+    left this computer (outbound.py); what it is for comes with ``gate`` (outbound.about). With
+    "Never send anything" on, or when it can't be recorded, the prompt isn't given to the CLI
+    and SendingOff is raised.
 
     ``on_line`` sees each line of stdout as it arrives; if it raises, the run is killed and the
     error raised here. Past ``timeout`` seconds the run is killed and ProviderError raised.
@@ -297,6 +308,11 @@ def run_cli(
     private as the CLI started), and returns what to call when the run ends.
     """
 
+    trip = outbound.to_company(gate, prompt, who=who or Path(argv[0]).name, via=via)
+    try:
+        outbound.check(trip)  # before it starts: a CLI signs in as it does
+    except outbound.Blocked as exc:
+        raise SendingOff(str(exc)) from None
     process = subprocess.Popen(
         argv,
         cwd=cwd,
@@ -335,14 +351,20 @@ def run_cli(
         assert process.stderr is not None
         errors.append(process.stderr.read())
 
-    release: Callable[[], None] | None = None
-    if gate is not None:
-        try:
-            release = gate(kill)
-        except BaseException:
-            kill()
-            process.wait()
-            raise
+    ending = contextlib.ExitStack()  # what is undone, or written down, when the run ends
+    try:
+        if gate is not None:
+            ending.callback(gate(kill))
+        # Written down now: nothing has been given to the CLI yet.
+        going = ending.enter_context(outbound.leave(trip))
+    except BaseException as exc:
+        kill()
+        process.wait()
+        ending.close()
+        if isinstance(exc, outbound.Blocked):
+            raise SendingOff(str(exc)) from None
+        raise
+    going.stop = kill
     timer = threading.Timer(timeout, expire)
     timer.daemon = True
     writer = threading.Thread(target=feed, name="talkies-llm-stdin", daemon=True)
@@ -358,14 +380,15 @@ def run_cli(
             if on_line is not None:
                 on_line(line)
         process.wait()
+        going.failed = timed_out.is_set() or process.returncode != 0
     except BaseException:
+        going.failed = True
         kill()
         process.wait()
         raise
     finally:
         timer.cancel()
-        if release is not None:
-            release()
+        ending.close()
         writer.join(timeout=5)
         reader.join(timeout=5)
     if timed_out.is_set():
@@ -599,6 +622,8 @@ class ClaudeCLI(_CLIProvider):
             env=child_env(self.executable),
             timeout=timeout,
             gate=gate,
+            who=self.company,
+            via=self.program,
         )
         return self._answer(code, out, err)
 
@@ -631,6 +656,8 @@ class ClaudeCLI(_CLIProvider):
             env=child_env(self.executable),
             timeout=timeout,
             gate=gate,
+            who=self.company,
+            via=self.program,
         )
         if session_id is not None and code != 0 and _session_missing(err, out[-500:]):
             raise SessionMissing(f"Claude Code no longer has this chat's session ({session})")
@@ -757,6 +784,13 @@ class CodexCLI(_CLIProvider):
             'model_reasoning_effort="low"',
             "-c",
             'web_search="disabled"',
+            # What Codex sends besides the prompt, and its check for a newer Codex.
+            "-c",
+            "analytics.enabled=false",
+            "-c",
+            "feedback.enabled=false",
+            "-c",
+            "check_for_update_on_startup=false",
             *features,
             "--skip-git-repo-check",
             *([] if keep or resume else ["--ephemeral"]),
@@ -920,6 +954,8 @@ class CodexCLI(_CLIProvider):
             timeout=timeout,
             on_line=watch,
             gate=gate,
+            who=self.company,
+            via=self.program,
         )
         if code != 0 or failures:
             if resuming and _session_missing(err, *failures):

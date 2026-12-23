@@ -1,0 +1,226 @@
+"""The service's modes (modes.py says what one is and which applies): the one picked for the next
+dictation, the user's changes to them, their shortcuts, and how the window and the terminal
+show them."""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable
+from dataclasses import replace
+from typing import TYPE_CHECKING, Any
+
+from . import languages, modes, speech_model
+from .cleanup import CleanupProfile
+from .config import MODE_TEXTS, save_modes
+from .modes import Chosen, Mode
+
+if TYPE_CHECKING:
+    from .daemon import TalkiesService
+
+LOG = logging.getLogger("talkies.daemon")
+
+# A mode's shortcut among the listener's others, which are transforms by name.
+KEY_PREFIX = "mode:"
+
+# Said once by the page, cleaned by each mode as a dictation would be: a filler, a word said
+# twice, a correction and a spoken mark. Exact leaves out the filler alone.
+EXAMPLE = "Um, can we we move the review to Friday, actually Monday question mark"
+
+
+class ServiceModes:
+    def __init__(self, service: TalkiesService) -> None:
+        self._service = service
+        # Picked by hand for the next dictation. Memory only: a pick is about now.
+        self.picked = ""
+        for name, table in service.config.modes.items():
+            if wrong := modes.trouble(name, table):
+                LOG.warning("Mode %s: %s", name, wrong)
+
+    def all(self) -> dict[str, Mode]:
+        return modes.of(self._service.config)
+
+    @property
+    def default(self) -> Mode:
+        name = self._service.config.behavior.default_mode
+        return modes.find(name, self.all()) or modes.BUILT_IN[modes.EVERYDAY]
+
+    def find(self, name: object) -> Mode:
+        found = modes.find(str(name or ""), self.all())
+        if found is None:
+            raise ValueError(f"No mode called {name}")
+        return found
+
+    # ---- a dictation -------------------------------------------------------------------------
+
+    def choose(self, app: str | None, held: str | None, *, answering: bool = False) -> Chosen:
+        """The mode of the dictation starting now, into ``app``, with the shortcut of the mode
+        ``held`` if one is. One ``answering`` a coding agent's question (questions.py) isn't the
+        dictation a mode was picked for: the pick waits for that."""
+
+        return modes.choose(
+            self.all(),
+            held=held or "",
+            picked="" if answering else self.picked,
+            app=app,
+            default=self._service.config.behavior.default_mode,
+        )
+
+    def used(self, chosen: Chosen | None) -> None:
+        """A dictation in this mode is being recorded: a pick was for this one."""
+
+        if chosen is not None and chosen.why == "picked":
+            self.picked = ""
+
+    def give_back(self, chosen: Chosen | None) -> None:
+        """The dictation a mode was picked for came to nothing (cancelled, let go at once,
+        turned into a note): the pick is for the next one, unless another was made since."""
+
+        if chosen is not None and chosen.why == "picked" and not self.picked:
+            self.picked = chosen.mode.name
+
+    def label(self, chosen: Chosen | None) -> str:
+        """The mode's name for the pill; "" for the default, which needs no saying."""
+
+        if chosen is None or chosen.mode.name == self.default.name:
+            return ""
+        return chosen.mode.name
+
+    # ---- the user's changes ------------------------------------------------------------------
+
+    def pick(
+        self,
+        name: object,
+        *,
+        publish: Callable[[dict[str, Any]], None],
+        again_clears: bool = False,
+    ) -> dict[str, Any]:
+        """Use a mode for the next dictation; "" for whichever applies by itself. Its shortcut
+        tapped a second time (``again_clears``) takes the pick back."""
+
+        wanted = self.find(name).name if str(name or "").strip() else ""
+        self.picked = "" if again_clears and wanted == self.picked else wanted
+        if self._service.active is None:
+            detail = "For your next dictation" if self.picked else ""
+            message = self.picked or "No mode picked"
+            publish({"kind": "quiet", "message": message, "detail": detail})
+        return {"ok": True, "next": self.picked}
+
+    def update(
+        self,
+        name: str,
+        fields: dict[str, Any] | None,
+        *,
+        previous: str = "",
+        adding: bool = False,
+    ) -> dict[str, Any]:
+        """Add, change, rename or (``fields`` None) remove a mode, and save it. A dictation under
+        way keeps the mode it started with, as it was."""
+
+        config = self._service.config
+        tables, mode = modes.changed(config.modes, name, fields, previous=previous, adding=adding)
+        old = " ".join((previous or name).split()).casefold()
+        if mode is not None and fields and fields.get("key"):
+            taken = self.keys(config.transform_keys, but=old)
+            key = self._service._transform_key(mode.key, others=taken)
+            tables[mode.name]["key"] = key
+        save_modes(tables)
+        config.modes = tables
+        new = mode.name if mode else ""
+        if self.picked.casefold() == old:
+            self.picked = new
+        if config.behavior.default_mode.casefold() == old and config.behavior.default_mode != new:
+            self._service.set_option("default_mode", new or modes.EVERYDAY)
+        self._service._apply_transform_keys()
+        return {"ok": True, "name": new}
+
+    # ---- shortcuts ---------------------------------------------------------------------------
+
+    def keys(self, transforms: dict[str, str], *, but: str = "") -> dict[str, str]:
+        """What has each shortcut besides the mode ``but``: ``transforms`` and the modes."""
+
+        taken = dict(transforms)
+        for mode in self.all().values():
+            if mode.key and mode.name.casefold() != but:
+                taken[mode.name if mode.name not in taken else f"{mode.name} (mode)"] = mode.key
+        return taken
+
+    def shortcuts(self, transforms: dict[str, str]) -> dict[str, str]:
+        """The modes' shortcuts for the listener, checked as Settings checks them (config.toml
+        may have anything), those a transform or another mode has already left out."""
+
+        accepted: dict[str, str] = {}
+        for mode in self.all().values():
+            if not mode.key:
+                continue
+            try:
+                key = self._service._transform_key(mode.key, others={**transforms, **accepted})
+            except ValueError as exc:
+                LOG.warning("Mode %s: shortcut %s not used: %s", mode.name, mode.key, exc)
+                continue
+            accepted[mode.name] = key
+        return {KEY_PREFIX + name: key for name, key in accepted.items()}
+
+    # ---- the window and the terminal ----------------------------------------------------------
+
+    def view(self) -> dict[str, Any]:
+        """Every mode as the Modes page and ``talkies mode`` show it."""
+
+        service = self._service
+        config = service.config
+        told, heard = self._languages()
+        return {
+            "ok": True,
+            "order": modes.ORDER,
+            "with_a_transform": modes.WITH_A_TRANSFORM,
+            "default": self.default.name,
+            "next": self.picked,
+            "kinds": list(modes.KINDS),
+            "limits": {"name": modes.MAX_NAME_CHARS, **MODE_TEXTS},
+            # The languages this speech model can be told, or why it isn't told one.
+            "languages": told,
+            "language_note": heard,
+            "example": EXAMPLE,
+            "modes": [self._shown(mode, config) for mode in self.all().values()],
+        }
+
+    def _shown(self, mode: Mode, config: Any) -> dict[str, Any]:
+        profile = mode.profile(config)
+        return {
+            "name": mode.name,
+            "built_in": mode.built_in,
+            "level": mode.level,
+            "switches": mode.parts(config),
+            # As its level has them, and those the mode says for itself.
+            "base": replace(mode, switches={}).parts(config),
+            "own": dict(mode.switches),
+            "instruction": mode.instruction,
+            "language": mode.language,
+            "language_name": languages.name(mode.language) if mode.language else "",
+            "apps": list(mode.apps),
+            "kinds": list(mode.kinds),
+            "key": mode.key,
+            "trouble": modes.trouble(mode.name, config.modes.get(mode.name, {})),
+            # What the cleanup makes of the example, before any model has it.
+            "after": self._service._cleaned(EXAMPLE, profile, app_name=None),
+            "model": _model_part(profile),
+            # The apps whose own rewrite in Settings (Rewrite by app) applies in this mode.
+            "rewrites": sorted(profile.transforms, key=str.casefold),
+        }
+
+    def _languages(self) -> tuple[list[dict[str, str]], str]:
+        name = self._service._model_name
+        if not speech_model.takes_language(name):
+            label = speech_model.version_label(name)
+            return [], f"{label} isn’t told a language, so modes don’t set one"
+        codes = [code for code in languages.NAMES if speech_model.model_speaks(name, code)]
+        return [
+            {"code": c, "name": languages.name(c)} for c in sorted(codes, key=languages.name)
+        ], ""
+
+
+def _model_part(profile: CleanupProfile) -> str:
+    """What a model does after the cleanup shown: "rewrite", "polish" or nothing."""
+
+    if profile.rewrite:
+        return "rewrite" if len(profile.rewrite[1]) <= modes.MAX_INSTRUCTION_CHARS else ""
+    return "polish" if profile.polish else ""

@@ -6,8 +6,8 @@ service (daemon.py) keeps the machinery they use: the recorder, the models, the 
 injector.
 
 Two places decide what a new way of dictating changes. ``CleanupProfile`` (cleanup.py) holds
-every choice about the words, so a recording can be cleaned with others than Settings'; the
-stages never look those up themselves. ``choose_route`` alone says where the text goes.
+every choice about the words, a dictation's as its mode has them (modes.py); the stages never
+look those up themselves. ``choose_route`` alone says where the text goes.
 
 Order matters here. The text is saved before it is pasted, so a paste that fails loses nothing.
 The recording is let go (``service._finishing``) once its typed notes are read, and its sidecar
@@ -26,9 +26,10 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from . import edits, heard, nano, questions, second_try
+from . import edits, heard, modes, nano, outbound, questions, second_try
 from .audio import AudioError
 from .cleanup import CleanupProfile
+from .edit_guard import KEPT
 from .injector import AccessibilityRequired, InjectionError
 from .recording import (
     MIC_SILENT,
@@ -160,8 +161,8 @@ def finish(
     capture = stop_capture(run)
     if isinstance(capture, dict):
         return capture  # no audio at all, which History says
-    recognised = recognise(run, capture)
-    profile = CleanupProfile.from_config(service.config, run.mode)
+    recognised = recognise(run, capture).noting(**modes.kept(active.chosen))
+    profile = modes.of_recording(active.chosen, service.config, run.mode)
     if active.question is not None:
         profile = questions.answer_profile(profile)
     words = normalise(run, recognised, profile)
@@ -520,14 +521,19 @@ def _nothing_pasted(
 
 
 def rewrite_for_app(run: Finish, words: Words, profile: CleanupProfile) -> Rewrite | None:
-    """The user's instruction for this app (or the transform held, or Polished), applied by the
-    edit provider before the text is saved and pasted; as spoken if that fails (transforms.py)."""
+    """The transform held, else the mode's own instruction, the user's for this app or Polished,
+    applied by the edit provider before the text is saved and pasted; as spoken if that fails
+    (transforms.py)."""
 
     if run.mode != "dictation" or not words.text or run.cancelled:
         return None
     active = run.active
     return run.service._rewrite_for_app(
-        active.app_name, words.text, transform=active.transform, profile=profile
+        active.app_name,
+        words.text,
+        transform=active.transform,
+        profile=profile,
+        item=outbound.recording(active.started_at),
     )
 
 
@@ -581,6 +587,7 @@ def save(run: Finish, capture: Capture, words: Words) -> Saved:
         app_name=active.app_name,
     )
     active.history_saved = True
+    service._number_trips(active, transcript_id)
     LOG.info(
         "Capture saved id=%s history=%d final_words=%d audio_kept=%s",
         active.capture_id,
@@ -783,6 +790,8 @@ def _announce_dictation(
     if fallback:
         # The rewrite didn't happen: the pill says the text went in as spoken, and why.
         verb = "Pasted as spoken" if route.paste else "Copied as spoken"
+        if rewrite is not None and rewrite.held:
+            verb = KEPT  # the model answered, but its version is no edit (edit_guard)
         run.notify(verb, fallback, urgency="low")
         run.publish({"kind": "done", "message": verb, "detail": fallback, **undo})
         return
@@ -842,7 +851,7 @@ def app_label(name: str | None) -> str:
 def _rewrite_label(record: dict[str, Any], app: str) -> str:
     """What the done pill says of a dictation the edit provider rewrote."""
 
-    if record.get("kind") == "transform":
+    if record.get("kind") in {"transform", "mode"}:
         return str(record.get("name") or "Transformed")
     if record.get("kind") == "polish":
         return "Polished"

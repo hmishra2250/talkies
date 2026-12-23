@@ -56,6 +56,7 @@ async function saveRewrite(app, instruction) {
 
 // What the Settings page's last line says leaves the computer: nothing, unless a CLI was chosen.
 function privacyNote(settings) {
+  if (settings.switches?.never_send) return `Never send anything is on: nothing leaves ${where()}, whatever is chosen above.`;
   const sent = [];
   const cloud = editor(settings);
   if (cloud) sent.push(`the text you ask to edit goes to ${esc(cloud.company || cloud.name)}`);
@@ -145,7 +146,7 @@ function shadowGroup(settings) {
   }
   const counts = settings.shadow;
   if (counts && (saved || counts.compared)) {
-    rows.push(`<div class="fr"><span><span class="s">This week: ${fmt(counts.compared || 0)} compared, ${fmt(counts.different || 0)} different</span></span></div>`);
+    rows.push(`<div class="fr"><span><span class="s">This week: ${fmt(counts.compared || 0)} compared, ${fmt(counts.different || 0)} different${counts.held ? `, ${fmt(counts.held)} the check would hold back` : ""}</span></span></div>`);
   }
   const never = "Private dictations and meetings never have one.";
   const note = !saved
@@ -219,6 +220,7 @@ function editGroup(settings) {
   } else {
     const chosen = choices.find((choice) => choice.id === settings.edit_provider && choice.consent);
     if (chosen) rows.push(`<div class="fr"><span><span class="s">${esc(chosen.consent)}</span></span></div>`, ...optionRows(settings.options || {}, ["edit_provider_model"]));
+    rows.push(...switchRows(settings.switches || {}, "editing"));
   }
   const note =
     (settings.edit_provider || "local") === "local"
@@ -295,10 +297,8 @@ async function saveTransform(name, instruction, key) {
   updatePage();
 }
 
-async function captureTransformKey(button) {
-  button.disabled = true;
-  S.txState = "Press the shortcut you want to use";
-  paintTxState();
+// The keys pressed next, as a binding, or why there are none.
+async function capturedKeys() {
   try {
     const response = await sendJson("/api/hotkey/capture", "POST", {});
     let capture = response.capture || response;
@@ -306,16 +306,23 @@ async function captureTransformKey(button) {
       await sleep(700);
       capture = (await getJson("/api/hotkey/capture")).capture || {};
     }
-    if (capture.binding) {
-      S.tx.key = capture.binding;
-      S.txState = `Detected ${describeBinding(capture.binding)}. ${S.tx.editing ? "Save" : "Add"} to use it.`;
-      const input = nodes.page.querySelector('[data-input="tx-key"]');
-      if (input) input.value = capture.binding;
-    } else {
-      S.txState = capture.error || "No key press detected. Try again.";
-    }
+    return capture.binding ? { binding: capture.binding, error: "" } : { binding: "", error: capture.error || "No key press detected. Try again." };
   } catch (error) {
-    S.txState = `Can’t detect keys: ${error.message}`;
+    return { binding: "", error: `Can’t detect keys: ${error.message}` };
+  }
+}
+
+async function captureTransformKey(button) {
+  button.disabled = true;
+  S.txState = "Press the shortcut you want to use";
+  paintTxState();
+  const { binding, error } = await capturedKeys();
+  S.txState = error;
+  if (binding) {
+    S.tx.key = binding;
+    S.txState = `Detected ${describeBinding(binding)}. ${S.tx.editing ? "Save" : "Add"} to use it.`;
+    const input = nodes.page.querySelector('[data-input="tx-key"]');
+    if (input) input.value = binding;
   }
   button.disabled = false;
   paintTxState();

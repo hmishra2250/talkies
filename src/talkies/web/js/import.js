@@ -42,13 +42,14 @@ function moveGroup() {
 
 function moveAppRow(app, m) {
   const busy = m.busy === app.key;
+  const counting = m.busy === `count ${app.key}`;
   const at = app.imported ? new Date(app.imported.at) : null;
   const when = at && !Number.isNaN(at.getTime()) ? `Imported ${at.toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" })}` : app.imported ? "Imported" : "";
   // What Remove left, because the user has worked on it: deleted only when they ask for that.
   const left = app.imported ? "" : moveWorkedOn(app.worked_on);
   const here = [app.found ? when || "Found on this computer" : `${when ? `${when}. ` : ""}No longer on this computer`, left ? `Still in History: ${left} you’ve worked on` : ""].filter(Boolean).join(". ");
   const look = app.found ? `<button type="button" class="btn" data-action="move-preview" data-app="${esc(app.key)}"${m.busy ? " disabled" : ""}>${busy ? "Reading…" : app.imported ? "Look for more" : "See what it has"}</button>` : "";
-  const undo = app.imported ? `<button type="button" class="btn" data-action="move-undo" data-app="${esc(app.key)}"${m.busy ? " disabled" : ""}>Remove…</button>` : left ? `<button type="button" class="btn" data-action="move-undo" data-app="${esc(app.key)}"${m.busy ? " disabled" : ""}>Delete those…</button>` : "";
+  const undo = app.imported ? `<button type="button" class="btn" data-action="move-undo" data-app="${esc(app.key)}"${m.busy ? " disabled" : ""}>${counting ? "Checking…" : "Remove…"}</button>` : left ? `<button type="button" class="btn" data-action="move-undo" data-app="${esc(app.key)}"${m.busy ? " disabled" : ""}>${counting ? "Checking…" : "Delete those…"}</button>` : "";
   return `<div class="fr"><span><b>${esc(app.name)}</b><span class="s">${esc(here)}</span></span><span class="acts" style="margin:0">${look}${undo}</span></div>`;
 }
 
@@ -134,8 +135,13 @@ async function moveAction(action, target) {
     Object.assign(m, { found: null, undoing: "", error: "" });
     updatePage();
   } else if (action === "move-undo") {
-    Object.assign(m, { found: null, undoing: key, error: "", done: "" });
-    updatePage();
+    // What the user has worked on is counted now, for the question to say: the list doesn't.
+    await moveAsk(`count ${key}`, moveSend("worked_on", key), (response) => {
+      const app = m.apps.find((one) => one.key === key);
+      app.worked_on = response.worked_on;
+      const some = app.imported || moveWorkedOn(app.worked_on);
+      Object.assign(m, { found: null, undoing: some ? key : "", done: some ? "" : `Nothing from ${response.name} that you’ve worked on is left.` });
+    });
   } else if (action === "move-apply") {
     const kinds = m.found.kinds.filter((kind) => kind.new && m.on[kind.key]).map((kind) => kind.key);
     await moveAsk(m.found.app, moveSend("apply", m.found.app, { kinds }), (response) => {

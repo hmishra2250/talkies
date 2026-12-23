@@ -13,9 +13,10 @@ from urllib.error import URLError
 import pytest
 
 from talkies import transforms
+from talkies.cleanup import POLISH_INSTRUCTION
 from talkies.daemon import _strip_fences
 from talkies.transforms import instruction_for, rewrite, timeout_seconds
-from talkies.writeup import LocalModel, chat, find_model
+from talkies.writeup import LocalModel, chat, command_prompt, find_model
 
 LOCAL = LocalModel("Ollama", "http://127.0.0.1:11434/v1", "qwen3")
 SLACK = "Turn this into a short, friendly Slack message"
@@ -64,7 +65,7 @@ def test_a_rewrite_records_what_was_said_and_by_which_model() -> None:
     }
     local, system, prompt, timeout = asked[0]
     assert system == transforms.TRANSFORM_SYSTEM
-    assert prompt == f"Instruction: {SLACK}\n\nText:\nThe build is green."
+    assert prompt == command_prompt(SLACK, "The build is green.", tag="dictation")
     assert 0 < timeout <= 3  # what is left of the budget after finding the model
 
 
@@ -248,3 +249,41 @@ def test_a_server_that_trickles_its_answer_is_given_up_on_at_the_timeout(model_s
     result = rewrite("As said.", "Slack", SLACK, url=url, timeout=0.5, find=find_model, ask=chat)
     assert (result.text, result.fallback) == ("As said.", transforms.TOO_SLOW)
     assert time.perf_counter() - started < 1.0
+
+
+def _rewritten(said: str, answer: str, instruction: str = POLISH_INSTRUCTION, **extra):
+    record = {"kind": "polish"} if instruction == POLISH_INSTRUCTION else {}
+    return rewrite(
+        said, "", instruction, find=found, ask=lambda *_a, **_k: answer, record=record, **extra
+    )
+
+
+def test_a_model_that_answers_the_dictation_is_not_pasted() -> None:
+    said = "what's the capital of Peru"
+    result = _rewritten(said, "The capital of Peru is Lima.")
+    assert result.text == said and result.held
+    assert result.fallback == "It answered instead of editing"
+    assert result.metadata["guard"] == {"code": "question", "reason": result.fallback}
+    assert result.metadata["proposed"] == "The capital of Peru is Lima."  # kept, to use anyway
+    assert result.metadata["original"] == said and result.metadata["model"] == "qwen3"
+    assert _rewritten(said, "What's the capital of Peru?").fallback is None
+
+
+def test_polished_is_held_to_tidying_and_an_instruction_to_what_it_asks() -> None:
+    said = "hey can you send me the 3 forms by Friday thanks"
+    formal = "Could you please send me the three forms by Friday? Thank you."
+    assert _rewritten(said, formal).held  # Polished may not reword
+    assert _rewritten(said, formal, "Make it formal").text == formal
+    assert _rewritten(said, formal.replace("three", "four"), "Make it formal").held
+
+
+def test_the_check_can_be_turned_off() -> None:
+    result = _rewritten("is it ready", "Yes, it is ready.", guard=False)
+    assert result.text == "Yes, it is ready." and not result.held
+
+
+def test_the_tags_the_dictation_was_sent_in_are_not_pasted() -> None:
+    result = _rewritten("is it ready", "<dictation>\nIs it ready?\n</dictation>")
+    assert result.text == "Is it ready?" and result.fallback is None
+    # Tags around nothing are no answer.
+    assert _rewritten("is it ready", "<dictation></dictation>").fallback == transforms.NO_ANSWER

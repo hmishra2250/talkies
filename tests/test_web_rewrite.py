@@ -179,3 +179,57 @@ return { why: page().includes("Pasted as spoken: no local model running."),
 """,
     )
     assert result == {"why": True, "undo": False, "again": True}
+
+
+HELD = HISTORY.replace(
+    "seconds: 0.4 };",
+    """seconds: 0.4, fallback: "The edit added “14”",
+  guard: { code: "number", reason: "The edit added “14”" },
+  proposed: "The build is green on 14 <b>machines</b>" };""",
+).replace('text: "build\'s green ✅"', 'text: "The build is green"')
+
+
+def test_history_shows_the_version_that_was_held_back_and_uses_it_when_asked(
+    tmp_path: Path,
+) -> None:
+    result = run_page(
+        tmp_path,
+        HELD
+        + """
+const before = { why: page().includes("<b>Kept your words</b>: the edit added “14”. qwen3 wrote:"),
+  marked: page().includes('The build is green <mark class="fix">on 14 &lt;b&gt;machines'),
+  raw: page().includes("<b>machines"), spoken: page().includes("Pasted as spoken"),
+  use: page().includes(">Use this version<"), again: page().includes(">Rewrite again<") };
+await click({ action: "xform-use" });
+await H.advance(0);
+return { before, sent: H.sent("/api/transcripts/5/transform").map((r) => r.body) };
+""",
+    )
+    assert result == {
+        "before": {
+            "why": True,
+            "marked": True,
+            "raw": False,
+            "spoken": False,
+            "use": True,
+            "again": True,
+        },
+        "sent": [{"action": "use"}],
+    }
+
+
+def test_history_says_a_command_that_was_held_back_was_not_pasted(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        HISTORY.replace('mode: "dictation"', 'mode: "command"').replace(
+            "metadata: { transform: record } };",
+            """metadata: { instruction: "Make it formal", selection_chars: 20, model: "qwen3",
+    guard: { code: "number", reason: "The edit lost “50”" } } };""",
+        )
+        + """
+return { list: nodes.page.innerHTML.includes("Command in Slack · not pasted")
+    || region("list").innerHTML.includes("Command in Slack · not pasted"),
+  why: page().includes("qwen3 wrote this. It wasn’t pasted: the edit lost “50”.") };
+""",
+    )
+    assert result == {"list": True, "why": True}

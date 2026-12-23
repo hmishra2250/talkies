@@ -184,6 +184,51 @@ def test_an_answer_is_cleaned_but_never_rewritten(talkies, pill, monkeypatch) ->
     assert after(talkies, asked)["answer"].casefold() == "keep both"
 
 
+@pytest.mark.parametrize("how", ["default", "picked", "app"])
+def test_no_modes_rewrite_touches_an_answer(talkies, pill, monkeypatch, how) -> None:
+    """An answer has the default mode's cleanup and no mode's rewrite, and the mode picked for
+    the next dictation is still picked after it."""
+
+    monkeypatch.setattr(talkies, "_cloud_choice", lambda: pytest.fail("a model was asked"))
+    monkeypatch.setattr("talkies.daemon.window_app_name", lambda _target: "Slack")
+    talkies.config.modes = {
+        "Formal": {
+            "level": "exact",
+            "instruction": "Make it formal",
+            "apps": ["Slack"] if how == "app" else [],
+        }
+    }
+    if how == "default":
+        talkies.config.behavior.default_mode = "Formal"
+    if how == "picked":
+        talkies.handle({"command": "pick_mode", "name": "Formal"})
+        pill.now += 60  # the pill has said so, and is free for the question
+    talkies.config.behavior.remove_verbal_tics = True
+    asked = read(talkies, pill)
+    talkies.transcriber.transcribe = lambda _path: ("keep keep both", {"model": "fake"})
+    talkies.handle({"command": "start", "mode": "dictation"})
+    assert pill.states[-1]["message"] == "Answering Claude Code"
+    talkies.handle({"command": "stop"})
+    expected = "keep keep both" if how == "default" else "keep both"  # Formal cleans nothing
+    assert after(talkies, asked)["answer"].casefold() == expected
+    assert talkies.modes.picked == ("Formal" if how == "picked" else "")
+
+
+@pytest.mark.parametrize("end", ["stop", "cancel"])
+def test_a_mode_picked_before_a_question_is_for_the_dictation_after_it(talkies, pill, end) -> None:
+    talkies.handle({"command": "pick_mode", "name": "Exact"})
+    pill.now += 60
+    asked = read(talkies, pill)
+    dictate(talkies, "both", end=end)
+    assert after(talkies, asked)["state"] == ("answered" if end == "stop" else "no_answer")
+    assert talkies.modes.picked == "Exact"
+    pill.now += 60
+    dictate(talkies, "the the build is green")
+    row, metadata = last_row(talkies)
+    assert row["text"] == "the the build is green" and talkies.modes.picked == ""
+    assert metadata["dictation_mode"] == {"name": "Exact", "why": "picked"}
+
+
 # ---- no answer -------------------------------------------------------------------------------
 
 
@@ -328,11 +373,13 @@ def test_the_question_comes_back_after_a_result_has_been_read(talkies, pill) -> 
     assert pill.kind() == "question"
 
 
-@pytest.mark.parametrize("held", ["transform", "command"])
-def test_a_transform_or_a_command_does_not_answer(talkies, pill, held, monkeypatch) -> None:
+@pytest.mark.parametrize("held", ["transform", "mode", "command"])
+def test_a_transform_a_mode_or_a_command_does_not_answer(talkies, pill, held, monkeypatch) -> None:
     talkies.config.named_transforms["Formal"] = "Make it formal"
     asked = read(talkies, pill)
     request = {"command": "start", "mode": "dictation", "transform": "Formal"}
+    if held == "mode":  # its shortcut held: a dictation in that mode, into the app in front
+        request = {"command": "start", "mode": "dictation", "dictation_mode": "Exact"}
     if held == "command":
         request = {"command": "start", "mode": "command"}
         monkeypatch.setattr(talkies, "_edit_destination", lambda _target: None)

@@ -79,7 +79,7 @@ def run(
         if not args.app:
             if args.apply or args.undo:
                 raise ImportProblem("Say which app: talkies import APP")
-            return _list(open_store())
+            return _list()
         key, folder = _which(args)
         if args.undo:
             request = {"action": "undo", "app": key, "worked_on": args.worked_on}
@@ -141,8 +141,8 @@ def _ask(
     return response
 
 
-def _list(store: Any) -> int:
-    apps = move.found(store)
+def _list() -> int:
+    apps = move.found()
     here = [app for app in apps if app["found"]]
     for app in here:
         print(f"  {app['key']:<14}{app['name']}{_before(app)}")

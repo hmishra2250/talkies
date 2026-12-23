@@ -22,6 +22,8 @@ from typing import Any
 
 import numpy as np
 
+from . import outbound
+
 SAMPLE_RATE = 16000
 # The ONNX export of nvidia/Nemotron-3-Diarization (licence OpenMDW-1.1), pinned to a revision.
 MODEL = (
@@ -67,10 +69,11 @@ def model_files(*, offline: bool = True) -> Path:
     from huggingface_hub import hf_hub_download
 
     repo, revision, names = MODEL
-    paths = [
-        Path(hf_hub_download(repo, name, revision=revision, local_files_only=offline))
-        for name in names
-    ]
+    with outbound.download("the model that tells voices apart (Nemotron)", offline=offline):
+        paths = [
+            Path(hf_hub_download(repo, name, revision=revision, local_files_only=offline))
+            for name in names
+        ]
     return paths[0]
 
 

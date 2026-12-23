@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
+from . import outbound
 from .live import Segment, format_segments, within_last
 from .platform import IS_MACOS
 
@@ -80,6 +81,16 @@ class MeetingContext:
     live: bool  # from a meeting being recorded now, not a saved one
     truncated: bool
     segments: int
+    # Which recording it is, for the record of what left this computer (outbound.py).
+    item: tuple[int | None, str] | None = None
+
+    def handed_to(self, who: str) -> outbound.Trip:
+        """What that record says when it is put into another app."""
+
+        items = (self.item,) if self.item else ()
+        return outbound.Trip(
+            outbound.HANDED, who, "hand_over", words=outbound.words(self.text), items=items
+        )
 
 
 def _segments(raw: list[Segment] | list[dict[str, Any]]) -> list[Segment]:

@@ -40,7 +40,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from . import ics
+from . import ics, outbound
 from .config import data_dir, state_dir
 from .ics import Attendee, Event
 from .platform import IS_MACOS
@@ -711,13 +711,20 @@ def fetch(address: str, *, timeout: float = FETCH_TIMEOUT) -> str:
         except OSError as exc:
             raise CalendarError(f"Couldn’t read {address}: {exc.strerror or exc}") from exc
     else:
-        opener = urllib.request.build_opener(_HttpsOnly)
         request = urllib.request.Request(
             address, headers={"User-Agent": "Talkies", "Accept": "text/calendar, */*"}
         )
+        trip = outbound.Trip(
+            outbound.FETCHED, urlsplit(address).hostname or "your calendar", "calendar", daily=True
+        )
         try:
-            with opener.open(request, timeout=timeout) as response:
+            with (
+                outbound.leave(trip),
+                outbound.urlopen(request, timeout=timeout, handlers=[_HttpsOnly]) as response,
+            ):
                 data = response.read(MAX_FEED_BYTES + 1)
+        except outbound.Blocked as exc:
+            raise CalendarError(str(exc)) from None
         except urllib.error.HTTPError as exc:
             raise CalendarError(f"The calendar address answered {exc.code} {exc.reason}") from None
         except (urllib.error.URLError, OSError, TimeoutError) as exc:

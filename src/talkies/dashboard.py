@@ -3,10 +3,12 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import logging
 import mimetypes
 import os
 import re
 import secrets
+import sqlite3
 import sys
 import threading
 import webbrowser
@@ -19,12 +21,14 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
-from . import cleanup, gnome_window, notefile, shadow
+from . import cleanup, gnome_window, notefile, outbound, shadow
 from .calendars import masked
 from .config import option_values, switch_values
 from .llm import notes_providers
-from .store import has_recording
+from .store import has_recording, meeting_title
 from .transforms import edit_provider_choices
+
+LOG = logging.getLogger(__name__)
 
 WEB_ROOT = resources.files("talkies") / "web"
 
@@ -97,10 +101,17 @@ TOKEN_HEADER = "X-Talkies-Token"
 # On every answer: never framed by another site (clickjacking the Record button), never
 # sniffed as another type, never embedded by another origin (an <audio> on another site would
 # learn whether a recording exists and how long it is).
+# And the page itself reaches nothing but this service: no script, picture, font or request from
+# anywhere else, so nothing that found its way into a transcript could send it on.
+CONTENT_POLICY = (
+    "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data:; font-src 'self'; media-src 'self' blob:; connect-src 'self'; "
+    "base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+)
 SECURITY_HEADERS = (
     ("X-Content-Type-Options", "nosniff"),
     ("Cross-Origin-Resource-Policy", "same-origin"),
-    ("Content-Security-Policy", "frame-ancestors 'none'"),
+    ("Content-Security-Policy", CONTENT_POLICY),
     ("X-Frame-Options", "DENY"),
     ("Referrer-Policy", "no-referrer"),
 )
@@ -535,6 +546,21 @@ class _DashboardContext:
             "choices": offered() if callable(offered) else {},
         }
 
+    def left(self, *, who: str = "", before: int = 0, summary: bool = False) -> dict[str, object]:
+        """What left this computer. When the record can't be opened it says so, in words that
+        fit on the page: until it can, nothing is sent (outbound.py)."""
+
+        try:
+            found = (
+                outbound.summary()
+                if summary
+                else outbound.page(self.store.get, _left_title, who=who, before=before)
+            )
+        except (OSError, sqlite3.Error) as exc:
+            LOG.warning("The record of what left this computer can't be read: %s", exc)
+            found = {"unreadable": str(exc), "never": outbound.never()}
+        return {"ok": True, **found}
+
     def folders(self) -> dict[str, object]:
         if not hasattr(self.store, "folders"):
             return {"ok": True, "folders": []}
@@ -886,6 +912,23 @@ class _DashboardContext:
             raise DashboardError(HTTPStatus.BAD_REQUEST, str(response.get("error")))
         return self.settings()
 
+    def change_mode(self, payload: dict[str, object]) -> dict[str, object]:
+        """Add, change, rename or (no fields) remove a mode; the modes as they then are."""
+
+        fields = payload.get("fields")
+        request: dict[str, object] = {
+            "command": "remove_mode" if fields is None else "set_mode",
+            "name": str(payload.get("name") or ""),
+        }
+        if fields is not None:
+            request.update(
+                fields=fields,
+                previous=str(payload.get("previous") or ""),
+                adding=bool(payload.get("adding")),
+            )
+        self.service_call(request)
+        return self.command({"command": "modes"})
+
     def transform(self, transcript_id: int, action: str) -> dict[str, object]:
         """Put a rewritten dictation back as said, or rewrite it again; the row as it is now."""
 
@@ -1088,6 +1131,14 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
             if parsed.path == "/api/named-transforms":
                 settings = self.server.context.update_named_transform(self._read_json())
                 self._send_json({"ok": True, "settings": settings})
+                return
+            if parsed.path == "/api/modes":
+                self._send_json(self.server.context.change_mode(self._read_json()))
+                return
+            if parsed.path == "/api/modes/next":
+                name = str(self._read_json().get("name") or "")
+                self.server.context.service_call({"command": "pick_mode", "name": name})
+                self._send_json(self.server.context.command({"command": "modes"}))
                 return
             if parsed.path in MEETING_COMMANDS:
                 payload = self._read_json(
@@ -1299,6 +1350,9 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
         if path == "/api/notes-model":
             self._send_json(self.server.context.command({"command": "notes_model"}))
             return
+        if path == "/api/modes":
+            self._send_json(context.command({"command": "modes"}))
+            return
         if path == "/api/templates":
             self._send_json(context.templates())
             return
@@ -1312,6 +1366,17 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/destinations":
             self._send_json(context.destinations())
+            return
+        if path == "/api/left":
+            # What left this computer (outbound.py): ?summary=1 for Home's and Settings' line,
+            # ?who=Slack for one place, ?before=<row> for the next page.
+            before = _bounded_int(
+                _first(query, "before") or "0", default=0, lower=0, upper=2**63 - 1
+            )
+            who = (_first(query, "who") or "")[:200]
+            self._send_json(
+                context.left(who=who, before=before, summary=bool(_first(query, "summary")))
+            )
             return
         if path == "/api/live":
             self._send_json(
@@ -1489,6 +1554,17 @@ def _optional_id(value: object) -> int | None:
 def _first(query: dict[str, list[str]], key: str) -> str | None:
     values = query.get(key)
     return values[0] if values else None
+
+
+def _left_title(row: dict[str, object]) -> str:
+    """An item's name on the page of what left: a meeting's or note's title, else where it was
+    dictated."""
+
+    if row.get("mode") in {"meeting", "note"}:
+        return meeting_title(row)
+    kind = "Edit" if row.get("mode") == "command" else "Dictation"
+    app = str(row.get("app_name") or "").strip()
+    return f"{kind} in {app}" if app else kind
 
 
 def _bounded_int(value: str, *, default: int, lower: int, upper: int) -> int:

@@ -26,6 +26,10 @@ async function openItem(id) {
 
 // Back, from a detail page in a narrow window: the shell's Back button and the page's own.
 function goBack() {
+  if (S.page === "left") {
+    go(S.backTo || "settings");
+    return true;
+  }
   const item = reading();
   if (!item) return false;
   // Leaving would drop a correction not yet saved, and neither shell can show the page's
@@ -175,7 +179,9 @@ async function transformItem(item, action) {
     const response = await sendJson(`/api/transcripts/${item.id}/transform`, "POST", { action });
     replaceItem(response.item);
     S.insights.clear();
-    showToast(action === "retry" ? "Rewritten again" : "Back as you said it");
+    const t = response.item?.metadata?.transform;
+    if (action === "retry" && t?.fallback && t.guard) showToast("Kept your words again");
+    else showToast({ retry: "Rewritten again", use: "Using the model’s version" }[action] || "Back as you said it");
   });
 }
 

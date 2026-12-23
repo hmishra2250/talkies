@@ -42,7 +42,9 @@ from pathlib import Path
 from typing import Any
 from urllib.request import Request
 
+from . import outbound
 from .config import SHADOW_PROVIDERS, dashboard_port_path, state_dir, write_private_file
+from .edit_guard import TIDY, check, unmarked
 from .llm import CLI_PROVIDERS, ProviderError, cli_provider
 from .llm.cli import find_cli
 from .store import TranscriptStore, is_private
@@ -528,6 +530,11 @@ class ShadowCleanup:
             text = clean_answer(ask(prompt), job.pasted)
             record["text"] = text
             record["same"] = same_words(text, job.pasted)
+            if not record["same"]:
+                # Whether Talkies' own check would have pasted this version (edit_guard).
+                verdict = check(job.pasted, unmarked(job.pasted, text), TIDY, heard=job.raw_text)
+                if not verdict.ok:
+                    record["guard"] = verdict.record()
         except Truncated:
             # No version: counted neither as the same nor as a different one.
             record["text"] = None
@@ -595,8 +602,15 @@ class ShadowCleanup:
                 raise ProviderError("No longer shadowed: private or discarded")
             return lambda: None
 
+        row = self.store.get(job.transcript_id)
+        about = outbound.about(
+            gate,
+            "shadow",
+            words=outbound.words(job.pasted),
+            items=[outbound.item(row)] if row else [],
+        )
         return cli.model or cli.name, lambda prompt: cli.complete(
-            SHADOW_SYSTEM, prompt, timeout=ANSWER_TIMEOUT, gate=gate
+            SHADOW_SYSTEM, prompt, timeout=ANSWER_TIMEOUT, gate=about
         )
 
 
@@ -651,7 +665,8 @@ def shadow_consent(company: str, program: str, caveat: str = "") -> str:
 
 def stats(store: TranscriptStore, days: int = STATS_DAYS) -> dict[str, int]:
     """How many dictations of the last ``days`` days have a shadow version, how many of those
-    differ from what was pasted, and how many shadows failed. Counts only."""
+    differ from what was pasted, how many the edit check would have held back, and how many
+    shadows failed. Counts only."""
 
     since = (datetime.now().astimezone() - timedelta(days=days)).isoformat()
     return store.shadow_counts(since)
@@ -702,6 +717,7 @@ def export_lines(store: TranscriptStore, since: datetime | None = None) -> list[
                 "shadow": record["text"],
                 "provider": str(record.get("provider") or ""),
                 "model": str(record.get("model") or ""),
+                "guard": str((record.get("guard") or {}).get("code") or ""),
             }
         )
     return lines

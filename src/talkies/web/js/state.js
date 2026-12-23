@@ -81,6 +81,16 @@ const S = {
   // the transform being changed; txState says how detecting its shortcut went.
   tx: { name: "", text: "", key: "", editing: "" },
   txState: "",
+  // Modes (/api/modes): the mode being changed, what is typed in it and not yet saved, whether
+  // its switches show, and what the last change to it said.
+  modes: null,
+  modeOpen: "",
+  modeDraft: {},
+  modeSwitches: false,
+  modeState: "",
+  // What left this computer (ledger.js): the counts Home and Settings show, and the page's list.
+  left: null,
+  trips: { who: "", items: [], more: false, loaded: false },
   deleting: null, // the discarded item whose Delete permanently waits for its confirm
   optDraft: {}, // Settings' text fields (the notes model's address, ...) as typed, before saving
 };
@@ -95,13 +105,15 @@ function go(page) {
 
 function route() {
   const key = window.location.hash.slice(1);
-  // "live", the live panel's page, has no place in the sidebar.
-  S.page = NAV.some((n) => n[0] === key) || key === "live" ? key : "home";
+  // "live", the live panel's page, has no place in the sidebar; nor has "left", which opens
+  // from Settings and Home and goes back to whichever it was.
+  const from = S.page;
+  S.page = NAV.some((n) => n[0] === key) || key === "live" || key === "left" ? key : "home";
   S.editing = false;
   // An item opened from another page (Home's Recent, a meeting) opens as its own page when the
   // window is narrow; Back returns to where it was opened.
   S.reading = Boolean(S.arriving) && S.page === "history" && narrow();
-  S.backTo = S.reading ? S.arriving : "";
+  S.backTo = S.reading ? S.arriving : S.page === "left" ? (from === "home" ? "home" : "settings") : "";
   S.arriving = "";
   delete root.dataset.side;
   renderNav();
@@ -146,12 +158,13 @@ async function poll() {
     S.meetings = null;
     await load(S.page, { fresh: true });
   }
+  if (S.page === "left") await pollTrips();
 }
 
 async function load(page, { fresh = false } = {}) {
   try {
     if (page === "home") {
-      await Promise.all([loadInsights(S.homeDays), loadRecent()]);
+      await Promise.all([loadInsights(S.homeDays), loadRecent(), loadLeft()]);
     } else if (page === "insights") {
       await loadInsights(S.insightDays);
     } else if (page === "history") {
@@ -164,12 +177,18 @@ async function load(page, { fresh = false } = {}) {
       await Promise.all([loadLive(), loadNotesModel(), !S.meetings || fresh ? loadMeetings() : null]);
     } else if (page === "live") {
       await Promise.all([loadLive(), !S.meetings || fresh ? loadMeetings() : null]);
+    } else if (page === "left") {
+      await Promise.all([loadTrips(), S.settings ? null : loadSettings()]);
     } else if (page === "dictionary") {
       if (fresh) await loadSettings();
+    } else if (page === "modes") {
+      await Promise.all([loadModes(), loadSettings()]); // the apps dictated into, and who edits
+    } else if (page === "shortcuts") {
+      await loadModes();
     } else if (page === "settings") {
       // Listed afresh each time Settings opens: a microphone plugged in since shows up, and a
       // setting changed elsewhere (the menu bar, another window, the CLI) shows as it is now.
-      await Promise.all([loadSettings(), loadSpeech(), loadTemplates(), loadFolders(), loadDestinations(), S.settings?.calendar?.names ? loadCalendar() : null]);
+      await Promise.all([loadSettings(), loadSpeech(), loadTemplates(), loadFolders(), loadDestinations(), loadLeft(), S.settings?.calendar?.names ? loadCalendar() : null]);
     }
   } catch (error) {
     if (!S.offline) showToast(error.message, "error");

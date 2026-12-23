@@ -48,6 +48,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from . import outbound
 from .config import data_dir
 
 LOG = logging.getLogger(__name__)
@@ -268,8 +269,10 @@ def _install(uv: str, folder: Path, *, terminal: bool) -> None:
         [str(python), "-I", "-c", "import mlx.core, mlx_audio.stt.utils"],
     ]
     try:
-        for step in steps:
-            _run(step, terminal=terminal)
+        # From PyPI, with uv, which downloads its own Python 3 when there is none to use.
+        with outbound.download(f"what {LABEL} needs to run", who="PyPI"):
+            for step in steps:
+                _run(step, terminal=terminal)
         (staging / RUNTIME_MARKER).write_text(
             json.dumps({"requirements": _requirements(), "installed": time.time()}) + "\n",
             "utf-8",
@@ -319,9 +322,12 @@ def model_path(*, offline: bool = True) -> Path:
         return Path(override)
     from huggingface_hub import snapshot_download
 
-    return Path(
-        snapshot_download(REPO, revision=REVISION, allow_patterns=FILES, local_files_only=offline)
-    )
+    with outbound.download(f"the speech model {LABEL}", offline=offline):
+        return Path(
+            snapshot_download(
+                REPO, revision=REVISION, allow_patterns=FILES, local_files_only=offline
+            )
+        )
 
 
 def weights_here() -> bool:
@@ -525,7 +531,9 @@ class NanoTranscriber:
         reason = why_unavailable()
         if reason:
             raise TranscriptionError(f"{LABEL} can’t load: {reason}")
-        self._path = model_path(offline=self.config.offline)
+        self._path, _offline = outbound.or_here(
+            lambda offline: model_path(offline=offline), self.config.offline
+        )
         command = [str(runtime_python()), "-I", str(worker_script()), "--model", str(self._path)]
         environment = {
             **os.environ,
