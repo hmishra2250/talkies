@@ -103,6 +103,8 @@ class Hearing:
 
         self._opening.stop()
         self._told = self._told or self._opening.told
+        if self._told and self._active.mode != "meeting":
+            self._service.speakers.restore()  # other sound is quiet for the recording, not for this
         self._ended_before = len(self._service._input_endings())
         if kept:
             self._kept = growing_wav(self._active)
@@ -143,16 +145,22 @@ class Hearing:
         )
         behavior = service.config.behavior
         if self._told:  # going on after a pause
+            self._hush()
             self._publish(service._recording_state())
             return
-        if active.mode != "meeting":
+        if active.mode != "meeting" and behavior.sound_cues:
             # In order on one thread: the cue is heard before the speakers go quiet.
-            if behavior.sound_cues:
-                service.speakers.play("start")
-            if behavior.other_sound != hush.LEAVE:
-                service.speakers.hush(behavior.other_sound)
+            service.speakers.play("start")
+        self._hush()
         self._publish(service._recording_state())
         self._notify(*self._said, urgency="low")
+
+    def _hush(self) -> None:
+        """Quiet other sound, as the user chose. Never for a meeting: the call is that sound."""
+
+        chosen = self._service.config.behavior.other_sound
+        if self._active.mode != "meeting" and chosen != hush.LEAVE:
+            self._service.speakers.hush(chosen)
 
     def _slow(self) -> None:
         # Listing the microphones takes a moment, and the first sound mustn't wait for it.

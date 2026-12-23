@@ -114,7 +114,8 @@ microphone that was unplugged don't count.
 ### Other sound
 
 **Settings → While you dictate → Other sound while you dictate** says what happens to music, videos
-and calls while you dictate or record a voice note. It never applies to a meeting recording.
+and calls while you dictate or record a voice note. While a voice note is paused, other sound is
+back as it was. It never applies to a meeting recording.
 
 - **Leave it** (the default).
 - **Turn it down**, to a quarter of its volume.

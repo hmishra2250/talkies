@@ -432,6 +432,32 @@ def test_it_says_it_records_again_once_there_is_sound_again(note) -> None:
     assert note.cues == ["start"]  # it was told that it began, once
 
 
+def test_other_sound_comes_back_while_a_note_is_paused(note) -> None:
+    note.speakers.hush = lambda how: note.cues.append(how)
+    note.speakers.restore = lambda: note.cues.append("restore")
+    note.config.behavior.other_sound = "lower"
+    note.handle({"command": "pause"})
+    assert note.cues == ["start", "restore"]
+    note.recorder.mute = True
+    note.handle({"command": "resume"})
+    assert note.cues == ["start", "restore"]  # not before the microphone is open again
+    _sound(note)
+    assert eventually(lambda: note.shown[-1]["kind"] == "handsfree", 60)
+    assert note.cues == ["start", "restore", "lower"]
+    note.handle({"command": "stop"})
+    assert note.cues[3:] == ["restore", "stop"]
+
+
+def test_pausing_a_meeting_leaves_other_sound_alone(recording) -> None:
+    changed: list[str] = []
+    recording.speakers.hush = changed.append
+    recording.speakers.restore = lambda: changed.append("restore")
+    recording.config.behavior.other_sound = "mute"
+    recording.handle({"command": "pause"})
+    recording.handle({"command": "resume"})
+    assert recording.shown[-1]["kind"] == "handsfree" and changed == []
+
+
 def test_no_other_microphone_begins_the_file_again_after_a_pause(note, monkeypatch) -> None:
     monkeypatch.setattr(edges, "SLOW_SECONDS", 0.0)
     kept = note.active.path.read_bytes()[44:]
