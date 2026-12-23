@@ -29,13 +29,18 @@ Model loading uses faster-whisper in offline mode after download. After
 `transcription.model_idle_timeout_seconds` seconds of idle time the model's memory is given back
 (`release_idle_model()`): a new, unloaded transcriber takes its place under the operation lock, and
 the old one is closed after it, so a key pressed meanwhile starts recording at once. The daemon never
-replaces or restarts its own process for this: it is the one listening for the talk key.
+replaces or restarts its own process for this: it is the one listening for the talk key. Closing
+happens on a thread of its own, since the thread that calls it also answers commands.
 
 Where MLX runs the model (Apple silicon), closing it returns nearly all of its memory. Elsewhere it
 runs in a child process (`engine_process.py`), which ends with it: CUDA keeps half of its memory for
 as long as the process that used it lives, and ONNX Runtime stops every Python thread, the key
 listener's included, while it loads a model. `key_watch.py` logs any stretch in which nothing
 listened for the key, or in which the whole process stood still.
+
+A child that hangs is not waited for without end: loading has 180 s, and a transcription 60 s and ten
+times the length of its audio. One that goes over is killed and the audio goes to a new child, once.
+A model that MLX runs has no such limit.
 
 ## Platform Adapters
 
