@@ -14,9 +14,9 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
-from . import meetings, systap
+from . import meetings, systap, wavparts
 from .config import AudioConfig
 from .platform import IS_MACOS
 
@@ -25,6 +25,9 @@ LOG = logging.getLogger(__name__)
 # Virtual loopback drivers that can carry speaker audio into a recording on macOS.
 MAC_LOOPBACK_DEVICES = ("BlackHole", "Loopback Audio", "Soundflower")
 _AVFOUNDATION_AUDIO_RE = re.compile(r"\[AVFoundation[^\]]*\] \[(\d+)\] (.+)$")
+# How long ffmpeg gets to say that it can't open a microphone before the recording counts as
+# started. One that takes longer to refuse is noticed as an input that ended (_ErrorWatch).
+REFUSAL_SECONDS = 0.15
 
 
 class AudioError(RuntimeError):
@@ -369,7 +372,11 @@ def recording_command(
     monitor_source: str | None = None,
     *,
     macos: bool | None = None,
+    append: bool = False,
 ) -> list[str]:
+    """ffmpeg's command line to record into ``destination``; with ``append``, to write bare
+    PCM to its standard output, which is then the recording going on after a pause."""
+
     macos = IS_MACOS if macos is None else macos
     command = [
         "ffmpeg",
@@ -411,9 +418,21 @@ def recording_command(
         # silent-microphone check had nothing to read until the recording stopped.
         "-flush_packets",
         "1",
-        str(destination),
+        *(["-f", "s16le", "pipe:1"] if append else [str(destination)]),
     ]
     return command
+
+
+def _in_turn(method: Any) -> Any:
+    """A pause and a stop asked for at the same moment, one after the other: whichever comes
+    second finds the recording as the first left it."""
+
+    @functools.wraps(method)
+    def run(self: AudioRecorder, *args: Any, **kwargs: Any) -> Any:
+        with self._turn:
+            return method(self, *args, **kwargs)
+
+    return run
 
 
 @dataclass(slots=True)
@@ -430,20 +449,74 @@ class AudioRecorder:
     # {"input": "microphone" | "call", "at": ISO time, "error": str | None}.
     endings: list[dict] = field(default_factory=list)
     _watch: _ErrorWatch | None = None  # reads ffmpeg's error output while it records
+    paused: bool = False  # nothing is captured: resume() goes on in the same file, stop() ends it
+    _call_too: bool = False  # the recording has the call's side, so the parts after a pause do
+    _appended: bool = False  # it went on after a pause, so its header lacks the real sizes
+    _turn: Any = field(default_factory=threading.RLock, repr=False, compare=False)
+    _ended_before: int = 0  # how many of ``endings`` belong to the parts before the last pause
 
+    @_in_turn
     def start(self, destination: Path, *, include_system_audio: bool = False) -> None:
-        if self.process is not None:
+        if self.process is not None or self.paused:
             raise AudioError("A recording is already in progress")
+        self._ended_before, self._appended = 0, False
+        self.endings = []
+        self._call_too = include_system_audio
+        self._begin(destination)
+
+    @_in_turn
+    def pause(self) -> float:
+        """Stop capturing, keeping the recording open: the seconds of audio it has so far.
+
+        Everything that listens is ended, not muted: the microphone is let go (its light goes
+        out) and the call's capture stops, exactly as when the recording ends.
+        """
+
+        if self.process is None or self.destination is None:
+            raise AudioError("No recording is in progress")
+        destination = self.destination
+        try:
+            self._end()
+        finally:
+            self.paused, self.destination = True, destination
+            self._ended_before = len(self.endings)
+        return wavparts.end_part(destination, silence=wavparts.JOIN_SECONDS)
+
+    @_in_turn
+    def resume(self) -> None:
+        """Go on recording at the end of the same file. Still paused if that fails."""
+
+        if not self.paused or self.destination is None:
+            raise AudioError("The recording isn't paused")
+        destination = self.destination
+        channels = 2 if self._call_too else self.config.channels
+        sink = wavparts.next_part(destination, channels=channels, rate=self.config.sample_rate)
+        try:
+            self._begin(destination, sink)
+        except BaseException:
+            self.destination = destination
+            wavparts.end_part(destination)  # the header's real sizes again
+            raise
+        finally:
+            if sink is not None:
+                sink.close()  # the recorder has its own handle on it
+        self.paused, self._appended = False, self._appended or sink is not None
+
+    def _begin(self, destination: Path, sink: BinaryIO | None = None) -> None:
+        """Start capturing into ``destination``, or onto the end of it when ``sink`` is it."""
+
         if not shutil.which("ffmpeg"):
             raise AudioError("ffmpeg is required but was not found")
         destination.parent.mkdir(parents=True, exist_ok=True)
-        monitor, tap = self._speaker_side(include_system_audio)
-        command = recording_command(destination, self.config, include_system_audio, monitor)
+        monitor, tap = self._speaker_side(self._call_too)
+        command = recording_command(
+            destination, self.config, self._call_too, monitor, append=sink is not None
+        )
         try:
             self.process = subprocess.Popen(
                 command,
                 stdin=tap.stdout if tap and tap.stdout else subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
+                stdout=sink if sink is not None else subprocess.DEVNULL,
                 stderr=subprocess.PIPE,
             )
         except BaseException:
@@ -455,7 +528,7 @@ class AudioRecorder:
         self.system_tap = tap
         self.destination = destination
         try:
-            self.process.wait(timeout=0.15)
+            self.process.wait(timeout=REFUSAL_SECONDS)
         except subprocess.TimeoutExpired:
             self._watch_errors(self.process)
             return
@@ -467,8 +540,7 @@ class AudioRecorder:
         raise AudioError(error.strip() or "ffmpeg could not start recording")
 
     def _watch_errors(self, process: subprocess.Popen[bytes]) -> None:
-        self._watch = _ErrorWatch(process)
-        self.endings = self._watch.endings
+        self._watch = _ErrorWatch(process, self.endings)
 
     def _note_ending(self, name: str, error: str | None) -> None:
         """Note an input that ended by itself (as _ErrorWatch does), once."""
@@ -524,7 +596,7 @@ class AudioRecorder:
             # Its pipe just ends: ffmpeg says nothing of it.
             self._note_ending("call", "The system audio helper stopped")
             return "The capture of the other side of the call stopped."
-        if any(ending.get("input") == "call" for ending in list(self.endings)):
+        if any(ending.get("input") == "call" for ending in self.endings[self._ended_before :]):
             return "The capture of the other side of the call stopped."  # its device failed
         if self.system_source != "monitor" or not self.monitor:
             return None
@@ -542,10 +614,23 @@ class AudioRecorder:
         if tap is not None:
             systap.stop(tap)
 
+    @_in_turn
     def stop(self) -> Path:
-        if self.process is None or self.destination is None:
+        if self.destination is None or (self.process is None and not self.paused):
             raise AudioError("No recording is in progress")
-        process, destination = self.process, self.destination
+        destination = self.destination
+        error = "" if self.paused else self._end()
+        self.paused, self.destination = False, None
+        if self._appended:
+            wavparts.end_part(destination)
+        if not destination.exists() or destination.stat().st_size <= 44:
+            raise AudioError(error or "The recording was empty")
+        return destination
+
+    def _end(self) -> str:
+        """End the capture under way, and what listens for it. What went wrong, if anything."""
+
+        process = self.process
         tap, watch = self.system_tap, self._watch
         if tap is not None and tap.poll() is not None:  # it ended before the stop
             self._note_ending("call", "The system audio helper stopped")
@@ -563,13 +648,9 @@ class AudioRecorder:
                 process.wait()
         self._stop_tap()
         self.process = None
-        self.destination = None
         self.monitor = None
         self._watch = None
-        errors = watch.finish() if watch is not None else []
-        if not destination.exists() or destination.stat().st_size <= 44:
-            raise AudioError("\n".join(errors).strip() or "The recording was empty")
-        return destination
+        return "\n".join(watch.finish()).strip() if watch is not None else ""
 
 
 class _ErrorWatch:
@@ -577,9 +658,11 @@ class _ErrorWatch:
     it), and notes an input that fails mid-recording: ffmpeg says "[in#1/pulse @ ...] Error
     during demuxing: ..." and records on with the other (see recording_command)."""
 
-    def __init__(self, process: subprocess.Popen[bytes]) -> None:
-        # {"input": "microphone" | "call", "at": ISO time, "error": str | None}, in order.
-        self.endings: list[dict] = []
+    def __init__(self, process: subprocess.Popen[bytes], endings: list[dict] | None = None) -> None:
+        # {"input": "microphone" | "call", "at": ISO time, "error": str | None}, in order: added
+        # to those of the parts before a pause, whose inputs were opened anew since.
+        self.endings: list[dict] = [] if endings is None else endings
+        self._before = len(self.endings)
         self.errors: list[str] = []  # the last lines
         self.stopping = threading.Event()
         self._lock = threading.Lock()
@@ -592,7 +675,8 @@ class _ErrorWatch:
 
     def note(self, name: str, error: str | None) -> None:
         with self._lock:
-            if self.stopping.is_set() or any(e["input"] == name for e in self.endings):
+            seen = self.endings[self._before :]
+            if self.stopping.is_set() or any(ending["input"] == name for ending in seen):
                 return
             LOG.warning("The %s input ended mid-recording: %s", name, error or "end of stream")
             self.endings.append(

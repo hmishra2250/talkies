@@ -74,6 +74,12 @@ async function onClick(event) {
     case "note-stop":
       await noteCommand("stop");
       break;
+    case "rec-pause":
+      await pauseCommand("pause");
+      break;
+    case "rec-resume":
+      await pauseCommand("resume");
+      break;
     case "mtg-stop":
       // Save the last keystrokes before the meeting stops, not 600 ms after.
       await saveMeetingNotes();
@@ -392,6 +398,24 @@ async function onClick(event) {
     case "live-voice-accept":
       await nameLiveVoice(target.dataset.voice, target.dataset.name, target.dataset.startedAt);
       break;
+    case "misspelled-refuse":
+      await answerMisspelled({ do: "refuse", offered: target.dataset.offered }, "");
+      break;
+    case "project-folder":
+      await changeProjects({ do: "folder", folder: target.dataset.folder, rule: target.dataset.rule ?? null }, {
+        names: `Names from ${target.dataset.folder} are used from now on`,
+        never: `Nothing in ${target.dataset.folder} is read`,
+      }[target.dataset.rule]);
+      break;
+    case "project-word":
+      await changeProjects(
+        { do: "leave", heard: target.dataset.heard, written: target.dataset.written ?? null },
+        target.dataset.written ? `“${target.dataset.heard}” is left as you say it from now on` : "",
+      );
+      break;
+    case "project-clear":
+      await changeProjects({ do: "clear" }, "Deleted. They are read again when you next dictate there");
+      break;
     case "snip-remove":
       await updateSnippet(target.dataset.trigger, null);
       break;
@@ -616,6 +640,10 @@ function onChange(event) {
     setCleanupLevel(event.target.value);
     return;
   }
+  if (event.target.dataset.input === "project-rule") {
+    changeProjects({ do: "folder", folder: event.target.dataset.folder, rule: event.target.value });
+    return;
+  }
   if (event.target.dataset.input === "calendar-source") {
     setCalendar("calendar_source", event.target.value);
     return;
@@ -785,6 +813,21 @@ async function onSubmit(event) {
     event.preventDefault();
     const address = String(new FormData(calendarForm).get("address") || "").trim();
     if (address && (await setCalendar("calendar_ics", address))) calendarForm.reset();
+    return;
+  }
+  const misspelled = event.target.closest('[data-form="misspelled"]');
+  if (misspelled) {
+    event.preventDefault();
+    const data = new FormData(misspelled);
+    const name = String(data.get("name") || "").trim();
+    if (name) await answerMisspelled({ do: "add", offered: misspelled.dataset.offered, name, forms: data.getAll("form").map(String) }, `Added ${name} to your dictionary`);
+    return;
+  }
+  const projectForm = event.target.closest('[data-form="project-folder"]');
+  if (projectForm) {
+    event.preventDefault();
+    const folder = String(new FormData(projectForm).get("folder") || "").trim();
+    if (folder && (await changeProjects({ do: "folder", folder, rule: "names" }, `Names from ${folder} are used from now on`))) projectForm.reset();
     return;
   }
   const snip = event.target.closest('[data-form="snip"]');
