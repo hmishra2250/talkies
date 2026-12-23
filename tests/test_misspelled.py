@@ -165,6 +165,14 @@ class TestOrdinaryWords:
         assert offer.name == name
         assert [(form.written, form.ordinary) for form in offer.forms] == [(phrase, True)]
 
+    def test_unless_the_recogniser_takes_it_for_a_name(self) -> None:
+        """ "Click Up", with both its capitals. "Open API" is an API that is open."""
+
+        lines = ("Then use {} again.", "Look at {} here.", "Now start {} today.")
+        (offer,) = find(said(*(line.format("Click Up") for line in lines)))
+        assert (offer.name, offer.repairs) == ("ClickUp", 3)
+        assert find(said(*(line.format("open API") for line in lines))) == []
+
     @pytest.mark.parametrize(
         ("name", "phrase"),
         [("GitHub", "git hub"), ("CodeRabbit", "code rabbit"), ("GraphQL", "graph ql")],

@@ -147,6 +147,17 @@ class _Use:
         return self.spellings.total()
 
     @property
+    def titled(self) -> bool:
+        """Whether each word of a phrase has a capital, most of the time: "Click Up"."""
+
+        titled = sum(
+            count
+            for spelling, count in self.spellings.items()
+            if all(word[:1].isupper() for word in re.split(r"[ -]", spelling))
+        )
+        return titled * 2 > self.count
+
+    @property
     def written(self) -> str:
         return self.spellings.most_common(1)[0][0]
 
@@ -493,7 +504,7 @@ def _offer(name: str, source: str, uses: list[_Use], words: _Words) -> Offer | N
                 forms.append(Form(spelling, count))
     for use in uses:
         if squashed(use.written) == squashed(name):  # "git hub" can be nothing but the name
-            ordinary = source == TOOL and name in ALSO_SAID
+            ordinary = source == TOOL and name in ALSO_SAID and not use.titled
         else:
             ordinary = _is_ordinary(use.written)
         if use.count >= WRONG or not ordinary:
