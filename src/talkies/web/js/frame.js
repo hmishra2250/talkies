@@ -88,7 +88,7 @@ function pageSubtitle() {
   if (S.page === "meeting") return titleAway && S.meeting?.item ? appName(S.meeting.item) : "";
   if (S.page === "home") return new Date().toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
   if (S.page === "history") {
-    const gone = S.stats?.by_status?.cancelled || 0;
+    const gone = goneCount();
     const kept = (S.count || 0) - gone;
     if (S.hist.filter === DISCARDED) return gone ? `${fmt(gone)} discarded` : "";
     return kept > 0 ? `${fmt(kept)} ${plural(kept, "transcript")}` : "";
@@ -117,6 +117,9 @@ const isFailure = (filter) => filter === FAILED || filter === "status:failed" ||
 // The pull-down has one entry for them all; which of them is a line of choices over the list.
 const shownFilter = () => (isFailure(S.hist.filter) ? FAILED : S.hist.filter);
 
+// Cancelled while talking (Esc), or thrown away since: both wait there to be brought back.
+const goneCount = () => Number(S.stats?.by_status?.cancelled || 0);
+
 function histFilters() {
   const waiting = S.hist.recoveryCounts?.all;
   return [
@@ -128,7 +131,7 @@ function histFilters() {
     // Then each folder, and what is in none: the toolbar's one pull-down, Mac and GNOME alike.
     ...S.folders.map((f) => [`folder:${f.id}`, `${f.name} (${fmt(f.count)})`]),
     ...(S.folders.length ? [["folder:none", "Not in a folder"]] : []),
-    [DISCARDED, "Discarded"],
+    [DISCARDED, goneCount() ? `Discarded (${fmt(goneCount())})` : "Discarded"],
   ];
 }
 

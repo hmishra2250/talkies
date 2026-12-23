@@ -1299,11 +1299,11 @@ def announce(
         notify("No speech detected", "Try again and speak closer to the microphone")
         publish({"kind": "quiet", "message": "Didn’t catch that"})
     elif run.cancelled:
-        notify("Recording cancelled", "Saved in history", urgency="low")
+        notify("Recording cancelled", "In History, under Discarded", urgency="low")
         if _offer_back(run, words, saved):
             publish(landing.cancelled_pill(run.active.recorded or 0.0))
         else:
-            publish({"kind": "quiet", "message": "Cancelled", "detail": "Saved in history"})
+            publish({"kind": "quiet", "message": "Cancelled", "detail": "In History, Discarded"})
     elif delivery.needs_accessibility:
         publish(dict(ALLOW_ACCESSIBILITY))
     elif delivery.aside:
