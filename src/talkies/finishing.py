@@ -598,18 +598,16 @@ def save(run: Finish, capture: Capture, words: Words) -> Saved:
         metadata.get("segments") or []
     )
     temporary = {"voices_audio": str(capture.path)} if separating and not keep_audio else {}
-    transcript_id = service.store.save(
-        mode=active.mode,
+    transcript_id = service._put_in_history(
+        active,
+        {**metadata, **temporary},
         text=words.text,
         audio_path=audio,
         note_path=note,
-        metadata={**metadata, **temporary},
         status="cancelled" if run.cancelled else "saved" if words.text else "failed",
         raw_text=words.raw,
         duration_seconds=capture.recorded,
-        app_name=active.app_name,
     )
-    service._in_history(active, transcript_id, metadata)
     LOG.info(
         "Capture saved id=%s history=%d final_words=%d audio_kept=%s",
         active.capture_id,

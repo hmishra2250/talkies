@@ -3184,16 +3184,20 @@ class TalkiesService:
         timer.daemon = True
         timer.start()
 
-    def _in_history(
-        self, active: ActiveRecording, transcript_id: int, metadata: dict[str, Any]
-    ) -> None:
-        """Its row is written, with ``metadata``. Marked private as that was done: the row too."""
+    def _put_in_history(self, active: ActiveRecording, metadata: dict[str, Any], **row: Any) -> int:
+        """Write its row in History, and return the row's number. Private pressed at that moment
+        (set_private) comes either before the row, which is then private from the start, or after
+        it, and finds the row to change: nothing ever reads it as not private in between."""
 
         with self._saving_lock:
+            if active.private:
+                metadata = {**metadata, "private": True}
+            transcript_id = self.store.save(
+                mode=active.mode, metadata=metadata, app_name=active.app_name, **row
+            )
             active.history_saved, active.transcript_id = True, transcript_id
-            if active.private and not metadata.get("private"):
-                self.store.update_metadata(transcript_id, {"private": True})
         self._number_trips(active, transcript_id)
+        return transcript_id
 
     def _number_trips(self, active: ActiveRecording, transcript_id: int | None) -> None:
         """What left this computer about a recording before it was in History (its rewrite, its
@@ -3246,18 +3250,16 @@ class TalkiesService:
             **({"pauses": active.pauses.gaps} if active.pauses.gaps else {}),
         }
         # Preserve the WAV and its sidecar until the transaction has committed.
-        key = self.store.save(
-            mode=active.mode,
+        key = self._put_in_history(
+            active,
+            metadata,
             text="",
             raw_text=raw_text,
             audio_path=None if empty else path,
             note_path=None,
-            metadata=metadata,
             status="failed",
             duration_seconds=duration,
-            app_name=active.app_name,
         )
-        self._in_history(active, key, metadata)
         with contextlib.suppress(OSError):
             recording_sidecar(path).unlink(missing_ok=True)
         LOG.warning(

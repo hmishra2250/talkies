@@ -14,6 +14,7 @@ from test_overlapping import START, STOP, dictate, talkies  # noqa: F401
 from talkies import destinations, ledger, outbound
 from talkies.audio import AudioError
 from talkies.llm import ClaudeCLI
+from talkies.store import is_private
 from talkies.transforms import SENDING_OFF
 
 BUSY = {"ok": False, "error": "Talkies is busy"}
@@ -151,28 +152,51 @@ def test_a_switch_that_cannot_be_saved_is_not_called_on(cloud, monkeypatch) -> N
     assert cloud.config.behavior.never_send is False
 
 
+@pytest.mark.parametrize("fails", [False, True], ids=["transcribed", "kept for retry"])
 @pytest.mark.parametrize("when", ["before", "after"])
-def test_private_reaches_a_meeting_as_it_is_being_saved(talkies, monkeypatch, when) -> None:  # noqa: F811
+def test_private_reaches_a_meeting_as_it_is_being_saved(
+    talkies,  # noqa: F811
+    monkeypatch,
+    when,
+    fails,
+) -> None:
+    """Whatever reads its row once Private has answered finds it private."""
+
     talkies.handle({"command": "record_meeting"})
     named = {"started_at": talkies.active.started_at.isoformat()}
-    private = {"command": "set_private", "private": True, **named}
-    save, answers = talkies.store.save, []
+    store, save, put = talkies.store, talkies.store.save, talkies._put_in_history
+    talkies.transcriber.fails = {1} if fails else set()
+    seen: list[tuple[bool, bool]] = []
+
+    def press() -> None:
+        answer = talkies.handle({"command": "set_private", "private": True, **named})
+        rows = store.recent(1)
+        seen.append((answer["ok"], not rows or is_private(rows[0])))
+
+    pressing = threading.Thread(target=press)
+
+    def putting(*args, **row):  # all that is known about it has been gathered
+        if when == "before":
+            press()
+        return put(*args, **row)
 
     def saving(**row):
-        if when == "before":
-            answers.append(talkies.handle(private))
         key = save(**row)
-        if when == "after":
-            answers.append(talkies.handle(private))
+        if when == "before":
+            assert is_private(store.get(key))  # from the start
+        else:  # the row is there, and Talkies hasn't noted yet that it is
+            pressing.start()
+            assert eventually(lambda: talkies._privacy_lock.locked() or seen, 60)
         return key
 
-    monkeypatch.setattr(talkies.store, "save", saving)
+    monkeypatch.setattr(talkies, "_put_in_history", putting)
+    monkeypatch.setattr(store, "save", saving)
     talkies.transcriber.go.set()
     talkies.begin(STOP)
-    assert eventually(lambda: talkies.idle, 60)
-    assert [answer["ok"] for answer in answers] == [True]
-    row = talkies.store.recent(1)[0]
-    assert json.loads(row["metadata_json"])["private"] is True
+    assert eventually(lambda: talkies.idle and seen, 60)
+    assert seen == [(True, True)]
+    row = store.recent(1)[0]
+    assert is_private(row) and row["status"] == ("failed" if fails else "saved")
 
 
 def test_private_as_it_is_saved_stops_its_write_up(talkies, monkeypatch) -> None:  # noqa: F811
