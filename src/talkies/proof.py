@@ -48,6 +48,8 @@ SURE, PROBABLE = 0.6, 0.46
 ALL = 0.8
 # A run of sentences with less than this of a line isn't looked at.
 LOOKED_AT = 0.25
+# What it has to hold where the write-up itself gives its time.
+STAMPED = 0.3
 # Two words do for "I'll write one page", said by whoever is to do it, at this share.
 PROMISED = 0.52
 # What a word is worth that is said just beside a passage, not in it.
@@ -98,6 +100,7 @@ _AGAINST = re.compile(
     r"|remov\w+)\b|n't\b",
     re.IGNORECASE,
 )
+NO_WORDS: frozenset[str] = frozenset()
 _DECIDED = re.compile(
     r"\b(?:decided|agreed|settled|let's|we'll|we will|then|final|it is|go with)\b", re.IGNORECASE
 )
@@ -142,8 +145,7 @@ class Place:
 
     turns: tuple[Piece, ...]
     speaker: str = ""  # whose words carry it
-    first: int = 0  # its place among the pieces, for a caller that wants its own line back
-    last: int = 0
+    main: int = 0  # the sentence that holds the most of the line, by its place among the pieces
 
     @property
     def start(self) -> float | None:
@@ -487,7 +489,7 @@ def _named(text: str, people: frozenset[str]) -> dict[str, str]:
         plain = fold(re.sub(r"['’]s?$", "", word))
         if not word[0].isupper() or plain in STOPWORDS or plain in {"i", "q", *_DATES, *_UNITS}:
             continue
-        if "'" in word[:-2] or "’" in word[:-2] or plain[1:].isdigit():
+        if "'" in word[:-2] or "’" in word[:-2] or plain[1:].isdigit() or len(plain) < 2:
             continue  # I'll, Q3
         begins = not text[:at].strip() or bool(re.search(r"[.?!:;–—]\s*[\"“(]*$", text[:at]))
         shouted = len(word) > 1 and word.isupper()
@@ -510,6 +512,7 @@ class _Claim:
     against: bool
     pairs: set[tuple[str, str]]
     times: list[float]
+    common: frozenset[str]  # those of its words that say little by themselves
     parts: bool  # says two things: "the date stays, and Ines shows the screens"
 
     @property
@@ -538,6 +541,7 @@ class _Window:
     missing: frozenset[Any] = frozenset()
     beside: bool = False  # a fact stands just beside it
     answer: int = 0  # the last sentence, or the one after it that answers it
+    stamped: bool = False  # the write-up itself gives this moment
     promised: bool = True  # somebody takes it on there, or is asked to: for an action item
     unsure: bool = False  # a name nobody can check: the voice there has none
 
@@ -617,14 +621,17 @@ class Transcript:
             del names[name]
         terms: dict[str, float] = {}
         for word in words(text):
-            telling = [part for part in word.parts if len(part) > 1 and part not in STOPWORDS]
-            for key in telling if len(word.parts) > 1 else [word.key]:
+            parts = [part for part in word.parts if len(part) > 1 and part not in STOPWORDS]
+            for key in parts if len(word.parts) > 1 else [word.key]:
                 if key in names or not _tells(key, word.plain if len(word.parts) == 1 else key):
                     continue
                 terms[key] = self._worth(key)
         if len(terms) + len(names) + len(facts.numbers) + len(facts.dates) < FEWEST:
             return None
         _all, pairs = _keys(text)
+        telling = terms.keys() - _GENERIC
+        # "We decided to stream it" has nothing better to go by.
+        common = _GENERIC if len(telling) + len(names) + len(facts.numbers) >= FEWEST else NO_WORDS
         return _Claim(
             terms,
             facts,
@@ -633,6 +640,7 @@ class Transcript:
             bool(_AGAINST.search(_plain(text))),
             set(pairs),
             times,
+            common,
             bool(_PARTS.search(text)),
         )
 
@@ -722,10 +730,11 @@ class Transcript:
                 rest = [key for key in facts if key not in best]
                 if (got + 0.5 * sum(weight[key] for key in rest)) / total < LOOKED_AT:
                     continue
-                solid = frozenset(key for key, held in best.items() if held >= 0.9) - _GENERIC
-                if len(solid) < FEWEST:
+                solid = frozenset(key for key, held in best.items() if held >= 0.9) - claim.common
+                stamped = self._stamped(claim, first, last)
+                if len(solid) < (1 if stamped else FEWEST):
                     continue
-                window = _Window(first, last, held=solid)
+                window = _Window(first, last, held=solid, stamped=stamped)
                 near = [key for key in rest if self._beside(credit[key], first, last)]
                 window.beside = bool(near)
                 # "I'll write one page on how it will work": what "it" is was said just before.
@@ -817,10 +826,16 @@ class Transcript:
             ]
             extra += 0.05 * bool(theirs)
             extra += 0.05 * any(_TAKEN.search(one.text.replace("’", "'")) for one in theirs)
+        return extra + 0.15 * self._stamped(claim, first, last)
+
+    def _stamped(self, claim: _Claim, first: int, last: int) -> bool:
+        """Whether a time the model wrote in the line is this passage's. It can write one that
+        isn't there, so the words have to be about it all the same."""
+
         start, end = self.said[first].start, self.said[last].end
-        if start is not None and end is not None:
-            extra += 0.15 * any(start - 5 <= time <= end for time in claim.times)
-        return extra
+        if not claim.times or start is None or end is None:
+            return False
+        return any(int(start) <= time <= end for time in claim.times)
 
     def _answered(self, last: int) -> int:
         """The last sentence to hear: what was asked goes on to the answer to it."""
@@ -875,7 +890,7 @@ class Transcript:
         for at in range(max(0, first - 1), min(len(self.said), last + 2)):
             piece, inside = self.said[at], first <= at <= last
             if piece.speaker == "You" if claim.owner == "you" else parts & self.speakers[at]:
-                about = any(key in self.keys[at] for key in claim.terms if key not in _GENERIC)
+                about = any(key in self.keys[at] for key in claim.terms if key not in claim.common)
                 theirs = theirs or (inside and (about or bool(_TAKEN.search(_plain(piece.text)))))
             elif at >= first and self._takes(piece, claim, parts):
                 return False
@@ -907,7 +922,7 @@ class Transcript:
             if not taken and not asked:
                 continue
             keys, _pairs = _keys(sentence)
-            if not any(key in keys for key in claim.terms if key not in _GENERIC):
+            if not any(key in keys for key in claim.terms if key not in claim.common):
                 continue
             named = {part for part in self.people if _key(part) in keys}
             if named & owner:
@@ -942,6 +957,8 @@ class Transcript:
         ]
 
     def _enough(self, one: _Window, claim: _Claim) -> bool:
+        if one.stamped and one.fit >= STAMPED and any(key in claim.terms for key in one.held):
+            return True
         if len(one.held) < FEWEST or one.fit < PROBABLE:
             return False
         if one.share < ALL and (self._turned(one, claim) or not one.promised):
@@ -1020,19 +1037,18 @@ class Transcript:
 
     def _place(self, one: _Window, claim: _Claim) -> Place:
         turns: list[Piece] = []
-        carried: dict[str, int] = {}
+        carried: dict[int, float] = {}
         for at in range(one.first, one.answer + 1):
             piece = self.said[at]
-            words_here = sum(at in self._holding(key) for key in claim.terms)
-            carried[piece.speaker] = carried.get(piece.speaker, 0) + words_here
+            carried[at] = sum(self._holding(key).get(at, 0.0) for key in claim.terms)
             before = turns[-1] if turns else None
             if before is not None and before.speaker == piece.speaker:
                 text = f"{before.text} {piece.text}"
                 turns[-1] = Piece(text, before.start, piece.end, piece.speaker)
             else:
                 turns.append(piece)
-        speaker = max(carried, key=lambda who: carried[who])
-        return Place(tuple(turns), speaker, one.first, one.answer)
+        main = max(carried, key=lambda at: carried[at])
+        return Place(tuple(turns), self.said[main].speaker, main)
 
 
 def _tells(key: str, plain: str) -> bool:

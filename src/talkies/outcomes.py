@@ -4,9 +4,9 @@ For an assistant (mcp.py), with no model: a meeting's come from one of two place
 is always said.
 
 - Its write-up (**Decisions**, **Action items**; brief.sections). Each is matched to the line of
-  the transcript that shares the most of its distinctive words, which gives the time, the speaker
-  and the quote. The match is by words alone, so it is a place to look, not proof; an item no
-  line shares enough words with is given without one.
+  the transcript it rests on, as the window does it (proof.py), which gives the time, the speaker
+  and the quote. The match is by words alone, so it is a place to look, not proof; an item whose
+  words, numbers and names nobody said is given without one.
 - Without a write-up, the transcript: the sentences whose wording sounds like a decision ("we'll
   go with", "we decided") or like someone taking something on or being asked to ("I'll send",
   "can you check"). Questions, conditions and proposals ("should we", "maybe we could") are left
@@ -16,31 +16,25 @@ is always said.
 from __future__ import annotations
 
 import json
-import math
 import re
-from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import notefile
+from . import notefile, proof
 from .brief import sections
 from .live import MERGE_GAP_SECONDS, MERGE_LINE_CHARS, speaker_label
-from .terms import STOPWORDS, question_words, term_hits, words
+from .terms import question_words, term_hits
 
 DECISIONS, ACTIONS = "decisions", "actions"
 WRITE_UP, TRANSCRIPT = "write-up", "transcript"
 
 QUOTE_CHARS = 200
-# A line stands for a written item when it has at least this share of the item's distinctive
-# words, a rare word counting for more than a common one, and at least two of them.
-MATCH_SHARE = 0.5
-MATCH_WORDS = 2
 # From a transcript alone, at most this many lines a meeting: they are guesses.
 MAX_GUESSES = 8
 
 _SENTENCE_END = re.compile(r"(?<=[.!?।])\s+")
-_TIME = re.compile(r"\s*[\[(](\d{1,2}(?::\d{2}){1,2})[\])]")
+_TIME = re.compile(r"\s*[\[(]\d{1,2}(?::\d{2}){1,2}[\])]")
 _OWNER = re.compile(r"^([^\W\d_][\w.'’-]*(?: [^\W\d_][\w.'’-]*){0,2}):\s+(?=\S)")
 
 _DECIDED = re.compile(
@@ -191,14 +185,17 @@ def find(row: dict[str, Any], metadata: dict[str, Any], voices: Any, kind: str) 
         items = _heard(lines, kind)
         return Outcomes(TRANSCRIPT, items[:MAX_GUESSES], left_out=max(0, len(items) - MAX_GUESSES))
     found = Outcomes(WRITE_UP, stale=notefile.summary_is_stale(row))
-    index = _Index(lines)
-    for text, done in sections(summary)[kind]:
-        text, times = _times(text)
+    said = proof.transcript(row, {**metadata, "voices": voices})
+    for written, done in sections(summary)[kind]:
+        text = _TIME.sub("", written).strip()  # as a write-up of a long meeting has them
         owner = _OWNER.match(text) if kind == ACTIONS else None
         item = Item(text[owner.end() :] if owner else text, done, owner.group(1) if owner else "")
-        item.line = index.near(times, item.text) or index.best(item.text)
+        places = said.prove(written, kind=kind).places
+        if places:
+            main = said.said[places[0].main]
+            item.line = _line_of(lines, main)
         if item.line is not None:
-            item.quote = _quote(item.line.text, item.text)
+            item.quote = _quote(item.line.text, main.text)
         found.items.append(item)
     return found
 
@@ -206,90 +203,34 @@ def find(row: dict[str, Any], metadata: dict[str, Any], voices: Any, kind: str) 
 # A written-up item's line ------------------------------------------------------------------------
 
 
-def _times(text: str) -> tuple[str, list[float]]:
-    """The item without the times a write-up of a long meeting has in brackets, and those."""
+def _line_of(lines: list[Line], piece: proof.Piece) -> Line | None:
+    """The line of the transcript, as get_transcript shows it, that a sentence is in."""
 
-    times = []
-    for stamp in _TIME.findall(text):
-        seconds = 0
-        for part in stamp.split(":"):
-            seconds = seconds * 60 + int(part)
-        times.append(float(seconds))
-    return (_TIME.sub("", text).strip(), times) if times else (text, [])
+    if piece.start is not None:
+        before = [line for line in lines if line.at is not None and line.at <= piece.start]
+        return next((line for line in reversed(before) if line.speaker == piece.speaker), None)
+    return next((line for line in lines if piece.text in line.text), None)
 
 
-def _terms(text: str) -> list[str]:
-    """An item's distinctive words, with the parts of a name apart: a write-up has "auth-service"
-    or "sign-up" where the words heard were "auth service" and "sign up"."""
+def places(items: list[str], lines: Sequence[Any]) -> list[int | None]:
+    """For each to-do of a write-up, the place among ``lines`` (passages.Line) of the one it was
+    matched to, as ``find`` matches it; None where nothing said is enough like it."""
 
-    terms: dict[str, None] = {}
-    for word in question_words(text):
-        telling = [part for part in word.parts if len(part) > 1 and part not in STOPWORDS]
-        terms.update(dict.fromkeys(telling if len(word.parts) > 1 and telling else [word.key]))
-    return list(terms)
-
-
-class _Index:
-    """The lines, and how rare each word is among them."""
-
-    def __init__(self, lines: list[Line]) -> None:
-        self.lines = lines
-        self.words = [words(line.text) for line in lines]
-
-    def near(self, times: list[float], text: str) -> Line | None:
-        """The line a time in the write-up points at, if it has any of the item's words: a
-        model can write a time that isn't there."""
-
-        terms = _terms(text)
-        for time in times:
-            before = [line for line in self.lines if line.at is not None and int(line.at) <= time]
-            if before and term_hits(before[-1].text, terms):
-                return before[-1]
-        return None
-
-    def best(self, text: str) -> Line | None:
-        terms = _terms(text)
-        if len(terms) < MATCH_WORDS:
-            return None
-        hits = [set(term_hits(line, terms)) for line in self.words]
-        holding = Counter(term for held in hits for term in held)
-        weight = {term: math.log(1 + len(self.lines) / (holding[term] or 1)) for term in terms}
-        total = sum(weight.values())
-        best, best_score = None, 0.0
-        for line, held in zip(self.lines, hits, strict=True):
-            if len(held) < MATCH_WORDS:
-                continue
-            score = sum(weight[term] for term in held) / total
-            if score < MATCH_SHARE:
-                continue
-            # Where it was settled rather than raised: worded so, or the last it came up.
-            score += 0.1 * bool(_DECIDED.search(line.text))
-            if score >= best_score:
-                best, best_score = line, score
-        return best
+    said = proof.Transcript(
+        [proof.Piece(line.text, line.start, line.end, line.speaker) for line in lines],
+        people={line.speaker for line in lines if not proof.UNNAMED.fullmatch(line.speaker)}
+        - {"You"},
+    )
+    found = (said.prove(item, kind=ACTIONS).places for item in items)
+    return [places[0].main if places else None for places in found]
 
 
-def places(items: list[str], lines: Iterable[Any]) -> list[int | None]:
-    """For each item of a write-up, the place among ``lines`` (passages.Line) of the one it was
-    matched to, as ``find`` matches it; None where none has enough of its words."""
-
-    read = [Line(line.text, line.start, line.speaker) for line in lines]
-    index = _Index(read)
-    at = {id(line): place for place, line in enumerate(read)}
-    found = []
-    for item in items:
-        text, times = _times(item)
-        text = _OWNER.sub("", text)
-        found.append(at.get(id(index.near(times, text) or index.best(text))))
-    return found
-
-
-def _quote(line: str, text: str) -> str:
-    """The part of the line with the item's words, in its own words, at most QUOTE_CHARS."""
+def _quote(line: str, sentence: str) -> str:
+    """The part of the line around ``sentence``, in its own words, at most QUOTE_CHARS."""
 
     if len(line) <= QUOTE_CHARS:
         return line
-    terms = _terms(text)
+    terms = [word.key for word in question_words(sentence)]
     sentences = _SENTENCE_END.split(line)
     held = [len(term_hits(sentence, terms)) for sentence in sentences]
     first = held.index(max(held))
