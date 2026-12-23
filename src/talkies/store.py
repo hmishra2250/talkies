@@ -6,6 +6,7 @@ import math
 import re
 import sqlite3
 import wave
+from collections.abc import Iterator
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -492,6 +493,55 @@ class TranscriptStore:
                 parameters,
             ).fetchall()
         return [dict(row) for row in rows]
+
+    # What Ask may read: meetings that hold text, never a private or discarded one.
+    _ASKABLE = f"mode = 'meeting' AND {_NOT_DISCARDED} AND {_NOT_PRIVATE} AND trim(text) != ''"
+
+    def askable_texts(self, *, originals: bool = False) -> Iterator[tuple[int, str, str]]:
+        """Every meeting Ask may read, newest first: its id, its text as search compares it
+        (fold.py) with its title and the names of its voices, and with ``originals`` its text
+        as written ("" without: twice as much to read). One pass over them all, so a question
+        of eight words doesn't read the history eight times, and a word of two letters can be
+        looked for as a word."""
+
+        title, names = (
+            "CASE WHEN json_valid(metadata_json) THEN coalesce("
+            "json_extract(metadata_json, '$.title'), "
+            "json_extract(metadata_json, '$.calendar.title')) END",
+            "CASE WHEN json_valid(metadata_json) THEN ("
+            "SELECT group_concat(json_extract(value, '$.name'), ' ') "
+            "FROM json_each(metadata_json, '$.voices')) END",
+        )
+        with self._connect() as connection:
+            self._fold_unfolded(connection)
+            connection.create_function("talkies_fold", 2, _folded, deterministic=True)
+            folded = (
+                "coalesce(search_text, talkies_fold(text, raw_text))"
+                if self._has_column(connection, "search_text")
+                else "talkies_fold(text, raw_text)"
+            )
+            for meeting_id, said, title_, names_, text in connection.execute(
+                f"""SELECT id, {folded}, {title}, {names}, {"text" if originals else "''"}
+                    FROM transcripts WHERE {self._ASKABLE}
+                    ORDER BY julianday(created_at) DESC, id DESC"""
+            ):
+                about = fold(f"{title_ or ''} {names_ or ''}").strip()
+                yield meeting_id, f"{about}\n{said}" if about else said, text
+
+    def askable(self, meeting_ids: list[int]) -> list[dict[str, object]]:
+        """These meetings, in this order, leaving out any that Ask may no longer read."""
+
+        marks = ", ".join("?" for _ in meeting_ids)
+        with self._connect() as connection:
+            connection.row_factory = sqlite3.Row
+            rows = {
+                row["id"]: dict(row)
+                for row in connection.execute(
+                    f"{self._select(connection)} WHERE id IN ({marks}) AND {self._ASKABLE}",
+                    meeting_ids,
+                )
+            }
+        return [rows[meeting_id] for meeting_id in meeting_ids if meeting_id in rows]
 
     def last_dictation(self) -> dict[str, object] | None:
         """The newest non-empty dictation made in Talkies, cancelled or not.

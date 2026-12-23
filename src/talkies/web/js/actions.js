@@ -2,8 +2,10 @@
 
 /* ---------- actions ---------- */
 
-async function openItem(id) {
+// ``at``: the line to show it at (a citation's): { start, end, speaker, quote, kind }.
+async function openItem(id, at = null) {
   const shown = S.hist.filter === "all" && !S.hist.query && S.hist.loaded && !S.hist.stale;
+  S.at = at && { ...at, id, fresh: true };
   S.sel = id;
   S.hist.filter = "all";
   S.hist.query = "";

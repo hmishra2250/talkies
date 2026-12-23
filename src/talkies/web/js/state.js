@@ -18,6 +18,9 @@ const S = {
   recent: [],
   hist: { items: [], filter: "all", query: "", recoveryCounts: null, hasMore: false, next: null, loaded: false, stale: false, error: "" },
   sel: null,
+  // The line of the item shown that a citation opened it at: { id, start, end, speaker, quote,
+  // kind, fresh }, "fresh" until it has been scrolled to.
+  at: null,
   multi: new Set(), // History items chosen with ⌘/Ctrl-click or Shift-click, to file together
   anchor: null, // the item last clicked or ⌘-clicked: where a Shift-click range starts, as in Finder
   folders: [], // { id, name, rule, count } (/api/folders)
