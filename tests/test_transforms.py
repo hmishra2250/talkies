@@ -15,6 +15,7 @@ import pytest
 from talkies import transforms
 from talkies.cleanup import POLISH_INSTRUCTION
 from talkies.daemon import _strip_fences
+from talkies.edit_guard import UNCHECKED
 from talkies.transforms import instruction_for, rewrite, timeout_seconds
 from talkies.writeup import LocalModel, chat, command_prompt, find_model
 
@@ -275,6 +276,25 @@ def test_polished_is_held_to_tidying_and_an_instruction_to_what_it_asks() -> Non
     assert _rewritten(said, formal).held  # Polished may not reword
     assert _rewritten(said, formal, "Make it formal").text == formal
     assert _rewritten(said, formal.replace("three", "four"), "Make it formal").held
+
+
+@pytest.mark.parametrize("broken", ["contract_for", "unmarked", "check"])
+def test_a_check_that_fails_pastes_the_words_as_spoken(monkeypatch, caplog, broken) -> None:
+    def fail(*_args, **_kwargs):
+        raise RuntimeError("the words of a dictation")
+
+    monkeypatch.setattr(transforms, broken, fail)
+    ask = lambda *_a, **_k: "As it was said."  # noqa: E731
+    result = rewrite("As said.", "Slack", SLACK, find=found, ask=ask)
+    assert (result.text, result.fallback) == ("As said.", UNCHECKED.reason)
+    # The model did answer: its version is in History to use, like any other held back.
+    assert result.held and result.metadata["proposed"] == "As it was said."
+    assert result.metadata["guard"]["code"] == "unchecked"
+    assert "RuntimeError" in caplog.text and "the words of a dictation" not in caplog.text
+    assert "the words of a dictation" not in json.dumps(result.metadata)
+    # With the check off, nothing about it keeps an edit from being pasted.
+    result = rewrite("As said.", "Slack", SLACK, find=found, ask=ask, guard=False)
+    assert (result.text, result.fallback) == ("As it was said.", None)
 
 
 def test_the_check_can_be_turned_off() -> None:

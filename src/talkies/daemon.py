@@ -106,7 +106,7 @@ from .config import (
     write_dashboard_token,
 )
 from .dashboard import DashboardHandle, start_dashboard
-from .edit_guard import KEPT, Verdict, contract_for, judge
+from .edit_guard import KEPT, UNCHECKED, Verdict, contract_for, judge
 from .engine_process import make_transcriber
 from .finishing import app_label, words_label
 from .hotkeys import HotkeyListener, XInputHotkeyListener
@@ -3224,10 +3224,24 @@ class TalkiesService:
 
     def _judge(self, instruction: str, selection: str, reply: str) -> tuple[str, Verdict]:
         """Whether a model's edit may replace the selection (edit_guard); the check is a
-        setting."""
+        setting. One that couldn't be checked may not."""
 
-        reply, verdict = judge(instruction, selection, reply)
+        try:
+            reply, verdict = judge(instruction, selection, reply)
+        except Exception as exc:  # noqa: BLE001 - whatever it is, the selection is left alone
+            LOG.warning("The check on an edit failed: %s", type(exc).__name__)
+            verdict = UNCHECKED
         return reply, verdict if self.config.behavior.check_edits else Verdict()
+
+    def _asks_for_an_answer(self, instruction: str) -> bool:
+        """Whether an instruction wants something new written, not an edit: what the model is
+        told about the selection. Where that can't be read, it is an edit."""
+
+        try:
+            return contract_for(instruction).free
+        except Exception as exc:  # noqa: BLE001 - _judge says so once there is an answer
+            LOG.warning("Reading an instruction failed: %s", type(exc).__name__)
+            return False
 
     def _kept_selection(self, verdict: Verdict, reply: str, transcript_id: int) -> dict[str, Any]:
         """The selection left as it is: the model's version is no edit of it. History has it."""
@@ -3493,7 +3507,9 @@ class TalkiesService:
         try:
             result, who = self._edit_text(
                 EDIT_SYSTEM,
-                command_prompt(instruction, selection, answers=contract_for(instruction).free),
+                command_prompt(
+                    instruction, selection, answers=self._asks_for_an_answer(instruction)
+                ),
                 label=name,
                 started_at=started_at,
                 edit=edit,
@@ -4559,7 +4575,9 @@ class TalkiesService:
         try:
             result, who = self._edit_text(
                 COMMAND_SYSTEM,
-                command_prompt(instruction, selection, answers=contract_for(instruction).free),
+                command_prompt(
+                    instruction, selection, answers=self._asks_for_an_answer(instruction)
+                ),
                 label="Working on it",
                 started_at=active.started_at,
             )
