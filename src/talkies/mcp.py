@@ -1128,6 +1128,7 @@ class Server:
         notes = str(metadata.pop("notes", None) or "").strip()
         metadata.pop("summary_basis", None)
         metadata.pop("before", None)  # the text a new transcription replaced
+        metadata.pop("note_times", None)  # for the window to play what was said then
         metadata.pop("shapes", None)  # other ways of saying what the note says
         metadata.pop("voice_hints", None)  # names for the window to offer, not for an assistant
         segments = metadata.pop("segments", None) or []

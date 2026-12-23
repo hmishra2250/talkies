@@ -253,6 +253,12 @@ def fill(store, recordings: Path, *, big: int = 0) -> None:
             "model": "parakeet-tdt-0.6b-v3",
             **({"title": call["title"]} if call["title"] else {}),
             **({"notes": call["notes"]} if call["notes"] else {}),
+            # Each typed as the line of the call it is about came to its end.
+            **(
+                {"note_times": [round(seconds[at][1] - 1.5, 1) for at in call["typed"]]}
+                if call.get("typed")
+                else {}
+            ),
             **({"voice_hints": call["hints"]} if call.get("hints") else {}),
             **(
                 {

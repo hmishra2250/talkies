@@ -37,6 +37,7 @@ from . import (
     shadow,
     shapes,
     things,
+    typed,
     while_talking,
     window_home,
     word_times,
@@ -1417,6 +1418,7 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                     "index",
                     "start",
                     "end",
+                    "ago",
                 ):
                     if payload.get(key) is not None:
                         request[key] = payload[key]
@@ -2002,6 +2004,7 @@ def _normalise_transcript(row: dict[str, object]) -> dict[str, object]:
     said = while_talking.split(text, parsed.get("copied"))[0]
     if shapes.KEPT in metadata:  # each with whether the note has changed since
         metadata = {**metadata, shapes.KEPT: shapes.kept(row, parsed)}
+    mine = typed.for_window(parsed) if parsed.get("notes") else []
     return {
         "id": int(row.get("id") or 0),
         "created_at": str(row.get("created_at") or ""),
@@ -2011,6 +2014,8 @@ def _normalise_transcript(row: dict[str, object]) -> dict[str, object]:
         "audio_path": str(audio_path) if audio_path else None,
         "note_path": str(note_path) if note_path else None,
         "metadata": metadata,
+        # The user's own lines, when each was typed and where it stands in the write-up.
+        **({"typed": mine} if mine else {}),
         "words": _word_count(said),
         **({"said": said} if said != text else {}),
         "duration_seconds": _duration_seconds(row, metadata),

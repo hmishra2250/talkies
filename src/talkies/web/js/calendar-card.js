@@ -43,13 +43,13 @@ function briefBody(brief) {
 
 // Notes typed on this page and not yet saved. They name the meeting they were typed for, so a
 // window still showing an earlier meeting can't write its notes into the next one.
-let notesDraft = null; // { meeting, text }
+let notesDraft = null; // { meeting, text, began }: when its first unsaved letter was typed
 let notesTimer = null;
 let notesSavedAt = 0; // when this page last saved its notes (Date.now())
 
 function typeMeetingNotes(text) {
   if (S.live) S.live.notes = text;
-  notesDraft = { meeting: S.live?.started_at ?? null, text };
+  notesDraft = { meeting: S.live?.started_at ?? null, text, began: notesDraft?.began ?? Date.now() };
   window.clearTimeout(notesTimer);
   notesTimer = window.setTimeout(saveMeetingNotes, 600);
 }
@@ -62,6 +62,8 @@ async function saveMeetingNotes() {
   if (!draft) return;
   try {
     const body = { text: draft.text };
+    const ago = Math.round((Date.now() - draft.began) / 100) / 10;
+    if (ago) body.ago = ago; // seconds since it was begun: each line keeps when it was typed
     if (draft.meeting) body.started_at = draft.meeting;
     await sendJson("/api/meeting/notes", "POST", body);
   } catch (error) {

@@ -1807,6 +1807,8 @@ class TranscriptStore:
             notes = str(kept.get("notes") or "").strip() if kept else ""
             if notes:
                 metadata["notes"] = notes
+                if isinstance(kept.get("note_times"), list):  # when each line was typed (typed.py)
+                    metadata["note_times"] = kept["note_times"]
             # Fail closed: unknown means private, until the user says otherwise.
             metadata["private"] = kept.get("private") is not False if kept else True
             chat = str(kept.get("chat_thread") or "") if kept else ""
@@ -2535,6 +2537,7 @@ def write_sidecar(
     notes: str,
     chat_thread: str | None = None,
     pauses: list[dict[str, Any]] | None = None,
+    note_times: list[Any] | None = None,
 ) -> None:
     path = recording_sidecar(audio)
     temporary = path.with_suffix(".json.tmp")
@@ -2543,6 +2546,8 @@ def write_sidecar(
         kept["chat_thread"] = chat_thread
     if pauses:
         kept["pauses"] = pauses
+    if note_times:
+        kept["note_times"] = note_times
     temporary.write_text(json.dumps(kept), encoding="utf-8")
     temporary.replace(path)  # whole or not at all: a half-written one would read as unknown
 

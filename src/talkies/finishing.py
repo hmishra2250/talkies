@@ -40,6 +40,7 @@ from . import (
     questions,
     second_try,
     shortfall,
+    typed,
     unheard,
     voice_route,
     while_talking,
@@ -628,6 +629,8 @@ def add_details(run: Finish, capture: Capture, words: Words) -> Words:
     active.let_go = True
     if active.notes.strip():
         metadata = {**metadata, "notes": active.notes.strip()}
+        if typed.known(active.note_times):
+            metadata = {**metadata, typed.KEPT: active.note_times}
     if active.private:
         metadata = {**metadata, "private": True}
     if active.chat_thread:  # the chat goes on with the saved meeting

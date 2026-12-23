@@ -157,7 +157,7 @@ function updateMeeting() {
   const left = wide && tab === "words" ? "notes" : tab;
   const chatting = chatFocus();
   S.chatTarget = null;
-  paint("mt-text", failed ? failedMeeting(item) : left === "notes" ? notesTab(item) : left === "mine" ? `<div class="summary read">${readable(item.metadata.notes)}</div>` : "");
+  paint("mt-text", failed ? failedMeeting(item) : left === "notes" ? notesTab(item) : left === "mine" ? `<div class="summary read">${typedNotes(item, readable)}</div>` : "");
   const chat = left === "notes" && !failed && item.text && item.status !== "cancelled" ? chatPanel({ transcript_id: item.id }) : "";
   setHtml(region("mt-chat"), chat);
   if (!region("mt-words").hidden && !failed) wordsTab(item);
@@ -254,7 +254,7 @@ function meetingSaid(item) {
 /* ---------- Notes ---------- */
 
 // A line that is all bold is a heading: models write both.
-const readable = (text, unit = null) => markdown(text, unit).replace(/<p><b>([^<]*)<\/b><\/p>/g, "<h4>$1</h4>");
+const readable = (...drawn) => markdown(...drawn).replace(/<p><b>([^<]*)<\/b><\/p>/g, "<h4>$1</h4>");
 
 function notesTab(item) {
   const about = item.metadata || {};

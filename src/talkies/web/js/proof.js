@@ -138,7 +138,10 @@ function proofSummary(item, draw = markdown, look = "") {
   const basis = proofBasis(item);
   const found = S.proofs.get(item.id);
   if (found?.basis !== basis) loadProofs([item.id], { again: true, basis });
-  if (!found?.lines.length || found.basis !== basis) return `<div class="summary${look}">${draw(text)}</div>`;
+  const mine = typedIn(item); // the user's own lines, in their places
+  const [says, rest] = mine ? [mine.says, mine.rest] : ["", ""];
+  const kind = `${look}${mine ? " typed" : ""}`;
+  if (!found?.lines.length || found.basis !== basis) return `${says}<div class="summary${kind}">${draw(text, null, mine?.group)}${rest}</div>`;
   const byLine = new Map();
   found.lines.forEach((one, n) => byLine.set(one.line, [...(byLine.get(one.line) || []), n]));
   const first = S.lineAt?.id === item.id && found.lines[S.lineAt.n] ? S.lineAt.n : 0;
@@ -154,7 +157,7 @@ function proofSummary(item, draw = markdown, look = "") {
     });
     return { words: said.join(" "), card: parts.map((n) => proofCard(item.id, n)).join("") };
   };
-  return `<div class="summary proofs${look}" role="group" aria-label="Write-up. The arrow keys go from line to line, Space plays where one was said">${draw(text, unit)}</div>`;
+  return `${says}<div class="summary proofs${kind}" role="group" aria-label="Write-up. The arrow keys go from line to line, Space plays where one was said">${draw(text, unit, mine?.group)}${rest}</div>`;
 }
 
 /* ---------- to-dos and decisions ---------- */
@@ -239,6 +242,9 @@ const PROOF_ACTIONS = {
   "todo-older": (button) => foldTodos(button.dataset.group),
 };
 
+// What the arrows go through in a write-up: the lines' places, and those of the user's own lines.
+const LINE_STOPS = '[data-action="proof"], [data-action="typed-hear"]';
+
 // On a line's button or in its card: the arrows, O and Escape. Space and Return press a button.
 function proofKey(event) {
   if (event.metaKey || event.ctrlKey || event.altKey) return false;
@@ -254,16 +260,20 @@ function proofKey(event) {
     return true;
   }
   if (row) return memKey(event, row);
-  const lines = event.target.dataset?.action === "proof" && event.target.closest(".proofs");
+  const lines = event.target.matches?.(LINE_STOPS) && event.target.closest(".proofs");
   if (!lines) return false;
-  const stops = [...lines.querySelectorAll('[data-action="proof"]')];
+  const stops = [...lines.querySelectorAll(LINE_STOPS)];
   const here = stops.indexOf(event.target);
   const next = stops[{ ArrowDown: here + 1, ArrowUp: here - 1, Home: 0, End: stops.length - 1 }[event.key]];
   if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return false;
   event.preventDefault();
   if (!next) return true;
+  if (next.dataset.action !== "proof") {
+    next.focus(); // a line the user typed: Tab comes to each of those by itself
+    return true;
+  }
   S.lineAt = { id: Number(next.dataset.id), n: Number(next.dataset.n) };
-  for (const stop of stops) stop.tabIndex = stop === next ? 0 : -1;
+  for (const stop of stops) if (stop.dataset.action === "proof") stop.tabIndex = stop === next ? 0 : -1;
   next.focus();
   return true;
 }

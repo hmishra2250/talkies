@@ -463,7 +463,7 @@ function detailCard(item) {
     ? `<div class="sect">Notes</div>${stale}${proofSummary(item)}<p class="why">Written up by ${esc(item.metadata.summary_model || "a local model")}${templateLabel(item.metadata.summary_template) ? ` with the ${esc(templateLabel(item.metadata.summary_template))} template` : ""}. <button type="button" class="link" data-action="copy-notes">Copy notes</button></p>`
     : "";
   const mine = long && String(item.metadata?.notes || "").trim()
-    ? `<div class="sect">My notes</div><div class="summary">${markdown(item.metadata.notes)}</div>`
+    ? `<div class="sect">My notes</div><div class="summary">${typedNotes(item, markdown)}</div>`
     : "";
   if (item.metadata?.transform) note += rewriteNote(item, busy);
   note += modeNote(item);

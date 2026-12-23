@@ -237,7 +237,8 @@ MEETINGS = [
         "hour": 15,
         "folder": "Pilot",
         "voices": {"them-1": PRIYA},
-        "notes": "- 9 of 12 still use it daily\n- ask for the export numbers\n- she wants a date for SSO",
+        "notes": "- 9 of 12 still use it daily\n- she wants a date for SSO\n- export numbers by Thu",
+        "typed": [2, 8, 15],  # the line of the call each was typed at
         "summary": """**In short:** The pilot is going well: nine of twelve people use it every day. The importer is what slows new people down, and Priya needs a date for single sign-on before her team can roll it out.
 
 **Decisions**
@@ -324,7 +325,8 @@ MEETINGS = [
         "hour": 10,
         "folder": "Team",
         "voices": {"them-1": LEO, "them-2": INES, "them-3": MAYA},
-        "notes": "Leo out Mon + Tue\nIncident review → Wed",
+        "notes": "Leo out Mon + Tue\nbeta closes Friday\nIncident review → Wed\nsupport mail over Christmas??",
+        "typed": [0, 8, 11, 13],
         "summary": """**In short:** The launch stays on January 20 if the sync fix lands this week. Ines shows the new onboarding on Thursday. The team stops accepting new requests for the beta on Friday.
 
 **Decisions**

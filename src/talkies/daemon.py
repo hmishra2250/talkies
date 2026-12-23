@@ -80,6 +80,7 @@ from . import (
     systap,
     terminals,
     turns,
+    typed,
     unheard,
     update_flow,
     wayland,
@@ -308,6 +309,7 @@ PARTIAL_WRITE_UP = (
 # Metadata the user made, kept when a recording is transcribed again.
 KEPT_ON_RETRY = (
     "notes",
+    "note_times",  # when each of their lines was typed (typed.py)
     "inputs_ended",  # how it was recorded, which a new transcription doesn't change
     "audio_missing",
     "call_ended",  # and how its call ended, and the call it may be the rest of (callwatch.py)
@@ -3926,6 +3928,7 @@ class TalkiesService:
             "recovery": recovery,
             "error": message,
             **({"notes": active.notes.strip()} if active.notes.strip() else {}),
+            **({typed.KEPT: active.note_times} if typed.known(active.note_times) else {}),
             **({"private": True} if active.private else {}),
             **modes.kept(active.chosen),  # Retry in History cleans it as it would have been
             **({"calendar": active.calendar} if active.calendar else {}),
@@ -5472,6 +5475,16 @@ class TalkiesService:
             )
         return count
 
+    def _typed_at(self, recording: ActiveRecording, ago: Any) -> float | None:
+        """How far into ``recording`` a line begun ``ago`` seconds since was begun, as a place in
+        its file. None once it has been stopped: nothing was being said then."""
+
+        if recording is not self.active:
+            return None
+        since = float(ago) if isinstance(ago, int | float) and 0 <= ago <= 3600 else 0.0
+        at = recording.pauses.recorded(recording.started_at) + recording.pauses.joins
+        return round(max(0.0, at - (0.0 if recording.pauses.since else since)), 1)
+
     def _write_sidecar(self, recording: ActiveRecording) -> None:
         """Private and the typed notes beside a meeting or note being recorded, so a quit or a
         crash before it is saved doesn't recover it without them. One at a time, each reading what
@@ -5487,6 +5500,7 @@ class TalkiesService:
                     notes=recording.notes,
                     chat_thread=recording.chat_thread,
                     pauses=recording.pauses.gaps,
+                    note_times=recording.note_times if typed.known(recording.note_times) else None,
                 )
         except OSError as exc:  # recovered without one, it is kept private
             LOG.warning("Couldn't note what the recording was set to: %s", exc)
@@ -5691,7 +5705,9 @@ class TalkiesService:
                 raise ValueError(
                     f"Notes are limited to {MEETING_NOTES_CHARS:,} characters; this was not added"
                 )
-            self.store.update_metadata(transcript_id, {"notes": combined})
+            # Not a line of the user's: the write-up doesn't show it as one.
+            times = typed.timed(notes, metadata.get(typed.KEPT), combined, typed.ASSISTANT)
+            self.store.update_metadata(transcript_id, {"notes": combined, typed.KEPT: times})
             note_error = ""
             if path is not None:
                 try:
@@ -7931,7 +7947,11 @@ class TalkiesService:
         item = self.store.get(transcript_id)
         if what in {"notes", "mine"}:
             metadata = json.loads(item["metadata_json"] or "{}") if item else {}
-            text = str(metadata.get("summary" if what == "notes" else "notes") or "").strip()
+            # The write-up as the page shows it: the user's own lines in it, as typed.
+            text = typed.woven(metadata) if what == "notes" else str(metadata.get("notes") or "")
+            text = (
+                text.strip() if str(metadata.get("summary") or "").strip() or what == "mine" else ""
+            )
             if not text:
                 raise ValueError(
                     "This meeting has no notes written up"
@@ -9019,6 +9039,8 @@ class TalkiesService:
                         "error": f"Notes are limited to {MEETING_NOTES_CHARS:,} characters; "
                         "these were not saved",
                     }
+                now = typed.ASSISTANT if appending else self._typed_at(target, request.get("ago"))
+                target.note_times = typed.timed(target.notes, target.note_times, text, now)
                 target.notes = text
                 self._write_sidecar(target)
             return {"ok": True, "chars": len(text)}

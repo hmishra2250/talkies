@@ -2311,3 +2311,26 @@ html[data-skin] .it-card .nsh + .txt, html[data-skin] .nsh-text .txt { margin-to
 .txt[class*="nsh-"] li { padding-left: 2px; }
 .txt[class*="nsh-"] li + li { margin-top: 5px; }
 .txt[class*="nsh-"] li::marker { color: var(--ink2); }
+
+/* ---------- Your own lines in a write-up (typed.js) ----------
+   What was typed during the call stands as typed: a pen before it, in full ink and a heavier weight.
+   What the model wrote about it is indented under it, beside a thin line, and all the model's words
+   are in the quieter ink. The time a line was typed is always there, as nothing says to point at it. */
+.summary.typed { color: var(--ink2); }
+.summary.typed h4, .summary.typed .proof { color: var(--ink1); }
+.summary.typed li.ty { list-style: none; margin-top: 8px; margin-bottom: 8px; }
+.summary.typed ul:has(> li.ty) { --ty-in: 20px; }
+.ty-w { position: relative; display: flex; align-items: baseline; gap: 7px; margin-left: calc(-1 * var(--ty-in, 0px)); }
+.ty-pen { flex: none; width: 13px; height: 13px; color: var(--accInk); transform: translateY(2px); }
+.ty-w .ty-t { flex: 0 1 auto; min-width: 0; color: var(--ink1); font-weight: 600; overflow-wrap: anywhere; white-space: pre-wrap; }
+.ty-w .ty-at { flex: none; }
+span.ty-at { color: var(--ink2); font-size: 12px; font-variant-numeric: tabular-nums; }
+.pf-b.ty-at { vertical-align: 0; }
+.ty-t + .pf-b.ty-at { margin-left: 6px; }
+.ty-w .ty-t + .pf-b.ty-at { margin-left: 0; }
+.summary.typed li.ty > ul { margin: 2px 0 0; padding-left: 14px; border-left: 2px solid var(--hair); }
+.summary.typed li.ty > ul > li { margin-top: 2px; margin-bottom: 2px; }
+.summary.typed li.ty > ul > li:not(.todo) { list-style: none; }
+.why.ty-says { display: flex; align-items: baseline; gap: 7px; margin: 0 0 14px; }
+html[data-skin] .ty-says kbd { height: 18px; min-width: 18px; margin: 0 2px; padding: 0 5px; font-size: 11px; line-height: 18px; }
+.summary.typed li.ty > ul > li.todo { margin-left: 0; }
