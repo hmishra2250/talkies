@@ -156,6 +156,18 @@ def test_a_certain_correction_is_made(said: str, written: str) -> None:
 @pytest.mark.parametrize(
     ("said", "written"),
     [
+        ("Can we move it to Friday, actually Monday question mark", "Can we move it to Monday?"),
+        ("Meet at 2, actually 3 comma and bring it", "Meet at 3, and bring it"),
+        ("Meet at 2, actually 3 full stop", "Meet at 3."),
+    ],
+)
+def test_punctuation_said_aloud_ends_the_corrected_words(said: str, written: str) -> None:
+    assert _written(said) == written
+
+
+@pytest.mark.parametrize(
+    ("said", "written"),
+    [
         ("I mean, we could try it.", "We could try it."),
         ("I mean we could try it.", "We could try it."),
         ("It's slow. I mean, it works.", "It's slow. It works."),

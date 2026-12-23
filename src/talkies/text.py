@@ -501,6 +501,11 @@ def _kind(word: str) -> str | None:
 
 # The words restated, up to a pause: "1.5" and "3 p.m. on Tuesday" are whole.
 _RESTATED = re.compile(r"(?:[^.,!?;।॥\n]|[.,](?=\w)|(?<=[ap]\.m)\.(?=\s+[a-z]))+", re.IGNORECASE)
+# Punctuation said aloud ends them as well; it isn't written as such yet.
+_SAID_MARK = re.compile(
+    r"\s+(?:comma|period|full stop|question mark|exclamation (?:mark|point)|new (?:line|paragraph))\b",
+    re.IGNORECASE,
+)
 _CLOCK = re.compile(r"\d\s?[ap]\.?m\b", re.IGNORECASE)
 _WHEN = re.compile(
     r"(?:at|on|in|the|around|next|this|week|night|[ap]\.?m|o['’]clock|\d+(?:st|nd|rd|th))$",
@@ -609,13 +614,15 @@ def _correct(value: str) -> str:
         restated = _RESTATED.match(tail)
         if not restated:
             continue
-        new_words = restated.group(0).split()
+        mark = _SAID_MARK.search(tail, 0, restated.end())
+        end = mark.start() if mark else restated.end()
+        new_words = tail[:end].split()
         if not new_words or len(new_words) > 4:
             continue
         kind = _kind(new_words[0])
         if not kind:
             continue
-        rest = tail[restated.end() :]
+        rest = tail[end:]
         takes_back = _TAKES_BACK.search(marks) is not None
         if kind == "name" and (
             # "On Chrome, no Firefox", "I gave it to Priya, sorry Tom", "in Settings, make it Dark"
@@ -626,7 +633,7 @@ def _correct(value: str) -> str:
         # "Ask Priya, actually Tom, can you?", "3000, actually 3001, if it is free"
         if (not takes_back or (kind == "name" and "sorry" in marks)) and not _THEN.match(rest):
             continue
-        clock = _CLOCK.search(restated.group(0)) is not None
+        clock = _CLOCK.search(tail[:end]) is not None
         old_words = before.split(" ")
         # The corrected word is among the last few before the marker, of the same kind.
         for back in range(1, min(4, len(old_words)) + 1):

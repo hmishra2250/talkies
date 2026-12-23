@@ -21,7 +21,7 @@ function updateShortcuts() {
   } else {
     rows.push(
       ["Hands-free", "Keeps listening until you press it again", caps(binding), "twice"],
-      ["Cancel", "Use ✕ on the recording overlay; the recording stays in History", "", ""],
+      ["Cancel", "Run talkies cancel in a terminal, or give that command a shortcut in GNOME’s keyboard settings; the recording stays in History", "", ""],
       ["Voice note", "Kept in Voice notes, never pasted; press it again to save it", caps(noteKeys(), true), ""],
     );
   }
