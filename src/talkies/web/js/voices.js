@@ -28,7 +28,7 @@ function transcriptLines(segments, voices, { copy = false } = {}) {
   for (const seg of segments || []) {
     const who = speakerLabel(seg, voices);
     const last = turns[turns.length - 1];
-    if (last && last.who === who && seg.start - last.end <= 20 && last.text.length < 600) {
+    if (last && !seg.after_pause && last.who === who && seg.start - last.end <= 20 && last.text.length < 600) {
       last.text += ` ${seg.text}`;
       last.end = seg.end;
     } else {
@@ -41,7 +41,8 @@ function transcriptLines(segments, voices, { copy = false } = {}) {
       const button = copy
         ? `<button type="button" class="ln-copy" data-action="lp-copy-line" data-start="${turn.start}" data-end="${turn.end}" title="Copy this line" aria-label="Copy this line">${svg("copy")}</button>`
         : "";
-      return `<div class="ln${turn.speaker ? ` ${turn.speaker}` : ""}${tint}"${copy ? ' tabindex="-1"' : ""}><span class="who">${esc(turn.who)}<small>${fmtDur(turn.start)}</small>${button}</span><p>${esc(turn.text)}</p></div>`;
+      const gap = turn.after_pause ? pauseGap(turn.after_pause) : "";
+      return `${gap}<div class="ln${turn.speaker ? ` ${turn.speaker}` : ""}${tint}"${copy ? ' tabindex="-1"' : ""}><span class="who">${esc(turn.who)}<small>${fmtDur(turn.start)}</small>${button}</span><p>${esc(turn.text)}</p></div>`;
     })
     .join("");
 }
@@ -70,7 +71,8 @@ function updateLiveLines(lines, live, { copy = false } = {}) {
     warning.hidden = !message;
   }
   const finalHtml = transcriptLines(live.segments, live.voices, { copy });
-  const draftHtml = partialLines(live);
+  // Paused, there is nothing to hear: the last line says so.
+  const draftHtml = live.paused ? '<p class="ln-gap"><span>Paused. Nothing is being recorded.</span></p>' : partialLines(live);
   const waiting = !finalHtml && !draftHtml ? `<p class="dim">Listening. Words appear while you speak.</p>` : "";
   // Keep finalized lines and selections intact while draft words change in the same place.
   if (lines.dataset.finalHtml !== finalHtml || lines.dataset.waiting !== waiting) {

@@ -18,12 +18,12 @@ function notesPage() {
   // Something else records (a dictation, a meeting): one recording at a time.
   const other = service.state === "recording" && !recording;
   const lead = recording
-    ? "Recording a voice note. Stop to save it here."
+    ? service.paused ? "Paused. Nothing is recorded until you resume." : "Recording a voice note. Stop to save it here."
     : saving
       ? "Saving your voice note."
       : `${S.notes.length ? "" : "No voice notes yet. "}A voice note is kept here, never pasted into the app in front.`;
   const acts = recording
-    ? `<span class="clock"><span class="live-dot"></span><span data-region="note-clock">${fmtDur(noteElapsed())}</span></span><button type="button" class="btn pri" data-action="note-stop">Stop and save</button>`
+    ? `<span class="clock">${recordingDot(service.paused)}<span data-region="note-clock">${fmtDur(noteElapsed())}</span></span>${pauseButton(Boolean(service.paused))}<button type="button" class="btn pri" data-action="note-stop">Stop and save</button>`
     : `<button type="button" class="btn pri" data-action="note-start"${saving || other || S.offline || S.noteAction ? " disabled" : ""}>${saving ? "Saving…" : "Record a voice note"}</button>`;
   const head = `<div class="head"><p class="lead">${esc(lead)}</p><span class="acts">${acts}</span></div>`;
   if (!S.notes.length) return `${head}${foot}`;
@@ -44,8 +44,10 @@ function noteKeys() {
 }
 
 function noteElapsed() {
-  const started = Date.parse(S.service?.started_at || "");
-  return Number.isNaN(started) ? 0 : (Date.now() - started) / 1000;
+  const service = S.service || {};
+  if (service.paused) return service.recorded || 0;
+  const started = Date.parse(service.started_at || "");
+  return Number.isNaN(started) ? 0 : (Date.now() - started) / 1000 - (service.away || 0);
 }
 
 // The recording note's clock counts every second, between the health checks.
