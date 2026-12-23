@@ -294,7 +294,7 @@ function viewAccess() {
         return `${row("Hearing the talk key", "On Wayland, only members of the input group can. Run this in a terminal, then log out and back in:", "<span></span>")}<div class="to-run"><code>${esc(item.command)}</code><button type="button" class="btn" data-action="setup-copy" data-text="${esc(item.command)}" data-focus="copy">Copy</button></div>`;
       }
       if (item.state === "allowed") return row("Pasting into other apps", "Allowed once, for as long as you keep it", allowed);
-      const why = item.error ? `<span class="err">${esc(item.error)}</span>` : "Your desktop asks once. Choose Allow in its dialog";
+      const why = item.error ? `<span class="err">${esc(item.error)}</span>` : "Your desktop asks once. In GNOME’s dialog, turn on Allow Remote Interaction, see that the other two are on, then choose Share";
       return row("Pasting into other apps", why, item.asking ? '<span class="v">Waiting for your answer</span>' : '<button type="button" class="btn" data-action="setup-paste" data-focus="paste">Ask now</button>');
     });
     paint("step-main", `<p class="p">Wayland keeps apps from hearing keys and typing into each other. Talkies needs you to allow both.</p><div class="plain">${rows.join("")}</div>

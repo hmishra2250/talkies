@@ -366,6 +366,7 @@ setup.access = [
 await open();
 const needed = part("step-main");
 setup.access[0].log_in_again = true;
+setup.access[1].asking = true;
 S.setupAt = 0;
 await H.advance(600);
 const joined = part("step-main");
@@ -378,6 +379,11 @@ return { needed, joined, x11: setupSteps().map(([key]) => key), step: S.step };
     )
     assert "sudo usermod -aG input $USER" in result["needed"] and "Ask now" in result["needed"]
     assert "usermod" not in result["joined"] and "Log out and back in" in result["joined"]
+    # GNOME's dialog lets nobody choose Share before its first switch is on. The way through it
+    # stays in sight while the dialog is open.
+    for shown in (result["needed"], result["joined"]):
+        assert "turn on Allow Remote Interaction" in shown and "choose Share" in shown
+    assert "Waiting for your answer" in result["joined"]
     assert "access" not in result["x11"]
 
 

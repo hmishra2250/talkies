@@ -53,7 +53,7 @@ macOS asks for three permissions, each for "Talkies":
   • Accessibility     (pasting, and keeping fn and Esc to Talkies while you dictate)
   • Microphone        (asked on your first recording)
 The Talkies menu bar menu shows which are missing and opens the right System Settings pane.
-After allowing Input Monitoring or Accessibility, run
+If one is allowed and still shown as missing, macOS has not told Talkies yet: run
   talkies restart
 
 Hold fn, speak, and let go to paste. Press fn+Space for hands-free and fn to finish; Esc cancels.
