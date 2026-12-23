@@ -2312,6 +2312,8 @@ html[data-skin] .it-card .nsh + .txt, html[data-skin] .nsh-text .txt { margin-to
 .txt[class*="nsh-"] li + li { margin-top: 5px; }
 .txt[class*="nsh-"] li::marker { color: var(--ink2); }
 
+html[data-skin] .nsh .seg button[aria-pressed="true"] kbd, html[data-skin] .nsh .seg button[aria-checked="true"] kbd { color: inherit; }
+
 /* ---------- Your own lines in a write-up (typed.js) ----------
    What was typed during the call stands as typed: a pen before it, in full ink and a heavier weight.
    What the model wrote about it is indented under it, beside a thin line, and all the model's words
