@@ -10,6 +10,7 @@ from talkies import (
     gnome_window,
     injector,
     install,
+    keylayout,
     macos_notify,
     media,
     qwen,
@@ -102,6 +103,13 @@ def no_real_mute(monkeypatch):
     monkeypatch.setattr(media, "_run", refuse)
     monkeypatch.setattr(media, "_spawn", refuse)
     monkeypatch.setattr(media, "_mac_sound", refuse)
+
+
+@pytest.fixture(autouse=True)
+def us_keyboard(monkeypatch):
+    """Never read the keyboard layout of the machine running the tests: a US one."""
+
+    monkeypatch.setattr(keylayout, "current", keylayout.KeyLayout(read=dict))
 
 
 @pytest.fixture(autouse=True)

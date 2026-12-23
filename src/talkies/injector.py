@@ -23,7 +23,6 @@ SETTLE_SECONDS = 0.04
 # send what was there before).
 SUBMIT_DELAY_SECONDS = 0.15
 _RETURN_KEYCODE = 36  # kVK_Return
-_C_KEYCODE = 8  # kVK_ANSI_C
 _DELETE_KEYCODE = 51  # kVK_Delete (backspace)
 _LEFT_KEYCODE = 123  # kVK_LeftArrow
 _RIGHT_KEYCODE = 124  # kVK_RightArrow
@@ -553,15 +552,9 @@ def _mac_restore_pasteboard(board, saved: list[dict[str, object]]) -> None:
 
 
 def _post_mac_copy() -> None:
-    import Quartz
+    from .macos import send_copy
 
-    source = Quartz.CGEventSourceCreate(Quartz.kCGEventSourceStateHIDSystemState)
-    for down in (True, False):
-        event = Quartz.CGEventCreateKeyboardEvent(source, _C_KEYCODE, down)
-        # Command alone: a modifier still held for the shortcut must not join in.
-        Quartz.CGEventSetFlags(event, Quartz.kCGEventFlagMaskCommand)
-        Quartz.CGEventPost(Quartz.kCGHIDEventTap, event)
-        time.sleep(0.01)
+    send_copy()
 
 
 def active_window_id() -> str | None:
@@ -647,8 +640,11 @@ class TextInjector:
 
     def capture_target(self) -> str | None:
         if IS_MACOS:
+            from . import keylayout
             from .macos import frontmost_app
 
+            # The paste, copy or undo that may follow presses this layout's V, C or Z.
+            keylayout.current.prepare()
             return frontmost_app()[0]
         if wayland.is_wayland():
             return wayland.active_target()
