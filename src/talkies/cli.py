@@ -31,6 +31,7 @@ from .install import (
     HOTKEY,
     LAUNCH_AGENT_LABEL,
     NOTE_BINDING,
+    busy,
     install,
     install_tray,
     launch_agent_path,
@@ -810,7 +811,17 @@ def _first_run(command: str | None) -> int | None:
     if needed is None:
         return None
     if needed == "upgraded":
-        # The service still runs the version before the upgrade until it restarts.
+        # The service still runs the version before the upgrade until it restarts. Not while that
+        # would cut a recording off, or lose what is being made of one: the Mac's installer asks
+        # the same (busy). It stays to be done, by the next command that finds Talkies idle, and
+        # the window says that it waits (update_flow.Updates.waiting).
+        if busy():
+            print(
+                "Talkies was updated. The new version starts once nothing is being recorded, "
+                "transcribed or written up.",
+                file=sys.stderr,
+            )
+            return None
         subprocess.run(
             ["systemctl", "--user", "try-restart", "talkies.service"],
             check=False,

@@ -3,6 +3,9 @@
 /* Settings, Updates: this build, a check when it is clicked, and what a newer release brings.
    Nothing here reaches GitHub by itself: the service does, for "check" and "download". */
 
+// A package was upgraded while something was being recorded, transcribed or written up.
+const UPDATE_WAITS = "It starts when you next open Talkies and nothing is being recorded, transcribed or written up";
+
 const updateBusy = () => ["checking", "downloading", "installing"].includes(S.update?.state || S.service?.update?.state);
 
 // From each health answer: fetch the rest when something changed, and only while it is shown.
@@ -66,9 +69,11 @@ function updateButton(step, label, tone = "", disabled = false) {
 function updateRows() {
   const update = S.update;
   if (!update) return "";
-  const { state, release } = update;
+  const { state, release, waiting } = update;
   const row = (title, detail, action = "<span></span>", more = "", tone = "") =>
     `<div class="fr${more ? " tall" : ""}"><span><b>${title}</b>${detail ? `<span class="s${tone}" aria-live="polite">${detail}</span>` : ""}${more}</span>${action}</div>`;
+  // What was found or downloaded before the upgrade no longer matters: it is in.
+  if (waiting) return row(`Talkies ${esc(update.build)}`, `Talkies ${esc(waiting)} is installed. ${UPDATE_WAITS}`);
   const newer = ["available", "downloading", "ready", "installing"].includes(state) && release;
   const name = esc(release?.name || "");
   const answer = {
