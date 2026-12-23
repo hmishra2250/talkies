@@ -633,6 +633,9 @@ its sound is kept or not as **Settings → Meetings** says for meetings.
   asks for at most 25 seconds of sound at once (12 where the model is slow), and for none from
   the moment you start to dictate until your words are pasted. While a meeting or voice note
   records, files take at most half of the time.
+- **One language.** A Whisper that is left to hear which language is spoken decides it once for a
+  file, where speech is first heard. In a file with two languages, the other may come out
+  translated or wrong.
 - **Limits.** A file can be 4 GB and six hours long. The whole file has to arrive before it is
   read, on a disk that keeps 1 GB free; the copy is deleted once its sound has been taken out
   (115 MB an hour). For a larger video, export only its sound first.
@@ -919,6 +922,9 @@ pressed and no app is touched. Private and discarded items don't have the button
   spoken** is a second button. If you cancel the rewrite, nothing changes.
 - **Dictation comes first.** The recording goes to the model in pieces of at most 25 seconds, and
   none while you dictate, so the talk key records at once.
+- **One language,** as for [a file](#in-the-window), if a Whisper is left to hear which one you
+  speak. What is transcribed while you speak can change language as you do, so a long recording in
+  two languages may have been better the first time.
 
 A recording that failed has **Retry transcription** instead. An answer you gave to a coding agent
 can be transcribed again too, without a choice of mode and never rewritten; what the agent was
