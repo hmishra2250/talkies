@@ -45,6 +45,7 @@ from . import (
     name_cues,
     nano,
     notefile,
+    questions,
     shadow,
     speech_model,
     systap,
@@ -140,6 +141,7 @@ from .overlay import (
     mic_level,
     overlay_running,
     partial_tail,
+    pill_kind,
     publish,
     reset_pill_position,
     start_overlay,
@@ -786,6 +788,14 @@ class TalkiesService:
         self._warm_again = False  # asked to warm while a warm-up ran: once more when it ends
         self.dashboard_url: str | None = None
         self.hotkeys: HotkeyListener | None = None
+        # A coding agent's question, answered by the next dictation (behavior.mcp_ask_by_voice).
+        self.questions = questions.Questions(
+            self,
+            publish=lambda state: publish(state),
+            notify=lambda *text, **how: notify(*text, **how),
+            on_pill=pill_kind,
+            pill_running=overlay_running,
+        )
         self._last_paste: LastPaste | None = None
         self._typed: Typed | None = None  # what a spoken edit would change
         # A call the calendar confirms counts sooner (meetings.MeetingWatcher.confirm).
@@ -1260,6 +1270,8 @@ class TalkiesService:
             return False
         if self._writing_up or self._separating:
             return False
+        if self.questions.waiting:
+            return False  # a coding agent's question: its answer is about to need the model
         if self.download.running:
             return False  # its thread puts the new model in place itself
         current_time = now if now is not None else time.monotonic()
@@ -1300,6 +1312,13 @@ class TalkiesService:
         if current_time - self._last_audio_prune >= 3600:
             self.store.prune_audio(self.config.behavior.dictation_audio_retention_days)
             self._last_audio_prune = current_time
+
+    @property
+    def idle(self) -> bool:
+        """Nothing is being recorded, transcribed, pasted or edited: the pill is free."""
+
+        busy = self.active or self._finishing or self._edits
+        return not busy and not self._operation_lock.locked()
 
     def status(self) -> dict[str, Any]:
         active = self.active
@@ -1447,11 +1466,14 @@ class TalkiesService:
                 LOG.warning("Couldn't tell the call's voices apart live: %s", exc)
                 speakers = None
         self._edit_watch.set()  # the last dictation's field: one last look, then no more
-        typed = mode in {"dictation", "command"}  # the result goes into the app in front
+        # A plain dictation while a coding agent's question is up answers it, and goes to no app.
+        question = self.questions.take() if mode == "dictation" and held is None else None
+        # Otherwise the result goes into the app in front.
+        typed = mode in {"dictation", "command"} and question is None
         target_window_id = self.injector.capture_target() if typed else None
         seen = (
             context.capture(target_window_id, ocr=IS_MACOS and self.config.behavior.screen_ocr)
-            if mode == "dictation" and self.config.behavior.context_awareness
+            if mode == "dictation" and typed and self.config.behavior.context_awareness
             else None
         )
         call = self.meeting_watcher.current  # read once: the watcher thread may clear it
@@ -1473,6 +1495,7 @@ class TalkiesService:
             known_voices=known,
             context=seen,
             transform=held,
+            question=question,
             sample_rate=self.config.audio.sample_rate,
             channels=self.config.audio.channels,
             # A meeting keeps the model it started with, dictation's too (a download may replace
@@ -2355,6 +2378,7 @@ class TalkiesService:
             or {"note": "Voice note", "meeting": meeting}.get(active.mode)
             # A transform's shortcut held: the pill names it, so the user knows what follows.
             or (active.transform[0] if active.transform else None)
+            or (f"Answering {active.question.agent}" if active.question else None)
             or ("Hands-free" if active.hands_free else "Listening")
         )
         return {"kind": kind, "message": message, "started_at": active.started_at.timestamp()}
@@ -2389,6 +2413,7 @@ class TalkiesService:
         transcribe = getattr(self.transcriber, "transcribe_samples", None)
         if (
             active.mode != "dictation"
+            or active.question is not None  # the pill says whom it answers
             or not self.config.behavior.live_words
             or transcribe is None
             or self.config.audio.sample_rate != 16000
@@ -2568,6 +2593,8 @@ class TalkiesService:
         active.target_window_id = None
         active.app_name = None
         active.context = None
+        self.questions.release(active.question)  # a note answers nobody: it is asked again
+        active.question = None
         active.warning = None  # "Stopping in 10 s" was the dictation's limit
         self._write_sidecar(active)
         publish(self._recording_state())
@@ -2623,6 +2650,9 @@ class TalkiesService:
         finally:
             if self._finishing is active:
                 self._finishing = None
+            if self.active is not active:
+                # Answered by now, or never: the agent isn't left waiting.
+                self.questions.settle(active.question, cancelled=cancelled)
 
     def _save_failed_recording(
         self,
@@ -6848,9 +6878,15 @@ class TalkiesService:
                 return self._handle_unlocked(command, request)
             except (ValueError, RuntimeError, OSError) as exc:
                 return {"ok": False, "error": str(exc)}
+        if command in questions.COMMANDS:
+            # Outside the operation lock, and at once: an agent asks after its question twice a
+            # second, while the answer to it is being transcribed too.
+            return self.questions.handle(command, request)
         if command == "cancel" and not self.active and self.cancel_edit():
             # A model editing text holds the operation lock: Cancel reaches it without.
             return {"ok": True, "cancelled": "edit"}
+        if command == "cancel" and not self.active and self.questions.decline():
+            return {"ok": True, "cancelled": "question"}
         if command == "toggle":
             try:
                 request_time = float(request.get("request_time", time.monotonic()))
@@ -7261,6 +7297,7 @@ class Daemon:
             self.service.hotkeys = self.hotkeys
             # Transforms' shortcuts, on whichever listener this is (Mac tap, X11, evdev).
             self.service._apply_transform_keys()
+            self.hotkeys.question_up = self.service.questions.up
             self.hotkeys.start()
 
     def _create_hotkey_listener(self) -> HotkeyListener | None:
@@ -7459,6 +7496,7 @@ class Daemon:
                     self.service.check_recording()
                 except Exception:
                     LOG.exception("Checking the recording failed")
+                self.service.questions.tick()
                 # In this process, which goes on listening for the key: it never restarts itself.
                 try:
                     self.service.release_idle_model()

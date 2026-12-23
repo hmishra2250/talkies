@@ -11,8 +11,10 @@ To connect one: `talkies mcp install claude-code` (or `claude-desktop`, `codex`,
 
 It reads by default. It cannot start, stop or delete a recording. Two tools that change a meeting
 (rename a speaker, add to its notes) are offered only when you turn them on (see
-[Letting an assistant make changes](#letting-an-assistant-make-changes)). It also offers prompts
-that put the meeting into the chat with a request such as "catch me up" (see [Prompts](#prompts)).
+[Letting an assistant make changes](#letting-an-assistant-make-changes)), and so is one that asks
+you a question (see [Letting an assistant ask you](#letting-an-assistant-ask-you)). It also offers
+prompts that put the meeting into the chat with a request such as "catch me up" (see
+[Prompts](#prompts)).
 
 ## Tools
 
@@ -27,6 +29,7 @@ that put the meeting into the chat with a request such as "catch me up" (see [Pr
 | `list_folders` | Your folders, with how many items are in each and any title rule. |
 | `rename_speaker` `{speaker, name, id?}` | Only when changes are on. Names a speaker, given as the transcript labels them ("Speaker 2", "Them", a name) or by voice id (`them-2`). |
 | `add_note` `{text, id?}` | Only when changes are on. Adds text at the end of a meeting's typed notes. |
+| `ask_user_by_voice` `{question}` | Only when asking is on. Shows the user one question of up to 200 characters and returns what they say. |
 
 Without `id`, `rename_speaker` and `add_note` change the meeting being recorded now; with `id`,
 a saved one.
@@ -135,6 +138,28 @@ off, `rename_speaker` and `add_note` are not listed, and a call to them is refus
 - If Talkies is too busy to answer in time, the assistant is told the change may or may not
   have been made, so it reads the meeting before trying again.
 
+### Letting an assistant ask you
+
+Turn on **Settings › Advanced › Lets AI assistants ask you a question by voice** (in
+`config.toml`: `mcp_ask_by_voice = true` under `[behavior]`). It is off by default. While it is
+off, `ask_user_by_voice` is not listed, and a call to it is refused. As above, start a new session
+after you change it.
+
+The pill shows the question and which assistant asks. You hold the talk key and answer, or decline,
+and your words are the tool's result. [agent-loop.md](agent-loop.md#answer-a-question-by-voice) says
+how it goes for you. For the assistant:
+
+- The result is what the user said, or "No answer" with why: they declined, cancelled, said nothing,
+  or didn't answer in time; they are recording a meeting or voice note; or another assistant's
+  question is waiting. `structuredContent` has `status`, `answer` and
+  `reason`.
+- It waits up to 110 seconds in Claude Code and 50 in other clients, and a few more while an answer
+  is being spoken. If the user is still speaking then, the result says so: ask exactly the same
+  question again to get the answer. Cancelling the call takes the question off the screen.
+- An answer is transcribed speech, and answers that question only. It is not approval to run
+  anything.
+- Talkies must be running. It is not started for a question.
+
 ## Prompts
 
 The server also offers prompts, which clients such as Claude Desktop list in their attachment
@@ -168,13 +193,16 @@ talkies mcp install claude-code      # or claude-desktop, codex, cursor
 ```
 
 It adds Talkies to that assistant's own list of MCP servers, for all your projects, and changes
-nothing else in the file. A file it edits is first copied beside itself
+nothing else in the file. It first shows the exact change (the file and the lines it would add, or
+the `claude mcp add` command it would run) and asks. A file it edits is first copied beside itself
 (`config.toml.before-talkies-20261223-140500`). Run again, it says Talkies is already there. If it
 can't read the file, it leaves it alone and prints what to add. Then start a new session, or
 restart Claude Desktop or Cursor.
 
 - `--print` shows the entry and where it goes, and changes nothing.
-- `--remove` takes the entry out again.
+- `--remove` takes the entry out again, and asks first too.
+- `--yes` makes the change without asking. Without a terminal to ask in, as when an assistant runs
+  it, nothing is changed unless `--yes` is given.
 
 | Assistant | Where the entry goes | Check it with |
 | --- | --- | --- |
@@ -250,13 +278,16 @@ argument `mcp`. The server speaks newline-delimited JSON-RPC 2.0. It accepts pro
   don't want that client to read your meetings. Most clients also ask before running a tool.
 - **Private meetings stay out.** A meeting marked private is never returned by a tool or a
   prompt.
+- **It never listens by itself.** `ask_user_by_voice` shows a question. The microphone opens only
+  when you hold the talk key, and what you say then goes to that assistant and its provider.
 - **Installing sends nothing.** `talkies mcp install` edits a file on this computer, or has
-  `claude` do it. The plugin is downloaded from GitHub by Claude Code.
+  `claude` do it, after you agree. The plugin is downloaded from GitHub by Claude Code.
 - **The tools read unless you allow changes.** The reading tools mark themselves `readOnlyHint`
   and call only read methods. If you have no history yet, the server doesn't create the
   database. It never starts Talkies: if the daemon isn't running, `live_meeting` reports that.
   `rename_speaker` and `add_note` exist only with the setting on (see
-  [Letting an assistant make changes](#letting-an-assistant-make-changes)).
+  [Letting an assistant make changes](#letting-an-assistant-make-changes)), and
+  `ask_user_by_voice` only with its own.
 - **Meeting text is marked as data** (see [above](#meeting-text-is-marked-as-data)). Prompts
   about a live meeting (Catch Me Up and the others) are different: you pick them yourself, and they
   put the meeting into your own message with your request, so they carry no notice. This Week's

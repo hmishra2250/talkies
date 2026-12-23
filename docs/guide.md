@@ -793,12 +793,16 @@ every measurement are in [meetings.md](meetings.md).
   clients read the live meeting (and only what is new since they last looked) and your history,
   with speaker names, your notes and write-ups, and offers prompts such as "Catch me up" and "This
   week's calls". `talkies mcp install claude-code` (or `claude-desktop`, `codex`, `cursor`)
-  connects one. It can list the decisions and action items of many meetings, each with its time
+  connects one, after showing the exact change and asking. It can list the decisions and action items of many meetings, each with its time
   and quote, and a Claude Code plugin turns a call into a brief to build from. Meeting
   text reaches the assistant marked as data, not instructions. With Settings › Advanced › "Lets
   AI assistants rename speakers and add notes" on (off by default), an assistant can also
-  rename a speaker or add to a meeting's notes, never in a private or discarded one. See
-  [mcp.md](mcp.md).
+  rename a speaker or add to a meeting's notes, never in a private or discarded one. With "Lets
+  AI assistants ask you a question by voice" on (off by default), a coding agent can show you a
+  question in the pill: hold the talk key to answer, or press Esc (macOS) or **Decline**. Your
+  words go back to the agent that asked and are not pasted. Talkies never starts listening by
+  itself, and an answer never approves a permission prompt. See [mcp.md](mcp.md) and
+  [agent-loop.md](agent-loop.md).
 
 FaceTime calls aren't detected yet; record them from the menu bar.
 
@@ -1075,10 +1079,9 @@ speech model and microphone, the talk key and voice note key, **Recordings** (wh
 kept, and dictation audio for how long), **Meetings** (the speech model for meetings, what
 happens when a call starts, and how voices are told apart), **Meeting notes** (the local
 model's server and name, or the subscription's model) and **Advanced**: clipboard restore and
-its delay, whether AI assistants may rename speakers and add notes (MCP), when the speech
-model's memory is released, how Talkies records and how the speech model runs. Everything is
-saved to
-`~/.config/talkies/config.toml`, so there is nothing to edit by hand.
+its delay, whether AI assistants may rename speakers and add notes (MCP) or ask you a question
+by voice, when the speech model's memory is released, how Talkies records and how the speech
+model runs. Everything is saved to `~/.config/talkies/config.toml`, so there is nothing to edit by hand.
 
 **Advanced** applies its recording and speech model settings between recordings, never during
 one:
@@ -1264,7 +1267,8 @@ talkies import          # another dictation app's words and transcripts (--apply
 talkies export-dictionary   # your dictionary and snippets as CSV or JSON
 talkies import-wispr    # Wispr Flow's dictionary, and --history
 talkies mcp             # MCP server for Claude Code, Codex, Claude Desktop (see docs/mcp.md)
-talkies mcp install claude-code   # connect it (or claude-desktop, codex, cursor; --print, --remove)
+talkies mcp install claude-code   # connect it, after a yes (or claude-desktop, codex, cursor;
+                        # --print, --remove, --yes)
 talkies agent-waiting   # for a coding agent's hook: notify that it needs you (see docs/agent-loop.md)
 talkies dashboard       # open the window (--no-open prints the URL)
 talkies download-model  # download a speech model: auto, voices, or a model name
