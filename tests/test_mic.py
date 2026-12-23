@@ -11,7 +11,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from talkies import audio, capture, mic, systap
+from talkies import audio, capture, mic, mic_meter, systap
 from talkies.audio import AudioError
 from talkies.config import AudioConfig
 
@@ -486,3 +486,36 @@ def test_a_microphone_unplugged_mid_call_leaves_the_call_recording(
     assert np.count_nonzero(samples[:, 0]) == 1600
     assert np.count_nonzero(samples[:, 1]) > 8000
     assert [ending["input"] for ending in recorder.endings] == ["microphone"]
+
+
+# Setup's level bar
+
+
+def test_setup_hears_the_microphone_on_a_mac_without_ffmpeg(tmp_path, monkeypatch) -> None:
+    """Talkies from the disk image has no ffmpeg program: the bar listens as a recording does,
+    through the helper, else through PyAV, and says so when macOS doesn't allow it."""
+
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    monkeypatch.setattr(mic_meter, "recorder_kind", lambda _config: "native")
+    monkeypatch.setattr(capture, "DeviceSource", Device)
+    monkeypatch.setattr(mic, "FOUND_SECONDS", 30.0)
+    counting = _program(tmp_path, "talkies-mic", _counting())
+    monkeypatch.setattr(mic, "ready", lambda: counting)
+    source = mic_meter.open_microphone("USB", AudioConfig())
+    try:
+        _until(lambda: any(source.read()))
+    finally:
+        source.close()
+    assert source.process.poll() is not None  # the microphone is let go
+
+    Device.opened.clear()
+    for helper in (None, tmp_path / "gone"):
+        monkeypatch.setattr(mic, "ready", lambda helper=helper: helper)
+        assert mic_meter.open_microphone("USB", AudioConfig()).read()
+    assert Device.opened == [("USB", 16000, 1)] * 2
+
+    (tmp_path / "refused").mkdir()
+    refusing = _program(tmp_path / "refused", "talkies-mic", 'say("refused reason=denied")')
+    monkeypatch.setattr(mic, "ready", lambda: refusing)
+    with pytest.raises(mic.MicrophoneRefused, match="isn’t allowed to use the microphone"):
+        mic_meter.open_microphone("USB", AudioConfig())
