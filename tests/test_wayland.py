@@ -66,6 +66,97 @@ def test_helper_keysyms() -> None:
         wayland_helper.keysyms("ctrl+q")
 
 
+# Letters by layout, as xkeyboard-config has them: key 47 is V on a US keyboard.
+LAYOUT_KEYS = {
+    "us": {0x76: 47},
+    "us+dvorak": {0x76: 52},
+    "fr+bepo": {0x76: 22},
+    "ru": {},
+    "gr": {},
+}
+
+
+def find_letter(layout: str, keysym: int) -> int | None:
+    return LAYOUT_KEYS[layout].get(keysym)
+
+
+@pytest.mark.parametrize(
+    ("layouts", "key"),
+    [
+        (["us"], None),  # by its keysym: GNOME finds the key itself
+        (["us+dvorak", "ru"], None),
+        (["fr+bepo"], None),
+        (["ru", "us"], 47),  # no V in Russian: the key that is V in the user's other layout
+        (["ru", "gr", "us+dvorak"], 52),
+        (["ru"], 47),  # and a US keyboard's without one
+        ([], None),  # an input method, or no GNOME settings
+    ],
+)
+def test_a_layout_without_latin_letters_has_the_key_pressed_by_code(layouts, key) -> None:
+    assert wayland_helper.letter_keycode("v", layouts, find_letter) == key
+
+
+def test_the_layout_in_use_comes_first_and_an_input_method_is_left_to_gnome() -> None:
+    us, russian, pinyin = ("xkb", "us"), ("xkb", "ru"), ("ibus", "libpinyin")
+    order = wayland_helper.layouts_in_order
+    assert order([], [us, russian]) == ["us"] + ["ru"]  # never switched: the first is in use
+    assert order([russian, us], [us, russian]) == ["ru", "us"]
+    assert order([russian, pinyin, us], [us, pinyin, russian]) == ["ru", "us"]
+    assert order([pinyin, us], [us, pinyin]) == []
+    assert order([], []) == []
+
+
+class KeyPortal(wayland_helper.Portal):
+    """Only the key presses of the real one."""
+
+    def __init__(self) -> None:
+        self.session, self.xkb, self.sent = "session", None, []
+
+    def _call(self, _iface, method, args):
+        self.sent.append((method, *args[1][2:]))
+
+    def _again(self, work):
+        return work()
+
+
+def test_paste_in_a_russian_layout_presses_the_key_not_a_letter_it_lacks(monkeypatch) -> None:
+    monkeypatch.setattr(wayland_helper, "KEY_GAP_SECONDS", 0)
+    monkeypatch.setattr(wayland_helper, "XkbLayouts", lambda: SimpleNamespace(find=find_letter))
+    monkeypatch.setattr(wayland_helper, "_gnome_layouts", lambda: ["ru", "us"])
+    portal = KeyPortal()
+    portal.keys("ctrl+v")
+    assert portal.sent == [
+        ("NotifyKeyboardKeysym", 0xFFE3, 1),
+        ("NotifyKeyboardKeycode", 47, 1),
+        ("NotifyKeyboardKeycode", 47, 0),
+        ("NotifyKeyboardKeysym", 0xFFE3, 0),
+    ]
+
+
+def test_paste_goes_by_keysym_when_the_layout_cannot_be_read(monkeypatch, capsys) -> None:
+    def missing():
+        raise OSError("libxkbcommon.so.0: cannot open shared object file")
+
+    monkeypatch.setattr(wayland_helper, "KEY_GAP_SECONDS", 0)
+    monkeypatch.setattr(wayland_helper, "XkbLayouts", missing)
+    portal = KeyPortal()
+    portal.keys("ctrl+v")
+    assert [method for method, *_key in portal.sent] == ["NotifyKeyboardKeysym"] * 4
+    assert "Could not read the keyboard layout" in capsys.readouterr().err
+
+
+def test_the_real_xkbcommon_finds_letters_in_real_layouts() -> None:
+    try:
+        layouts = wayland_helper.XkbLayouts()
+        layouts._keymap("us")
+    except (OSError, ValueError) as exc:
+        pytest.skip(f"no libxkbcommon or its layouts here: {exc}")
+    keys = {name: layouts.find(name, 0x76) for name in LAYOUT_KEYS}
+    assert keys == {name: letters.get(0x76) for name, letters in LAYOUT_KEYS.items()}
+    with pytest.raises(ValueError):
+        layouts.find("no-such-layout", 0x76)
+
+
 def test_helper_offers_text_under_every_text_type() -> None:
     offer = wayland_helper.text_offer("héllo")
     assert offer["text/plain;charset=utf-8"] == "héllo".encode()
