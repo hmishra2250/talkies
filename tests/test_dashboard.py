@@ -1097,6 +1097,30 @@ def test_settings_reset_puts_the_pill_back(tmp_path: Path) -> None:
     assert service.requests == [{"command": "reset_pill"}]
 
 
+def test_settings_updates_steps_reach_the_service_only_when_clicked(tmp_path: Path) -> None:
+    service = FakeService(TranscriptStore(tmp_path / "history.sqlite3"))
+    handle = start_dashboard(service, port=0, token=TOKEN)
+    try:
+        _read_json(f"{handle.url}api/update")
+        for step in ("check", "download", "cancel", "install", "copy", "page"):
+            assert _send_json(f"{handle.url}api/update/{step}", "POST", {})["ok"] is True
+        # A page elsewhere can't start one: the key and this origin, as for every write.
+        bare = Request(f"{handle.url}api/update/install", data=b"{}", method="POST")
+        assert _status(bare)[0] in {401, 403}
+        assert _status(Request(f"{handle.url}api/update/check"))[0] in {401, 403, 404}
+    finally:
+        handle.shutdown()
+    assert [request["command"] for request in service.requests] == [
+        "update_status",
+        "update_check",
+        "update_download",
+        "update_cancel",
+        "update_install",
+        "update_copy",
+        "update_page",
+    ]
+
+
 def test_a_window_gone_mid_request_prints_no_traceback(capsys) -> None:
     from talkies import dashboard
 

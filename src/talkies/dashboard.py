@@ -70,6 +70,8 @@ MEETING_COMMANDS = {
     # The meeting or voice note being recorded: capture nothing, and go on again.
     "/api/meeting/pause": "pause",
     "/api/meeting/resume": "resume",
+    # A call that dropped and came back: join this meeting onto the one just before it.
+    "/api/meeting/join": "join_parts",
     "/api/meeting/notes": "meeting_notes",
     # Name a voice on the call while the meeting records ({"voice": "them-2", "name": "Priya"}).
     "/api/meeting/voices": "name_live_voice",
@@ -93,6 +95,7 @@ MEETING_COMMANDS = {
     "/api/note/start": "record_note",
     "/api/note/stop": "stop_note",
 }
+UPDATE_STEPS = ("check", "download", "cancel", "install", "copy", "page")  # update_flow.COMMANDS
 LOCAL_HOSTS = ("127.0.0.1", "localhost", "[::1]")
 # Every /api/ request carries the dashboard's key for this launch of the daemon in this header
 # (the health check's public answer aside). Loopback TCP has no per-user boundary: without it,
@@ -495,6 +498,7 @@ class _DashboardContext:
         edit_provider = str(getattr(behavior, "edit_provider", "local") or "local")
         shadow_provider = str(getattr(behavior, "shadow_provider", "") or "")
         offered = getattr(self.target, "option_choices", None)
+        calls = getattr(self.target, "calls", None)
         used = (
             self.store.term_counts(sorted(set(replacements.values())))
             if hasattr(self.store, "term_counts")
@@ -564,6 +568,8 @@ class _DashboardContext:
             "transform_timeout": getattr(behavior, "transform_timeout_seconds", None),
             # Settings with a value (meeting detection, retention, the notes model, ...).
             "options": option_values(config),
+            # What became of the last calls, in plain words ({"at", "text"}), newest first.
+            "calls": calls.log.recent() if calls is not None else [],
             # The recorders, devices and compute types this computer has (the rest of CHOICES
             # is the same everywhere); Settings leaves out a setting with only one.
             "choices": offered() if callable(offered) else {},
@@ -1067,6 +1073,11 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                 # Settings, Pill position: back to the default place.
                 self._send_json(self.server.context.service_call({"command": "reset_pill"}))
                 return
+            if parsed.path in {f"/api/update/{step}" for step in UPDATE_STEPS}:
+                # Settings, Updates. "check" and "download" are the clicks that reach GitHub.
+                step = parsed.path.rsplit("/", 1)[1]
+                self._send_json(self.server.context.service_call({"command": f"update_{step}"}))
+                return
             if parsed.path == "/api/model/download":
                 # Home's Download button: the one time Talkies fetches anything for speech.
                 # Settings, Meetings asks for the model chosen for meetings ("for": "meetings").
@@ -1461,6 +1472,10 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
         if path == "/api/calendar":
             # Settings' Calendar group: the source, and whether it can be read now.
             self._send_json(context.service_call({"command": "calendar_status"}))
+            return
+        if path == "/api/update":
+            # What the last check found: this asks the service, never GitHub.
+            self._send_json(context.service_call({"command": "update_status"}))
             return
         if path == "/api/learned":
             # Dictionary entries suggested by fixes made where dictations were pasted.

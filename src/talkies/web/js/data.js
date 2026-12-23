@@ -30,6 +30,7 @@ async function loadHealth() {
   else if (!S.service?.busy) S.noteRecording = false;
   const learnedRevision = S.service?.learned_revision ?? S.service?.learned ?? 0;
   if (learnedRevision !== S.appLearnedRevision && !S.appLearnedLoading) loadAppLearned(learnedRevision);
+  noteUpdate(S.service?.update);
   const download = S.service?.model_download;
   const sig = JSON.stringify([
     S.offline, S.service?.state, S.service?.mode, S.service?.paused, S.service?.busy, S.service?.permissions, S.service?.screen_recording,

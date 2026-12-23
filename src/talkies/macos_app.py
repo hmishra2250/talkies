@@ -40,6 +40,7 @@ LOG = logging.getLogger("talkies.app")
 
 SHOW_WINDOW_NOTIFICATION = "dev.talkies.app.showWindow"
 TOGGLE_LIVE_PANEL_NOTIFICATION = "dev.talkies.app.toggleLivePanel"
+CHECK_FOR_UPDATES = {"command": "update_check", "source": "menu"}
 POLL_SECONDS = 0.5
 STATUS_TIMEOUT_SECONDS = 1.5
 MAX_BACKOFF_SECONDS = 60.0
@@ -119,6 +120,7 @@ MENU_BAR_SYMBOLS: dict[str, tuple[str, str]] = {
     "transcribing": ("talkies.work", "waveform"),
     "loading": ("talkies.work", "waveform"),
     "permission": ("exclamationmark.triangle", "waveform"),
+    "call": ("record.circle", "waveform"),  # a call is on and isn't being recorded
     "starting": ("talkies.off", "waveform"),
     "stopped": ("talkies.off", "waveform"),
 }
@@ -143,6 +145,7 @@ MENU_TEXT: dict[str, tuple[str, str]] = {
     "transcribing": ("Transcribing", "Transcribing…"),
     "loading": ("Loading the speech model", "Loading the speech model…"),
     "permission": ("Talkies needs permission", "Talkies needs permission. Open the menu."),
+    "call": ("{app} call, not recorded", "{app} call, not recorded. Open the menu to record it."),
     "starting": ("Starting Talkies", "Starting Talkies…"),
     "stopped": ("Talkies isn't running", "Talkies isn't running."),
 }
@@ -194,7 +197,9 @@ def _state(
     title, tooltip = MENU_TEXT[text_key or kind]
     if app and (text_key or kind) in {"recording", "hands_free"}:
         title = f"{title} in {app}"
-    return MenuState(kind, title, tooltip=tooltip.format(key=key), **fields)
+    return MenuState(
+        kind, title.format(app=app), tooltip=tooltip.format(key=key, app=app), **fields
+    )
 
 
 def missing_permissions(status: dict[str, Any], microphone: str = "unknown") -> list[str]:
@@ -256,6 +261,9 @@ def menu_state(
         )
     if missing_permissions(status, microphone):
         return _state("permission", key=key, available=True, needs_permission=True)
+    if call := status.get("call_unrecorded"):
+        # The offer on the pill hides itself; this stays for as long as the call does.
+        return _state("call", key=key, app=str(call.get("app") or "A"), available=True)
     return _state("ready", key=key, available=True)
 
 
@@ -914,6 +922,9 @@ def menu_items(
     # works anywhere (macos.MAC_COMMAND_SHORTCUTS), as the menu's other ⌃⌘ keys do.
     add("Show Live Panel", "toggleLivePanel:", key="l", modifiers="ctrl+cmd", checked=live_panel)
     add("Shortcuts…", "openShortcuts:")
+    if "update" in status:
+        # Opens Settings at Updates. Before a check found something, it also asks GitHub.
+        add(update_label(status["update"]), "checkUpdates:")
     if "permissions" in status:
         items.append(SEPARATOR)
         granted = dict(status.get("permissions") or {})
@@ -936,6 +947,11 @@ def menu_items(
     # not, and which pushes Open at Login's check out of the check column.
     add("Quit Talkies", "quit:", key="q")
     return items
+
+
+def update_label(update: Any) -> str:
+    state = update.get("state") if isinstance(update, dict) else ""
+    return "Update Available…" if state in {"available", "ready"} else "Check for Updates…"
 
 
 def menu_font(weight: float = MENU_FONT_WEIGHT) -> Any:
@@ -1594,6 +1610,10 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
             view = info.get("view") if info else None
             self.showWindow(str(view) if view else None)
 
+        def checkUpdates_(self, _sender):  # noqa: N802
+            self.core.dispatch(dict(CHECK_FOR_UPDATES))
+            self.showWindow("settings")
+
         def downloadModel_(self, _sender):  # noqa: N802
             self.core.dispatch({"command": "download_model"})
             self.showWindow("home")
@@ -1661,7 +1681,13 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
                     item = sub.addItemWithTitle_action_keyEquivalent_(label, action, key)
                     if rest and rest[0]:
                         item.setKeyEquivalentModifierMask_(rest[0])
-                    if action in {"reload:", "openWindow:", "openSettings:", "openShortcuts:"}:
+                    if action in {
+                        "reload:",
+                        "openWindow:",
+                        "openSettings:",
+                        "openShortcuts:",
+                        "checkUpdates:",
+                    }:
                         item.setTarget_(self)
                 holder.setSubmenu_(sub)
                 main.addItem_(holder)
@@ -1672,6 +1698,7 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
                 "Talkies",
                 [
                     ("About Talkies", "orderFrontStandardAboutPanel:", ""),
+                    ("Check for Updates…", "checkUpdates:", ""),
                     None,
                     ("Settings…", "openSettings:", ","),
                     ("Shortcuts…", "openShortcuts:", ""),

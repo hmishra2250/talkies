@@ -276,7 +276,9 @@ def test_browser_audio_helper_uses_only_its_own_browser_parent(monkeypatch) -> N
     monkeypatch.setattr(
         meetings, "_bundle_id", lambda _p: "com.google.Chrome" if _p == "11" else "unrelated"
     )
-    assert current_meeting(meetings._macos_microphone_users()) is None
+    users = meetings._macos_microphone_users()
+    assert [(user.pid, user.titles) for user in users] == [(11, ())]  # not its parent's titles
+    assert classify(users[0]) is None
 
 
 @pytest.mark.parametrize(

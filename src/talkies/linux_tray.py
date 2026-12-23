@@ -58,6 +58,7 @@ from typing import Any
 
 from . import client
 from .macos_app import (
+    CHECK_FOR_UPDATES,
     POLL_SECONDS,
     AppCore,
     MenuItem,
@@ -95,6 +96,7 @@ TRAY_ICONS = {
     "talkies.work": "talkies-tray-work",
     "talkies.off": "talkies-tray-off",
     "pause.circle": "talkies-tray-work",  # its bars dimmed: the microphone is off
+    "record.circle": "talkies-tray-call",
 }
 DEFAULT_ICON = "talkies-tray"
 
@@ -627,6 +629,9 @@ class TrayIcon:
         elif action == "downloadModel:":
             self.core.dispatch({"command": "download_model"})
             self.open_window("home")
+        elif action == "checkUpdates:":
+            self.core.dispatch(dict(CHECK_FOR_UPDATES))
+            self.open_window("settings")
         elif action in WINDOW_PAGES:
             self.open_window(WINDOW_PAGES[action])
         elif action == "quit:":

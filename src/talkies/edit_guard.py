@@ -30,6 +30,7 @@ often: tests/test_edit_guard.py.
 from __future__ import annotations
 
 import re
+from bisect import bisect_left, bisect_right
 from collections import Counter
 from dataclasses import dataclass, replace
 from functools import cached_property
@@ -112,6 +113,8 @@ class Verdict:
 
 
 GOOD = Verdict()
+# The check itself failed: an edit nobody checked is held back like one that is wrong.
+UNCHECKED = Verdict(False, "unchecked", "The edit couldn’t be checked")
 
 # ---- which contract ---------------------------------------------------------------------------
 
@@ -361,6 +364,12 @@ _CUE_WORDS = frozenset(
         balki बल्कि असल
     """)
 )
+# What may stand between a fact and the "no" after it, and between the "no" and the next one:
+# "at 5 pm no at 6".
+_AFTER_A_FACT = frozenset(UNITS) | word_set("am pm o'clock baje morning evening night ko") | {
+    fold("बजे"), fold("को")
+}  # fmt: skip
+_BEFORE_A_FACT = word_set("on at by to in for the")
 # How far either side of the cue the two halves of a correction may be, in tokens.
 _REACH = 14
 # And how near the cue an ordinary word must be to have been taken back with it.
@@ -374,6 +383,17 @@ class _Cue:
     end: int  # the token after it
 
 
+def _from_to(facts: list[tuple[int, str]], start: int, end: int) -> list[tuple[int, str]]:
+    """The facts from one token up to another. Looked up, not searched for: a selected table can
+    have a thousand numbers, and as many a "no"."""
+
+    return facts[bisect_left(facts, (start,)) : bisect_left(facts, (end,))]
+
+
+def _cue_at(cue: _Cue) -> int:
+    return cue.at
+
+
 class _Comparison:
     """One edit compared with what was said. ``said`` includes the words the model was given to
     work from; ``instruction`` holds words the user asked for, so they are nobody's invention."""
@@ -384,7 +404,7 @@ class _Comparison:
         self.heard = Reading(heard) if heard else None
         self.instruction = Reading(instruction) if instruction else None
         self.known = [r for r in (self.said, self.heard, self.instruction) if r is not None]
-        self.cues = self._cues(self.said)
+        self.cues = [self._between_two(cue) for cue in self._cues(self.said)]
         if len(self.edit.negations) >= len(self.said.negations):
             # Every "नहीं" is still there: none of them was a change of mind.
             self.cues = [cue for cue in self.cues if not self._only_denies(cue)]
@@ -410,6 +430,54 @@ class _Comparison:
                 cues.append(_Cue(match.lastgroup or "weak", index, end))
         return cues
 
+    def _between_two(self, cue: _Cue) -> _Cue:
+        """ "Before Tuesday no Thursday": speech models often leave the commas out, and a "no"
+        with a day, a number or a name on one side and another of the same kind on the other is
+        a change of mind without them."""
+
+        tokens = self.said.tokens
+        if cue.kind != "weak" or tokens[cue.at].key not in {"no", "nahi", "nahin", fold("नहीं")}:
+            return cue
+        before = cue.at - 1
+        if before > 0 and tokens[before].key in _AFTER_A_FACT:
+            before -= 1
+        after = cue.end
+        if after < len(tokens) and tokens[after].key in _BEFORE_A_FACT:
+            after += 1
+        for kind, places in self._kinds.items():
+            one, two = places.get(before), places.get(after)
+            # "Rahul nahi, Priya jaayegi" says who won't: only "no" corrects a name.
+            if one and two and one != two and (kind != "name" or tokens[cue.at].key == "no"):
+                return replace(cue, kind="strong")
+        return cue
+
+    @cached_property
+    def places(self) -> dict[str, list[int]]:
+        """Where each word was said."""
+
+        places: dict[str, list[int]] = {}
+        for at, token in enumerate(self.said.tokens):
+            places.setdefault(token.key, []).append(at)
+        return places
+
+    @cached_property
+    def _kinds(self) -> dict[str, dict[int, str]]:
+        """What stands at each token of what was said, by kind."""
+
+        said = self.said
+        numbers: dict[int, str] = {}
+        starts = {number.at for number in said.numbers}
+        for number in said.numbers:
+            at = number.at
+            while number.sure and at in said.number_at and (at == number.at or at not in starts):
+                numbers[at] = min(number.readings, key=len)  # "twenty five": both of its words
+                at += 1
+        return {
+            "date": {fact.at: fact.key for fact in said.dates},
+            "number": numbers,
+            "name": {fact.at: fact.key for fact in said.names},
+        }
+
     def _only_denies(self, cue: _Cue) -> bool:
         return cue.kind == "weak" and self.said.tokens[cue.at].key in NEGATIONS
 
@@ -430,9 +498,9 @@ class _Comparison:
 
         if self.ruled_out(at, kind):
             return True
-        for cue in self.cues:
-            if not at < cue.at or cue.at - at > _REACH:
-                continue
+        for cue in self.cues[bisect_right(self.cues, at, key=_cue_at) :]:
+            if cue.at - at > _REACH:
+                break
             apart = self.sentence[cue.at] - self.sentence[at]
             if cue.kind == "scratch":
                 if apart <= 1:
@@ -497,16 +565,18 @@ class _Comparison:
         many as those, nearest first. After "Dana and Luis, no, Marco", Dana is still invited.
         With nothing of the kind after the cue, all those before it that could be meant."""
 
-        facts = self._alike.get(kind, [])
-        before = [fact for fact in facts if cue.at - _REACH <= fact[0] < cue.at]
+        before = self._between(kind, cue.at - _REACH, cue.at)
         again = {
             key
-            for place, key in facts
-            if cue.end <= place < cue.end + _REACH and not self.ruled_out(place, kind)
+            for place, key in self._between(kind, cue.end, cue.end + _REACH)
+            if not self.ruled_out(place, kind)
         }
         fresh = len(again - {key for _, key in before})
         places = [place for place, key in before if key not in again]
         return places[-fresh:] if fresh else places, fresh
+
+    def _between(self, kind: str, start: int, end: int) -> list[tuple[int, str]]:
+        return _from_to(self._alike.get(kind, []), start, end)
 
     @cached_property
     def _alike(self) -> dict[str, list[tuple[int, str]]]:
@@ -799,7 +869,108 @@ def _codes(both: _Comparison, contract: Contract) -> Verdict | None:
         ):
             continue  # "done.Thanks": two words run together
         return _added("identifier", fact.text)
+    if not (contract.lose_facts or contract.change_facts):
+        # Each once: the last of those written alike.
+        for fact in {fact.key: fact for fact in both.edit.codes}.values():
+            if (part := _part_left_out(both, fact, contract)) is not None:
+                return _lost("identifier", part)
     return None
+
+
+# "The file client.py", "a function called get_user": not a part of the name.
+_NAMING = word_set(
+    """
+        file files folder directory function method class variable constant module package script
+        component hook test field column table branch flag option command endpoint route path repo
+        named called
+    """
+)
+
+
+# After one of these comes a noun: "in api client dot py", not "to check client dot py".
+_BEFORE_A_NOUN = word_set("in inside into from of on for with by at the a an my our your this that")
+
+
+def _part_left_out(both: _Comparison, fact: Fact, contract: Contract) -> str | None:
+    """What was said of an identifier or a file's name and is not in it: "api client dot py" as
+    client.py names another file. The word beside those it is made of, said nowhere else in the
+    edit, is a part of it; so is one between them. Where other words may be used, "fix client dot
+    py" can be "repair client.py", so there the word before must be part of its noun, with no new
+    word in its place."""
+
+    said = both.said
+    if fact.key in said.text.casefold():
+        return None
+    parts = [p.casefold() for p in re.split(r"[\W_]+|(?<=[a-z])(?=[A-Z])", fact.text) if p]
+    if len(parts) < 2 or (run := _said_in_a_row(both, parts)) is None:
+        return None
+    start, end = run
+    tokens = said.tokens
+
+    def lost(at: int) -> bool:
+        key = tokens[at].key
+        return (
+            tokens[at].kind == "word"
+            and key not in FUNCTION
+            and key not in FILLER
+            and key not in SPOKEN_SYMBOLS
+            and key not in _NAMING
+            and not both.has_word(key, [both.edit], near=False)
+            and not both.taken_back(at, "word")
+        )
+
+    def beside(at: int, step: int) -> int:
+        """Past a "slash" or an "underscore" that was said."""
+
+        while 0 <= at < len(tokens) and tokens[at].key in SPOKEN_SYMBOLS - FUNCTION:
+            at += step
+        return at
+
+    first, last = beside(start - 1, -1), beside(end, 1)
+    around = list(range(start, end))
+    if contract.own_words or first != start - 1 or _noun_before(both, fact, first, contract):
+        around.append(first)
+    if "." not in fact.text and (contract.own_words or last != end):  # nothing follows ".py"
+        around.append(last)
+    gone = [at for at in around if 0 <= at < len(tokens) and lost(at)]
+    if not gone:
+        return None
+    start, end = min(start, *gone), max(end, *(at + 1 for at in gone))
+    return " ".join(token.text for token in tokens[start:end] if token.kind != "mark")
+
+
+def _noun_before(both: _Comparison, fact: Fact, at: int, contract: Contract) -> bool:
+    if contract.translate or not contract.shortest or at < 1:
+        return False  # put in another language, or cut short: "the old client.py"
+    if both.said.tokens[at - 1].key not in _BEFORE_A_NOUN:
+        return False
+    before = both.edit.tokens[fact.at - 1].key if fact.at else ""
+    return not before or before in FUNCTION or both.has_word(before, [both.said])
+
+
+def _said_in_a_row(both: _Comparison, parts: list[str]) -> tuple[int, int] | None:
+    """Where the parts of an identifier were said, one after another with little between: the
+    first token and the one after the last. The closest together, where there are several."""
+
+    tokens = both.said.tokens
+    best: tuple[int, int] | None = None
+    # Looked for around its rarest part: "get" may have been said a thousand times.
+    places = [both.places.get(part, []) for part in parts]
+    rare = min(range(len(parts)), key=lambda part: len(places[part]))
+    starts = {at - back for at in places[rare] for back in range(rare, 3 * rare + 1)}
+    for start in sorted(starts):
+        if start < 0 or tokens[start].key != parts[0]:
+            continue
+        at = start
+        for part in parts[1:]:
+            near = [token.key for token in tokens[at + 1 : at + 4]]
+            if part not in near:
+                break
+            at += 1 + near.index(part)
+        else:
+            if best is None or at + 1 - start < best[1] - best[0]:
+                best = start, at + 1
+    return best
 
 
 def _written(fact: Fact, reading: Reading) -> bool:
@@ -882,20 +1053,20 @@ def _repeated_numbers(both: _Comparison) -> Verdict | None:
         return Counter(min(n.readings, key=len) for n in reading.numbers if n.sure)
 
     before, after = counted(both.said), counted(both.edit)
+    meant = Counter(f for n in both.said.numbers for f in {*n.parts, *n.readings})
+    parts = Counter(f for n in both.edit.numbers for f in set(n.parts))
     for number in both.edit.numbers:
         figure = min(number.readings, key=len)
-        meant = sum(figure in (*other.parts, *other.readings) for other in both.said.numbers)
-        if number.sure and after[figure] > before[figure] > 0 and meant < after[figure]:
+        if number.sure and after[figure] > before[figure] > 0 and meant[figure] < after[figure]:
             return _added("number", number.text)
     for number in both.said.numbers:
         if number.sure and (both.taken_back(number.at, "number") or both.said_twice(number.at)):
             before[min(number.readings, key=len)] -= 1
     for number in both.said.numbers:
         figure = min(number.readings, key=len)
-        if number.sure and before[figure] > after[figure] > 0:
-            left = sum(figure in other.parts for other in both.edit.numbers)
-            if len(number.parts) == 1 and left < before[figure]:
-                return _lost("number", number.text)
+        lost = before[figure] > after[figure] > 0 and parts[figure] < before[figure]
+        if number.sure and lost and len(number.parts) == 1:
+            return _lost("number", number.text)
     return None
 
 
@@ -1541,26 +1712,28 @@ def _half_corrected(both: _Comparison, contract: Contract) -> Verdict | None:
 
     if contract.translate or not contract.own_words:
         return None
-    for cue in both.cues:
-        if cue.kind != "strong":
-            continue
-        said = both.said
-        for facts in (
-            [(min(n.readings, key=len), n.at) for n in said.numbers if n.sure],
-            [(fact.key, fact.at) for fact in said.dates],
-            [(fact.key, fact.at) for fact in said.names],
-        ):
-            old = [key for key, at in facts if cue.at - 5 <= at < cue.at]
-            new = [key for key, at in facts if cue.end <= at < cue.end + 4]
+    cues = [cue for cue in both.cues if cue.kind == "strong"]
+    if not cues:
+        return None
+    said = both.said
+    kinds = (
+        [(n.at, min(n.readings, key=len)) for n in said.numbers if n.sure],
+        [(fact.at, fact.key) for fact in said.dates],
+        [(fact.at, fact.key) for fact in said.names],
+    )
+    times = [Counter(key for _, key in facts) for facts in kinds]
+    left = {min(n.readings, key=len) for n in both.edit.numbers}
+    left |= {fact.key for fact in (*both.edit.dates, *both.edit.names)}
+    for cue in cues:
+        for facts, count in zip(kinds, times, strict=True):
+            old = [key for _, key in _from_to(facts, cue.at - 5, cue.at)]
+            new = [key for _, key in _from_to(facts, cue.end, cue.end + 4)]
             if not (old and new) or old[-1] == new[0]:
                 continue
             words = [token.key for token in said.tokens[cue.at : cue.end] if token.kind == "word"]
             if any(word in both.edit.keys for word in words):
                 continue
-            left = {min(n.readings, key=len) for n in both.edit.numbers}
-            left |= {fact.key for fact in (*both.edit.dates, *both.edit.names)}
-            others = sum(key == old[-1] for key, _ in facts)
-            if old[-1] in left and new[0] in left and others == 1:
+            if old[-1] in left and new[0] in left and count[old[-1]] == 1:
                 return Verdict(False, "correction", HALF_CORRECTED)
     return None
 

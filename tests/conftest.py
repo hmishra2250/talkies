@@ -23,6 +23,14 @@ from talkies import (
 )
 
 
+def pytest_configure(config):
+    """The window's tests run its scripts in node and skip without it: fine on a desk, but in CI
+    a green run would then say nothing about the window."""
+
+    if os.environ.get("CI") and shutil.which("node") is None:
+        pytest.exit("CI needs node: the window's tests would all be skipped", returncode=3)
+
+
 @pytest.fixture(autouse=True)
 def linux_platform(request, monkeypatch):
     """Run the Linux-path tests on any host; macOS tests opt out with the `macos` marker.

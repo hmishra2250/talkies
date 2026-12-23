@@ -279,6 +279,64 @@ def test_a_voice_note_can_be_paused_and_a_dictation_cannot(tmp_path, monkeypatch
     assert instance.active is None and not instance.recorder.paused
 
 
+def test_the_microphone_is_off_and_says_so_though_the_file_could_not_be_finished(
+    recording, monkeypatch
+) -> None:
+    def full(*_args, **_options):
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr("talkies.audio.wavparts.end_part", full)
+    status = recording.handle({"command": "pause"})
+    assert status["ok"] and status["paused"] and recording.recorder.process is None
+    assert recording.shown[-1]["kind"] == "paused"
+    assert recording.active.pauses.at == 2.0
+    monkeypatch.undo()
+
+
+def test_a_recorder_that_goes_on_is_not_called_paused(recording, monkeypatch) -> None:
+    clock = recording.active.clock = Clock()
+
+    def refuse():
+        raise AudioError("It didn't stop")
+
+    monkeypatch.setattr(recording.recorder, "pause", refuse)
+    assert recording.handle({"command": "pause"})["ok"] is False
+    assert recording.active.pauses.since is None
+    assert clock.said == ["pause", "resume"]  # it counts on
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.said: list[str] = []
+        self.seconds: float | None = 4.0
+
+    def pause(self) -> None:
+        self.said.append("pause")
+
+    def resume(self) -> None:
+        self.said.append("resume")
+
+    def stop(self) -> None:
+        self.said.append("stop")
+
+
+@pytest.mark.parametrize(("captured", "short"), [(4.0, None), (4.9, 0.9)])
+def test_missing_sound_is_not_hidden_by_the_silence_between_the_parts(
+    recording, captured, short
+) -> None:
+    """Two parts of 2 s, and a second of silence that nobody recorded: 5 s in the file."""
+
+    clock = recording.active.clock = Clock()
+    clock.seconds = captured
+    recording.handle({"command": "pause"})
+    recording.handle({"command": "resume"})
+    recording.handle({"command": "stop"})
+    assert clock.said == ["pause", "resume", "stop"]
+    row = recording.store.recent(1)[0]
+    kept = json.loads(row["metadata_json"]).get("audio_missing")
+    assert (kept and kept["missing_seconds"]) == short
+
+
 def test_pausing_and_resuming_twice_is_harmless(recording) -> None:
     for _ in range(2):
         assert recording.handle({"command": "pause"})["paused"]

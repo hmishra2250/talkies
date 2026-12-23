@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 from test_service import service
 
-from talkies import cleanup, hotkeys, transforms
+from talkies import cleanup, edit_guard, hotkeys, transforms
 from talkies.config import Config, config_dir, load_config
 from talkies.hotkeys import (
     KEY_PRESS,
@@ -497,6 +497,8 @@ def test_each_level_cleans_exactly_as_its_switches_do(tmp_path: Path, monkeypatc
 
     monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
     _no_local_model(monkeypatch)  # no model is asked anything below Polished
+    # What becomes of the text later isn't compared, and watching it starts a program each time.
+    monkeypatch.setattr("talkies.daemon.watch_field", lambda *_args, **_kwargs: None)
     by_switches = service(tmp_path / "switches", monkeypatch)
     if level != "standard":  # Standard: the defaults as they are, untouched
         for key, on in cleanup.LEVEL_SWITCHES[level].items():
@@ -1262,6 +1264,45 @@ def test_a_transform_that_changes_a_fact_leaves_the_selection_alone(
     metadata = json.loads(row["metadata_json"])
     assert row["text"] == "Please deliver 15 boxes to Meera." and row["status"] == "saved"
     assert metadata["guard"]["code"] == "number" and "50 boxes" not in row["metadata_json"]
+
+
+@pytest.mark.parametrize("broken", ["contract_for", "unmarked", "check"])
+@pytest.mark.parametrize("how", ["transform", "command"])
+def test_a_check_that_fails_leaves_the_selection_alone_and_says_so(
+    tmp_path: Path, monkeypatch, how, broken
+) -> None:
+    instance = service(tmp_path, monkeypatch)
+    states: list[dict] = []
+    monkeypatch.setattr("talkies.daemon.publish", states.append)
+    instance.injector.copy_selection = lambda: "hey send it"
+    _local(monkeypatch, "Please send it.")
+
+    def fail(*_args, **_kwargs):
+        raise RuntimeError("the words of the selection")
+
+    monkeypatch.setattr(edit_guard, broken, fail)
+    if broken == "contract_for":  # also called to build the prompt
+        monkeypatch.setattr("talkies.daemon.contract_for", fail)
+
+    def run():
+        if how == "transform":
+            return instance.handle({"command": "transform", "name": "Make it formal"})
+        instance.transcriber.transcribe = lambda _path: ("Make it formal.", {})
+        instance.handle({"command": "start", "mode": "command"})
+        return instance.handle({"command": "stop"})
+
+    done = run()
+    assert done["ok"] is False and done["status"] == "held" and instance.injector.value == ""
+    assert edit_guard.UNCHECKED.reason in done["error"]
+    assert (states[-1]["message"], states[-1]["detail"]) == (
+        edit_guard.KEPT,
+        edit_guard.UNCHECKED.reason,
+    )
+    assert instance.store.get(done["transcript_id"])["text"] == "Please send it."  # in History
+    # With the check off, its failure stops nothing.
+    instance.config.behavior.check_edits = False
+    done = run()
+    assert done["ok"] and instance.injector.value == "Please send it."
 
 
 def test_command_mode_holds_back_an_answer_to_the_selection(tmp_path: Path, monkeypatch) -> None:

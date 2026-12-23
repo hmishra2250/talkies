@@ -23,18 +23,27 @@ function speakerLabel(seg, voices) {
 }
 
 // ``copy``: the live panel's lines, each with a Copy button that shows on hover or a click.
-function transcriptLines(segments, voices, { copy = false } = {}) {
+// ``at``: the line a citation opened the meeting at ({ start, end, speaker }), marked.
+// ``play``: the recording was kept, and each time plays it from there.
+function transcriptLines(segments, voices, { copy = false, at = null, play = false } = {}) {
   const turns = [];
   for (const seg of segments || []) {
     const who = speakerLabel(seg, voices);
+    const hit = Boolean(at) && who === at.speaker && seg.start >= at.start && seg.end <= at.end;
     const last = turns[turns.length - 1];
     if (last && !seg.after_pause && last.who === who && seg.start - last.end <= 20 && last.text.length < 600) {
       last.text += ` ${seg.text}`;
       last.end = seg.end;
+      last.parts.push([seg.text, hit]);
     } else {
-      turns.push({ ...seg, who });
+      turns.push({ ...seg, who, parts: [[seg.text, hit]] });
     }
   }
+  // A cited line can be several segments: one mark over them all.
+  const said = (turn) => turn.parts
+    .map(([text, hit]) => (hit ? `<mark class="at">${esc(text)}</mark>` : esc(text)))
+    .join(" ")
+    .replaceAll('</mark> <mark class="at">', " ");
   return turns
     .map((turn) => {
       const tint = turn.voice ? ` ${voiceTint(turn.voice)}` : "";
@@ -42,7 +51,7 @@ function transcriptLines(segments, voices, { copy = false } = {}) {
         ? `<button type="button" class="ln-copy" data-action="lp-copy-line" data-start="${turn.start}" data-end="${turn.end}" title="Copy this line" aria-label="Copy this line">${svg("copy")}</button>`
         : "";
       const gap = turn.after_pause ? pauseGap(turn) : "";
-      return `${gap}<div class="ln${turn.speaker ? ` ${turn.speaker}` : ""}${tint}"${copy ? ' tabindex="-1"' : ""}><span class="who">${esc(turn.who)}<small>${fmtDur(turn.start)}</small>${button}</span><p>${esc(turn.text)}</p></div>`;
+      return `${gap}<div class="ln${turn.speaker ? ` ${turn.speaker}` : ""}${tint}"${copy ? ' tabindex="-1"' : ""}><span class="who">${esc(turn.who)}<small>${play ? `<button type="button" class="link" data-action="play-at" data-start="${turn.start}" aria-label="Play from ${fmtDur(turn.start)}">${fmtDur(turn.start)}</button>` : fmtDur(turn.start)}</small>${button}</span><p>${said(turn)}</p></div>`;
     })
     .join("");
 }

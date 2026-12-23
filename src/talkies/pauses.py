@@ -73,6 +73,12 @@ class Pauses:
         now = now or datetime.now().astimezone()
         return max(0.0, (now - started_at).total_seconds() - self.away(now))
 
+    @property
+    def joins(self) -> float:
+        """Seconds of silence in the file that nobody recorded: where its parts meet."""
+
+        return JOIN_SECONDS * sum(1 for gap in self.gaps if gap["at"])
+
     def finish(self, started_at: datetime) -> float:
         """The recording is being stopped, which ends a pause it was in: the seconds recorded."""
 
@@ -162,7 +168,7 @@ def pause(service: Any, publish: Callable[[dict[str, Any]], None]) -> dict[str, 
     active = _pausable(service)
     with active.pauses.changing:
         if active.pauses.since is None:
-            at = service.recorder.pause()
+            at = _stop_capturing(service, active)
             active.pauses.begin(at)
             LOG.info("Capture paused id=%s audio_s=%.1f", active.capture_id, at)
             if active.live is not None:
@@ -191,12 +197,34 @@ def resume(
                 # Said wherever it was asked from: the user believes it is recording again.
                 notify("Still paused", f"The recording couldn’t go on: {exc}", urgency="critical")
                 raise
+            if active.clock is not None:
+                active.clock.resume()
             active.pauses.end()
             away = active.pauses.gaps[-1]["seconds"]
             LOG.info("Capture resumed id=%s away_s=%.1f", active.capture_id, away)
             service._write_sidecar(active)
             publish(service._recording_state())
     return service.status()
+
+
+def _stop_capturing(service: Any, active: Any) -> float:
+    """Let go of the microphone and the call's sound: the seconds recorded so far."""
+
+    if active.clock is not None:
+        active.clock.pause()  # first, or it counts the moment the recorder takes to stop
+    try:
+        return service.recorder.pause()
+    except Exception as exc:
+        if not service.recorder.paused:
+            if active.clock is not None:
+                active.clock.resume()
+            raise
+        # Nothing is captured any more, whatever went wrong after (a full disk, as the file's
+        # part was finished). To go on saying that it records would be the worse mistake.
+        LOG.warning("Paused id=%s, but: %s", active.capture_id, exc)
+        from .store import _wav_seconds
+
+        return _wav_seconds(active.path) or 0.0
 
 
 def _pausable(service: Any) -> Any:

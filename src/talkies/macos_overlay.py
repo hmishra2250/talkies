@@ -159,6 +159,7 @@ ACTIONS = (
     "join_meeting",
     "pause",
     "resume",
+    "always_record",
 )
 
 

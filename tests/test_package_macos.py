@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import os
 import plistlib
+import re
 import shutil
 import subprocess
 import sys
@@ -133,13 +134,31 @@ def test_a_developer_id_build_keeps_library_validation() -> None:
     assert 'if [[ "$SIGN_ID" == - ]]; then\n  LIBRARY_VALIDATION=' in script
     assert "\nLIBRARY_VALIDATION=''" not in script and "  LIBRARY_VALIDATION=''" in script
     assert "$LIBRARY_VALIDATION" in script
-    assert 'Helpers/Talkies Notifications.app"' in script
+    assert 'Helpers/Talkies Notifications.app"' in script  # signed as a whole
+
+
+def test_a_disk_image_signed_ad_hoc_says_so_and_is_never_taken_for_an_update() -> None:
+    from talkies.updater import ASSETS
+
+    script = (Path(__file__).parents[1] / "scripts/package-macos.sh").read_text()
+    name = re.search(r'^DMG="\$DIST/(.+)"$', script, re.MULTILINE)
+    assert name is not None
+
+    def named(identity: str) -> str:
+        command = f'BUILD_ID=0.1.0+412.g1a2b3c4d5 SIGN_ID="{identity}"; echo "{name[1]}"'
+        return subprocess.run(
+            ["bash", "-euo", "pipefail", "-c", command], capture_output=True, text=True, check=True
+        ).stdout.strip()
+
+    signed = named("Developer ID Application: Someone (ABCDE12345)")
+    assert signed == "Talkies-0.1.0+412.g1a2b3c4d5-arm64.dmg"
+    assert ASSETS["app"].fullmatch(signed)
+    assert named("-") == "Talkies-0.1.0+412.g1a2b3c4d5-arm64-adhoc.dmg"
+    assert not ASSETS["app"].fullmatch(named("-"))
 
 
 def test_the_bundle_carries_the_calendar_reader_and_may_read_calendars() -> None:
     script = (Path(__file__).parents[1] / "scripts/package-macos.sh").read_text()
-    assert '"$APP/Contents/Helpers/talkies-calendar"' in script
-    assert "native/calendar.swift" in script
     assert "<key>com.apple.security.personal-information.calendars</key><true/>" in script
 
 

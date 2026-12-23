@@ -20,36 +20,23 @@ def _pcm(*samples: int) -> bytes:
 # ---- choosing a recorder ----------------------------------------------------------------------
 
 
-def test_the_ffmpeg_binary_records_where_there_is_one() -> None:
-    def which(_name):
-        return "/opt/homebrew/bin/ffmpeg"
-
-    assert recorder_kind(AudioConfig(), environ={}, which=which, macos=True) == "ffmpeg"
-    assert recorder_kind(AudioConfig(), environ={}, which=which, macos=False) == "ffmpeg"
+def test_a_mac_records_with_talkies_own_helper_and_linux_with_ffmpeg() -> None:
+    # An ffmpeg program on the Mac makes no difference: it loses a tenth of the sound there.
+    assert recorder_kind(AudioConfig(), environ={}, macos=True) == "native"
+    assert recorder_kind(AudioConfig(), environ={}, macos=False) == "ffmpeg"
 
 
-def test_a_mac_without_ffmpeg_records_with_pyav() -> None:
-    def which(_name):
-        return None
-
-    assert recorder_kind(AudioConfig(), environ={}, which=which, macos=True) == "pyav"
-    # Linux has no avfoundation: it keeps the binary (and its "ffmpeg is required" error).
-    assert recorder_kind(AudioConfig(), environ={}, which=which, macos=False) == "ffmpeg"
-
-
-def test_the_recorder_can_be_chosen_for_testing() -> None:
-    def which(_name):
-        return "/opt/homebrew/bin/ffmpeg"
-
+def test_another_recorder_records_only_when_it_is_chosen() -> None:
     environ = {"TALKIES_RECORDER": "pyav"}
-    assert recorder_kind(AudioConfig(), environ=environ, which=which, macos=True) == "pyav"
+    assert recorder_kind(AudioConfig(), environ=environ, macos=True) == "pyav"
     config = AudioConfig(recorder="ffmpeg")
-    assert recorder_kind(config, environ={}, which=lambda _n: None, macos=True) == "ffmpeg"
+    assert recorder_kind(config, environ={}, macos=True) == "ffmpeg"
     # The environment wins over the config file; an unknown value means automatic.
     environ = {"TALKIES_RECORDER": "PyAV"}
-    assert recorder_kind(config, environ=environ, which=which, macos=True) == "pyav"
+    assert recorder_kind(config, environ=environ, macos=True) == "pyav"
     environ = {"TALKIES_RECORDER": "sox"}
-    assert recorder_kind(AudioConfig(), environ=environ, which=which, macos=True) == "ffmpeg"
+    assert recorder_kind(AudioConfig(), environ=environ, macos=True) == "native"
+    assert recorder_kind(AudioConfig(), environ=environ, macos=False) == "ffmpeg"
 
 
 def test_make_recorder_builds_the_chosen_one(monkeypatch) -> None:

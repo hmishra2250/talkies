@@ -15,7 +15,7 @@ import numpy as np
 import pytest
 from test_service import service
 
-from talkies import decode, files
+from talkies import daemon, decode, files
 
 RATE = 16000
 
@@ -326,11 +326,29 @@ def test_the_name_never_becomes_a_path(talkies) -> None:
     assert path.name == f"{added['id']}.mp4"
 
 
-def test_what_a_crash_left_is_deleted_at_the_next_start(talkies) -> None:
+def test_what_a_crash_left_is_deleted_before_the_window_can_add_more(talkies, monkeypatch) -> None:
     talkies.files.folder.mkdir(parents=True, exist_ok=True)
     (talkies.files.folder / "left.mp4").write_bytes(b"sound")
-    files.FileJobs(talkies, talkies.files.folder)
-    assert not talkies.files.folder.exists()
+
+    def start_dashboard(*_args, **_options):
+        assert not talkies.files.folder.exists()
+        return SimpleNamespace(url="", server=SimpleNamespace(server_address=("127.0.0.1", 1)))
+
+    monkeypatch.setattr(daemon, "start_dashboard", start_dashboard)
+    for name in ("write_dashboard_token", "write_dashboard_port"):
+        monkeypatch.setattr(daemon, name, lambda _: None)
+    served = daemon.Daemon(service=talkies)
+    served._open_dashboard()
+    assert served.dashboard is not None
+
+
+def test_a_second_talkies_leaves_the_files_of_the_first(talkies) -> None:
+    talkies.files.folder.mkdir(parents=True, exist_ok=True)
+    mine = talkies.files.folder / "mine.mp4"
+    mine.write_bytes(b"sound")
+    second = daemon.TalkiesService(talkies.config)
+    assert second.files.folder == talkies.files.folder
+    assert mine.exists()
 
 
 def test_the_model_stays_and_an_update_waits_while_a_file_is_transcribed(talkies) -> None:

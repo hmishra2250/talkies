@@ -484,6 +484,30 @@ class OneWordTranscriber(FakeTranscriber):
         return "hello", {"model": "fake"}
 
 
+@pytest.mark.parametrize(
+    ("mode", "cancelled", "read"),
+    [("dictation", False, True), ("dictation", True, False), ("note", False, False)],
+)
+def test_the_keyboard_layout_is_read_as_the_key_goes_up(
+    tmp_path: Path, monkeypatch, mode, cancelled, read
+) -> None:
+    """Long after its start, a dictation's paste would wait for a new reading: the
+    transcription hides it instead."""
+
+    from talkies import daemon, keylayout
+
+    instance = service(tmp_path, monkeypatch)
+    instance.start(mode)
+    heard = instance.transcriber.transcribe
+    seen = []
+    layout = SimpleNamespace(prepare=lambda: seen.append("read"))
+    monkeypatch.setattr(keylayout, "current", layout)
+    monkeypatch.setattr(daemon, "IS_MACOS", True)
+    instance.transcriber.transcribe = lambda *a, **k: seen.append("transcribe") or heard(*a, **k)
+    instance.stop(cancelled=cancelled)
+    assert seen[:1] == (["read"] if read else ["transcribe"])
+
+
 class RefusingInjector(FakeInjector):
     def __init__(self, error: Exception) -> None:
         super().__init__()
@@ -3619,6 +3643,29 @@ def test_a_failed_transcription_stores_the_recording_length(tmp_path: Path, monk
         instance.stop()
     [failed] = instance.store.search(status="failed")
     assert 1.0 <= failed["duration_seconds"] < 1.2
+
+
+@pytest.mark.parametrize("mode", ["meeting", "note"])
+def test_a_no_to_the_microphone_question_is_said_while_it_records(
+    tmp_path: Path, monkeypatch, mode: str
+) -> None:
+    instance = service(tmp_path, monkeypatch)
+    notes: list[tuple[str, str]] = []
+    monkeypatch.setattr("talkies.daemon.publish", lambda _event: None)
+    monkeypatch.setattr(
+        "talkies.daemon.notify", lambda title, body="", **_k: notes.append((title, body))
+    )
+    instance.recorder.endings = []
+    instance.handle({"command": "start", "mode": mode})
+    begun = instance.active.started_at.timestamp()
+    instance.recorder.refusal = "Not allowed. Turn it on in Settings."
+    instance.recorder.endings.append({"input": "microphone", "at": None, "error": "refused"})
+    instance.check_recording(now=begun + 2.0)
+    instance.check_recording(now=begun + 3.0)
+    said = [body for title, body in notes if title == "Talkies can’t use the microphone"]
+    going_on = " The call is still being recorded." if mode == "meeting" else ""
+    assert said == ["Not allowed. Turn it on in Settings." + going_on]
+    assert not [title for title, _ in notes if title == "Your microphone stopped"]
 
 
 def test_a_meeting_says_when_the_microphone_stopped(tmp_path: Path, monkeypatch) -> None:
