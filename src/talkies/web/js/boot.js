@@ -87,4 +87,5 @@ function boot() {
 }
 
 if (panelView) bootPanel();
+else if (lookView) bootLook();
 else boot();

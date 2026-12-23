@@ -22,6 +22,7 @@ const SETTING_WORDS = {
   pill_position: "overlay bubble indicator move drag location",
   paste: "insert type clipboard copy",
   paste_where: "focus window switch cursor",
+  look_over: "review check ramble long blocks think out loud before agent prompt",
   fit_cursor: "spacing capital punctuation full stop period",
   readable_terminals: "claude code codex terminal ghostty iterm pasted text collapse",
   voice_routing: "switch app send to slack",

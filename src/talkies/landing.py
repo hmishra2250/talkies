@@ -200,6 +200,7 @@ class Held:
     copied: bool = False  # not in History, and left on the clipboard instead
     words_missing: bool = False  # some may be, which is said once it is pasted
     cancelled: bool = False  # by Esc or the pill: only its Undo pastes it
+    look: bool = False  # it waits to be looked over first (look_over.py)
 
     @property
     def is_kept(self) -> str:

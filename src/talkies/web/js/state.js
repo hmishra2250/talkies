@@ -153,8 +153,10 @@ function route() {
   // from Settings and Home and goes back to whichever it was, nor "todos", "day" and "year", which Home opens.
   const from = S.page;
   const opened = key.match(/^meeting-(\d+)$/); // a past meeting's own page
-  S.page = opened ? "meeting" : NAV.some((n) => n[0] === key) || key === "live" || OTHER_PAGES.includes(key) ? key : "home";
+  const looked = key.match(/^look-(\d+)$/); // a dictation to look over, from the pill (Linux)
+  S.page = opened ? "meeting" : looked ? "history" : NAV.some((n) => n[0] === key) || key === "live" || OTHER_PAGES.includes(key) ? key : "home";
   if (opened) meetingAt(Number(opened[1]));
+  if (looked) openLook(Number(looked[1]));
   S.editing = false;
   S.clearing = false;
   // An item opened from another page (Home's Recent, a meeting) opens as its own page when the

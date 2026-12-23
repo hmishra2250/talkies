@@ -42,6 +42,7 @@ LOG = logging.getLogger("talkies.app")
 SHOW_WINDOW_NOTIFICATION = "dev.talkies.app.showWindow"
 TOGGLE_LIVE_PANEL_NOTIFICATION = "dev.talkies.app.toggleLivePanel"
 TOGGLE_PANEL_NOTIFICATION = "dev.talkies.app.togglePanel"
+LOOK_OVER_NOTIFICATION = "dev.talkies.app.lookOver"
 CHECK_FOR_UPDATES = {"command": "update_check", "source": "menu"}
 POLL_SECONDS = 0.5
 STATUS_TIMEOUT_SECONDS = 1.5
@@ -1246,6 +1247,16 @@ def post_toggle_panel() -> None:
     )
 
 
+def post_look_over(transcript_id: int) -> None:
+    """The same for the card on which a long dictation is looked over (macos_look)."""
+
+    from Foundation import NSDistributedNotificationCenter
+
+    NSDistributedNotificationCenter.defaultCenter().postNotificationName_object_userInfo_deliverImmediately_(  # noqa: E501
+        LOOK_OVER_NOTIFICATION, str(runtime_dir()), {"id": transcript_id}, True
+    )
+
+
 def _activate_running_app(path: Path | None = None) -> None:
     """Bring the running app forward. The process asking was just launched by the user (from
     Spotlight, Finder or the Dock), so macOS lets it pass activation on; the running app can't
@@ -1561,6 +1572,7 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
             self.live_panel = None  # macos_live_panel, made when first shown
             self.panel_meeting = None  # the meeting the last status had (meeting_started)
             self.panel = None  # macos_panel, made ready once Talkies answers
+            self.look = None  # macos_look, made when a long dictation is offered to look over
             return self
 
         def applicationDidFinishLaunching_(self, _note):  # noqa: N802
@@ -1595,6 +1607,13 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
                 self,
                 "togglePanelNotification:",
                 TOGGLE_PANEL_NOTIFICATION,
+                notification_object,
+                suspension_immediately,
+            )
+            NSDistributedNotificationCenter.defaultCenter().addObserver_selector_name_object_suspensionBehavior_(  # noqa: E501
+                self,
+                "lookOverNotification:",
+                LOOK_OVER_NOTIFICATION,
                 notification_object,
                 suspension_immediately,
             )
@@ -1650,6 +1669,8 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
                 self.tickLivePanel(status)
                 if self.panel is not None or status.get("panel_key"):
                     self.findPanel().refresh(*self.livePanelSource())
+                if self.look is not None or status.get("look"):
+                    self.lookPanel().ready(status.get("look"), *self.livePanelSource())
             except Exception:
                 LOG.exception("Menu bar refresh failed")
 
@@ -1775,6 +1796,20 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
 
         def togglePanelNotification_(self, _note):  # noqa: N802
             self.findPanel().toggle(*self.livePanelSource())
+
+        def lookOverNotification_(self, note):  # noqa: N802
+            info = note.userInfo() if note is not None else None
+            if info and info.get("id") is not None:
+                self.lookPanel().show(int(info["id"]), *self.livePanelSource())
+
+        @objc.python_method
+        def lookPanel(self):
+            if self.look is None:
+                from .macos_look import look_class
+
+                self.look = look_class().alloc().init()
+                self.look.owner = self
+            return self.look
 
         @objc.python_method
         def findPanel(self):

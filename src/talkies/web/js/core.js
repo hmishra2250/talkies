@@ -120,6 +120,9 @@ if (compactView) root.dataset.compact = "1";
 // panel=1: the panel over any app (macos_panel.py): the palette alone, the whole of its window.
 const panelView = params.get("panel") === "1";
 if (panelView) root.dataset.panel = "1";
+// look=1: a long dictation looked over before it is pasted (macos_look.py): look.js alone.
+const lookView = params.get("look") === "1";
+if (lookView) root.dataset.look = "1";
 
 // Phone width: History shows the list alone, and a row opens its own page with Back.
 const phone = typeof window.matchMedia === "function" ? window.matchMedia("(max-width: 639px)") : null;

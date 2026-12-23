@@ -45,6 +45,7 @@ SETTINGS = (
     "fit_cursor",
     "readable_terminals",
     "paste_where",
+    "look_over",
     "dictation_text",
     # Not context_awareness, the sixth of the cleanup's: it reads what is on the screen.
     "remove_fillers",

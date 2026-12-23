@@ -479,7 +479,7 @@ function detailCard(item) {
     ? `<div class="lines">${transcriptLines(segments, item.metadata?.voices, { at: at?.kind === "said" ? at : null, play: Boolean(item.audio_path) })}</div>`
     : `<div class="txt lit-in" data-said="${item.id}">${(at?.kind === "text" ? markQuote(item.text, at.quote) : body) || '<span class="dim">No speech</span>'}</div>`;
   if (segments.length) note = voicesNote(item) + speakersCard(item);
-  return card(`${fileNote(item)}${summary}${mine}${summary || mine ? '<div class="sect">Transcript</div>' : ""}${text}${segments.length ? "" : pausesNote(item)}${inputsEnded(item)}${audioMissing(item)}${discarded}${callParts(item)}${note}${projectNote(item)}${learnedCard(item)}
+  return card(`${fileNote(item)}${summary}${mine}${summary || mine ? '<div class="sect">Transcript</div>' : ""}${text}${lookLine(item)}${segments.length ? "" : pausesNote(item)}${inputsEnded(item)}${audioMissing(item)}${discarded}${callParts(item)}${note}${projectNote(item)}${learnedCard(item)}
     ${player(item)}${factsLine(item)}${item.metadata?.model_notice ? `<p class="why">${esc(item.metadata.model_notice)}.</p>` : ""}${compareCard(item)}${shadowCard(item)}
     ${long ? sendShown(item) : ""}
     ${long && (!kept || localNotes()) ? writeUpRow(item.id, { privateOnly: kept }) : ""}

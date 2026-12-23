@@ -244,6 +244,15 @@ def test_only_a_held_pill_has_a_second_button() -> None:
     assert content.second == "" and content.action == "undo_paste"
 
 
+def test_a_long_dictation_is_undone_or_looked_over() -> None:
+    state = {"kind": "done", "message": "212 words", "detail": "→ Ghostty"}
+    state |= {"action": "undo_paste", "second_action": "look_over"}
+    content = pill_content(state)
+    assert (content.action, content.second) == ("undo_paste", "look_over")
+    assert content.second_text == "Look it over"
+    assert names(layout(state))[-1] == "second"
+
+
 def test_a_paused_dictation_offers_to_go_on_and_to_finish() -> None:
     state = {
         **{"kind": "paused", "message": "Paused", "detail": "0:42"},

@@ -30,6 +30,9 @@ async function onClick(event) {
     case "read-out":
       await readOut(item);
       break;
+    case "look-over":
+      if (item) await openLook(item.id);
+      break;
     case "reconnect":
       await refreshAll();
       break;
