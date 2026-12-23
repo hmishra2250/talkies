@@ -1381,9 +1381,14 @@ def _restart_linux(*, force: bool = False) -> int:
 def _restart_macos() -> int:
     bundle = _app_bundle()
     again = "or quit Talkies from its menu and open it again."
-    if bundle is None and launch_agent_path().exists():  # no menu: what this command would do
-        agent = f"{launchd_domain()}/{LAUNCH_AGENT_LABEL}"
-        again = f"or run `launchctl kickstart -k {agent}` to restart it all the same."
+    if launch_agent_path().exists():
+        # The agent from before the app is what runs, and has no menu: installing takes it out,
+        # and one that was refused because it is busy has built the app all the same.
+        again = (
+            f"or run `launchctl kickstart -k {launchd_domain()}/{LAUNCH_AGENT_LABEL}` to restart "
+            "it all the same. That cuts off a recording under way, whose sound comes back at the "
+            "next start (what else it is working on may be lost)."
+        )
     if not _end_service(again):
         return 1
     if bundle is None:

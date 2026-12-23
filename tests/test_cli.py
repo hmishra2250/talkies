@@ -727,13 +727,18 @@ def test_restart_on_a_mac_says_when_talkies_is_busy_and_leaves_it(mac_restart, c
 
 
 @pytest.mark.macos
-def test_restart_on_a_mac_names_a_way_out_where_talkies_has_no_menu(mac_restart, capsys) -> None:
+@pytest.mark.parametrize("app", [False, True])  # True: `talkies install` was refused, as it hangs
+def test_restart_on_a_mac_names_a_way_out_where_talkies_has_no_menu(
+    mac_restart, capsys, app
+) -> None:
     # The background agent from before the app, whose service hangs: it would refuse for ever.
-    hangs = {"busy": "Talkies does not answer", "app": False, "agent": True}
-    assert mac_restart(ENDS, **hangs) == (1, [])
+    assert mac_restart(ENDS, busy="Talkies does not answer", app=app, agent=True) == (1, [])
     said = capsys.readouterr().err
     assert "its menu" not in said
     assert "run `launchctl kickstart -k gui/" in said and "/dev.talkies.daemon` to restart" in said
+    # The same advice is given while it records.
+    assert "cuts off a recording under way, whose sound comes back" in said
+    assert "what else it is working on may be lost" in said
 
 
 @pytest.mark.macos
