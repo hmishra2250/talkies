@@ -19,6 +19,9 @@ from typing import Any, NamedTuple
 
 MOST = 40  # texts, of all the window's steps back and forth
 COLUMNS = ("text", "raw_text", "edited_at")
+# What the user sets, or has written, beside the text: taking a text back never touches it. A new
+# transcription takes a while, and the note may be made private or given a title meanwhile.
+BESIDE = {"private", "title", "notes", "note_times", "chat_thread", "sends", "shapes"}
 CHANGED = "Its text has changed since, so it was left as it is"
 GONE = "That can’t be taken back any more"
 
@@ -54,7 +57,11 @@ class Replaced:
         if before is None or after is None or before["text"] == after["text"]:
             return ""
         was, now = _about(before), _about(after)
-        changed = [key for key in {*was, *now} if was.get(key) != now.get(key)]
+        changed = [
+            key
+            for key in {*was, *now} - BESIDE
+            if was.get(key) != now.get(key) and not key.startswith("summary")
+        ]
         return self._add(
             Swap(
                 int(before["id"]),

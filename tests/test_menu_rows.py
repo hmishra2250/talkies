@@ -315,3 +315,23 @@ def test_the_linux_tray_has_the_same_rows() -> None:
     assert item_id(bus, "Join and Record")
     click(bus, "Join and Record")
     assert daemon.requests[-1] == {"command": "join_meeting", "event": "that one"}
+
+
+def test_a_discarded_dictation_is_out_of_the_menu(tmp_path, monkeypatch) -> None:
+    """Its words were thrown away: the menu bar, which anyone looking on can read, drops them."""
+
+    instance = service(tmp_path, monkeypatch)
+    kept, gone = (
+        instance.store.save(
+            mode="dictation",
+            text=text,
+            audio_path=None,
+            note_path=None,
+            metadata={},
+            status="pasted",
+        )
+        for text in ("See you at noon", "I am going to resign on Monday")
+    )
+    instance.store.set_status(gone, "cancelled")
+    said = instance.handle({"command": "status", "menu": True})["menu"]["said"]
+    assert [row["id"] for row in said] == [kept]

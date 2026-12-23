@@ -84,7 +84,9 @@ class Rows:
                 if seen != self._seen:
                     keys = ("id", "text", "app_name", "created_at", "metadata_json")
                     self._rows = [
-                        {key: row.get(key) for key in keys} for row in self._read(EVER, AT_MOST)
+                        {key: row.get(key) for key in keys}
+                        for row in self._read(EVER, AT_MOST)
+                        if row.get("status") != "cancelled"  # discarded: out of sight here too
                     ]
                     self._seen = seen
             except (OSError, sqlite3.Error):
