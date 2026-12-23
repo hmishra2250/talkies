@@ -197,12 +197,42 @@ def test_history_says_when_another_rewrite_went_in_unchecked_by_a_guess(
         + f"""
 const note = "Not checked against your words: this rewrite writes something new.";
 const place = `${{pageLabel("settings")}} › {group}`;
-const link = `data-page-link="settings">See its instruction in ${{place}}<`;
+const link = `"settings" data-group="{group}">See its instruction in ${{place}}<`;
 return {{ note: page().includes(note), link: page().includes(link),
   change: page().includes("Change that") }};
 """,
     )
     assert result == {"note": True, "link": True, "change": False}  # nothing to choose there
+
+
+def test_a_link_to_a_group_of_settings_opens_it_there_once(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        SETTINGS
+        + """
+const went = [];
+const find = nodes.page.querySelector.bind(nodes.page);
+nodes.page.querySelector = (selector) => {
+  const found = find(selector);
+  if (found) found.scrollIntoView = () => went.push(selector);
+  return found;
+};
+const dataset = { pageLink: "settings", group: "Rewrite by app" };
+await onClick({ target: { closest: (sel) => (sel === "[data-page-link]" ? { dataset } : null) } });
+await H.advance(0);
+const linked = { page: S.page, to: [...new Set(went)] };
+went.length = 0;
+go("home");
+await H.advance(0);
+go("settings"); // from the sidebar: at the top, as ever
+await H.advance(0);
+return { linked, later: went.length };
+""",
+    )
+    assert result == {
+        "linked": {"page": "settings", "to": ['[data-region="group Rewrite by app"]']},
+        "later": 0,
+    }
 
 
 def test_history_says_when_a_transform_of_a_selection_went_in_unchecked(tmp_path: Path) -> None:

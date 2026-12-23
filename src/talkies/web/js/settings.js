@@ -120,6 +120,11 @@ function settingsPage() {
     ],
   ]);
   return `<div class="form">
-    ${groups.map(([title, rows, note]) => `<div class="sh"><h2>${title}</h2></div><div class="grp">${rows.join("")}</div>${note ? `<p class="note">${note}</p>` : ""}`).join("")}
+    ${groups.map(([title, rows, note]) => `<div class="sh" data-region="group ${title}"><h2>${title}</h2></div><div class="grp">${rows.join("")}</div>${note ? `<p class="note">${note}</p>` : ""}`).join("")}
     <p class="note">${privacyNote(settings)} Changes here apply at once, or at the next recording where Settings says so: a recording under way keeps the recorder, sample rate and speech model it started with.</p></div>`;
+}
+
+// A link to one group (data-group beside data-page-link) opens Settings there, not at the top.
+function showGroup() {
+  if (S.group) region(`group ${S.group}`)?.scrollIntoView?.({ block: "start" });
 }

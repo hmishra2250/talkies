@@ -5,6 +5,7 @@
 async function onClick(event) {
   const link = event.target.closest("[data-page-link]");
   if (link) {
+    S.group = link.dataset.group || "";
     go(link.dataset.pageLink);
     return;
   }

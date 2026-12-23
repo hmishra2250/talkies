@@ -88,6 +88,7 @@ const S = {
   updateSig: "",
   updateAsked: null, // when the menu last asked to check: Settings scrolls to the answer
   updateScroll: 0, // until when it does (Date.now), while the groups above still load
+  group: "", // the group of Settings a link asked for, until Settings has loaded
   speech: null, // Settings' language, speech model and microphone choices (/api/speech)
   speechPending: null, // { key, value }: a choice that needs a download, waiting for a click
   // Rewrite by app: the app chosen and the instruction typed, kept across redraws of Settings;
@@ -142,6 +143,8 @@ function route() {
   mountPage();
   renderHeader();
   renderBanner(); // a call being on is said on every page but the Meetings page
+  if (S.page === "settings") showGroup();
+  else S.group = "";
   load(S.page);
 }
 
@@ -217,6 +220,10 @@ async function load(page, { fresh = false } = {}) {
   if (S.page === page) {
     updatePage();
     renderHeader();
-    if (page === "settings") showUpdates();
+    if (page === "settings") {
+      showUpdates();
+      showGroup(); // again, as the groups above it may have grown
+      S.group = "";
+    }
   }
 }

@@ -338,5 +338,6 @@ function uncheckedNote(rewrite) {
   if (rewrite.guessed !== "new") return "";
   const unchecked = (what, link) => ` Not checked against your words: this ${what} writes something new. <button type="button" class="link" ${link}</button>`;
   if (rewrite.kind === "mode") return unchecked("mode", `data-action="mode-show" data-name="${esc(rewrite.name)}">Change that`);
-  return unchecked("rewrite", `data-page-link="settings">See its instruction in ${esc(pageLabel("settings"))} › ${rewrite.name ? "Transforms" : "Rewrite by app"}`);
+  const group = rewrite.name ? "Transforms" : "Rewrite by app";
+  return unchecked("rewrite", `data-page-link="settings" data-group="${group}">See its instruction in ${esc(pageLabel("settings"))} › ${group}`);
 }
