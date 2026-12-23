@@ -29,7 +29,7 @@ from typing import Any
 
 from .diarize import combined, similarity
 from .live import wav_data_offset
-from .meetings import MEET_ROOM, MeetingSignal
+from .meetings import MEET_APP, MEET_ROOM, MeetingSignal
 from .store import TranscriptStore
 
 LOG = logging.getLogger(__name__)
@@ -66,7 +66,7 @@ def room_of(signal: MeetingSignal | None) -> str:
     if MEET_ROOM.search(title):
         code = _ROOM.search(title)
         return code[0].casefold() if code else ""
-    name = re.sub(r"^(?:Google\s+)?Meet\s+[-–—]\s+", "", title, flags=re.I)
+    name = re.sub(MEET_APP + r"(?:Google\s+)?Meet\s+[-–—]\s+", "", title, flags=re.I)
     return re.split(r"\s+[-–—]\s+", name)[0].strip().casefold()
 
 

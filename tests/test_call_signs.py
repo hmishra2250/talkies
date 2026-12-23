@@ -369,6 +369,9 @@ def _linux(monkeypatch, *, mic: list[dict], out: list[dict], titles: tuple[str, 
     [
         ("chromium", "RecordStream", "Meet - Weekly sync - Chromium"),
         ("firefox", "Meet - Weekly sync", "Meet - Weekly sync — Mozilla Firefox"),
+        # Installed as an app: its name comes first, and such a call was only ever offered.
+        ("chrome", "RecordStream", "Google Meet - Meet - Weekly sync"),
+        ("chrome", "RecordStream", "Google Meet - Meet - abc-defg-hij"),
     ],
 )
 def test_a_named_meet_room_is_recognised_on_linux(monkeypatch, binary, stream, title) -> None:
@@ -379,7 +382,17 @@ def test_a_named_meet_room_is_recognised_on_linux(monkeypatch, binary, stream, t
     assert found is not None and found.app == "Google Meet"
 
 
-@pytest.mark.parametrize("title", ["Meet - Google Search", "Meet - Home", "Meet - Help Center"])
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Meet - Google Search",
+        "Meet - Home",
+        "Meet - Help Center",
+        "Google Meet",
+        "Google Meet - Meet",
+        "Google Meet - Meet - Home",
+    ],
+)
 def test_pages_about_meet_are_no_rooms(monkeypatch, title) -> None:
     _linux(monkeypatch, mic=[_stream(1, 42, "chrome", "RecordStream")], out=[], titles=(title,))
     assert meetings.current_meeting(meetings._linux_microphone_users()) is None

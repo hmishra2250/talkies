@@ -509,6 +509,18 @@ def test_two_zoom_calls_in_a_row_stay_two_and_can_be_joined_by_hand(tmp_path, mo
     assert kept.exists()  # joined by hand: they may have written in it
 
 
+def test_two_rooms_of_meet_as_an_app_are_two_meetings(tmp_path, monkeypatch) -> None:
+    """Every room of it was the room "meet", so the second call was joined onto the first."""
+
+    desk = Desk(tmp_path, monkeypatch, mode="zoom_meet")
+    _join_only_when_told(monkeypatch)
+    app = "com.google.Chrome"
+    for room in ("Weekly sync", "Design review"):
+        desk.call(MicUser(2, app, (f"Google Meet - Meet - {room}",), "active"), 30)
+        desk.hang_up()
+    assert len(desk.meetings()) == 2 and desk.calls.joins == []
+
+
 def test_a_join_that_a_quit_came_before_is_done_after_the_restart(tmp_path, monkeypatch) -> None:
     desk = Desk(tmp_path, monkeypatch, mode="zoom_meet")
     _join_only_when_told(monkeypatch)

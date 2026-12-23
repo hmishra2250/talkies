@@ -133,14 +133,16 @@ CALL_WINDOWS: dict[str, re.Pattern[str]] = {
 # Home, help and search tabs also say "Google Meet". Only the room title identifies
 # a call; it still needs a microphone-owning process below. Prejoin pages can use
 # the same room title, so a title alone cannot establish that the user has joined.
-MEET_ROOM = re.compile(r"^Meet\s+[-–—]\s+[a-z]{3}-[a-z]{4}-[a-z]{3}(?:\s|$)", re.I)
+# Installed as an app of its own, Chrome puts that app's name first: "Google Meet - Meet - ...".
+MEET_APP = r"^(?:Google\s+Meet\s+[-–—]\s+)?"
+MEET_ROOM = re.compile(MEET_APP + r"Meet\s+[-–—]\s+[a-z]{3}-[a-z]{4}-[a-z]{3}(?:\s|$)", re.I)
 MEET_WINDOW = re.compile(r"^(?:Google\s+)?Meet\s+[-–—]\s+\S", re.I)
 # A room named after its calendar event ("Meet - Weekly sync") has no code to go by. On a Mac
 # the page's own controls tell it from its lobby. Linux has no such thing, and there a room is
 # taken for a call while the browser records, by name as by code; the pages that are no room
 # ("Google Meet: online calls") are named differently.
 NAMED_ROOM = re.compile(
-    r"^Meet\s+[-–—]\s+"
+    MEET_APP + r"Meet\s+[-–—]\s+"
     r"(?!google\b|help\b|home\s*(?:$|[-–—])|[a-z]{3}-[a-z]{4}-[a-z]{3})\S",  # nor by its code
     re.I,
 )
