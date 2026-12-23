@@ -439,6 +439,7 @@ BRIEF_LEAD = timedelta(minutes=5)
 # The overlay offers Undo for this long after a paste (it hides after 1.5 s).
 UNDO_PASTE_SECONDS = 10.0
 PILL_BACK_SECONDS = 1.5  # after this, a recording's pill comes back from under an error
+FAILED_AGAIN_SECONDS = 60.0  # a job of the loop that goes on failing is logged this often
 _NOTIFICATION_ID: str | None = None
 _NOTIFICATION_LOCK = threading.Lock()
 
@@ -8531,6 +8532,7 @@ class Daemon:
         self.dashboard: DashboardHandle | None = None
         self.hotkeys: HotkeyListener | None = None
         self.key_watch = KeyWatch(self._listening)
+        self._failed_at: dict[str, float] = {}  # the loop's jobs that failed, when last logged
 
     def _listening(self) -> bool | None:
         """Whether the talk key is listened for; None when Settings has it off."""
@@ -8544,6 +8546,34 @@ class Daemon:
         self.running = False
         if self.server:
             self.server.close()
+
+    def _between_requests(self) -> None:
+        """What the loop sees to now and then. One that fails, as when another program holds the
+        database for longer than Talkies waits, is logged and tried again; the rest go on. An
+        error that left the loop would end Talkies."""
+
+        service = self.service
+        for what, step in (
+            ("Deleting old audio", service.prune_audio_if_due),
+            ("Clearing the record of what left", service.prune_left_if_due),
+            ("Looking at the microphones", service.rank_microphones_if_due),
+            ("Releasing the model compared with", service.release_alternate_if_idle),
+            ("Stopping the shadow editor", service.shadow.stop_if_idle),
+            ("Reading meetings to find them by meaning", service.meaning.tick),
+            ("Looking for an update", service.updates.check_if_due),
+            ("Switching to the downloaded speech model", service.switch_to_downloaded_model),
+            ("Checking the recording", service.check_recording),
+            ("Letting go of a question", service.questions.tick),
+            # In this process, which goes on listening for the key: it never restarts itself.
+            ("Releasing the idle speech model", service.release_idle_model),
+        ):
+            try:
+                step()
+            except Exception:
+                now = time.monotonic()
+                if now - self._failed_at.get(what, float("-inf")) >= FAILED_AGAIN_SECONDS:
+                    self._failed_at[what] = now
+                    LOG.exception("%s failed", what)
 
     def _finish_active_recording(self) -> None:
         """Close ffmpeg cleanly on shutdown so the mic is released and the WAV is valid.
@@ -8876,27 +8906,7 @@ class Daemon:
         self.service.warm_model_in_background()  # ready for the first dictation after login
         try:
             while self.running:
-                self.service.prune_audio_if_due()
-                self.service.prune_left_if_due()
-                self.service.rank_microphones_if_due()
-                self.service.release_alternate_if_idle()
-                self.service.shadow.stop_if_idle()
-                self.service.meaning.tick()
-                self.service.updates.check_if_due()
-                try:
-                    self.service.switch_to_downloaded_model()
-                except Exception:
-                    LOG.exception("Switching to the downloaded speech model failed")
-                try:
-                    self.service.check_recording()
-                except Exception:
-                    LOG.exception("Checking the recording failed")
-                self.service.questions.tick()
-                # In this process, which goes on listening for the key: it never restarts itself.
-                try:
-                    self.service.release_idle_model()
-                except Exception:
-                    LOG.exception("Releasing the idle speech model failed")
+                self._between_requests()
                 try:
                     connection, _ = self.server.accept()
                 except TimeoutError:
