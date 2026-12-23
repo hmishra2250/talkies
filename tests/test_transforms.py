@@ -178,7 +178,10 @@ class _FakeServer(BaseHTTPRequestHandler):
 
 
 @pytest.fixture
-def model_server():
+def model_server(monkeypatch):
+    # Where a test says how long it waits, that alone decides: finding a model on this server can
+    # take seconds on a busy computer.
+    monkeypatch.setattr(transforms, "FIND_TIMEOUT", 30.0)
     server = ThreadingHTTPServer(("127.0.0.1", 0), _FakeServer)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -194,7 +197,8 @@ def model_server():
 
 def test_a_real_local_server_rewrites_and_a_slow_one_times_out(model_server) -> None:
     url = f"http://127.0.0.1:{model_server.server_address[1]}/v1"
-    done = rewrite("As said.", "Slack", SLACK, url=url, timeout=2, find=find_model, ask=chat)
+    # This limit isn't what is tested: a busy computer took 2 s for a local request.
+    done = rewrite("As said.", "Slack", SLACK, url=url, timeout=30, find=find_model, ask=chat)
     assert (done.text, done.fallback, done.metadata["model"]) == ("rewritten", None, "tiny")
     _FakeServer.delay = 1.0
     started = time.perf_counter()
@@ -214,7 +218,7 @@ def test_an_answer_cut_short_goes_in_as_spoken(model_server) -> None:
     # http.client's IncompleteRead is no OSError: it stopped the dictation before it was saved.
     url = f"http://127.0.0.1:{model_server.server_address[1]}/v1"
     _FakeServer.cut = True
-    result = rewrite("As said.", "Slack", SLACK, url=url, timeout=2, find=find_model, ask=chat)
+    result = rewrite("As said.", "Slack", SLACK, url=url, timeout=30, find=find_model, ask=chat)
     assert (result.text, result.fallback) == ("As said.", transforms.FAILED)
 
     def cut(*_args, **_kwargs):
@@ -228,7 +232,7 @@ def test_an_answer_cut_short_goes_in_as_spoken(model_server) -> None:
 def test_a_null_or_blank_answer_is_no_answer(model_server) -> None:
     url = f"http://127.0.0.1:{model_server.server_address[1]}/v1"
     _FakeServer.answer = None  # JSON null: not the word "None"
-    result = rewrite("As said.", "Slack", SLACK, url=url, timeout=2, find=find_model, ask=chat)
+    result = rewrite("As said.", "Slack", SLACK, url=url, timeout=30, find=find_model, ask=chat)
     assert (result.text, result.fallback) == ("As said.", transforms.NO_ANSWER)
     for blank in ("```\n   \n```", "```text\n\t\n```"):
         result = rewrite(
