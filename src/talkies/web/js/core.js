@@ -120,13 +120,14 @@ const narrow = () => Boolean(phone?.matches);
 const mac = () => root.dataset.skin === "mac";
 const where = () => (mac() ? "this Mac" : "this computer");
 
+// What you said, then what shapes it: two groups, told apart by the space between them ("gap").
 const NAV = [
   ["home", "Home", "home"],
   ["history", "History", "clock"],
-  ["insights", "Insights", "chart"],
-  ["dictionary", "Dictionary", "book"],
   ["notes", "Voice notes", "note"],
   ["meetings", "Meetings", "people"],
+  ["insights", "Insights", "chart", "gap"],
+  ["dictionary", "Dictionary", "book"],
   ["modes", "Modes", "sliders"],
   ["shortcuts", "Shortcuts", "kbd"],
   ["settings", "Settings", "gear"],

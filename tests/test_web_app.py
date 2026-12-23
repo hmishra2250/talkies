@@ -377,14 +377,15 @@ return { searched, home, days: S.insightDays, tools: toolSpec().value };
 
 
 def test_the_native_shells_hear_counts_status_and_toasts(tmp_path: Path) -> None:
-    # For gnome_window.py as for window.swift: formatted counts (notes and meetings too), the
-    # status without a middle-dot meta string, toasts posted instead of drawn, and on GNOME no
-    # toolbar controls (the GNOME pages keep them in the page).
+    # For gnome_window.py as for window.swift: a count only of what needs the user (recordings
+    # that weren't written and can be tried again), never of how many there are; the status
+    # without a middle-dot meta string, toasts posted instead of drawn, and on GNOME no toolbar
+    # controls (the GNOME pages keep them in the page).
     result = run_page(
         tmp_path,
         """
-H.routes["/api/stats"] = () => ({ ok: true, stats: { count: 1900, by_status: {},
-  by_mode: { dictation: 1880, note: 6, meeting: 14 } } });
+H.routes["/api/stats"] = () => ({ ok: true, stats: { count: 1900, to_retry: 2,
+  by_status: { failed: 9 }, by_mode: { dictation: 1880, note: 6, meeting: 14 } } });
 H.routes["/api/hotkey"] = () => ({ ok: true, hotkey: { binding: "Control_R" } });
 await refreshAll();
 go("history");
@@ -399,7 +400,7 @@ return { skin: document.documentElement.dataset.skin, counts: last.counts,
     )
     assert result == {
         "skin": "gnome",
-        "counts": {"history": "1,900", "notes": "6", "meetings": "14"},
+        "counts": {"history": "2"},
         "status": "Hold Right Ctrl to dictate",
         "tools": {},
         "toast": {"text": "Copied", "tone": "ok"},

@@ -5,7 +5,11 @@
 async function loadHealth() {
   try {
     const response = await getJson("/api/health");
+    // "busy" is also true for the moment the service answers another request of this page: it is
+    // a recording being written after one was made, or when it still is at the next look.
+    const before = S.service;
     S.service = response.service || {};
+    S.transcribing = Boolean(S.service.busy && (before?.busy || before?.state === "recording"));
     S.offline = false;
     // Talkies was updated while this window stayed open: load the new page, unless the user
     // is typing (they'll get it on the next check after they stop).

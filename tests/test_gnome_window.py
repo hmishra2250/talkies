@@ -678,10 +678,10 @@ def test_sections_match_the_page_keys() -> None:
     assert gnome_window.SECTION_KEYS == (
         "home",
         "history",
-        "insights",
-        "dictionary",
         "notes",
         "meetings",
+        "insights",  # after a space: what shapes what was said
+        "dictionary",
         "modes",
         "shortcuts",
         "settings",
