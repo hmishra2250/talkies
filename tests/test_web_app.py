@@ -1652,6 +1652,7 @@ def test_only_page_label_names_the_settings_page() -> None:
         text = re.sub(r"(^|\s)//.*$", "", text, flags=re.M)
         text = text.replace("System Settings", "")
         text = re.sub(r'(x-apple\.systempreferences:[^"]*">)Open Settings<', r"\1<", text)
+        text = re.sub(r'(href="\$\{PRIVACY\}[^>]*>)Open Settings<', r"\1<", text)
         named += [
             (script.name, line.strip()[:60])
             for line in text.splitlines()
