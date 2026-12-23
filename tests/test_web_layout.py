@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import html
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -23,7 +24,8 @@ from talkies.dashboard import WEB_ROOT
 def _browser() -> str | None:
     if sys.platform != "linux":
         return None
-    shells = Path.home().glob(".cache/ms-playwright/chromium_headless_shell-*/*/*shell")
+    browsers = os.environ.get("PLAYWRIGHT_BROWSERS_PATH") or Path.home() / ".cache/ms-playwright"
+    shells = Path(browsers).glob("chromium_headless_shell-*/*/*shell")
     if found := sorted(map(str, shells)):
         return found[-1]
     names = ("chromium", "chromium-browser", "google-chrome", "google-chrome-stable")
