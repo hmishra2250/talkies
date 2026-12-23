@@ -43,6 +43,7 @@ from . import (
     macos_notify,
     macos_pasteboard,
     macos_window,
+    mic,
     modes,
     name_cues,
     nano,
@@ -50,6 +51,7 @@ from . import (
     outbound,
     questions,
     shadow,
+    shortfall,
     speech_model,
     systap,
     wayland,
@@ -165,6 +167,7 @@ from .service_modes import KEY_PREFIX, ServiceModes
 from .store import (
     EMPTY_WAV_BYTES,
     TranscriptStore,
+    _wav_seconds,
     is_private,
     meeting_title,
     recording_sidecar,
@@ -249,6 +252,7 @@ PARTIAL_WRITE_UP = (
 KEPT_ON_RETRY = (
     "notes",
     "inputs_ended",  # how it was recorded, which a new transcription doesn't change
+    "audio_missing",
     "title",
     "sends",
     "summary",
@@ -779,6 +783,7 @@ class TalkiesService:
         self.config = config or load_config()
         self.recorder = make_recorder(self.config.audio)
         self._recorder_for = self.config.audio.recorder  # Settings' choice it was made for
+        self.shortfall_told = False  # said once until Talkies restarts (finishing.stop_capture)
         # The model "auto" resolved to when the transcriber was made (before any fallback to
         # Whisper on loading), so a better one arriving on disk is noticed once.
         self._resolved_model = resolve_model(self.config.transcription)
@@ -1460,10 +1465,18 @@ class TalkiesService:
         microphone = self._recording_microphone()
         try:
             self._start_recorder(destination, mode, microphone)
+        except mic.MicrophoneRefused:
+            raise  # no other microphone would be allowed either
         except AudioError:
             if not self._microphone_gone(microphone):
                 raise
             self._record_with_default_microphone(destination, mode, microphone)
+        clock = shortfall.CaptureClock(
+            destination,
+            sample_rate=self.config.audio.sample_rate,
+            channels=2 if mode == "meeting" else self.config.audio.channels,
+        )
+        clock.start()
         if mode == "meeting" and getattr(self.recorder, "system_source", None) == "tap":
             self._check_system_audio_permission()
         self._edit_watch.set()  # the last dictation's field: one last look, then no more
@@ -1555,6 +1568,7 @@ class TalkiesService:
             question=question,
             sample_rate=self.config.audio.sample_rate,
             channels=self.config.audio.channels,
+            clock=clock,
             # A meeting keeps the model it started with, dictation's too (a download may replace
             # that one meanwhile), as does a dictation whose mode told the model its language;
             # any other dictation or a note reads dictation's again at the stop.
@@ -2570,9 +2584,20 @@ class TalkiesService:
         for ending in endings[active.endings_noticed :]:
             # An input that ended by itself (unplugged, failed); the recording goes on.
             active.endings_noticed += 1
-            if active.mode == "meeting" and ending.get("input") == "microphone":
+            if ending.get("input") != "microphone":
+                continue
+            call_gone = any(other.get("input") == "call" for other in endings)
+            if refusal := getattr(self.recorder, "refusal", None):
+                # macOS asked as this recording began, and the answer was no.
+                active.silent_noticed = True
+                going_on = active.mode == "meeting" and not call_gone
+                notify(
+                    mic.MicrophoneRefused.title,
+                    refusal + (" The call is still being recorded." if going_on else ""),
+                    urgency="critical",
+                )
+            elif active.mode == "meeting":
                 active.silent_noticed = True  # this says more than "the microphone is silent"
-                call_gone = any(other.get("input") == "call" for other in endings)
                 notify(
                     "Your microphone stopped",
                     f"Your microphone stopped at {_clock(ending.get('at'))}"
@@ -4466,8 +4491,14 @@ class TalkiesService:
         if self.config.behavior.sound_cues:
             self.speakers.play("stop")
         clock = time.perf_counter()
+        if active.clock is not None:
+            active.clock.stop()
         try:
             path = self.recorder.stop()
+            endings = self._input_endings()
+            shortfall.check(
+                self, active, _wav_seconds(path), endings, None if cancelled else notify
+            )
         finally:
             if active.live is not None:
                 active.live.cancel()
@@ -7339,7 +7370,8 @@ class TalkiesService:
             if isinstance(exc, RecordingSavedError) or command == "retry_transcript":
                 return {"ok": False, "error": str(exc)}
             LOG.exception("Request failed: %s", command)
-            notify("Something went wrong", str(exc), urgency="critical")
+            title = getattr(exc, "title", "Something went wrong")  # mic.MicrophoneRefused has one
+            notify(title, str(exc), urgency="critical")
             return {"ok": False, "error": str(exc)}
         finally:
             self._operation_lock.release()
@@ -7685,8 +7717,9 @@ class Daemon:
             # After an update changes the helper's source, rebuild it now rather than inside the
             # first meeting's start (which holds every other request while swiftc runs).
             threading.Thread(
-                target=systap.available, name="talkies-systap-build", daemon=True
+                target=systap.prepare, name="talkies-systap-build", daemon=True
             ).start()
+            threading.Thread(target=mic.available, name="talkies-mic-build", daemon=True).start()
             if self.service.config.behavior.screen_ocr:  # rebuilt after an update changed it
                 threading.Thread(
                     target=screen_ocr.available, name="talkies-ocr-build", daemon=True

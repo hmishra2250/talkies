@@ -353,13 +353,16 @@ def print_response(response: dict[str, Any], *, quiet: bool = False) -> int:
 
 
 def _mac_checks(config: Any) -> dict[str, bool]:
+    from . import mic
     from .audio import recorder_kind
 
     recorder = recorder_kind(config.audio)
+    how = {"native": "microphone helper", "pyav": "PyAV, in-process", "ffmpeg": "ffmpeg"}[recorder]
+    if recorder == "native" and mic.available() is None:
+        # Still a way to record, though one that can lose sound: no developer tools, or an old Mac.
+        how = "PyAV, in-process; no microphone helper"
     checks = {
-        # Without an ffmpeg binary (the packaged app) PyAV records in-process.
-        f"recording ({'PyAV, in-process' if recorder == 'pyav' else 'ffmpeg'})": recorder == "pyav"
-        or bool(shutil.which("ffmpeg")),
+        f"recording ({how})": recorder != "ffmpeg" or bool(shutil.which("ffmpeg")),
         "pbcopy": bool(shutil.which("pbcopy")),
         "osascript": bool(shutil.which("osascript")),
     }

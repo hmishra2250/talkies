@@ -2017,6 +2017,22 @@ return {
     assert "stopped at" not in result["none"]
 
 
+def test_history_says_how_much_of_a_recording_is_missing(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + """
+const audio_missing = { recorded_seconds: 754.2, missing_seconds: 83.1, missing_percent: 11 };
+return {
+  short: detailCard(meeting(1, { metadata: { audio_missing } })),
+  whole: detailCard(meeting(2)),
+};
+""",
+    )
+    assert "About 1 min 23 s of this recording’s 12 min 34 s was never captured" in result["short"]
+    assert "never captured" not in result["whole"]
+
+
 def test_notes_an_assistant_adds_show_up_and_are_kept(tmp_path: Path) -> None:
     result = run_page(
         tmp_path,

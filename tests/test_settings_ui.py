@@ -710,6 +710,19 @@ return { before, sent: H.sent("/api/options").map((r) => r.body) };
 
 
 @needs_node
+def test_settings_warns_of_the_ffmpeg_program_on_a_mac_only(tmp_path: Path) -> None:
+    look = """
+const row = (recorder) => optionRows({ recorder }, ["recorder"]).join("");
+return { ffmpeg: row("ffmpeg"), auto: row("auto") };
+"""
+    warning = "the ffmpeg program loses about a tenth of what you say"
+    mac = run_page(tmp_path, PAGE + look, search="?shell=native")
+    assert warning in mac["ffmpeg"] and warning not in mac["auto"]
+    linux = run_page(tmp_path, PAGE + look, search="?skin=gnome")
+    assert warning not in linux["ffmpeg"] and "keeps every sample" not in linux["auto"]
+
+
+@needs_node
 def test_advanced_on_a_mac_shows_what_a_mac_can_change(tmp_path: Path) -> None:
     mac = run_page(
         tmp_path,
