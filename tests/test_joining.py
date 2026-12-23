@@ -249,6 +249,49 @@ def test_a_change_meanwhile_leaves_both_as_they_were(store, tmp_path, monkeypatc
     assert _metadata(store.get(one))["title"] == "Renamed meanwhile" and store.get(two)
 
 
+def test_the_joined_recording_is_on_the_disk_before_anything_is_deleted(
+    store, tmp_path, monkeypatch
+) -> None:
+    """A laptop that ran empty just after could have lost both parts."""
+
+    first, second = _two(store, tmp_path)
+    audio = Path(store.get(first)["audio_path"])
+    did: list[str] = []
+
+    def noted(what, call):
+        def run(*args, **kw):
+            did.append(what(*args) if callable(what) else what)
+            return call(*args, **kw)
+
+        return run
+
+    joined = audio.with_name(audio.name + ".joining")
+    names = {joined: "joined", audio.parent: "folder", store.database: "row"}
+    monkeypatch.setattr(
+        joining, "to_disk", noted(lambda path: f"flush {names[path]}", joining.to_disk)
+    )
+    monkeypatch.setattr(Path, "replace", noted("rename", Path.replace))
+    monkeypatch.setattr(store, "join", noted("change row", store.join))
+    monkeypatch.setattr(Path, "unlink", noted("delete", Path.unlink))
+    joining.join(store, first, second)  # what is left of the second, its caller deletes
+    assert did[:4] == ["flush joined", "rename", "flush folder", "change row"]
+    assert did[-1] == "flush row" and set(did[4:-1]) == {"delete"}  # the first part as it was
+
+
+def test_a_disk_that_will_not_flush_leaves_both_as_they_were(store, tmp_path, monkeypatch) -> None:
+    first, second = _two(store, tmp_path)
+    before = {path.name: path.read_bytes() for path in tmp_path.rglob("*.wav")}
+
+    def full(_path):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(joining, "to_disk", full)
+    with pytest.raises(CannotJoin, match="No space left"):
+        joining.join(store, first, second)
+    assert {path.name: path.read_bytes() for path in tmp_path.rglob("*.wav*")} == before
+    assert store.get(first) and store.get(second)
+
+
 def test_a_quit_half_way_does_not_add_the_second_part_twice(store, tmp_path, monkeypatch) -> None:
     one, two = _two(store, tmp_path)
     saving = store.join

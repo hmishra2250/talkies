@@ -14,6 +14,8 @@ so for those the second says when the first ended and offers to join them.
 
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import json
 import logging
 import os
@@ -133,8 +135,12 @@ def join(
     row = None
     try:
         if joined is not None and audio is not None and before is not None:
+            # On the disk before the row changes and the second part is deleted: a laptop that
+            # runs empty just after must not have lost both.
+            to_disk(joined)
             os.link(audio, before)  # the first part as it was, until the row says otherwise
             joined.replace(audio)
+            to_disk(audio.parent)
         row = store.join(
             first_id,
             second_id,
@@ -155,6 +161,8 @@ def join(
             before.unlink() if row is not None else before.replace(audio)
     if row is None:
         raise CannotJoin("One of the two meetings was changed or deleted meanwhile")
+    with contextlib.suppress(OSError):
+        to_disk(store.database)  # the row as well, before the caller deletes the second's files
     LOG.info("Joined meeting %s onto %s, at %.0f s", second_id, first_id, recorded)
     return row
 
@@ -306,6 +314,22 @@ def _joined_audio(first: Path, second: Path) -> tuple[float, Path]:
         out.unlink(missing_ok=True)
         raise
     return size / frame / rate, out
+
+
+def to_disk(path: Path) -> None:
+    """Wait until ``path``, a file or a folder's names, is on the disk itself."""
+
+    handle = os.open(path, os.O_RDONLY)
+    try:
+        # On a Mac fsync stops at the drive's own cache, which a power cut empties.
+        full = getattr(fcntl, "F_FULLFSYNC", None)
+        if full is not None:
+            with contextlib.suppress(OSError):  # not every file system has it
+                fcntl.fcntl(handle, full)
+                return
+        os.fsync(handle)
+    finally:
+        os.close(handle)
 
 
 def _shape(path: Path) -> tuple[int, int, int, int] | None:
