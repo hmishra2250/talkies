@@ -145,6 +145,23 @@ has to have been said there, and a to-do has to have been taken on by whoever it
 no match. Where few of the words are shared it says **Probably here**, and where nothing is close
 enough, **No source found**: the model may have put it in quite other words, or made it up.
 
+### Find what you said, from any app
+
+On a Mac, ⌃⌘K opens a small panel over the app you are in: what is being recorded, with Stop (⌘.),
+your next meeting of the hour, with **Join and record** (⌘J), and your last nine dictations. Type to
+find anything you have said, to start a voice note or a meeting, to copy your last day as an update,
+or, with a model that writes your notes, to ask your meetings.
+
+- Return pastes the one chosen where your cursor was, and ⌘1 to ⌘9 paste one of the nine. ⌥Return
+  pastes it as it was heard. ⌘Return copies. A meeting is opened instead, not pasted.
+- Space shows the whole of it. ⌘O opens it in the window.
+- A field that hides what is typed, as a password's does, gets nothing. There, and where nothing
+  can be pasted, it is copied, and the panel or the pill says so.
+- A private item is only named until you show it. What you discarded isn't listed.
+
+Esc, the same keys or a click elsewhere close it. **Settings, Keys** has another letter for it, or
+none. While it has one, the panel is kept ready, which takes about 40 MB of memory.
+
 ### By keyboard, and with bigger text
 
 ⌘K (Ctrl+K on Ubuntu) opens one field over any page. Type what you want to do, a setting's name, or
@@ -1959,6 +1976,7 @@ The defaults match Wispr Flow, and Talkies adds two of its own (Shift+fn and Con
 | **fn+N** | Record a voice note: it is never pasted, and is saved under Voice notes; press **fn** (or **fn+N**) to save it |
 | Hold **Shift+fn** | Correct the last dictation: say the right word, and only that is changed ([Say the right word](#say-the-right-word)) |
 | **Control+Command+R** | Read the selected text aloud, or the last dictation; again, or **Esc**, stops it ([Read aloud](#read-aloud)) |
+| **Control+Command+K** | [Find what you said](#find-what-you-said-from-any-app) and paste it here; another letter in Settings |
 | **Control+Command+P** while recording hands-free, a voice note or a meeting | Pause: the microphone is closed; again to go on |
 | **Control+Command+V** | Paste the last transcript again, once you let go |
 | **Control+Command+V**, then **V** again with Control and Command still down | Step back through the last nine dictations of the day; **Shift+V** comes forward, letting go pastes the one shown, **Esc** leaves |
@@ -2004,7 +2022,7 @@ Hides my words in the menu**: it then says how many words each has.
 Below them are **Start Dictation**, **Record Voice Note**, **Record Meeting** (named after a call
 Talkies noticed, such as **Record Zoom Meeting**), **Paste Meeting So Far** (⌃⌘M), **Ask About This Meeting** (Claude or
 ChatGPT, with a request), **Copy Last Transcript** (⌃⌘C),
-**Transform Selection** (each transform; **Cancel Editing** while one works), **Open Talkies…** (the window: history, meetings, corrections, dictionary, hotkey settings), **Show Live Panel** (⌃⌘L, from any app: the live transcript and the meeting's chat in a small
+**Transform Selection** (each transform; **Cancel Editing** while one works), **Open Talkies…** (the window: history, meetings, corrections, dictionary, hotkey settings), **Find What You Said…** (⌃⌘K), **Show Live Panel** (⌃⌘L, from any app: the live transcript and the meeting's chat in a small
 window that floats over the call, where macOS allows it over a full-screen Zoom; its Copy takes
 the meeting so far or its last 5 minutes, and each line and answer has its own; checked while
 it is open, and opened by itself as a meeting starts when Settings, Meetings says so), the
@@ -2170,6 +2188,7 @@ Useful defaults:
 | `behavior.read_speed` | `1.0` | How fast it reads, from 0.5 to 3; 1 is a normal pace |
 | `behavior.note_key` | `"n"` | macOS: held with the talk key, records a voice note; `""` for none |
 | `behavior.pause_key` | `"p"` | macOS: with Control and Command, pauses a hands-free dictation, a voice note or a meeting, and goes on with it; `""` for none |
+| `behavior.panel_key` | `"k"` | macOS: with Control+Command, opens the panel that [finds what you said](#find-what-you-said-from-any-app); `""` for none |
 | `behavior.spoken_commands` | `true` | "Comma", "full stop", "question mark" and "new line" are written as marks (not in meetings) |
 | `behavior.spoken_code` | `false` | "Snake case user id", "dash dash force" and "src slash index dot ts" are written as `user_id`, `--force` and `src/index.ts` in dictations ([Spoken code](#spoken-code)). The Exact cleanup always does |
 | `behavior.spoken_numbers` | `true` | "Port eighty eighty" is written as port 8080 in dictations: versions, ports, line and issue numbers, model names and sizes ([Spoken code](#spoken-code)) |

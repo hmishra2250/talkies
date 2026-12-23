@@ -41,6 +41,7 @@ LOG = logging.getLogger("talkies.app")
 
 SHOW_WINDOW_NOTIFICATION = "dev.talkies.app.showWindow"
 TOGGLE_LIVE_PANEL_NOTIFICATION = "dev.talkies.app.toggleLivePanel"
+TOGGLE_PANEL_NOTIFICATION = "dev.talkies.app.togglePanel"
 CHECK_FOR_UPDATES = {"command": "update_check", "source": "menu"}
 POLL_SECONDS = 0.5
 STATUS_TIMEOUT_SECONDS = 1.5
@@ -983,6 +984,11 @@ def menu_items(
     if said[1:]:
         earlier = tuple(said_item(row, trailing=str(row.get("where") or "")) for row in said[1:])
         items.append(MenuItem("Recent", enabled=pastes, submenu=earlier))
+    if status.get("panel_key") is not None:
+        # The panel over any app (macos_panel). None on Linux, which has none; "" without a key.
+        key = str(status["panel_key"])
+        keys = {"key": key, "modifiers": "ctrl+cmd"} if key else {}
+        add("Find What You Said…", "togglePanel:", enabled=usable, **keys)
     if status.get("editing"):
         # A model is rewriting text (a transform, Command Mode, a dictation's rewrite).
         add("Cancel Editing", "cancelRecording:", enabled=state.available)
@@ -1187,6 +1193,16 @@ def post_toggle_live_panel() -> None:
 
     NSDistributedNotificationCenter.defaultCenter().postNotificationName_object_userInfo_deliverImmediately_(  # noqa: E501
         TOGGLE_LIVE_PANEL_NOTIFICATION, str(runtime_dir()), None, True
+    )
+
+
+def post_toggle_panel() -> None:
+    """The same for the panel of what was said last (macos_panel), whose key the daemon hears."""
+
+    from Foundation import NSDistributedNotificationCenter
+
+    NSDistributedNotificationCenter.defaultCenter().postNotificationName_object_userInfo_deliverImmediately_(  # noqa: E501
+        TOGGLE_PANEL_NOTIFICATION, str(runtime_dir()), None, True
     )
 
 
@@ -1503,6 +1519,7 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
             self.mic = "unknown"
             self.live_panel = None  # macos_live_panel, made when first shown
             self.panel_meeting = None  # the meeting the last status had (meeting_started)
+            self.panel = None  # macos_panel, made ready once Talkies answers
             return self
 
         def applicationDidFinishLaunching_(self, _note):  # noqa: N802
@@ -1530,6 +1547,13 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
                 self,
                 "toggleLivePanelNotification:",
                 TOGGLE_LIVE_PANEL_NOTIFICATION,
+                notification_object,
+                suspension_immediately,
+            )
+            NSDistributedNotificationCenter.defaultCenter().addObserver_selector_name_object_suspensionBehavior_(  # noqa: E501
+                self,
+                "togglePanelNotification:",
+                TOGGLE_PANEL_NOTIFICATION,
                 notification_object,
                 suspension_immediately,
             )
@@ -1583,6 +1607,8 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
                     if moved:
                         macos_window.show(moved)
                 self.tickLivePanel(status)
+                if self.panel is not None or status.get("panel_key"):
+                    self.findPanel().refresh(*self.livePanelSource())
             except Exception:
                 LOG.exception("Menu bar refresh failed")
 
@@ -1694,6 +1720,22 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
 
         def toggleLivePanelNotification_(self, _note):  # noqa: N802
             self.toggleLivePanel()
+
+        def togglePanel_(self, _sender):  # noqa: N802
+            # By way of the daemon, which reads where the keyboard is before the panel has it.
+            self.core.dispatch({"command": "panel"})
+
+        def togglePanelNotification_(self, _note):  # noqa: N802
+            self.findPanel().toggle(*self.livePanelSource())
+
+        @objc.python_method
+        def findPanel(self):
+            if self.panel is None:
+                from .macos_panel import panel_class
+
+                self.panel = panel_class().alloc().init()
+                self.panel.owner = self
+            return self.panel
 
         def openSettings_(self, _sender):  # noqa: N802
             self.showWindow("settings")
@@ -1826,10 +1868,11 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
         # ---- the Talkies window -------------------------------------------------------------
 
         @objc.python_method
-        def showWindow(self, view=None):
+        def showWindow(self, view=None, item=None):
             # The SwiftUI window (Liquid Glass on macOS 26) when it is built; else this one.
+            # ``item``: a recording to open in it, by its number in History.
             base, guessed = native_window_base(self.core.last_good_status)
-            if macos_window.show(base, view):
+            if macos_window.show(base, view, item):
                 self.native_guessed = self.native_guessed or guessed
                 return
             if self.window is None:
@@ -1842,9 +1885,10 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
             self.window.orderFrontRegardless()
             if view and not self.needs_load and self.loaded_url not in (None, "placeholder"):
                 # Same-document navigation: the page routes on the hash.
-                self.webview.evaluateJavaScript_completionHandler_(
-                    f"window.location.hash = {('#' + view)!r};", None
-                )
+                go = f"window.location.hash = {('#' + view)!r};"
+                if item is not None:
+                    go = f"openItem({int(item)});"
+                self.webview.evaluateJavaScript_completionHandler_(go, None)
                 return
             if view:
                 self.pending_view = view

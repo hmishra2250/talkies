@@ -1643,7 +1643,11 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
     def _handle_api_get(self, path: str, query: dict[str, list[str]]) -> None:
         context = self.server.context
         if path in window_home.READS:
-            asked = {key: _first(query, key) for key in ("first", "days", "year") if key in query}
+            asked = {
+                key: _first(query, key)
+                for key in ("first", "days", "year", "query")
+                if key in query
+            }
             self._send_json(context.command({"command": window_home.READS[path], **asked}))
             return
         if path == "/api/proofs":

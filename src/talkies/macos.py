@@ -184,6 +184,7 @@ MAC_COMMAND_SHORTCUTS: dict[str, str] = {
     "c": "copy_last",
     "m": "paste_context",  # the meeting so far, into an assistant's chat box
     "l": "live_panel",  # shows or hides the menu bar app's live panel
+    # The panel of what was said last has a key of the user's choosing (set_panel_key).
 }
 
 
@@ -416,6 +417,14 @@ class MacHotkeyListener(HotkeyListener):
         # An earlier dictation shown for as long as the keys are down: nobody will hear them go up.
         left = self._chord.leave()
         return [*super()._deaf(when), *([HotkeyAction(left, when)] if left else [])]
+
+    def set_panel_key(self, key: str | None) -> None:
+        """The key that, with Control and Command, opens the panel over any app (panel.py)."""
+
+        shortcuts = {typed: what for typed, what in self._shortcuts.items() if what != "panel"}
+        if key:
+            shortcuts[key] = "panel"
+        self._shortcuts = shortcuts  # whole: the tap's thread reads it as a key is pressed
 
     def _interrupt(self) -> None:
         if self._tap_run_loop is not None:

@@ -193,6 +193,7 @@ from .overlay import (
     start_overlay,
     stop_overlay,
 )
+from .panel import KEY_NAME, Panel, check_letter
 from .platform import IS_MACOS, disk_full, settings_page
 from .project_folder import FrontProject
 from .project_terms import WrittenBefore
@@ -1016,6 +1017,7 @@ class TalkiesService:
         self._typed: Typed | None = None  # what a spoken edit would change
         self._held: landing.Held | None = None  # a dictation the pill asks where to paste
         self.modes = ServiceModes(self)
+        self.panel = Panel(self)
         # A call the calendar confirms counts sooner (meetings.MeetingWatcher.confirm).
         self.meeting_watcher = MeetingWatcher.with_signs(
             CallSigns(quiet=self._call_is_quiet),
@@ -1747,6 +1749,8 @@ class TalkiesService:
             # With the hold key held, records a voice note (Fn+N); Linux has a shortcut instead.
             "note_key": self.config.behavior.note_key if IS_MACOS else None,
             "pause_key": self.config.behavior.pause_key if IS_MACOS else None,
+            # With Control and Command, opens the panel over any app (panel.py), on a Mac alone.
+            "panel_key": self.panel.key if IS_MACOS else None,
             "meeting_detected": (
                 self.meeting_watcher.current.app if self.meeting_watcher.current else None
             ),
@@ -4615,6 +4619,8 @@ class TalkiesService:
             reserved = dict(MAC_RESERVED_SHORTCUTS)
             if pause_key := self.config.behavior.pause_key:
                 reserved["Pause or go on"] = f"Control+Super+{pause_key}"
+            if self.panel.key:
+                reserved[KEY_NAME] = f"Control+Super+{self.panel.key}"
             for command, binding in reserved.items():
                 taken[command if command not in taken else f"{command} (Talkies)"] = binding
             known = mac_knows_key
@@ -4637,6 +4643,7 @@ class TalkiesService:
         setter = getattr(self.hotkeys, "set_shortcuts", None)
         if setter is not None:
             setter({**self._read_shortcut(accepted), **accepted, **self.modes.shortcuts(accepted)})
+        self.panel.apply_key()
 
     def _read_shortcut(self, accepted: dict[str, str]) -> dict[str, str]:
         """Read aloud's for the listener, unless a transform or a mode had that one before."""
@@ -8155,15 +8162,10 @@ class TalkiesService:
     def _new_pause_key(self, value: str) -> str:
         """The letter that pauses with ⌃⌘, checked and in use; "" for none."""
 
-        from .macos import MAC_COMMAND_SHORTCUTS
-
         if value and not (value.isascii() and value.isalnum()):
             raise ValueError("The pause key is a letter or a digit")
-        if value in MAC_COMMAND_SHORTCUTS:
-            raise ValueError(f"⌃⌘{value.upper()} already does something else in Talkies")
-        used = {binding.casefold() for binding in self.config.transform_keys.values()}
-        if value and f"control+super+{value}" in used:
-            raise ValueError(f"⌃⌘{value.upper()} is a transform’s shortcut")
+        if value:
+            check_letter(self, value, "pause_key")
         setter = getattr(self.hotkeys, "set_pause_key", None)
         if setter is not None:
             setter(value or None)
@@ -8232,6 +8234,8 @@ class TalkiesService:
                 others = self.modes.keys(self.config.transform_keys)
                 others.pop("Read aloud", None)
                 value = self._transform_key(value, others=others)
+            if key == "panel_key":
+                value = self.panel.checked_key(value)
         for name, setting in {key: value, **also}.items():
             save_setting(section, name, setting)
             setattr(getattr(self.config, section), name, setting)
@@ -8249,6 +8253,8 @@ class TalkiesService:
             self._apply_transform_keys()
         if key == "correct_key" and self.hotkeys:
             self.hotkeys.set_correct_key(value)
+        if key == "panel_key":
+            self.panel.apply_key()
         if key == "other_sound":
             self.speakers.restore()  # what a dictation under way did; the next does as chosen
         if key in retention.DAYS.values():
@@ -8641,9 +8647,11 @@ class TalkiesService:
                 assistant=str(request["assistant"]) if request.get("assistant") else None,
             )
         if command == "ask_meetings":
-            return self.ask_meetings(
+            answer = self.ask_meetings(
                 str(request.get("question") or ""), preview=bool(request.get("preview"))
             )
+            # Only the panel's own: a question asked in the window doesn't change what it pastes.
+            return self.panel.keep_answer(answer) if request.get("panel") else answer
         if command in {"chat_thread", "chat_turn", "chat_cancel", "chat_clear", "chat_copy"}:
             which = {
                 "transcript_id": int(request["transcript_id"])
@@ -8810,6 +8818,8 @@ class TalkiesService:
         if command == "live_panel":
             # Control+Command+L (the Mac's event tap): the menu bar app shows or hides its panel.
             return toggle_live_panel(self.dashboard_url)
+        if command == "panel":
+            return self.panel.toggle()
         if command == "copy_live":
             # Read-only, as live_transcript, and wanted while a long meeting is busy too.
             try:
@@ -9071,7 +9081,15 @@ class TalkiesService:
                 return {"ok": True, "held": True}
             starts = (
                 command
-                in {"start", "toggle", "record_meeting", "join_meeting", "record_note", "transform"}
+                in {
+                    "start",
+                    "toggle",
+                    "record_meeting",
+                    "join_meeting",
+                    "panel_join",
+                    "record_note",
+                    "transform",
+                }
                 and not self.active
             )
             if starts and command == "transform":
@@ -9173,6 +9191,8 @@ class TalkiesService:
                 return self.calls.join(self.calls.part_before(second), second)
             if command == "join_meeting":
                 return self.join_meeting(str(request.get("event") or ""))
+            if command == "panel_join":
+                return self.panel.join(str(request.get("start") or ""))
             if command == "stop":
                 return self._end(at_once=request.get("source") == "limit")
             if command == "use_builtin_mic":
@@ -9219,6 +9239,8 @@ class TalkiesService:
                 )
             if command == "copy_last":
                 return self.paste_last(paste=False)
+            if command == "panel_paste":
+                return self.panel.paste(request)
             if command == "paste_transcript":
                 what = request.get("what")
                 return self.copy_transcript(

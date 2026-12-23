@@ -111,6 +111,8 @@ const OPTIONS = {
   other_sound: ["Other sound while you dictate", "Put back afterwards. For voice notes too, never meetings", [["leave", "Leave it"], ["lower", "Turn it down"], ["mute", "Mute it"], ["pause", "Pause music, mute the rest"]]],
   note_key: ["Voice note key", "Held with the talk key, records a voice note", [["", "None"], ..."abcdefghijklmnopqrstuvwxyz".split("").map((k) => [k, k.toUpperCase()])]],
   pause_key: ["Pause key", "With Control and Command, pauses a hands-free dictation, a voice note or a meeting, and goes on with it", [["", "None"], ..."abdefghijknopqrstuwxyz".split("").map((k) => [k, `⌃⌘${k.toUpperCase()}`])]],
+  // Without the letters that Talkies or macOS has with these keys (panel.py TAKEN).
+  panel_key: ["Find what you said, from any app", "Pressed with ⌃⌘, opens a small panel over the app you’re in", [["", "None"], ..."abeghijknoprstuwxyz".split("").map((k) => [k, `⌃⌘${k.toUpperCase()}`])]],
   talk_button: ["Talk with a mouse button", "Held as the talk key is; both work", [["off", "None"], ["back", "Back button"], ["forward", "Forward button"]]],
   correct_key: ["Correct the last dictation", "Held with the talk key: say the right word, and only that is changed", [["shift", "Shift"], ["control", "Control"], ["alt", "Alt"], ["super", "Super"], ["off", "Off"]]],
   read_key: ["Shortcut", "Reads the text you selected, or your last dictation. Press it again to stop", ""],

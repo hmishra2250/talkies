@@ -42,5 +42,5 @@ async function loadIcon(app) {
     /* its letter */
   }
   appIcons.set(app, address);
-  for (const spot of nodes.page.querySelectorAll(".ic[data-app]")) if (spot.dataset.app === app) spot.innerHTML = appPicture(app);
+  for (const spot of (panelView ? document.querySelector("#panel") : nodes.page).querySelectorAll(".ic[data-app]")) if (spot.dataset.app === app) spot.innerHTML = appPicture(app);
 }

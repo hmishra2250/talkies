@@ -22,7 +22,8 @@ def test_an_item_is_read_and_a_meetings_notes_rather_than_all_of_it(tmp_path: Pa
         + """
 await readOut(said);
 await readOut(met);
-return { sent: H.sent("/api/read").map((r) => r.body), menu: itemCommands(said).some((one) => one.action === "read-out"),
+return { sent: H.sent("/api/read").map((r) => r.body),
+  menu: itemCommands(said).some((one) => one.action === "read-out"),
   meeting: moreMenu(met) };
 """,
     )

@@ -9,9 +9,15 @@
      the others, which never move for them.
    source.last(typed): the row that always stands at the foot, or null.
    source.opened(), source.closed(): it is there; it is gone, before a row's work begins.
+   And where it is a window of its own (panel.js), all optional:
+   source.hint: what the empty field says. source.above, source.below: HTML of its own over the
+     list and under it.
+   source.key(event, row): sees each key first, with the row that is lit; true: it was its own.
+   source.lit(row): another row is lit, or the same one was drawn again.
 
-   A row: { id, icon, name, detail, aside, keys, head, run, choices, ask, checked, tone }. name,
-   detail and aside are text, or { html }. head: a heading above the first row that has it.
+   A row: { id, icon, name, detail, aside, keys, head, run, choices, ask, checked, tone, stays }.
+   icon is a name from IC; name, detail and aside are text; each of them can be { html } instead.
+   head: a heading above the first row that has it. stays: its work leaves the palette open.
    choices(): the rows of a second step. ask: { hint, run(text) }, a second step that takes a line
    of text. Otherwise run().
 
@@ -40,12 +46,12 @@ function makePalette(host, source) {
     Object.assign(p, { open: true, typed: "", step, chosen: "", held: false });
     host.innerHTML = `<div class="pal-out" data-part="out"></div>
       <div class="pal-box" role="dialog" aria-modal="true" aria-label="Commands and search">
-        <div class="pal-field">${svg("search")}<span class="pal-step" data-part="step" hidden></span><input type="text" data-part="field" role="combobox" aria-expanded="true" aria-controls="pal-list" aria-autocomplete="list" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="300"></div>
+        <div class="pal-field">${svg("search")}<span class="pal-step" data-part="step" hidden></span><input type="text" data-part="field" role="combobox" aria-expanded="true" aria-controls="pal-list" aria-autocomplete="list" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="300"></div>${source.above || ""}
         <div class="pal-list" id="pal-list" role="listbox" aria-label="Results" data-part="list">
           <div class="pal-rows" role="none" data-part="rows"><div role="none" data-part="now"></div><div role="none" data-part="found"></div></div>
           <div class="pal-last" role="none" data-part="last"></div>
         </div>
-        <p class="pal-note" data-part="note" hidden></p>
+        <p class="pal-note" data-part="note" hidden></p>${source.below || ""}
         <p class="sr-only" role="status" data-part="said"></p>
       </div>`;
     host.hidden = false;
@@ -70,7 +76,7 @@ function makePalette(host, source) {
     const label = part("step");
     label.hidden = !p.step;
     label.textContent = p.step ? p.step.name : "";
-    const hint = !p.step ? "Find a command, a setting or anything you’ve said" : p.step.ask ? p.step.ask.hint : "Which one?";
+    const hint = !p.step ? source.hint || "Find a command, a setting or anything you’ve said" : p.step.ask ? p.step.ask.hint : "Which one?";
     field.placeholder = hint;
     field.setAttribute("aria-label", p.step ? `${p.step.name}. ${hint}` : hint);
     field.value = p.typed;
@@ -123,7 +129,7 @@ function makePalette(host, source) {
     const aside = row.aside ? `<span class="pal-a">${text(row.aside)}</span>` : "";
     const keys = row.keys ? `<span class="keys">${row.keys}</span>` : "";
     const mark = row.checked ? svg("check", "", "pal-c") : has ? svg("next", "", "pal-c") : "";
-    return `${head ? `<div class="pal-h" role="presentation">${esc(head)}</div>` : ""}<div class="pal-row${row.tone ? ` ${row.tone}` : ""}" role="option" id="pal-${at}" data-row="${esc(row.id)}" aria-selected="false">${svg(row.icon || "search")}<span class="pal-t">${name}${detail}</span>${aside}${keys}${mark}</div>`;
+    return `${head ? `<div class="pal-h" role="presentation">${esc(head)}</div>` : ""}<div class="pal-row${row.tone ? ` ${row.tone}` : ""}" role="option" id="pal-${at}" data-row="${esc(row.id)}" aria-selected="false">${row.icon?.html || svg(row.icon || "search")}<span class="pal-t">${name}${detail}</span>${aside}${keys}${mark}</div>`;
   }
 
   // Each part is only drawn again when it changes: a row stays under the mouse that presses it.
@@ -168,6 +174,7 @@ function makePalette(host, source) {
       if (!p.chosen) part("rows").scrollTop = 0;
     } else if (row === rows()[0]) part("rows").scrollTop = 0; // its heading too
     else on?.scrollIntoView?.({ block: "nearest" });
+    source.lit?.(row);
   }
 
   function move(by) {
@@ -193,7 +200,7 @@ function makePalette(host, source) {
       light(true);
       return;
     }
-    close(true);
+    if (!row.stays) close(true);
     row.run();
   }
 
@@ -206,6 +213,11 @@ function makePalette(host, source) {
 
   function onKey(event) {
     if (event.isComposing) return;
+    if (source.key?.(event, lit())) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
     const plain = !event.metaKey && !event.altKey;
     const control = mac() && event.ctrlKey; // as in every field of a Mac; elsewhere Ctrl+N is a command
     const down = event.key === "ArrowDown" || (control && event.key === "n");
@@ -241,7 +253,13 @@ function makePalette(host, source) {
     if (id) take(rows().find((row) => row.id === id));
   });
 
-  return { open, close, isOpen: () => p.open, rows, lit, take, again: look };
+  // What the rows say has changed, and nothing the user did: the one chosen stays so.
+  function redraw() {
+    if (p.open && !p.step && !p.typed.trim()) p.now = source.now("");
+    if (p.open) draw();
+  }
+
+  return { open, close, isOpen: () => p.open, rows, lit, take, again: look, redraw };
 }
 
 /* ---------- which of the names fitsName what was typed ---------- */

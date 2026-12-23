@@ -364,7 +364,7 @@ function sheetGroups() {
       ["Hold to dictate, let go to paste", caps(talk)],
       ...anywhere("dictate", "note"),
       ...(mac() ? [["Cancel a dictation", caps(["Escape"])], ["Paste the last dictation", caps(["⌃", "⌘", "V"], true)]] : []),
-      ...anywhere("copy-last", "live-panel"),
+      ...anywhere("panel", "copy-last", "live-panel"),
     ]],
     ["In this window", [...first, ...here.filter((command) => !first.includes(command))].map(row)],
     ["Pages", all.filter((command) => command.page && usableKeys(command).length).map(row)],

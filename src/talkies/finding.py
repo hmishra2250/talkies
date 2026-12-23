@@ -93,5 +93,6 @@ def _row(row: dict[str, Any], words: tuple[str, ...]) -> dict[str, Any]:
         "app_name": str(row.get("app_name") or "") or None,
         "created_at": str(row.get("created_at") or ""),
         "begins": begins,
+        **({"private": True} if metadata.get("private") else {}),
         **({"found": {key: where[key] for key in ("where", "passage")}} if where else {}),
     }

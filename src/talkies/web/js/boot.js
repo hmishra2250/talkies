@@ -86,4 +86,5 @@ function boot() {
   }, LIVE_POLL_MS);
 }
 
-boot();
+if (panelView) bootPanel();
+else boot();

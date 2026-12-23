@@ -56,6 +56,7 @@ const SETTING_WORDS = {
   shortcuts: "hotkey keyboard keys",
   hold_hotkey: "hotkey disable talk key off",
   note_key: "hotkey shortcut memo",
+  panel_key: "hotkey shortcut search history clipboard spotlight overlay paste",
   talk_button: "side button back forward",
   meeting_detection: "zoom teams meet facetime call automatic record detect",
   always_record: "zoom teams meet automatic",

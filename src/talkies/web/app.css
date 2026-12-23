@@ -2226,3 +2226,53 @@ html[data-skin="gnome"] .mem > .check ~ .proof { margin-left: 42px; flex-basis: 
 .todo-keys span { display: inline-flex; align-items: center; gap: 5px; }
 .todo-keys kbd { height: 18px; min-width: 18px; padding: 0 5px; font-size: 11px; line-height: 18px; }
 html[data-skin="gnome"] .mem-more button { padding: 10px 12px; font-size: 13.5px; }
+
+
+/* ---------- the panel over any app (?panel=1; macos_panel.py): the palette as a whole window ---------- */
+
+html[data-panel], html[data-panel] body { background: transparent; }
+html[data-panel] :is(.ground, .app, .toast) { display: none; }
+html[data-panel] .pal-box { inset: 0; width: auto; max-height: none; transform: none; box-shadow: none; }
+/* In a browser it is shown at its size, as it stands over an app. */
+@media (min-width: 641px) or (min-height: 485px) {
+  html[data-panel] body { background: var(--flat); }
+  html[data-panel] .pal-box { inset: 18% auto auto 50%; width: 640px; height: 484px; transform: translateX(-50%); box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.2), 0 24px 60px -16px rgba(0, 0, 0, 0.38); }
+}
+html[data-panel] .pal-field { height: 52px; }
+html[data-panel] .pal-list:has(.pal-row) { flex: 1; }
+html[data-panel] .pal-note { box-shadow: none; }
+html[data-panel] .pal-rows { flex: 0 1 auto; max-height: none; }
+html[data-panel] .pal-row { min-height: 36px; }
+html[data-panel] .pal-a, .pp-line kbd { color: var(--ink2); }
+html[data-panel] .pal-row .keys kbd { min-width: 30px; color: var(--ink2); background: none; box-shadow: none; font-size: 12px; }
+.pp-strip { flex: none; padding: 0 6px 6px; }
+.pp-line { display: flex; align-items: center; gap: 12px; min-height: 40px; padding: 0 6px 0 10px; border-radius: 8px; background: var(--hover); font-size: 13.5px; line-height: 18px; font-variant-numeric: tabular-nums; }
+.pp-line + .pp-line { margin-top: 4px; }
+.pp-line > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.pp-line b { font-weight: var(--ui-strong); }
+.pp-line > svg { flex: none; width: 18px; height: 18px; color: var(--ink2); }
+.pp-dot { flex: none; width: 8px; height: 8px; margin: 0 5px; border-radius: 4px; background: var(--danger); }
+.pp-dot.off { background: var(--ink3); }
+.pp-foot { flex: none; display: flex; align-items: center; gap: 4px; min-height: 45px; margin-top: auto; padding: 0 8px; border-top: 1px solid var(--hair); }
+.pp-foot:empty { display: none; }
+.pp-foot p { margin: 0 8px; color: var(--ink1); font-size: 13.5px; }
+.pp-foot .btn { flex: none; height: 28px; min-width: 0; padding: 0 8px; font-size: 13px; }
+.pp-foot .btn:not(.pri) { background: none; box-shadow: none; }
+.pp-foot .btn:not(.pri):hover { background: var(--hover); }
+.pp-foot .btn.pri { flex: 0 1 auto; margin-right: auto; padding: 0 8px 0 12px; }
+.pp-foot .btn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pp-line .btn { flex: none; height: 28px; padding: 0 8px 0 12px; font-size: 13px; }
+:is(.pp-foot, .pp-line) kbd { flex: none; min-width: 18px; height: 18px; margin-left: 2px; padding: 0 5px; border-radius: 5px; font-size: 11px; color: var(--ink2); background: none; box-shadow: inset 0 0 0 1px var(--hair); }
+.pp-foot .pri kbd { color: var(--accOn); box-shadow: inset 0 0 0 1px rgba(14, 44, 46, 0.28); }
+html[data-skin="gnome"] :is(.pp-foot, .pp-line) .btn { height: 30px; padding: 0 8px; font-size: 13px; font-weight: 600; }
+html[data-skin="gnome"] :is(.pp-foot, .pp-line) kbd { height: 18px; font-size: 11px; }
+html[data-skin="gnome"] .pp-line kbd { color: var(--ink1); }
+/* A recording shown whole, or an answer: over the list, between the field and the keys. */
+.pp-sheet { position: absolute; inset: 52px 0 45px; padding: 16px 24px 24px; overflow-y: auto; background: var(--solid); border-top: 1px solid var(--hair); }
+.pp-sheet:focus-visible { outline: none; }
+.pp-sheet > .note:first-child { margin-top: 0; }
+.pp-sheet h3 { margin: 20px 0 4px; font-size: 12.5px; line-height: 18px; font-weight: 400; color: var(--ink2); }
+.pp-facts { margin: 0 0 12px; font-size: 12.5px; line-height: 18px; color: var(--ink2); font-variant-numeric: tabular-nums; }
+.pp-words { max-width: 62ch; font-size: 16px; line-height: 25px; white-space: pre-wrap; overflow-wrap: anywhere; text-wrap: pretty; }
+.pp-words.heard { font-size: 14px; line-height: 21px; color: var(--ink2); }
+.pp-sheet .cite-pop { display: none; } /* the line itself stands below the answer */

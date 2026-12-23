@@ -20,6 +20,7 @@ from . import (
     calendars,
     day,
     meeting_recall,
+    panel,
     retention,
     things,
     window_proof,
@@ -41,6 +42,9 @@ READS = {
     "/api/year": "home_year",
     # What here could answer a question about meetings, for when nothing does (answerers.js).
     "/api/answerers": "answerers",
+    # The panel over any app (panel.py), and what it finds: ?query=launch.
+    "/api/panel": "panel_view",
+    "/api/panel/find": "panel_find",
 }
 # What it does: path -> (daemon command, the body's fields that are passed on).
 WRITES = {
@@ -63,6 +67,11 @@ WRITES = {
     "/api/answerers": ("answerer_open", ("id", "get")),
     # The to-do list as text, to paste elsewhere: the open ones, or {"done": true}.
     "/api/todos/copy": ("copy_todos", ("done",)),
+    # The panel shown or hidden; a row of it pasted ({"what": "heard"}, "answer") or copied
+    # ({"copy": true}); and the call it says is next, by when it starts.
+    "/api/panel": ("panel", ()),
+    "/api/panel/paste": ("panel_paste", ("transcript_id", "what", "copy")),
+    "/api/panel/join": ("panel_join", ("start",)),
 }
 PAGE = 500  # the most rows one search gives
 ENDS_WITHIN_SECONDS = 60.0  # longer than Talkies takes to let go of everything
@@ -353,6 +362,7 @@ COMMANDS: dict[str, Callable[[Any, dict[str, Any]], dict[str, Any]]] = {
     "answerer_open": _open_answerer,
     "proofs": window_proof.proofs,
     "copy_todos": window_proof.copy_todos,
+    **panel.COMMANDS,
 }
 # The pages with a module of their own.
 for _page in (words, things):
