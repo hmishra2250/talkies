@@ -46,10 +46,10 @@ class Turns:
     def add(self, work: Callable[[], dict[str, Any]]) -> Turn:
         turn = Turn(work)
         with self._lock:
-            self._waiting.append(turn)
-            if not self._working:
-                self._working = True
+            if not self._working:  # started first: there may be no thread to be had
                 threading.Thread(target=self._run, name="talkies-finish", daemon=True).start()
+                self._working = True
+            self._waiting.append(turn)
         return turn
 
     def _run(self) -> None:

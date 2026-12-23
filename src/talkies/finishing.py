@@ -646,11 +646,9 @@ def deliver(run: Finish, words: Words, transcript_id: int) -> Delivery:
             run.notify("Return not pressed", "Focus moved to another window", urgency="low")
         if route.paste:
             service.store.set_status(transcript_id, "pasted")
-            _remember_paste(run, words.text, transcript_id, submit=route.submit)
+            paste = _remember_paste(run, words.text, transcript_id, submit=route.submit)
             if not (route.submit and pressed):  # a message sent: nothing left to fix
-                service._watch_edits(
-                    words.text, transcript_id, run.active.app_name, service._last_paste.target
-                )
+                service._watch_edits(words.text, transcript_id, run.active.app_name, paste.target)
     except InjectionError as exc:
         service._typed = None
         delivery = replace(
@@ -663,16 +661,19 @@ def deliver(run: Finish, words: Words, transcript_id: int) -> Delivery:
     return delivery
 
 
-def _remember_paste(run: Finish, text: str, transcript_id: int, *, submit: bool) -> None:
+def _remember_paste(run: Finish, text: str, transcript_id: int, *, submit: bool) -> LastPaste:
+    """What Undo and spoken edits act on, until the next recording starts: that can be at once,
+    so the answer is what to read here."""
+
     service = run.service
-    service._last_paste = LastPaste(
+    paste = service._last_paste = LastPaste(
         at=time.monotonic(),
         target=service.injector.capture_target(),
         transcript_id=transcript_id,
     )
     # What a spoken edit may change next (not text sent with "press enter"):
     # where the paste was sent, not what is in front after the clipboard wait.
-    into = getattr(service.injector, "pasted_into", None) or service._last_paste.target
+    into = getattr(service.injector, "pasted_into", None) or paste.target
     focused = getattr(service.injector, "focused_field", None)
     service._typed = (
         Typed(
@@ -685,6 +686,7 @@ def _remember_paste(run: Finish, text: str, transcript_id: int, *, submit: bool)
         if into and not submit
         else None
     )
+    return paste
 
 
 # ---- after the paste ---------------------------------------------------------------------------
