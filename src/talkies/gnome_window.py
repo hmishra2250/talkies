@@ -91,6 +91,7 @@ SECTIONS: tuple[tuple[str, str, str], ...] = (
     ("dictionary", "Dictionary", "accessories-dictionary-symbolic"),
     ("notes", "Voice notes", "x-office-document-symbolic"),
     ("meetings", "Meetings", "system-users-symbolic"),
+    ("modes", "Modes", "preferences-other-symbolic"),
     ("shortcuts", "Shortcuts", "input-keyboard-symbolic"),
 )
 SETTINGS = ("settings", "Preferences", "preferences-system-symbolic")

@@ -31,6 +31,7 @@ from importlib.util import find_spec
 from pathlib import Path
 from typing import Any
 
+from . import outbound
 from .platform import python_command
 
 LOG = logging.getLogger(__name__)
@@ -205,7 +206,8 @@ def runtime_installed() -> bool:
 def _hub_file(repo: str, revision: str, name: str, *, offline: bool) -> Path:
     from huggingface_hub import hf_hub_download
 
-    return Path(hf_hub_download(repo, name, revision=revision, local_files_only=offline))
+    with outbound.download("the model that tells voices apart", offline=offline):
+        return Path(hf_hub_download(repo, name, revision=revision, local_files_only=offline))
 
 
 def segmentation_file(*, offline: bool = True) -> Path:
@@ -1526,6 +1528,7 @@ def main(argv: list[str] | None = None) -> int:
         "--enroll", action="store_true", help="one voice from these recordings of it alone"
     )
     args = parser.parse_args(argv)
+    outbound.guard()
     if args.enroll:
         json.dump(enroll(args.path, offline=not args.download), sys.stdout)
         return 0

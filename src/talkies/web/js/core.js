@@ -37,6 +37,7 @@ const IC = {
   people: '<circle cx="9" cy="8" r="3.2"/><path d="M3 19c.6-3.3 3-5 6-5s5.4 1.7 6 5"/><circle cx="17" cy="9" r="2.5"/><path d="M17 14c2.3 0 3.7 1.4 4.2 4"/>',
   kbd: '<rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6 10h.01M9.5 10h.01M13 10h.01M16.5 10h.01M7 14h10"/>',
   gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/>',
+  sliders: '<path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/>',
   search: '<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/>',
   play: '<path d="M7 4.5v15l12-7.5z" fill="currentColor"/>',
   pause: '<path d="M7 4.5h3.2v15H7zM13.8 4.5H17v15h-3.2z" fill="currentColor" stroke="none"/>',
@@ -126,8 +127,9 @@ const NAV = [
   ["dictionary", "Dictionary", "book"],
   ["notes", "Voice notes", "note"],
   ["meetings", "Meetings", "people"],
+  ["modes", "Modes", "sliders"],
   ["shortcuts", "Shortcuts", "kbd"],
   ["settings", "Settings", "gear"],
 ];
 const pageLabel = (key) =>
-  key === "settings" && !mac() ? "Preferences" : key === "live" ? "Live" : NAV.find((n) => n[0] === key)?.[1] || "Talkies";
+  key === "settings" && !mac() ? "Preferences" : key === "live" ? "Live" : key === "left" ? `What left ${where()}` : NAV.find((n) => n[0] === key)?.[1] || "Talkies";

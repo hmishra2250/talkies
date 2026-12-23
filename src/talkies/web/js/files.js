@@ -123,11 +123,7 @@ async function addFile(file) {
     S.files = [...S.files.filter((other) => other.id !== job.id), job];
     paintFiles();
     watchFiles();
-    await readResponse(await fetch(`/api/files/${job.id}`, {
-      method: "PUT",
-      headers: keyHeaders({ Accept: "application/json", "Content-Type": "application/octet-stream" }),
-      body: file,
-    }));
+    await sendFile(`/api/files/${job.id}`, file);
   } catch (error) {
     // Once announced, its row says what happened (or it was cancelled, and there is none).
     if (!job) showToast(`${file.name}: ${error.message}`, "error");

@@ -95,6 +95,25 @@ def _added_ids(entry: dict[str, Any]) -> set[str]:
     return {str(one) for one in value} if isinstance(value, list) else set()
 
 
+def _removed(entry: dict[str, Any] | None) -> bool:
+    """Whether what the entry was of has been removed, but for transcripts worked on since."""
+
+    return entry is not None and "stayed" in entry
+
+
+def _stayed(entry: dict[str, Any] | None) -> dict[str, int]:
+    """How many transcripts stayed then, by kind."""
+
+    counts = entry.get("stayed") if entry else None
+    counts = counts if isinstance(counts, dict) else {}
+    return {kind: n for kind in MODES if isinstance(n := counts.get(kind), int) and n > 0}
+
+
+def _write_stayed(ledger: dict[str, dict[str, Any]], app: App, counts: dict[str, int]) -> None:
+    ledger.pop(app.key, None)
+    _write_ledger(ledger | ({app.key: {"stayed": counts}} if counts else {}))
+
+
 # ---- what there is to add --------------------------------------------------------------------
 
 
@@ -221,33 +240,38 @@ def _audio_bytes(item: Item, behavior: Any) -> int:
 # ---- shown first -----------------------------------------------------------------------------
 
 
-def found(store: Any) -> list[dict[str, Any]]:
-    """Every app Talkies can read, whether its folder is here, and what of it is in Talkies.
-    Nothing of the app's is opened: whether a folder of that name exists is all that is asked."""
+def found() -> list[dict[str, Any]]:
+    """Every app Talkies can read, whether its folder is here, and what of it is in Talkies, as
+    written down then: neither the app nor History is opened for a list."""
 
     ledger = _read_ledger()
-    rows = store.imported_rows()
     out = [
         {
             "key": app.key,
             "name": app.name,
             "found": app.found(),
             "imported": _summary(ledger, app),
-            "worked_on": _worked_on(row for row in rows if row.source == app.key),
+            "worked_on": _stayed(ledger.get(app.key)),
         }
         for app in APPS.values()
     ]
     if imported := _summary(ledger, FILE):
-        out.append(
-            {
-                "key": FILE.key,
-                "name": FILE.name,
-                "found": False,
-                "imported": imported,
-                "worked_on": {},
-            }
-        )
+        file = {"key": FILE.key, "name": FILE.name, "found": False}
+        out.append({**file, "imported": imported, "worked_on": {}})
     return out
+
+
+def worked_on(key: str, store: Any) -> dict[str, Any]:
+    """How many of the transcripts from this app the user has worked on: counted when they ask
+    to remove them, since it reads each one."""
+
+    app = _app(key)
+    with locked_file(_ledger_path()):
+        counts = _worked_on(store.imported_rows(app.key))
+        ledger = _read_ledger()
+        if _removed(ledger.get(app.key)):  # some may have been deleted one by one since
+            _write_stayed(ledger, app, counts)
+    return {"app": app.key, "name": app.name, "worked_on": counts}
 
 
 def _worked_on(rows: Iterable[Any]) -> dict[str, int]:
@@ -263,7 +287,7 @@ def _worked_on(rows: Iterable[Any]) -> dict[str, int]:
 
 def _summary(ledger: dict[str, dict[str, Any]], app: App) -> dict[str, Any] | None:
     entry = ledger.get(app.key)
-    if entry is None:
+    if entry is None or _removed(entry):
         return None
     counts = {kind: len(_added(entry, kind)) for kind in SETTINGS}
     counts["history"] = len(_added_ids(entry))
@@ -339,7 +363,8 @@ def carry(
         new = {kind: plan.new[kind] for kind in SETTINGS if kind in chosen and plan.new[kind]}
         now = datetime.now().astimezone().isoformat(timespec="seconds")
         before = _read_ledger()
-        entry = dict(before.get(app.key, {"at": now}))
+        again = app.key in before and not _removed(before[app.key])
+        entry = dict(before[app.key]) if again else {"at": now}
         if new or items:
             # Written down first, so an import cut short can still be undone. What then fails
             # is struck out: what was never added must not count as already here.
@@ -355,7 +380,7 @@ def carry(
                     for kind, entries in new.items()
                 }
                 entry |= {kind: earlier[kind] | landed[kind] for kind in new}
-                kept = app.key in before or any(landed.values())
+                kept = again or any(landed.values())
                 _write_ledger(before | {app.key: entry} if kept else before)
                 raise
         counts |= {kind: len(entries) for kind, entries in new.items()}
@@ -484,7 +509,9 @@ def undo(
     with locked_file(_ledger_path()):
         ledger = _read_ledger()
         entry = ledger.get(app.key)
-        if entry is None and not store.imported_rows(app.key):
+        if (entry is None or _removed(entry)) and not store.imported_rows(app.key):
+            if entry is not None:
+                _write_stayed(ledger, app, {})
             raise ImportProblem(f"Nothing from {app.name} was imported")
         entry = entry or {}
         # History first: it is refused while one of its meetings is being worked on, and then
@@ -492,16 +519,16 @@ def undo(
         gone = remove(app.key, worked_on) if remove else remove_rows(app.key, store, worked_on)
         removed = {"history": gone}
         removed["settings"], kept = _remove_settings(entry, config)
-        ledger.pop(app.key, None)
-        _write_ledger(ledger)
         rows = store.imported_rows(app.key)
+        stayed = _worked_on(rows)
+        _write_stayed(ledger, app, stayed)
         older = len(store.imported_ids(app.key)) - len(rows)
     return {
         "app": app.key,
         "name": app.name,
         "removed": removed,
         "kept": kept,
-        "worked_on": _worked_on(rows),
+        "worked_on": stayed,
         "older": older,
     }
 
@@ -565,11 +592,11 @@ def handle(
     store: Any,
     remove: Callable[[str, bool], int] | None = None,
 ) -> dict[str, Any]:
-    """The service's ``import`` command: ``action`` is list, preview, apply or undo."""
+    """The service's ``import`` command: ``action`` is list, preview, apply, worked_on or undo."""
 
     action = request.get("action") or "list"
     if action == "list":
-        return {"ok": True, "apps": found(store)}
+        return {"ok": True, "apps": found()}
     key = str(request.get("app") or "")
     folder = Path(str(request["folder"])) if request.get("folder") else None
     if folder is not None and not folder.is_absolute():
@@ -581,6 +608,8 @@ def handle(
         if not isinstance(kinds, list):
             raise ImportProblem("Choose what to import")
         return {"ok": True, **carry(key, kinds, config, store, folder)}
+    if action == "worked_on":
+        return {"ok": True, **worked_on(key, store)}
     if action == "undo":
         return {
             "ok": True,
