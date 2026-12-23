@@ -25,6 +25,8 @@ install_deb() {
 }
 
 step "A clean Ubuntu, and a user with recordings"
+# The image is told to leave out documentation, which would look like a package missing files.
+rm -f /etc/dpkg/dpkg.cfg.d/excludes
 apt-get update -qq
 as_user mkdir -p /home/tester/.local/share/talkies/recordings /home/tester/.config/talkies
 as_user sh -c 'echo sound > ~/.local/share/talkies/recordings/a.wav; echo "[behavior]" > ~/.config/talkies/config.toml'
@@ -48,6 +50,10 @@ writable="$(find /opt/talkies ! -type l \( ! -user root -o -perm /022 \) | head 
 [[ -z "$writable" ]] || die "someone besides root can change $writable"
 
 step "It runs, as the user"
+# Compiled, all of it: the user can't write there, so a file that isn't is compiled every time.
+said="$(as_user /opt/talkies/python/bin/python3 -I -v -m talkies --version 2>&1 |
+  sed -n "s|^# code object from \(/.*\.py\)$|\1|p" | head -3 || true)"
+[[ -z "$said" ]] || die "compiled again at each start: $said"
 said="$(as_user talkies --version)"
 [[ "$said" == *"$BUILD"* ]] || die "talkies --version says $said, not $BUILD"
 as_user talkies uninstall --dry-run >/dev/null

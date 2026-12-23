@@ -185,7 +185,9 @@ else
 fi
 
 step "Bytecode, compiled once (the signed bundle is never written to)"
-"$PY" -I -W ignore -m compileall -q -f -j 0 --invalidation-mode unchecked-hash "$APP/$PYREL/lib" >/dev/null ||
+# Compiled files name their source: where the app will be, not the folder it was built in.
+"$PY" -I -W ignore -m compileall -q -f -j 0 --invalidation-mode unchecked-hash \
+  -s "$STAGE" -p /Applications "$APP/$PYREL/lib" >/dev/null ||
   printf 'compileall skipped some files (they are compiled when imported instead)\n'
 
 step "Every module Talkies runs still imports from the trimmed bundle"

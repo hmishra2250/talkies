@@ -87,8 +87,7 @@ echo "Installing Talkies and its locked dependencies…"
 uv build --wheel "${OFFLINE[@]}" --out-dir "$BUILD/wheel" --quiet
 uv export --frozen --no-dev --no-hashes --no-emit-project --format requirements-txt \
   --output-file "$BUILD/requirements.txt" --quiet
-PIP=(uv pip install "${OFFLINE[@]}" --python "$PY" --break-system-packages --compile-bytecode
-  --link-mode copy --quiet)
+PIP=(uv pip install "${OFFLINE[@]}" --python "$PY" --break-system-packages --link-mode copy --quiet)
 if ! "${PIP[@]}" -r "$BUILD/requirements.txt" "$BUILD"/wheel/talkies_local-*.whl; then
   [[ ${#OFFLINE[@]} -gt 0 ]] || exit 1
   # Offline, uv's cache may hold other versions than uv.lock's: take the newest it has that
@@ -153,6 +152,14 @@ for module in pkgutil.iter_modules(talkies.__path__):
     if module.name not in ("__main__", "macos_overlay"):  # the overlay needs PyObjC
         importlib.import_module(f"talkies.{module.name}")
 EOF
+
+# All of it compiled once, Python's own library too: nobody but root can write under $PREFIX, so
+# what isn't compiled here is compiled again by every command (3 of the 5 seconds
+# `talkies --version` took on a busy machine). Compiled files name their source: where it will be,
+# not the folder it was built in.
+"$PY" -I -W ignore -m compileall -q -f -j 0 --invalidation-mode unchecked-hash \
+  -s "$ROOT" -p / "$STDLIB" >/dev/null ||
+  echo "Some files weren't compiled: they are compiled when imported instead" >&2
 
 find "$SITE" -name direct_url.json -delete  # the wheel's build path, nothing else reads it
 if leaks="$(grep -rlI "$BUILD" "$ROOT" 2>/dev/null | head -5)" && [[ -n "$leaks" ]]; then
