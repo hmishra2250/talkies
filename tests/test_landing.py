@@ -412,6 +412,41 @@ def test_press_enter_alone_needs_the_field_it_was_said_in(
     assert bool(desk.returns) is pressed and desk.text == {}
 
 
+def _press_enter_alone(instance, where: str, move=None) -> None:
+    """Said into a field, with the setting changed to ``where`` before it was finished."""
+
+    instance.handle({"command": "start", "mode": "dictation"})
+    instance.config.behavior.paste_where = where
+    if move is not None:
+        instance.injector.at = move
+    instance.handle({"command": "stop"})
+
+
+@pytest.mark.parametrize(
+    ("where", "pressed"), [("follow", True), ("ask", False), ("return", False)]
+)
+def test_press_enter_alone_after_the_look_at_its_field_failed(
+    tmp_path, monkeypatch, where, pressed
+) -> None:
+    """The field isn't known then, which isn't the same as nobody having looked."""
+
+    instance, desk, _pills = _desk(tmp_path, monkeypatch, said="Press enter.")
+    monkeypatch.setattr(landing, "note_start", lambda *_args: 1 / 0)
+    _press_enter_alone(instance, where)
+    assert bool(desk.returns) is pressed and desk.text == {}
+
+
+@pytest.mark.parametrize("where", ["follow", "ask", "return"])
+def test_press_enter_alone_with_a_field_nobody_looked_at(tmp_path, monkeypatch, where) -> None:
+    """With "follow" it isn't read, on Linux, and the setting may change before the end."""
+
+    instance, desk, _pills = _desk(tmp_path, monkeypatch, where="follow", said="Press enter.")
+    _press_enter_alone(instance, where)
+    assert desk.returns == [("42", "one", "body")]
+    _press_enter_alone(instance, where, ("77", "one", "body"))
+    assert len(desk.returns) == 1  # another window is in front by then
+
+
 # ---- "Type in Slack, ..." -----------------------------------------------------------------------
 
 
@@ -430,6 +465,19 @@ def test_a_dictation_goes_to_the_app_it_names(tmp_path, monkeypatch) -> None:
     row = instance.store.get(done["transcript_id"])
     assert row["app_name"] == "Slack" and row["raw_text"] == "Type in Slack, running late."
     assert pills[-1]["detail"] == "→ Slack"
+
+
+@pytest.mark.parametrize(("front", "pressed"), [("88", True), ("77", False)])
+def test_press_enter_in_an_app_it_names_only_needs_that_app(
+    tmp_path, monkeypatch, front, pressed
+) -> None:
+    """Not the field it was said in, which is another app's."""
+
+    said = "Type in Slack, press enter."
+    instance, desk, _pills = _routes(tmp_path, monkeypatch, said, where="ask")
+    instance.config.behavior.voice_routing_return = True
+    _press_enter_alone(instance, "ask", (front, "one", "body"))
+    assert bool(desk.returns) is pressed and desk.text == {}
 
 
 @pytest.mark.parametrize(

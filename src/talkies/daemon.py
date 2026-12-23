@@ -1932,10 +1932,10 @@ class TalkiesService:
             IS_MACOS and self.config.behavior.press_enter_command
         )
         if mode == "dictation" and checked and question is None:
-            # Not known, it is no field's: the words are held, or go in where the user chose.
             recording.place = _or_without(
                 "the field it starts in",
                 lambda: landing.note_start(self.injector, target_window_id),
+                landing.unread(target_window_id),
             )
         call = self.meeting_watcher.current  # read once: the watcher thread may clear it
         self._detected_recording = False  # record_meeting sets it for the detector's recordings
