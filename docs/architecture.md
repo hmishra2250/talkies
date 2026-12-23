@@ -36,12 +36,17 @@ Two locks in `daemon.py` let the next recording begin before the last one is pas
   requests that start or end a recording need only this one.
 - `_operation_lock` is held while a recording is finished, and by nearly every other request
   (settings, retry, undo, edits), which is refused with "Talkies is busy" when it is taken.
+  `_take_operation()` refuses them too while a recording is being ended or waits for its turn: words
+  already spoken never go to a model chosen after them.
 
 When both are needed the operation lock comes first: whoever holds the capture lock may try the
 operation lock, never wait for it. `turns.py` has the one worker that finishes recordings, in the
 order they were spoken. `_finishing` lists those recorded and not yet pasted and saved. What a
 recording needs from Settings, and its speech model, are taken when the key is let go; a model is
-replaced or closed only when nothing is recorded or in that list. The pill belongs to the recording
+replaced or closed only when nothing is recorded or in that list. `_between_recordings()` answers
+that, and only tries both locks, since its callers may hold a model's lock that a starting recording
+waits for. A request about one recording (its time limit, a call that ended, a note, "private") names
+it, because another may have begun meanwhile. The pill belongs to the recording
 under way, so everything else that wants to say something goes through `_say()`. `handle()` answers
 the end of a recording once it is done; `begin()` is for callers that must not wait for that: the
 keys, the time limit, call detection, the pill's Cancel, and the socket, whose loop has the next
