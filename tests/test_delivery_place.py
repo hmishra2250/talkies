@@ -191,6 +191,20 @@ def test_an_x11_field_left_at_the_last_moment(monkeypatch, seen, keys, left) -> 
     assert len(desk.pasted) == keys and desk.x11.text() == left
 
 
+def test_a_field_left_between_two_pieces_is_said_to_have_the_first(monkeypatch) -> None:
+    """Never "not pasted": the first piece is in the field, and all of it on the clipboard."""
+
+    desk = _x11(monkeypatch, window_class="xterm")
+    paster = injector.TextInjector(restore_delay_ms=0, readable_terminals=True)
+    start = paster.capture_place("10")
+    monkeypatch.setattr(paster, "same_place", lambda _start, _now: place.SAME)
+    seen = iter([False, False, True])  # before and after the first key, before the second
+    monkeypatch.setattr(injector, "_left_the_field", lambda: next(seen))
+    with pytest.raises(injector.PartlyPasted, match="first part"):
+        paster.inject(LONG, target_window_id="10", only_in=start)
+    assert len(desk.pasted) == 1 and desk.x11.text().decode() == LONG
+
+
 def test_a_dictation_that_follows_you_isnt_held_to_a_field(monkeypatch) -> None:
     desk = _x11(monkeypatch)
     monkeypatch.setattr(injector, "_left_the_field", lambda: pytest.fail("not asked for"))
