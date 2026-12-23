@@ -130,6 +130,14 @@ SAID = {
     "Move it into use debounced value": "Move it into useDebouncedValue",
     "Why does validate jwt token fail?": "Why does validateJwtToken fail?",
     "Test parse order total with an empty cart": "Test parse_order_total with an empty cart",
+    # As Parakeet wrote it when these were read out to it.
+    "It fails in test order total dot pi.": "It fails in test_order_total.py.",
+    "Look in source slash component slash order table dot tsx.": (
+        "Look in src/components/OrderTable.tsx."
+    ),
+    "Move it into use devounced value and stop": "Move it into useDebouncedValue and stop",
+    "Set max retry count to 5.": "Set MAX_RETRY_COUNT to 5.",
+    "Why does validate JWT token fail?": "Why does validateJwtToken fail?",
     # Half written as code by the recogniser.
     "Why is authProvider mounted twice?": "Why is AuthProvider mounted twice?",
     "Use Authprovider here": "Use AuthProvider here",

@@ -23,7 +23,6 @@ import tempfile
 import threading
 import time
 import tomllib
-from concurrent.futures import Future
 from functools import lru_cache
 from pathlib import Path
 
@@ -314,21 +313,6 @@ class ProjectNames:
         if time.monotonic() - held[0] > STALE_SECONDS:
             self._read_later(root)
         return held[1]
-
-    def capture(self, directory: Path | str | None) -> Future[Project | None]:
-        """Start on the names as a dictation starts; the future holds them, or None."""
-
-        future: Future[Project | None] = Future()
-
-        def work() -> None:
-            try:
-                future.set_result(self.get(directory))
-            except Exception as exc:  # noqa: BLE001 - the names are optional
-                LOG.debug("No project names: %s", type(exc).__name__)
-                future.set_result(None)
-
-        threading.Thread(target=work, name="talkies-project", daemon=True).start()
-        return future
 
     def read(self, root: Path) -> Project | None:
         started = time.monotonic()

@@ -22,7 +22,9 @@ import os
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from difflib import SequenceMatcher
 from functools import lru_cache
+from itertools import combinations
 from pathlib import Path
 
 WINDOW = 8  # the most words one name is said in
@@ -60,6 +62,8 @@ class Project:
     root: Path
     names: list[Name]
     by_key: dict[str, list[Name]] = field(default_factory=dict)
+    # With one word left out ("use|*|value"), for a word that was heard as none.
+    by_rest: dict[str, list[tuple[str, Name]]] = field(default_factory=dict)
     texts: frozenset[str] = frozenset()
 
     @classmethod
@@ -68,6 +72,8 @@ class Project:
         for name in project.names:
             for key in _keys(name):
                 project.by_key.setdefault(key, []).append(name)
+            for rest, part in _rests(name):
+                project.by_rest.setdefault(rest, []).append((part, name))
         project.texts = frozenset(name.text for name in project.names)
         return project
 
@@ -126,6 +132,21 @@ def _keys(name: Name) -> set[str]:
     return keys
 
 
+def _rests(name: Name) -> Iterable[tuple[str, str]]:
+    """(the name with one of its words left out, that word), for files and identifiers of three
+    words or more, and for files of two by their ending."""
+
+    if name.kind not in ("identifier", "file"):
+        return
+    stem, dot, ending = name.text.rpartition(".") if name.kind == "file" else (name.text, "", "")
+    parts = parts_of(stem if dot and stem else name.text)
+    for tail in ("", "." + ending.lower()) if dot and stem else ("",):
+        if len(parts) + bool(tail) > 2:
+            for at, part in enumerate(parts):
+                if len(part) > 3:
+                    yield "|".join((*parts[:at], "*", *parts[at + 1 :])) + tail, part
+
+
 # ---- how a word sounds ---------------------------------------------------------------------------
 
 # Words that are said the same as one that code is full of: from the CMU Pronouncing Dictionary,
@@ -134,15 +155,16 @@ _SAID_AS: dict[str, str] = dict(
     pair.split("=")
     for pair in one_of(
         "ad=add bass=base bite=byte bites=bytes brake=break caller=color cash=cache"
-        " cashed=cached cashing=caching cereal=serial cite=site colonel=kernel corps=core"
-        " cue=queue cues=queues devise=device dialogue=dialog disc=disk gait=gate"
-        " idol=idle knew=new led=lead lite=light male=mail pain=pane pare=pair pear=pair"
-        " peak=peek plane=plain pole=poll q=queue quay=key rap=wrap rapper=wrapper"
-        " red=read read=red reed=read right=write role=roll roll=role rolls=roles"
-        " root=route roots=routes route=root routes=roots sail=sale sell=cell sells=cells"
-        " sight=site sine=sign sink=sync some=sum stile=style tale=tail wait=weight"
-        " weight=wait weak=week whole=hole write=right off=auth oath=auth author=auth"
-        " jason=json sequel=sql pie=py you=use model=modal modal=model node=note note=node"
+        " cashed=cached cashing=caching cereal=serial cite=site colonel=kernel"
+        " corps=core cue=queue cues=queues devise=device dialogue=dialog disc=disk"
+        " gait=gate idol=idle knew=new led=lead lite=light male=mail pain=pane pare=pair"
+        " pear=pair peak=peek plane=plain pole=poll q=queue quay=key rap=wrap"
+        " rapper=wrapper red=read read=red reed=read right=write role=roll roll=role"
+        " rolls=roles root=route roots=routes route=root routes=roots sail=sale"
+        " sell=cell sells=cells sight=site sine=sign sink=sync some=sum stile=style"
+        " tale=tail wait=weight weight=wait weak=week whole=hole write=right off=auth"
+        " oath=auth author=auth jason=json sequel=sql pie=py pi=py sense=cents"
+        " source=src you=use model=modal modal=model node=note note=node"
     )
 )
 
@@ -177,7 +199,7 @@ _HINTS_AFTER = one_of(
     "interface protocol helper field table argument property key module script package"
     " library dependency test tests service endpoint"
 )
-_HINTS_BEFORE = one_of("called named import rename interface module package")
+_HINTS_BEFORE = one_of("called named import rename set interface module package")
 # The last word of many names, and of few English phrases said without an article.
 _CODE_NOUNS = one_of(
     "hook provider handler controller manager reducer store factory util utils helper"
@@ -244,6 +266,8 @@ class _Heard:
     key: str
     start: int
     end: int
+    meant: str = ""  # the word it may be instead: "cache" for "cash"
+    strange: bool = False  # no everyday word: it may be one misheard
     # What stands between it and the next word: " ", ".", "/", "_" or "-"; "" is a pause.
     join: str = ""
 
@@ -256,6 +280,9 @@ def _words(text: str) -> list[_Heard]:
         _Heard(match.group(), _run_together(match.group()), *match.span())
         for match in _HEARD.finditer(text)
     ]
+    for word in found:
+        word.meant = _SAID_AS.get(word.key, "")
+        word.strange = len(word.key) > 3 and not _ordinary(word.key)
     for one, two in zip(found, found[1:], strict=False):
         between = text[one.end : two.start]
         one.join = between if between in (" ", ".", "/", "_", "-") else ""
@@ -356,7 +383,7 @@ class _Said:
     key: str
     before: str  # the word before, if nothing separates them
     after: str
-    misheard: bool = False
+    misheard: bool = False  # one everyday word was taken for another ("cash" for "cache")
 
     @property
     def path(self) -> list[str]:
@@ -381,22 +408,24 @@ def _best_name(
     reach = 1
     while reach < min(WINDOW, len(words) - index) and words[index + reach - 1].join:
         reach += 1
-    alike = any(word.key in _SAID_AS for word in words[index : index + reach])
+    around = words[index : index + reach]
+    doubt = any(word.meant or word.strange or word.join == "/" for word in around)
     for size in range(reach, 0, -1):
         window = words[index : index + size]
         key = _key_of(window)
         names = project.by_key.get(key)
-        misheard = not names
-        if misheard and alike:
-            names = _said_alike(window, project)
+        exact = bool(names)
+        if not exact and doubt:
+            names, key = _said_alike(window, project)
         if not names:
             continue
         last = window[-1]
         follows = index + size < len(words) and last.join == " "
         after = words[index + size].text.casefold() if follows else ""
+        misheard = not exact and not any(word.strange for word in window)
         said = _Said(window, text[window[0].start : last.end], key, before, after, misheard)
         inside = longest or index + size <= doubtful
-        if not misheard:
+        if exact:
             longest = max(longest, size)
         edges = text[: window[0].start][-1:], text[last.end :][:1]
         if (inside and not said.path) or _is_written(said, edges, project, kept):
@@ -420,18 +449,58 @@ def _is_written(said: _Said, edges: tuple[str, str], project: Project, kept: set
     )
 
 
-def _said_alike(window: list[_Heard], project: Project) -> list[Name]:
-    """The names these words are with one of them misheard, if that is one spelling only."""
+def _said_alike(window: list[_Heard], project: Project) -> tuple[list[Name], str]:
+    """The names these words are with one of them misheard, or two in a path, if that is one
+    spelling only; and the key they then have."""
 
-    found: list[Name] = []
-    for _at, word in enumerate(window):
-        meant = _SAID_AS.get(word.key)
-        if meant is None:
-            continue
-        word.key, heard = meant, word.key
-        found += project.by_key.get(_key_of(window), ())
-        word.key = heard
-    return found if len({name.text for name in found}) == 1 else []
+    path = any(word.join and word.join in "./" for word in window[:-1])
+    swaps = []
+    for word in window:
+        if word.meant:
+            swaps.append((word, word.meant))
+        elif path and word.join == "/":  # "source slash component slash ..."
+            swaps.append((word, word.key + "s"))
+    found: dict[str, list[Name]] = {}
+    for count in range(1, min(len(swaps), 2 if path else 1) + 1):
+        for chosen in combinations(swaps[:4], count):
+            heard = [word.key for word, _ in chosen]
+            for word, meant in chosen:
+                word.key = meant
+            key = _key_of(window)
+            for (word, _), was in zip(chosen, heard, strict=True):
+                word.key = was
+            if names := project.by_key.get(key):
+                found[key] = names
+        if found:
+            break
+    if not found:
+        return _nearly(window, project)
+    spellings = {_stem(name) for names in found.values() for name in names}
+    return (next(iter(found.values())), next(iter(found))) if len(spellings) == 1 else ([], "")
+
+
+def _nearly(window: list[_Heard], project: Project) -> tuple[list[Name], str]:
+    """The name these words are when the one that is no word at all ("devounced") is taken for
+    the name's own that it is nearly spelled like."""
+
+    ended = len(window) > 1 and window[-2].join == "."
+    stem = window[:-1] if ended else window
+    if len(window) < 3 or any(word.join != " " for word in stem[:-1]):
+        return [], ""
+    ending = "." + window[-1].key if ended else ""
+    strange = [at for at, word in enumerate(stem) if word.strange]
+    for at in strange if len(strange) < 3 else ():
+        keys = [word.key for word in stem]
+        heard, keys[at] = keys[at], "*"
+        near = [
+            (part, name)
+            for part, name in project.by_rest.get("|".join(keys) + ending, ())
+            if SequenceMatcher(None, heard, part).ratio() >= 0.75
+        ]
+        if near and len({_stem(name) for _, name in near}) == 1:
+            keys[at] = near[0][0]
+            return [name for _, name in near], "".join(keys) + ending
+    return [], ""
 
 
 def _name_meant(said: _Said, names: list[Name]) -> str | None:
@@ -522,14 +591,15 @@ def _strength(said: _Said, name: Name, written: str, cue: str | None) -> int:
 
     path = said.path
     words = [word.text.casefold() for word in said.words]
-    if name.kind == "file" and "." in path and written.rpartition(".")[2].lower() == words[-1]:
+    ending = "." + name.text.rpartition(".")[2].lower()
+    if name.kind == "file" and "." in path and said.key.endswith(ending):
         return 4  # its ending was said
     if "/" in path:
         return 3
     if len(words) == 1:
         return _strength_of_one(said.heard, written, cue)
     parts = parts_of(written)
-    aligned = [_DIGITS.get(word, word) for word in words] == parts
+    aligned = len(words) == len(parts) and said.key == "".join(parts)
     # Written half as code already, by the recogniser: "userProfile card".
     if any(_HUMP.search(word.text) and word.key not in _BRANDS for word in said.words):
         return 3

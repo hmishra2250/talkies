@@ -156,10 +156,12 @@ _DOT_FILES = _one_of(
 )
 # Names the recogniser writes apart after "dot": "dot git ignore", "dot t s x".
 _APART = re.compile(
-    r"\bdot (?P<name>git ignore|git hub|docker ignore|editor config|vs code|z shrc|es lintrc"
-    r"|[a-z] [a-z](?: [a-z]){0,2})\b",
+    r"\bdot (?P<name>git ignore|get ignore|git hub|docker ignore|editor config|vs code|z shrc"
+    r"|es lintrc|[a-z] [a-z](?: [a-z]){0,2})\b",
     re.IGNORECASE,
 )
+# How Parakeet writes "dot git ignore", now and then.
+_GET_IGNORE = re.compile(r"(?<!\w)\.get ?ignore\b", re.IGNORECASE)
 _OBJECTS = _one_of(
     "console process self this os math json document window navigator array object app user config"
     " package np pd plt torch module exports react request response req res props state event ctx"
@@ -236,6 +238,7 @@ def spoken_code(text: str, *, names: Container[str] | None = None) -> str:
 def write_code(text: str, *, names: Container[str] | None = None) -> str:
     """spoken_code, with signs left around marks that text.py must not close up ("git add .")."""
 
+    text = _GET_IGNORE.sub(".gitignore", text)
     if not _TRIGGER.search(text):
         return text
     text = _LITERAL.sub(
@@ -330,8 +333,10 @@ def _name_length(
     if count > 2 and words[count - 1] in _KINDS:
         count -= 1
     taken = words[:count]
-    if not taken or taken[0] in _VERBS or taken[0] in _ABOUT_STYLE or taken[0].endswith("ly"):
+    if not taken or taken[0] in _VERBS or taken[0].endswith("ly"):
         return 0
+    if taken[0] in _ABOUT_STYLE and not (announced and count > 1):
+        return 0  # but "a function called camel case format currency"
     if (not before or previous in _STYLE_VERBS) and set(taken[:3]) & _ABOUT_STYLE:
         return 0  # "kebab case file names look better", "we use snake case database columns"
     if style == "constant" and not before and words[count : count + 1] in (["the"], ["a"]):
@@ -464,6 +469,7 @@ def _joined(text: str) -> str:
 
     def together(match: re.Match[str]) -> str:
         name = match["name"].replace(" ", "").casefold()
+        name = "gitignore" if name == "getignore" else name
         return f"dot {name}" if name in _EXTENSIONS | _DOT_FILES else match.group()
 
     text = _APART.sub(together, text)

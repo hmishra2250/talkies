@@ -200,12 +200,6 @@ class TestKept:
         assert names.get(home) is None
         assert not (tmp_path / "projects").exists()
 
-    def test_in_the_background(self, shop: Path, tmp_path: Path, monkeypatch) -> None:
-        names = ProjectNames(tmp_path / "projects")
-        assert "useSessionHook" in names.capture(shop).result(timeout=20).texts
-        monkeypatch.setattr(ProjectNames, "get", lambda *_: 1 / 0)
-        assert names.capture(shop).result(timeout=20) is None
-
     def test_without_git(self, shop: Path, tmp_path: Path, monkeypatch) -> None:
         monkeypatch.setattr(project_names, "_git_program", lambda: None)
         assert ProjectNames(tmp_path / "projects").get(shop) is None

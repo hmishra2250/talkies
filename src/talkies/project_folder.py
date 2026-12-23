@@ -24,7 +24,9 @@ import logging
 import os
 import re
 import subprocess
+import threading
 from collections.abc import Iterable
+from concurrent.futures import Future
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
@@ -32,7 +34,8 @@ from typing import Protocol
 from urllib.parse import unquote, urlparse
 
 from .platform import IS_MACOS
-from .project_names import git_root
+from .project_names import ProjectNames, git_root
+from .project_terms import Project
 
 LOG = logging.getLogger(__name__)
 
@@ -125,6 +128,82 @@ def working_directory(
         roots = {git_root(folder) for folder in folders}
         return folders[0] if len(roots) == 1 and None not in roots else None
     return tabs[0].directory if tabs else None
+
+
+@dataclass(frozen=True, slots=True)
+class FrontProject:
+    """What normalize_text needs: ``project=`` and ``directory=``."""
+
+    project: Project
+    directory: Path
+
+
+def capture(
+    names: ProjectNames,
+    app: str | None,
+    pid: int | str | None,
+    window: str | None = None,
+    *,
+    guarded: bool = False,
+) -> Future[FrontProject | None]:
+    """Start finding the project in front as a dictation starts, in the background. The future
+    holds None when there is none; a caller that finds it not done yet goes on without.
+
+    ``window`` is the X11 window dictated into. ``guarded`` allows folders that macOS asks the
+    user about (see ``asks_first``).
+    """
+
+    future: Future[FrontProject | None] = Future()
+
+    def work() -> None:
+        found = None
+        try:
+            directory = working_directory(app, pid, window_title(pid, window))
+            if directory is not None and (guarded or not asks_first(directory)):
+                project = names.get(directory)
+                found = FrontProject(project, directory) if project else None
+        except Exception as exc:  # noqa: BLE001 - the names are optional
+            LOG.debug("No project in front: %s", type(exc).__name__)
+        future.set_result(found)
+
+    threading.Thread(target=work, name="talkies-project", daemon=True).start()
+    return future
+
+
+def window_title(pid: int | str | None, window: str | None = None) -> str:
+    """The title of the app's window in front, or "" when it can't be read."""
+
+    if IS_MACOS:
+        return _mac_title(int(pid)) if pid else ""
+    if not window:
+        return ""
+    try:
+        done = subprocess.run(
+            ["xdotool", "getwindowname", str(window)],
+            capture_output=True,
+            text=True,
+            timeout=1,
+            check=True,
+        )
+    except (OSError, subprocess.SubprocessError, UnicodeDecodeError):
+        return ""
+    return done.stdout.strip()
+
+
+def _mac_title(pid: int) -> str:
+    try:
+        import ApplicationServices as AX
+    except ImportError:
+        return ""
+    app = AX.AXUIElementCreateApplication(pid)
+    AX.AXUIElementSetMessagingTimeout(app, 0.2)
+    for which in (AX.kAXFocusedWindowAttribute, AX.kAXMainWindowAttribute):
+        error, front = AX.AXUIElementCopyAttributeValue(app, which, None)
+        if error == AX.kAXErrorSuccess and front is not None:
+            error, title = AX.AXUIElementCopyAttributeValue(front, AX.kAXTitleAttribute, None)
+            if error == AX.kAXErrorSuccess and title:
+                return str(title)
+    return ""
 
 
 def asks_first(directory: Path, home: Path | None = None) -> bool:

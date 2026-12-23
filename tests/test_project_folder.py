@@ -16,10 +16,14 @@ from talkies.project_folder import (
     Process,
     _tmux_socket,
     asks_first,
+    capture,
     remembered_folders,
     system_processes,
     working_directory,
 )
+from talkies.project_names import ProjectNames
+from talkies.project_terms import Name, Project
+from talkies.text import normalize_text
 
 APP = 100
 
@@ -236,3 +240,49 @@ def test_a_real_terminal(tmp_path: Path) -> None:
         os.kill(child, signal.SIGKILL)
         os.waitpid(child, 0)
         os.close(screen)
+
+
+class TestCapture:
+    """What a dictation starts with, and what its text is then written with."""
+
+    @pytest.fixture(autouse=True)
+    def front(self, monkeypatch) -> None:
+        monkeypatch.setattr(project_folder, "window_title", lambda *_: "")
+        monkeypatch.setattr(project_folder, "working_directory", lambda *_: Path("/work/shop/src"))
+
+    def names(self, project: Project | None) -> ProjectNames:
+        class Names(ProjectNames):
+            def __init__(self) -> None: ...
+
+            def get(self, directory):
+                assert directory == Path("/work/shop/src")
+                return project
+
+        return Names()
+
+    def test_the_project_and_the_folder(self) -> None:
+        shop = Project.of(
+            Path("/work/shop"), [Name("AuthProvider.tsx", "file", "AuthProvider.tsx")]
+        )
+        front = capture(self.names(shop), "Terminal", "100").result(timeout=5)
+        written = normalize_text(
+            "open auth provider dot tsx",
+            code=True,
+            project=front.project,
+            directory=front.directory,
+        )
+        assert written == "open AuthProvider.tsx"
+
+    def test_no_project_there(self) -> None:
+        assert capture(self.names(None), "Terminal", "100").result(timeout=5) is None
+
+    def test_a_failure_is_no_project(self, monkeypatch) -> None:
+        monkeypatch.setattr(project_folder, "working_directory", lambda *_: 1 / 0)
+        assert capture(self.names(None), "Terminal", "100").result(timeout=5) is None
+
+    def test_a_folder_macos_asks_about_is_not_opened(self, monkeypatch) -> None:
+        monkeypatch.setattr(project_folder, "asks_first", lambda _: True)
+        shop = Project.of(Path("/work/shop"), [])
+        assert capture(self.names(shop), "Terminal", "100").result(timeout=5) is None
+        allowed = capture(self.names(shop), "Terminal", "100", guarded=True)
+        assert allowed.result(timeout=5).project is shop

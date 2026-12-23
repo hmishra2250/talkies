@@ -11,6 +11,10 @@ from talkies.text import normalize_text
 CODE = {
     # Cased names, and where they end: a pause, a small word, a verb, the next command.
     "Rename it to camel case user id": "Rename it to userId",
+    "Create a function called Camel Case Format Currency, and export it.": (
+        "Create a function called formatCurrency, and export it."
+    ),
+    "Add .env to .getignore.": "Add .env to .gitignore.",
     "Rename it to camel case user ID.": "Rename it to userId.",
     "Camel case user id returns null.": "userId returns null.",
     "Add a column called snake case created at and index it": (
