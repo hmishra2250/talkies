@@ -8,6 +8,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from . import said_twice
+from .other_languages import words_not_sounds
 from .project_terms import Project, apply_project_terms, everyday_word, one_of
 from .spoken_code import write_code
 from .spoken_marks import keep_mentions, release
@@ -134,18 +136,23 @@ def _capitalise_first(text: str) -> str:
 # "mm" is left alone because it is also millimetres.
 _FILLER = re.compile(
     r"(?P<before>,[ \t]*)?"
-    r"(?<![\w'’-])(?:[Uu]+[Mm]+|[Uu]+[Hh]+|[Uu]hm+|[Ee]rm+|[Ee]r|[Hh]m{2,}|HMM+)(?![\w'’-])"
+    r"(?<![\w'’-])(?P<sound>[Uu]+[Mm]+|[Uu]+[Hh]+|[Uu]hm+|[Ee]rm+|[Ee]r|[Hh]m{2,}|HMM+)"
+    r"(?![\w'’-])"
     r"(?P<after>[ \t]*(?:,|\.\.\.|…|-{1,2}|—))?"
 )
 _SENTENCE_START = re.compile(r"(?:^|[.!?][\"')\]]?\s+|\n\s*)$")
 _CAPITAL = "\x00"
 
 
-def remove_fillers(text: str) -> str:
+def remove_fillers(text: str, language: str = "") -> str:
     """Drop um, uh, er and hmm with the commas around them; a sentence they began is
-    capitalised again ("Um, so we can" -> "So we can")."""
+    capitalised again ("Um, so we can" -> "So we can"). ``language``: the one set, if any."""
+
+    words = words_not_sounds(text, language)
 
     def drop(match: re.Match[str]) -> str:
+        if match.group("sound").casefold() in words:
+            return match.group(0)
         return _CAPITAL if _SENTENCE_START.search(text[: match.start()]) else " "
 
     value = _FILLER.sub(drop, text)
@@ -165,7 +172,7 @@ def remove_fillers(text: str) -> str:
 # The sounds that are never a word, for the Exact profile: not "er" (a suffix, a diagram), nor
 # "hmm" (an answer), nor "5 um" (micrometres), nor one that is quoted or named.
 _HESITATION = re.compile(
-    r"(?P<before>,[ \t]*|(?<=[ \t])|^|(?<=\n))(?:[Uu]+[Mm]+|[Uu]+[Hh]+|[Uu]hm+|[Ee]rm+)"
+    r"(?P<before>,[ \t]*|(?<=[ \t])|^|(?<=\n))(?P<sound>[Uu]+[Mm]+|[Uu]+[Hh]+|[Uu]hm+|[Ee]rm+)"
     r"(?![\w'’/(=\[-]|\.\w)(?P<after>[ \t]*(?:,|\.\.\.|…))?[ \t]*"
 )
 _NOT_HESITATION = re.compile(
@@ -179,11 +186,15 @@ _MID_PHRASE = re.compile(
 )
 
 
-def remove_hesitations(text: str) -> str:
+def remove_hesitations(text: str, language: str = "") -> str:
     """Drop "um" and "uh" and nothing else. remove_fillers with every doubt settled for keeping
     the word, and a pause that stood on both sides still marked by one comma."""
 
+    words = words_not_sounds(text, language)
+
     def drop(match: re.Match[str]) -> str:
+        if match.group("sound").casefold() in words:
+            return match.group(0)
         before = text[: match.start()]
         paused = "," in match.group("before")
         if not paused and _NOT_HESITATION.search(before):
@@ -254,18 +265,6 @@ _I_MEAN_DEFINES = re.compile(
     r"\b(?:when|whenever|if)\s+(?:I|we)\s+(?:say|said|write|wrote|talk about)\b[^.!?\n]*$",
     re.IGNORECASE,
 )
-# Said twice on purpose: "had had", "that that", "very very", "no no", "bye bye".
-_REPEAT_OK = frozenset(
-    {
-        *("had", "that", "very", "no", "yes", "bye", "really", "so", "well", "is"),
-        # "sorry sorry sorry", "please please", "dot dot dot" (an ellipsis said aloud).
-        *("sorry", "please", "dot", "ha"),
-        # Digits read out: "GH four four seven", "twenty twenty three", "double one one".
-        *("zero", "oh", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"),
-        *("ten", "eleven", "twelve", "twenty", "thirty", "forty", "fifty", "sixty", "seventy"),
-        *("eighty", "ninety", "hundred", "thousand"),
-    }
-)
 _TIC = re.compile(
     r"(?P<before>,[ \t]*)?(?<![\w'’-])"
     r"(?P<tic>[Yy]ou know|I mean|[Ll]ike|[Yy]eah)"
@@ -273,10 +272,6 @@ _TIC = re.compile(
 )
 _WORD_BEFORE = re.compile(r"([\w'’]+)[^\w'’]*$")
 _WORD_AFTER = re.compile(r"^[^\w'’]*([\w'’]+)")
-# Not "question question mark": the second word is part of the spoken mark.
-_REPEAT = re.compile(
-    r"(?<![\w'’-])([\w'’]+)(?:,?[ \t]+\1)+(?![\w'’-])(?! mark\b| point\b)", re.IGNORECASE
-)
 
 
 def remove_verbal_tics(text: str) -> str:
@@ -346,14 +341,7 @@ def remove_verbal_tics(text: str) -> str:
         return ", " if match.group("after") and not match.group("before") else " "
 
     value = _TIC.sub(drop, text)
-    value = _REPEAT.sub(
-        lambda m: (
-            m.group(0)
-            if m.group(1).casefold() in _REPEAT_OK or m.group(1).isdigit()
-            else m.group(1)
-        ),
-        value,
-    )
+    value = said_twice.once(value)
     value = re.sub(_CAPITAL + r"[\s,]*(\w)?", lambda m: (m.group(1) or "").upper(), value)
     value = value.replace(_CAPITAL, "")
     value = re.sub(r"[ \t]{2,}", " ", value)
@@ -769,9 +757,47 @@ def _markers(text: str) -> list[tuple[int, int, bool]] | None:
             if re.fullmatch(r"finally|lastly", text[match[0] : match[1]], re.IGNORECASE):
                 break
         counts = len(found) >= 2 and (all(strong for *_, strong in found) or len(found) >= 3)
+        # "Number one" is said for a list only; "first" and "finally" in any account of things.
+        if family == 0 and counts:
+            counts = _is_list(text, found)
         if counts and (best is None or found[0][0] < best[0][0]):
             best = found
     return best
+
+
+# "There are two reasons", "a few things", "the steps are": said before a list, not in passing.
+_ANNOUNCES = re.compile(
+    r"\b(?:two|three|four|five|six|seven|eight|nine|ten|few|several|some|following|these|\d)\s+"
+    r"(?:[\w'’-]+\s+){0,2}[\w'’-]+s\b"
+    r"|\bhere(?:['’]s| is| are)\b"
+    r"|\b(?:list|steps|reasons|things|options|points|items|tasks|goals|agenda|plan|order|to-?dos?"
+    r"|questions|changes|issues|priorities|requirements|ways|follows)\b[^.!?]{0,20}$|:\s*$",
+    re.IGNORECASE,
+)
+_ITEM_WORDS = 15  # an item of a list that nothing else gives away is short, and one sentence
+_ANNOUNCED_ITEM_WORDS = 60
+
+
+def _is_list(text: str, markers: list[tuple[int, int, bool]]) -> bool:
+    """Whether "first ... second ..." are the items of a list, and not an account that happens to
+    count: said close together, announced as one, or counted on to a third."""
+
+    spans = [(start, end) for start, end, _strong in markers]
+    counted = [text[start:end].casefold() not in ("finally", "lastly") for start, end in spans]
+    on_to_a_third = sum(counted) >= 3 and all(strong for *_, strong in markers)
+    before = _LIST_SENTENCE_END.split(text[: spans[0][0]].strip())
+    # The sentence the first item is in, or the whole one just before it.
+    said_before = next((part for part in reversed(before) if part.strip()), "")
+    announced = on_to_a_third or _ANNOUNCES.search(said_before.strip()) is not None
+    for (_, end), (start, _) in zip(spans, spans[1:], strict=False):
+        item = text[end:start]
+        sentences = len(_LIST_SENTENCE_END.findall(item))
+        words = len(item.split())
+        if words > (_ANNOUNCED_ITEM_WORDS if announced else _ITEM_WORDS):
+            return False
+        if not announced and sentences > 1:
+            return False
+    return True
 
 
 def _item(text: str) -> str:
@@ -1575,6 +1601,7 @@ def normalize_text(
     code: bool = False,
     numbers: bool = False,
     hesitations: bool = False,
+    language: str = "",
     project: Project | None = None,
     mentions: bool = False,
     directory: Path | None = None,
@@ -1597,9 +1624,9 @@ def normalize_text(
     if spoken_commands:
         value = _NEWLINE_WORD.sub("new line", value)
     if fillers:
-        value = remove_fillers(value)
+        value = remove_fillers(value, language)
     elif hesitations:
-        value = remove_hesitations(value)
+        value = remove_hesitations(value, language)
     # Corrections before tics: "John, I mean Jane" needs its "I mean" to replace John.
     if backtrack:
         value = apply_backtrack(value)
