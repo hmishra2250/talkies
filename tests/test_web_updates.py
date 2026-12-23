@@ -41,6 +41,7 @@ def test_settings_asks_nothing_until_the_button_is_clicked(tmp_path: Path) -> No
         PAGE
         + """
 await H.advance(60000);
+settingsAction("set-more", { dataset: { id: "check_for_updates" } }); // its "i"
 const before = { page: nodes.page.innerHTML, posts: posts() };
 update = { ...update, state: "checking" };
 await click("check");

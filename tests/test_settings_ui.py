@@ -336,21 +336,28 @@ return { before, sent: H.sent("/api/options").map((r) => r.body),
     )
     assert result["before"] == {
         "heads": [
-            "Transcription",
+            "General",
+            "Speech",
+            "While you speak",
             "Where your words go",
-            "While you dictate",
+            "Cleanup",
+            "How it is written",
+            "Rewriting",
             "Keys",
-            "Recordings",
             "Meetings",
+            "Transcript",
+            "Who is speaking",
             "Meeting notes",
             "Folders",
+            "Connections",
             "Send to other tools",
-            "Setup",
-            "Pill",
-            "Window",
-            "Advanced",
             "Move from another app",
-            "History",
+            "Privacy",
+            "Recordings",
+            "In History now",
+            "Advanced",
+            "Clipboard",
+            "Speech model",
         ],
         "detection": "notify",
         "retention": "14",
@@ -409,7 +416,7 @@ go("settings");
 await H.advance(0);
 const offered = select("meeting_detection").includes(
   '<option value="calendar">Record it if it’s in my calendar</option>');
-const note = () => page().includes("Turn on Names meetings from your calendar");
+const note = () => page().includes("Turn on “Names meetings from your calendar”");
 const quiet = note();  // "Offer to record it" needs no calendar
 change("meeting_detection", "calendar", false);
 await H.advance(0);
@@ -971,7 +978,7 @@ settings.choices = CHOICES;
 await loadSettings();
 go("settings");
 await H.advance(0);
-return { device: select("device").includes(">NVIDIA GPU (CUDA) (not on this computer)<"),
+return { device: select("device").includes(">NVIDIA graphics card (CUDA) (not on this computer)<"),
   auto: select("device").includes('<option value="auto">Automatic<') };
 """,
         search="?skin=gnome",

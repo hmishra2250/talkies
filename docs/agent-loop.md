@@ -55,7 +55,7 @@ Claude Code and Codex can also notify by themselves in some terminals (`preferre
 
 ## Answer a question by voice
 
-With **Settings › Advanced › Lets AI assistants ask you a question by voice** on (off by default),
+With **Settings › Connections › Lets AI assistants ask you a question by voice** on (off by default),
 a connected assistant can ask you something and get your spoken answer back
 ([connect one](mcp.md#setup)). You can stay in another window.
 

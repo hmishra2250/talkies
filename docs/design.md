@@ -130,9 +130,13 @@ shows a static waveform.
 - **Shortcuts page**: the gesture vocabulary (hold to dictate, hands-free, cancel, paste last, copy
   last; Linux shows double-tap and the overlay Cancel), followed by the Talk key card (preset
   picker, raw binding with detect and clear, Save key).
-- **Settings page**: grouped lists in the System Settings style (Transcription, Permissions on
-  macOS, History breakdown) and the privacy card. Values are read-only and the page says which file
-  to edit.
+- **Settings page**: a list of nine panes with a search over it, and one pane beside them (under
+  660 px the list is a menu). Every row is in one pane and has a name that never changes
+  (`data-row`: its setting's key), so `showSetting(name)`, or a link with
+  `data-page-link="settings" data-setting="<name>"`, opens its pane and tints it for a second. A
+  search shows the rows themselves, working, and knows other words for them (`SETTING_WORDS`). A
+  row says what it does in one line; what is rarely needed is behind its "i". A change is saved at
+  once. A switch that is on is `--on`, at least 4.5:1 against its row in light mode.
 - **Toast**: a dark pill (the same object as the native overlay) for copy and key changes.
 - **States**: skeleton rows while loading; first-run onboarding with the animated key; "nothing
   matches" with a reset; an inline feed error with a retry; a sticky "Talkies isn't responding"

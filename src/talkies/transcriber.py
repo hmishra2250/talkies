@@ -22,7 +22,7 @@ WHISPER_FALLBACK = "small.en"
 # the screen and other programs need theirs. On a CPU it is far too slow to wait for.
 ACCURATE_WHISPER = "large-v3-turbo"
 ACCURATE_NEEDS = 6000  # MB of memory, on the GPU in all
-# transcription.language for "hear which language is spoken" (Settings, Language, Auto): Parakeet
+# transcription.language for "hear which language is spoken" (Settings, Speech, Language): Parakeet
 # v3 among its 25 languages, Whisper among all of its own. An empty language stays what it was:
 # any language, which only Whisper covers.
 AUTO_LANGUAGE = "auto"

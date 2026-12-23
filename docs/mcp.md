@@ -161,7 +161,7 @@ are left out the same way (`get_transcript` says it was discarded) until you res
 
 ### Letting an assistant make changes
 
-Turn on **Settings › Advanced › Lets AI assistants rename speakers and add notes** (in
+Turn on **Settings › Connections › Lets AI assistants rename speakers and add notes** (in
 `config.toml`: `mcp_allow_changes = true` under `[behavior]`). It is off by default. While it is
 off, `rename_speaker` and `add_note` are not listed, and a call to them is refused.
 
@@ -182,7 +182,7 @@ off, `rename_speaker` and `add_note` are not listed, and a call to them is refus
 
 ### Letting an assistant ask you
 
-Turn on **Settings › Advanced › Lets AI assistants ask you a question by voice** (in
+Turn on **Settings › Connections › Lets AI assistants ask you a question by voice** (in
 `config.toml`: `mcp_ask_by_voice = true` under `[behavior]`). It is off by default. While it is
 off, `ask_user_by_voice` is not listed, and a call to it is refused. As above, start a new session
 after you change it.

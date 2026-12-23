@@ -10,7 +10,8 @@
    replaced takes the focus with it when the focused one was inside. Timers are fake: H.advance(ms) moves the clock. fetch answers from H.routes.
 
    HARNESS_HASH is the address's fragment at load (the windows pass the dashboard key there:
-   "#t=<key>&page=<page>"); H.storage is the tab's sessionStorage, and each request records its
+   "#t=<key>&page=<page>"); H.storage is the tab's sessionStorage, H.kept the window's
+   localStorage (HARNESS_KEPT has what it starts with, as JSON), and each request records its
    headers. H.status(path) answers a route with that HTTP status instead of 200 or 400.
 
    HARNESS_SEARCH (the environment) is the page's query string, e.g. "?shell=native" for the
@@ -122,6 +123,7 @@ const H = {
   reloads: 0,
   posted: [],
   storage: new Map(),
+  kept: new Map(Object.entries(JSON.parse(process.env.HARNESS_KEPT || "{}"))),
   statuses: {},
   narrow: false,
   mediaListeners: [],
@@ -231,6 +233,10 @@ const sandbox = {
       getItem: (key) => (H.storage.has(key) ? H.storage.get(key) : null),
       setItem: (key, value) => H.storage.set(key, String(value)),
     },
+    localStorage: {
+      getItem: (key) => (H.kept.has(key) ? H.kept.get(key) : null),
+      setItem: (key, value) => H.kept.set(key, String(value)),
+    },
     history: {
       replaceState(_state, _title, url) {
         const fragment = String(url).split("#")[1];
@@ -271,6 +277,9 @@ for (const [, name] of fs.readFileSync(pagePath, "utf8").matchAll(/<script src="
   const file = path.join(path.dirname(pagePath), name);
   vm.runInContext(fs.readFileSync(file, "utf8"), context, { filename: name });
 }
+// Settings shows one pane at a time. Most scenarios are about a setting, not where it is: they
+// see every pane at once, unless they say "panesShown = onePane".
+vm.runInContext('var onePane = panesShown; panesShown = () => PANES.map((pane) => pane[0]);', context);
 const scenario = vm.runInContext(
   `(async (H) => {\n${fs.readFileSync(scenarioPath, "utf8")}\n})`,
   context,

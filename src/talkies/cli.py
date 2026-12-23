@@ -1117,7 +1117,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     calendar = subparsers.add_parser(
         "calendar",
-        help="whether Talkies can read your calendar (Settings > Calendar), and the next meeting",
+        help="whether Talkies can read your calendar (Settings, Connections), and the next meeting",
     )
     calendar.add_argument(
         "--next", action="store_true", help="the next meeting in the hour, with its brief"
@@ -1911,7 +1911,7 @@ def _transform(name: str) -> int:
         return print_response(response, quiet=False)
     transforms = response.get("transforms") or []
     if not transforms:
-        print("No transforms yet: add one in Settings, Transforms.")
+        print("No transforms yet: add one in Settings, Rewriting.")
     for entry in transforms:
         key = f"  ({entry['key']})" if entry.get("key") else ""
         print(f"  {entry['name']}{key}")
@@ -2195,7 +2195,7 @@ def _calendar(args: argparse.Namespace) -> int:
     )
     state = response.get("state")
     if state == "off":
-        print("Calendar: off. Turn on Settings > Calendar > Names meetings from your calendar.")
+        print("Calendar: off. Turn on Settings > Connections > Names meetings from your calendar.")
     elif state == "ok":
         upcoming = response.get("next")
         then = ""

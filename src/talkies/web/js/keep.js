@@ -57,7 +57,7 @@ function keepChoices() {
   return `<div class="keep" role="radiogroup" aria-label="What Talkies keeps">${rows}</div>${keepConfirm()}`;
 }
 
-// Settings, Recordings: the same choice in one row, above the switches it sets.
+// Settings, Privacy: the same choice in one row, above the switches it sets.
 function keepRow() {
   const now = S.settings?.retention;
   if (!now) return [];
@@ -73,7 +73,7 @@ function keepRow() {
     choices.push(now.preset === "custom" ? ["custom", "Your own choice"] : [current, `All text, audio for ${keepSpan(now.days)}`]);
   }
   const rows = [
-    `<div class="fr wraps"><span><b>What to keep</b><span class="s">Sets the switches below, and “Remembers the voices you name”</span></span><select class="pop" data-input="keep-preset" data-focus="keep-preset" aria-label="What to keep">${choices
+    `<div class="fr wraps" data-row="keep"><span><b>What to keep</b><span class="s">Sets the switches below, and whether voices are remembered</span></span><select class="pop" data-input="keep-preset" data-focus="keep-preset" aria-label="What to keep">${choices
       .map(([key, name]) => `<option value="${key}"${key === current ? " selected" : ""}>${esc(name)}</option>`)
       .join("")}</select></div>`,
   ];

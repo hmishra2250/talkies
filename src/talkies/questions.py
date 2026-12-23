@@ -66,7 +66,7 @@ _GIVES_WAY = frozenset({"", "work", "live", "handsfree"})
 COMMANDS = frozenset({"ask_by_voice", "voice_answer", "decline_question"})
 ASK_OFF = (
     "The user hasn't let assistants ask questions by voice. They can turn on Settings › "
-    "Advanced › “Lets AI assistants ask you a question by voice”."
+    "Connections › “Lets AI assistants ask you a question by voice”."
 )
 
 

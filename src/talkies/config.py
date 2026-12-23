@@ -715,7 +715,7 @@ check_edits = true
 shadow_provider = ""
 shadow_model = ""
 # Ask GitHub once a day whether there is a newer Talkies. Off, Talkies asks only when you do
-# (Settings, Updates, or `talkies update`). Nothing is downloaded either way until you say so.
+# (Settings, General, or `talkies update`). Nothing is downloaded either way until you say so.
 check_for_updates = false
 # Nothing leaves this computer while this is true, whatever else is chosen here: no Claude Code
 # or Codex, no send to Slack, Notion or a webhook, no assistant reading through MCP, no calendar

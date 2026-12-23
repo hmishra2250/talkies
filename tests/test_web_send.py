@@ -215,7 +215,7 @@ go("history");
 await H.advance(0);
 const pane = nodes.page.querySelector('[data-region="detail"]').innerHTML;
 return { offered: pane.includes('data-action="send-open"'),
-  link: pane.includes('data-page-link="settings">Set up Send to in Settings<') };
+  link: pane.includes('data-setting="destination-new">Set up Send to in Settings<') };
 """,
     )
     assert result == {"offered": False, "link": True}

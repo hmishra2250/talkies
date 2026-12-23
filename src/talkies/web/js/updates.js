@@ -14,7 +14,10 @@ function noteUpdate(update) {
   if (update.shown_at && update.shown_at !== S.updateAsked) {
     S.updateAsked = update.shown_at;
     // Asked from the menu a moment ago (not in a window opened later): scroll to the answer.
-    if (Math.abs(Date.now() / 1000 - update.shown_at) < 20) S.updateScroll = Date.now() + 4000;
+    if (Math.abs(Date.now() / 1000 - update.shown_at) < 20) {
+      S.updateScroll = Date.now() + 4000;
+      openPane("general"); // where it is
+    }
   }
   const sig = JSON.stringify(update);
   if (sig === S.updateSig) return;
@@ -59,7 +62,7 @@ async function updateStep(step) {
 }
 
 function updatesGroup(switches) {
-  return ["Updates", [`<div data-region="updates">${updateRows()}</div>`, ...switchRows(switches, "updates")]];
+  return ["Updates", [`<div data-row="updates" data-region="updates">${updateRows()}</div>`, ...switchRows(switches, "updates")]];
 }
 
 function updateButton(step, label, tone = "", disabled = false) {

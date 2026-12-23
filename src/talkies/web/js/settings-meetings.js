@@ -2,7 +2,7 @@
 
 /* "Finds answers by meaning" (meaning.py): on needs a model, which nothing downloads until the
    button here is pressed; then how far the meetings have been read. */
-function meaningRows(label, detail, on) {
+function meaningRows(label, detail, on, more) {
   const state = S.service?.meaning || {};
   const size = sizeLabel(state.size);
   const download = state.download || {};
@@ -10,7 +10,7 @@ function meaningRows(label, detail, on) {
   const asking = S.meaningAsked && !state.ready && !fetching;
   const reading = on && state.ready && state.waiting ? `. ${fmt(state.waiting)} ${state.waiting === 1 ? "meeting" : "meetings"} still to read, ${state.on_battery ? `once ${where()} is on mains power` : "in the background"}` : "";
   const rows = [
-    `<div class="fr"><span><b>${esc(label)}</b><span class="s">${esc(detail)}${esc(reading)}</span></span><button type="button" class="sw" role="switch" aria-checked="${on || asking}" data-action="${on || state.ready ? "option" : "meaning-ask"}" data-key="search_by_meaning" aria-label="${esc(label)}"><span></span></button></div>`,
+    settingRow("search_by_meaning", label, `${detail}${reading}`, toggle(on || state.ready ? "option" : "meaning-ask", "search_by_meaning", label, on || asking), { more }),
   ];
   if (fetching) {
     rows.push(speechDownloadRow(download, "meaning-download"));
@@ -36,9 +36,7 @@ function olderMeaningRow(label, detail, on, switches) {
   const state = S.service?.meaning || {};
   if (!switches.search_by_meaning || !state.ready) return [];
   const left = !on && state.older ? `. ${fmt(state.older)} older ${plural(state.older, "meeting")}${state.older_seconds ? `: about ${readingTime(state.older_seconds)} of processor time, on mains power only` : ""}` : "";
-  return [
-    `<div class="fr"><span><b>${esc(label)}</b><span class="s">${esc(detail)}${esc(left)}</span></span><button type="button" class="sw" role="switch" aria-checked="${on}" data-action="option" data-key="search_by_meaning_older" aria-label="${esc(label)}"><span></span></button></div>`,
-  ];
+  return [settingRow("search_by_meaning_older", label, `${detail}${left}`, toggle("option", "search_by_meaning_older", label, on))];
 }
 
 /* "Write meeting notes with": a model on this computer, or a subscription CLI that is installed
@@ -58,7 +56,7 @@ function notesGroup(settings) {
     })
     .join("");
   const rows = [
-    `<div class="fr"><span><b>Write meeting notes with</b><span class="s">Private meetings are only ever written up on ${where()}</span></span><select class="pop" data-input="notes-provider" aria-label="Write meeting notes with">${options}</select></div>`,
+    `<div class="fr" data-row="notes_provider"><span><b>Write meeting notes with</b><span class="s">Private meetings are only ever written up on ${where()}</span></span><select class="pop" data-input="notes-provider" aria-label="Write meeting notes with">${options}</select></div>`,
   ];
   const pending = S.notesPending && choices.find((choice) => choice.id === S.notesPending);
   if (pending) {
@@ -120,13 +118,22 @@ function templateSummary(text, limit = 140) {
   return `${cut.slice(0, Math.max(cut.lastIndexOf(" "), limit - 20)).replace(/[\s,;:.]+$/, "")}…`;
 }
 
+// What each built-in covers, in words: their instructions are written for a model.
+const TEMPLATE_SAYS = {
+  general: "A short summary, key points, decisions and action items",
+  standup: "For each person what is done, next and blocked, then action items",
+  one_on_one: "A short summary, topics, feedback either way, and action items",
+  interview: "A short summary, strengths and concerns with the evidence, questions, next steps",
+  customer: "A summary, needs and pain points, objections, what we promised, next steps",
+};
+
 function templateGroup() {
   if (!S.templates.length) return null;
   const t = S.tpl;
   const rows = S.templates
     .filter((tpl) => tpl.id !== t.editing)
     .map((tpl) => {
-      const what = tpl.sections?.length ? `Sections: ${tpl.sections.join(", ")}` : templateSummary(tpl.instructions);
+      const what = tpl.builtin && TEMPLATE_SAYS[tpl.id] ? TEMPLATE_SAYS[tpl.id] : tpl.sections?.length ? `Sections: ${tpl.sections.join(", ")}` : templateSummary(tpl.instructions);
       const dup = `<button type="button" class="btn" data-action="tpl-duplicate" data-id="${esc(tpl.id)}">Duplicate</button>`;
       const own = tpl.builtin
         ? ""
@@ -134,11 +141,11 @@ function templateGroup() {
       const remove = tpl.builtin
         ? ""
         : `<button type="button" class="icon-btn" data-action="tpl-delete" data-id="${esc(tpl.id)}" aria-label="Delete ${esc(tpl.label)}" title="Delete">${svg("x")}</button>`;
-      return `<div class="fr"><span><b>${esc(tpl.label)}${tpl.builtin ? "" : ' <span class="tag">Yours</span>'}</b><span class="s">${esc(what)}</span></span><span class="acts" style="margin:0">${own}${dup}${remove}</span></div>`;
+      return `<div class="fr" data-row="template-${esc(tpl.id)}"><span><b>${esc(tpl.label)}${tpl.builtin ? "" : ' <span class="tag">Yours</span>'}</b><span class="s">${esc(what)}</span></span><span class="acts" style="margin:0">${own}${dup}${remove}</span></div>`;
     });
   if (t.open || t.editing) {
     const err = (key) => (t.fields?.[key] ? `<span class="s err">${esc(t.fields[key])}</span>` : "");
-    rows.push(`<form class="addform stack" data-form="tpl">
+    rows.push(`<form class="addform stack" data-row="template-new" data-form="tpl">
       <label>Name${err("name")}<input class="field" name="name" data-input="tpl-name" maxlength="60" required value="${esc(t.name)}" placeholder="Sales discovery" autocomplete="off" spellcheck="true"></label>
       <label>What the notes should cover${err("instructions")}<textarea class="field" name="instructions" data-input="tpl-instructions" maxlength="4000" rows="4" placeholder="This is a first call with a customer. Note their budget, timeline and who decides, and quote any numbers exactly." spellcheck="true">${esc(t.instructions)}</textarea></label>
       <label>Sections, one per line (optional)${err("sections")}<textarea class="field" name="sections" data-input="tpl-sections" rows="4" placeholder="Summary&#10;Budget and timeline&#10;Who decides&#10;Next steps" spellcheck="true">${esc(t.sections)}</textarea></label>
@@ -146,9 +153,9 @@ function templateGroup() {
       <span class="acts" style="margin:0"><button type="submit" class="btn pri">${t.editing ? "Save template" : "Add template"}</button><button type="button" class="btn" data-action="tpl-cancel">Cancel</button></span>
     </form>`);
   } else {
-    rows.push(`<div class="fr"><span><b>Your own template</b><span class="s">A name, what the notes should cover, and their sections</span></span><button type="button" class="btn" data-action="tpl-new">New template</button></div>`);
+    rows.push(`<div class="fr" data-row="template-new"><span><b>Your own template</b><span class="s">A name, what the notes should cover, and their sections</span></span><button type="button" class="btn" data-action="tpl-new">New template</button></div>`);
   }
-  return ["Write-up templates", rows, "Templates say what a write-up covers and how it’s laid out. Built-in ones can’t be changed; duplicate one to start from it."];
+  return ["Write-up templates", rows, "Templates say what a write-up covers and how it’s laid out. Built-in ones can’t be changed; duplicate one to start from it.", true];
 }
 
 function templateDraft(tpl) {
@@ -192,11 +199,10 @@ function calendarGroup(settings) {
   const calendar = settings.calendar;
   if (!calendar) return null; // an older service
   const status = S.calendar || {};
-  const sw = (key, on, label, detail) =>
-    `<div class="fr"><span><b>${esc(label)}</b><span class="s">${esc(detail)}</span></span><button type="button" class="sw" role="switch" aria-checked="${on}" data-action="calendar-option" data-key="${key}" aria-label="${esc(label)}"><span></span></button></div>`;
+  const sw = (key, on, label, detail, more = "") => settingRow(key, label, detail, toggle("calendar-option", key, label, on), { more });
   const system = mac() ? "Calendar on this Mac" : "GNOME Calendar";
   const rows = [
-    sw("calendar_names", calendar.names, "Names meetings from your calendar", `Reads the event under way when a meeting starts: its name and who’s invited. Read on ${where()}; nothing is sent anywhere.`),
+    sw("calendar_names", calendar.names, "Names meetings from your calendar", `The event under way when a meeting starts gives its name and who’s invited`, `Read on ${where()}; nothing is sent anywhere.`),
   ];
   // The source can be chosen before the switch is on, so choosing an address never shows
   // macOS's Calendar prompt first.
@@ -206,21 +212,21 @@ function calendarGroup(settings) {
       ["ics", "A calendar address (iCal)"],
     ];
     rows.push(
-      `<div class="fr"><span><b>Calendar</b><span class="s">${calendar.source === "ics" ? "Talkies fetches this address itself, at most every 15 minutes, and keeps a copy here" : mac() ? "macOS asks once for access to your calendars" : "The calendars shown in GNOME Calendar"}</span></span><select class="pop" data-input="calendar-source" aria-label="Calendar">${sources
+      `<div class="fr" data-row="calendar_source"><span><b>Which calendar</b><span class="s">${calendar.source === "ics" ? "Talkies fetches this address itself, at most every 15 minutes, and keeps a copy here" : mac() ? "macOS asks once for access to your calendars" : "The calendars shown in GNOME Calendar"}</span></span><select class="pop" data-input="calendar-source" aria-label="Which calendar">${sources
         .map(([value, label]) => `<option value="${value}"${calendar.source === value ? " selected" : ""}>${esc(label)}</option>`)
         .join("")}</select></div>`,
     );
     if (calendar.source === "ics") {
       rows.push(
-        `<form class="fr calform" data-form="calendar-ics"><span><b>Address</b><span class="s">${calendar.address ? `Using ${esc(calendar.address)}. ` : ""}An https:// address, or the full path of an .ics file. A private address (Google Calendar’s “secret address in iCal format”) lets anyone who has it read the calendar: it stays in Talkies’ settings on ${where()}.</span></span><span class="acts"><input class="field" name="address" data-input="calendar-ics" value="${esc(S.calAddress)}" placeholder="https://…/basic.ics" aria-label="Calendar address" autocomplete="off" spellcheck="false"><button type="submit" class="btn">Save</button>${calendar.address ? `<button type="button" class="btn" data-action="calendar-remove">Remove</button>` : ""}</span></form>`,
+        `<form class="fr calform" data-row="calendar_ics" data-form="calendar-ics"><span><b>Calendar address</b><span class="s">${calendar.address ? `Using ${esc(calendar.address)}. ` : ""}An https:// address, or the full path of an .ics file. Google’s is its “secret address in iCal format”. Anyone who has it can read the calendar: Talkies keeps it on ${where()}</span></span><span class="acts"><input class="field" name="address" data-input="calendar-ics" value="${esc(S.calAddress)}" placeholder="https://…/basic.ics" aria-label="Calendar address" autocomplete="off" spellcheck="false"><button type="submit" class="btn">Save</button>${calendar.address ? `<button type="button" class="btn" data-action="calendar-remove">Remove</button>` : ""}</span></form>`,
       );
     }
   }
   if (calendar.names) {
     rows.push(calendarState(status, system));
-    rows.push(sw("meeting_brief", calendar.brief, "Briefs you before meetings", "Earlier meetings with the same name or people, with their decisions and open action items, from write-ups on this device. Five minutes before, and on the Meetings page."));
+    rows.push(sw("meeting_brief", calendar.brief, "Briefs you before meetings", "Five minutes before, and on the Meetings page: what was decided last time, and what is still to do", "From write-ups on this device, of earlier meetings with the same name or people."));
     if ("reminder" in calendar) {
-      rows.push(sw("meeting_reminder", calendar.reminder, "Reminds you as meetings start", "A minute before a meeting with a call link, Join opens the call and records it. As a meeting in person starts, Talkies offers to record it. Nothing records without a click."));
+      rows.push(sw("meeting_reminder", calendar.reminder, "Reminds you as meetings start", "A minute before one with a call link, Join opens the call and records it", "As a meeting in person starts, Talkies offers to record it. Nothing records without a click."));
     }
   }
   return ["Calendar", rows];
@@ -297,7 +303,7 @@ function peopleGroup() {
     "People known by voice",
     S.people.map(
       (person) =>
-        `<div class="fr"><span><b>${esc(person.name)}</b><span class="s">${person.meetings} ${plural(person.meetings, "meeting")}, ${esc(fmtSeconds(person.seconds))} heard</span></span><button type="button" class="btn" data-action="forget-person" data-name="${esc(person.name)}">Forget voice</button></div>`,
+        `<div class="fr" data-row="person-${esc(person.name)}"><span><b>${esc(person.name)}</b><span class="s">${person.meetings} ${plural(person.meetings, "meeting")}, ${esc(fmtSeconds(person.seconds))} heard</span></span><button type="button" class="btn" data-action="forget-person" data-name="${esc(person.name)}">Forget voice</button></div>`,
     ),
   ];
 }

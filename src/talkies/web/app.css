@@ -1569,3 +1569,84 @@ html[data-skin="gnome"] .it-menu button { height: 32px; font-size: 14px; }
   .it-bar { position: sticky; bottom: 0; background: var(--solid); border-radius: 0 0 16px 16px; }
 }
 @media (prefers-contrast: more) { :root { --rowsel: color-mix(in srgb, var(--accInk) 30%, transparent); } }
+
+
+/* ---------- Settings: panes, their search, and rows with an "i" (settings.js, settings-find.js) ---------- */
+
+:root { --on: #0f7a80; --set-tint: rgba(15, 122, 128, 0.2); }
+@media (prefers-color-scheme: dark) { :root { --on: var(--acc); --set-tint: rgba(133, 206, 209, 0.24); } }
+
+/* A switch that is on: 4.8 to 1 against its row in light mode, 5.1 to 1 under its white knob. */
+html[data-skin] .sw[aria-checked="true"] { background: var(--on); }
+
+/* The list stays put while the pane scrolls. */
+.set { display: grid; grid-template-columns: 172px minmax(0, 620px); column-gap: 28px; align-items: start; }
+.set-side { position: sticky; top: 12px; display: grid; gap: 12px; }
+.set-pick { display: none; }
+.set-find { position: relative; display: flex; align-items: center; height: 28px; padding: 0 5px 0 8px; gap: 6px; border-radius: 8px; background: var(--solid); box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.14), 0 1px 2px rgba(0, 0, 0, 0.06); }
+.set-find > svg { width: 14px; height: 14px; color: var(--ink2); }
+.set-find input { flex: 1; width: 100%; height: 100%; padding: 0; border: 0; background: none; appearance: none; -webkit-appearance: none; outline: 0; }
+.set-find input::placeholder { color: var(--ink3); opacity: 1; }
+.set-find:focus-within { outline: 2px solid var(--accInk); outline-offset: 1px; }
+.set-find:focus-within .set-key, .set-find:has(input:not(:placeholder-shown)) .set-key { display: none; }
+.set-key { display: flex; gap: 2px; }
+html[data-skin] .set-key kbd { min-width: 18px; height: 18px; padding: 0 4px; font-size: 11px; line-height: 1; border-radius: 5px; }
+.set-find .set-clear { display: none; width: 20px; height: 20px; border-radius: 50%; }
+.set-find .set-clear svg { width: 12px; height: 12px; }
+.set-find:has(input:not(:placeholder-shown)) .set-clear { display: grid; }
+.set-nav { display: grid; gap: 2px; }
+.set-item { display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 8px; border: 0; border-radius: 8px; background: none; text-align: left; color: var(--ink1); }
+.set-item svg { color: var(--ink2); }
+.set-item:hover { background: var(--hover); }
+.set-item[aria-current="page"] { background: var(--sel); font-weight: var(--ui-strong); }
+.set-item[aria-current="page"] svg { color: var(--accInk); }
+
+/* The pane's name, on the line of the search field. */
+.set-t { margin: 0 0 12px; font: 600 20px/28px var(--f-disp); letter-spacing: -0.01em; }
+.set-t h2 { margin: 0; font: inherit; }
+.set-body .set-t + .sh { margin-top: 18px; }
+.set-body > .sr-only + .sh { margin-top: 6px; }
+.set-body .sh .link { font-size: 12.5px; }
+.set-g { margin: 14px 0 6px; font-size: 12.5px; color: var(--ink2); }
+.set-body .sh + .set-g { margin-top: -2px; }
+.set-none .note { margin: -4px 0 14px; }
+
+/* A row that has more to say: its "i" sits on the title's line, and is easy to hit. */
+.fr.has-i > span:first-child > b { display: inline; }
+.more-i { position: relative; display: inline-grid; place-items: center; width: 18px; height: 18px; margin: -3px 0 -3px 2px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--ink3); vertical-align: -4px; }
+.more-i::after { content: ""; position: absolute; inset: -5px; }
+.more-i svg { width: 14px; height: 14px; }
+.more-i:hover, .more-i[aria-expanded="true"] { color: var(--accInk); }
+.fr .s.set-more { margin-top: 4px; padding-left: 8px; box-shadow: inset 2px 0 0 var(--hair); color: var(--ink2); }
+.grp > [data-row]:first-child { border-top-left-radius: 14px; border-top-right-radius: 14px; }
+.grp > [data-row]:last-child { border-bottom-left-radius: 14px; border-bottom-right-radius: 14px; }
+
+html[data-skin="gnome"] .set { grid-template-columns: 190px minmax(0, 620px); }
+html[data-skin="gnome"] .set-key kbd { min-width: 20px; height: 20px; font-size: 12px; }
+html[data-skin="gnome"] .set-find { height: 34px; border-radius: 9px; background: var(--hover); box-shadow: none; }
+html[data-skin="gnome"] .set-item { height: 36px; border-radius: 9px; padding: 0 10px; }
+html[data-skin="gnome"] .set-t { line-height: 34px; }
+
+/* A form's fields start on one line, and the row under it is a row like the others. */
+.set-body .grp > .xform:not(.txform) { align-items: start; }
+.set-body .xform:not(.txform) > .acts { padding-top: 20px; }
+html[data-skin="mac"] .set-body form.addform .pop, html[data-skin="mac"] .set-body form.xform .pop { height: 28px; }
+.set-body .addform + .fr { box-shadow: inset 0 1px 0 var(--hair); }
+
+/* Shortcuts: ⌃ in the middle of its cap, and the spoken edits last. */
+kbd .ctl { position: relative; top: 2px; }
+[data-region="spoken-edits"] > .sh:first-child { margin-top: 28px; }
+html[data-skin="gnome"] [data-region="spoken-edits"] > .sh:first-child { margin-top: 24px; }
+
+/* Where there is no room for both, the list is a menu over the pane. */
+@container settings (max-width: 660px) {
+  html[data-skin] .set { grid-template-columns: minmax(0, 1fr); row-gap: 16px; }
+  .set-side { position: static; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
+  .set-nav { display: none; }
+  html[data-skin] .set-pick { display: block; order: -1; width: 100%; height: 28px; font-weight: var(--ui-strong); }
+  html[data-skin="gnome"] .set-pick { height: 34px; }
+  .set-t { display: none; }
+  .set-none .set-t { display: block; }
+}
+.page:has(> .set) { container: settings / inline-size; }
+html[data-skin="gnome"] .page:has(> .set) { max-width: 902px; }

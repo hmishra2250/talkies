@@ -65,8 +65,10 @@ function altered(el) {
 function draw(el, html, { now = false } = {}) {
   if (!el) return el;
   const before = painted.get(el);
-  // A whole page has switches and groups that are also changed by themselves, a region hasn't.
-  const standing = before?.html === html && (el !== nodes.page || before.shown === el.innerHTML);
+  // A whole page (and Settings' pane) has switches and groups that are also changed by
+  // themselves, another region hasn't.
+  const parts = el === nodes.page || el.dataset?.region === "set-body";
+  const standing = before?.html === html && (!parts || before.shown === el.innerHTML);
   if (standing && !altered(el)) return el;
   if (!now && (typingIn(el, html) || pressing())) {
     drawWaits = true;

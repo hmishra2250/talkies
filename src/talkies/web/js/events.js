@@ -5,7 +5,7 @@
 async function onClick(event) {
   const link = event.target.closest("[data-page-link]");
   if (link) {
-    S.group = link.dataset.group || "";
+    S.set.land = link.dataset.setting || link.dataset.group || "";
     go(link.dataset.pageLink);
     return;
   }
@@ -14,6 +14,10 @@ async function onClick(event) {
   const action = target.dataset.action;
   if (action.startsWith("move-")) {
     await moveAction(action, target);
+    return;
+  }
+  if (action.startsWith("set-")) {
+    settingsAction(action, target);
     return;
   }
   const item = S.hist.items.find((candidate) => candidate.id === S.sel);
@@ -621,6 +625,8 @@ function onInput(event) {
     S.reading = false;
     S.hist.query = event.target.value.trim();
     searchHistory();
+  } else if (kind === "set-query") {
+    searchSettings(event.target.value);
   } else if (kind === "mtg-notes") {
     typeMeetingNotes(event.target.value);
   } else if (kind === "ask-meetings") {
@@ -692,6 +698,10 @@ function onChange(event) {
   }
   if (event.target.dataset.input === "left-who") {
     showTrips(event.target.value);
+    return;
+  }
+  if (event.target.dataset.input === "set-pick") {
+    openPane(event.target.value);
     return;
   }
   if (event.target.dataset.input === "background") {

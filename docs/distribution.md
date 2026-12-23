@@ -170,7 +170,7 @@ macOS or later.
    For telling speakers apart in meetings, run the same command with `voices` instead of `auto`.
 6. **Meeting notes.** Talkies writes up meetings with a local model server (Ollama, LM Studio
    or llama.cpp) when one runs. A teammate who uses Claude Code or Codex can pick it instead
-   in Settings > Write meeting notes with; Talkies says that transcripts then go to Anthropic or
+   in Settings > Meetings > Write meeting notes with; Talkies says that transcripts then go to Anthropic or
    OpenAI and saves nothing until they confirm. Private meetings never leave the Mac.
 
 ### ffmpeg
