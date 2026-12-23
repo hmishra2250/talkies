@@ -1194,8 +1194,9 @@ def build_parser() -> argparse.ArgumentParser:
     connect = mcp_do.add_parser(
         "install",
         help="connect Claude Code, Claude Desktop, Codex or Cursor to Talkies",
-        description="Adds Talkies to the assistant's own list of MCP servers, and keeps a copy "
-        "of the file it changes beside it. Nothing else in the file is touched.",
+        description="Adds Talkies to the assistant's own list of MCP servers. It shows the exact "
+        "change and asks before making it, and keeps a copy of the file beside it. Nothing else "
+        "in the file is touched.",
     )
     connect.add_argument("client", choices=list(MCP_CLIENTS), help="which assistant")
     connect_how = connect.add_mutually_exclusive_group()
@@ -1203,6 +1204,9 @@ def build_parser() -> argparse.ArgumentParser:
         "--print", action="store_true", help="show what to add, and change nothing"
     )
     connect_how.add_argument("--remove", action="store_true", help="disconnect it again")
+    connect.add_argument(
+        "--yes", action="store_true", help="make the change without asking (it is still shown)"
+    )
     waiting = subparsers.add_parser(
         "agent-waiting",
         help="for a coding agent's hook: notify that it needs you (see docs/agent-loop.md)",
@@ -1415,7 +1419,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.mcp_command == "install":
             from . import mcp_install
 
-            return mcp_install.run(args.client, printing=args.print, removing=args.remove)
+            return mcp_install.run(
+                args.client, printing=args.print, removing=args.remove, yes=args.yes
+            )
         from .mcp import serve
 
         return serve()

@@ -26,7 +26,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from . import edits, nano
+from . import edits, nano, questions
 from .audio import AudioError
 from .cleanup import CleanupProfile
 from .edit_guard import KEPT
@@ -131,6 +131,8 @@ class Route:
     target: str | None
     paste: bool = True  # False: copied to the clipboard and left there
     submit: bool = False  # Return after it
+    # A coding agent's question this answers: the text is the agent's, and goes nowhere else.
+    question: questions.Question | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -160,6 +162,8 @@ def finish(
         return capture  # no audio at all, which History says
     heard = recognise(run, capture)
     profile = CleanupProfile.from_config(service.config, run.mode)
+    if active.question is not None:
+        profile = questions.answer_profile(profile)
     words = normalise(run, heard, profile)
     edited = edit_by_voice(run, capture, words, profile)
     if isinstance(edited, dict):
@@ -576,6 +580,8 @@ def choose_route(run: Finish, words: Words) -> Route | None:
 
     if run.mode != "dictation" or run.cancelled or not words.text:
         return None
+    if run.active.question is not None:
+        return Route(None, paste=False, question=run.active.question)
     return Route(run.active.target_window_id, paste=run.pastes, submit=words.submit)
 
 
@@ -588,6 +594,11 @@ def deliver(run: Finish, words: Words, transcript_id: int) -> Delivery:
     if route is None:
         return Delivery()
     service, delivery = run.service, Delivery(route)
+    if route.question is not None:
+        # The answer to ask_user_by_voice: handed to the agent waiting for it, not typed.
+        record = service.questions.answer(route.question, words.text)
+        service.store.update_metadata(transcript_id, record)
+        return replace(delivery, metadata=record)
     try:
         pressed = service.injector.inject(
             words.text, paste=route.paste, target_window_id=route.target, submit=route.submit
@@ -675,7 +686,8 @@ def follow_up(
     """What goes on in the background, and the files not kept."""
 
     service = run.service
-    if delivery.route is not None and not delivery.error:
+    route = delivery.route
+    if route is not None and route.question is None and not delivery.error:
         # Pasted (or copied): the shadow cleanup, if on, writes its own version in the
         # background. Queued and left; it never touches what was pasted.
         service.shadow.submit(
@@ -718,6 +730,8 @@ def announce(
         )
     elif delivery.error:
         publish({"kind": "error", "message": "Couldn’t paste", "detail": "Saved in history"})
+    elif delivery.route is not None and delivery.route.question is not None:
+        publish(questions.outcome(delivery.route.question))
     elif delivery.route is not None:
         _announce_dictation(run, words, delivery.route, rewrite, count)
     else:
