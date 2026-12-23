@@ -539,7 +539,11 @@ def _by_sound(
                 continue
             enough = max(least, ALIKE_SPLIT) if size != len(words) else least
             # One just short of enough is no answer, but it can put another in doubt.
-            score = alike(said, " ".join(token.word for token in window), enough - CLOSE)
+            written = " ".join(token.word for token in window)
+            score = alike(said, written, enough - CLOSE)
+            if _OWNS.search(written) and not _OWNS.search(said):
+                # "Kriya's" is as much a Kriya as "Kriya" is, and keeps its ending.
+                score = max(score, alike(said, _OWNS.sub("", written), enough - CLOSE))
             if score < enough - CLOSE:
                 continue
             certain = score >= enough
@@ -556,6 +560,9 @@ def _by_sound(
             places.append(_Place(first, first + size, said, score))
             sure = sure or certain
     return places if sure else []
+
+
+_OWNS = re.compile(r"['’]s\Z")
 
 
 def _without_the_small(said: str, window: list[_Token]) -> float:
@@ -787,6 +794,9 @@ def _change(
         old = text[start:end]
         new = place.new if place.exact else _as_written(place.new, spellings)
         new = _like_the_old(new, old, text, start, exact=place.exact or new in spellings)
+        owns, bare = _OWNS.search(old), _OWNS.sub("", old)
+        if owns and not _OWNS.search(new) and alike(new, bare) > alike(new, old):
+            new += owns.group()  # "Kriya's laptop" is Priya's
     if new == old:
         return None
     left = max(0, first - CONTEXT_WORDS)

@@ -7,14 +7,21 @@ from __future__ import annotations
 import time
 
 import pytest
-from respeak_cases import FIRST, SECOND, SPELLINGS, THIRD
+from respeak_cases import FIRST, FOURTH, SECOND, SPELLINGS, THIRD
 
 from talkies import respeak
 from talkies.text import known_word
 
-CASES = [*FIRST, *SECOND, *THIRD]
-REFUSED = {"regex", "Oliver", "load", "hai"}  # what was said, where it finds nothing
-ASKED = {"gaya", "Siobhan, S I O B H A N", "lint", "weights"}  # ... or two places
+CASES = [*FIRST, *SECOND, *THIRD, *FOURTH]
+REFUSED = {
+    "regex",
+    "Oliver",
+    "load",
+    "hai",
+    "Leigh",
+    "nginx",
+}  # what was said, where it finds nothing
+ASKED = {"gaya", "Siobhan, S I O B H A N", "lint", "weights", "Adithi"}  # ... or two places
 
 words_here = pytest.mark.skipif(not known_word("the"), reason="needs the system's word list")
 
