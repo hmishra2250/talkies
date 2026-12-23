@@ -527,6 +527,25 @@ def test_history_is_read_from_the_default_database(tmp_path: Path) -> None:
     assert result["isError"] is False and "Pricing review." in result["content"][0]["text"]
 
 
+def test_a_folder_of_private_meetings_only_is_not_named(store: TranscriptStore) -> None:
+    """Its name was listed, with 0 items, and in the answer to a wrong folder's name."""
+
+    store.create_folder("Work")
+    secret = int(store.create_folder("Leaving Acme")["id"])
+    number = save(store, "meeting", "the notice period")
+    store.move_to_folder([number], secret)
+    listed = call("list_folders", {}, store=store)
+    assert "Leaving Acme: 1 item" in listed["content"][0]["text"]
+
+    store.update_metadata(number, {"private": True})
+    assert "Leaving" not in json.dumps(call("list_folders", {}, store=store))
+    for name in ("Sales", "Leaving Acme", str(secret)):
+        missing = call("list_meetings", {"folder": name}, store=store)
+        assert missing["isError"] is True
+        assert missing["content"][0]["text"] == f"No folder called {name!r}. Folders: Work"
+    assert [folder["name"] for folder in store.folders()] == ["Leaving Acme", "Work"]
+
+
 def test_folders_are_listed_and_narrow_meetings_and_search(store: TranscriptStore) -> None:
     assert call("list_folders", {}, store=store)["structuredContent"] == {"folders": []}
     work = int(store.create_folder("Work", rule="acme")["id"])

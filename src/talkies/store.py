@@ -1004,7 +1004,8 @@ class TranscriptStore:
 
     def folders(self, *, include_private: bool = True) -> list[dict[str, object]]:
         """Every folder, by name, with how many items are in it (as History counts them;
-        without private ones, for an assistant, when ``include_private`` is False)."""
+        without private ones, for an assistant, when ``include_private`` is False: a folder that
+        holds nothing else is left out then, as its name may say what they are about)."""
 
         hidden = "" if include_private else f" AND {self._NOT_PRIVATE} AND {self._NOT_DISCARDED}"
         with self._connect() as connection:
@@ -1014,10 +1015,13 @@ class TranscriptStore:
             rows = connection.execute(
                 f"""SELECT f.id, f.name, f.rule, f.created_at,
                        (SELECT COUNT(*) FROM transcripts
-                        WHERE folder_id = f.id AND {self._NOT_EMPTY}{hidden}) AS count
+                        WHERE folder_id = f.id AND {self._NOT_EMPTY}{hidden}) AS count,
+                       EXISTS (SELECT 1 FROM transcripts WHERE folder_id = f.id) AS used
                     FROM folders f ORDER BY f.name COLLATE NOCASE"""
             ).fetchall()
-        return [dict(row) for row in rows]
+        folders = [dict(row) for row in rows]
+        shown = [f for f in folders if include_private or f["count"] or not f["used"]]
+        return [{key: value for key, value in f.items() if key != "used"} for f in shown]
 
     def folder(self, key: int | str) -> dict[str, object] | None:
         """A folder by id, or by name in any case (as SQLite's NOCASE compares names, the

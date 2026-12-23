@@ -1535,9 +1535,9 @@ class Server:
             raise ToolError("folder must be a folder's name")
         if name.strip().lower() == "none":
             return "none"
-        found = store.folder(name)
-        if found is None:
-            known = ", ".join(str(f["name"]) for f in store.folders()) or "none yet"
+        found, folders = store.folder(name), store.folders(include_private=False)
+        if found is None or found["id"] not in {f["id"] for f in folders}:
+            known = ", ".join(str(f["name"]) for f in folders) or "none yet"
             raise ToolError(f"No folder called {name!r}. Folders: {known}")
         return int(found["id"])
 
