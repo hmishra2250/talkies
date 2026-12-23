@@ -51,6 +51,25 @@ def test_shift_a_moment_after_the_talk_key_corrects_too() -> None:
     assert play(keys, ("+Fn", 0), ("+Shift_L", 0.08), ("", 0.3), ("-Fn", 1)) == ["correct", "stop"]
 
 
+def test_shift_still_down_from_a_capital_letter_is_a_dictation_all_the_same() -> None:
+    """Fast typists press the talk key while Shift is on its way up: the words were taken for a
+    correction, fitted nothing and were gone."""
+
+    keys = machine()
+    up_late = (("+Shift_L", 0), ("+Fn", 0.1), ("-Shift_L", 0.13), ("", 0.3), ("-Fn", 3))
+    assert play(keys, *up_late) == ["start", "stop"]
+    # So does fn + space, which has no correction to lock.
+    up_late = (("+Shift_L", 5), ("+Fn", 5.1), ("-Shift_L", 5.13), ("+space", 5.4), ("-Fn", 5.6))
+    assert play(keys, *up_late) == ["start", "hands_free"]
+    play(keys, ("+Fn", 8), ("-Fn", 8.1))
+    # Shift that has made a capital letter isn't held for a correction, however long it stays.
+    typed = (("+Shift_L", 10), ("+i", 10.1), ("-i", 10.2), ("+Fn", 10.3), ("", 10.6), ("-Fn", 12))
+    assert play(keys, *typed) == ["start", "stop"]
+    # Held on its own, it is one still, also when the other Shift goes up.
+    both = (("+Shift_L", 20), ("+Shift_R", 20), ("+Fn", 20.1), ("-Shift_R", 20.15), ("", 20.4))
+    assert play(keys, *both) == ["correct"]
+
+
 def test_shift_once_the_dictation_runs_changes_nothing() -> None:
     keys = machine()
     assert play(keys, ("+Fn", 0), ("", 0.2), ("+Shift_L", 0.4), ("-Shift_L", 0.5), ("-Fn", 2)) == [
@@ -69,6 +88,7 @@ def test_another_programs_shortcut_is_not_a_correction() -> None:
     keys = machine()
     # Pressed at once: nothing began. Pressed after a moment: what began is dropped.
     assert play(keys, ("+Shift_L", 0), ("+Fn", 0.05), ("+Left", 0.1), ("", 1), ("-Fn", 2)) == []
+    play(keys, ("-Left", 2.1), ("-Shift_L", 2.2), ("+Shift_L", 2.9))
     assert play(keys, ("+Fn", 3), ("", 3.3), ("+Left", 3.4), ("-Left", 3.5), ("-Fn", 4)) == [
         "correct",
         "drop_correct",

@@ -548,7 +548,7 @@ await click({ action: "select", id: "7" });
 SHEET.show();
 const under = press("Backspace");
 await H.advance(0);
-const sent = H.requests.filter((one) => String(one.path || one.url || one).includes("/status")).length;
+const sent = H.requests.filter((one) => one.path.includes("/status")).length;
 SHEET.close();
 return { under, sent, open: SHEET.isOpen() };
 """,

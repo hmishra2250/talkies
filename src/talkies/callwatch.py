@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Any
 
 from . import joining, meetings, notefile
 from .call_log import CallLog
+from .pauses import is_paused
 from .platform import settings_page
 
 if TYPE_CHECKING:
@@ -117,6 +118,7 @@ class CallWatch:
         self._offered: tuple[Any, float] | None = None  # (calendar match, when)
         self._owed: Any = None  # an offer that has to wait for a dictation to end
         self._reminded = False
+        self._held_up = False  # told that a paused dictation is in the way
         self._handled = False  # recorded, or the user stopped a recording of it
         self._joining = threading.Lock()
         self.starts, self.stops = (Retries(lambda: self.clock()) for _ in range(2))
@@ -173,6 +175,7 @@ class CallWatch:
 
     def started(self) -> None:
         self._offered, self._owed, self._reminded, self._handled = None, None, False, False
+        self._held_up = False
         self.starts.afresh()
 
     def got_a_name(self, app: str) -> bool:
@@ -251,6 +254,15 @@ class CallWatch:
                 self._reminded = True
                 LOG.info("Call still on and not recorded: offering %s again", call.app)
                 service._offer_call(call.app, self._offered[0], again=True)
+        if call is not None and not self._handled and not self._held_up and self.unrecorded():
+            active = service.active
+            if active is not None:
+                self._held_up = True
+                what = "voice note" if active.mode == "note" else "dictation"
+                self.notify(
+                    f"The {call.app} call isn’t being recorded",
+                    f"A paused {what} is in the way. End it, and Talkies can record the call.",
+                )
         if free and call is None and self._ask_at and self.clock() >= self._ask_at[1]:
             app, self._ask_at = self._ask_at[0], None
             self._offer_always(app)
@@ -283,11 +295,14 @@ class CallWatch:
 
         service = self.service
         call = service.meeting_watcher.current
-        if call is None or service.active is not None or service.config.behavior is None:
+        # A dictation under way ends in a moment; one that is paused may wait all through the call.
+        active = service.active
+        busy = active is not None and (active.mode == "meeting" or not is_paused(active))
+        if call is None or busy or service.config.behavior is None:
             return None
         if service.config.behavior.meeting_detection == "off" or self._handled:
             return None
-        return {"app": call.app}
+        return {"app": call.app} | ({"behind": active.mode} if active is not None else {})
 
     # ---- one call, one meeting ---------------------------------------------------------------
 

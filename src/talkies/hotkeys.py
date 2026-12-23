@@ -581,6 +581,12 @@ class HoldKeyStateMachine:
             if self._pending_start or self.correcting:
                 self._correct = True
                 return []
+        elif (
+            self._correct_down
+            and event.key != self.talk_button
+            and not self._matching_binding_parts(event)
+        ):
+            self._correct_down.clear()  # it was held for a capital letter, not for a correction
         if self.talk_button is not None and event.key == self.talk_button:
             self._button_down = True
             return self._press_hold(event.when)  # nothing when the key is already held
@@ -686,6 +692,8 @@ class HoldKeyStateMachine:
 
     def _release(self, event: KeyEvent) -> list[HotkeyAction]:
         self._correct_down.discard(event.key)
+        if self._pending_start and event.key in self.correct_keys and not self._correct_down:
+            self._correct = False  # on its way up from a capital letter as the talk key went down
         if self.talk_button is not None and event.key == self.talk_button:
             self._button_down = False
             if self._in_doubt:

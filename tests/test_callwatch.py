@@ -7,6 +7,7 @@ import json
 import threading
 import time
 import wave
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -119,6 +120,22 @@ def test_an_offer_nobody_took_stays_in_reach_until_the_call_ends(desk) -> None:
     assert desk.ask("status")["call_unrecorded"] is None
     assert desk.recent() == ["offered, not recorded"]
     assert desk.meetings() == []  # nothing is recorded that the user didn't choose
+
+
+def test_a_call_behind_a_paused_dictation_is_said_not_to_be_recorded(desk) -> None:
+    """Paused to take the call, the dictation kept it from being recorded, and nothing said so."""
+
+    told = []
+    desk.calls.notify = lambda *words, **_more: told.append(words)
+    desk.ask("start", mode="dictation", hands_free=True)
+    desk.call()
+    assert not told and desk.ask("status")["call_unrecorded"] is None  # it ends in a moment
+    desk.service.active.pauses.since = datetime.now().astimezone()
+    desk.run(600)
+    assert [title for title, _text in told] == ["The Zoom call isn’t being recorded"]  # once
+    assert "dictation" in told[0][1]
+    assert desk.ask("status")["call_unrecorded"] == {"app": "Zoom", "behind": "dictation"}
+    assert not desk.offers()
 
 
 def test_a_recording_the_user_stopped_mid_call_is_not_offered_again(desk) -> None:

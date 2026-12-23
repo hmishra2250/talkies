@@ -347,7 +347,10 @@ function renderBanner() {
   } else if (service.call_unrecorded && S.page !== "meetings" && S.page !== "live") {
     // The offer on the pill hides itself; here it stays for as long as the call does. Those two
     // pages say it themselves.
-    html = `<span>${esc(service.call_unrecorded.app)} call in progress, not recorded.</span><button type="button" class="btn pri" data-action="mtg-start">Record</button>`;
+    const { app, behind } = service.call_unrecorded;
+    html = behind
+      ? `<span>${esc(app)} call in progress, not recorded: end the paused ${behind === "note" ? "voice note" : "dictation"} first.</span>`
+      : `<span>${esc(app)} call in progress, not recorded.</span><button type="button" class="btn pri" data-action="mtg-start">Record</button>`;
   } else if (service.update?.waiting) {
     html = `<span>An update to Talkies is installed. ${UPDATE_WAITS}.</span>`;
   }

@@ -1779,7 +1779,7 @@ class TalkiesService:
             "editing": bool(self._edits),
             # With the hold key held, records a voice note (Fn+N); Linux has a shortcut instead.
             "note_key": self.config.behavior.note_key if IS_MACOS else None,
-            "pause_key": self.config.behavior.pause_key if IS_MACOS else None,
+            "pause_key": self.pause_letter() if IS_MACOS else None,
             # With Control and Command, opens the panel over any app (panel.py), on a Mac alone.
             "panel_key": self.panel.key if IS_MACOS else None,
             "agent_key": self.agent_letter() if IS_MACOS else None,
@@ -3180,7 +3180,7 @@ class TalkiesService:
             return self.second.recording(active)
         if active.pauses.since is not None:
             clock = clock_text(active.pauses.recorded(active.started_at))
-            letter = self.config.behavior.pause_key if IS_MACOS and self.hotkeys else ""
+            letter = self.pause_letter() if IS_MACOS and self.hotkeys else ""
             return pauses.pill(active, clock, f"⌃⌘{letter.upper()}" if letter else "")
         if active.hearing is not None and active.hearing.waiting:
             return active.hearing.pill(active.warning)
@@ -4724,7 +4724,7 @@ class TalkiesService:
             from .macos import MAC_RESERVED_SHORTCUTS, mac_knows_key
 
             reserved = dict(MAC_RESERVED_SHORTCUTS)
-            if pause_key := self.config.behavior.pause_key:
+            if pause_key := self.pause_letter():
                 reserved["Pause or go on"] = f"Control+Super+{pause_key}"
             if self.panel.key:
                 reserved[KEY_NAME] = f"Control+Super+{self.panel.key}"
@@ -4739,7 +4739,14 @@ class TalkiesService:
         """The letter that with ⌃⌘ goes to the agent that waits. "" for none, and while a
         transform or a mode has that shortcut: one from before Talkies had this key keeps it."""
 
-        letter = self.config.behavior.agent_key
+        return self._letter_left(self.config.behavior.agent_key)
+
+    def pause_letter(self) -> str:
+        """The same, for the one that pauses a recording."""
+
+        return self._letter_left(self.config.behavior.pause_key)
+
+    def _letter_left(self, letter: str) -> str:
         return "" if f"control+super+{letter}" in self._own_shortcuts() else letter
 
     def _own_shortcuts(self) -> set[str]:
@@ -4767,6 +4774,9 @@ class TalkiesService:
         setter = getattr(self.hotkeys, "set_shortcuts", None)
         if setter is not None:
             setter({**self._read_shortcut(accepted), **accepted, **self.modes.shortcuts(accepted)})
+        for name, letter in (("pause", self.pause_letter()), ("agent", self.agent_letter())):
+            if (use := getattr(self.hotkeys, f"set_{name}_key", None)) is not None:
+                use(letter or None)
         self.panel.apply_key()
 
     def _read_shortcut(self, accepted: dict[str, str]) -> dict[str, str]:
@@ -8746,7 +8756,7 @@ class TalkiesService:
             return {
                 "binding": self.config.behavior.hold_key,
                 "note_key": self.config.behavior.note_key,
-                "pause_key": self.config.behavior.pause_key,
+                "pause_key": self.pause_letter(),
                 "agent_key": self.agent_letter(),
                 "talk_button_reaches_apps": bool(listener and listener.talk_button_reaches_apps),
                 "available": running,
@@ -9044,7 +9054,8 @@ class TalkiesService:
                     if said is None:
                         return {"ok": False, "error": "No dictation to paste yet"}
                     command = "paste_said"
-                    request = {"command": command, "transcript_id": said.id}
+                    # Who asked goes along: a key is answered on the pill, also with "busy".
+                    request = {**request, "command": command, "transcript_id": said.id}
                 elif command == stepback.LEAVE:
                     self.stepback.leave()
                     return {"ok": True}
@@ -9869,16 +9880,13 @@ class Daemon:
         if self.hotkeys:
             self.hotkeys.trouble = _tell_key_trouble
             self.service.hotkeys = self.hotkeys
-            # Transforms' shortcuts, on whichever listener this is (Mac tap, X11, evdev).
+            # Transforms' shortcuts, on whichever listener this is (Mac tap, X11, evdev), and the
+            # letters that pause and that go to an agent.
             self.service._apply_transform_keys()
             self.hotkeys.question_up = self.service.questions.up
             self.hotkeys.offers = self.service.questions.offers
             self.hotkeys.agents_wait = self.service.agents.up
             self.hotkeys.held_up = lambda: pill_kind() == "held"
-            if (set_pause_key := getattr(self.hotkeys, "set_pause_key", None)) is not None:
-                set_pause_key(self.service.config.behavior.pause_key or None)
-            if (set_agent_key := getattr(self.hotkeys, "set_agent_key", None)) is not None:
-                set_agent_key(self.service.config.behavior.agent_key or None)
             self.hotkeys.pausable = lambda: pauses.can_pause(self.service.active)
             self.hotkeys.resting = lambda: pauses.is_paused(self.service.active)
             self.hotkeys.returns = lambda: return_key.takes(self.service)
