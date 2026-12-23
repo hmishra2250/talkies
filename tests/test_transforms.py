@@ -297,6 +297,26 @@ def test_a_check_that_fails_pastes_the_words_as_spoken(monkeypatch, caplog, brok
     assert (result.text, result.fallback) == ("As it was said.", None)
 
 
+def test_a_model_asked_for_an_answer_is_not_told_never_to_give_one() -> None:
+    told: list[str] = []
+
+    def ask(_local, system, _prompt, **_kwargs):
+        told.append(system)
+        return "Paris."
+
+    said = "What is the capital of France?"
+    assistant = "You are a helpful assistant. Carry out the request in my message."
+    assert rewrite(said, "Notes", assistant, find=found, ask=ask).text == "Paris."
+    assert rewrite(said, "Notes", "Fix the grammar", find=found, ask=ask).held
+    polish = {"kind": "polish"}
+    assert rewrite(said, "Notes", POLISH_INSTRUCTION, find=found, ask=ask, record=polish).held
+    assert told == [
+        transforms.EDIT_SYSTEM,
+        transforms.TRANSFORM_SYSTEM,
+        transforms.TRANSFORM_SYSTEM,
+    ]
+
+
 def test_the_check_can_be_turned_off() -> None:
     result = _rewritten("is it ready", "Yes, it is ready.", guard=False)
     assert result.text == "Yes, it is ready." and not result.held
