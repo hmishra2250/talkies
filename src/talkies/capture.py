@@ -44,6 +44,9 @@ OPEN_SECONDS = 0.15
 # The two sides of a call start within a moment of each other, or as long apart as the user takes
 # to answer a permission prompt. Beyond this their clocks can't be the same one.
 MOST_APART_SECONDS = 600
+# How far one side of a call may fall behind the other before that is written without it. What a
+# busy computer holds up comes within a second or two; a microphone that is stuck, never.
+STUCK_SECONDS = 10.0
 
 
 def wav_header(sample_rate: int, channels: int, data_bytes: int | None = None) -> bytes:
@@ -111,14 +114,16 @@ class Mixer:
     One input is written as it comes (it already has the file's channel count). Two are
     interleaved, the first (the microphone) left: a frame is written when both sides have it,
     and after either ends its side is silence while the other carries on (a microphone
-    unplugged mid-call must not lose the rest of the call). ``finish`` writes what either
-    has left.
+    unplugged mid-call must not lose the rest of the call). So it is while one is stuck, open
+    and delivering nothing: the other would be held in memory, and lost if Talkies ended. When it
+    delivers again it goes on from there. ``finish`` writes what either has left.
     """
 
     def __init__(self, writer: WavWriter, inputs: int) -> None:
         self.writer = writer
         self._parts = [bytearray() for _ in range(inputs)]
         self._ended = [False] * inputs
+        self._stuck = [False] * inputs
         self._began: float | None = None  # when the file's first sample was captured
         self._frames = 0  # written so far
         self._lock = threading.Lock()
@@ -157,6 +162,9 @@ class Mixer:
     def push(self, index: int, pcm: bytes) -> None:
         with self._lock:
             self._parts[index] += pcm
+            if pcm and self._stuck[index]:
+                self._stuck[index] = False
+                LOG.info("The %s side delivers sound again", INPUT_NAMES[index])
             self._emit()
 
     def end(self, index: int) -> None:
@@ -178,10 +186,15 @@ class Mixer:
             return
         import numpy as np
 
-        # A side still recording paces the file; a side that ended (or everything, at stop)
-        # is padded with silence up to the other.
-        pairs = zip(self._parts, self._ended, strict=True)
-        live = [part for part, ended in pairs if not (final or ended)]
+        # A side still recording paces the file; a side that ended or is stuck (or everything, at
+        # stop) is padded with silence up to the other.
+        behind = max(map(len, self._parts)) - 2 * STUCK_SECONDS * self.writer.sample_rate
+        for index, part in enumerate(self._parts):
+            if len(part) < behind and not (final or self._ended[index] or self._stuck[index]):
+                self._stuck[index] = True
+                LOG.warning("The %s side delivers no sound: going on without", INPUT_NAMES[index])
+        pairs = zip(self._parts, self._ended, self._stuck, strict=True)
+        live = [part for part, ended, stuck in pairs if not (final or ended or stuck)]
         size = min(len(part) for part in live) if live else max(map(len, self._parts))
         size -= size % 2
         if size <= 0:
@@ -475,7 +488,8 @@ class Capture:
                     time.sleep(IDLE_SECONDS)
                     continue
                 push(pcm)
-            push(source.flush())
+            if self.full is None:  # else the call's would be read, and held, until the stop
+                push(source.flush())
         except Exception as exc:  # noqa: BLE001 - a device that fails ends its side only
             if self._no_room(exc):
                 return

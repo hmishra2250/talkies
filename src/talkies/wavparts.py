@@ -82,5 +82,7 @@ def next_part(path: Path, *, channels: int, rate: int) -> BinaryIO | None:
     if found[1:] != (channels, rate):
         raise ValueError(f"The recording has {found[1:]} channels and rate, not {channels, rate}")
     with path.open("r+b") as handle:
+        data = handle.seek(0, 2) - found[0]
+        handle.truncate(found[0] + data - data % (2 * channels))  # a full disk can halve a sample
         _write_sizes(handle, found[0], None)
     return path.open("ab", buffering=0)

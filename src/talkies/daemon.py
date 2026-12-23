@@ -84,6 +84,7 @@ from .audio import (
     AUTOMATIC_MICROPHONE,
     DEFAULT_MICROPHONE,
     AudioError,
+    NothingRecorded,
     automatic_microphone,
     input_devices,
     make_recorder,
@@ -934,6 +935,7 @@ class TalkiesService:
         self.recorder = make_recorder(self.config.audio)
         self._recorder_for = self.config.audio.recorder  # Settings' choice it was made for
         self.shortfall_told = False  # said once until Talkies restarts (finishing.stop_capture)
+        self.gating_microphones: set[str] = set()  # that make zeros of silence (shortfall.py)
         # The model "auto" resolved to when the transcriber was made (before any fallback to
         # Whisper on loading), so a better one arriving on disk is noticed once.
         self._resolved_model = resolve_model(self.config.transcription)
@@ -3175,13 +3177,7 @@ class TalkiesService:
             return
         if getattr(self.recorder, "disk_full", False):
             # Neither the microphone nor the call is at fault, whatever the file looks like.
-            if active.warning != DISK_FULL:
-                active.warning = DISK_FULL
-                notify(
-                    "The disk is full",
-                    "Nothing more is recorded. Talkies has what was said until then.",
-                    urgency="critical",
-                )
+            if self._tell_disk_full(active):
                 publish(self._recording_state())
             return
         warning = None
@@ -3200,7 +3196,9 @@ class TalkiesService:
                 sample_rate=active.sample_rate,
                 channels=channels,
             )
-            stalled = written < (elapsed - grace + SILENCE_CHECK_SECONDS) * 0.4
+            stalled = active.growth.stalled(
+                written, elapsed, part=len(active.pauses.gaps), grace=grace
+            )
             if warning is None and (peak < SILENT_PEAK or stalled):
                 warning = MIC_SILENT
             minute = int(elapsed // 60)
@@ -3280,6 +3278,20 @@ class TalkiesService:
         if warning != active.warning:
             active.warning = warning
             publish(self._recording_state())
+
+    @staticmethod
+    def _tell_disk_full(active: ActiveRecording) -> bool:
+        """Say that the disk filled up as this was recorded, once. Whether it was said now."""
+
+        if active.warning == DISK_FULL:
+            return False
+        active.warning = DISK_FULL
+        notify(
+            "The disk is full",
+            "Nothing more is recorded. Talkies has what was said until then.",
+            urgency="critical",
+        )
+        return True
 
     def _input_endings(self) -> list[dict[str, Any]]:
         """The recorder's inputs that ended before it was stopped (capture.Capture.endings)."""
@@ -3432,7 +3444,11 @@ class TalkiesService:
             {
                 "kind": "done",
                 "message": words_label(len(held.text.split())),
-                "detail": f"→ {label}" if label else "",
+                "detail": finishing.WORDS_MISSING
+                if held.words_missing
+                else f"→ {label}"
+                if label
+                else "",
                 "action": "undo_paste",
             }
         )
@@ -3608,6 +3624,7 @@ class TalkiesService:
         full = disk_full(exc)
         why = "The disk is full" if full else str(exc) or type(exc).__name__
         cut = full and active.failure_stage == "capture_error"
+        cut = cut or (active.disk_filled and active.cut_short)
         kept = self._save_failed_recording(
             active,
             why,
@@ -3933,7 +3950,7 @@ class TalkiesService:
             # Said after speech that gave no words, or not to its end: not known to be about the
             # dictation before.
             active.failure_stage = "no_output"
-            why = "the microphone stopped" if active.cut_short else "some speech gave no words"
+            why = active.cut_by if active.cut_short else "some speech gave no words"
             what = f"Not edited: {why}"
             return self._save_failed_recording(active, what, raw_text=heard[1], pill="Not edited")
         response: dict[str, Any] = {
@@ -5837,8 +5854,13 @@ class TalkiesService:
             try:
                 path = self.recorder.stop()
             except Exception as exc:
+                nothing = isinstance(exc, AudioError) and not _wav_seconds(active.path)
                 active.path.unlink(missing_ok=True)  # as ever: an instruction isn't kept
-                self._say_nothing_done(exc)
+                self.active = None  # before the pill's last word, which would wait for it
+                if nothing and not disk_full(exc):  # tapped, or before the microphone opened
+                    finishing.say_nothing_came(self, active, self._say)
+                else:
+                    self._say_nothing_done(exc)
                 raise
             endings = self._input_endings()
             told = None if cancelled else notify
@@ -6015,8 +6037,8 @@ class TalkiesService:
                 why = f"{unsaved[:1].upper()}{unsaved[1:]}"
                 notify(f"{done}, but not in History", why, urgency="critical")
         except InjectionError as exc:
-            error = str(exc)
-            notify("Couldn’t paste the result", error, urgency="critical")
+            LOG.warning("The result wasn't pasted: %s", exc)
+            error = finishing.command_not_pasted(self, exc, result, unsaved, self._say, notify)
         LOG.info("Command ready in %.2f s (%s)", timing["total"], who["model"])
         return {
             "ok": error is None,
@@ -6026,7 +6048,11 @@ class TalkiesService:
             "instruction": instruction,
             "transcript_id": transcript_id,
             "error": error,
-            "status": "pasted" if error is None and paste else "saved",
+            "status": "failed"
+            if error and unsaved
+            else "pasted"
+            if error is None and paste
+            else "saved",
         }
 
     # ---- comparing models ---------------------------------------------------------------------
@@ -9048,6 +9074,10 @@ class TalkiesService:
             self._say_now({"kind": "quiet", "message": "Nothing sent", "detail": str(exc)})
             return {"ok": False, "error": str(exc)}
         if isinstance(exc, RecordingSavedError):
+            return {"ok": False, "error": str(exc)}
+        if isinstance(exc, NothingRecorded):
+            # A key tapped: the pill has said so (finishing.say_nothing_came), and it is no fault.
+            LOG.info("Nothing recorded: %s", command)
             return {"ok": False, "error": str(exc)}
         if again:
             limit = request.get("source") == "limit"

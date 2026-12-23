@@ -42,11 +42,13 @@ from . import (
     unheard,
     voice_route,
 )
-from .audio import AudioError
+from .audio import NothingRecorded
 from .cleanup import CleanupProfile
 from .edit_guard import KEPT
 from .injector import (
     COPIED_MEANWHILE,
+    FIELD_CHANGED,
+    FOCUS_CHANGED,
     PARTLY_COPIED,
     PARTLY_PASTED,
     PASTE_UNCERTAIN,
@@ -89,6 +91,8 @@ CANT_SAVE = (sqlite3.Error, OSError)  # locked, a full disk, a folder that can't
 
 # What became of a dictation that isn't in History, where the paste's own error says it is.
 UNSAVED = {
+    FOCUS_CHANGED: "Not pasted: another app came to the front",
+    FIELD_CHANGED: "Not pasted: the selection moved",
     PASTE_UNCERTAIN: "Check it was pasted: you moved just then",
     COPIED_MEANWHILE: "Not pasted: something else was copied just then",
     PARTLY_PASTED: "Only the first part was pasted: you moved just then",
@@ -248,15 +252,14 @@ def finish(run: Finish, capture: Capture) -> Response:
         return edited  # it changed the dictation before, or was kept because it couldn't safely
     words = expand(run, edited, profile)
     words = add_details(run, capture, words)
-    some_missing = run.active.cut_short or words.metadata.get("words_missing")
-    if words.submit and words.text.strip() and some_missing:
+    if words.submit and words.text.strip() and _some_missing(run, words):
         # Never sent with some of it missing: the user reads it and presses Return themselves.
         words = replace(words, submit=False).noting(submitted=False, send_held=True)
     if not words.text.strip() and not cancelled:
         if words.submit:  # only "press enter"
             if part_unheard(run, capture, words):
                 cut = run.active.cut_short
-                why = "the microphone stopped" if cut else "some speech gave no words"
+                why = run.active.cut_by if cut else "some speech gave no words"
                 why = f"Return not pressed: {why}"
                 return keep_for_retry(run, words, why, pill="Return not pressed")
             return press_return_only(run, capture, words)
@@ -273,7 +276,7 @@ def finish(run: Finish, capture: Capture) -> Response:
             elif words.metadata.get("speech_without_words"):
                 what = "Speech was heard, but no words came back"
             if run.active.cut_short:
-                what += ". The microphone stopped"
+                what += f". {run.active.cut_by[:1].upper()}{run.active.cut_by[1:]}"
             elif run.active.warning == MIC_SILENT:
                 what += ". Check the microphone input"
         return keep_for_retry(run, words, what)
@@ -323,12 +326,20 @@ def stop_capture(run: Finish, *, at_once: bool = False) -> Capture | Response:
     active.wall_seconds = round(recorded, 3)
     if active.clock is not None:
         active.clock.stop()
+    filled = None
     try:
-        path = service.recorder.stop()
+        try:
+            path = service.recorder.stop()
+        except Exception as exc:
+            stopped = getattr(service.recorder, "process", None) is None
+            if active.mode != "dictation" or not (disk_full(exc) and stopped):
+                raise
+            # What was said until then is pasted, as when the microphone goes.
+            path, filled = active.path, exc
         captured = _wav_seconds(path)
-        size = path.stat().st_size
+        size = path.stat().st_size if filled is None or path.exists() else 0
         if size <= EMPTY_WAV_BYTES or captured == 0:
-            raise AudioError("The recording was empty")
+            raise filled or NothingRecorded("The recording was empty")
     except Exception as exc:
         if getattr(service.recorder, "process", None) is None:
             active.endings = service._input_endings()
@@ -372,6 +383,10 @@ def stop_capture(run: Finish, *, at_once: bool = False) -> Capture | Response:
         len(endings),
         run.cancelled,
     )
+    if filled is not None:
+        active.disk_filled = True
+        if not run.cancelled:
+            service._tell_disk_full(active)
     missing = shortfall.check(
         service, active, captured, endings, run.notify if not run.cancelled else None
     )
@@ -403,13 +418,20 @@ def _drop_empty_capture(run: Finish, recorded: float, size: int, exc: Exception)
     if disk_full(exc):
         run.publish({"kind": "error", "message": DISK_FULL, "detail": "Nothing recorded"})
         return
-    if refusal := getattr(run.service.recorder, "refusal", None):  # asked just now: no
-        run.publish({"kind": "error", "message": "Couldn’t record", "detail": refusal})
-        return
-    if active.hearing is not None and not active.hearing.opened:
-        run.publish({"kind": "quiet", "message": hearing.NOT_OPEN})
-        return
-    run.publish({"kind": "quiet", "message": "Didn’t catch that", "detail": "No audio captured"})
+    say_nothing_came(run.service, active, run.publish)
+
+
+def say_nothing_came(
+    service: TalkiesService, active: ActiveRecording, publish: Callable[[dict[str, Any]], None]
+) -> None:
+    """The pill's word on a recording, or a command, that ended before any sound came."""
+
+    if refusal := getattr(service.recorder, "refusal", None):  # asked just now: no
+        publish({"kind": "error", "message": "Couldn’t record", "detail": refusal})
+    elif active.hearing is not None and not active.hearing.opened:
+        publish({"kind": "quiet", "message": hearing.NOT_OPEN})
+    else:
+        publish({"kind": "quiet", "message": "Didn’t catch that", "detail": "No audio captured"})
 
 
 # ---- the words ---------------------------------------------------------------------------------
@@ -611,6 +633,12 @@ def add_details(run: Finish, capture: Capture, words: Words) -> Words:
 # ---- nothing to paste --------------------------------------------------------------------------
 
 
+def _some_missing(run: Finish, words: Words) -> bool:
+    """Whether some of what was said may not be among the words."""
+
+    return bool(run.active.cut_short or words.metadata.get("words_missing"))
+
+
 def _withdrawn(run: Finish, words: Words, profile: CleanupProfile) -> bool:
     """Whether a dictation is empty because the speaker took it all back."""
 
@@ -647,6 +675,7 @@ def keep_for_retry(run: Finish, words: Words, message: str, *, pill: str | None 
         pill=pill,
         # The key touched, not a recording that went wrong: the pill says so and no more.
         quietly=NOTHING_HEARD if message.startswith(NOTHING_HEARD) else None,
+        full=run.active.disk_filled and run.active.cut_short,
     )
 
 
@@ -969,7 +998,9 @@ def deliver(run: Finish, words: Words, transcript_id: int | None) -> Delivery:
     service, delivery = run.service, Delivery(route)
     if route.question is not None:
         # The answer to ask_user_by_voice: handed to the agent waiting for it, not typed.
-        record = service.questions.answer(route.question, words.text)
+        record = service.questions.answer(
+            route.question, words.text, words_missing=_some_missing(run, words)
+        )
         note_on_row(service.store.update_metadata, transcript_id, record)
         return replace(delivery, metadata=record)
     if route.paste:
@@ -1005,6 +1036,7 @@ def deliver(run: Finish, words: Words, transcript_id: int | None) -> Delivery:
             exc.verdict,
             app=run.active.app_name,
             named=route.forward,
+            words_missing=_some_missing(run, words),
         )
         service._held = held
         noted = {"held": exc.verdict, **({"submitted": False} if route.submit else {})}
@@ -1170,7 +1202,7 @@ def announce(
     publish, notify = run.publish, run.notify
     count = words_label(len(words.text.split()))
     if saved.unsaved is not None:
-        _announce_unsaved(run, delivery, saved)
+        _announce_unsaved(run, words, delivery, saved)
     elif not words.text:
         notify("No speech detected", "Try again and speak closer to the microphone")
         publish({"kind": "quiet", "message": "Didn’t catch that"})
@@ -1209,7 +1241,7 @@ def announce(
         publish({"kind": "done", "message": label, "detail": count})
 
 
-def _announce_unsaved(run: Finish, delivery: Delivery, saved: Saved) -> None:
+def _announce_unsaved(run: Finish, words: Words, delivery: Delivery, saved: Saved) -> None:
     """One message: what became of the words, that they aren't in History, and why."""
 
     why = why_unsaved(saved.unsaved, clearing=saved.clearing)
@@ -1239,6 +1271,9 @@ def _announce_unsaved(run: Finish, delivery: Delivery, saved: Saved) -> None:
             did = "Pasted" if route is None or route.paste else "Copied"
             title, became = f"{did}, but not in History", ""
     parts = [became, why]
+    some_missing = _some_missing(run, words)
+    if some_missing:
+        parts.append(WORDS_MISSING)
     if saved.on_clipboard:
         parts.append("The words are on the clipboard")
     if saved.audio is not None:
@@ -1252,7 +1287,52 @@ def _announce_unsaved(run: Finish, delivery: Delivery, saved: Saved) -> None:
         detail = became.partition(":")[0]
         if detail == "Not pasted" and saved.on_clipboard:
             detail = "Not pasted. It’s on the clipboard"
-        run.publish({"kind": "error", "message": title, "detail": detail or why})
+        detail = detail or (WORDS_MISSING if some_missing else why)
+        run.publish({"kind": "error", "message": title, "detail": detail})
+
+
+def command_not_pasted(
+    service: TalkiesService,
+    exc: InjectionError,
+    result: str,
+    unsaved: str | None,
+    publish: Callable[[dict[str, Any]], None],
+    notify: Callable[..., None],
+) -> str:
+    """The end of a command whose result couldn't be pasted: where it is, said on the pill and in
+    a notification, and answered. ``unsaved``: why History doesn't have it, which leaves it on the
+    clipboard, unless what is there is the user's own copy."""
+
+    error, allow = str(exc), isinstance(exc, AccessibilityRequired)
+    copied = allow or "on the clipboard" in error
+    where = "It’s on the clipboard"
+    if unsaved is None:
+        title, text = "Couldn’t paste the result", error
+        pill = {"message": "Couldn’t paste", "detail": where if copied else "Saved in history"}
+        if error == PASTE_UNCERTAIN:
+            title = "Check it was pasted"
+            pill = {"message": title, "detail": "You moved just then"}
+    else:
+        if not copied and error not in {COPIED_MEANWHILE, PARTLY_COPIED}:
+            with contextlib.suppress(InjectionError):
+                service.injector.inject(result, paste=False)
+                copied = True
+        became = UNSAVED.get(error) or "Not pasted"
+        if allow:
+            became += ": that needs the Accessibility permission"
+        elif error not in UNSAVED and "History" not in error:
+            became += f": {error}"
+        kept = "The result is on the clipboard" if copied else "The result is lost: ask again"
+        title = "Not in History"
+        text = f"{became}. {unsaved[:1].upper()}{unsaved[1:]}. {kept}"
+        detail = became.partition(":")[0]
+        if copied and detail == "Not pasted":
+            detail = f"{detail}. {where}"
+        pill = {"message": title, "detail": detail}
+        error = f"{title}. {text}"
+    notify(title, text, urgency="critical")
+    publish(dict(ALLOW_ACCESSIBILITY) if allow else {"kind": "error", **pill})
+    return error
 
 
 def _announce_dictation(
@@ -1266,7 +1346,7 @@ def _announce_dictation(
         # Said as an edit, but the text before can't be checked: pasted as said.
         fallback = f"Not edited: {refused[:1].lower()}{refused[1:]}"
     undo = {"action": "undo_paste"} if route.paste else {}
-    if run.active.cut_short or words.metadata.get("words_missing"):
+    if _some_missing(run, words):
         # Before a rewrite that didn't happen: History says that too, and there the words are all
         # there. It also offers to transcribe the recording again. That a message wasn't sent
         # comes before both; History says that it was held for the words.

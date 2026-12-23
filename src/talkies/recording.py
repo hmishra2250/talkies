@@ -15,7 +15,7 @@ from .live import LiveTranscript, LiveWords
 from .modes import Chosen
 from .pauses import Pauses
 from .questions import Question
-from .shortfall import CaptureClock
+from .shortfall import CaptureClock, Growth
 
 # A recording this long is worth a word when it heard nothing: a silent microphone's warning
 # while it records, and an entry in History when no audio was captured at all.
@@ -56,11 +56,16 @@ class ActiveRecording:
     overlapped: bool = False  # recorded while another was being finished, or the other way round
     # The recorder's inputs that ended before it was stopped (capture.Capture.endings).
     endings: list[dict[str, Any]] = field(default_factory=list)
-    # Its microphone ended well before it was stopped, so its last words may be missing.
+    # Its microphone, or the room on the disk, ended well before it was stopped, so its last words
+    # may be missing.
     cut_short: bool = False
+    cut_by: str = "the microphone stopped"  # why, in that case
+    # A dictation: the disk filled up as it was spoken, so its sound is only the beginning.
+    disk_filled: bool = False
     recorded: float | None = None  # seconds recorded, measured when the recording stopped
     # How long it has been capturing, to compare with the audio's length (shortfall.py).
     clock: CaptureClock | None = None
+    growth: Growth = field(default_factory=Growth)  # and whether its file grows as it records
     selection: str | None = None  # Command Mode: the text selected when it started
     destination: Any = None  # Command Mode: the field it started in (injector.Destination)
     transform: tuple[str, str] | None = None  # a transform's (name, instruction), its key held
