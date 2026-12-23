@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import math
 import re
 import sqlite3
@@ -15,6 +16,8 @@ from . import notefile
 from .config import data_dir, state_dir
 from .fold import fold
 from .recording_health import inspect_audio
+
+LOG = logging.getLogger(__name__)
 
 MIN_WPM_SAMPLE_SECONDS = 1.0
 MAX_PLAUSIBLE_WPM = 350
@@ -79,9 +82,28 @@ class TranscriptStore:
     def __init__(self, database: Path | None = None) -> None:
         self.database = database or state_dir() / "history.sqlite3"
         self.database.parent.mkdir(parents=True, exist_ok=True)
+        # Only looked through first: with nothing to change, as at nearly every start, nothing is
+        # written, and Talkies starts on a full disk too.
+        try:
+            self._set_up(look=True)
+        except sqlite3.OperationalError as exc:
+            if _primary(exc) != sqlite3.SQLITE_READONLY:
+                raise
+            self._set_up()
+        # The history kept so far, folded and counted now rather than when first needed.
         with self._connect() as connection:
+            self._fold_unfolded(connection, batches=1_000_000)
+            self._words(connection, batches=1_000_000)
+
+    def _set_up(self, *, look: bool = False) -> None:
+        """The tables, indexes and triggers as this Talkies has them. With ``look`` nothing is
+        written: the first thing that isn't so yet raises SQLITE_READONLY."""
+
+        with self._connect() as connection:
+            if look:
+                connection.execute("PRAGMA query_only = ON")
             # All of it or none of it: a crash part way leaves the database as it was.
-            connection.execute("BEGIN IMMEDIATE")
+            connection.execute("BEGIN" if look else "BEGIN IMMEDIATE")
             connection.execute(
                 """
                 CREATE TABLE IF NOT EXISTS transcripts (
@@ -150,13 +172,13 @@ class TranscriptStore:
                 )
                 """
             )
-            connection.execute("DROP TRIGGER IF EXISTS transcripts_deleted_vectors")
-            connection.execute(
+            _trigger(
+                connection,
                 """CREATE TRIGGER transcripts_deleted_vectors AFTER DELETE ON transcripts
-                   BEGIN DELETE FROM line_vectors WHERE transcript_id = old.id; END"""
+                   BEGIN DELETE FROM line_vectors WHERE transcript_id = old.id; END""",
             )
-            connection.execute("DROP TRIGGER IF EXISTS transcripts_changed_vectors")
-            connection.execute(
+            _trigger(
+                connection,
                 f"""CREATE TRIGGER transcripts_changed_vectors
                     AFTER UPDATE OF text, status, edited_at, metadata_json ON transcripts
                     WHEN EXISTS (SELECT 1 FROM line_vectors WHERE transcript_id = new.id)
@@ -169,7 +191,7 @@ class TranscriptStore:
                                    THEN json_extract(new.metadata_json, '$.segments')
                                         IS NOT json_extract(old.metadata_json, '$.segments')
                                    ELSE 1 END))
-                    BEGIN DELETE FROM line_vectors WHERE transcript_id = new.id; END"""
+                    BEGIN DELETE FROM line_vectors WHERE transcript_id = new.id; END""",
             )
             # Folders the user files dictations, notes and meetings in. ``rule``: meetings whose
             # title contains it (any case) are filed here when saved, if not filed already.
@@ -192,14 +214,14 @@ class TranscriptStore:
             # Text changed (by this Talkies or an older one, which knows nothing of the folded
             # copy or the count): folded and counted again when next needed. Plain SQL, so any
             # SQLite can run it.
-            connection.execute("DROP TRIGGER IF EXISTS transcripts_text_changed")
-            connection.execute(
+            _trigger(
+                connection,
                 """CREATE TRIGGER transcripts_text_changed
                    AFTER UPDATE OF text, raw_text ON transcripts
                    BEGIN
                      UPDATE transcripts SET search_text = NULL, word_count = NULL
                      WHERE id = new.id;
-                   END"""
+                   END""",
             )
             # The rows still to fold or count, found without reading the table. Meetings' words
             # are never counted: no number adds them up.
@@ -219,10 +241,6 @@ class TranscriptStore:
             version = connection.execute("PRAGMA user_version").fetchone()[0]
             if version < SCHEMA_VERSION:
                 connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
-        # The history kept so far, folded and counted now rather than when first needed.
-        with self._connect() as connection:
-            self._fold_unfolded(connection, batches=1_000_000)
-            self._words(connection, batches=1_000_000)
 
     def _connect(self) -> sqlite3.Connection:
         return sqlite3.connect(self.database)
@@ -313,8 +331,8 @@ class TranscriptStore:
     ) -> None:
         """Work out a derived column for the rows ``select`` finds, ``_FILL_BATCH`` at a time,
         each batch read and written in one transaction (a row changed meanwhile is not given a
-        value worked out from its old text). Never on a read-only store; a busy database is left
-        for next time."""
+        value worked out from its old text). Never on a read-only store; a busy database, or one
+        that can't be written to now, is left for next time."""
 
         if self.read_only:
             return
@@ -324,7 +342,7 @@ class TranscriptStore:
             try:
                 connection.execute("BEGIN IMMEDIATE")
             except sqlite3.OperationalError as exc:
-                if _busy(exc):
+                if _busy(exc) or _no_room(exc):
                     return  # another writer: worked out as read this time
                 raise
             try:
@@ -333,7 +351,7 @@ class TranscriptStore:
                 connection.commit()
             except sqlite3.OperationalError as exc:
                 connection.rollback()
-                if _busy(exc):
+                if _busy(exc) or _no_room(exc):
                     return
                 raise
             except BaseException:
@@ -353,11 +371,33 @@ class TranscriptStore:
         duration_seconds: float | None = None,
         app_name: str | None = None,
         created_at: datetime | None = None,
+        wait: float | None = None,
+        again_since: datetime | None = None,
     ) -> int:
+        """Add a row, and return its number. ``wait``: how many seconds at most for another
+        program's change to end, whatever the others wait (sqlite3.OperationalError after).
+        ``again_since``: this was tried then, and failed. If the row got there all the same, it is
+        brought up to date, and there is no second one."""
+
         if status not in {"saved", "pasted", "cancelled", "failed"}:
             raise ValueError(f"Unknown transcript status: {status}")
         created = created_at or datetime.now().astimezone()
         with self._connect() as connection:
+            if wait is not None:
+                connection.execute(f"PRAGMA busy_timeout = {int(wait * 1000)}")
+            if again_since is not None:
+                there = connection.execute(
+                    "SELECT id FROM transcripts WHERE created_at >= ? AND mode = ? AND text = ? "
+                    "AND duration_seconds IS ?",
+                    (again_since.isoformat(timespec="seconds"), mode, text, duration_seconds),
+                ).fetchone()
+                if there is not None:
+                    connection.execute(
+                        "UPDATE transcripts SET status = ?, metadata_json = ? "
+                        "WHERE id = ? AND status != 'cancelled'",
+                        (status, json.dumps(metadata, sort_keys=True), there[0]),
+                    )
+                    return int(there[0])
             cursor = connection.execute(
                 """INSERT INTO transcripts
                    (created_at, mode, text, audio_path, note_path, metadata_json,
@@ -1299,6 +1339,8 @@ class TranscriptStore:
         which hides it from the dashboard. Recovered rows are marked failed so they
         can be retried. What the user set while recording (Private, typed notes) comes from
         the recording's sidecar; a meeting or note without a readable one is kept private.
+        One that can't be saved, on a full disk say, stays as it is for the next start, and
+        its sidecar with it.
         """
         if not recordings.is_dir():
             return []
@@ -1313,45 +1355,67 @@ class TranscriptStore:
                 )
             }
         recovered: list[int] = []
+        waiting: dict[Path, Exception] = {}  # sidecars of those that couldn't be saved now
         for path in sorted(recordings.glob("*.wav")):
-            if str(path) in known or path.stat().st_size <= EMPTY_WAV_BYTES:
+            if str(path) in known:
                 continue
-            created_at, mode = _recording_identity(path)
-            health = inspect_audio(path)
-            if health["signal"] == "empty":
+            try:
+                # Once one has waited for another program in vain, the rest don't.
+                added = self._recover(path, wait=0.0 if waiting else None)
+            except Exception as exc:  # noqa: BLE001 - one is no reason to lose the others
+                waiting[recording_sidecar(path)] = exc
                 continue
-            metadata: dict[str, object] = {
-                "error": "Transcription was interrupted. Audio recovered.",
-                "recovery": {**health, "reason": "interrupted", "wall_seconds": None},
-            }
-            if mode in {"note", "meeting"}:
-                kept = read_sidecar(path)
-                notes = str(kept.get("notes") or "").strip() if kept else ""
-                if notes:
-                    metadata["notes"] = notes
-                # Fail closed: unknown means private, until the user says otherwise.
-                metadata["private"] = kept.get("private") is not False if kept else True
-                chat = str(kept.get("chat_thread") or "") if kept else ""
-                if chat and all(ch in "0123456789abcdef" for ch in chat):
-                    metadata["chat_thread"] = chat  # its chat, to read on or clear
-                if kept and isinstance(kept.get("pauses"), list) and kept["pauses"]:
-                    metadata["pauses"] = kept["pauses"]
-            recovered.append(
-                self.save(
-                    mode=mode,
-                    text="",
-                    audio_path=path,
-                    note_path=None,
-                    metadata=metadata,
-                    status="failed",
-                    duration_seconds=health["audio_seconds"] or _wav_seconds(path),
-                    created_at=created_at,
-                )
+            if added is not None:
+                recovered.append(added)
+        if waiting:
+            LOG.warning(
+                "%d recording(s) couldn't be put in History, and are tried again at the next "
+                "start: %s",
+                len(waiting),
+                next(iter(waiting.values())),
             )
         for sidecar in recordings.glob("*.json"):
-            # Its recording is in history now (or gone): nothing left to recover it for.
-            sidecar.unlink(missing_ok=True)
+            if sidecar not in waiting:
+                # Its recording is in history now (or gone): nothing left to recover it for.
+                sidecar.unlink(missing_ok=True)
         return recovered
+
+    def _recover(self, path: Path, *, wait: float | None) -> int | None:
+        """The recording's row, unless there is nothing in it."""
+
+        if path.stat().st_size <= EMPTY_WAV_BYTES:
+            return None
+        created_at, mode = _recording_identity(path)
+        health = inspect_audio(path)
+        if health["signal"] == "empty":
+            return None
+        metadata: dict[str, object] = {
+            "error": "Transcription was interrupted. Audio recovered.",
+            "recovery": {**health, "reason": "interrupted", "wall_seconds": None},
+        }
+        if mode in {"note", "meeting"}:
+            kept = read_sidecar(path)
+            notes = str(kept.get("notes") or "").strip() if kept else ""
+            if notes:
+                metadata["notes"] = notes
+            # Fail closed: unknown means private, until the user says otherwise.
+            metadata["private"] = kept.get("private") is not False if kept else True
+            chat = str(kept.get("chat_thread") or "") if kept else ""
+            if chat and all(ch in "0123456789abcdef" for ch in chat):
+                metadata["chat_thread"] = chat  # its chat, to read on or clear
+            if kept and isinstance(kept.get("pauses"), list) and kept["pauses"]:
+                metadata["pauses"] = kept["pauses"]
+        return self.save(
+            mode=mode,
+            text="",
+            audio_path=path,
+            note_path=None,
+            metadata=metadata,
+            status="failed",
+            duration_seconds=health["audio_seconds"] or _wav_seconds(path),
+            created_at=created_at,
+            wait=wait,
+        )
 
     def stats(self) -> dict[str, object]:
         """What the window polls every few seconds: counts, and the dictations' words and pace.
@@ -1749,6 +1813,29 @@ def _busy(error: sqlite3.OperationalError) -> bool:
     return any(word in str(error).lower() for word in ("locked", "busy"))
 
 
+def _primary(error: sqlite3.Error) -> int:
+    return (getattr(error, "sqlite_errorcode", None) or 0) & 0xFF  # without what narrows it down
+
+
+def _no_room(error: sqlite3.OperationalError) -> bool:
+    """The disk is full. With nothing free at all, SQLite can't even open its journal."""
+
+    return _primary(error) in {sqlite3.SQLITE_FULL, sqlite3.SQLITE_CANTOPEN, sqlite3.SQLITE_IOERR}
+
+
+def _trigger(connection: sqlite3.Connection, sql: str) -> None:
+    """The trigger that ``sql`` creates. One that is so already is left alone; another Talkies'
+    is replaced."""
+
+    name = sql.split()[2]
+    there = connection.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?", (name,)
+    ).fetchone()
+    if there != (sql,):
+        connection.execute(f"DROP TRIGGER IF EXISTS {name}")
+        connection.execute(sql)
+
+
 def _word_count(text: object) -> int:
     return len(str(text or "").split())
 
@@ -1809,8 +1896,8 @@ def _wav_seconds(path: Path) -> float | None:
             frame_bytes = audio.getnchannels() * audio.getsampwidth()
             held = max(0, path.stat().st_size - WAV_HEADER_BYTES) // frame_bytes
             return min(audio.getnframes(), held) / audio.getframerate()
-    except (wave.Error, EOFError, OSError, ZeroDivisionError):
-        return None
+    except (wave.Error, EOFError, OSError, ZeroDivisionError, RuntimeError):
+        return None  # RuntimeError: a length in the header leads out of the file
 
 
 def _local_stamp(value: object, now: datetime) -> datetime | None:

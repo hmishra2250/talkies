@@ -93,7 +93,8 @@ class ActiveRecording:
 class LastPaste:
     at: float
     target: str | None
-    transcript_id: int
+    transcript_id: int | None  # None: it couldn't be saved in History
+    unasked: bool = False  # no app asked for it, as was found out later
 
 
 @dataclass(slots=True)

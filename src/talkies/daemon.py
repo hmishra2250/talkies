@@ -451,7 +451,6 @@ BRIEF_LEAD = timedelta(minutes=5)
 UNDO_PASTE_SECONDS = 10.0
 START_WAIT_SECONDS = 2.0  # at most, before a paste: for a recording that is just starting
 PILL_BACK_SECONDS = 1.5  # after this, a recording's pill comes back from under an error
-NOT_PASTED = {"kind": "quiet", "message": "Not pasted", "detail": "Saved in history"}
 FAILED_AGAIN_SECONDS = 60.0  # a job of the loop that goes on failing is logged this often
 _NOTIFICATION_ID: str | None = None
 _NOTIFICATION_LOCK = threading.Lock()
@@ -946,14 +945,8 @@ class TalkiesService:
         self.store = TranscriptStore()
         self._separating: set[int] = set()  # meetings whose voices are being told apart now
         self._retrying: set[int] = set()  # recordings being transcribed again
-        self._prune_audio()
-        recovered = self.store.recover_orphaned_audio(data_dir() / "recordings")
-        if recovered:
-            LOG.warning("Recovered %d untranscribed recording(s) into history", len(recovered))
-        for row in filter(None, map(self.store.get, recovered)):
-            outbound.saved(
-                row["id"], started_at=row["created_at"], get=self.store.get, followed=True
-            )
+        self._at_start("Deleting old audio", self._prune_audio)
+        self._at_start("Recovering recordings", self._recover_audio)
         self._last_audio_prune = time.monotonic()
         self._last_left_prune = float("-inf")
         self.active: ActiveRecording | None = None
@@ -1000,7 +993,7 @@ class TalkiesService:
             publish=self._say,
             notify=lambda *words, **how: notify(*words, **how),
         )
-        self.calls.recover()
+        self._at_start("Finding the calls to join", self.calls.recover)
         # The user's calendar (off until Settings turns it on): meeting names and briefs.
         self.calendar = calendars.CalendarReader(lambda: self.config.behavior)
         # The calendar event the last offer named, for the meeting recorded from it.
@@ -1592,6 +1585,25 @@ class TalkiesService:
             # changed while it runs aren't forgotten.
             self._last_audio_prune = current_time
             self._prune_audio()
+
+    @staticmethod
+    def _at_start(what: str, step: Callable[[], None]) -> None:
+        """Something left from before, seen to as Talkies starts: which it does all the same when
+        that can't be done now, as on a full disk."""
+
+        try:
+            step()
+        except Exception:
+            LOG.exception("%s failed as Talkies started", what)
+
+    def _recover_audio(self) -> None:
+        recovered = self.store.recover_orphaned_audio(data_dir() / "recordings")
+        if recovered:
+            LOG.warning("Recovered %d untranscribed recording(s) into history", len(recovered))
+        for row in filter(None, map(self.store.get, recovered)):
+            outbound.saved(
+                row["id"], started_at=row["created_at"], get=self.store.get, followed=True
+            )
 
     def _prune_audio(self) -> None:
         """Delete the audio kept longer than Settings says, for each kind of recording."""
@@ -3146,16 +3158,18 @@ class TalkiesService:
         keyboard that takes text, or something else was copied before the app looked, and was
         pasted instead (the text isn't ``on_clipboard`` then). (X11 can tell.)"""
 
-        last = self._last_paste
+        last, saved = self._last_paste, "Saved in History. "
         if last is not None and last.at >= sent:
             # Undo now, or a spoken edit, would change something else.
             self._last_paste = self._typed = None
-            if last.transcript_id is not None:
-                self.store.set_delivery(last.transcript_id, "failed")
+            last.unasked = True
+            finishing.note_on_row(self.store.set_delivery, last.transcript_id, "failed")
+            if last.transcript_id is None:
+                saved = ""
         detail = "The words are on the clipboard"
         if not on_clipboard:
             detail = "Something else was copied just then"
-        notify("Couldn’t paste", f"Saved in History. {detail}", urgency="critical")
+        notify("Couldn’t paste", f"{saved}{detail}", urgency="critical")
         self._say({"kind": "error", "message": "Couldn’t paste", "detail": detail})
 
     def paste_held(self, *, back: bool = False) -> dict[str, Any]:
@@ -3182,20 +3196,23 @@ class TalkiesService:
                     # Back in the app, but not seen to be in the field: only the user can say now.
                     publish(landing.held_pill(held, can_return=False if back else None))
             if not asking:  # a dictation begun meanwhile has the pill: this one stays in History
-                self._say_now(NOT_PASTED)
+                self._say_now({"kind": "quiet", "message": "Not pasted", "detail": held.is_kept})
             return {"ok": False, "error": str(exc), "status": "held" if asking else "saved"}
         except InjectionError as exc:
             LOG.warning("Injection failed: %s", exc)
-            self.store.set_delivery(held.transcript_id, "failed")
-            failed = {"kind": "error", "message": "Couldn’t paste", "detail": "Saved in history"}
-            self._say_now(failed)
-            notify("Couldn’t paste", f"Saved in History. {exc}", urgency="critical")
+            finishing.note_on_row(self.store.set_delivery, held.transcript_id, "failed")
+            self._say_now({"kind": "error", "message": "Couldn’t paste", "detail": held.is_kept})
+            what = f"Saved in History. {exc}"
+            if held.transcript_id is None:  # the error's own words say it is in there
+                what = "It isn’t in History either" + (". Left on the clipboard" * held.copied)
+            notify("Couldn’t paste", what, urgency="critical")
             return {"ok": False, "error": str(exc), "status": "failed"}
-        self.store.set_delivery(held.transcript_id, "pasted")
+        finishing.note_on_row(self.store.set_delivery, held.transcript_id, "pasted")
         finishing.remember_paste(self, held.text, held.transcript_id)
         into = self._last_paste.target if self._last_paste else None
         app = window_app_name(into)
-        self._watch_edits(held.text, held.transcript_id, app, into)
+        if held.transcript_id is not None:
+            self._watch_edits(held.text, held.transcript_id, app, into)
         label = app_label(app)
         self._say_now(
             {
@@ -3208,9 +3225,16 @@ class TalkiesService:
         return {"ok": True, "transcript_id": held.transcript_id, "status": "pasted"}
 
     def _thrown_away(self, held: landing.Held) -> bool:
-        """Whether a held dictation was discarded, or deleted, in History since."""
+        """Whether a held dictation was discarded, or deleted, in History since. Not one that
+        never got there, nor one that History can't be asked about now."""
 
-        row = self.store.get(held.transcript_id)
+        if held.transcript_id is None:
+            return False
+        try:
+            row = self.store.get(held.transcript_id)
+        except finishing.CANT_SAVE as exc:
+            LOG.warning("Couldn't look in History before a held paste: %s", exc)
+            return False
         return row is None or row.get("status") == "cancelled"
 
     def drop_held(self, transcript_id: int) -> None:
@@ -3229,7 +3253,7 @@ class TalkiesService:
         held, self._held = self._held, None
         if held is None:
             return {"ok": False, "error": "Nothing is waiting to be pasted"}
-        self._say_now(NOT_PASTED)
+        self._say_now({"kind": "quiet", "message": "Not pasted", "detail": held.is_kept})
         return {"ok": True, "transcript_id": held.transcript_id}
 
     def _release_hotkey(self) -> None:
