@@ -30,6 +30,7 @@ from ..config import (
     state_dir,
     write_private_file,
 )
+from ..store import as_imported
 from ..text import style_for
 from ..transforms import MAX_TRANSFORMS
 from . import aqua, dictionary_file, handy, macwhisper, superwhisper, voiceink, wispr
@@ -220,18 +221,44 @@ def _audio_bytes(item: Item, behavior: Any) -> int:
 # ---- shown first -----------------------------------------------------------------------------
 
 
-def found() -> list[dict[str, Any]]:
-    """Every app Talkies can read, and whether its folder is here. Nothing is opened: whether a
-    folder of that name exists is all that is asked."""
+def found(store: Any) -> list[dict[str, Any]]:
+    """Every app Talkies can read, whether its folder is here, and what of it is in Talkies.
+    Nothing of the app's is opened: whether a folder of that name exists is all that is asked."""
 
     ledger = _read_ledger()
+    rows = store.imported_rows()
     out = [
-        {"key": app.key, "name": app.name, "found": app.found(), "imported": _summary(ledger, app)}
+        {
+            "key": app.key,
+            "name": app.name,
+            "found": app.found(),
+            "imported": _summary(ledger, app),
+            "worked_on": _worked_on(row for row in rows if row.source == app.key),
+        }
         for app in APPS.values()
     ]
     if imported := _summary(ledger, FILE):
-        out.append({"key": FILE.key, "name": FILE.name, "found": False, "imported": imported})
+        out.append(
+            {
+                "key": FILE.key,
+                "name": FILE.name,
+                "found": False,
+                "imported": imported,
+                "worked_on": {},
+            }
+        )
     return out
+
+
+def _worked_on(rows: Iterable[Any]) -> dict[str, int]:
+    """How many of these rows the user has worked on since, by kind."""
+
+    counts = dict.fromkeys(MODES, 0)
+    kinds = {mode: kind for kind, mode in MODES.items()}
+    for row in rows:
+        if row.worked_on and row.mode in kinds:
+            counts[kinds[row.mode]] += 1
+    return {kind: count for kind, count in counts.items() if count}
 
 
 def _summary(ledger: dict[str, dict[str, Any]], app: App) -> dict[str, Any] | None:
@@ -382,6 +409,14 @@ def _add_history(app: App, items: list[Item], audio: set[str], now: str, store: 
     for number, item in enumerate(items):
         path = _copy_recording(item, number) if item.id in audio else None
         copied += path is not None
+        metadata = {
+            **item.metadata,
+            "source": app.key,
+            "source_id": item.id,
+            "imported": now,
+            "model": app.name,
+        }
+        metadata["imported_as"] = as_imported(item.text, metadata)
         batch.append(
             {
                 "mode": item.mode,
@@ -392,13 +427,7 @@ def _add_history(app: App, items: list[Item], audio: set[str], now: str, store: 
                 "app_name": item.app,
                 "created_at": item.created_at,
                 "audio_path": path,
-                "metadata": {
-                    **item.metadata,
-                    "source": app.key,
-                    "source_id": item.id,
-                    "imported": now,
-                    "model": app.name,
-                },
+                "metadata": metadata,
             }
         )
         # A recording Talkies finds in its folder with no row is taken for one cut short, so a
@@ -440,10 +469,16 @@ def _copy_recording(item: Item, number: int) -> Path | None:
 
 
 def undo(
-    key: str, config: Any, store: Any, remove: Callable[[str], int] | None = None
+    key: str,
+    config: Any,
+    store: Any,
+    remove: Callable[[str, bool], int] | None = None,
+    *,
+    worked_on: bool = False,
 ) -> dict[str, Any]:
     """Take out what imports from this app added. An entry the user has changed since is theirs
-    now, and stays. ``remove`` deletes the app's rows from History, when not here."""
+    now, and stays; so does a transcript they have worked on, unless they choose to delete those
+    too (``worked_on``). ``remove`` deletes the app's rows from History, when not here."""
 
     app = _app(key)
     with locked_file(_ledger_path()):
@@ -454,12 +489,21 @@ def undo(
         entry = entry or {}
         # History first: it is refused while one of its meetings is being worked on, and then
         # nothing has been taken out.
-        removed = {"history": remove(app.key) if remove else remove_rows(app.key, store)}
+        gone = remove(app.key, worked_on) if remove else remove_rows(app.key, store, worked_on)
+        removed = {"history": gone}
         removed["settings"], kept = _remove_settings(entry, config)
         ledger.pop(app.key, None)
         _write_ledger(ledger)
-        older = len(store.imported_ids(app.key))
-    return {"app": app.key, "name": app.name, "removed": removed, "kept": kept, "older": older}
+        rows = store.imported_rows(app.key)
+        older = len(store.imported_ids(app.key)) - len(rows)
+    return {
+        "app": app.key,
+        "name": app.name,
+        "removed": removed,
+        "kept": kept,
+        "worked_on": _worked_on(rows),
+        "older": older,
+    }
 
 
 def _remove_settings(entry: dict[str, Any], config: Any) -> tuple[int, int]:
@@ -494,10 +538,11 @@ def _remove_settings(entry: dict[str, Any], config: Any) -> tuple[int, int]:
     return removed, kept
 
 
-def remove_rows(key: str, store: Any) -> int:
+def remove_rows(key: str, store: Any, worked_on: bool = False) -> int:
     """Delete an app's rows from History, and the files Talkies has kept for them."""
 
-    deleted = store.delete_imported(key)
+    ids = {row.id for row in store.imported_rows(key)}
+    deleted = store.delete_imported(key, ids, worked_on=worked_on)
     remove_files(deleted, store)
     return len(deleted)
 
@@ -515,13 +560,16 @@ def remove_files(deleted: list[dict[str, Any]], store: Any) -> None:
 
 
 def handle(
-    request: dict[str, Any], config: Any, store: Any, remove: Callable[[str], int] | None = None
+    request: dict[str, Any],
+    config: Any,
+    store: Any,
+    remove: Callable[[str, bool], int] | None = None,
 ) -> dict[str, Any]:
     """The service's ``import`` command: ``action`` is list, preview, apply or undo."""
 
     action = request.get("action") or "list"
     if action == "list":
-        return {"ok": True, "apps": found()}
+        return {"ok": True, "apps": found(store)}
     key = str(request.get("app") or "")
     folder = Path(str(request["folder"])) if request.get("folder") else None
     if folder is not None and not folder.is_absolute():
@@ -534,5 +582,8 @@ def handle(
             raise ImportProblem("Choose what to import")
         return {"ok": True, **carry(key, kinds, config, store, folder)}
     if action == "undo":
-        return {"ok": True, **undo(key, config, store, remove)}
+        return {
+            "ok": True,
+            **undo(key, config, store, remove, worked_on=request.get("worked_on") is True),
+        }
     raise ImportProblem(f"Not something an import does: {short(str(action), 40)}")
