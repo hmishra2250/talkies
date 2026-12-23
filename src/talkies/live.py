@@ -29,7 +29,12 @@ import time
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from .second_try import Tries
+
+from .pauses import gap_line
 
 LOG = logging.getLogger(__name__)
 
@@ -214,7 +219,8 @@ def speaker_label(segment: dict[str, Any], voices: dict[str, Any] | None = None)
             if sum(1 for key in voices if key.startswith("room-")) > 1:
                 return f"Room {str(voice).rsplit('-', 1)[-1]}"
             return "In the room"
-        if sum(1 for key in voices if key.startswith(f"{speaker}-")) > 1:
+        side = str(voice).rsplit("-", 1)[0]  # the lines of a file added have no side, only this
+        if sum(1 for key in voices if key.startswith(f"{side}-")) > 1:
             return f"Speaker {str(voice).rsplit('-', 1)[-1]}"
     return SPEAKER_NAMES.get(speaker, "")
 
@@ -279,6 +285,9 @@ def format_segments(
     last_end = 0.0
     for raw in segments:
         segment = raw.as_dict() if isinstance(raw, Segment) else raw
+        if gap := gap_line(segment):  # pauses.marked
+            lines.append(gap)
+            last_label = object()
         label = speaker_label(segment, voices)
         start, end = float(segment["start"]), float(segment["end"])
         same_turn = (
@@ -359,6 +368,13 @@ def find_speech(mono: Any, rate: int) -> list[tuple[float, float]]:
         mono, VadOptions(min_silence_duration_ms=500, speech_pad_ms=100), sampling_rate=rate
     )
     return [(span["start"] / rate, span["end"] / rate) for span in spans]
+
+
+def speech_finder(engine: Any) -> Callable[[Any, int], list[tuple[float, float]]]:
+    """``find_speech`` for the service: asked of the speech model's own process where ``engine``
+    has one (engine_process.py), so that the service itself loads no voice detector."""
+
+    return getattr(engine, "speech", None) or find_speech
 
 
 def _timed_words(result: tuple[Any, ...]) -> tuple[list[str], list[float] | None]:
@@ -576,8 +592,18 @@ class LiveTranscript:
         speech: Callable[[Any, int], list[tuple[float, float]]] | None = None,
         by_channel: bool = False,
         preview: SegmentTranscriber | None = None,
+        read_seconds: float | None = None,
+        parts: list[float] | None = None,
+        tries: Tries | None = None,
     ) -> None:
         self.path = path
+        self.tries = tries  # other ways to hear a chunk with speech that came back without words
+        # A file that is all there already (files.py) is read this much at a time: six hours
+        # at once would be 1.4 GB.
+        self._read_seconds = read_seconds
+        # Where the recording was paused (pauses.py), in seconds: a chunk ends there, so no
+        # line runs from before a pause to after it.
+        self._parts = list(parts or [])
         # A stereo recording (a meeting) has each side transcribed by itself (see OWN_RATIO);
         # otherwise the channels are mixed and each line labelled by the side heard louder.
         self.by_channel = by_channel
@@ -603,7 +629,9 @@ class LiveTranscript:
         self._pending: Any = None  # samples read but not yet transcribed, shape (frames, channels)
         self._pending_start = 0.0  # recording time of the first pending sample
         self.error: str | None = None
+        self.seams: list[int] = []  # the segments a chunk after the first begins with
         self.chunks = 0
+        self.silent_chunks = 0  # not transcribed, and not counted in ``chunks``
         self.holes = 0  # stretches of speech without words transcribed again
         self._preview_attempted = float("-inf")
         self._preview_audio_end = 0.0
@@ -639,7 +667,8 @@ class LiveTranscript:
                 offset, channels, _rate = self._format
                 frame_bytes = 2 * channels
                 handle.seek(offset + self._read_bytes)
-                data = handle.read()
+                most = self._read_seconds
+                data = handle.read(int(most * _rate) * frame_bytes if most else -1)
         except FileNotFoundError:
             return
         usable = len(data) - len(data) % frame_bytes
@@ -653,6 +682,14 @@ class LiveTranscript:
             self._pending = samples
         else:
             self._pending = np.concatenate((self._pending, samples))
+
+    def unread(self) -> bool:
+        """Whether the file holds sound not read yet."""
+
+        if self._format is None:
+            return self._read_bytes == 0
+        left = self.path.stat().st_size - self._format[0] - self._read_bytes
+        return left >= 2 * self._format[1]
 
     def _track_remote(self, samples: Any, start: float) -> None:
         """Track observed digital silence. This cannot distinguish a mute from a lost tap."""
@@ -720,6 +757,11 @@ class LiveTranscript:
         pending = self._pending
         if pending is None or not len(pending):
             return None
+        for part in self._parts:
+            left = round((part - self._pending_start) * self.rate)
+            if 0 < left <= len(pending):  # no more is coming before the pause: all of it, now
+                pending, final = pending[:left], True
+                break
         seconds = len(pending) / self.rate
         if not final and seconds < self.chunk_seconds:
             return None
@@ -735,7 +777,7 @@ class LiveTranscript:
             cut = self._cut_point(window.mean(axis=1))
         chunk = pending[:cut]
         start = self._pending_start
-        self._pending = pending[cut:]
+        self._pending = self._pending[cut:]
         self._pending_start = start + cut / self.rate
         return chunk, start
 
@@ -797,11 +839,14 @@ class LiveTranscript:
             loudest = max(loudest, float((window**2).mean(axis=0).max()))
         return loudest**0.5 < SILENCE_RMS
 
-    def _heard(self, mono: Any) -> list[tuple[Any, ...]]:
+    def _heard(self, mono: Any, *, again: bool = True) -> list[tuple[Any, ...]]:
         """What the transcriber hears in ``mono``, with the stretches it left without words
-        transcribed again (when it can)."""
+        transcribed again (when it can). ``again``: another way is tried when it hears nothing."""
 
         results = list(self._transcribe(mono))
+        if again and self.tries is not None and not any(str(r[2]).strip() for r in results):
+            found = self.tries.again(self._transcribe, mono)
+            results = found[1] if found else results
         if self._fill is not None:
             try:
                 added = self._fill_holes(mono, results)
@@ -858,6 +903,7 @@ class LiveTranscript:
 
     def _transcribe_chunk(self, chunk: Any, start: float) -> None:
         if self._silent(chunk):
+            self.silent_chunks += 1
             with self._lock:
                 self._preview = []
             return
@@ -867,14 +913,16 @@ class LiveTranscript:
             found = self._mixed(chunk, start)
         self.chunks += 1
         with self._lock:
+            if self._segments and found:
+                self.seams.append(len(self._segments))
             self._segments.extend(found)
             self._preview = []
 
-    def _mixed(self, chunk: Any, start: float) -> list[Segment]:
+    def _mixed(self, chunk: Any, start: float, *, again: bool = True) -> list[Segment]:
         """The chunk's channels mixed and transcribed, each line labelled by the side heard
         louder while it was said (split where that changes)."""
 
-        results = self._heard(chunk.mean(axis=1))
+        results = self._heard(chunk.mean(axis=1), again=again)
         found = []
         for seg_start, seg_end, text, *more in results:
             text = text.strip()
@@ -1077,6 +1125,12 @@ class LiveTranscript:
             elif not processed:
                 self._update_preview()
 
+    def end_part(self, at: float) -> None:
+        """The recording was paused ``at`` seconds in: what was said by then is transcribed on
+        the next poll, rather than once there is enough audio for a chunk."""
+
+        self._parts = [*self._parts, at]
+
     # ---- thread -------------------------------------------------------------------------
 
     def start(self) -> None:
@@ -1112,6 +1166,8 @@ class LiveTranscript:
 
     def cancel(self) -> None:
         self._stop.set()
+        if self.tries is not None:
+            self.tries.give_up()
         with self._lock:
             self._preview = []
         if self._thread is not None:

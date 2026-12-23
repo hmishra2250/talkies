@@ -20,36 +20,23 @@ def _pcm(*samples: int) -> bytes:
 # ---- choosing a recorder ----------------------------------------------------------------------
 
 
-def test_the_ffmpeg_binary_records_where_there_is_one() -> None:
-    def which(_name):
-        return "/opt/homebrew/bin/ffmpeg"
-
-    assert recorder_kind(AudioConfig(), environ={}, which=which, macos=True) == "ffmpeg"
-    assert recorder_kind(AudioConfig(), environ={}, which=which, macos=False) == "ffmpeg"
+def test_a_mac_records_with_talkies_own_helper_and_linux_with_ffmpeg() -> None:
+    # An ffmpeg program on the Mac makes no difference: it loses a tenth of the sound there.
+    assert recorder_kind(AudioConfig(), environ={}, macos=True) == "native"
+    assert recorder_kind(AudioConfig(), environ={}, macos=False) == "ffmpeg"
 
 
-def test_a_mac_without_ffmpeg_records_with_pyav() -> None:
-    def which(_name):
-        return None
-
-    assert recorder_kind(AudioConfig(), environ={}, which=which, macos=True) == "pyav"
-    # Linux has no avfoundation: it keeps the binary (and its "ffmpeg is required" error).
-    assert recorder_kind(AudioConfig(), environ={}, which=which, macos=False) == "ffmpeg"
-
-
-def test_the_recorder_can_be_chosen_for_testing() -> None:
-    def which(_name):
-        return "/opt/homebrew/bin/ffmpeg"
-
+def test_another_recorder_records_only_when_it_is_chosen() -> None:
     environ = {"TALKIES_RECORDER": "pyav"}
-    assert recorder_kind(AudioConfig(), environ=environ, which=which, macos=True) == "pyav"
+    assert recorder_kind(AudioConfig(), environ=environ, macos=True) == "pyav"
     config = AudioConfig(recorder="ffmpeg")
-    assert recorder_kind(config, environ={}, which=lambda _n: None, macos=True) == "ffmpeg"
+    assert recorder_kind(config, environ={}, macos=True) == "ffmpeg"
     # The environment wins over the config file; an unknown value means automatic.
     environ = {"TALKIES_RECORDER": "PyAV"}
-    assert recorder_kind(config, environ=environ, which=which, macos=True) == "pyav"
+    assert recorder_kind(config, environ=environ, macos=True) == "pyav"
     environ = {"TALKIES_RECORDER": "sox"}
-    assert recorder_kind(AudioConfig(), environ=environ, which=which, macos=True) == "ffmpeg"
+    assert recorder_kind(AudioConfig(), environ=environ, macos=True) == "native"
+    assert recorder_kind(AudioConfig(), environ=environ, macos=False) == "ffmpeg"
 
 
 def test_make_recorder_builds_the_chosen_one(monkeypatch) -> None:
@@ -306,6 +293,99 @@ def test_stop_does_not_hang_on_a_stuck_device(tmp_path, monkeypatch) -> None:
         assert finished.getnframes() >= 5 * 160
 
 
+def test_a_microphone_slow_to_open_does_not_hold_up_the_start(tmp_path, monkeypatch) -> None:
+    opens = threading.Event()
+
+    class Headset(FakeDevice):
+        def __init__(self, *args, **options):
+            opens.wait(5)
+            super().__init__(*args, **options)
+
+    monkeypatch.setattr(capture, "DeviceSource", Headset)
+    recorder = PyAVRecorder(AudioConfig())
+    path = tmp_path / "dictation.wav"
+    clock = time.monotonic()
+    recorder.start(path)
+    assert time.monotonic() - clock < 1.0
+    assert path.stat().st_size == 44  # nothing is heard yet
+    opens.set()
+    _wait_for(lambda: path.stat().st_size >= 44 + 5 * 320)
+    assert recorder.stop() == path
+
+
+def test_a_microphone_still_opening_can_be_left_for_another(tmp_path, monkeypatch) -> None:
+    opens = threading.Event()
+    opened: list[FakeDevice] = []
+
+    class Devices(FakeDevice):
+        def __init__(self, device, **options):
+            if device == "headset":
+                opens.wait(5)
+            super().__init__(device, **options)
+            opened.append(self)
+
+    monkeypatch.setattr(capture, "DeviceSource", Devices)
+    recorder = PyAVRecorder(AudioConfig(microphone="headset"))
+    path = tmp_path / "dictation.wav"
+    recorder.start(path)
+    clock = time.monotonic()
+    recorder.abandon()
+    assert time.monotonic() - clock < 1.0 and recorder.process is None
+    recorder.config = AudioConfig(microphone="built-in")
+    recorder.start(path)
+    opens.set()  # the headset answers after all: its microphone is closed again, unheard
+    _wait_for(lambda: len(opened) == 2 and opened[1].closed)
+    assert [device.device for device in opened] == ["built-in", "headset"]
+    _wait_for(lambda: path.stat().st_size >= 44 + 5 * 320)
+    assert recorder.stop() == path
+    with wave.open(str(path)) as finished:
+        assert finished.getnframes() == 5 * 160 + 16
+
+
+def test_the_microphone_chosen_at_the_start_is_the_one_opened(tmp_path, monkeypatch) -> None:
+    # The service gives the recorder another configuration for one start, then its own back.
+    opened: list[FakeDevice] = []
+
+    class Devices(FakeDevice):
+        def __init__(self, device, **options):
+            super().__init__(device, **options)
+            opened.append(self)
+
+    monkeypatch.setattr(capture, "DeviceSource", Devices)
+    late = threading.Event()
+    opening = PyAVRecorder._microphone
+
+    def slow(self, *args):
+        opens = opening(self, *args)
+        return lambda: late.wait(5) and opens()
+
+    monkeypatch.setattr(PyAVRecorder, "_microphone", slow)
+    recorder = PyAVRecorder(AudioConfig(microphone="headset"))
+    recorder.start(tmp_path / "dictation.wav")
+    recorder.config = AudioConfig(microphone="auto")
+    late.set()
+    _wait_for(lambda: opened)
+    recorder.abandon()
+    assert [device.device for device in opened] == ["headset"]
+
+
+def test_a_microphone_that_fails_late_is_an_input_that_ended(tmp_path, monkeypatch) -> None:
+    fails = threading.Event()
+
+    def refuse(*_args, **_options):
+        fails.wait(5)
+        raise AudioError("Could not open the microphone")
+
+    monkeypatch.setattr(capture, "DeviceSource", refuse)
+    recorder = PyAVRecorder(AudioConfig())
+    recorder.start(tmp_path / "dictation.wav")
+    fails.set()
+    _wait_for(lambda: recorder.endings)
+    assert recorder.endings[0]["input"] == "microphone"
+    with pytest.raises(AudioError, match="Could not open"):
+        recorder.stop()
+
+
 # ---- one input of a meeting ending before the other ----------------------------------------------
 
 
@@ -451,7 +531,7 @@ def test_ffmpeg_keeps_the_side_that_is_still_recording(tmp_path, monkeypatch, fi
     microphone, call = tmp_path / "microphone.wav", tmp_path / "call.wav"
     _tone(microphone, short if first == "microphone" else long)
     _tone(call, long if first == "microphone" else short)
-    monkeypatch.setattr(audio, "_input_args", lambda device, _macos: ["-i", device])
+    monkeypatch.setattr(audio, "_input_args", lambda device, _macos, **_: ["-i", device])
     config = AudioConfig(microphone=str(microphone))
     out = tmp_path / "meeting.wav"
     command = audio.recording_command(out, config, True, str(call), macos=False)
@@ -491,7 +571,7 @@ def test_ffmpeg_says_which_input_failed(tmp_path, monkeypatch) -> None:
     call = tmp_path / "call.wav"
     _tone(call, [-2000] * 15999 + [-1234])
 
-    def inputs(device, _macos):
+    def inputs(device, _macos, **_):
         if device == microphone:
             return ["-f", "s16le", "-ar", "16000", "-ac", "1", "-reconnect", "0", "-i", device]
         return ["-re", "-i", device]  # as fast as it plays, as a device delivers

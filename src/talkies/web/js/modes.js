@@ -5,12 +5,12 @@
    a mode is and which applies are the service's to say: this page shows and changes them. */
 
 const MODE_ABOUT = {
-  Everyday: "The cleanup, styles and rewrites chosen in Settings",
-  Exact: "For when every word counts: only “um” and “uh” are left out, and nothing is restyled or rewritten",
+  Everyday: `The cleanup, styles and rewrites chosen in ${pageLabel("settings")}`,
+  Exact: "For when every word counts: only “um” and “uh” are left out, code said aloud is written as code, and nothing is restyled or rewritten",
   Polished: "Standard cleanup, then a model smooths it",
 };
 const MODE_LEVELS = [
-  ["settings", "As in Settings"],
+  ["settings", `As in ${pageLabel("settings")}`],
   ["exact", "Exact"],
   ["none", "None"],
   ["light", "Light"],
@@ -22,8 +22,9 @@ const MODE_KINDS = {
   email: "Email apps",
   code: "Terminals, code editors and coding agents",
 };
-// Three of a mode's switches aren't switches in Settings: two are lists there, one is Exact's.
-const MODE_SWITCH_LABELS = { snippets: "Writes your snippets", styles: "Follows Style by app", hesitations: "Leaves out “um” and “uh”" };
+// Four of a mode's switches aren't switches in Settings: two are lists there, project names are
+// allowed a folder at a time in Dictionary, and one is Exact's.
+const MODE_SWITCH_LABELS = { snippets: "Writes your snippets", styles: "Follows Style by app", project_names: "Spells names as the project in front does", hesitations: "Leaves out “um” and “uh”" };
 // In a mode with Exact's cleanup, which has that switch, this one is about the other fillers.
 const EXACT_SWITCH_LABELS = { remove_fillers: "Leaves out “er” and “hmm” too" };
 
@@ -78,7 +79,7 @@ function modeCard(mode, view) {
 function modeAbout(mode) {
   if (MODE_ABOUT[mode.name] && mode.built_in) return MODE_ABOUT[mode.name];
   const level = MODE_LEVELS.find(([value]) => value === mode.level)?.[1] || "";
-  const how = mode.level === "settings" ? "The cleanup in Settings" : `${level} cleanup`;
+  const how = mode.level === "settings" ? `The cleanup in ${pageLabel("settings")}` : `${mode.level === "none" ? "No" : level} cleanup`;
   return [how, mode.instruction ? `then “${modeBrief(mode.instruction)}”` : "", mode.language_name ? `in ${mode.language_name}` : ""].filter(Boolean).join(", ");
 }
 
@@ -93,9 +94,30 @@ function modeBrief(text) {
 function modeRewriteRow(mode) {
   const typed = modeTyped(mode, "instruction");
   const rows = Math.min(14, Math.max(2, typed.split("\n").reduce((n, line) => n + Math.ceil((line.length + 1) / 80), 0)));
-  const long = editor(S.settings || {}) ? "" : `. A long one suits Claude Code or Codex better than a small model on ${where()}, but they send your words away`;
+  const settings = S.settings || {};
+  const seconds = Number(settings.options?.transform_timeout_seconds ?? settings.transform_timeout) || 4;
+  const long = editor(settings) ? "" : ` Keep it short: a model on ${where()} may miss rules in a long one, and has ${fmt(seconds)} ${plural(seconds, "second")}.`;
+  // Said for every model: the check on an edit takes what is in the instruction for the user's own.
+  const examples = " Leave out examples with real names or numbers, which can end up in your text.";
   // No maxlength: the browser would cut a pasted instruction without a word.
-  return `<div class="fr wide"><span><b>Rewrite</b><span class="s">What a model should do with the words. Empty for none${long}</span></span><textarea class="field" data-input="mode-text" data-key="instruction" rows="${rows}" placeholder="Turn this into a short, friendly email" aria-label="Rewrite" spellcheck="true">${esc(typed)}</textarea></div>`;
+  return `<div class="fr wide"><span><b>Rewrite</b><span class="s">What a model should do with the words. Empty for none.${long}${examples}</span></span><textarea class="field" data-input="mode-text" data-key="instruction" rows="${rows}" placeholder="Turn this into a short, friendly email" aria-label="Rewrite" spellcheck="true">${esc(typed)}</textarea></div>`;
+}
+
+// An edit is checked against what was said; an answer or a reply has nothing to be checked
+// against. Talkies guesses which from the instruction, and the user's choice comes first.
+const MODE_WRITES = {
+  edit: ["Edits what I say", "Checked against your words: if it seems to lose or change something, yours are pasted instead"],
+  new: ["Writes something new", "For answers and replies. Only a refusal is caught, so read it before you send it"],
+};
+function modeWritesRow(mode) {
+  // Nothing to say without a rewrite in use, or with every check turned off in Settings.
+  if (mode.model !== "rewrite" || !mode.guess || S.settings?.switches?.check_edits === false) return "";
+  const now = mode.writes || mode.guess;
+  const options = Object.entries(MODE_WRITES).map(([value, [label]]) => `<option value="${value}"${value === now ? " selected" : ""}>${label}</option>`).join("");
+  const whose = mode.writes
+    ? `Chosen by you. <button type="button" class="link" data-action="mode-guess" data-name="${esc(mode.name)}">Guess again</button>`
+    : "Guessed from your instruction.";
+  return `<div class="fr"><span><b>What the model does</b><span class="s">${MODE_WRITES[now][1]}. ${whose}</span></span><select class="pop" data-input="mode-field" data-key="writes" aria-label="What the model does">${options}</select></div>`;
 }
 
 // The example is what the cleanup makes of it; a model's part can't be shown without asking it.
@@ -163,6 +185,8 @@ function modeOwnRows(mode, view) {
     // Reading the window is off in Settings: a mode can't turn it on.
     .filter((key) => key !== "context_awareness" || settings.context_awareness !== false)
     .filter((key) => key !== "hesitations" || mode.level === "exact")
+    // A file is mentioned by the project's names: without them the switch would do nothing.
+    .filter((key) => key !== "file_mentions" || mode.switches.project_names)
     .map((key) => {
       const label = (mode.level === "exact" && EXACT_SWITCH_LABELS[key]) || MODE_SWITCH_LABELS[key] || SWITCHES.find((spec) => spec[0] === key)?.[1] || key;
       const changed = mode.switches[key] !== mode.base[key];
@@ -172,10 +196,11 @@ function modeOwnRows(mode, view) {
     `<div class="fr"><span><b>Cleanup</b><span class="s">Another level starts again from its own switches</span></span><select class="pop" data-input="mode-field" data-key="level" aria-label="Cleanup">${levels}</select></div>`,
     `<details class="mode-sw"${S.modeSwitches ? " open" : ""}><summary data-action="mode-switches">What it cleans up</summary>${switches.join("")}</details>`,
     modeRewriteRow(mode),
+    modeWritesRow(mode),
   ];
   if (view.languages.length) {
     const options = view.languages.map((l) => `<option value="${esc(l.code)}"${l.code === mode.language ? " selected" : ""}>${esc(l.name)}</option>`).join("");
-    rows.push(`<div class="fr"><span><b>Language</b></span><select class="pop" data-input="mode-field" data-key="language" aria-label="Language"><option value="">As in Settings</option>${options}</select></div>`);
+    rows.push(`<div class="fr"><span><b>Language</b></span><select class="pop" data-input="mode-field" data-key="language" aria-label="Language"><option value="">As in ${pageLabel("settings")}</option>${options}</select></div>`);
   } else if (mode.language) {
     rows.push(`<div class="fr"><span><b>Language</b><span class="s">${esc(view.language_note)}</span></span><span class="v">${esc(mode.language_name)}</span></div>`);
   }
@@ -190,6 +215,13 @@ function openMode(name) {
   S.modeState = "";
   S.modeSwitches = false;
   updatePage();
+}
+
+// From another page: the mode, open to be changed.
+function showMode(name) {
+  S.modeOpen = "";
+  openMode(name);
+  go("modes");
 }
 
 // One change to one mode, saved at once; the page shows what the service then says.
@@ -237,7 +269,7 @@ async function copyMode(name) {
   let copy = `${base} copy`;
   for (let n = 2; taken.has(copy.toLowerCase()); n += 1) copy = `${base} copy ${n}`;
   // How it cleans, not where it applies: an app and a shortcut belong to one mode.
-  const fields = { level: mode.level, instruction: mode.instruction, language: mode.language, ...mode.own };
+  const fields = { level: mode.level, instruction: mode.instruction, language: mode.language, writes: mode.writes || null, ...mode.own };
   if (await changeMode({ name: copy, fields, adding: true }, `Made ${copy}`)) openMode(copy);
 }
 
@@ -296,5 +328,17 @@ const MODE_WHY = { shortcut: "its shortcut was held", picked: "you picked it", a
 function modeNote(item) {
   const mode = item.metadata?.dictation_mode;
   if (!mode?.name) return "";
+  if (mode.why === "again") return `<p class="why">Transcribed again in ${esc(mode.name)}.</p>`;
   return `<p class="why">Dictated in ${esc(mode.name)}${MODE_WHY[mode.why] ? `: ${MODE_WHY[mode.why]}` : ""}.</p>`;
+}
+
+// History: a rewrite that went in unchecked because Talkies took its instruction to ask for
+// something new. A wrong guess turns the check off, so it is said where it matters. A mode has a
+// choice to change; a transform and Rewrite by app only have their instruction, in Settings.
+function uncheckedNote(rewrite) {
+  if (rewrite.guessed !== "new") return "";
+  const unchecked = (what, link) => ` Not checked against your words: this ${what} writes something new. <button type="button" class="link" ${link}</button>`;
+  if (rewrite.kind === "mode") return unchecked("mode", `data-action="mode-show" data-name="${esc(rewrite.name)}">Change that`);
+  const group = rewrite.name ? "Transforms" : "Rewrite by app";
+  return unchecked("rewrite", `data-page-link="settings" data-group="${group}">See its instruction in ${esc(pageLabel("settings"))} › ${group}`);
 }

@@ -30,11 +30,15 @@ async function loadHealth() {
   else if (!S.service?.busy) S.noteRecording = false;
   const learnedRevision = S.service?.learned_revision ?? S.service?.learned ?? 0;
   if (learnedRevision !== S.appLearnedRevision && !S.appLearnedLoading) loadAppLearned(learnedRevision);
+  const projectsRevision = S.service?.projects_revision;
+  if (projectsRevision !== undefined && projectsRevision !== S.projectsRevision && !S.projectsLoading) loadProjects(projectsRevision);
+  const misspelledRevision = S.service?.misspelled_revision;
+  if (S.page === "dictionary" && misspelledRevision !== undefined && misspelledRevision !== S.misspelled?.revision) loadMisspelled();
   noteUpdate(S.service?.update);
   const download = S.service?.model_download;
   const sig = JSON.stringify([
-    S.offline, S.service?.state, S.service?.mode, S.service?.busy, S.service?.permissions, S.service?.screen_recording,
-    S.service?.model_ready, S.service?.model_upgrade, download?.state, download?.done, download?.error,
+    S.offline, S.service?.state, S.service?.mode, S.service?.paused, S.service?.busy, S.service?.permissions, S.service?.screen_recording,
+    S.service?.model_ready, S.service?.model_upgrade, download?.state, download?.done, download?.error, S.service?.meaning,
   ]);
   if (sig !== S.serviceSig) {
     S.serviceSig = sig;
@@ -48,7 +52,7 @@ async function loadHealth() {
 // notes not yet saved, or a form filled in and not yet added (a snippet's expansion with the
 // focus already on its button). Also asked by the native window before it quits.
 function hasUnsavedWork() {
-  if (S.editing || notesDraft) return true;
+  if (S.editing || notesDraft || S.addingFiles) return true;
   if (S.xform.text.trim() && S.xform.text.trim() !== savedInstruction(S.xform.app)) return true;
   if (S.tx.text.trim() && S.tx.text.trim() !== savedTransform(S.tx.editing)?.instruction) return true;
   if (S.tpl.open && (S.tpl.name.trim() || S.tpl.instructions.trim() || S.tpl.sections.trim())) return true;
@@ -110,7 +114,7 @@ async function loadInsights(days) {
 }
 
 async function loadRecent() {
-  const response = await getJson("/api/history?limit=4");
+  const response = await getJson("/api/history?mode=dictation&limit=3");
   S.recent = response.items || [];
 }
 
@@ -212,7 +216,8 @@ async function refreshWritten(ids) {
       /* it was deleted meanwhile */
     }
   }
-  if (S.page === "history" || S.page === "meetings") updatePage();
+  if (S.page === "home" && ids.length) await loadRecall(); // its decisions and action items
+  if (S.page === "history" || S.page === "meetings" || S.page === "home") updatePage();
 }
 
 async function loadNotes() {

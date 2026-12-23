@@ -21,7 +21,19 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
-from . import cleanup, gnome_window, notefile, outbound, shadow
+from . import (
+    cleanup,
+    earlier_text,
+    exports,
+    files,
+    gnome_window,
+    notefile,
+    outbound,
+    pauses,
+    retention,
+    shadow,
+    window_home,
+)
 from .calendars import masked
 from .config import option_values, switch_values
 from .llm import notes_providers
@@ -63,10 +75,17 @@ MAX_BODY_BYTES = 64_000
 MAX_NOTES_BODY_BYTES = 700_000
 VALID_STATUSES = {"pasted", "saved", "cancelled", "failed"}
 VALID_MODES = {"dictation", "note", "meeting"}
+# What ends a transcript's path, POSTed: transcribed again, or the text before that put back.
+RETRY_COMMANDS = {"/retry": "retry_transcript", "/put-back": "put_back_transcript"}
 # The Meeting page's actions: POST path -> daemon command.
 MEETING_COMMANDS = {
     "/api/meeting/start": "record_meeting",
     "/api/meeting/stop": "stop",
+    # The meeting or voice note being recorded: capture nothing, and go on again.
+    "/api/meeting/pause": "pause",
+    "/api/meeting/resume": "resume",
+    # A call that dropped and came back: join this meeting onto the one just before it.
+    "/api/meeting/join": "join_parts",
     "/api/meeting/notes": "meeting_notes",
     # Name a voice on the call while the meeting records ({"voice": "them-2", "name": "Priya"}).
     "/api/meeting/voices": "name_live_voice",
@@ -380,6 +399,34 @@ class _DashboardContext:
             response = {**response, "settings": self.settings()}
         return response
 
+    def project_names(self, request: dict[str, Any]) -> dict[str, Any]:
+        """The service's answer about project names, with how often they were of use."""
+
+        answer = self.service_call({**request, "command": "project_names"})
+        if answer.get("ok") and hasattr(self.store, "project_word_counts"):
+            answer = {**answer, "used": self.store.project_word_counts()}
+        return answer
+
+    def files(self) -> files.FileJobs:
+        """The audio and video files added in the window."""
+
+        jobs = getattr(self.target, "files", None)
+        if jobs is None:
+            raise DashboardError(HTTPStatus.NOT_IMPLEMENTED, "This needs the Talkies service")
+        return jobs
+
+    def export(self, transcript_id: int, fmt: str) -> dict[str, object]:
+        if not hasattr(self.target, "_shown_segments"):
+            raise DashboardError(HTTPStatus.NOT_IMPLEMENTED, "This needs the Talkies service")
+        row = self.store.get(transcript_id)
+        if row is None:
+            raise DashboardError(HTTPStatus.NOT_FOUND, "Transcript not found")
+        try:
+            text = exports.for_window(self.target, row, fmt)
+        except exports.ExportError as exc:
+            raise DashboardError(HTTPStatus.BAD_REQUEST, str(exc)) from exc
+        return {"ok": True, "name": exports.file_name(row, fmt), "text": text}
+
     def learned(self, before: str, after: str) -> list[dict[str, str]]:
         """Dictionary entries an edit suggests (see text.learn_corrections)."""
 
@@ -405,6 +452,8 @@ class _DashboardContext:
             raise DashboardError(HTTPStatus.BAD_REQUEST, str(exc)) from exc
         if not updated:
             raise DashboardError(HTTPStatus.NOT_FOUND, "Transcript not found")
+        if status == "cancelled" and hasattr(self.target, "drop_held"):
+            self.target.drop_held(transcript_id)
         return self.get(transcript_id)
 
     def stats(self) -> dict[str, object]:
@@ -473,6 +522,7 @@ class _DashboardContext:
         edit_provider = str(getattr(behavior, "edit_provider", "local") or "local")
         shadow_provider = str(getattr(behavior, "shadow_provider", "") or "")
         offered = getattr(self.target, "option_choices", None)
+        calls = getattr(self.target, "calls", None)
         used = (
             self.store.term_counts(sorted(set(replacements.values())))
             if hasattr(self.store, "term_counts")
@@ -540,8 +590,12 @@ class _DashboardContext:
             ],
             "apps": self.store.dictated_apps() if hasattr(self.store, "dictated_apps") else [],
             "transform_timeout": getattr(behavior, "transform_timeout_seconds", None),
+            # What to keep, as the preset those switches and numbers of days amount to.
+            "retention": retention.current(behavior),
             # Settings with a value (meeting detection, retention, the notes model, ...).
             "options": option_values(config),
+            # What became of the last calls, in plain words ({"at", "text"}), newest first.
+            "calls": calls.log.recent() if calls is not None else [],
             # The recorders, devices and compute types this computer has (the rest of CHOICES
             # is the same everywhere); Settings leaves out a setting with only one.
             "choices": offered() if callable(offered) else {},
@@ -561,6 +615,21 @@ class _DashboardContext:
             LOG.warning("The record of what left this computer can't be read: %s", exc)
             found = {"unreadable": str(exc), "never": outbound.never()}
         return {"ok": True, **found}
+
+    def change_left(self, payload: dict[str, object]) -> dict[str, object]:
+        """Empty the record of what left this computer; what it says then."""
+
+        action = str(payload.get("action") or "")
+        if action != "clear":
+            raise DashboardError(HTTPStatus.BAD_REQUEST, f"Unknown action: {action}")
+        try:
+            outbound.clear()
+        except (OSError, sqlite3.Error) as exc:
+            LOG.warning("The record of what left this computer can't be cleared: %s", exc)
+            raise DashboardError(
+                HTTPStatus.INTERNAL_SERVER_ERROR, f"The record couldn’t be cleared: {exc}"
+            ) from exc
+        return self.left()
 
     def folders(self) -> dict[str, object]:
         if not hasattr(self.store, "folders"):
@@ -790,12 +859,24 @@ class _DashboardContext:
             )
         return response
 
-    def retry(self, transcript_id: int, model: str | None = None) -> dict[str, object]:
+    def retry(
+        self, command: str, transcript_id: int, payload: dict[str, object]
+    ) -> dict[str, object]:
+        """Transcribe a recording again (``command`` retry_transcript), or put back the text from
+        before that (put_back_transcript); the item as it is then."""
+
         if not hasattr(self.target, "handle"):
             raise DashboardError(HTTPStatus.NOT_IMPLEMENTED, "Retry requires the Talkies service")
-        request: dict[str, object] = {"command": "retry_transcript", "transcript_id": transcript_id}
-        if model:
-            request["model"] = model
+        request: dict[str, object] = {"command": command, "transcript_id": transcript_id}
+        if command == "retry_transcript":
+            for key in ("model", "mode", "sends_to"):
+                if payload.get(key):
+                    request[key] = str(payload[key])
+        if payload.get("shown"):
+            request["shown"] = str(payload["shown"])
+        for key in ("replace_corrected", "as_spoken"):
+            if payload.get(key) is True:
+                request[key] = True
         response = self.target.handle(request)
         if not isinstance(response, dict):
             raise DashboardError(
@@ -810,6 +891,9 @@ class _DashboardContext:
         item = self.get(transcript_id)
         if response.get("note_error"):
             item["note_error"] = str(response["note_error"])
+        for key in ("unchanged", "as_spoken"):  # why nothing changed, and what else there is
+            if response.get(key):
+                item[key] = response[key]
         return item
 
     def update_replacement(self, phrase: str, replacement: str | None) -> dict[str, object]:
@@ -834,6 +918,16 @@ class _DashboardContext:
         response = self.target.handle(
             {"command": "set_style", "category": category, "style": style}
         )
+        if not response.get("ok"):
+            raise DashboardError(HTTPStatus.BAD_REQUEST, str(response.get("error")))
+        return self.settings()
+
+    def set_app_style(self, app: str, style: str | None) -> dict[str, object]:
+        """One app's own style, or None: like the other apps of its kind."""
+
+        if not hasattr(self.target, "handle"):
+            raise DashboardError(HTTPStatus.NOT_IMPLEMENTED, "Settings require the service")
+        response = self.target.handle({"command": "set_app_style", "app": app, "style": style})
         if not response.get("ok"):
             raise DashboardError(HTTPStatus.BAD_REQUEST, str(response.get("error")))
         return self.settings()
@@ -1052,12 +1146,26 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                 return
             if parsed.path == "/api/model/download":
                 # Home's Download button: the one time Talkies fetches anything for speech.
-                # Settings, Meetings asks for the model chosen for meetings ("for": "meetings").
+                # Settings, Meetings asks for the model chosen for meetings ("for": "meetings")
+                # and the one that finds lines by meaning ("for": "meaning").
                 payload = self._read_json() if self._has_body() else {}
                 request = {"command": "download_model"}
-                if payload.get("for") == "meetings":
-                    request["for"] = "meetings"
+                if payload.get("for") in {"meetings", "meaning"}:
+                    request["for"] = payload["for"]
                 self._send_json(self.server.context.service_call(request))
+                return
+            if parsed.path in {"/api/files", "/api/files/cancel"}:
+                # History's "Transcribe a file": {"name", "bytes"} announces one, which PUT
+                # /api/files/<id> then sends; {"id"} stops one, or takes it off the list.
+                payload = self._read_json()
+                jobs = self.server.context.files()
+                try:
+                    if parsed.path == "/api/files":
+                        self._send_json(jobs.add(payload.get("name"), payload.get("bytes")))
+                    else:
+                        self._send_json(jobs.cancel(str(payload.get("id", ""))))
+                except files.FileError as exc:
+                    raise DashboardError(HTTPStatus.BAD_REQUEST, str(exc)) from exc
                 return
             if parsed.path == "/api/replacements":
                 payload = self._read_json()
@@ -1070,9 +1178,15 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                 return
             if parsed.path == "/api/styles":
                 payload = self._read_json()
-                settings = self.server.context.set_style(
-                    str(payload.get("category", "")), str(payload.get("style", ""))
-                )
+                style = payload.get("style")
+                if "app" in payload:
+                    settings = self.server.context.set_app_style(
+                        str(payload["app"]), None if style is None else str(style)
+                    )
+                else:
+                    settings = self.server.context.set_style(
+                        str(payload.get("category", "")), str(style or "")
+                    )
                 self._send_json({"ok": True, "settings": settings})
                 return
             if parsed.path == "/api/options":
@@ -1102,6 +1216,10 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                 return
             if parsed.path == "/api/templates":
                 self._send_json(self.server.context.change_template(self._read_json()))
+                return
+            if parsed.path == "/api/left":
+                # The page's Clear the record, the only way to (outbound.clear).
+                self._send_json(self.server.context.change_left(self._read_json()))
                 return
             if parsed.path == "/api/folders":
                 self._send_json(self.server.context.change_folder(self._read_json()))
@@ -1138,6 +1256,12 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                 settings = self.server.context.update_named_transform(self._read_json())
                 self._send_json({"ok": True, "settings": settings})
                 return
+            if parsed.path in window_home.WRITES:
+                command, fields = window_home.WRITES[parsed.path]
+                payload = self._read_json() if self._has_body() else {}
+                request = {"command": command, **{k: payload[k] for k in fields if k in payload}}
+                self._send_json(self.server.context.command(request))
+                return
             if parsed.path == "/api/modes":
                 self._send_json(self.server.context.change_mode(self._read_json()))
                 return
@@ -1173,12 +1297,13 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                         request[key] = payload[key]
                 self._send_json(self.server.context.command(request))
                 return
-            if parsed.path.endswith("/retry"):
-                transcript_id = self._transcript_id(parsed.path.removesuffix("/retry"))
-                model = self._read_json().get("model") if self._has_body() else None
-                item = self.server.context.retry(transcript_id, str(model) if model else None)
-                self._send_json({"ok": True, "item": item})
-                return
+            for end, command in RETRY_COMMANDS.items():
+                if parsed.path.endswith(end):
+                    transcript_id = self._transcript_id(parsed.path.removesuffix(end))
+                    payload = self._read_json() if self._has_body() else {}
+                    item = self.server.context.retry(command, transcript_id, payload)
+                    self._send_json({"ok": True, "item": item})
+                    return
             if parsed.path.endswith("/transform"):
                 transcript_id = self._transcript_id(parsed.path.removesuffix("/transform"))
                 action = str(self._read_json().get("action") or "")
@@ -1197,6 +1322,28 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                         }
                     )
                 )
+                return
+            if parsed.path == "/api/project-names":
+                # An answer about a folder, a word left as said, or the names read so far deleted.
+                payload = self._read_json()
+                request = {
+                    key: payload[key]
+                    for key in ("do", "folder", "rule", "heard", "written")
+                    if payload.get(key) is not None
+                }
+                self._send_json(self.server.context.project_names(request))
+                return
+            if parsed.path == "/api/misspelled":
+                # A name of the list answered: added with the forms ticked, or turned down.
+                payload = self._read_json()
+                request = {
+                    key: payload[key]
+                    for key in ("do", "offered", "name", "forms")
+                    if key in payload
+                }
+                context = self.server.context
+                answer = context.service_call({**request, "command": "misspelled"})
+                self._send_json({**answer, "settings": context.settings()})
                 return
             if parsed.path == "/api/learned/dismiss":
                 # A suggestion from a fix made in another app, answered: added, or not now.
@@ -1270,8 +1417,13 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
 
     def do_PUT(self) -> None:
         try:
+            path = urlparse(self.path).path
+            if path.startswith("/api/files/"):
+                self._require_local_write("application/octet-stream")
+                self._receive_file(path.removeprefix("/api/files/"))
+                return
             self._require_local_write()
-            if urlparse(self.path).path != "/api/hotkey":
+            if path != "/api/hotkey":
                 raise DashboardError(HTTPStatus.NOT_FOUND, "Not found")
             binding = self._read_json().get("binding")
             if not isinstance(binding, str):
@@ -1292,20 +1444,38 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
             self.send_header(name, value)
         super().end_headers()
 
-    def _require_local_write(self) -> None:
+    def _receive_file(self, key: str) -> None:
+        """An audio or video file, announced with POST /api/files, as the request's body: the
+        one request that may be larger than MAX_BODY_BYTES. It must be as long as was announced
+        (files.MAX_BYTES at most), and goes to the disk a block at a time."""
+
+        try:
+            length = int(self.headers.get("Content-Length", ""))
+        except ValueError as exc:
+            raise DashboardError(HTTPStatus.LENGTH_REQUIRED, "How long is the file?") from exc
+        # A window that is closed half way, or stops sending, doesn't keep this open for good.
+        self.connection.settimeout(files.STALL_SECONDS)
+        try:
+            self._send_json(self.server.context.files().receive(key, self.rfile, length))
+        except files.FileError as exc:
+            self.close_connection = True  # the rest of the body is still to come
+            raise DashboardError(HTTPStatus.BAD_REQUEST, str(exc)) from exc
+
+    def _require_local_write(self, content_type: str = "application/json") -> None:
         """A write comes from the dashboard's own page: the key, the page's own origin (a
-        browser always sends it on a write), and a JSON body, which no plain HTML form can
-        send. The last two refuse even a process that has the key but forgot the header."""
+        browser always sends it on a write), and a JSON body (or a file's bytes), which no plain
+        HTML form can send. The last two refuse even a process that has the key but forgot the
+        header."""
 
         host = self._require_local_host()
         self._require_token()
         origin = self.headers.get("Origin")
         if not origin or not _origin_matches_host(origin, host):
             raise DashboardError(HTTPStatus.FORBIDDEN, "Writes require a same-origin request")
-        content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
-        if content_type != "application/json":
+        sent = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+        if sent != content_type:
             raise DashboardError(
-                HTTPStatus.UNSUPPORTED_MEDIA_TYPE, "Writes must be sent as application/json"
+                HTTPStatus.UNSUPPORTED_MEDIA_TYPE, f"Writes must be sent as {content_type}"
             )
 
     def _require_local_host(self) -> str:
@@ -1353,6 +1523,9 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
 
     def _handle_api_get(self, path: str, query: dict[str, list[str]]) -> None:
         context = self.server.context
+        if path in window_home.READS:
+            self._send_json(context.command({"command": window_home.READS[path]}))
+            return
         if path == "/api/notes-model":
             self._send_json(self.server.context.command({"command": "notes_model"}))
             return
@@ -1409,6 +1582,14 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
             # Settings' Calendar group: the source, and whether it can be read now.
             self._send_json(context.service_call({"command": "calendar_status"}))
             return
+        if path == "/api/project-names":
+            # The folders whose projects' names may be read, and the one to ask about.
+            self._send_json(context.project_names({}))
+            return
+        if path == "/api/misspelled":
+            # The names History shows in several spellings; asking is what starts a look for them.
+            self._send_json(context.service_call({"command": "misspelled"}))
+            return
         if path == "/api/update":
             # What the last check found: this asks the service, never GitHub.
             self._send_json(context.service_call({"command": "update_status"}))
@@ -1456,6 +1637,21 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/hotkey/capture":
             self._send_json({"ok": True, "capture": context.hotkey_capture_status()})
+            return
+        if path == "/api/files":
+            self._send_json(context.files().listing())
+            return
+        if path.startswith("/api/transcripts/") and path.endswith("/export"):
+            # As a file to save: {"name", "text"}, not the file itself, as a link the browser
+            # follows by itself couldn't carry the key.
+            key = self._transcript_id(path.removesuffix("/export"))
+            self._send_json(context.export(key, _first(query, "format") or "txt"))
+            return
+        if path.startswith("/api/transcripts/") and path.endswith("/again"):
+            key = self._transcript_id(path.removesuffix("/again"))
+            self._send_json(
+                context.service_call({"command": "again_choices", "transcript_id": key})
+            )
             return
         if path.startswith("/api/transcripts/") and path.endswith("/audio"):
             self._serve_audio(context.audio_path(self._transcript_id(path.removesuffix("/audio"))))
@@ -1586,17 +1782,21 @@ def _bounded_int(value: str, *, default: int, lower: int, upper: int) -> int:
 
 
 def _for_window(metadata: dict[str, object]) -> dict[str, object]:
-    """Metadata without what the window never shows: word times and voiceprints."""
+    """Metadata without what the window never shows (word times, voiceprints, the text a new
+    transcription replaced), its lines marked where the recording was paused."""
 
     segments, voices = metadata.get("segments"), metadata.get("voices")
-    if not isinstance(segments, list) and not isinstance(voices, dict):
+    if not isinstance(segments, list) and not isinstance(voices, dict) and "before" not in metadata:
         return metadata
     out = dict(metadata)
+    if "before" in metadata:
+        out["before"] = earlier_text.for_window(metadata["before"])
     if isinstance(segments, list):
-        out["segments"] = [
+        lines = [
             {k: v for k, v in s.items() if k != "words"} if isinstance(s, dict) else s
             for s in segments
         ]
+        out["segments"] = pauses.marked(lines, metadata.get("pauses"))
     if isinstance(voices, dict):
         out["voices"] = {
             key: {k: v for k, v in value.items() if k != "embedding"}
@@ -1629,6 +1829,7 @@ def _normalise_transcript(row: dict[str, object]) -> dict[str, object]:
         "app_name": str(row["app_name"]) if row.get("app_name") else None,
         "raw_text": str(row["raw_text"]) if row.get("raw_text") else None,
         "edited": bool(row.get("edited_at")),
+        "shown": earlier_text.shown(row),  # comes back with a button that replaces the text
         # Its write-up was made from a transcript corrected since (notefile.summary_is_stale).
         "summary_stale": notefile.summary_is_stale(row),
         "folder_id": int(row["folder_id"]) if row.get("folder_id") is not None else None,

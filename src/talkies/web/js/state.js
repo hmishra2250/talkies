@@ -13,11 +13,21 @@ const S = {
   build: "", // the window files' fingerprint this page was loaded with
   hotkey: null,
   insights: new Map(),
-  homeDays: 7,
   insightDays: 30,
-  recent: [],
+  recent: null, // Home's last dictations
+  recall: null, // Home's decisions and open action items from meetings (/api/home)
+  // Setting up (setup.js): what the service says, and which step is open. setupOpen: opened again
+  // from Settings, whatever the service says.
+  setup: undefined,
+  setupOpen: false,
+  step: "",
+  trial: null, // the rehearsal: { phase, item, text, ... }
+  keep: { ask: null, days: 0, asked: false }, // what to keep: a choice waiting for its confirm
   hist: { items: [], filter: "all", query: "", recoveryCounts: null, hasMore: false, next: null, loaded: false, stale: false, error: "" },
   sel: null,
+  // The line of the item shown that a citation opened it at: { id, start, end, speaker, quote,
+  // kind, fresh }, "fresh" until it has been scrolled to.
+  at: null,
   multi: new Set(), // History items chosen with ⌘/Ctrl-click or Shift-click, to file together
   anchor: null, // the item last clicked or ⌘-clicked: where a Shift-click range starts, as in Finder
   folders: [], // { id, name, rule, count } (/api/folders)
@@ -38,9 +48,19 @@ const S = {
   appLearned: [],
   appLearnedRevision: null, // the service's learned_revision the list was loaded at
   appLearnedLoading: false,
+  // The folders whose projects' names dictation may use, and the one to ask about
+  // (/api/project-names), with the service's projects_revision they were loaded at.
+  projects: null,
+  projectsRevision: null,
+  projectsLoading: false,
+  // The names that History shows in several spellings (/api/misspelled), and the list as drawn.
+  misspelled: null,
+  misspelledLoading: false,
   models: null, // { current, installed } speech models, loaded when first comparing
   compare: null, // { id, model, busy, text, seconds, error }
   busy: new Set(),
+  files: [], // audio and video files being transcribed (/api/files)
+  addingFiles: 0, // how many this window is sending: closing it would cut them off
   notes: null,
   dictQuery: "",
   peaks: new Map(),
@@ -54,6 +74,7 @@ const S = {
   askMtg: { question: "", phase: "", result: null, error: "" },
   askWith: "claude",
   // A meeting's chat: the one on screen (chatPanel), its thread, and what is being asked.
+  pausing: false, // Pause or Resume was pressed and hasn't answered yet
   chat: { key: "", target: null, loaded: false, thread: null, busy: false, model: null, consent: "", history_note: "", unavailable: "", private: false, draft: "", since: 0, pendingConsent: null, confirmClear: false, error: "" },
   chatTarget: null, // { transcript_id } or { started_at }: the meeting whose chat the page shows
   notesModel: undefined, // the model that writes up meetings: null when none is running
@@ -69,13 +90,17 @@ const S = {
   arriving: "", // the page an item was opened from, on the way to History
   backTo: "", // where Back goes from an item opened that way
   toolsSig: "",
+  meaningAsked: false, // finding by meaning was switched on, and waits for its download's button
   modelAsked: false, // the Download button was pressed and the service hasn't answered yet
+  modelRefused: "", // why it answered no: setup's step says so until the next press
   update: null, // Settings' Updates: this build and what the last check found (/api/update)
   updateSig: "",
   updateAsked: null, // when the menu last asked to check: Settings scrolls to the answer
   updateScroll: 0, // until when it does (Date.now), while the groups above still load
+  group: "", // the group of Settings a link asked for, until Settings has loaded
   speech: null, // Settings' language, speech model and microphone choices (/api/speech)
   speechPending: null, // { key, value }: a choice that needs a download, waiting for a click
+  ownStyle: { app: "", style: "" }, // Style by app: the app and style chosen in its form
   // Rewrite by app: the app chosen and the instruction typed, kept across redraws of Settings;
   // editing names the app whose saved instruction is being changed.
   xform: { app: "", text: "", editing: "" },
@@ -95,7 +120,11 @@ const S = {
   // What left this computer (ledger.js): the counts Home and Settings show, and the page's list.
   left: null,
   trips: { who: "", items: [], more: false, loaded: false },
+  clearing: false, // that page's Clear the record waits for its confirm
   deleting: null, // the discarded item whose Delete permanently waits for its confirm
+  replacing: null, // { id, action }: a corrected text, and what would replace it once agreed to
+  again: null, // { id, offered, modes, mode }: Transcribe again for the item shown (again.js)
+  spoken: null, // { id, mode, why }: its rewrite didn't come, and the words as spoken are offered
   optDraft: {}, // Settings' text fields (the notes model's address, ...) as typed, before saving
 };
 
@@ -114,17 +143,25 @@ function route() {
   const from = S.page;
   S.page = NAV.some((n) => n[0] === key) || key === "live" || key === "left" ? key : "home";
   S.editing = false;
+  S.clearing = false;
   // An item opened from another page (Home's Recent, a meeting) opens as its own page when the
   // window is narrow; Back returns to where it was opened.
   S.reading = Boolean(S.arriving) && S.page === "history" && narrow();
   S.backTo = S.reading ? S.arriving : S.page === "left" ? (from === "home" ? "home" : "settings") : "";
   S.arriving = "";
+  if (S.page !== "home") {
+    leaveSetup();
+    S.setupOpen = false;
+  }
   delete root.dataset.side;
   renderNav();
   document.title = S.page === "home" ? "Talkies" : `${pageLabel(S.page)}, Talkies`;
   nodes.scroller.scrollTop = 0;
   mountPage();
   renderHeader();
+  renderBanner(); // a call being on is said on every page but the Meetings page
+  if (S.page === "settings") showGroup();
+  else S.group = "";
   load(S.page);
 }
 
@@ -168,13 +205,14 @@ async function poll() {
 async function load(page, { fresh = false } = {}) {
   try {
     if (page === "home") {
-      await Promise.all([loadInsights(S.homeDays), loadRecent(), loadLeft()]);
+      await Promise.all([loadInsights(7), loadRecent(), loadRecall(), loadSetup(), loadLeft()]);
     } else if (page === "insights") {
       await loadInsights(S.insightDays);
     } else if (page === "history") {
       const stale = !S.hist.loaded || fresh || S.hist.stale;
+      S.again = null; // a mode, or who edits text, may have changed on another page
       S.hist.stale = false;
-      await Promise.all([loadNotesModel(), loadFolders(), loadDestinations(), stale ? loadHistory({ reset: true }) : null]);
+      await Promise.all([loadNotesModel(), loadFolders(), loadDestinations(), loadFiles(), stale ? loadHistory({ reset: true }) : null]);
     } else if (page === "notes") {
       if (!S.notes || fresh) await loadNotes();
     } else if (page === "meetings") {
@@ -184,7 +222,7 @@ async function load(page, { fresh = false } = {}) {
     } else if (page === "left") {
       await Promise.all([loadTrips(), S.settings ? null : loadSettings()]);
     } else if (page === "dictionary") {
-      if (fresh) await loadSettings();
+      await Promise.all([fresh ? loadSettings() : null, loadMisspelled()]);
     } else if (page === "modes") {
       await Promise.all([loadModes(), loadSettings()]); // the apps dictated into, and who edits
     } else if (page === "shortcuts") {
@@ -200,6 +238,10 @@ async function load(page, { fresh = false } = {}) {
   if (S.page === page) {
     updatePage();
     renderHeader();
-    if (page === "settings") showUpdates();
+    if (page === "settings") {
+      showUpdates();
+      showGroup(); // again, as the groups above it may have grown
+      S.group = "";
+    }
   }
 }

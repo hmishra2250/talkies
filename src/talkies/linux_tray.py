@@ -69,6 +69,7 @@ from .macos_app import (
     menu_items,
     mode_request,
     opens_live_panel,
+    pause_request,
     primary_request,
 )
 
@@ -94,6 +95,8 @@ TRAY_ICONS = {
     "talkies.live": "talkies-tray-live",
     "talkies.work": "talkies-tray-work",
     "talkies.off": "talkies-tray-off",
+    "pause.circle": "talkies-tray-work",  # its bars dimmed: the microphone is off
+    "record.circle": "talkies-tray-call",
 }
 DEFAULT_ICON = "talkies-tray"
 
@@ -608,6 +611,8 @@ class TrayIcon:
         state = self.core.state()
         if action == "primary:":
             self.core.dispatch(primary_request(state))
+        elif action == "togglePause:":
+            self.core.dispatch(pause_request(state))
         elif action == "toggleNote:":
             self.core.dispatch(mode_request(state, "note"))
         elif action == "toggleMeeting:":

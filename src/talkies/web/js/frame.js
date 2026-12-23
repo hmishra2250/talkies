@@ -94,13 +94,12 @@ function pageSubtitle() {
   }
   if (S.page === "notes") return S.notes?.length ? `${fmt(S.notes.length)} ${plural(S.notes.length, "note")}` : "";
   if (S.page === "meetings") {
-    if (S.live?.active) return "Recording";
+    if (S.live?.active) return S.live.paused ? "Paused" : "Recording";
     return S.meetings?.length ? `${fmt(S.meetings.length)} ${plural(S.meetings.length, "meeting")}` : "";
   }
   return "";
 }
 
-const HOME_RANGES = [[7, "Week"], [30, "Month"]];
 const INSIGHT_RANGES = [[7, "Week"], [30, "Month"], [0, "All time"]];
 
 function histFilters() {
@@ -125,7 +124,6 @@ function histFilters() {
 
 function toolSpec() {
   if (reading()) return null;
-  if (S.page === "home") return { kind: "range", action: "home-range", options: HOME_RANGES, value: S.homeDays };
   if (S.page === "insights") return { kind: "range", action: "insight-range", options: INSIGHT_RANGES, value: S.insightDays };
   if (S.page === "history") {
     return {
@@ -197,22 +195,16 @@ function talkiesTool(action, value) {
     updateDictionary();
   } else if (action === "hist-filter") {
     setHistFilter(String(value));
-  } else if (action === "home-range" || action === "insight-range") {
-    setRange(action, Number(value));
+  } else if (action === "insight-range") {
+    setRange(Number(value));
   }
 }
 
-async function setRange(action, days) {
-  if (action === "home-range") {
-    S.homeDays = days;
-    renderHeader();
-    await load("home");
-  } else {
-    S.insightDays = days;
-    renderHeader();
-    updatePage();
-    await load("insights");
-  }
+async function setRange(days) {
+  S.insightDays = days;
+  renderHeader();
+  updatePage();
+  await load("insights");
 }
 
 async function setHistFilter(filter) {
@@ -265,6 +257,11 @@ function renderStatus() {
     const long = service.mode === "note" || service.mode === "meeting";
     title = service.mode === "note" ? "Recording a voice note" : service.mode === "meeting" ? "Recording a meeting" : "Listening";
     detail = long ? "Stop to save it" : "Let go to paste";
+    if (service.paused) {
+      state = "busy"; // a grey dot, in the native windows too: the microphone is off
+      title = service.mode === "note" ? "Voice note paused" : "Meeting paused";
+      detail = "Nothing is being recorded";
+    }
   } else if (service.busy) {
     state = "busy";
     title = "Transcribing";
@@ -280,7 +277,10 @@ function renderStatus() {
   S.status = { state, title, detail };
   nativeSync();
   nodes.sideFoot.dataset.state = state;
-  nodes.sideFoot.innerHTML = `<b><i></i>${esc(title)}</b>${detail ? `<span>${esc(detail)}</span>` : ""}`;
+  // Read out when it changes, but not every percent of a download.
+  const html = `<b><i></i>${esc(title)}</b>${detail ? `<span>${esc(detail)}</span>` : ""}`;
+  nodes.sideFoot.setAttribute("aria-live", detail.endsWith("%") ? "off" : "polite");
+  if (S.footShown !== html) nodes.sideFoot.innerHTML = S.footShown = html;
   renderBanner();
 }
 
@@ -294,9 +294,14 @@ function renderBanner() {
     html = `<span>Talkies isn’t responding. ${
       mac() ? "Open Talkies from Applications, or run" : "Run"
     } <code>talkies restart</code>.</span><button type="button" class="btn pri" data-action="reconnect">Try again</button>`;
-  } else if (missing.length) {
+  } else if (missing.length && !region("setup")) {
+    // Setup has a step for them, which says more than this line can.
     const names = missing.map(([key]) => PERMISSION_LABELS[key]?.[0] || key).join(" and ");
     html = `<span>Talkies needs ${esc(names)} to hear the talk key and paste.</span><a class="btn pri" href="x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility">Open Settings</a>`;
+  } else if (service.call_unrecorded && S.page !== "meetings" && S.page !== "live") {
+    // The offer on the pill hides itself; here it stays for as long as the call does. Those two
+    // pages say it themselves.
+    html = `<span>${esc(service.call_unrecorded.app)} call in progress, not recorded.</span><button type="button" class="btn pri" data-action="mtg-start">Record</button>`;
   } else if (service.update?.waiting) {
     html = `<span>An update to Talkies is installed. ${UPDATE_WAITS}.</span>`;
   }

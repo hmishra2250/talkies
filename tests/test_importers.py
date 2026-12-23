@@ -8,16 +8,17 @@ import os
 import sqlite3
 import stat
 import time
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import import_profiles as profiles
 import pytest
 from import_profiles import put, wav
 
-from talkies import importers, wispr
+from talkies import importers, modes, wispr
 from talkies.config import Config, data_dir, load_config, state_dir
-from talkies.importers import base, dictionary_file, move, superwhisper
+from talkies.importers import base, dictionary_file, move, superwhisper, to_modes
 from talkies.importers.base import ImportProblem, Left, Settings
 from talkies.store import TranscriptStore
 
@@ -117,7 +118,8 @@ def test_superwhisper_is_read_from_the_folder_its_own_settings_name(home: Path) 
                 "replacements": 2,
                 "snippets": 1,
                 "styles": 2,
-                "transforms": 1,
+                "modes": 3,
+                "apps": 2,
                 "dictations": 2,
                 "meetings": 1,
                 "audio": 2,
@@ -150,7 +152,7 @@ def test_an_app_is_shown_imported_once_and_taken_out_whole(
     saved = load_config()
     assert saved.replacements == config.replacements and saved.replacements["mine"] == "Mine"
     assert len(saved.replacements) == 1 + expected.get("words", 0) + expected.get("replacements", 0)
-    past = sum(expected.get(kind, 0) for kind in move.MODES)
+    past = sum(expected.get(kind, 0) for kind in move.PAST)
     assert len(store.recent(100)) == 1 + past
 
     again = importers.preview(key, config, store, root)
@@ -207,25 +209,210 @@ def test_modes_come_over_only_where_talkies_does_the_same(
     root, _ = folder_of(tmp_path, "superwhisper")
     config = load_config()
     found = importers.preview("superwhisper", config, store, root)
-    assert {one["key"] for one in found["kinds"] if not one["on"]} == {"transforms", "audio"}
+    assert {one["key"] for one in found["kinds"] if not one["on"]} == {
+        "modes",
+        "apps",
+        "audio",
+    }
     left = "\n".join(found["left"])
     assert "Mode “Haiku”" in left and "its script" in left
     assert "Mode “Chat”: its message formatting" in left  # semi-casual is not casual
     assert "switching by website" in left
-    assert "longer than 500 characters" in left
-    assert "Voice to text" not in left  # plain dictation, which needs nothing
+    # Whole or not at all: never cut to fit.
+    assert (
+        "Mode “Long”: the instruction must be at most 4,000 characters, and this is 4,499" in left
+    )
+    assert "Mode “Voice to text”: switching on in Notes, which has a mode already" in left
+    assert "leave this computer" in shown(found, "modes")["note"]
+    assert "Notes → Haiku" in shown(found, "apps")["samples"]
 
-    importers.carry("superwhisper", ["styles", "transforms"], config, store, root)
+    done = importers.carry("superwhisper", ["styles", "modes"], config, store, root)
+    assert done["added"]["modes"] == 3 and done["added"]["apps"] == 0
     saved = load_config()
     assert saved.styles["Mail"] == saved.styles["Microsoft Outlook"] == "formal"
     assert "Slack" not in saved.styles
-    # A prompt waits to be run by name. It is not on for any app, and has no shortcut.
-    assert saved.named_transforms["Haiku"] == "Rewrite it as a haiku. Keep the names."
-    assert saved.transforms == {} and saved.transform_keys == {}
+    # Each waits to be picked: on for no app, no shortcut, and not the default. A prompt keeps
+    # its lines, and is not a transform as well.
+    assert saved.modes == {
+        "Voice to text": {"level": "none"},
+        "Haiku": {"level": "settings", "instruction": "Rewrite it as a haiku.\nKeep the names."},
+        "Voice to text (Superwhisper)": {
+            "level": "none",
+            "language": "en",
+            "spoken_commands": True,
+        },
+    }
+    assert saved.behavior.default_mode == modes.EVERYDAY
+    assert saved.named_transforms == Config().named_transforms
+    assert saved.transforms == saved.transform_keys == {}
     assert (
         "do shell script"
         not in (Path(os.environ["XDG_CONFIG_HOME"]) / "talkies/config.toml").read_text()
     )
+
+
+def test_a_modes_apps_come_only_when_asked_for_and_never_from_the_users_own(
+    tmp_path: Path, store: TranscriptStore
+) -> None:
+    root, _ = folder_of(tmp_path, "superwhisper")
+    config = load_config()
+    config.modes, _mode = modes.changed({}, "Mine", {"apps": ["terminal"]}, adding=True)
+    with pytest.raises(ImportProblem, match="choose modes too"):
+        importers.carry("superwhisper", ["apps", "words"], config, store, root)
+    importers.carry("superwhisper", ["modes", "apps"], config, store, root)
+    saved = load_config().modes
+    assert saved["Haiku"]["apps"] == ["Notes"] and saved["Mine"]["apps"] == ["terminal"]
+    assert "apps" not in saved["Voice to text (Superwhisper)"]
+
+
+def test_names_and_room_are_settled_before_any_mode_is_saved() -> None:
+    def draft(id: str, name: str, **fields) -> to_modes.Draft:
+        return to_modes.Draft(id, name, {"level": "none", **fields})
+
+    long = "Notes for the people at the harbour office"  # 42 characters
+    left = Left()
+    ready = to_modes.fit(
+        [draft("1", long), draft("2", long), draft("3", long), draft("4", "exact")], {}, "App", left
+    )
+    names = [mode.name for mode in ready]
+    assert len({name.casefold() for name in names}) == 4
+    assert all(len(name) <= modes.MAX_NAME_CHARS for name in names)
+    assert names[1].endswith("(App)") and names[2].endswith("(App 2)")
+    assert names[3] == "exact (App)"  # Exact is Talkies' own
+    assert left.lines() == []
+
+    full = {f"Mode {n}": {} for n in range(modes.MAX_MODES - 1)}
+    ready = to_modes.fit([draft("1", "a"), draft("2", "b"), draft("3", "c")], full, "App", left)
+    assert [mode.name for mode in ready] == ["a"] and len(full) == modes.MAX_MODES - 1
+    assert left.lines() == ["2 modes past the 30 of your own that Talkies keeps"]
+
+
+def test_a_modes_name_and_prompt_are_only_text(tmp_path: Path, store: TranscriptStore) -> None:
+    root = profiles.superwhisper(tmp_path / "superwhisper")
+    name = 'a"] = {}\n[behavior]\nhold_key = "x'
+    prompt = 'Say "\\u0041".\n\n[modes]\n  - keep this\u202e\x07 indent\n"""'
+    put(root / "modes" / "zz.json", {"name": name, "type": "custom", "prompt": prompt})
+    before = load_config().behavior
+    importers.carry("superwhisper", ["modes"], load_config(), store, root)
+    saved = load_config()
+    assert saved.behavior == before and len(saved.modes) == 4
+    called = 'a"] = {} [behavior] hold_key = "x'
+    assert saved.modes[called]["instruction"] == (
+        'Say "\\u0041".\n\n[modes]\n  - keep this indent\n"""'
+    )
+
+
+@pytest.mark.parametrize(
+    ("prompt", "switches", "expected"),
+    [
+        ("Turn the User Message into Spanish.", [], ()),
+        ("Copy the tone of the selection committee.", [], ()),
+        ("Reply to the Selected Text.", [], ("the selected text",)),
+        ("<rules>Use <user_selected_text>.</rules>", [], ("the selected text",)),
+        ("Prefer selection_context when there is one.", [], ("the selected text",)),
+        ("Match the style of Clipboard Context.", [], ("the clipboard",)),
+        ("Read USER CLIPBOARD CONTENT first.", [], ("the clipboard",)),
+        ("If Application Context shows an editor, write code.", [], ("the app in front",)),
+        ("Sign off as in USER INFORMATION.", [], ("the date and your name",)),
+        ("Leave out any user information.", [], ()),
+        # Sent with it, though the prompt never says so.
+        ("Fix the grammar.", ["contextFromClipboard"], ("the clipboard",)),
+        (
+            "Selected Text, then <clipboard-context>.",
+            ["contextFromSelection", "contextFromActiveApplication"],
+            ("the selected text", "the clipboard", "the app in front"),
+        ),
+    ],
+)
+def test_what_a_prompt_would_not_get_here_is_found(
+    prompt: str, switches: list[str], expected: tuple[str, ...]
+) -> None:
+    mode = dict.fromkeys(switches, True) | {"contextTemplate": "Copied text: "}
+    assert superwhisper._unfilled(mode, prompt) == expected
+
+
+def test_the_preview_says_what_talkies_does_not_fill_in_and_the_prompt_stays_as_it_is(
+    tmp_path: Path, store: TranscriptStore
+) -> None:
+    root = profiles.superwhisper(tmp_path / "superwhisper")
+    prompt = "<task>\nAnswer the Selected Text, as in <clipboard_context>.\n</task>"
+    put(root / "modes" / "reply.json", {"name": "Reply", "type": "custom", "prompt": prompt})
+    config = load_config()
+    found = importers.preview("superwhisper", config, store, root)
+    assert shown(found, "modes")["note"].endswith(
+        "The prompt of “Reply” uses the selected text or the clipboard, which Talkies doesn’t "
+        "fill in"
+    )
+    assert (
+        "Mode “Reply” can come over as it is, but its prompt uses the selected text and the "
+        "clipboard, which Talkies doesn’t fill in"
+    ) in found["left"]
+    put(
+        root / "modes" / "tidy.json",
+        {"name": "Tidy", "type": "custom", "prompt": "Tidy.", "contextFromActiveApplication": True},
+    )
+    said = shown(importers.preview("superwhisper", config, store, root), "modes")["note"]
+    assert "2 prompts use the selected text, the clipboard or the app in front, which" in said
+
+    importers.carry("superwhisper", ["modes"], config, store, root)
+    assert load_config().modes["Reply"] == {"level": "settings", "instruction": prompt}
+
+
+def test_a_mode_changed_since_or_made_the_default_stays(
+    tmp_path: Path, store: TranscriptStore
+) -> None:
+    root, _ = folder_of(tmp_path, "superwhisper")
+    config = load_config()
+    importers.carry("superwhisper", ["modes"], config, store, root)
+    config = load_config()  # as after a restart
+    config.behavior.default_mode = "voice to TEXT"  # as config.toml may have it
+    config.modes, _mode = modes.changed(config.modes, "Haiku", {"instruction": "Shorter."})
+    to_modes.save_modes(config.modes)
+
+    out = importers.undo("superwhisper", config, store)
+    assert out["removed"]["settings"] == 1 and out["kept"] == 2
+    assert list(load_config().modes) == ["Voice to text", "Haiku"]
+    assert config.behavior.default_mode == "voice to TEXT"
+
+
+def test_a_mode_that_could_not_be_saved_is_not_taken_for_one_already_here(
+    tmp_path: Path, store: TranscriptStore
+) -> None:
+    root, _ = folder_of(tmp_path, "superwhisper")
+    config = load_config()
+    add = to_modes.updater(config)
+
+    def fails(name: str, fields, **how) -> None:
+        if name == "Haiku":
+            raise OSError("disk full")
+        add(name, fields, **how)
+
+    with pytest.raises(OSError):
+        importers.carry("superwhisper", ["modes"], config, store, root, fails)
+    assert list(load_config().modes) == ["Voice to text"]
+    assert shown(importers.preview("superwhisper", config, store, root), "modes")["new"] == 2
+
+
+def test_a_prompt_brought_over_as_a_transform_is_here_already_and_can_be_taken_out(
+    tmp_path: Path, store: TranscriptStore
+) -> None:
+    root, _ = folder_of(tmp_path, "superwhisper")
+    config = load_config()
+    prompts = {"Haiku": "Rewrite it as a haiku. Keep the names.", "Kept": "Mine by now."}
+    config.named_transforms = dict(prompts)
+    config.transform_keys = {"Kept": "Ctrl+Alt+H"}  # in use
+    move.save_named_transforms(prompts, config.transform_keys)
+    entry = {"at": "2026-12-22T10:00:00+00:00", "transforms": prompts}
+    state_dir().mkdir(parents=True, exist_ok=True)
+    (state_dir() / "imports.json").write_text(
+        json.dumps({"version": 1, "apps": {"superwhisper": entry}})
+    )
+    found = importers.preview("superwhisper", config, store, root)
+    assert shown(found, "modes")["new"] == 2 and shown(found, "modes")["already"] == 1
+
+    out = importers.undo("superwhisper", config, store)
+    assert out["removed"]["settings"] == 1 and out["kept"] == 1
+    assert list(load_config().named_transforms) == ["Kept"]
 
 
 def test_a_style_never_changes_a_whole_kind_of_app() -> None:
@@ -392,6 +579,23 @@ def test_audio_is_copied_only_when_chosen_and_only_if_it_would_be_kept(
     assert not copied.exists()
 
 
+def test_a_recording_older_than_its_kind_is_kept_is_not_copied(
+    tmp_path: Path, store: TranscriptStore
+) -> None:
+    config = Config()
+    recording = tmp_path / "output.wav"
+    recording.write_bytes(wav())
+    for mode in ("dictation", "note", "meeting"):
+        old = SimpleNamespace(
+            audio=recording, mode=mode, created_at=datetime.now().astimezone() - timedelta(days=40)
+        )
+        setattr(config.behavior, f"keep_{mode}_audio", True)
+        setattr(config.behavior, f"{mode}_audio_retention_days", 0)
+        assert move._audio_bytes(old, config.behavior) == len(wav())
+        setattr(config.behavior, f"{mode}_audio_retention_days", 30)
+        assert move._audio_bytes(old, config.behavior) == 0
+
+
 def test_values_no_one_could_type_are_cleaned_or_left(store: TranscriptStore, tmp_path) -> None:
     root = tmp_path / "aqua"
     put(
@@ -468,12 +672,13 @@ def test_the_users_own_entries_win_and_changed_ones_stay(
     found = importers.preview("superwhisper", config, store, root)
     assert shown(found, "replacements")["already"] == 1
 
-    importers.carry("superwhisper", ["words", "replacements", "transforms"], config, store, root)
+    importers.carry("superwhisper", ["words", "replacements", "modes"], config, store, root)
     assert config.replacements["OMW"] == "oh my word" and "omw" not in config.replacements
 
     config.replacements["kestrel works"] = "Kestrel Works Ltd"  # changed since
     del config.replacements["Ilse Brandt"]  # and removed since
-    config.transform_keys = {"Haiku": "Ctrl+Alt+H"}  # and given a shortcut
+    config.modes["Haiku"]["key"] = "Ctrl+Alt+H"  # and given a shortcut
+    to_modes.save_modes(config.modes)
     move.save_replacements(config.replacements)
     assert not importers.carry("superwhisper", ["words", "replacements"], config, store, root)[
         "added"
@@ -481,12 +686,12 @@ def test_the_users_own_entries_win_and_changed_ones_stay(
     assert "Ilse Brandt" not in config.replacements
 
     out = importers.undo("superwhisper", config, store)
-    assert out["kept"] == 2 and out["removed"]["settings"] == 1
+    assert out["kept"] == 2 and out["removed"]["settings"] == 3
     assert load_config().replacements == {
         "OMW": "oh my word",
         "kestrel works": "Kestrel Works Ltd",
     }
-    assert "Haiku" in load_config().named_transforms
+    assert list(load_config().modes) == ["Haiku"]
 
 
 def test_a_transcript_deleted_since_does_not_come_back(

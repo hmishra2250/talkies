@@ -15,7 +15,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from . import build, client, gnome_window, outbound, uninstall, update_flow
+from . import build, client, gnome_window, one_service, outbound, uninstall, update_flow
 from .companion import ASSISTANTS, PRESETS
 from .config import (
     ensure_user_dirs,
@@ -42,6 +42,7 @@ from .install import (
 )
 from .macos_bundle import default_app_path, running_bundle
 from .mcp_install import CLIENTS as MCP_CLIENTS
+from .overlay import clock_text
 from .platform import IS_MACOS, python_command
 from .store import TranscriptStore
 from .writeup import DEFAULT_TEMPLATE
@@ -354,13 +355,16 @@ def print_response(response: dict[str, Any], *, quiet: bool = False) -> int:
 
 
 def _mac_checks(config: Any) -> dict[str, bool]:
+    from . import mic
     from .audio import recorder_kind
 
     recorder = recorder_kind(config.audio)
+    how = {"native": "microphone helper", "pyav": "PyAV, in-process", "ffmpeg": "ffmpeg"}[recorder]
+    if recorder == "native" and mic.available() is None:
+        # Still a way to record, though one that can lose sound: no developer tools, or an old Mac.
+        how = "PyAV, in-process; no microphone helper"
     checks = {
-        # Without an ffmpeg binary (the packaged app) PyAV records in-process.
-        f"recording ({'PyAV, in-process' if recorder == 'pyav' else 'ffmpeg'})": recorder == "pyav"
-        or bool(shutil.which("ffmpeg")),
+        f"recording ({how})": recorder != "ffmpeg" or bool(shutil.which("ffmpeg")),
         "pbcopy": bool(shutil.which("pbcopy")),
         "osascript": bool(shutil.which("osascript")),
     }
@@ -497,8 +501,8 @@ def _doctor_report(config: Any, checks: dict[str, bool]) -> int:
             subject = "Talkies" if _app_bundle() else os.path.realpath(sys.executable)
             print(
                 f"  Allow {subject} under System Settings → "
-                "Privacy & Security → Accessibility and Input Monitoring, then run "
-                "`talkies restart`."
+                "Privacy & Security → Accessibility and Input Monitoring. It takes effect "
+                "within a few seconds."
             )
     return 0 if all(checks.values()) else 1
 
@@ -999,6 +1003,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--mode", choices=["dictation", "note", "meeting", "command"], default="dictation"
     )
     subparsers.add_parser("stop", help="stop, transcribe, and deliver the active recording")
+    subparsers.add_parser(
+        "pause", help="pause the meeting or voice note being recorded: nothing is captured"
+    )
+    subparsers.add_parser("resume", help="go on recording the paused meeting or voice note")
     context = subparsers.add_parser(
         "context",
         help="the meeting so far, for an AI assistant: paste, copy or print it",
@@ -1361,7 +1369,8 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     outbound.guard()  # nothing connects off this computer unrecorded, from here on
     ending = args.command in {"stop", "cancel"}  # with nothing running, there is nothing to end
-    stop = None if ending or only_reads(args) else _first_run(args.command)
+    pausing = args.command in {"pause", "resume"}  # nor to pause
+    stop = None if ending or pausing or only_reads(args) else _first_run(args.command)
     if stop is not None:
         return stop
     if args.command == "setup":
@@ -1376,6 +1385,18 @@ def main(argv: list[str] | None = None) -> int:
             level=logging.INFO,
             format="%(asctime)s %(levelname)s %(name)s: %(message)s",
         )
+        other = one_service.claim(
+            lambda: _listening(socket_path()),
+            lambda: bool(client.request({"command": "status"}, timeout=2).get("ok")),
+        )
+        if other is one_service.Other.RUNNING:
+            # Not a failure: systemd and launchd would start it again, and again.
+            print("Talkies is already running.", file=sys.stderr)
+            return 0
+        if other is one_service.Other.SILENT:
+            # A failure, so that they do: the user would be left without a Talkies.
+            print("Another Talkies hasn’t shut down yet. Try again in a minute.", file=sys.stderr)
+            return 1
         Daemon().serve()
         return 0
     if args.command == "install":
@@ -1547,6 +1568,8 @@ def main(argv: list[str] | None = None) -> int:
         request = {"command": "toggle", "mode": args.command}
     elif args.command == "start":
         request = {"command": "start", "mode": args.mode}
+    elif args.command in {"pause", "resume"}:
+        return _pause(args.command)
     elif args.command == "undo":
         request = {"command": "undo", "transcript_id": args.transcript_id}
     elif args.command == "context":
@@ -1622,6 +1645,23 @@ def main(argv: list[str] | None = None) -> int:
         print(_context_summary(response))
         return 0
     return print_response(response, quiet=False)
+
+
+def _pause(command: str) -> int:
+    """`talkies pause` and `talkies resume`. Neither starts Talkies: there would be nothing
+    to pause."""
+
+    response = ask_running({"command": command})
+    if response.get("not_running"):
+        response["error"] = f"Talkies isn't running, so there is nothing to {command}."
+    if not response.get("ok"):
+        return print_response(response, quiet=False)
+    recorded = clock_text(float(response.get("recorded") or 0.0))
+    if response.get("paused"):
+        print(f"Paused at {recorded}. Nothing is captured until `talkies resume`.")
+    else:
+        print(f"Recording again, from {recorded}.")
+    return 0
 
 
 def _print_chat(thread: dict[str, Any] | None) -> None:

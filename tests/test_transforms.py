@@ -15,6 +15,7 @@ import pytest
 from talkies import transforms
 from talkies.cleanup import POLISH_INSTRUCTION
 from talkies.daemon import _strip_fences
+from talkies.edit_guard import UNCHECKED
 from talkies.transforms import instruction_for, rewrite, timeout_seconds
 from talkies.writeup import LocalModel, chat, command_prompt, find_model
 
@@ -177,7 +178,10 @@ class _FakeServer(BaseHTTPRequestHandler):
 
 
 @pytest.fixture
-def model_server():
+def model_server(monkeypatch):
+    # Where a test says how long it waits, that alone decides: finding a model on this server can
+    # take seconds on a busy computer.
+    monkeypatch.setattr(transforms, "FIND_TIMEOUT", 30.0)
     server = ThreadingHTTPServer(("127.0.0.1", 0), _FakeServer)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -193,7 +197,8 @@ def model_server():
 
 def test_a_real_local_server_rewrites_and_a_slow_one_times_out(model_server) -> None:
     url = f"http://127.0.0.1:{model_server.server_address[1]}/v1"
-    done = rewrite("As said.", "Slack", SLACK, url=url, timeout=2, find=find_model, ask=chat)
+    # This limit isn't what is tested: a busy computer took 2 s for a local request.
+    done = rewrite("As said.", "Slack", SLACK, url=url, timeout=30, find=find_model, ask=chat)
     assert (done.text, done.fallback, done.metadata["model"]) == ("rewritten", None, "tiny")
     _FakeServer.delay = 1.0
     started = time.perf_counter()
@@ -213,7 +218,7 @@ def test_an_answer_cut_short_goes_in_as_spoken(model_server) -> None:
     # http.client's IncompleteRead is no OSError: it stopped the dictation before it was saved.
     url = f"http://127.0.0.1:{model_server.server_address[1]}/v1"
     _FakeServer.cut = True
-    result = rewrite("As said.", "Slack", SLACK, url=url, timeout=2, find=find_model, ask=chat)
+    result = rewrite("As said.", "Slack", SLACK, url=url, timeout=30, find=find_model, ask=chat)
     assert (result.text, result.fallback) == ("As said.", transforms.FAILED)
 
     def cut(*_args, **_kwargs):
@@ -227,7 +232,7 @@ def test_an_answer_cut_short_goes_in_as_spoken(model_server) -> None:
 def test_a_null_or_blank_answer_is_no_answer(model_server) -> None:
     url = f"http://127.0.0.1:{model_server.server_address[1]}/v1"
     _FakeServer.answer = None  # JSON null: not the word "None"
-    result = rewrite("As said.", "Slack", SLACK, url=url, timeout=2, find=find_model, ask=chat)
+    result = rewrite("As said.", "Slack", SLACK, url=url, timeout=30, find=find_model, ask=chat)
     assert (result.text, result.fallback) == ("As said.", transforms.NO_ANSWER)
     for blank in ("```\n   \n```", "```text\n\t\n```"):
         result = rewrite(
@@ -275,6 +280,53 @@ def test_polished_is_held_to_tidying_and_an_instruction_to_what_it_asks() -> Non
     assert _rewritten(said, formal).held  # Polished may not reword
     assert _rewritten(said, formal, "Make it formal").text == formal
     assert _rewritten(said, formal.replace("three", "four"), "Make it formal").held
+
+
+@pytest.mark.parametrize("broken", ["contract_for", "unmarked", "check"])
+def test_a_check_that_fails_pastes_the_words_as_spoken(monkeypatch, caplog, broken) -> None:
+    def fail(*_args, **_kwargs):
+        raise RuntimeError("the words of a dictation")
+
+    monkeypatch.setattr(transforms, broken, fail)
+    ask = lambda *_a, **_k: "As it was said."  # noqa: E731
+    result = rewrite("As said.", "Slack", SLACK, find=found, ask=ask)
+    assert (result.text, result.fallback) == ("As said.", UNCHECKED.reason)
+    # The model did answer: its version is in History to use, like any other held back.
+    assert result.held and result.metadata["proposed"] == "As it was said."
+    assert result.metadata["guard"]["code"] == "unchecked"
+    assert "RuntimeError" in caplog.text and "the words of a dictation" not in caplog.text
+    assert "the words of a dictation" not in json.dumps(result.metadata)
+    # With the check off, nothing about it keeps an edit from being pasted.
+    result = rewrite("As said.", "Slack", SLACK, find=found, ask=ask, guard=False)
+    assert (result.text, result.fallback) == ("As it was said.", None)
+
+
+def test_a_model_asked_for_an_answer_is_not_told_never_to_give_one() -> None:
+    told: list[str] = []
+
+    def ask(_local, system, _prompt, **_kwargs):
+        told.append(system)
+        return "Paris."
+
+    said = "What is the capital of France?"
+    assistant = "You are a helpful assistant. Carry out the request in my message."
+    assert rewrite(said, "Notes", assistant, find=found, ask=ask).text == "Paris."
+    assert rewrite(said, "Notes", "Fix the grammar", find=found, ask=ask).held
+    polish = {"kind": "polish"}
+    assert rewrite(said, "Notes", POLISH_INSTRUCTION, find=found, ask=ask, record=polish).held
+    assert told == [
+        transforms.EDIT_SYSTEM,
+        transforms.TRANSFORM_SYSTEM,
+        transforms.TRANSFORM_SYSTEM,
+    ]
+
+
+def test_an_instruction_given_back_is_not_pasted() -> None:
+    assistant = "You are a helpful assistant. Answer my question in one short sentence."
+    said = "What is the capital of France?"
+    result = rewrite(said, "Notes", assistant, find=found, ask=lambda *_a, **_k: assistant)
+    assert (result.text, result.fallback) == (said, "It repeated the instruction")
+    assert result.held and result.metadata["proposed"] == assistant
 
 
 def test_the_check_can_be_turned_off() -> None:

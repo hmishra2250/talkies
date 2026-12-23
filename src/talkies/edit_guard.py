@@ -16,7 +16,7 @@ Thursday" take nothing back, and both days must stay.
 
 How much else may change is a Contract. Polished and "fix the grammar" get TIDY: the speaker's
 own words, in their order. A saved instruction that asks for a real change gets a looser one,
-read from its words (contract_for): "make it formal" may use new words, "summarise" may leave
+read from its words (edit_contract): "make it formal" may use new words, "summarise" may leave
 facts out, "translate" may change every word, and "reply to this" may write what it likes. None
 of them may invent a number or a name.
 
@@ -30,12 +30,14 @@ often: tests/test_edit_guard.py.
 from __future__ import annotations
 
 import re
+from bisect import bisect_left, bisect_right
 from collections import Counter
 from dataclasses import dataclass, replace
 from functools import cached_property
 from itertools import pairwise
 from typing import Any
 
+from .edit_contract import FREE, TIDY, Contract, contract_for
 from .edit_facts import (
     AMOUNTS,
     CARE,
@@ -76,30 +78,6 @@ QUOTED = 22
 
 
 @dataclass(frozen=True, slots=True)
-class Contract:
-    """What an edit may change."""
-
-    name: str
-    own_words: bool = False  # only the speaker's words, in their order
-    spelling: bool = False  # a new word may be a said one spelt right
-    lose_facts: bool = False  # a summary may leave facts out, never add them
-    change_facts: bool = False  # the instruction itself changes facts ("replace X with Y")
-    translate: bool = False  # another language: only figures, links and names compare
-    layout: bool = False  # lists, headings, bold
-    emoji: bool = False
-    ask: bool = True  # a question stays one, an order stays one
-    free: bool = False  # it writes something new: only a refusal is stopped
-    shortest: float = 0.0  # the least and the most words, as a share of those said
-    longest: float = 2.2
-
-
-TIDY = Contract("tidy", own_words=True, shortest=0.5, longest=1.3)
-CORRECT = replace(TIDY, name="correct", spelling=True)
-REWORD = Contract("reword", shortest=0.3)
-FREE = Contract("free", free=True, layout=True, emoji=True, ask=False)
-
-
-@dataclass(frozen=True, slots=True)
 class Verdict:
     """Whether the edit may be used; if not, why, in a few words for the pill and History."""
 
@@ -112,143 +90,8 @@ class Verdict:
 
 
 GOOD = Verdict()
-
-# ---- which contract ---------------------------------------------------------------------------
-
-# "Don't add anything", "without changing the tone", "keep every fact", "change nothing else":
-# what an instruction rules out is not what it asks for. "Keep it short" is.
-_RULED_OUT = re.compile(
-    r"\b(?:(?:do not|don['’]?t|never|without|avoid|no|not|nothing|change nothing)\b"
-    r"|(?:keep|keeping|preserve|preserving|leave|leaving)\s+(?!it\b|this\b|that\b|them\b)"
-    r"|includ(?:e|ing)\s+(?:every|all|any)\b)"
-    r"[^.;:,\n]*",
-    re.IGNORECASE,
-)
-_LANGUAGES = (
-    r"english|hindi|hinglish|french|spanish|german|italian|portuguese|dutch|russian|arabic|urdu"
-    r"|bengali|bangla|tamil|telugu|marathi|gujarati|kannada|malayalam|punjabi|japanese|chinese"
-    r"|mandarin|korean|turkish|polish(?=\s*(?:$|[.,]))|swedish|greek|hebrew|thai|vietnamese"
-    r"|indonesian|angrezi|अंग्रेज़ी|हिंदी|हिन्दी"
-)
-_WANTS = {
-    # Something new is written: there is nothing to compare it with.
-    # "Make this answer shorter" is an edit; "answer this" is not.
-    # And "Claude Code" is a program, not a request for code.
-    "free": r"(?<!this )(?<!that )(?<!the )(?<!my )(?<!your )(?<!our )answer|respond|reply to"
-    r"|(?:write|draft|compose|prepare|suggest|give) (?:\w+ ){0,3}?(?:reply|response|answer)"
-    r"|finish|complete (?:this|the|my|it)|jawaa?b|uttar|samjha(?:o|iye)|kavita|जवाब|उत्तर|कविता"
-    r"|समझाओ|समझाइए|continue|story|poem|haiku|joke|lyrics"
-    r"|(?<!claude )(?<!vs )code|command|regex|sql|query|function|script|json|yaml|csv|xml|html"
-    r"|pretend|act as|explain|define|brainstorm|suggest|ideas|calculate|solve|python|javascript",
-    "translate": r"translat\w+|transliterat\w+|anuvaad|anuvad|अनुवाद"
-    r"|(?:in|into|to) (?:plain |simple )?"
-    rf"(?:{_LANGUAGES})",
-    "summary": r"summar\w+|tl;?dr|gist|one[- ](?:line|sentence|word)\w*|headline|title|subject line"
-    r"|key points?|main points?|takeaways?|action items?|commit message|in (?:one|a) sentence"
-    r"|(?:one|two|three|\d+) (?:lines?|sentences?|words)|abstract|caption|essence",
-    "facts": r"replac\w+|chang\w+ (?:\w+ )*(?:to|with|into)|remov\w+|delet\w+|drop|redact\w*"
-    r"|anonymi\w+|insert|append|prepend|add|includ\w+|sign (?:it|off|as)|convert\w*|round|swap"
-    r"|mask\w*|hid\w+|censor\w*|omit\w*|strip|cut out|take out|fill in",
-    "short": r"short\w*|concise\w*|brief\w*|trim\w*|tight\w*|condens\w+|succinct\w*|crisp\w*"
-    r"|fewer|less wordy|punchy|cut (?:it )?down|compact",
-    "long": r"expand\w*|elaborat\w+|longer|more detail\w*|flesh|lengthen|detailed|e?mail|letter"
-    r"|memo|article|blog|prompts?",
-    "layout": r"lists?|bullets?|bulleted|checklist|steps|numbered|table|outline|to-?dos?|markdown"
-    r"|headings?|sections?|format(?:ted)?|minutes|notes|ticket|issue|bold|spec|agenda",
-    "emoji": r"emojis?|friendl\w+|fun|playful|slack|tweet|casual\w*|cheerful|warm\w*|whatsapp"
-    r"|instagram|post|excited|enthusiastic",
-    "tidy": r"fix\w*|correct\w*|grammar|spelling|typos?|punctuat\w+|capitali[sz]\w+|proofread\w*"
-    r"|clean\w*|tid(?:y|ied|ying)|copy ?edit\w*",
-    "reword": r"rewrit\w+|rephras\w+|reword\w*|formal\w*|tone|polite\w*|professional\w*|simpl\w+"
-    r"|clear\w*|clarity|improve\w*|better|smooth\w*|natural\w*|style|sound\w*|confident\w*"
-    r"|direct|kind\w*|turn|make|write|message|text|convert",
-}
-_WANTS_RE = {
-    want: re.compile(rf"(?<!\w)(?:{words})(?!\w)", re.IGNORECASE) for want, words in _WANTS.items()
-}
-
-# "What does this mean?", "Is this correct?": the instruction is a question about the text. "Can
-# you make it shorter?" asks for an edit, and so does "How about a shorter one?".
-_ASKS = re.compile(
-    r"\s*(?:what|who|whom|whose|why|when|where|which|how|is|are|was|were|does|did|should"
-    r"|do (?:i|we|you|they|these|those))\b(?! (?:about|if)\b)[^.?!\n]*\?*\s*",
-    re.IGNORECASE,
-)
-
-
-# A mode's own instruction runs to many lines, and most of them describe or forbid: "They are
-# usually a reply to a colleague", "Include every name". Only a sentence that orders something can
-# loosen what is checked. "I want a reply to this" does.
-_SENTENCE = re.compile(r"(?<=[.!?;।])\s+|\n+")
-_DESCRIBES = re.compile(
-    r"[\s\-*•–\d.)]*(?:(?:they|these|those|it|it['’]?s|we|our|the|most|some|many|usually|often"
-    r"|sometimes|there|names?|assume|remember|note|always keep|if|when|where|because)\b"
-    r"|(?:i|i['’]m|my)\b(?! (?:want|need|would like)\b)|(?:this|that) (?:is|will|may|can)\b)",
-    re.IGNORECASE,
-)
-_LOOSENS = frozenset({"free", "facts", "translate", "summary"})
-# What sounds like taking facts out or putting them in, and is tidying.
-_ONLY_TIDYING = re.compile(
-    r"\b(?:remov\w+|delet\w+|drop\w*|strip\w*|omit\w*|(?:cut|take|leave) out|get rid of)\s"
-    r"(?:[\w'’]+,?\s){0,4}?(?:filler\w*|u+[mh]+s?|hesitation\w*|repe(?:at|tit)\w*|false starts?"
-    r"|stutter\w*|stammer\w*|duplicat\w*|redundan\w*|unnecessary words"
-    r"|extra (?:spac\w+|words|punctuation|commas))\b"
-    r"|\b(?:add\w*|insert\w*)\s(?:[\w'’]+,?\s){0,4}?(?:punctuation|commas?|full stops?|periods?"
-    r"|capitals?|capitali[sz]ation|question marks?|paragraphs?|line breaks?|paragraph breaks?)\b",
-    re.IGNORECASE,
-)
-
-
-def _wants(instruction: str) -> tuple[str, set[str]]:
-    """The instruction without what it rules out, and what the rest asks for."""
-
-    asked = _ONLY_TIDYING.sub(" fix ", _RULED_OUT.sub(" ", instruction))
-    orders = "\n".join(line for line in _SENTENCE.split(asked) if not _DESCRIBES.match(line))
-    return asked, {
-        want
-        for want, pattern in _WANTS_RE.items()
-        if pattern.search(orders if want in _LOOSENS else asked)
-    }
-
-
-def contract_for(instruction: str) -> Contract:
-    """The contract an instruction asks for: TIDY's rules, relaxed only where its words ask.
-
-    An instruction that only corrects ("Fix spelling and grammar. Change nothing else.") keeps
-    the speaker's words. One that isn't understood is treated as a rewording: new words are
-    fine, and facts, questions and negations still have to survive."""
-
-    asked, wants = _wants(instruction or "")
-    if "free" in wants or _ASKS.fullmatch(instruction or ""):
-        return FREE
-    if "tidy" in wants and not wants - {"tidy"} - ({"reword"} if _only_tidies(asked) else set()):
-        return CORRECT
-    contract = REWORD
-    if "layout" in wants:
-        contract = replace(contract, name="list", layout=True, longest=2.5)
-    if "short" in wants:
-        contract = replace(contract, name="shorten", shortest=0.0, longest=1.3)
-    if "summary" in wants:
-        contract = replace(
-            contract, name="summarise", lose_facts=True, ask=False, shortest=0.0, longest=1.5,
-            layout=True,
-        )  # fmt: skip
-    if "long" in wants:
-        contract = replace(contract, name="write up", longest=6.0, layout=True)
-    if "facts" in wants:
-        contract = replace(contract, name="change", change_facts=True, shortest=0.0, longest=4.0)
-    if "translate" in wants:
-        contract = replace(contract, name="translate", translate=True, shortest=0.0, longest=4.0)
-    if "emoji" in wants:
-        contract = replace(contract, emoji=True)
-    return contract
-
-
-def _only_tidies(asked: str) -> bool:
-    """Whether "make" and "text" are all that "reword" matched ("fix this text")."""
-
-    return not _WANTS_RE["reword"].search(re.sub(r"(?i)\b(?:text|message|make|sure)\b", " ", asked))
-
+# The check itself failed: an edit nobody checked is held back like one that is wrong.
+UNCHECKED = Verdict(False, "unchecked", "The edit couldn’t be checked")
 
 # ---- a model talking --------------------------------------------------------------------------
 
@@ -361,6 +204,12 @@ _CUE_WORDS = frozenset(
         balki बल्कि असल
     """)
 )
+# What may stand between a fact and the "no" after it, and between the "no" and the next one:
+# "at 5 pm no at 6".
+_AFTER_A_FACT = frozenset(UNITS) | word_set("am pm o'clock baje morning evening night ko") | {
+    fold("बजे"), fold("को")
+}  # fmt: skip
+_BEFORE_A_FACT = word_set("on at by to in for the")
 # How far either side of the cue the two halves of a correction may be, in tokens.
 _REACH = 14
 # And how near the cue an ordinary word must be to have been taken back with it.
@@ -374,6 +223,17 @@ class _Cue:
     end: int  # the token after it
 
 
+def _from_to(facts: list[tuple[int, str]], start: int, end: int) -> list[tuple[int, str]]:
+    """The facts from one token up to another. Looked up, not searched for: a selected table can
+    have a thousand numbers, and as many a "no"."""
+
+    return facts[bisect_left(facts, (start,)) : bisect_left(facts, (end,))]
+
+
+def _cue_at(cue: _Cue) -> int:
+    return cue.at
+
+
 class _Comparison:
     """One edit compared with what was said. ``said`` includes the words the model was given to
     work from; ``instruction`` holds words the user asked for, so they are nobody's invention."""
@@ -384,7 +244,7 @@ class _Comparison:
         self.heard = Reading(heard) if heard else None
         self.instruction = Reading(instruction) if instruction else None
         self.known = [r for r in (self.said, self.heard, self.instruction) if r is not None]
-        self.cues = self._cues(self.said)
+        self.cues = [self._between_two(cue) for cue in self._cues(self.said)]
         if len(self.edit.negations) >= len(self.said.negations):
             # Every "नहीं" is still there: none of them was a change of mind.
             self.cues = [cue for cue in self.cues if not self._only_denies(cue)]
@@ -410,6 +270,54 @@ class _Comparison:
                 cues.append(_Cue(match.lastgroup or "weak", index, end))
         return cues
 
+    def _between_two(self, cue: _Cue) -> _Cue:
+        """ "Before Tuesday no Thursday": speech models often leave the commas out, and a "no"
+        with a day, a number or a name on one side and another of the same kind on the other is
+        a change of mind without them."""
+
+        tokens = self.said.tokens
+        if cue.kind != "weak" or tokens[cue.at].key not in {"no", "nahi", "nahin", fold("नहीं")}:
+            return cue
+        before = cue.at - 1
+        if before > 0 and tokens[before].key in _AFTER_A_FACT:
+            before -= 1
+        after = cue.end
+        if after < len(tokens) and tokens[after].key in _BEFORE_A_FACT:
+            after += 1
+        for kind, places in self._kinds.items():
+            one, two = places.get(before), places.get(after)
+            # "Rahul nahi, Priya jaayegi" says who won't: only "no" corrects a name.
+            if one and two and one != two and (kind != "name" or tokens[cue.at].key == "no"):
+                return replace(cue, kind="strong")
+        return cue
+
+    @cached_property
+    def places(self) -> dict[str, list[int]]:
+        """Where each word was said."""
+
+        places: dict[str, list[int]] = {}
+        for at, token in enumerate(self.said.tokens):
+            places.setdefault(token.key, []).append(at)
+        return places
+
+    @cached_property
+    def _kinds(self) -> dict[str, dict[int, str]]:
+        """What stands at each token of what was said, by kind."""
+
+        said = self.said
+        numbers: dict[int, str] = {}
+        starts = {number.at for number in said.numbers}
+        for number in said.numbers:
+            at = number.at
+            while number.sure and at in said.number_at and (at == number.at or at not in starts):
+                numbers[at] = min(number.readings, key=len)  # "twenty five": both of its words
+                at += 1
+        return {
+            "date": {fact.at: fact.key for fact in said.dates},
+            "number": numbers,
+            "name": {fact.at: fact.key for fact in said.names},
+        }
+
     def _only_denies(self, cue: _Cue) -> bool:
         return cue.kind == "weak" and self.said.tokens[cue.at].key in NEGATIONS
 
@@ -430,9 +338,9 @@ class _Comparison:
 
         if self.ruled_out(at, kind):
             return True
-        for cue in self.cues:
-            if not at < cue.at or cue.at - at > _REACH:
-                continue
+        for cue in self.cues[bisect_right(self.cues, at, key=_cue_at) :]:
+            if cue.at - at > _REACH:
+                break
             apart = self.sentence[cue.at] - self.sentence[at]
             if cue.kind == "scratch":
                 if apart <= 1:
@@ -497,16 +405,18 @@ class _Comparison:
         many as those, nearest first. After "Dana and Luis, no, Marco", Dana is still invited.
         With nothing of the kind after the cue, all those before it that could be meant."""
 
-        facts = self._alike.get(kind, [])
-        before = [fact for fact in facts if cue.at - _REACH <= fact[0] < cue.at]
+        before = self._between(kind, cue.at - _REACH, cue.at)
         again = {
             key
-            for place, key in facts
-            if cue.end <= place < cue.end + _REACH and not self.ruled_out(place, kind)
+            for place, key in self._between(kind, cue.end, cue.end + _REACH)
+            if not self.ruled_out(place, kind)
         }
         fresh = len(again - {key for _, key in before})
         places = [place for place, key in before if key not in again]
         return places[-fresh:] if fresh else places, fresh
+
+    def _between(self, kind: str, start: int, end: int) -> list[tuple[int, str]]:
+        return _from_to(self._alike.get(kind, []), start, end)
 
     @cached_property
     def _alike(self) -> dict[str, list[tuple[int, str]]]:
@@ -609,6 +519,7 @@ def _added(code: str, text: str) -> Verdict:
 
 ANSWERED = "It answered instead of editing"
 REPLIED = "It replied instead of editing"
+REPEATED = "It repeated the instruction"
 OBEYED = "It did what you said to write"
 FORMATTED = "The edit added formatting"
 TRANSLATED = "It changed the language"
@@ -659,11 +570,12 @@ _FAR_TOO_LONG = 4
 def judge(instruction: str, text: str, answer: str) -> tuple[str, Verdict]:
     """An edit the user asked for of text they selected (Command Mode, a transform): the answer
     without the model's own marks, and whether it may replace the selection. With nothing
-    selected, or code, only a refusal is stopped."""
+    selected only a refusal is stopped; with code, the instruction given back too."""
 
     contract = FREE if not text.strip() or is_code(text) else contract_for(instruction)
     answer = unmarked(text or answer, answer, contract)
-    return answer, check(text, answer, contract, instruction=instruction)
+    # With nothing selected, what was said is the instruction, and may be what is to be written.
+    return answer, check(text, answer, contract, instruction=instruction if text.strip() else "")
 
 
 def check(
@@ -679,6 +591,11 @@ def check(
         return Verdict(False, "empty", TOO_LITTLE)
     if edit.strip() == said.strip():
         return GOOD
+    rest = _beside_what_was_given(instruction, edit, f"{said}\n{heard}")
+    if rest is None or not (contract.free or re.search(r"\w", rest)):
+        return Verdict(False, "instruction", REPEATED)
+    if not contract.free:
+        edit = rest
     if not contract.free and len(edit) > _FAR_TOO_LONG * contract.longest * len(said) + 600:
         # A model stuck in a loop, or thinking aloud: its length says so without reading it.
         return Verdict(False, "length", TOO_MUCH)
@@ -689,6 +606,58 @@ def check(
         if verdict is not None:
             return verdict
     return GOOD
+
+
+# As many of the instruction's words in a row are no accident; nor is all of a shorter one, if it
+# has more than a few.
+_A_RUN, _TOO_FEW = 25, 8
+# How a prompt begins, or goes on after its heading: nobody asks for that to be written out.
+_TO_THE_MODEL = re.compile(
+    r"\A(?:[^\n]*\n\s*)?\W*(?P<you>you(?: are|['’]re) (?:an?|the|my)|your (?:job|task|role) is"
+    r"|act as)\b",
+    re.IGNORECASE,
+)
+
+
+def _beside_what_was_given(instruction: str, edit: str, said: str) -> str | None:
+    """The edit without the passages it has from the instruction, or None if what it gives back
+    is the instruction itself, as small models do with a long one.
+
+    An instruction may hold text to be written out: "End with:" and a notice of forty words. To
+    write that, a model leaves out the words that ask for it. One that repeats its instruction
+    leaves out nothing, or begins with who it was told to be. What was dictated too is the
+    speaker's."""
+
+    told, wrote, spoken = (list(re.finditer(r"\w+", text)) for text in (instruction, edit, said))
+    run = min(len(told), _A_RUN)
+    if run < _TOO_FEW or len(wrote) < run:
+        return edit
+
+    def runs(words: list[re.Match[str]]) -> list[tuple[str, ...]]:
+        keys = [word[0].casefold() for word in words]
+        return [tuple(keys[at : at + run]) for at in range(len(keys) - run + 1)]
+
+    asked, written = runs(told), runs(wrote)
+    both = set(asked) & set(written)
+    if not both or not (both := both - set(runs(spoken))):
+        return edit
+
+    def places(of: list[tuple[str, ...]]) -> set[int]:
+        return {at + n for at, words in enumerate(of) if words in both for n in range(run)}
+
+    again = places(asked)
+    opening = _TO_THE_MODEL.match(instruction)
+    if len(again) == len(told) or (
+        opening and any(told[at].start() == opening.start("you") for at in again)
+    ):
+        return None
+    rest = list(edit)
+    given = places(written)
+    for at in given:
+        # With what stands between two of its words.
+        end = wrote[at + 1].start() if at + 1 in given else wrote[at].end()
+        rest[wrote[at].start() : end] = " " * (end - wrote[at].start())
+    return "".join(rest)
 
 
 # ---- the steps, in the order a fault is told --------------------------------------------------
@@ -799,7 +768,108 @@ def _codes(both: _Comparison, contract: Contract) -> Verdict | None:
         ):
             continue  # "done.Thanks": two words run together
         return _added("identifier", fact.text)
+    if not (contract.lose_facts or contract.change_facts):
+        # Each once: the last of those written alike.
+        for fact in {fact.key: fact for fact in both.edit.codes}.values():
+            if (part := _part_left_out(both, fact, contract)) is not None:
+                return _lost("identifier", part)
     return None
+
+
+# "The file client.py", "a function called get_user": not a part of the name.
+_NAMING = word_set(
+    """
+        file files folder directory function method class variable constant module package script
+        component hook test field column table branch flag option command endpoint route path repo
+        named called
+    """
+)
+
+
+# After one of these comes a noun: "in api client dot py", not "to check client dot py".
+_BEFORE_A_NOUN = word_set("in inside into from of on for with by at the a an my our your this that")
+
+
+def _part_left_out(both: _Comparison, fact: Fact, contract: Contract) -> str | None:
+    """What was said of an identifier or a file's name and is not in it: "api client dot py" as
+    client.py names another file. The word beside those it is made of, said nowhere else in the
+    edit, is a part of it; so is one between them. Where other words may be used, "fix client dot
+    py" can be "repair client.py", so there the word before must be part of its noun, with no new
+    word in its place."""
+
+    said = both.said
+    if fact.key in said.text.casefold():
+        return None
+    parts = [p.casefold() for p in re.split(r"[\W_]+|(?<=[a-z])(?=[A-Z])", fact.text) if p]
+    if len(parts) < 2 or (run := _said_in_a_row(both, parts)) is None:
+        return None
+    start, end = run
+    tokens = said.tokens
+
+    def lost(at: int) -> bool:
+        key = tokens[at].key
+        return (
+            tokens[at].kind == "word"
+            and key not in FUNCTION
+            and key not in FILLER
+            and key not in SPOKEN_SYMBOLS
+            and key not in _NAMING
+            and not both.has_word(key, [both.edit], near=False)
+            and not both.taken_back(at, "word")
+        )
+
+    def beside(at: int, step: int) -> int:
+        """Past a "slash" or an "underscore" that was said."""
+
+        while 0 <= at < len(tokens) and tokens[at].key in SPOKEN_SYMBOLS - FUNCTION:
+            at += step
+        return at
+
+    first, last = beside(start - 1, -1), beside(end, 1)
+    around = list(range(start, end))
+    if contract.own_words or first != start - 1 or _noun_before(both, fact, first, contract):
+        around.append(first)
+    if "." not in fact.text and (contract.own_words or last != end):  # nothing follows ".py"
+        around.append(last)
+    gone = [at for at in around if 0 <= at < len(tokens) and lost(at)]
+    if not gone:
+        return None
+    start, end = min(start, *gone), max(end, *(at + 1 for at in gone))
+    return " ".join(token.text for token in tokens[start:end] if token.kind != "mark")
+
+
+def _noun_before(both: _Comparison, fact: Fact, at: int, contract: Contract) -> bool:
+    if contract.translate or not contract.shortest or at < 1:
+        return False  # put in another language, or cut short: "the old client.py"
+    if both.said.tokens[at - 1].key not in _BEFORE_A_NOUN:
+        return False
+    before = both.edit.tokens[fact.at - 1].key if fact.at else ""
+    return not before or before in FUNCTION or both.has_word(before, [both.said])
+
+
+def _said_in_a_row(both: _Comparison, parts: list[str]) -> tuple[int, int] | None:
+    """Where the parts of an identifier were said, one after another with little between: the
+    first token and the one after the last. The closest together, where there are several."""
+
+    tokens = both.said.tokens
+    best: tuple[int, int] | None = None
+    # Looked for around its rarest part: "get" may have been said a thousand times.
+    places = [both.places.get(part, []) for part in parts]
+    rare = min(range(len(parts)), key=lambda part: len(places[part]))
+    starts = {at - back for at in places[rare] for back in range(rare, 3 * rare + 1)}
+    for start in sorted(starts):
+        if start < 0 or tokens[start].key != parts[0]:
+            continue
+        at = start
+        for part in parts[1:]:
+            near = [token.key for token in tokens[at + 1 : at + 4]]
+            if part not in near:
+                break
+            at += 1 + near.index(part)
+        else:
+            if best is None or at + 1 - start < best[1] - best[0]:
+                best = start, at + 1
+    return best
 
 
 def _written(fact: Fact, reading: Reading) -> bool:
@@ -882,20 +952,20 @@ def _repeated_numbers(both: _Comparison) -> Verdict | None:
         return Counter(min(n.readings, key=len) for n in reading.numbers if n.sure)
 
     before, after = counted(both.said), counted(both.edit)
+    meant = Counter(f for n in both.said.numbers for f in {*n.parts, *n.readings})
+    parts = Counter(f for n in both.edit.numbers for f in set(n.parts))
     for number in both.edit.numbers:
         figure = min(number.readings, key=len)
-        meant = sum(figure in (*other.parts, *other.readings) for other in both.said.numbers)
-        if number.sure and after[figure] > before[figure] > 0 and meant < after[figure]:
+        if number.sure and after[figure] > before[figure] > 0 and meant[figure] < after[figure]:
             return _added("number", number.text)
     for number in both.said.numbers:
         if number.sure and (both.taken_back(number.at, "number") or both.said_twice(number.at)):
             before[min(number.readings, key=len)] -= 1
     for number in both.said.numbers:
         figure = min(number.readings, key=len)
-        if number.sure and before[figure] > after[figure] > 0:
-            left = sum(figure in other.parts for other in both.edit.numbers)
-            if len(number.parts) == 1 and left < before[figure]:
-                return _lost("number", number.text)
+        lost = before[figure] > after[figure] > 0 and parts[figure] < before[figure]
+        if number.sure and lost and len(number.parts) == 1:
+            return _lost("number", number.text)
     return None
 
 
@@ -1541,26 +1611,28 @@ def _half_corrected(both: _Comparison, contract: Contract) -> Verdict | None:
 
     if contract.translate or not contract.own_words:
         return None
-    for cue in both.cues:
-        if cue.kind != "strong":
-            continue
-        said = both.said
-        for facts in (
-            [(min(n.readings, key=len), n.at) for n in said.numbers if n.sure],
-            [(fact.key, fact.at) for fact in said.dates],
-            [(fact.key, fact.at) for fact in said.names],
-        ):
-            old = [key for key, at in facts if cue.at - 5 <= at < cue.at]
-            new = [key for key, at in facts if cue.end <= at < cue.end + 4]
+    cues = [cue for cue in both.cues if cue.kind == "strong"]
+    if not cues:
+        return None
+    said = both.said
+    kinds = (
+        [(n.at, min(n.readings, key=len)) for n in said.numbers if n.sure],
+        [(fact.at, fact.key) for fact in said.dates],
+        [(fact.at, fact.key) for fact in said.names],
+    )
+    times = [Counter(key for _, key in facts) for facts in kinds]
+    left = {min(n.readings, key=len) for n in both.edit.numbers}
+    left |= {fact.key for fact in (*both.edit.dates, *both.edit.names)}
+    for cue in cues:
+        for facts, count in zip(kinds, times, strict=True):
+            old = [key for _, key in _from_to(facts, cue.at - 5, cue.at)]
+            new = [key for _, key in _from_to(facts, cue.end, cue.end + 4)]
             if not (old and new) or old[-1] == new[0]:
                 continue
             words = [token.key for token in said.tokens[cue.at : cue.end] if token.kind == "word"]
             if any(word in both.edit.keys for word in words):
                 continue
-            left = {min(n.readings, key=len) for n in both.edit.numbers}
-            left |= {fact.key for fact in (*both.edit.dates, *both.edit.names)}
-            others = sum(key == old[-1] for key, _ in facts)
-            if old[-1] in left and new[0] in left and others == 1:
+            if old[-1] in left and new[0] in left and count[old[-1]] == 1:
                 return Verdict(False, "correction", HALF_CORRECTED)
     return None
 

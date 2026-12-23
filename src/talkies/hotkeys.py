@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import os
+import queue
 import re
 import selectors
 import subprocess
@@ -14,7 +15,9 @@ from typing import Any, Literal
 
 LOG = logging.getLogger(__name__)
 
-HotkeyCallback = Callable[[str], None]
+# Told each command the keys give. False means it was refused (a start with no speech model, or
+# beside a meeting), so the keys forget the recording they took it to have begun.
+HotkeyCallback = Callable[[str], bool | None]
 
 KEY_PRESS = "press"
 KEY_RELEASE = "release"
@@ -23,6 +26,9 @@ DEFAULT_DOUBLE_TAP_SECONDS = 0.35
 DEFAULT_START_DELAY_SECONDS = 0.12
 DEFAULT_TAP_MAX_SECONDS = 0.25
 DEFAULT_CAPTURE_MODIFIER_DEBOUNCE_SECONDS = 0.2
+# With no key held there is nothing to time: a listener wakes this rarely (a key wakes it at
+# once), instead of 50 times a second all day.
+IDLE_POLL_SECONDS = 0.5
 
 _EVENT_RE = re.compile(r"EVENT type \d+ \((KeyPress|KeyRelease)\)")
 _DETAIL_RE = re.compile(r"detail:\s+(\d+)")
@@ -32,7 +38,12 @@ _KEYCODE_BINDING_RE = re.compile(r"keycode:(\d+)\Z")
 _KEYSYM_BINDING_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_]*\Z")
 MAX_BINDING_PARTS = 5
 
+# behavior.talk_button: a mouse's side buttons, by the names Talkies' key events use.
+TALK_BUTTONS = {"back": "Mouse_Back", "forward": "Mouse_Forward"}
+
 CaptureState = Literal["idle", "waiting", "captured", "timeout"]
+_BEGINS_A_RECORDING = frozenset({"start", "record_note"})
+_ENDS_A_RECORDING = frozenset({"stop", "cancel", "hands_free"})
 
 _MODIFIER_KEYS = {
     "Shift_L",
@@ -96,7 +107,8 @@ class KeyEvent:
 @dataclass(frozen=True, slots=True)
 class HotkeyAction:
     command: str
-    when: float
+    when: float  # when the keys gave it, whatever kept it waiting since
+    hands_free: bool = False  # a start that is locked from its first moment
 
 
 @dataclass(frozen=True, slots=True)
@@ -349,6 +361,12 @@ class ShortcutMachine:
         if self._active is not None:
             self._spent = True
 
+    def forget_keys(self) -> None:
+        """Nothing is held any more, as far as anyone can tell."""
+        self._down.clear()
+        self._active = None
+        self._started = self._spent = False
+
     def feed(self, event: KeyEvent) -> list[HotkeyAction]:
         actions = self.tick(event.when)
         tokens = {event.key}
@@ -420,7 +438,9 @@ class HoldKeyStateMachine:
     switches to hands-free (locked) recording, and ``cancel_key`` pressed while recording emits
     "cancel". ``note_key`` pressed while the hold key is down emits "record_note": a voice note,
     which keeps recording until the hold key is pressed again (or the note key, while the hold
-    key is still down). All default to None, which keeps the plain hold/double-tap behaviour.
+    key is still down). ``talk_button``, a mouse's side button (TALK_BUTTONS), does all the hold
+    key does, beside it: either may be held, and letting go means letting go of both. All default
+    to None, which keeps the plain hold/double-tap behaviour.
     """
 
     def __init__(
@@ -433,9 +453,12 @@ class HoldKeyStateMachine:
         lock_key: str | None = None,
         cancel_key: str | None = None,
         note_key: str | None = None,
+        talk_button: str | None = None,
     ) -> None:
         self.hold_key = normalize_binding(hold_key)
         self._binding = parse_binding(hold_key)
+        self.talk_button = talk_button
+        self._button_down = False
         self.lock_key = lock_key
         self.cancel_key = cancel_key
         self.note_key = note_key
@@ -451,6 +474,14 @@ class HoldKeyStateMachine:
         self._modified = False
         self._press_time = 0.0
         self._last_tap_time: float | None = None
+        self.presses = 0  # of the hold key, since it was started: setup lights its keycap
+        self._since: float | None = None  # when the keys began the recording going on
+        self._in_doubt = False  # hands-free only because a release may have gone unheard
+
+    @property
+    def held(self) -> bool:
+        """The hold key is down now, whether or not it records anything."""
+        return self._hold_down
 
     @property
     def locked(self) -> bool:
@@ -463,9 +494,33 @@ class HoldKeyStateMachine:
     def set_hold_key(self, hold_key: str) -> None:
         self.hold_key = normalize_binding(hold_key)
         self._binding = parse_binding(hold_key)
-        self._binding_down_parts.clear()
-        self._hold_down = False
+        self.forget_keys()
         self._reset_recording()
+
+    def set_talk_button(self, button: str | None) -> None:
+        if button != self.talk_button:
+            self.talk_button = button
+            self.forget_keys()
+            self._reset_recording()
+
+    def forget_keys(self) -> None:
+        """Nothing is held any more, as far as anyone can tell."""
+        self._binding_down_parts.clear()
+        self._button_down = False
+        self._hold_down = False
+
+    @property
+    def holds_modifier(self) -> bool:
+        """Whether a modifier of the hold key is down (or a key known only by its number, which
+        may be one): what is pressed for the user now would be pressed together with it."""
+        return any(
+            _is_modifier(part) or part.startswith("keycode:") for part in self._binding_down_parts
+        )
+
+    @property
+    def waiting(self) -> bool:
+        """A press is waiting for the start delay, so tick() has something to do."""
+        return self._pending_start
 
     def feed(self, event: KeyEvent) -> list[HotkeyAction]:
         actions = self.tick(event.when)
@@ -487,10 +542,14 @@ class HoldKeyStateMachine:
             self._pending_start = False
             self._started_by_hold = True
             self._last_tap_time = None
-            return [HotkeyAction("start", current)]
+            return [self._begin("start", current)]
         return []
 
     def _press(self, event: KeyEvent) -> list[HotkeyAction]:
+        self._in_doubt = False
+        if self.talk_button is not None and event.key == self.talk_button:
+            self._button_down = True
+            return self._press_hold(event.when)  # nothing when the key is already held
         matches = self._matching_binding_parts(event)
         if matches:
             was_active = self._binding_is_down()
@@ -514,6 +573,7 @@ class HoldKeyStateMachine:
     def _press_hold(self, when: float) -> list[HotkeyAction]:
         if self._hold_down:
             return []
+        self.presses += 1
         if self._locked:
             self._locked = False
             self._last_tap_time = None
@@ -527,7 +587,7 @@ class HoldKeyStateMachine:
             self._pending_start = False
             self._locked = True
             self._last_tap_time = None
-            return [HotkeyAction("start", when)]
+            return [self._begin("start", when)]
         self._hold_down = True
         self._modified = False
         self._pending_start = True
@@ -545,7 +605,7 @@ class HoldKeyStateMachine:
             self._started_by_hold = False
             return [HotkeyAction("hands_free", when)]
         self._pending_start = False
-        return [HotkeyAction("start", when)]
+        return [self._begin("start", when)]
 
     def _note_from_hold(self, when: float) -> list[HotkeyAction]:
         """Hold key + note key: record a voice note, hands-free like the lock key.
@@ -563,7 +623,11 @@ class HoldKeyStateMachine:
         self._locked = True
         self._note_held = True
         self._last_tap_time = None
-        return [HotkeyAction("record_note", when)]
+        return [self._begin("record_note", when)]
+
+    def _begin(self, command: str, when: float) -> HotkeyAction:
+        self._since = when
+        return HotkeyAction(command, when, hands_free=self._locked)
 
     def _cancel(self, when: float) -> list[HotkeyAction]:
         self._reset_recording()
@@ -573,14 +637,50 @@ class HoldKeyStateMachine:
         return [HotkeyAction("cancel", when)]
 
     def _release(self, event: KeyEvent) -> list[HotkeyAction]:
+        if self.talk_button is not None and event.key == self.talk_button:
+            self._button_down = False
+            if self._in_doubt:
+                return self._held_after_all(event.when)
+            return [] if self._binding_is_down() else self._release_hold(event.when)
         matches = self._matching_binding_parts(event)
+        if matches and self._in_doubt:
+            return self._held_after_all(event.when)
         if matches:
             was_active = self._binding_is_down()
             self._binding_down_parts.difference_update(matches)
-            if was_active and not self._binding_is_down():
+            if was_active and not self._binding_is_down() and not self._button_down:
                 return self._release_hold(event.when)
             return []
         return []
+
+    def release_unknown(self, when: float) -> list[HotkeyAction]:
+        """The hold key may have been let go unheard (the listener was cut off for a moment, and
+        the system can't say). Its recording goes on hands-free: nothing said is lost, the pill
+        says so, and the next press ends it. If the key was held all along, letting go of it is
+        the next thing heard, and that ends the recording as it always does."""
+
+        held = self._hold_down
+        self.forget_keys()  # even after a press that ended a recording, or the next is a repeat
+        if not held:
+            return []
+        self._note_held = False
+        self._in_doubt = not self._locked
+        if self._pending_start:
+            self._pending_start = False
+            self._locked = True
+            return [self._begin("start", when)]
+        if self._started_by_hold:
+            self._started_by_hold = False
+            self._locked = True
+            return [HotkeyAction("hands_free", when)]
+        self._in_doubt = False
+        return []
+
+    def _held_after_all(self, when: float) -> list[HotkeyAction]:
+        """The release release_unknown() thought might be lost."""
+
+        self._reset_recording()
+        return [HotkeyAction("stop", when)]
 
     def _release_hold(self, when: float) -> list[HotkeyAction]:
         if not self._hold_down:
@@ -626,12 +726,23 @@ class HoldKeyStateMachine:
         if self._hold_down:
             self._modified = True
 
+    def refused(self, when: float) -> None:
+        """The recording the keys began at ``when`` never started (the service said no).
+
+        Without this a refused hands-free start left the machine locked: the next press only
+        "stopped" a recording that didn't exist, and nothing said into it was kept. The answer
+        can come late, so a newer recording, or a press under way, is left alone.
+        """
+        if self.recording and self._since == when:
+            self.reset()
+
     def _reset_recording(self) -> None:
         self._pending_start = False
         self._started_by_hold = False
         self._locked = False
         self._note_held = False
         self._last_tap_time = None
+        self._in_doubt = False
 
 
 class HotkeyListener:
@@ -651,13 +762,18 @@ class HotkeyListener:
         lock_key: str | None = None,
         cancel_key: str | None = None,
         note_key: str | None = None,
+        talk_button: str | None = None,
     ) -> None:
         self.callback = callback
         self.hold_key = hold_key
         self.poll_seconds = poll_seconds
         self.capture_modifier_debounce_seconds = capture_modifier_debounce_seconds
         self.machine = HoldKeyStateMachine(
-            hold_key, lock_key=lock_key, cancel_key=cancel_key, note_key=note_key
+            hold_key,
+            lock_key=lock_key,
+            cancel_key=cancel_key,
+            note_key=note_key,
+            talk_button=TALK_BUTTONS.get(talk_button or ""),
         )
         self.shortcuts = ShortcutMachine()
         self._thread: threading.Thread | None = None
@@ -672,18 +788,41 @@ class HotkeyListener:
         self._pending_capture_binding: str | None = None
         self._pending_capture_deadline = 0.0
         self._observed_recommendation: str | None = None
+        # What the keys said, waiting to be done: the service can take seconds over one (it
+        # waits for a transcription), and the keys must be heard and timed meanwhile.
+        self._actions: queue.SimpleQueue[HotkeyAction | None] = queue.SimpleQueue()
+        self._worker: threading.Thread | None = None
+        self.current: HotkeyAction | None = None  # the one being done, for the callback
+        self._began = False  # the keys began the recording going on, and it was not refused
+        # The daemon's: told, in words for the user, that the keys can no longer be heard.
+        self.trouble: Callable[[str], None] | None = None
+        self._told = ""
         # Whether a coding agent's question is up, which Esc declines on the Mac (questions.py).
         self.question_up: Callable[[], bool] = lambda: False
+        # Whether a dictation waits on the pill to be pasted, which Esc leaves in History (Mac).
+        self.held_up: Callable[[], bool] = lambda: False
 
     @property
     def running(self) -> bool:
         return bool(self._thread and self._thread.is_alive())
 
+    @property
+    def waiting(self) -> bool:
+        """The keys have said something the service hasn't been told yet."""
+        return not self._actions.empty()
+
     def start(self) -> None:
-        if self.running:
+        if self._thread and self._thread.is_alive():
             return
         self._stop.clear()
-        self._thread = threading.Thread(target=self.run_forever, daemon=True)
+        self._actions = actions = queue.SimpleQueue()
+        self._worker = threading.Thread(
+            target=self._work, args=(actions,), name="talkies-keys", daemon=True
+        )
+        self._worker.start()
+        self._thread = threading.Thread(
+            target=self._listen_until_stopped, args=(actions,), daemon=True
+        )
         self._thread.start()
 
     def stop(self) -> None:
@@ -691,6 +830,38 @@ class HotkeyListener:
         self._interrupt()
         if self._thread:
             self._thread.join(timeout=1)
+
+    def _listen_until_stopped(self, actions: queue.SimpleQueue[HotkeyAction | None]) -> None:
+        try:
+            self.run_forever()
+        finally:
+            try:
+                self._emit(self._deaf(time.monotonic()))
+            finally:
+                actions.put(None)  # the worker does what is left, then ends
+
+    def _deaf(self, when: float) -> list[HotkeyAction]:
+        """No more keys will be heard, so a held key's release never will be either: end its
+        recording now, with every word so far. Hands-free ones go on, as they would anyway."""
+
+        with self._lock:
+            actions = []
+            if self.shortcuts.recording:
+                actions.append(HotkeyAction(f"transform_stop:{self.shortcuts.active_name}", when))
+            if self.machine.recording and not self.machine.locked:
+                actions.append(HotkeyAction("stop", when))
+                self.machine.reset()
+            self.shortcuts.forget_keys()
+            self.machine.forget_keys()
+        return actions
+
+    def _tell(self, trouble: str) -> None:
+        """Let the user know once that the keys aren't heard; "" when they are again."""
+
+        if trouble and trouble != self._told and self.trouble is not None:
+            # On its own thread: showing it can take a moment, and this one serves the keys.
+            threading.Thread(target=self.trouble, args=(trouble,), daemon=True).start()
+        self._told = trouble
 
     def _interrupt(self) -> None:
         """Wake run_forever() so it notices the stop request."""
@@ -703,6 +874,16 @@ class HotkeyListener:
         with self._lock:
             self.hold_key = normalized
             self.machine.set_hold_key(normalized)
+
+    def set_talk_button(self, button: str | None) -> None:
+        """The mouse button that also talks: "back", "forward", or anything else for none."""
+        with self._lock:
+            self.machine.set_talk_button(TALK_BUTTONS.get(button or ""))
+
+    @property
+    def talk_button_reaches_apps(self) -> bool:
+        """The app in front gets the button's own meaning too (a browser goes back)."""
+        return False
 
     def set_shortcuts(self, shortcuts: dict[str, str]) -> None:
         """Transform name -> shortcut: the ones to react to from now on."""
@@ -717,8 +898,16 @@ class HotkeyListener:
     def reset_recording(self) -> None:
         """Sync the hold-key state after a recording ended without the keys (overlay, CLI)."""
         with self._lock:
+            self._began = False
             self.machine.reset()
             self.shortcuts.cancel()
+
+    def wait_for_release(self) -> None:
+        """Return once no modifier used as the talk key is down. On Linux a simulated Ctrl+V
+        would be pressed together with it, or let go of it for the recording it holds."""
+
+        while self.running and self.machine.holds_modifier:
+            time.sleep(self.poll_seconds)
 
     def begin_capture(self, timeout_seconds: float = 8) -> dict[str, str]:
         with self._lock:
@@ -747,6 +936,13 @@ class HotkeyListener:
             if self._observed_recommendation:
                 return self._observed_recommendation
             return recommended_hold_binding(self._keymap)
+
+    def _until_tick(self) -> float:
+        """How long to wait for a key before the next _tick(): a moment while a press or a key
+        capture is timed, longer when only another key can change anything."""
+
+        timing = self.machine.waiting or self.shortcuts.active or self._capture_state == "waiting"
+        return self.poll_seconds if timing else max(self.poll_seconds, IDLE_POLL_SECONDS)
 
     def _tick(self) -> None:
         with self._lock:
@@ -892,14 +1088,51 @@ class HotkeyListener:
 
     def _emit(self, actions: Iterable[HotkeyAction]) -> None:
         for action in actions:
-            try:
-                self.callback(action.command)
-            except Exception:
-                LOG.exception("Hotkey callback failed for %s", action.command)
+            if self._worker is not None:
+                self._actions.put(action)
+            else:
+                self._do(action)
+
+    def _work(self, actions: queue.SimpleQueue[HotkeyAction | None]) -> None:
+        """Do what the keys say, one thing at a time and in order, off the key thread."""
+
+        while (action := actions.get()) is not None:
+            self._do(action)
+
+    def _do(self, action: HotkeyAction) -> None:
+        if action.command in _ENDS_A_RECORDING and not self._began:
+            # The release (or Esc) after a start that was refused, or after something else
+            # ended the recording: a meeting it was refused beside must carry on.
+            return
+        begins = action.command in _BEGINS_A_RECORDING
+        if begins:
+            self._began = True
+        self.current = action
+        try:
+            answer = self.callback(action.command)
+        except Exception:
+            LOG.exception("Hotkey callback failed for %s", action.command)
+            answer = False
+        finally:
+            self.current = None
+        if begins and answer is False:
+            self._began = False
+            with self._lock:
+                self.machine.refused(action.when)
+        elif action.command in {"stop", "cancel"}:
+            self._began = False
 
 
 class XInputHotkeyListener(HotkeyListener):
-    """Listen to X11 key events from xinput and call back with hotkey actions."""
+    """Listen to X11 key events from xinput and call back with hotkey actions.
+
+    xinput is started again if it ends by itself. The X server is asked beside it (x11_keys.py)
+    whether a held key is still down, and for the mouse button that talks.
+    """
+
+    RETRY_SECONDS = (2.0, 30.0)  # before xinput is started again: the first wait, the longest
+    # xinput lists the devices before it finds that another program has the keyboard, and ends.
+    SETTLED_SECONDS = 0.3
 
     def __init__(
         self,
@@ -909,29 +1142,55 @@ class XInputHotkeyListener(HotkeyListener):
         xinput_command: tuple[str, ...] = ("xinput", "test-xi2", "--root"),
         poll_seconds: float = 0.02,
         capture_modifier_debounce_seconds: float = DEFAULT_CAPTURE_MODIFIER_DEBOUNCE_SECONDS,
+        talk_button: str | None = None,
     ) -> None:
         super().__init__(
             callback,
             hold_key=hold_key,
             poll_seconds=poll_seconds,
             capture_modifier_debounce_seconds=capture_modifier_debounce_seconds,
+            talk_button=talk_button,
         )
         self.xinput_command = xinput_command
         self._process: subprocess.Popen[bytes] | None = None
+        self._hearing = False
+        self._server: Any = None  # x11_keys.XKeys, on the listener's thread
+        self._taken = ""  # the mouse button Talkies has asked the X server for
+
+    @property
+    def running(self) -> bool:
+        return super().running and self._hearing
 
     def _interrupt(self) -> None:
         if self._process and self._process.poll() is None:
             self._process.terminate()
 
     def run_forever(self) -> None:
-        # xinput's errors go to a file, read if it stops: a pipe nobody reads could fill.
-        with tempfile.TemporaryFile() as errors:
-            self._listen(errors)
+        wait, longest = self.RETRY_SECONDS
+        while not self._stop.is_set():
+            began = time.monotonic()
+            # xinput's errors go to a file, read if it stops: a pipe nobody reads could fill.
+            with tempfile.TemporaryFile() as errors:
+                again = self._listen(errors)
+            self._hearing = False
+            if not again or self._stop.is_set():
+                return
+            self._emit(self._deaf(time.monotonic()))
+            if time.monotonic() - began > longest:
+                wait = self.RETRY_SECONDS[0]  # it had been working
+            self._stop.wait(wait)
+            wait = min(wait * 2, longest)
 
-    def _listen(self, errors: Any) -> None:
+    def _listen(self, errors: Any) -> bool:
+        """Until told to stop, or xinput ends. Whether it is worth starting again."""
+
+        from .held_keys import HoldWatch
+        from .x11_keys import XKeys
+
         keymap = resolve_keymap()
         with self._lock:
             self._keymap = keymap
+            self._pressed.clear()
         if not _binding_found_in_keymap(self.hold_key, keymap):
             LOG.warning("Hold key %s was not found in the X11 keymap", self.hold_key)
         try:
@@ -943,38 +1202,97 @@ class XInputHotkeyListener(HotkeyListener):
             )
         except FileNotFoundError:
             LOG.warning("xinput is not installed; hold hotkey listener is disabled")
-            return
+            return False
         if self._process.stdout is None:
-            return
+            return False
+        self._server = XKeys.open()
+        watch = HoldWatch(self._server.down) if self._server else None
+        self._taken = ""
+        selector = selectors.DefaultSelector()
         try:
             parser = XInputEventParser(keymap=keymap, include_unknown=True)
-            selector = selectors.DefaultSelector()
             selector.register(self._process.stdout, selectors.EVENT_READ)
+            if self._server:
+                selector.register(self._server, selectors.EVENT_READ)
             pending = b""
+            spoke: float | None = None  # when xinput first wrote anything
             while not self._stop.is_set() and self._process.poll() is None:
-                for key, _mask in selector.select(timeout=self.poll_seconds):
+                if spoke is not None and time.monotonic() - spoke >= self.SETTLED_SECONDS:
+                    self._now_hearing()
+                self._take_button()
+                for key, _mask in selector.select(timeout=self._until_tick()):
+                    if key.fileobj is self._server:
+                        continue
                     chunk = os.read(key.fd, 65536)
                     if not chunk:
                         break
+                    if spoke is None:
+                        spoke = time.monotonic()
                     pending += chunk
                     while b"\n" in pending:
                         line, pending = pending.split(b"\n", 1)
                         event = parser.feed_line(line.decode("utf-8", errors="replace"))
                         if event:
+                            self._now_hearing()
                             self._handle_event(event)
+                if self._server:
+                    self._hear_button()
+                    self._release_unheard(watch)
                 self._tick()
         finally:
             selector.close()
+            if self._server:
+                self._server.close()
+                self._server = None
             if self._process.poll() is None:
                 self._process.terminate()
             code = self._process.wait(timeout=1)
             if not self._stop.is_set():
-                self._log_stopped(code, errors)
+                self._tell(self._log_stopped(code, errors))
+        return True
 
-    @staticmethod
-    def _log_stopped(code: int | None, errors: Any) -> None:
-        """xinput stopped by itself: the keys no longer work, so say why. BadAccess is another
-        program already listening to the whole screen (often another Talkies)."""
+    def _now_hearing(self) -> None:
+        if not self._hearing:
+            self._hearing = True
+            self._tell("")
+
+    def _take_button(self) -> None:
+        """Ask the X server for the mouse button that talks, once, when the setting changes."""
+
+        from .x11_keys import BUTTON_NUMBERS
+
+        wanted = self.machine.talk_button or ""
+        if wanted == self._taken or not self._server:
+            return
+        self._taken = wanted
+        if not self._server.take_button(BUTTON_NUMBERS.get(wanted, 0)):
+            self._tell("Another program has the mouse button you chose to talk with")
+
+    def _hear_button(self) -> None:
+        for kind, _number in self._server.button_moves():
+            if self._taken:
+                self._handle_event(KeyEvent(kind, self._taken, time.monotonic()))
+
+    def _release_unheard(self, watch: Any) -> None:
+        """Let go of the keys the X server says are up, though xinput never said so (an app that
+        grabs the keyboard hides their release)."""
+
+        with self._lock:
+            heeded = self.machine.recording or self.machine.waiting or self.shortcuts.active
+            held = {
+                event.keycode: event
+                for event in self._pressed.values()
+                if heeded and event.keycode is not None and event.key != self._taken
+            }
+        for keycode in watch.look(held):
+            LOG.info("A key was let go without xinput hearing of it: released now")
+            key = held[keycode].key
+            self._handle_event(KeyEvent(KEY_RELEASE, key, time.monotonic(), keycode))
+
+    def _log_stopped(self, code: int | None, errors: Any) -> str:
+        """xinput stopped by itself: the keys no longer work, so say why, once for as long as it
+        stays so. BadAccess is another program already listening to the whole screen (often
+        another Talkies)."""
 
         errors.seek(0)
         said = errors.read().decode("utf-8", errors="replace").strip().splitlines()
@@ -985,9 +1303,12 @@ class XInputHotkeyListener(HotkeyListener):
             if any("BadAccess" in line for line in said)
             else ""
         )
-        LOG.warning(
-            "The talk key and shortcuts stopped working: xinput ended (%s).%s", reason, hint
-        )
+        words = hint.strip() or f"X11's key listener stopped ({reason}). Talkies is trying again."
+        if words != self._told:
+            LOG.warning(
+                "The talk key and shortcuts stopped working: xinput ended (%s).%s", reason, hint
+            )
+        return words
 
 
 def resolve_keymap() -> dict[int, tuple[str, ...]]:

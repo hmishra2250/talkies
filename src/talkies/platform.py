@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import contextlib
+import os
 import sys
 
 IS_MACOS = sys.platform == "darwin"
@@ -13,3 +15,12 @@ def python_command(module: str, *args: str, python: str | None = None) -> list[s
 
     flags = "-IB" if sys.flags.dont_write_bytecode else "-I"
     return [python or sys.executable, flags, "-m", module, *args]
+
+
+def give_way(niceness: int) -> None:
+    """Run this process below the others. Work that couldn't be put lower is done all the same:
+    macOS refuses it to a process that is already at the very lowest."""
+
+    if hasattr(os, "nice"):
+        with contextlib.suppress(OSError):
+            os.nice(niceness)

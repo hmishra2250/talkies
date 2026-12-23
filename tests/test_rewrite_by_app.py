@@ -206,6 +206,28 @@ def test_history_puts_a_rewrite_back_as_said_and_rewrites_it_again(
     assert _row(instance, transcript_id)[0]["text"] == "THE BUILD IS GREEN"
 
 
+def test_a_rewrite_that_ends_late_leaves_what_changed_meanwhile(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """The recording was transcribed again, or the text corrected, while the model wrote."""
+
+    instance = service(tmp_path, monkeypatch)
+    instance.config.transforms = {"Slack": SLACK}
+    _model(monkeypatch)
+    transcript_id = _dictate(instance, monkeypatch)["transcript_id"]
+
+    def rewrite(_app, text, **_kwargs):
+        instance.store.update_text(transcript_id, "The build is red.")
+        return transforms.Rewrite("the build is green, again", {"original": text})
+
+    monkeypatch.setattr(instance, "_rewrite_for_app", rewrite)
+    late = instance.handle(
+        {"command": "transform_transcript", "transcript_id": transcript_id, "action": "retry"}
+    )
+    assert late["ok"] is False and "changed meanwhile" in late["error"]
+    assert _row(instance, transcript_id)[0]["text"] == "The build is red."
+
+
 def test_history_refuses_a_dictation_that_was_not_rewritten(tmp_path: Path, monkeypatch) -> None:
     instance = service(tmp_path, monkeypatch)
     done = _dictate(instance, monkeypatch)
@@ -384,3 +406,20 @@ def test_with_the_check_off_whatever_the_model_wrote_is_pasted(tmp_path: Path, m
     assert load_config().behavior.check_edits is False
     _model(monkeypatch, ANSWERED)
     assert _dictate(instance, monkeypatch)["text"] == ANSWERED
+
+
+def test_an_app_whose_instruction_asks_for_a_reply_is_recorded_as_unchecked(
+    tmp_path: Path, monkeypatch
+) -> None:
+    instance = service(tmp_path, monkeypatch)
+    instance.config.transforms = {"Slack": "Write a reply to this message."}
+    _model(monkeypatch, "Thanks, Tuesday works for me.")
+    done = _dictate(instance, monkeypatch, said="Can we meet on Tuesday?")
+    assert done["text"] == "Thanks, Tuesday works for me."
+    record = _row(instance, done["transcript_id"])[1]["transform"]
+    assert record["guessed"] == "new" and "guard" not in record
+    # An instruction that edits is checked, and says nothing.
+    instance.config.transforms = {"Slack": SLACK}
+    _model(monkeypatch)
+    done = _dictate(instance, monkeypatch)
+    assert "guessed" not in _row(instance, done["transcript_id"])[1]["transform"]

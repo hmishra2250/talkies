@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 import re
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from datetime import datetime
 from typing import Any
 
@@ -75,18 +75,12 @@ def _clean(item: str) -> str:
     return " ".join(item.split())
 
 
-def sections(summary: str) -> dict[str, list[tuple[str, bool]]]:
-    """Decisions and action items in a write-up: {"decisions": [(text, done)], "actions": ...}.
+def _items(summary: str) -> Iterator[tuple[int, str | None, str, bool | None]]:
+    """The items of a write-up, in order: (line number, "decisions" | "actions" | None for any
+    other section, the text, whether it is ticked or None without a checkbox)."""
 
-    A heading is a Markdown heading, a bold line ("**Decisions**"), or a label line
-    ("Decisions:"); the items are the bullets under it until the next heading. With no action
-    items heading, any "- [ ]" checklist line counts as one.
-    """
-
-    found: dict[str, list[tuple[str, bool]]] = {"decisions": [], "actions": []}
     current: str | None = None
-    loose: list[tuple[str, bool]] = []
-    for line in summary.splitlines():
+    for number, line in enumerate(summary.splitlines()):
         if not line.strip():
             continue
         bullet = _BULLET.match(line)
@@ -104,23 +98,62 @@ def sections(summary: str) -> dict[str, list[tuple[str, bool]]]:
             )
             rest = _clean(rest)
             if current is not None and rest and rest.casefold().rstrip(".") not in NOTHING:
-                found[current].append((rest, False))
+                yield number, current, rest, None
             continue
         item = bullet.group(1).strip()
-        done = False
+        done = None
         box = _CHECKBOX.match(item)
         if box:
             done, item = box.group(1) in "xX", box.group(2)
         item = _clean(item)
         if not item or item.casefold().rstrip(".") in NOTHING or item.casefold() in NOTHING:
             continue
-        if current is not None:
-            found[current].append((item, done))
-        elif box:
-            loose.append((item, done))
-    if not found["actions"]:
-        found["actions"] = loose
-    return found
+        yield number, current, item, done
+
+
+def _actions(items: list[tuple[int, str | None, str, bool | None]]) -> list[tuple[int, str, bool]]:
+    """The action items among ``_items``: those under a heading for them, or without one, any
+    checklist line that isn't under Decisions."""
+
+    under = [(number, text, bool(done)) for number, kind, text, done in items if kind == "actions"]
+    return under or [
+        (number, text, done)
+        for number, kind, text, done in items
+        if kind is None and done is not None
+    ]
+
+
+def sections(summary: str) -> dict[str, list[tuple[str, bool]]]:
+    """Decisions and action items in a write-up: {"decisions": [(text, done)], "actions": ...}.
+
+    A heading is a Markdown heading, a bold line ("**Decisions**"), or a label line
+    ("Decisions:"); the items are the bullets under it until the next heading. With no action
+    items heading, any "- [ ]" checklist line counts as one.
+    """
+
+    items = list(_items(summary))
+    return {
+        "decisions": [(text, bool(done)) for _n, kind, text, done in items if kind == "decisions"],
+        "actions": [(text, done) for _n, text, done in _actions(items)],
+    }
+
+
+def tick(summary: str, text: str, done: bool = True) -> str | None:
+    """The write-up with the action item ``text`` ticked, or unticked: "- [ ] Ana: send it"
+    becomes "- [x] Ana: send it", and a plain bullet gains a box. None when no bullet says it
+    any more (the meeting was written up again since)."""
+
+    lines = summary.splitlines(keepends=True)
+    for number, item, _done in _actions(list(_items(summary))):
+        bullet = _BULLET.match(lines[number].rstrip("\r\n"))
+        if bullet is None or item.casefold() != text.casefold():
+            continue
+        box = _CHECKBOX.match(bullet.group(1).strip())
+        body = box.group(2) if box else bullet.group(1).strip()
+        head, tail = lines[number][: bullet.start(1)], lines[number][bullet.end(1) :]
+        lines[number] = f"{head}[{'x' if done else ' '}] {body}{tail}"
+        return "".join(lines)
+    return None
 
 
 def _people_of(metadata: dict[str, Any]) -> tuple[set[str], set[str]]:

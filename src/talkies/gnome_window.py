@@ -1237,6 +1237,8 @@ def _application():  # noqa: C901 - the window is one piece of UI
             manager = self.web.get_user_content_manager()
             manager.register_script_message_handler("talkies", None)
             manager.connect("script-message-received::talkies", self.on_message)
+            manager.register_script_message_handler("talkiesSave", None)
+            manager.connect("script-message-received::talkiesSave", self.on_save)
             self.web.connect("decide-policy", self.on_policy)
             self.web.connect("load-failed", self.on_load_failed)
             self.web.connect("web-process-terminated", lambda *_: self.bridge.load())
@@ -1405,6 +1407,39 @@ def _application():  # noqa: C901 - the window is one piece of UI
             except (TypeError, ValueError):
                 return
             self.bridge.receive(body)
+
+        def on_save(self, _manager, value) -> None:
+            """A transcript to save as a file (History, Save as), where the user says."""
+
+            try:
+                body = json.loads(value.to_json(0))
+                name, text = str(body["name"]), str(body["text"])
+            except (KeyError, TypeError, ValueError):
+                return
+
+            def saved(file, result) -> None:
+                try:
+                    file.replace_contents_finish(result)
+                    message = f"Saved {file.get_basename()}"
+                except GLib.Error as exc:
+                    message = exc.message
+                self.toasts.add_toast(Adw.Toast(title=message, use_markup=False))
+
+            def chosen(dialog, result) -> None:
+                try:
+                    file = dialog.save_finish(result)
+                except GLib.Error:  # closed without choosing
+                    return
+                file.replace_contents_bytes_async(
+                    GLib.Bytes.new(text.encode("utf-8")),
+                    None,
+                    False,
+                    Gio.FileCreateFlags.NONE,
+                    None,
+                    saved,
+                )
+
+            Gtk.FileDialog(initial_name=name).save(self, None, chosen)
 
         def on_policy(self, _web, decision, kind) -> bool:
             if kind not in (

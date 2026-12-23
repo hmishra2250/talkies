@@ -178,6 +178,32 @@ def with_model(note: str, model: str) -> str:
     return note[: block.start(1)] + "".join(kept) + note[block.end(1) :]
 
 
+AUDIO_FACT = "- Audio: "
+
+
+def without_audio(note: str, audio_path: str) -> str:
+    """The note without "- Audio: `<path>`" among its facts, once that recording is deleted.
+    Only that exact line, and only there: anything the user wrote stays."""
+
+    block = _FACTS.match(note)
+    line = f"{AUDIO_FACT}`{audio_path}`\n"
+    if block is None or line not in block.group(1).splitlines(keepends=True):
+        return note
+    facts = "".join(fact for fact in block.group(1).splitlines(keepends=True) if fact != line)
+    return note[: block.start(1)] + facts + note[block.end(1) :]
+
+
+def forget_audio(path: Path, audio_path: str) -> None:
+    """Take a deleted recording's line out of its note. A note moved, deleted or not writable is
+    left alone: the recording is gone either way."""
+
+    with contextlib.suppress(OSError, UnicodeDecodeError), lock(path):
+        note = path.read_text(encoding="utf-8")
+        changed = without_audio(note, audio_path)
+        if changed != note:
+            write(path, changed)
+
+
 def create(directory: Path, stem: str, content: str) -> Path:
     """A new note, ``<stem>.md``, or ``<stem>-2.md``... when that name is taken (two recordings
     saved in the same second): never written over another item's note."""

@@ -5,11 +5,10 @@
 
 S.move = { apps: null, busy: "", found: null, on: {}, undoing: "", error: "", done: "" };
 
-const MOVE_ONE = { words: "word", replacements: "replacement", snippets: "snippet", styles: "style", transforms: "prompt", dictations: "dictation", notes: "file", meetings: "meeting", audio: "recording" };
+const MOVE_ONE = { words: "word", replacements: "replacement", snippets: "snippet", styles: "style", modes: "mode", apps: "app", dictations: "dictation", notes: "file", meetings: "meeting", audio: "recording" };
 const MOVE_WHAT = {
   words: "Spelled your way",
-  styles: "How dictations read in an app",
-  transforms: "Off until you run one by its name, under Transforms",
+  styles: "How dictations read in an app. They’re listed under Style by app",
   dictations: "In History and Insights, at the time you said them",
   notes: "In Voice notes, with the file’s name",
   meetings: "With speakers, notes and summaries. An assistant you’ve connected can read them, like any meeting",
@@ -37,7 +36,7 @@ function moveGroup() {
   const state = m.error ? `<p class="form-state err" role="alert">${esc(m.error)}</p>` : m.done ? `<p class="form-state" role="status">${esc(m.done)}</p>` : "";
   if (state) rows.push(`<div class="move-state">${state}</div>`);
   rows[0] = rows[0].replace('<div class="fr', '<div id="move-from" class="fr');
-  return ["Move from another app", rows, "Nothing is changed in the other app, and nothing leaves this computer. For a folder from another computer, or a dictionary in a CSV or JSON file, run <code>talkies import --help</code> in a terminal."];
+  return ["Move from another app", rows, "Nothing is changed in the other app, and importing sends nothing anywhere. For a folder from another computer, or a dictionary in a CSV or JSON file, run <code>talkies import --help</code> in a terminal."];
 }
 
 function moveAppRow(app, m) {
@@ -69,24 +68,26 @@ function movePreviewRows(m) {
   const found = m.found;
   const busy = m.busy === found.app;
   const fresh = found.kinds.filter((kind) => kind.new);
-  const past = found.kinds.some((kind) => ["dictations", "notes", "meetings"].includes(kind.key) && m.on[kind.key]);
+  // Recordings go with their transcripts, and apps with their modes: with none of those coming
+  // over, there is nothing for them to go with.
+  const past = ["dictations", "notes", "meetings"].some((key) => m.on[key]);
+  const alone = (key) => (key === "audio" && !past) || (key === "apps" && !m.on.modes);
   const rows = [
     `<div class="fr"><span><b>${esc(found.name)}</b><span class="s">${fresh.length ? "Choose what to bring over" : found.kinds.length ? "Everything it has is already here" : "Nothing in it that Talkies can keep"}</span></span></div>`,
   ];
   for (const kind of fresh) {
-    const what = [kind.bytes ? moveSize(kind.bytes) : "", MOVE_WHAT[kind.key] || ""].filter(Boolean).join(". ");
+    const what = [kind.bytes ? moveSize(kind.bytes) : "", kind.note || MOVE_WHAT[kind.key] || ""].filter(Boolean).join(". ");
     const already = kind.already ? `${fmt(kind.already)} more already here` : "";
     const lines = [what, already].filter(Boolean).join(". ");
-    // Audio goes with its transcript: with none of those coming over, there is nothing to copy.
-    const off = busy || (kind.key === "audio" && !past);
+    const off = busy || alone(kind.key);
     rows.push(
-      `<div class="fr move-kind"><span><b>${moveCount(kind.key, kind.new)}</b>${lines ? `<span class="s">${esc(lines)}</span>` : ""}${kind.samples.map((line) => `<span class="s eg">${esc(line)}</span>`).join("")}</span><button type="button" class="sw" role="switch" aria-checked="${Boolean(m.on[kind.key]) && !(kind.key === "audio" && !past)}" aria-label="Bring over ${moveCount(kind.key, kind.new)}" data-action="move-kind" data-key="${esc(kind.key)}"${off ? " disabled" : ""}><span></span></button></div>`,
+      `<div class="fr move-kind"><span><b>${moveCount(kind.key, kind.new)}</b>${lines ? `<span class="s">${esc(lines)}</span>` : ""}${kind.samples.map((line) => `<span class="s eg">${esc(line)}</span>`).join("")}</span><button type="button" class="sw" role="switch" aria-checked="${Boolean(m.on[kind.key]) && !alone(kind.key)}" aria-label="Bring over ${moveCount(kind.key, kind.new)}" data-action="move-kind" data-key="${esc(kind.key)}"${off ? " disabled" : ""}><span></span></button></div>`,
     );
   }
   if (found.left.length) {
     rows.push(`<details class="move-left"${m.left ? " open" : ""}><summary data-action="move-left">What stays behind <span class="s">${fmt(found.left.length)}</span></summary><ul>${found.left.map((line) => `<li>${esc(line)}</li>`).join("")}</ul></details>`);
   }
-  const some = fresh.some((kind) => kind.key !== "audio" && m.on[kind.key]);
+  const some = fresh.some((kind) => !["audio", "apps"].includes(kind.key) && m.on[kind.key]);
   const go = fresh.length ? `<button type="button" class="btn pri" data-action="move-apply"${busy || !some ? " disabled" : ""}>${busy ? "Importing…" : "Import"}</button>` : "";
   rows.push(`<div class="fr"><span class="s">${fresh.length ? "You can take it out again from here" : ""}</span><span class="acts" style="margin:0">${go}<button type="button" class="btn" data-action="move-cancel"${busy ? " disabled" : ""}>${fresh.length ? "Cancel" : "Close"}</button></span></div>`);
   return rows;
@@ -143,7 +144,7 @@ async function moveAction(action, target) {
       Object.assign(m, { found: null, undoing: some ? key : "", done: some ? "" : `Nothing from ${response.name} that you’ve worked on is left.` });
     });
   } else if (action === "move-apply") {
-    const kinds = m.found.kinds.filter((kind) => kind.new && m.on[kind.key]).map((kind) => kind.key);
+    const kinds = m.found.kinds.filter((kind) => kind.new && m.on[kind.key] && (kind.key !== "apps" || m.on.modes)).map((kind) => kind.key);
     await moveAsk(m.found.app, moveSend("apply", m.found.app, { kinds }), (response) => {
       moved(response, `Imported from ${response.name}: ${moveCounts(response.added) || "nothing new"}.`);
     });

@@ -7,7 +7,8 @@ function updateShortcuts() {
   if (!keys) return;
   const binding = S.hotkey?.binding || S.service?.hold_key || (mac() ? "Fn" : "Control_R");
   const first = binding.split("+")[0];
-  const rows = [["Hold to dictate", "Speak while held; let go to paste", caps(binding), ""]];
+  const button = { back: "back", forward: "forward" }[S.settings?.options?.talk_button];
+  const rows = [["Hold to dictate", `Speak while held; let go to paste${button ? `. The mouse’s ${button} button does the same` : ""}`, caps(binding), ""]];
   if (mac()) {
     rows.push(
       ["Hands-free", `Keeps listening until you press ${describeBinding(binding)} again`, caps([first, "space"]), ""],
@@ -57,7 +58,7 @@ function updateShortcuts() {
       <div class="talk-key">
         ${
           presets.length
-            ? `<select class="field" data-input="preset" aria-label="Choose a key"><option value="">Choose a key</option>${presets
+            ? `<select class="field sel" data-input="preset" aria-label="Choose a key"><option value="">Choose a key</option>${presets
                 .map((p) => (typeof p === "string" ? [p, p] : [p.binding, p.label || p.binding]))
                 .map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`)
                 .join("")}</select>`

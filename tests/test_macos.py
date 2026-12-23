@@ -223,6 +223,27 @@ def test_escape_declines_a_question_and_only_while_one_is_up() -> None:
     assert listener._on_event(macos._KEY_DOWN, ESCAPE, 0, False) is False
 
 
+def test_escape_leaves_a_held_dictation_and_still_reaches_the_app() -> None:
+    actions: list[str] = []
+    listener = macos.MacHotkeyListener(actions.append)
+    held, asked = [True], [True]
+    listener.held_up, listener.question_up = lambda: held[0], lambda: asked[0]
+    assert listener._on_event(macos._KEY_DOWN, ESCAPE, 0, False) is True  # the question's
+    assert listener._on_event(macos._KEY_UP, ESCAPE, 0, False) is True
+    asked[0] = False
+    assert listener._on_event(macos._KEY_DOWN, ESCAPE, CONTROL_COMMAND, False) is False
+    listener._on_event(macos._KEY_UP, ESCAPE, CONTROL_COMMAND, False)
+    drain_all(listener)
+    assert actions == ["decline_question"]
+    assert listener._on_event(macos._KEY_DOWN, ESCAPE, 0, False) is False
+    assert listener._on_event(macos._KEY_DOWN, ESCAPE, 0, True) is False  # a repeat says nothing
+    assert listener._on_event(macos._KEY_UP, ESCAPE, 0, False) is False
+    held[0] = False
+    listener._on_event(macos._KEY_DOWN, ESCAPE, 0, False)
+    drain_all(listener)
+    assert actions == ["decline_question", "leave_held"]
+
+
 def test_lone_fn_is_hidden_from_the_system_when_it_is_the_hold_key() -> None:
     actions: list[str] = []
     listener = macos.MacHotkeyListener(actions.append)
@@ -394,7 +415,7 @@ class FakeMac:
         monkeypatch.setattr(injector, "_mac_restore_pasteboard", self.restore)
         self.count = 0
 
-    def write(self, text: str) -> bool:
+    def write(self, text: str, *, temporary: bool = False) -> bool:
         self.writes.append(text)
         self.clipboard = text
         self.count += 1
@@ -455,7 +476,7 @@ def test_mac_paste_without_accessibility_is_a_permission_error(monkeypatch) -> N
 def test_mac_undo_sends_command_z(monkeypatch) -> None:
     FakeMac().install(monkeypatch)
     undos: list[bool] = []
-    monkeypatch.setattr(macos, "send_undo", lambda: undos.append(True))
+    monkeypatch.setattr(macos, "send_undo", lambda: undos.append(True) or True)
     injector.TextInjector().undo()
     assert undos == [True]
 
@@ -471,8 +492,9 @@ def test_undo_and_paste_post_command_key_codes(monkeypatch) -> None:
     sent: list[int] = []
     monkeypatch.setattr(macos, "_send_command_key", sent.append)
     macos.send_paste()
+    macos.send_copy()
     macos.send_undo()
-    assert sent == [9, 6]  # kVK_ANSI_V, kVK_ANSI_Z
+    assert sent == [9, 8, 6]  # kVK_ANSI_V, _C and _Z: a US keyboard
 
 
 def test_open_accessibility_settings_opens_the_privacy_pane() -> None:
@@ -487,24 +509,24 @@ def test_control_command_m_pastes_the_meeting_so_far() -> None:
     actions: list[str] = []
     listener = macos.MacHotkeyListener(actions.append)
     flags = CONTROL_COMMAND | 0x8 | 0x1
-    assert listener._on_event(macos._KEY_DOWN, macos._M_KEYCODE, flags, False) is True
-    assert listener._on_event(macos._KEY_UP, macos._M_KEYCODE, 0, False) is True
+    assert listener._on_event(macos._KEY_DOWN, 46, flags, False) is True
+    assert listener._on_event(macos._KEY_UP, 46, 0, False) is True
     drain_all(listener)
     assert actions == ["paste_context"]
     # Command+M (minimise) is not touched.
-    assert listener._on_event(macos._KEY_DOWN, macos._M_KEYCODE, 0x100000, False) is False
+    assert listener._on_event(macos._KEY_DOWN, 46, 0x100000, False) is False
 
 
 def test_control_command_l_shows_or_hides_the_live_panel() -> None:
     actions: list[str] = []
     listener = macos.MacHotkeyListener(actions.append)
-    assert listener._on_event(macos._KEY_DOWN, macos._L_KEYCODE, CONTROL_COMMAND, False) is True
-    assert listener._on_event(macos._KEY_UP, macos._L_KEYCODE, 0, False) is True
+    assert listener._on_event(macos._KEY_DOWN, 37, CONTROL_COMMAND, False) is True
+    assert listener._on_event(macos._KEY_UP, 37, 0, False) is True
     drain_all(listener)
     assert actions == ["live_panel"]
     # Command+L (an address bar, a Go to Line) is not touched.
-    assert listener._on_event(macos._KEY_DOWN, macos._L_KEYCODE, 0x100000, False) is False
-    assert macos.mac_key_name(macos._L_KEYCODE) == "l"
+    assert listener._on_event(macos._KEY_DOWN, 37, 0x100000, False) is False
+    assert macos.mac_key_name(37) == "l"
 
 
 N_KEY = 45

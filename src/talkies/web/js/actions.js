@@ -2,8 +2,10 @@
 
 /* ---------- actions ---------- */
 
-async function openItem(id) {
+// ``at``: the line to show it at (a citation's): { start, end, speaker, quote, kind }.
+async function openItem(id, at = null) {
   const shown = S.hist.filter === "all" && !S.hist.query && S.hist.loaded && !S.hist.stale;
+  S.at = at && { ...at, id, fresh: true };
   S.sel = id;
   S.hist.filter = "all";
   S.hist.query = "";
@@ -137,11 +139,33 @@ async function deleteItem(item) {
   });
 }
 
+// This meeting becomes the end of the one before it, whose title, notes and place it keeps.
+async function joinParts(id, first) {
+  if (S.busy.has(id)) return;
+  S.busy.add(id);
+  updatePage();
+  try {
+    await sendJson("/api/meeting/join", "POST", { transcript_id: id });
+    S.meetings = null;
+    S.insights.clear();
+    showToast("Joined with the part before it");
+    S.busy.delete(id);
+    S.hist.stale = true; // the list still has the two
+    await openItem(first);
+    await loadStats();
+  } catch (error) {
+    showToast(error.message, "error");
+  } finally {
+    S.busy.delete(id);
+    updatePage();
+  }
+}
+
 async function retry(item) {
   await withBusy(item, async () => {
     let response;
     try {
-      response = await sendJson(`/api/transcripts/${item.id}/retry`, "POST", {});
+      response = await sendJson(`/api/transcripts/${item.id}/retry`, "POST", { shown: item.shown });
     } catch (error) {
       try {
         const latest = await getJson(`/api/transcripts/${item.id}`);
@@ -223,6 +247,7 @@ function captureDone(capture) {
   if (capture.binding) {
     const input = nodes.page.querySelector('[data-input="binding"]');
     if (input) input.value = capture.binding;
+    S.capturedKey = capture.binding; // setup uses it at once
     S.capture = `Detected ${describeBinding(capture.binding)}. Save to use it.`;
     return true;
   }

@@ -1,7 +1,8 @@
 """The names of the project in front: what project_terms.py spells dictation with.
 
-Given a directory inside a git repository: the files and folders git tracks, the identifiers in
-its recently changed source, its branches and its packages.
+Given a directory inside a git repository: the files and folders git tracks, its branches and its
+packages, and only where the user allowed that too, the identifiers in its recently changed source.
+Which folders may be read at all is project_words.py's.
 
 Everything is local. ``git ls-files`` says what is tracked; ignored files, symbolic links, files
 that may hold secrets, and anything outside the repository are never opened. Nothing is kept but
@@ -23,6 +24,7 @@ import tempfile
 import threading
 import time
 import tomllib
+from collections.abc import Callable
 from functools import lru_cache
 from pathlib import Path
 
@@ -41,7 +43,7 @@ SCAN_SECONDS = 3.0  # and at most this long, in the background
 GIT_SECONDS = 5.0
 STALE_SECONDS = 60.0  # names older than this are read again, only the files that changed
 PROJECTS_KEPT = 20  # cached projects; the one used longest ago goes first
-VERSION = 1
+VERSION = 2
 
 # Never opened, and left out by name too.
 _SECRET = re.compile(
@@ -226,9 +228,10 @@ def _packages(root: Path, tracked: set[str]) -> set[str]:
 Seen = dict[str, tuple[int, int, frozenset[str]]]  # path -> (mtime, size, its identifiers)
 
 
-def read_project(root: Path, seen: Seen | None = None) -> list[Name]:
-    """The project's names, the newest and rarest first. ``seen`` carries what earlier readings
-    found in each file, so that only the files changed since are opened again."""
+def read_project(root: Path, seen: Seen | None = None, *, code: bool = False) -> list[Name]:
+    """The project's names, the newest and rarest first. Source files are opened only for
+    ``code``, their identifiers; ``seen`` carries what earlier readings found in each, so that
+    only the files changed since are opened again."""
 
     started = time.monotonic()
     seen = {} if seen is None else seen
@@ -243,7 +246,7 @@ def read_project(root: Path, seen: Seen | None = None) -> list[Name]:
     source = [
         path
         for path in newest
-        if os.path.splitext(path)[1].lower() in SOURCE_ENDINGS and path not in ignored
+        if code and os.path.splitext(path)[1].lower() in SOURCE_ENDINGS and path not in ignored
     ]
     inside: dict[str, bool] = {}
     counts: dict[str, int] = {}
@@ -291,77 +294,85 @@ class ProjectNames:
     def __init__(self, folder: Path | None = None) -> None:
         self.folder = folder or state_dir() / "projects"
         self._lock = threading.Lock()
-        self._projects: dict[Path, tuple[float, Project]] = {}
+        # By the root, with whether identifiers were read: names are never kept from a reading
+        # that was allowed more than the present one.
+        self._projects: dict[tuple[Path, bool], tuple[float, Project]] = {}
         self._seen: dict[Path, Seen] = {}
-        self._reading: set[Path] = set()
+        self._reading: set[tuple[Path, bool]] = set()
+        self._cleared = 0  # a reading that began before a clear is not kept
 
-    def get(self, directory: Path | str | None) -> Project | None:
-        """The names of the project ``directory`` is in: at once from memory or disk, however
-        old, while newer ones are read in the background. Read here and now only the first time."""
+    def get(self, directory: Path | str | None, *, code: bool = False) -> Project | None:
+        """The names of the project ``directory`` is in, with ``code`` those in its source too:
+        at once from memory or disk, however old, while newer ones are read in the background.
+        Read here and now only the first time."""
 
         root = git_root(Path(directory)) if directory else None
         if root is None or root == Path.home():  # a home folder kept in git is no project
             return None
         with self._lock:
-            held = self._projects.get(root)
-        if held is None and (project := self._load(root)) is not None:
-            held = (0.0, project)
+            held = self._projects.get((root, code))
+        if held is None and (project := self._load(root, code)) is not None:
+            held = (float("-inf"), project)
             with self._lock:
-                self._projects.setdefault(root, held)
+                self._projects.setdefault((root, code), held)
         if held is None:
-            return self.read(root)
+            return self.read(root, code=code)
         if time.monotonic() - held[0] > STALE_SECONDS:
-            self._read_later(root)
+            self._read_later(root, code)
         return held[1]
 
-    def read(self, root: Path) -> Project | None:
+    def read(self, root: Path, *, code: bool = False) -> Project | None:
         started = time.monotonic()
+        cleared = self._cleared
         try:
-            names = read_project(root, self._seen.setdefault(root, {}))
+            names = read_project(root, self._seen.setdefault(root, {}) if code else None, code=code)
         except (OSError, subprocess.SubprocessError, ValueError) as exc:
             LOG.debug("Couldn't read the project's names: %s", type(exc).__name__)
             return None
         project = Project.of(root, names)
         with self._lock:
-            self._projects[root] = (time.monotonic(), project)
-        self._save(project)
+            if cleared != self._cleared:
+                return project
+            self._projects[(root, code)] = (time.monotonic(), project)
+            self._save(project, code)
         # Counts only: a project's names are never logged.
         LOG.info("Project names: %d, read in %.2f s", len(names), time.monotonic() - started)
         return project
 
-    def _read_later(self, root: Path) -> None:
+    def _read_later(self, root: Path, code: bool) -> None:
         with self._lock:
-            if root in self._reading:
+            if (root, code) in self._reading:
                 return
-            self._reading.add(root)
+            self._reading.add((root, code))
 
         def work() -> None:
             try:
-                self.read(root)
+                self.read(root, code=code)
             finally:
                 with self._lock:
-                    self._reading.discard(root)
+                    self._reading.discard((root, code))
 
         threading.Thread(target=work, name="talkies-project", daemon=True).start()
 
     def _path(self, root: Path) -> Path:
         return self.folder / (hashlib.sha256(str(root).encode()).hexdigest()[:24] + ".json")
 
-    def _load(self, root: Path) -> Project | None:
+    def _load(self, root: Path, code: bool) -> Project | None:
         path = self._path(root)
         try:
             kept = json.loads(path.read_text(encoding="utf-8"))
-            if kept["version"] != VERSION or kept["root"] != str(root):
+            if (kept["version"], kept["root"], kept["code"]) != (VERSION, str(root), code):
                 return None
             names = [Name(*fields, rank) for rank, fields in enumerate(kept["names"])]
         except (OSError, ValueError, TypeError, KeyError):
             return None
         return Project.of(root, names)
 
-    def _save(self, project: Project) -> None:
+    def _save(self, project: Project, code: bool) -> None:
         kept = {
             "version": VERSION,
             "root": str(project.root),
+            "code": code,
             "names": [[name.text, name.kind, name.path, name.seen] for name in project.names],
         }
         try:
@@ -376,15 +387,43 @@ class ProjectNames:
         except OSError as exc:
             LOG.debug("Couldn't keep the project's names: %s", type(exc).__name__)
 
+    def count(self) -> int:
+        """How many projects' names are kept."""
+
+        return sum(1 for _ in self.folder.glob("*.json"))
+
+    def keep(self, allowed: Callable[[Path, bool], bool]) -> None:
+        """Delete what was read from every project but those still ``allowed``: asked with a
+        project's root, and whether the names inside its source files are among those kept."""
+
+        with self._lock:
+            self._cleared += 1
+            for root, code in list(self._projects):
+                if not allowed(root, code):
+                    del self._projects[(root, code)]
+            for root in list(self._seen):
+                if not allowed(root, True):
+                    del self._seen[root]
+            for path in self.folder.glob("*.json"):
+                try:
+                    kept = json.loads(path.read_text(encoding="utf-8"))
+                    stays = allowed(Path(kept["root"]), bool(kept["code"]))
+                except (OSError, ValueError, TypeError, KeyError):
+                    stays = False  # unreadable, or from before: nothing to keep it for
+                if not stays:
+                    with contextlib.suppress(OSError):
+                        path.unlink()
+
     def clear(self) -> int:
         """Forget every project; how many files were deleted."""
 
+        gone = 0
         with self._lock:
+            self._cleared += 1
             self._projects.clear()
             self._seen.clear()
-        gone = 0
-        for path in (*self.folder.glob("*.json"), *self.folder.glob("*.tmp")):
-            with contextlib.suppress(OSError):
-                path.unlink()
-                gone += 1
+            for path in (*self.folder.glob("*.json"), *self.folder.glob("*.tmp")):
+                with contextlib.suppress(OSError):
+                    path.unlink()
+                    gone += 1
         return gone

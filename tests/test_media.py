@@ -3,7 +3,7 @@ import time
 
 import pytest
 
-from talkies import media
+from talkies import hush, media
 
 
 class Shell:
@@ -37,9 +37,9 @@ def test_linux_mutes_the_default_sink_and_unmutes_that_sink(tmp_path, monkeypatc
         {"get-default-sink": "speakers\n", "get-sink-mute speakers": "Mute: no\n"},
     )
     muter = media.Speakers(tmp_path / "muted.json")
-    muter.mute().result()
+    muter.hush("mute").result()
     assert ["pactl", "set-sink-mute", "speakers", "1"] in shell.commands
-    muter.mute().result()  # a second start while muted changes nothing
+    muter.hush("mute").result()  # a second start while muted changes nothing
     assert shell.commands.count(["pactl", "set-sink-mute", "speakers", "1"]) == 1
     muter.restore().result()
     assert shell.commands[-1] == ["pactl", "set-sink-mute", "speakers", "0"]
@@ -52,7 +52,7 @@ def test_already_muted_speakers_stay_muted(tmp_path, monkeypatch) -> None:
         {"get-default-sink": "speakers\n", "get-sink-mute speakers": "Mute: yes\n"},
     )
     muter = media.Speakers(tmp_path / "muted.json")
-    muter.mute().result()
+    muter.hush("mute").result()
     muter.restore().result()
     assert not any("set-sink-mute" in command for command in shell.commands)
 
@@ -66,14 +66,18 @@ def test_a_mute_left_by_a_crash_is_undone(tmp_path, monkeypatch) -> None:
 
 @pytest.mark.macos
 def test_macos_unmutes_only_what_it_muted(tmp_path, monkeypatch) -> None:
+    def unknown():
+        raise OSError("Core Audio did not say which output is in use")
+
     monkeypatch.setattr(media, "IS_MACOS", True)
+    monkeypatch.setattr(hush, "MacOutputs", unknown)
     for found, unmuted in (("false", True), ("true", False), ("missing value", False)):
         shell = Shell({"set found to output": found})
         monkeypatch.setattr(media, "_run", shell)
         muter = media.Speakers(tmp_path / f"{found}.json")
-        muter.mute().result()
+        muter.hush("mute").result()
         muter.restore().result()
-        assert (["osascript", "-e", media._MAC_UNMUTE] in shell.commands) is unmuted
+        assert (["osascript", "-e", hush.MAC_UNMUTE] in shell.commands) is unmuted
 
 
 def test_failures_never_reach_the_recording(tmp_path, monkeypatch) -> None:
@@ -82,7 +86,7 @@ def test_failures_never_reach_the_recording(tmp_path, monkeypatch) -> None:
 
     monkeypatch.setattr(media, "_run", broken)
     monkeypatch.setattr(media.shutil, "which", lambda _name: "/usr/bin/pactl")
-    media.Speakers(tmp_path / "muted.json").mute().result()
+    media.Speakers(tmp_path / "muted.json").hush("mute").result()
 
 
 def test_cues_are_soft_short_wavs_written_once(tmp_path, monkeypatch) -> None:
@@ -117,7 +121,7 @@ def test_the_start_cue_plays_before_the_mute(tmp_path, monkeypatch) -> None:
     )
     speakers = media.Speakers(tmp_path / "muted.json", tmp_path / "sounds")
     speakers.play("start")
-    speakers.mute()
+    speakers.hush("mute")
     speakers.restore()
     speakers.play("stop").result()
     sounds = tmp_path / "sounds"

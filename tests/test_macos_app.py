@@ -372,6 +372,36 @@ def test_menu_while_dictating_matches_the_spec() -> None:
     assert by_title["Open at Login"].checked is False
 
 
+@pytest.mark.parametrize("mode", ["meeting", "note"])
+def test_a_paused_recording_in_the_menu(mode) -> None:
+    status = {
+        "ok": True,
+        "state": "recording",
+        "mode": mode,
+        "started_at": "2026-12-05T10:00:00+00:00",
+        "away": 0.0,
+        "permissions": GRANTED,
+    }
+    now = datetime(2026, 12, 5, 10, 30, 0, tzinfo=UTC)
+
+    def shown(**changes):
+        state = macos_app.menu_state({**status, **changes}, microphone="granted", now=now)
+        items = macos_app.menu_items(state, {**status, **changes}, microphone="granted")
+        return state, {item.title: item for item in items}
+
+    going, items = shown()
+    assert going.elapsed == "30:00" and macos_app.pause_request(going) == {"command": "pause"}
+    assert items["Pause Recording"].action == "togglePause:" and items["Pause Recording"].enabled
+    # Paused, the clock stands where it was and the microphone's live glyph is gone.
+    paused, items = shown(paused=True, recorded=600.0, away=1200.0)
+    assert paused.elapsed == "10:00" and "paused" in paused.title
+    assert paused.icon != going.icon
+    assert macos_app.pause_request(paused) == {"command": "resume"}
+    assert "Pause Recording" not in items and items["Stop and Save"].enabled
+    # Going again, the time away isn't in it.
+    assert shown(away=1200.0)[0].elapsed == "10:00"
+
+
 def test_the_live_panel_item_is_checked_while_the_panel_is_open() -> None:
     status = {"ok": True, "state": "idle", "permissions": GRANTED}
     state = macos_app.menu_state(status, microphone="granted")

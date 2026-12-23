@@ -7,15 +7,21 @@ import sys
 import pytest
 
 from talkies import (
+    apps,
     audio,
     cli,
     daemon,
     gnome_window,
+    hearing,
+    hush,
     injector,
     install,
+    keylayout,
+    macos,
     macos_notify,
     media,
     outbound,
+    project_folder,
     qwen,
     speech_model,
 )
@@ -37,8 +43,29 @@ def linux_platform(request, monkeypatch):
     """
     if request.node.get_closest_marker("macos"):
         return
-    for module in (audio, cli, daemon, injector, install, media):
+    for module in (apps, audio, cli, daemon, injector, install, media):
         monkeypatch.setattr(module, "IS_MACOS", False)
+
+
+@pytest.fixture(autouse=True)
+def no_recording_outlives_its_test(monkeypatch):
+    """A test may leave its Talkies recording. Its threads went on, and said "Meeting" on the pill
+    of whichever test came 1.5 s later (daemon._say_now)."""
+
+    made = []
+    begin = daemon.TalkiesService.__init__
+
+    def init(self, *args, **kwargs):
+        made.append(self)
+        begin(self, *args, **kwargs)
+
+    monkeypatch.setattr(daemon.TalkiesService, "__init__", init)
+    yield
+    for service in made:
+        waiting = getattr(getattr(service, "active", None), "hearing", None)
+        if waiting is not None:
+            waiting.stop()
+        service.active = None
 
 
 @pytest.fixture(autouse=True)
@@ -82,6 +109,7 @@ def no_real_microphones(monkeypatch):
     system_profiler) in a test: none are connected unless a test says so."""
 
     monkeypatch.setattr(daemon, "input_devices", lambda: [])
+    monkeypatch.setattr(hearing, "input_devices", lambda: [])
 
 
 @pytest.fixture(autouse=True)
@@ -89,6 +117,29 @@ def no_real_window(monkeypatch):
     """Never open the GNOME Talkies window (a real GTK process) from a test run on Linux."""
 
     monkeypatch.setattr(gnome_window, "wanted", lambda env=None: False)
+
+
+class _NoProcesses:
+    def children(self, pid):
+        return ()
+
+    def servers(self, name):
+        return ()
+
+    def directory(self, pid):
+        return None
+
+    def last_typed(self, terminal):
+        return 0.0
+
+
+@pytest.fixture(autouse=True)
+def no_real_project_in_front(monkeypatch):
+    """A test's made-up target ("42") may be a process here: never ask what it runs, where, or
+    what its window is called."""
+
+    monkeypatch.setattr(project_folder, "system_processes", _NoProcesses)
+    monkeypatch.setattr(project_folder, "_mac_title", lambda pid: "")
 
 
 # The real one, for the test that checks which copy of the helper a packaged app runs.
@@ -114,6 +165,35 @@ def no_real_mute(monkeypatch):
     monkeypatch.setattr(media, "_run", refuse)
     monkeypatch.setattr(media, "_spawn", refuse)
     monkeypatch.setattr(media, "_mac_sound", refuse)
+    monkeypatch.setattr(hush, "MacOutputs", lambda: refuse(["Core Audio"]))
+
+
+@pytest.fixture(autouse=True)
+def us_keyboard(monkeypatch):
+    """Never read the keyboard layout of the machine running the tests: a US one."""
+
+    us = keylayout.KeyLayout(read=lambda: dict(keylayout.US_KEYS))
+    monkeypatch.setattr(keylayout, "current", us)
+
+
+@pytest.fixture(autouse=True)
+def no_real_keys_or_app_switches(monkeypatch):
+    """Never press a key on the Mac running the tests, nor bring one of its apps forward: a key
+    no app wants makes it beep, and one that an app does want is worse."""
+
+    def refuse(*_args, **_kwargs):
+        raise AssertionError("tests must not press real keys or switch apps")
+
+    for module, name in (
+        (macos, "_send_command_key"),
+        (injector, "_press_mac_key"),
+        (injector, "_press_mac_arrow"),
+        (injector, "_post_mac_copy"),
+        (apps, "_mac_forward"),
+    ):
+        monkeypatch.setattr(module, name, refuse)
+    # Nor depend on whether this Mac's screen happens to be locked.
+    monkeypatch.setattr(injector, "_mac_screen_away", lambda: False)
 
 
 @pytest.fixture(autouse=True)

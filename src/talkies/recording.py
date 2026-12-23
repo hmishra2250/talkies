@@ -5,7 +5,7 @@ finishing.py takes it from the stop on."""
 from __future__ import annotations
 
 from concurrent.futures import Future
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -13,7 +13,9 @@ from typing import Any
 from . import live_speakers
 from .live import LiveTranscript, LiveWords
 from .modes import Chosen
+from .pauses import Pauses
 from .questions import Question
+from .shortfall import CaptureClock
 
 # A recording this long is worth a word when it heard nothing: a silent microphone's warning
 # while it records, and an entry in History when no audio was captured at all.
@@ -21,7 +23,7 @@ SILENCE_CHECK_SECONDS = 2.5
 MIC_SILENT = "Microphone is silent"
 
 
-@dataclass(slots=True)
+@dataclass(slots=True, eq=False)  # one is itself, never another with the same fields
 class ActiveRecording:
     mode: str
     started_at: datetime
@@ -41,12 +43,20 @@ class ActiveRecording:
     remote_silent: bool = False  # sustained digital silence after call playback
     call_lost_noticed: bool = False  # the "not hearing the call" notification was shown
     endings_noticed: int = 0  # how many of the recorder's ended inputs were told about
+    hearing: Any = None  # its wait for the microphone's first sound (hearing.Hearing)
     failure_stage: str = "capture_error"
     wall_seconds: float | None = None
     raw_words: int | None = None
     progress_minute: int = 0
     history_saved: bool = False  # never register a second row after a late error
+    transcript_id: int | None = None  # its row in History, once there is one
+    let_go: bool = False  # its typed notes have been read: it is being saved and takes no more
+    overlapped: bool = False  # recorded while another was being finished, or the other way round
+    # The recorder's inputs that ended before it was stopped (capture.Capture.endings).
+    endings: list[dict[str, Any]] = field(default_factory=list)
     recorded: float | None = None  # seconds recorded, measured when the recording stopped
+    # How long it has been capturing, to compare with the audio's length (shortfall.py).
+    clock: CaptureClock | None = None
     selection: str | None = None  # Command Mode: the text selected when it started
     destination: Any = None  # Command Mode: the field it started in (injector.Destination)
     transform: tuple[str, str] | None = None  # a transform's (name, instruction), its key held
@@ -55,6 +65,10 @@ class ActiveRecording:
     chosen: Chosen | None = None
     question: Question | None = None  # a coding agent's, which this dictation answers
     context: Future[list[str]] | None = None  # dictation: what the window showed at the start
+    # A dictation: the field it started in (an injector.Destination), read as it started.
+    place: Future[Any] | None = None
+    # Dictation: the project the terminal or editor works in (project_folder.FrontProject | None)
+    project: Future[Any] | None = None
     calendar: dict[str, Any] | None = None  # the calendar event this meeting is (calendars.py)
     brief: dict[str, Any] | None = None  # what earlier meetings like it said (brief.py)
     chat_thread: str | None = None  # its chat (chat.py), kept with the meeting when it is saved
@@ -66,6 +80,9 @@ class ActiveRecording:
     # Settings may choose another meanwhile, for the next one. None: the service's own.
     transcriber: Any = None
     model_notice: str | None = None  # why a meeting isn't transcribed with the model chosen
+    pauses: Pauses = field(default_factory=Pauses)  # a meeting's or note's (pauses.py)
+    # A meeting's call: how it ended, and the one just before it may be the rest of (callwatch.py).
+    call: dict[str, Any] = field(default_factory=dict)
 
     @property
     def capture_id(self) -> str:

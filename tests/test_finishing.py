@@ -15,7 +15,7 @@ from test_service import EmptyRecorder, FakeInjector, SilentTranscriber, _write_
 from talkies import finishing
 from talkies.cleanup import CLEANUP_SWITCHES, LEVEL_SWITCHES, CleanupProfile
 from talkies.config import Config
-from talkies.injector import InjectionError
+from talkies.injector import PASTE_UNCERTAIN, InjectionError
 from talkies.store import recording_sidecar
 
 
@@ -34,7 +34,8 @@ def _follow(instance, monkeypatch) -> Steps:
     steps = Steps()
 
     def add(step: str) -> None:
-        held = "active" if instance.active else "finishing" if instance._finishing else "let go"
+        taking = instance._taking_notes(lambda _recording: True)
+        held = "active" if instance.active else "finishing" if taking else "let go"
         steps.append((step, held))
 
     def wrap(owner, name: str, label) -> None:
@@ -57,7 +58,7 @@ def _follow(instance, monkeypatch) -> Steps:
     wrap(instance.recorder, "stop", "stop recorder")
     wrap(instance.transcriber, "transcribe", "transcribe")
     wrap(instance.store, "save", lambda **row: f"save {row['status']}")
-    wrap(instance.store, "set_status", lambda _id, status: f"status {status}")
+    wrap(instance.store, "set_delivery", lambda _id, status: f"status {status}")
     wrap(instance.store, "update_metadata", lambda _id, new, **_: f"metadata {'+'.join(new)}")
     wrap(instance.injector, "inject", lambda _text, **how: f"inject submit={how['submit']}")
     wrap(instance.injector, "press_return", "press return")
@@ -96,8 +97,8 @@ def test_a_dictation_is_saved_then_pasted_and_its_sidecar_goes_last(tmp_path, mo
     assert instance.handle({"command": "stop"})["status"] == "pasted"
     assert steps.names() == [
         "stop recorder",
-        "notify Transcribing locally…",
         "pill Transcribing",
+        "notify Transcribing locally…",
         "transcribe",
         "save saved",
         "inject submit=False",
@@ -122,8 +123,8 @@ def test_a_note_is_saved_and_never_pasted(tmp_path, monkeypatch) -> None:
     finished = instance.handle({"command": "stop"})
     assert steps.names() == [
         "stop recorder",
-        "notify Transcribing locally…",
         "pill Transcribing",
+        "notify Transcribing locally…",
         "transcribe",
         "save saved",
         "metadata timing",
@@ -177,7 +178,9 @@ def test_a_meeting_whose_voices_are_told_apart_keeps_its_audio_until_then(
 
 def test_the_log_follows_a_dictation_without_its_words(tmp_path, monkeypatch, caplog) -> None:
     instance = service(tmp_path, monkeypatch)
-    instance.config.behavior.context_awareness = False  # read in time or not, it logs a line
+    # Each logs a line of its own, sooner or later.
+    instance.config.behavior.context_awareness = False
+    instance.config.behavior.learn_from_edits = False
     with caplog.at_level(logging.INFO, logger="talkies.daemon"):
         _start(instance)
         caplog.clear()
@@ -246,7 +249,7 @@ def test_a_cancelled_capture_with_no_audio_leaves_nothing(tmp_path, monkeypatch)
     assert finished == {"ok": False, "error": "The recording was empty"}
     assert instance.store.search() == [] and not path.exists()
     assert not recording_sidecar(path).exists()
-    assert instance.active is None and instance._finishing is None
+    assert instance.active is None and instance._finishing == []
 
 
 # ---- nothing captured ------------------------------------------------------------------------
@@ -452,7 +455,7 @@ def test_an_unexpected_error_after_saving_makes_no_second_row(tmp_path, monkeypa
     assert instance.handle({"command": "stop"}) == {"ok": False, "error": "something else"}
     (row,) = instance.store.search()
     assert row["status"] == "saved" and row["text"] == "hello\nworld" and path.exists()
-    assert instance.active is None and instance._finishing is None
+    assert instance.active is None and instance._finishing == []
 
 
 def test_focus_moved_before_return_is_said_and_nothing_can_be_edited(tmp_path, monkeypatch) -> None:
@@ -527,7 +530,7 @@ def test_each_kind_of_audio_is_kept_by_its_own_setting(tmp_path, monkeypatch, mo
     for other in ("dictation", "note", "meeting"):
         setattr(instance.config.behavior, f"keep_{other}_audio", keep == (other == mode))
     path = _start(instance, mode)
-    _write_wav(path, 1)
+    _write_wav(path, 2)  # silent, and too long to be taken for a key touched (heard.py)
     finished = instance.handle({"command": "stop"})
     assert finished["ok"] and path.exists() is keep
     assert _row(instance, finished["transcript_id"])[0]["audio_path"] == (
@@ -607,12 +610,31 @@ def test_only_a_dictation_with_words_goes_anywhere(
 ) -> None:
     instance = service(tmp_path, monkeypatch)
     _start(instance, mode)
-    run = finishing.Finish(
-        instance, instance.active, cancelled, lambda _state: None, lambda *_a, **_k: None
-    )
+
+    def let_go() -> finishing.Finish:
+        return finishing.Finish(
+            instance, instance.active, cancelled, lambda _state: None, lambda *_a, **_k: None
+        )
+
+    run = let_go()
     words = finishing.Words("hello", {}, text=text, submit=True)
     route = finishing.choose_route(run, words)
     assert route == (finishing.Route("42", paste=True, submit=True) if goes else None)
     instance.config.behavior.paste = False
-    route = finishing.choose_route(run, replace(words, submit=False))
+    route = finishing.choose_route(let_go(), replace(words, submit=False))
     assert route == (finishing.Route("42", paste=False) if goes else None)
+
+
+def test_a_paste_that_may_have_gone_elsewhere_isnt_called_pasted(tmp_path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    pills: list[dict] = []
+    monkeypatch.setattr("talkies.daemon.publish", pills.append)
+
+    def moved(*_args, **_kwargs):
+        raise InjectionError(PASTE_UNCERTAIN)
+
+    monkeypatch.setattr(instance.injector, "inject", moved)
+    instance.handle({"command": "start", "mode": "dictation"})
+    done = instance.handle({"command": "stop"})
+    assert done["status"] == "failed" and pills[-1]["message"] == "Check it was pasted"
+    assert instance._last_paste is None

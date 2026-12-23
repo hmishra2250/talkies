@@ -19,6 +19,7 @@ import base64
 import contextlib
 import json
 import os
+import select
 import subprocess
 import sys
 import threading
@@ -36,6 +37,9 @@ CHECK_TIMEOUT = 2.0  # each xclip read in the helper's last look before taking t
 # Not data, but kept with it: a password manager's mark that keeps a copied password out of
 # clipboard history (KeePassXC sets it, KDE's Klipper reads it).
 HINT_TYPES = ("x-kde-passwordManagerHint",)
+HINT = frozenset(HINT_TYPES)
+HINT_SECRET = b"secret"
+PASS_TIMEOUT = 0.5  # for x11_owner to take the clipboard before xclip does instead
 
 _owners: list[subprocess.Popen[str]] = []
 
@@ -131,13 +135,37 @@ def own(
     it), the helper looks once more just before taking the clipboard, and doesn't when it holds
     something else: "changed" then (a copy made while it started is kept)."""
 
+    from . import x11_owner
+
     python = helper_python()
+    if HINT & types.keys() and x11_owner.fits(types):
+        # GTK lists a password manager's mark and answers nothing for it, so a clipboard
+        # manager would store the password put back. Asking X itself, no GTK is needed.
+        done = _hold(
+            [python or sys.executable, "-I", x11_owner.__file__], types, popen, timeout, expect
+        )
+        if done:
+            return done
     if python is None:
         return False
+    return _hold(
+        [python, "-I", str(Path(__file__).resolve()), "own"], types, popen, timeout, expect
+    )
+
+
+def _hold(
+    command: list[str],
+    types: dict[str, bytes],
+    popen: Callable[..., Any],
+    timeout: float,
+    expect: dict[str, Any] | None,
+) -> bool | str:
+    """Start the helper ``command`` and hand it the clipboard's types: own()'s answer."""
+
     _owners[:] = [process for process in _owners if process.poll() is None]
     try:
         process = popen(
-            [python, "-I", str(Path(__file__).resolve()), "own"],
+            command,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
@@ -173,6 +201,94 @@ def own(
     with contextlib.suppress(subprocess.TimeoutExpired):
         process.wait(timeout=1)
     return False
+
+
+class Passing:
+    """A dictation passing through the X11 clipboard on its way to an app, held by x11_owner:
+    marked for clipboard managers to leave out, and known once an app has taken it."""
+
+    def __init__(self, process: subprocess.Popen[bytes]) -> None:
+        self._process = process
+        self._pipe = process.stdout.fileno()
+        self._taken = False
+        # Another program read the text before the paste key: a clipboard manager, or an app that
+        # fetches every copy at once and may paste that. Whether it landed is then unknown.
+        self.read_early = False
+        self._read = False  # by another program than xclip, since forget()
+
+    def _line(self, seconds: float) -> bytes:
+        """What the helper says next within ``seconds`` (one read of the pipe)."""
+
+        ready, _, _ = select.select([self._pipe], [], [], max(0.0, seconds))
+        line = os.read(self._pipe, 4096) if ready else b""
+        self._read = self._read or b"read" in line
+        return line
+
+    def forget(self) -> None:
+        """What was read until now was Talkies checking, or a clipboard manager."""
+
+        while self._line(0):
+            pass
+        self.read_early = self.read_early or self._read
+        self._taken = self._read = False
+
+    def taken(self, seconds: float) -> bool:
+        """Whether an app asks for the text within ``seconds``, or has since forget()."""
+
+        self._taken = self._taken or bool(self._line(seconds))
+        return self._taken
+
+    def unasked(self, seconds: float) -> bool:
+        """Whether no program at all asks for the text within ``seconds``: it isn't pasted."""
+
+        return not self.taken(seconds) and not self.read_early
+
+
+_spare: list[subprocess.Popen[bytes]] = []
+
+
+def _start_owner() -> subprocess.Popen[bytes]:
+    from . import x11_owner
+
+    return subprocess.Popen(
+        [helper_python() or sys.executable, "-I", x11_owner.__file__],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,  # as in _hold
+    )
+
+
+def pass_through(text: str, timeout: float = PASS_TIMEOUT) -> Passing | None:
+    """Put a dictation on the X11 clipboard for the paste that follows; None when the helper
+    didn't take it in time, and xclip has to. The next one's helper is started meanwhile: it
+    takes longer to start than xclip, which a paste would wait for."""
+
+    from . import x11_owner
+
+    data = text.encode("utf-8")
+    if not data or len(data) > x11_owner.MAX_BYTES:
+        return None
+    types = {TEXT: data, HINT_TYPES[0]: HINT_SECRET}
+    request = {kind: base64.b64encode(held).decode("ascii") for kind, held in types.items()}
+    _owners[:] = [process for process in _owners if process.poll() is None]
+    process = None
+    try:
+        process = _spare.pop() if _spare else _start_owner()
+        process.stdin.write((json.dumps({"types": request}) + "\n").encode())
+        process.stdin.close()
+        ready, _, _ = select.select([process.stdout], [], [], timeout)
+        if ready and process.stdout.readline().strip() == b"ready":
+            _owners.append(process)
+            _spare.append(_start_owner())
+            return Passing(process)
+    except (OSError, ValueError):
+        pass
+    if process is not None:
+        process.kill()
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            process.wait(timeout=1)
+    return None
 
 
 # ---- the helper's side (system Python, gi) ----------------------------------------------------
