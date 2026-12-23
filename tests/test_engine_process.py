@@ -165,6 +165,35 @@ def test_the_network_is_only_for_a_model_that_isnt_here_yet(
     assert stayed == ([True, False] if stays else [False])  # before anything is made
 
 
+def test_a_model_that_stands_in_from_the_disk_needs_no_network_either(monkeypatch) -> None:
+    v2, v3 = "parakeet-tdt-0.6b-v2", "parakeet-tdt-0.6b-v3"
+    stayed: list[bool] = []
+    monkeypatch.setattr(outbound, "stay_here", lambda: stayed.append(True))
+    monkeypatch.setattr(transcriber, "candidates", lambda _config: [v3, v2, "small.en"])
+    monkeypatch.setattr(transcriber, "model_available", lambda name: name == v2)
+    monkeypatch.setattr(speech_model, "on_disk", lambda name: name == v2)
+    monkeypatch.setattr(transcriber, "make_transcriber", lambda *_a, **_k: 1 / 0)
+    config = asdict(TranscriptionConfig(model="auto", offline=False))
+    asked = json.dumps({"config": config, "fallback": True, "strict": False}).encode() + b"\n"
+    engine_process.serve(io.BytesIO(asked), io.BytesIO())
+    assert stayed == [True]
+
+
+def test_a_model_that_cannot_run_here_is_said_before_anything_loads(monkeypatch) -> None:
+    def refuse(_config: TranscriptionConfig, *, strict: bool) -> str:
+        assert strict
+        raise ModelUnavailableError("its runtime is not installed")
+
+    monkeypatch.setattr(outbound, "stay_here", lambda: None)
+    monkeypatch.setattr(transcriber, "resolve_model", refuse)
+    replies = io.BytesIO()
+    config = asdict(TranscriptionConfig(model="parakeet-tdt-0.6b-v3"))
+    asked = json.dumps({"config": config, "fallback": False, "strict": True}).encode() + b"\n"
+    engine_process.serve(io.BytesIO(asked), replies)
+    answer = json.loads(replies.getvalue())
+    assert answer["unavailable"] and "runtime is not installed" in answer["error"]
+
+
 def test_a_child_killed_while_idle_is_started_again(engine) -> None:
     one = engine()
     pid = one.transcribe(Path("a clip"))[1]["pid"]

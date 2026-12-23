@@ -218,8 +218,10 @@ def serve(requests: BinaryIO, replies: BinaryIO) -> None:
     engine = None
     try:
         # What hears everything said has no network, but to fetch a model that isn't here yet
-        # when the user lets it (transcription.offline off).
-        if config.offline or speech_model.on_disk(speech_model.wanted(config)):
+        # when the user lets it (transcription.offline off). The one that loads, which may stand
+        # in for the one wanted.
+        loads = transcriber.resolve_model(config, strict=asked["strict"])
+        if config.offline or speech_model.on_disk(loads):
             outbound.stay_here()
         engine = transcriber.make_transcriber(
             config,
