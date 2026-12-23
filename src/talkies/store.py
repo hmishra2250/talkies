@@ -882,6 +882,45 @@ class TranscriptStore:
             connection.execute("DELETE FROM transcripts WHERE id = ?", (transcript_id,))
         return dict(row)
 
+    def join(
+        self,
+        first_id: int,
+        second_id: int,
+        *,
+        text: str,
+        raw_text: str,
+        metadata: dict[str, object],
+        duration_seconds: float,
+        unchanged: tuple[str, str],
+    ) -> dict[str, object] | None:
+        """Put the joined meeting (joining.py) in the first's row and delete the second's, in one
+        transaction. None, and nothing changed, when either row's metadata isn't what it was
+        when they were read (``unchanged``), or one is gone."""
+
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            for row_id, before in zip((first_id, second_id), unchanged, strict=True):
+                now = connection.execute(
+                    "SELECT metadata_json FROM transcripts WHERE id = ? AND status = 'saved'",
+                    (row_id,),
+                ).fetchone()
+                if now is None or now[0] != before:
+                    return None
+            connection.execute(
+                """UPDATE transcripts SET text = ?, raw_text = ?, metadata_json = ?,
+                          duration_seconds = ? WHERE id = ?""",
+                (
+                    text,
+                    raw_text,
+                    json.dumps(metadata, sort_keys=True),
+                    duration_seconds,
+                    first_id,
+                ),
+            )
+            connection.execute("DELETE FROM voice_samples WHERE transcript_id = ?", (second_id,))
+            connection.execute("DELETE FROM transcripts WHERE id = ?", (second_id,))
+        return self.get(first_id)
+
     def files_in_use(self) -> set[str]:
         """Every recording and note a History row names (with its voices audio): a file one
         row shares with another is never removed with it."""

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import shutil
 import struct
@@ -121,14 +122,18 @@ def join(
     one, two = _metadata(first), _metadata(second)
     audio, other = _audio(first), _audio(second)
     recorded = float(first.get("duration_seconds") or 0.0)
-    joined = None
+    joined = before = None
+    if audio is not None:
+        before = audio.with_name(audio.name + ".before")
+        if before.exists():  # a quit came before the last try was saved
+            before.replace(audio)
     if audio is not None and other is not None:
         recorded, joined = _joined_audio(audio, other)
     metadata = merged(one, two, at=recorded, gap=gap(first, second, one, automatic=automatic))
+    row = None
     try:
-        if joined is not None and audio is not None:
-            # Before the row: were Talkies to quit in between, the first meeting's file would
-            # have more than its transcript, and the second would still be whole.
+        if joined is not None and audio is not None and before is not None:
+            os.link(audio, before)  # the first part as it was, until the row says otherwise
             joined.replace(audio)
         row = store.join(
             first_id,
@@ -139,10 +144,15 @@ def join(
             duration_seconds=recorded
             + SILENCE_SECONDS
             + float(second.get("duration_seconds") or 0.0),
+            unchanged=(str(first["metadata_json"]), str(second["metadata_json"])),
         )
+    except OSError as exc:
+        raise CannotJoin(f"Their recordings couldn’t be joined: {exc.strerror or exc}") from exc
     finally:
         if joined is not None:
             joined.unlink(missing_ok=True)
+        if before is not None and before.exists() and audio is not None:
+            before.unlink() if row is not None else before.replace(audio)
     if row is None:
         raise CannotJoin("One of the two meetings was changed or deleted meanwhile")
     LOG.info("Joined meeting %s onto %s, at %.0f s", second_id, first_id, recorded)

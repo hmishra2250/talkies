@@ -136,7 +136,11 @@ MEET_WINDOW = re.compile(r"^(?:Google\s+)?Meet\s+[-–—]\s+\S", re.I)
 # the page's own controls tell it from its lobby. Linux has no such thing, and there a room is
 # taken for a call while the browser records, by name as by code; the pages that are no room
 # ("Google Meet: online calls") are named differently.
-NAMED_ROOM = re.compile(r"^Meet\s+[-–—]\s+(?!google\b|help\b|home\s*(?:$|[-–—]))\S", re.I)
+NAMED_ROOM = re.compile(
+    r"^Meet\s+[-–—]\s+"
+    r"(?!google\b|help\b|home\s*(?:$|[-–—])|[a-z]{3}-[a-z]{4}-[a-z]{3})\S",  # nor by its code
+    re.I,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -433,7 +437,7 @@ class MeetingWatcher:
             ended, self.current, self._missing_since = self.current, None, None
             self._seen, self._last = {}, (ended, now)
             return MeetingEvent("ended", ended, evidence, gone)
-        if signal is None and self._candidate is not None and self.holds(self._candidate):
+        if (signal is None or signal.guess) and self._still_records(self._candidate):
             # Its tab went to the back before it counted, and the browser still records.
             signal = self._candidate
         if signal is None:
@@ -447,6 +451,14 @@ class MeetingWatcher:
             return None
         self.current, self._candidate = signal, None
         return MeetingEvent("started", signal, seconds=waited)
+
+    def _still_records(self, candidate: MeetingSignal | None) -> bool:
+        """Before a call counts, only the microphone keeps it: after a closed lobby, any other
+        tab's sound would make a call of it."""
+
+        if candidate is None or candidate.guess:
+            return False
+        return self.signs.steady(candidate) if self.signs else self.holds(candidate)
 
     def _sooner(self, signal: MeetingSignal, now: float, waited: float) -> bool:
         """Whether a call counts before ``start_after``: the calendar confirms it, or it is one

@@ -1,0 +1,393 @@
+"""What the service does about the calls detection sees, beside starting and stopping (daemon.py):
+offers that aren't lost when nobody looks, "Always record", a call that dropped and came back as
+one meeting, and the log of all of it (call_log.py).
+
+A call's side of others is recorded only when the user chose so: by clicking Record, or by a
+setting ("When a call starts", or the calls named in ``always_record``). Nothing here changes
+that; it only asks again, once, and keeps the offer in sight while the call lasts.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import threading
+import time
+from collections.abc import Callable
+from datetime import datetime
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from . import joining, meetings, notefile
+from .call_log import CallLog
+
+if TYPE_CHECKING:
+    from .daemon import TalkiesService
+
+LOG = logging.getLogger(__name__)
+
+REMIND_AFTER = 120.0  # an offer not taken is made once more, this far into the call
+ASK_ALWAYS_AFTER = 6.0  # the pill says "Meeting saved" first
+OFFER_HIDE_MS = 20000
+
+
+def named(text: str) -> list[str]:
+    """The apps in ``behavior.always_record``, as detection names them ("Zoom, Google Meet").
+    Raises ValueError for one it doesn't know, or only ever offers."""
+
+    known = {name.casefold(): name for name in recordable()}
+    known |= {"meet": "Google Meet", "teams": "Microsoft Teams"}
+    apps: list[str] = []
+    for part in text.split(","):
+        if not (word := " ".join(part.split())):
+            continue
+        app = known.get(word.casefold())
+        if app is None and word.casefold() in {name.casefold() for name in meetings.ASK_FIRST}:
+            raise ValueError(f"{word} calls are only ever offered, never recorded by themselves")
+        if app is None:
+            raise ValueError(f"No call app is called {word}. Known: {', '.join(recordable())}")
+        if app not in apps:
+            apps.append(app)
+    return apps
+
+
+def recordable() -> list[str]:
+    """Every call service detection knows by name and may record by itself."""
+
+    names = {*meetings.CALL_APPS.values(), *(name for _hints, name in meetings.CALL_TITLES)}
+    return sorted((names | {"Google Meet"}) - meetings.ASK_FIRST)
+
+
+class CallWatch:
+    def __init__(
+        self,
+        service: TalkiesService,
+        path: Path,
+        *,
+        publish: Callable[[dict[str, Any]], None],
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self.service, self.publish, self.clock = service, publish, clock
+        self.log = CallLog(path)
+        self.last: joining.PastCall | None = None  # the last call recorded, once saved
+        self.joins: list[tuple[int, int]] = []  # (first, second), to join once both rest
+        self.asking = ""  # the app "Always record" is offered for now
+        self._ask_at: tuple[str, float] | None = None  # to be asked, once the pill is free
+        self._offered: tuple[Any, float] | None = None  # (calendar match, when)
+        self._owed: Any = None  # an offer that has to wait for a dictation to end
+        self._reminded = False
+        self._handled = False  # recorded, or the user stopped a recording of it
+        self._joining = threading.Lock()
+
+    # ---- what may be recorded without asking -------------------------------------------------
+
+    def always(self, app: str) -> bool:
+        try:
+            return app in named(self.service.config.behavior.always_record)
+        except ValueError:  # written into config.toml by hand
+            return any(
+                app.casefold() == part.strip().casefold()
+                for part in self.service.config.behavior.always_record.split(",")
+                if app not in meetings.ASK_FIRST
+            )
+
+    def always_from_now(self) -> dict[str, Any]:
+        """ "Always record Zoom calls": the pill's button. Only what was just asked."""
+
+        app, self.asking = self.asking, ""
+        if not app:
+            raise ValueError("Choose which calls to always record in Settings, under Meetings")
+        apps = named(self.service.config.behavior.always_record)
+        self.service._set_value("always_record", ", ".join(dict.fromkeys([*apps, app])))
+        LOG.info("Always recording %s calls from now on", app)
+        self.publish(
+            {"kind": "done", "message": f"{app} calls: always recorded", "detail": "In Settings"}
+        )
+        return {"ok": True, "app": app}
+
+    # ---- a call from its start to its end ----------------------------------------------------
+
+    def looked(self, waiting: Any) -> None:
+        """After every look: what is seen but not counted yet, for the log."""
+
+        watcher = self.service.meeting_watcher
+        if watcher.current is not None:
+            return
+        seen = watcher.waiting
+        if seen is not None:
+            self.log.seen(seen.app)
+        elif waiting is not None:
+            self.log.dropped()
+        strangers = getattr(watcher.signs, "strangers", None)
+        if strangers is not None:
+            self.log.strangers([_app_name(user.app_id) for user in strangers()][:1])
+
+    def started(self) -> None:
+        self._offered, self._owed, self._reminded, self._handled = None, None, False, False
+
+    def offered(self, app: str, match: Any) -> None:
+        self._offered = (match, self.clock())
+        self.log.decided(app, "offered")
+
+    def owe(self, app: str, match: Any) -> None:
+        """A dictation is running: the offer is made when it ends, not dropped."""
+
+        self._owed = (match,)
+        self.log.decided(app, "waiting", "a dictation was running")
+
+    def recording(self, app: str, *, by_user: bool) -> None:
+        """A meeting recording began while this call was on."""
+
+        was_offered, self._handled, self._owed = self._offered is not None, True, None
+        if not by_user:
+            self.log.decided(app, "recording")
+        elif was_offered and app in recordable():
+            self.log.taken(app)
+        else:
+            self.log.decided(app, "recording", "you")
+
+    def ended(self, event: Any, active: Any) -> None:
+        """The call is over. ``active``: the recording of it, about to be stopped."""
+
+        self.log.ended(event.signal.app, event.evidence, event.seconds)
+        if active is None or active.mode != "meeting":
+            return
+        look = getattr(self.service.meeting_watcher.signs, "last_view", None)
+        now = datetime.now().astimezone()
+        active.call["ended"] = {
+            "at": now.isoformat(timespec="seconds"),
+            "app": event.signal.app,
+            "evidence": event.evidence,
+            "seconds": round(event.seconds, 1),
+            "room": joining.room_of(event.signal),
+            "window": bool(look is not None and look.window),
+        }
+
+    def tick(self) -> None:
+        """Whatever waits for a quiet moment. Called after every look, on detection's thread."""
+
+        service = self.service
+        call = service.meeting_watcher.current
+        free = service.active is None and service._finishing is None
+        if call is not None and free and not self._handled:
+            if self._owed is not None:
+                (match,), self._owed = self._owed, None
+                service._offer_call(call.app, match)
+            elif (
+                self._offered is not None
+                and not self._reminded
+                and self.clock() - self._offered[1] >= REMIND_AFTER
+            ):
+                self._reminded = True
+                LOG.info("Call still on and not recorded: offering %s again", call.app)
+                service._offer_call(call.app, self._offered[0], again=True)
+        if free and call is None and self._ask_at and self.clock() >= self._ask_at[1]:
+            app, self._ask_at = self._ask_at[0], None
+            self._offer_always(app)
+        if free and self.joins:
+            threading.Thread(target=self.join_waiting, name="talkies-join", daemon=True).start()
+
+    def _offer_always(self, app: str) -> None:
+        if self.always(app) or not self.log.ask_always(app):
+            return
+        self.asking = app
+        self.log.asked_always(app)
+        self.publish(
+            {
+                "kind": "info",
+                "message": f"Always record {app} calls?",
+                "detail": "Change it any time in Settings",
+                "action": "always_record",
+                "auto_hide_ms": OFFER_HIDE_MS,
+            }
+        )
+
+    def unrecorded(self) -> dict[str, str] | None:
+        """The call that is on and not being recorded, for the menu bar, tray and window: it
+        stays there as long as the call does, whatever became of the offer."""
+
+        service = self.service
+        call = service.meeting_watcher.current
+        if call is None or service.active is not None or service.config.behavior is None:
+            return None
+        if service.config.behavior.meeting_detection == "off" or self._handled:
+            return None
+        return {"app": call.app}
+
+    # ---- one call, one meeting ---------------------------------------------------------------
+
+    def began(self, active: Any, call: Any) -> None:
+        """A meeting recording begins: whether it may be the last call, back again."""
+
+        if call is None or self.last is None:
+            return
+        away = (active.started_at - self.last.ended).total_seconds()
+        if joining.same_call(self.last, call.app, "", "", away) is not False:
+            active.call["follows"] = {
+                "id": self.last.transcript_id,
+                "ended": self.last.ended.isoformat(timespec="seconds"),
+                "began": active.started_at.isoformat(timespec="seconds"),
+                "app": call.app,
+                "room": joining.room_of(call),
+            }
+
+    def facts(self, active: Any, metadata: dict[str, Any]) -> dict[str, Any]:
+        """What the saved meeting keeps of its call: when it ended and on what evidence, and the
+        call it may be the rest of, with ``same`` when something says it is."""
+
+        out: dict[str, Any] = {}
+        follows = active.call.get("follows")
+        if follows and self.last is not None and follows["id"] == self.last.transcript_id:
+            away = (active.started_at - self.last.ended).total_seconds()
+            same = joining.same_call(
+                self.last,
+                follows["app"],
+                follows["room"],
+                joining.event_key(metadata.get("calendar")),
+                away,
+            )
+            if same is not False:
+                out["follows"] = {
+                    **{key: follows[key] for key in ("id", "ended", "began")},
+                    **({"same": True} if same else {}),
+                }
+        if ended := active.call.get("ended"):
+            out["call_ended"] = {key: ended[key] for key in ("at", "evidence", "seconds")}
+        return out
+
+    def saved(self, active: Any, transcript_id: int, metadata: dict[str, Any], ok: bool) -> None:
+        """The meeting is in History."""
+
+        self.last = None
+        ended = active.call.get("ended")
+        follows = metadata.get("follows") or {}
+        if ok and follows.get("same"):
+            self.joins.append((int(follows["id"]), transcript_id))
+        if not ok or not ended:
+            return
+        self.last = joining.PastCall(
+            # Joined onto the one before, this one is that one from then on.
+            transcript_id=int(follows["id"]) if follows.get("same") else transcript_id,
+            app=ended["app"],
+            ended=datetime.fromisoformat(ended["at"]),
+            room=ended["room"],
+            event=joining.event_key(metadata.get("calendar")),
+            evidence=ended["evidence"],
+            window_open=ended["window"],
+        )
+        if self.log.ask_always(ended["app"]):
+            self._ask_at = (ended["app"], self.clock() + ASK_ALWAYS_AFTER)
+
+    def recover(self) -> None:
+        """Joins a quit came before: Talkies restarts when it has been idle for a while."""
+
+        for row in self.service.store.search(limit=20, mode="meeting"):
+            follows = json.loads(str(row.get("metadata_json") or "{}")).get("follows") or {}
+            if follows.get("same") and row.get("status") == "saved":
+                self.joins.append((int(follows["id"]), int(row["id"])))
+        self.joins.sort()
+
+    def join_waiting(self) -> None:
+        """Join the parts whose turn it is, once nothing works on either."""
+
+        if not self._joining.acquire(blocking=False):
+            return
+        try:
+            for first, second in list(self.joins):
+                if self._busy(first, second):
+                    return
+                try:
+                    self.join(first, second, automatic=True)
+                except ValueError as exc:
+                    LOG.info("Left meetings %d and %d apart: %s", first, second, exc)
+                    # Still offered on its page, with the reason when it is tried there.
+                    self._not_same(second)
+                self.joins.remove((first, second))
+        finally:
+            self._joining.release()
+
+    def _not_same(self, second: int) -> None:
+        row = self.service.store.get(second)
+        follows = json.loads(str((row or {}).get("metadata_json") or "{}")).get("follows")
+        if row is not None and follows:
+            follows.pop("same", None)
+            self.service.store.update_metadata(second, {"follows": follows})
+
+    def _busy(self, *ids: int) -> bool:
+        service = self.service
+        with service._writing_lock:
+            at_work = (
+                service._writing_up | service._separating | service._retrying | service._deleting
+            )
+        return bool(at_work & set(ids))
+
+    def part_before(self, second: int) -> int:
+        """The meeting the user asks to join ``second`` with: the call just before it."""
+
+        row = self.service.store.get(second)
+        follows = json.loads(str((row or {}).get("metadata_json") or "{}")).get("follows") or {}
+        if not follows.get("id"):
+            raise ValueError("No call ended just before this one")
+        return int(follows["id"])
+
+    def join(self, first: int, second: int, *, automatic: bool = False) -> dict[str, Any]:
+        """Join the meeting ``second`` onto ``first``: one row, one recording, one note."""
+
+        service = self.service
+        ids = {first, second}
+        with service._writing_lock:
+            if ids & (
+                service._writing_up | service._separating | service._retrying | service._deleting
+            ):
+                raise ValueError(
+                    "Talkies is still working on one of them: try again when that’s done"
+                )
+            service._retrying |= ids  # nothing deletes or transcribes them meanwhile
+        try:
+            gone, kept = service.store.get(second), service.store.get(first)
+            joining.check(kept, gone)
+            assert gone is not None and kept is not None
+            if _private(gone) and not _private(kept):
+                # Before their words meet: what is being sent of the first stops here.
+                service.set_private(True, transcript_id=first)
+            with service._voices_lock:
+                row = joining.join(service.store, first, second, automatic=automatic)
+        finally:
+            with service._writing_lock:
+                service._retrying -= ids
+        note_error = service._sync_note(first)
+        if note_error:
+            LOG.warning("Joined, but the note of #%d wasn't updated", first)
+        self._remove_files(gone, keep_note=not automatic)
+        if automatic:
+            self.log.noted("Joined with the part before it dropped")
+        if self.last is not None and self.last.transcript_id == second:
+            self.last = None
+        return {
+            "ok": True,
+            "transcript_id": first,
+            "item": row,
+            **({"note_error": note_error} if note_error else {}),
+        }
+
+    def _remove_files(self, gone: dict[str, Any], *, keep_note: bool) -> None:
+        """The second part's recording and note. Joined by the user, its note stays: they may
+        have written in it since."""
+
+        in_use = self.service.store.files_in_use()
+        if keep_note and gone.get("note_path"):
+            in_use = in_use | {str(gone["note_path"])}
+        for path in notefile.delete_meeting_assets(gone, in_use=in_use):
+            LOG.warning("Joined, but %s couldn't be removed", path.name)
+
+
+def _private(row: dict[str, Any]) -> bool:
+    return bool(json.loads(str(row.get("metadata_json") or "{}")).get("private"))
+
+
+def _app_name(app_id: str) -> str:
+    """An app for the log: a browser's name, else the last word of a bundle id or program."""
+
+    if app_id in meetings.BROWSERS:
+        return meetings.BROWSERS[app_id]
+    return app_id.rsplit(".", 1)[-1] or "An app"

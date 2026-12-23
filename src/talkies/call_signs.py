@@ -42,7 +42,7 @@ QUIET_SECONDS = {"browser": 60.0, "app": 120.0}
 UNHEARD_SECONDS = {"browser": 120.0, "app": 1800.0}
 # Chromium's streams have no names, so one that played during the call can be another tab's:
 # it counts this long after a window last showed the call.
-UNSEEN_SECONDS = 600.0
+UNSEEN_SECONDS = 300.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,6 +78,7 @@ class CallSigns:
         self._window_seen = False
         self._title_seen = 0.0  # when a browser's window last showed the call
         self._quiet_since: float | None = None
+        self.last_view = View()  # of the current call's app, as it looked last
         self._streams: set[int] = set()  # Linux: what played during the call, by index
 
     # ---- the watcher's questions ---------------------------------------------------------
@@ -166,13 +167,13 @@ class CallSigns:
         return now - self._quiet_since < limits[kind]
 
     def _look(self, call: MeetingSignal) -> View:
+        look = self._view_of or (self._mac_view if IS_MACOS else self._linux_view)
         try:
-            if self._view_of is not None:
-                return self._view_of(call)
-            return self._mac_view(call) if IS_MACOS else self._linux_view(call)
+            self.last_view = look(call)
         except Exception:  # noqa: BLE001 - not knowing leaves the microphone's long wait
             LOG.debug("Could not look at the call's app", exc_info=True)
-            return View()
+            self.last_view = View()
+        return self.last_view
 
     def _titled(self, call: MeetingSignal, titles: tuple[str, ...]) -> bool | None:
         """Whether the app's meeting window is open, from its windows' titles. None for apps
