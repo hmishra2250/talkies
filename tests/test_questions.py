@@ -477,7 +477,10 @@ def test_turned_off_while_the_answer_is_transcribed_the_agent_gets_no_words(talk
     talkies.transcriber.transcribe = transcribe
     dictate(talkies)
     answer = after(talkies, asked)
-    assert "Keep both" not in json.dumps(answer) and answer["state"] != "waiting"
+    assert answer["ok"] is False and "Keep both" not in json.dumps(answer)
+    talkies.config.behavior.mcp_ask_by_voice = True  # on again: that answer is still not given
+    answer = after(talkies, asked)
+    assert answer["state"] == "no_answer" and "Keep both" not in json.dumps(answer)
     row, metadata = last_row(talkies)
     assert row["text"].startswith("Keep both")  # the user's own, in History
     assert metadata["answered_question"]["given"] is False

@@ -280,7 +280,7 @@ class Questions:
             given = question.state == ANSWERING
             if given and self._service.config.behavior.mcp_ask_by_voice is not True:
                 given = False  # turned off since it was asked: the words stay in History
-                self._end(question, DECLINED)
+                self._end(question, WITHDRAWN)
             if given:
                 question.answer = words
                 self._end(question, "")
