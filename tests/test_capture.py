@@ -269,6 +269,81 @@ def test_the_tap_helper_is_stopped_if_the_microphone_cannot_open(tmp_path, monke
     assert recorder.process is None
 
 
+@pytest.fixture
+def no_thread(monkeypatch):
+    """``no_thread(1)``: the thread of a recording's second input can't be started."""
+
+    begin = threading.Thread.start
+
+    def refuse(index: int) -> None:
+        def start(thread) -> None:
+            if thread.name == f"talkies-capture-{index}":
+                raise RuntimeError("can't start new thread")
+            begin(thread)
+
+        monkeypatch.setattr(threading.Thread, "start", start)
+
+    return refuse
+
+
+def _reading() -> set[threading.Thread]:
+    return {t for t in threading.enumerate() if t.name.startswith("talkies-capture-")}
+
+
+@pytest.mark.parametrize("index", [0, 1])
+def test_the_microphone_is_let_go_when_an_input_gets_no_thread(
+    tmp_path, monkeypatch, no_thread, index
+) -> None:
+    """The first input's thread already read the microphone as the second's couldn't start, and
+    nothing held on to it: it stayed on until Talkies was quit."""
+
+    microphone, call = _Script([_pcm(*([1000] * 160))], live=True), _Script([], live=True)
+    others = _reading()
+    no_thread(index)
+    with pytest.raises(RuntimeError, match="can't start new thread"):
+        _meeting_with(tmp_path, monkeypatch, microphone, call)
+    assert microphone.closed and call.closed and _reading() <= others
+    with wave.open(str(tmp_path / "meeting.wav")) as begun:  # finished, whatever is in it
+        assert begun.getnchannels() == 2
+
+
+def test_the_tap_helper_is_stopped_when_the_call_gets_no_thread(
+    tmp_path, monkeypatch, fake_device, no_thread
+) -> None:
+    read_end, write_end = os.pipe()
+    helper, stopped = type("Helper", (), {"stdout": os.fdopen(read_end, "rb", buffering=0)})(), []
+    monkeypatch.setattr(audio, "IS_MACOS", True)
+    monkeypatch.setattr(systap, "available", lambda: tmp_path / "talkies-systap")
+    monkeypatch.setattr(systap, "start", lambda _path: helper)
+    monkeypatch.setattr(systap, "stop", stopped.append)
+    no_thread(1)
+    recorder = PyAVRecorder(AudioConfig(microphone="mic"))
+    with pytest.raises(RuntimeError, match="can't start new thread"):
+        recorder.start(tmp_path / "meeting.wav", include_system_audio=True)
+    os.close(write_end)
+    assert stopped == [helper] and helper.stdout.closed and fake_device.opened[0].closed
+    assert recorder.process is None and recorder.system_tap is None
+
+
+def test_a_pause_goes_on_when_the_microphone_gets_no_thread(
+    tmp_path, fake_device, no_thread
+) -> None:
+    recorder = PyAVRecorder(AudioConfig(microphone="mic"))
+    path = tmp_path / "note.wav"
+    recorder.start(path)
+    _wait_for(lambda: path.stat().st_size >= 44 + 5 * 320)
+    recorder.pause()
+    with wave.open(str(path)) as said:
+        before = said.readframes(-1)
+    no_thread(0)
+    with pytest.raises(RuntimeError, match="can't start new thread"):
+        recorder.resume()
+    assert recorder.paused and recorder.process is None
+    assert len(fake_device.opened) == 2 and all(device.closed for device in fake_device.opened)
+    with wave.open(str(path)) as kept:  # what was said is still there, and readable
+        assert before and kept.readframes(-1).startswith(before)
+
+
 def test_stop_does_not_hang_on_a_stuck_device(tmp_path, monkeypatch) -> None:
     release = threading.Event()
 

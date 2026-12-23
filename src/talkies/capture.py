@@ -502,13 +502,17 @@ class Capture:
 
     def stop(self, before_join: Any = None) -> None:
         """Stop reading, then finish the WAV. ``before_join`` runs after the devices are told
-        to stop (it stops the tap helper, whose pipe then ends) and before waiting for them."""
+        to stop (it stops the tap helper, whose pipe then ends) and before waiting for them.
+        Also after a ``start`` that failed: a source whose thread never ran is closed here."""
 
         self._stop.set()
         if before_join is not None:
             before_join()
         deadline = time.monotonic() + JOIN_SECONDS
-        for thread in self._threads:
+        for thread, source in zip(self._threads, self.sources, strict=True):
+            if thread.ident is None:
+                source.close()
+                continue
             thread.join(max(0.0, deadline - time.monotonic()))
             if thread.is_alive():
                 LOG.warning("%s did not stop; finishing the recording without it", thread.name)
@@ -550,7 +554,11 @@ class PyAVRecorder(AudioRecorder):
                 systap.stop(tap)  # or it would go on capturing everything the Mac plays
             raise
         capture = Capture(writer, sources, self.endings)
-        capture.start()
+        try:
+            capture.start()
+        except BaseException:  # no thread to be had: the microphone may be on by now
+            capture.stop(before_join=functools.partial(systap.stop, tap) if tap else None)
+            raise
         self.process = capture
         self.system_tap = tap
         self.destination = destination
