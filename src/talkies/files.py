@@ -220,12 +220,19 @@ class FileJobs:
             self._fail(job, problem)
             raise FileError(problem) from exc
         with self._lock:
+            # Cancelled after the last block's check: while it is being sent, the copy is left
+            # to be cleaned up here, and from here on it isn't.
+            cancelled = job.cancelled.is_set()
             job.sending = False
-            job.state = "waiting"
-            if self._thread is None:
-                self._thread = threading.Thread(target=self._work, name="talkies-files")
-                self._thread.daemon = True
-                self._thread.start()
+            if not cancelled:
+                job.state = "waiting"
+                if self._thread is None:
+                    self._thread = threading.Thread(target=self._work, name="talkies-files")
+                    self._thread.daemon = True
+                    self._thread.start()
+        if cancelled:
+            self._forget(job)
+            raise FileError("Cancelled")
         return {"ok": True, "file": job.public()}
 
     def cancel(self, key: str) -> dict[str, Any]:
