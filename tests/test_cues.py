@@ -4,8 +4,10 @@ what is pasted, and that a dictation without cues has nothing of it."""
 from __future__ import annotations
 
 import json
+import queue
 import random
 import wave
+from dataclasses import replace
 from types import SimpleNamespace
 
 import numpy as np
@@ -14,7 +16,7 @@ from test_macos import drain_all
 from test_service import service
 from test_web_app import NODE, run_page
 
-from talkies import cues, heard, macos, modes, transforms
+from talkies import cues, heard, macos, modes, transforms, while_talking
 from talkies.cues import Cut, Move
 from talkies.overlay import _normalise_state, pill_content
 from talkies.shortfall import CaptureClock
@@ -562,6 +564,56 @@ def test_a_mode_keeps_its_cues_and_a_wrong_line_is_told_of() -> None:
     assert modes.from_table("Brief", {"cues": "one"}).cues == ()
     assert "cue words" in modes.trouble("Brief", {"cues": "one"})
     assert not any(mode.cues for mode in modes.BUILT_IN.values())
+
+
+@pytest.mark.parametrize(
+    ("moves", "numbered"),
+    [
+        (
+            ((2.0, 1), (6.0, 2)),
+            [
+                "Fix this function [1].",
+                "It fails with this error [2].",
+                "Leave this file [3] alone.",
+            ],
+        ),
+        # Back at the first: a number is under the right heading, or only in the list below.
+        (
+            ((2.0, 2), (6.0, 0)),
+            ["Fix this function [1]. Leave this file alone.", "It fails with this error [2]."],
+        ),
+    ],
+)
+def test_what_is_copied_while_talking_is_numbered_under_its_own_heading(moves, numbered) -> None:
+    lines = spoken(
+        (0.0, "Fix this function."),
+        (3.0, "It fails with this error."),
+        (7.0, "Leave this file alone."),
+    )
+    words = [word for line in lines for word in line["text"].split()]
+    starts = [at for line in lines for at in line["words"]]
+    cuts = cues.settled([Move(at, to) for at, to in moves])
+    _raw, parts = cues.parted(" ".join(words), lines, None, None, AGENT, cuts)
+    text = cues.put_together([replace(one, text=one.raw, heading="## x") for one in parts])
+    copies = [while_talking.Copied(n, "x", at) for n, at in enumerate((0.5, 4.3, 7.5))]
+    text, _copies = while_talking.place(text, copies, while_talking.Said(words, starts))
+    assert [part.split("\n")[1] for part in text.split("\n\n")] == numbered
+
+
+@pytest.mark.parametrize("still", [False, True])
+def test_another_cue_comes_up_softly_and_at_once_under_reduced_motion(monkeypatch, still) -> None:
+    mo = pytest.importorskip("talkies.macos_overlay")
+    pytest.importorskip("AppKit")
+    controller = mo.OverlayController(queue.Queue(), appearance="light", reduce_motion=still)
+    controller.visible = True  # as if it were on the screen
+    monkeypatch.setattr(controller, "place", lambda _width: None)
+    faded = []
+    monkeypatch.setattr(controller, "_fade_words", lambda: faded.append(controller.content.text))
+    state = {"kind": "handsfree", "status": "recording", "started_at": 1.0, "action": "stop"}
+    for message, then in ((GOAL, SEE), (GOAL, SEE), (SEE, LEAVE), (DONE, "")):
+        controller.show({**state, "message": message, "next": then})
+    assert faded == ([] if still else [SEE, DONE])
+    assert controller.label.stringValue() == DONE
 
 
 # ---- the window --------------------------------------------------------------------------------
