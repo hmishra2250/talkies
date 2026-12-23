@@ -30,6 +30,7 @@ from typing import Any, BinaryIO, Protocol
 from . import systap
 from .audio import SYSTEM_AUDIO_PIPE, AudioError, AudioRecorder
 from .platform import IS_MACOS
+from .wavparts import UNKNOWN_SIZE
 
 LOG = logging.getLogger(__name__)
 
@@ -43,7 +44,6 @@ OPEN_SECONDS = 0.15
 # The two sides of a call start within a moment of each other, or as long apart as the user takes
 # to answer a permission prompt. Beyond this their clocks can't be the same one.
 MOST_APART_SECONDS = 600
-UNKNOWN_SIZE = 0xFFFFFFFF  # what ffmpeg writes in the size fields until the file is closed
 
 
 def wav_header(sample_rate: int, channels: int, data_bytes: int | None = None) -> bytes:
@@ -66,13 +66,20 @@ def wav_header(sample_rate: int, channels: int, data_bytes: int | None = None) -
 class WavWriter:
     """A WAV file written as it grows: each write is flushed at once for readers of the file."""
 
-    def __init__(self, path: Path, *, sample_rate: int, channels: int) -> None:
+    def __init__(
+        self, path: Path, *, sample_rate: int, channels: int, append: bool = False
+    ) -> None:
+        """``append`` goes on at the end of a file recorded before a pause, whose header the
+        recorder sees to (wavparts)."""
+
         self.path = path
         self.sample_rate = sample_rate
         self.channels = channels
         self.data_bytes = 0
-        self._file: BinaryIO | None = path.open("wb")
-        self._file.write(wav_header(sample_rate, channels))
+        self._append = append
+        self._file: BinaryIO | None = path.open("ab" if append else "wb")
+        if not append:
+            self._file.write(wav_header(sample_rate, channels))
         self._file.flush()
 
     def write(self, pcm: bytes) -> None:
@@ -87,6 +94,9 @@ class WavWriter:
 
         handle, self._file = self._file, None
         if handle is None:
+            return
+        if self._append:
+            handle.close()
             return
         try:
             handle.seek(0)
@@ -417,14 +427,20 @@ INPUT_NAMES = ("microphone", "call")
 class Capture:
     """Reads each source on a thread of its own into the mixer, until stopped."""
 
-    def __init__(self, writer: WavWriter, sources: list[Source]) -> None:
+    def __init__(
+        self,
+        writer: WavWriter,
+        sources: list[Source],
+        endings: list[dict[str, Any]] | None = None,
+    ) -> None:
         self.writer = writer
         self.sources = sources
         self.mixer = Mixer(writer, len(sources))
         self.error: str | None = None
         # The inputs that ended before the recording was stopped (unplugged, failed), in the
         # order they ended: {"input": "microphone" | "call", "at": ISO time, "error": str | None}.
-        self.endings: list[dict[str, Any]] = []
+        # Added to those of the parts before a pause.
+        self.endings: list[dict[str, Any]] = [] if endings is None else endings
         self._stop = threading.Event()
         self._threads = [
             threading.Thread(target=self._run, args=(index, source), daemon=True)
@@ -504,11 +520,9 @@ class Capture:
 class PyAVRecorder(AudioRecorder):
     """AudioRecorder's interface and WAV, recorded in-process; ``process`` holds the Capture."""
 
-    def start(self, destination: Path, *, include_system_audio: bool = False) -> None:
-        if self.process is not None:
-            raise AudioError("A recording is already in progress")
+    def _begin(self, destination: Path, sink: BinaryIO | None = None) -> None:
         destination.parent.mkdir(parents=True, exist_ok=True)
-        monitor, tap = self._speaker_side(include_system_audio)
+        monitor, tap = self._speaker_side(self._call_too)
         rate = self.config.sample_rate
         # As the ffmpeg command: a meeting is stereo, each side downmixed to mono first.
         channels = 2 if monitor else self.config.channels
@@ -526,15 +540,16 @@ class PyAVRecorder(AudioRecorder):
                 sources.append(PipeSource(tap.stdout, sample_rate=rate, began=began))
             elif monitor:
                 sources.append(DeviceSource(monitor, sample_rate=rate, channels=1))
-            writer = WavWriter(destination, sample_rate=rate, channels=channels)
+            writer = WavWriter(
+                destination, sample_rate=rate, channels=channels, append=sink is not None
+            )
         except BaseException:
             for source in sources:
                 source.close()
             if tap is not None:
                 systap.stop(tap)  # or it would go on capturing everything the Mac plays
             raise
-        capture = Capture(writer, sources)
-        self.endings = capture.endings
+        capture = Capture(writer, sources, self.endings)
         capture.start()
         self.process = capture
         self.system_tap = tap
@@ -552,26 +567,18 @@ class PyAVRecorder(AudioRecorder):
         """Nothing: Capture notes every input that ends, the tap helper's pipe included."""
 
     def abandon(self) -> None:
-        capture = self.process
-        if capture is None:
-            return
-        capture.stop(before_join=self._stop_tap)
-        self.process = None
-        self.destination = None
-        self.monitor = None
+        if self.process is not None:
+            self._end()
+            self.destination = None
 
-    def stop(self) -> Path:
-        if self.process is None or self.destination is None:
-            raise AudioError("No recording is in progress")
-        capture, destination = self.process, self.destination
-        capture.stop(before_join=self._stop_tap)
-        self.endings = list(capture.endings)
-        self.process = None
-        self.destination = None
-        self.monitor = None
-        if not destination.exists() or destination.stat().st_size <= 44:
-            raise AudioError(capture.error or "The recording was empty")
-        return destination
+    def _end(self) -> str:
+        capture, self.process = self.process, None
+        try:
+            capture.stop(before_join=self._stop_tap)
+        finally:
+            self.endings = list(capture.endings)
+            self.monitor = None
+        return capture.error or ""
 
 
 def avfoundation_listing() -> str:

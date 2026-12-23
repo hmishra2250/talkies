@@ -22,7 +22,6 @@ import logging
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
-from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -38,6 +37,7 @@ from .injector import (
     NewerBeganThere,
     NotWhereStarted,
 )
+from .project_words import ProjectWords
 from .recording import (
     MIC_SILENT,
     SILENCE_CHECK_SECONDS,
@@ -226,19 +226,21 @@ def stop_capture(run: Finish, *, at_once: bool = False) -> Capture | Response:
     leaves nothing."""
 
     service, active = run.service, run.active
-    if not (at_once or run.cancelled or run.mode == "meeting"):
+    paused = active.pauses.since is not None
+    if not (at_once or run.cancelled or paused or run.mode == "meeting"):
         waited = hearing.last_word(service, active)
         if waited:
             run.timing["last_word"] = waited
     service._stop_words(active)  # at once: no words after the key is let go
     if active.hearing is not None:
         active.hearing.stop()  # or the start sound could follow the stop
-    service.speakers.restore()  # the user's audio comes back while Talkies transcribes
-    if service.config.behavior.sound_cues and active.mode != "meeting":
-        service.speakers.play("stop")
+    with contextlib.suppress(RuntimeError):  # no thread to be had: the microphone still goes off
+        service.speakers.restore()  # the user's audio comes back while Talkies transcribes
+        if service.config.behavior.sound_cues and active.mode != "meeting":
+            service.speakers.play("stop")
     # Speaking time: the recording up to now, before the transcription (and whatever
     # follows it) takes its time.
-    recorded = (datetime.now().astimezone() - active.started_at).total_seconds()
+    recorded = active.pauses.finish(active.started_at)
     active.recorded = recorded
     active.wall_seconds = round(recorded, 3)
     if active.clock is not None:
@@ -399,13 +401,21 @@ def take_app_name(run: Finish, words: Words) -> Words:
 def normalise(run: Finish, words: Words, profile: CleanupProfile) -> Words:
     """Fillers, corrections, punctuation, spelling and the app's style, as the profile says."""
 
+    changed: list[tuple[str, str]] = []
+    front = ProjectWords.front(run.active.project) if profile.project_names else None
     text = run.service._normalised(
         words.spoken,
         profile,
         app_name=run.active.app_name,
         context=run.service._context_terms(run.active) if profile.context_awareness else None,
+        front=front,
+        changed=changed,
     )
-    return replace(words, text=text)
+    words = replace(words, text=text)
+    # History marks these, and offers to leave them as said from then on. None are noted too, so
+    # that how often a project's names help can be counted (store.project_word_counts).
+    named = [pair for pair in dict.fromkeys(changed) if pair[1] in text]
+    return words.noting(project_words=named) if front and front.project else words
 
 
 def edit_by_voice(
@@ -483,8 +493,12 @@ def add_details(run: Finish, capture: Capture, words: Words) -> Words:
         metadata = {**metadata, "voice_hints": hints}
     if capture.endings:
         metadata = {**metadata, "inputs_ended": capture.endings}
+    if active.pauses.gaps:
+        metadata = {**metadata, "pauses": active.pauses.gaps}
     if capture.missing:
         metadata = {**metadata, "audio_missing": capture.missing}
+    if active.call:  # a meeting's: how the call ended, and the one it may be the rest of
+        metadata = {**metadata, **service.calls.facts(active, metadata)}
     LOG.info("Cleanup finished id=%s cleaned_words=%d", active.capture_id, len(words.text.split()))
     return replace(words, metadata=metadata)
 
@@ -663,6 +677,8 @@ def save(run: Finish, capture: Capture, words: Words) -> Saved:
     )
     if active.mode == "meeting":
         service._file_meeting(transcript_id)
+        ok = bool(words.text) and not run.cancelled
+        service.calls.saved(active, transcript_id, metadata, ok)
     return Saved(transcript_id, audio, note, separating)
 
 
@@ -758,11 +774,9 @@ def deliver(run: Finish, words: Words, transcript_id: int) -> Delivery:
             )
         if route.paste:
             service.store.set_status(transcript_id, "pasted")
-            remember_paste(service, text, transcript_id, submit=route.submit)
+            paste = remember_paste(service, text, transcript_id, submit=route.submit)
             if not (route.submit and pressed):  # a message sent: nothing left to fix
-                service._watch_edits(
-                    text, transcript_id, run.active.app_name, service._last_paste.target
-                )
+                service._watch_edits(text, transcript_id, run.active.app_name, paste.target)
     except NotWhereStarted as exc:
         service._typed = None
         if isinstance(exc, NewerBeganThere) or service.newer(run.active):
@@ -834,15 +848,18 @@ def _fitted(run: Finish, words: Words, route: Route) -> str:
 
 def remember_paste(
     service: TalkiesService, text: str, transcript_id: int, *, submit: bool = False
-) -> None:
-    service._last_paste = LastPaste(
+) -> LastPaste:
+    """What Undo and spoken edits act on, until the next recording starts: that can be at once,
+    so the answer is what to read here."""
+
+    paste = service._last_paste = LastPaste(
         at=time.monotonic(),
         target=service.injector.capture_target(),
         transcript_id=transcript_id,
     )
     # What a spoken edit may change next (not text sent with "press enter"):
     # where the paste was sent, not what is in front after the clipboard wait.
-    into = getattr(service.injector, "pasted_into", None) or service._last_paste.target
+    into = getattr(service.injector, "pasted_into", None) or paste.target
     focused = getattr(service.injector, "focused_field", None)
     service._typed = (
         Typed(
@@ -855,6 +872,7 @@ def remember_paste(
         if into and not submit
         else None
     )
+    return paste
 
 
 # ---- after the paste ---------------------------------------------------------------------------

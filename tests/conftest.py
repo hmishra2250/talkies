@@ -12,15 +12,27 @@ from talkies import (
     cli,
     daemon,
     gnome_window,
+    hearing,
+    hush,
     injector,
     install,
+    keylayout,
     macos,
     macos_notify,
     media,
     outbound,
+    project_folder,
     qwen,
     speech_model,
 )
+
+
+def pytest_configure(config):
+    """The window's tests run its scripts in node and skip without it: fine on a desk, but in CI
+    a green run would then say nothing about the window."""
+
+    if os.environ.get("CI") and shutil.which("node") is None:
+        pytest.exit("CI needs node: the window's tests would all be skipped", returncode=3)
 
 
 @pytest.fixture(autouse=True)
@@ -76,6 +88,7 @@ def no_real_microphones(monkeypatch):
     system_profiler) in a test: none are connected unless a test says so."""
 
     monkeypatch.setattr(daemon, "input_devices", lambda: [])
+    monkeypatch.setattr(hearing, "input_devices", lambda: [])
 
 
 @pytest.fixture(autouse=True)
@@ -83,6 +96,29 @@ def no_real_window(monkeypatch):
     """Never open the GNOME Talkies window (a real GTK process) from a test run on Linux."""
 
     monkeypatch.setattr(gnome_window, "wanted", lambda env=None: False)
+
+
+class _NoProcesses:
+    def children(self, pid):
+        return ()
+
+    def servers(self, name):
+        return ()
+
+    def directory(self, pid):
+        return None
+
+    def last_typed(self, terminal):
+        return 0.0
+
+
+@pytest.fixture(autouse=True)
+def no_real_project_in_front(monkeypatch):
+    """A test's made-up target ("42") may be a process here: never ask what it runs, where, or
+    what its window is called."""
+
+    monkeypatch.setattr(project_folder, "system_processes", _NoProcesses)
+    monkeypatch.setattr(project_folder, "_mac_title", lambda pid: "")
 
 
 # The real one, for the test that checks which copy of the helper a packaged app runs.
@@ -108,6 +144,15 @@ def no_real_mute(monkeypatch):
     monkeypatch.setattr(media, "_run", refuse)
     monkeypatch.setattr(media, "_spawn", refuse)
     monkeypatch.setattr(media, "_mac_sound", refuse)
+    monkeypatch.setattr(hush, "MacOutputs", lambda: refuse(["Core Audio"]))
+
+
+@pytest.fixture(autouse=True)
+def us_keyboard(monkeypatch):
+    """Never read the keyboard layout of the machine running the tests: a US one."""
+
+    us = keylayout.KeyLayout(read=lambda: dict(keylayout.US_KEYS))
+    monkeypatch.setattr(keylayout, "current", us)
 
 
 @pytest.fixture(autouse=True)

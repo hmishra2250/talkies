@@ -185,6 +185,8 @@ def check(
     if active.clock is None:
         return None
     lost = getattr(service.recorder, "lost_seconds", 0.0)
+    if audio is not None:
+        audio -= active.pauses.joins  # silence between two parts would hide as much loss
     short = missing(active.clock.seconds, audio, lost=lost, endings=endings)
     if short is None:
         return None

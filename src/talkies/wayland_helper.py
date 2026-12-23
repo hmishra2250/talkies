@@ -52,8 +52,8 @@ SETTLE_SECONDS = 0.3
 KEY_GAP_SECONDS = 0.02
 SERVE_SECONDS = 0.3
 
-# X keysyms: the portal turns each into a key of the current layout, so Ctrl+V is Ctrl+V
-# whatever the layout.
+# X keysyms: the portal turns each into a key of the current layout, so Ctrl+V is Ctrl+V in
+# Dvorak or AZERTY too. A layout without the letter is another matter: see letter_keycode.
 KEYSYMS = {
     "ctrl": 0xFFE3,
     "shift": 0xFFE1,
@@ -65,6 +65,11 @@ KEYSYMS = {
     "v": 0x76,
     "z": 0x7A,
 }
+
+# The kernel's key codes of the letters above on a US keyboard.
+US_KEYCODES = {"a": 30, "c": 46, "v": 47, "z": 44}
+X_KEYCODE_OFFSET = 8  # xkbcommon numbers a key 8 above the kernel's code
+INPUT_SOURCES = "org.gnome.desktop.input-sources"
 
 TEXT_TYPES = ("text/plain;charset=utf-8", "text/plain", "UTF8_STRING", "STRING", "TEXT")
 
@@ -81,13 +86,111 @@ class Unreadable(PortalError):
     """The clipboard holds something, and none of it could be read: it must not be replaced."""
 
 
-def keysyms(combo: str) -> list[int]:
-    """``ctrl+shift+v`` as keysyms, in press order."""
+class NoKey(PortalError):
+    """Which key an undo is can't be told, so none was pressed."""
+
+
+def key_names(combo: str) -> list[str]:
+    """``ctrl+shift+v`` as its keys' names, in press order."""
 
     names = [part.strip().casefold() for part in combo.split("+") if part.strip()]
     if not names or any(name not in KEYSYMS for name in names):
         raise ValueError(f"Unknown key combination: {combo}")
-    return [KEYSYMS[name] for name in names]
+    return names
+
+
+def keysyms(combo: str) -> list[int]:
+    return [KEYSYMS[name] for name in key_names(combo)]
+
+
+def letter_keycode(letter: str, layouts: list[str], find: Any) -> int | None:
+    """The key to press for ``letter`` when the layout in use (the first of ``layouts``) can't
+    type it, else None: press it by its keysym.
+
+    GNOME looks a keysym up in the layout in use only, and drops one that isn't there (Mutter's
+    "No keycode found for keyval"): with a Russian, Greek or Arabic layout on, a paste did
+    nothing. Typing Ctrl+V by hand works there because apps read the key as another of the
+    user's layouts has it, so the same key is pressed: V's in their next layout, else a US one.
+    ``find(layout, keysym)`` gives a letter's key code in a layout, or None.
+    """
+
+    if not layouts or find(layouts[0], KEYSYMS[letter]) is not None:
+        return None
+    others = (find(layout, KEYSYMS[letter]) for layout in layouts[1:])
+    return next((code for code in others if code is not None), US_KEYCODES[letter])
+
+
+def layouts_in_order(recent: list[tuple[str, str]], sources: list[tuple[str, str]]) -> list[str]:
+    """GNOME's keyboard layouts ("us", "fr+bepo"), the one in use first; none when that is an
+    input method, which has a layout of its own that types Latin letters."""
+
+    order = list(dict.fromkeys([*recent, *sources]))
+    if not order or order[0][0] != "xkb":
+        return []
+    return [name for kind, name in order if kind == "xkb"]
+
+
+def _gnome_layouts() -> list[str]:
+    from gi.repository import Gio
+
+    schemas = Gio.SettingsSchemaSource.get_default()
+    if schemas is None or schemas.lookup(INPUT_SOURCES, True) is None:
+        return []  # asking for a schema that isn't installed ends the process
+    settings = Gio.Settings.new(INPUT_SOURCES)
+    recent, sources = (settings.get_value(key).unpack() for key in ("mru-sources", "sources"))
+    return layouts_in_order(recent, sources)
+
+
+class XkbLayouts:
+    """Where a layout has a letter, asked of libxkbcommon, which GNOME itself uses."""
+
+    def __init__(self) -> None:
+        import ctypes
+
+        class Names(ctypes.Structure):
+            _fields_ = [
+                (name, ctypes.c_char_p)
+                for name in ("rules", "model", "layout", "variant", "options")
+            ]
+
+        self.ctypes, self.Names = ctypes, Names
+        xkb = ctypes.CDLL("libxkbcommon.so.0")
+        xkb.xkb_context_new.restype = ctypes.c_void_p
+        xkb.xkb_keymap_new_from_names.restype = ctypes.c_void_p
+        xkb.xkb_keymap_new_from_names.argtypes = [
+            ctypes.c_void_p,
+            ctypes.POINTER(Names),
+            ctypes.c_int,
+        ]
+        xkb.xkb_keymap_key_get_syms_by_level.argtypes = [
+            ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32,
+            ctypes.POINTER(ctypes.POINTER(ctypes.c_uint32)),
+        ]  # fmt: skip
+        self.xkb, self.context = xkb, xkb.xkb_context_new(0)
+        self.keymaps: dict[str, Any] = {}
+
+    def _keymap(self, layout: str) -> Any:
+        if layout not in self.keymaps:
+            name, _plus, variant = layout.partition("+")
+            names = self.Names(b"evdev", b"pc105", name.encode(), variant.encode(), b"")
+            keymap = self.xkb.xkb_keymap_new_from_names(self.context, self.ctypes.byref(names), 0)
+            if not keymap:
+                raise ValueError(f"Unknown keyboard layout: {layout}")
+            self.keymaps[layout] = keymap
+        return self.keymaps[layout]
+
+    def find(self, layout: str, keysym: int) -> int | None:
+        """The kernel's code of the key that types ``keysym`` on its own, or None."""
+
+        keymap = self._keymap(layout)
+        typed = self.ctypes.POINTER(self.ctypes.c_uint32)()
+        for code in range(X_KEYCODE_OFFSET + 1, 128):
+            count = self.xkb.xkb_keymap_key_get_syms_by_level(
+                keymap, code, 0, 0, self.ctypes.byref(typed)
+            )
+            if count == 1 and typed[0] == keysym:
+                return code - X_KEYCODE_OFFSET
+        return None
 
 
 def text_offer(text: str) -> dict[str, bytes]:
@@ -208,6 +311,7 @@ class Portal:
         self.owner: str | None = None  # the portal's bus name when the session started
         self.owned_types: list[str] = []  # what the clipboard holds now, as the portal said
         self.own = False
+        self.xkb: XkbLayouts | None = None  # loaded at the first letter pressed
         self.bus.signal_subscribe(
             PORTAL, REQUEST, "Response", None, None, 0, self._on_response, None
         )
@@ -441,12 +545,24 @@ class Portal:
         time.sleep(SETTLE_SECONDS)
         return self.status()
 
-    def _send(self, keysym: int, state: int) -> None:
+    def _send(self, key: int, state: int, how: str = "Keysym") -> None:
         self._call(
             REMOTE_DESKTOP,
-            "NotifyKeyboardKeysym",
-            ("(oa{sv}iu)", (self.session, {}, keysym, state)),
+            f"NotifyKeyboard{how}",
+            ("(oa{sv}iu)", (self.session, {}, key, state)),
         )
+
+    def _keycode(self, name: str) -> int | None:
+        """The key code to press for ``name``, None to press it by keysym (the usual way)."""
+
+        if name not in US_KEYCODES:
+            return None
+        try:
+            self.xkb = self.xkb or XkbLayouts()
+            return letter_keycode(name, _gnome_layouts(), self.xkb.find)
+        except Exception as exc:  # noqa: BLE001 - the keysym is right for most layouts
+            print(f"Could not read the keyboard layout: {exc}", file=sys.stderr)
+            return None
 
     def status(self) -> dict[str, Any]:
         return {"session": bool(self.session), "clipboard": self.clipboard, "stopped": self.stopped}
@@ -507,18 +623,26 @@ class Portal:
             return work()
 
     def keys(self, combo: str) -> None:
-        codes = keysyms(combo)
+        presses: list[tuple[int, str]] = []
+        for name, keysym in zip(key_names(combo), keysyms(combo), strict=True):
+            code = self._keycode(name)
+            if name == "z" and code not in (None, US_KEYCODES["z"]):
+                # The layout in use has no Z, and the next one has it elsewhere: on W's key, if
+                # it is a French one. Apps differ in which of the two they go by, and an undo
+                # that arrives as Ctrl+W closes the tab.
+                raise NoKey("The keyboard layout in use has no Z")
+            presses.append((keysym, "Keysym") if code is None else (code, "Keycode"))
 
         def press() -> None:
-            pressed: list[int] = []
+            pressed: list[tuple[int, str]] = []
             try:
-                for code in codes:
-                    self._send(code, 1)
-                    pressed.append(code)
+                for key, how in presses:
+                    self._send(key, 1, how)
+                    pressed.append((key, how))
                     time.sleep(KEY_GAP_SECONDS)
             finally:
-                for code in reversed(pressed):
-                    self._send(code, 0)
+                for key, how in reversed(pressed):
+                    self._send(key, 0, how)
 
         self._again(press)
 
@@ -782,6 +906,8 @@ def handle(portal: Portal | None, focus: Focus, request: dict[str, Any]) -> dict
             return {"ok": True}
     except Refused as exc:
         return {"ok": False, "error": str(exc), "kind": "refused"}
+    except NoKey as exc:
+        return {"ok": False, "error": str(exc), "kind": "no_key"}
     except Unreadable as exc:
         return {"ok": False, "error": str(exc), "kind": "unreadable"}
     except (PortalError, ValueError, KeyError) as exc:

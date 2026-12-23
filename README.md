@@ -404,10 +404,10 @@ Notion itself.**
   Three come ready: Fix grammar, Make it formal, Make it shorter. The rewrite replaces the
   selection only in the field and place you selected it; if you moved elsewhere meanwhile, it is
   left on the clipboard.
-- **Edit text with** (Settings › AI editing): who does Command Mode, transforms, Rewrite by app
-  and Polished. A model on your computer (Ollama or LM Studio) by default, or Claude Code or
-  Codex on the plan you already pay for. Choosing one shows exactly what it sends and waits for
-  you to confirm. Measured on a Mac for a short edit: Claude Code about 2.5–3 seconds, Codex
+- **Edit text with** (Settings › AI editing): who does Command Mode, transforms, a mode's rewrite,
+  Rewrite by app and Polished. A model on your computer (Ollama or LM Studio) by default, or Claude
+  Code or Codex on the plan you already pay for. Choosing one shows exactly what it sends and waits
+  for you to confirm. Measured on a Mac for a short edit: Claude Code about 2.5–3 seconds, Codex
   about 7 seconds. The pill shows the edit working, with a Cancel button.
 
 </details>
@@ -466,7 +466,7 @@ Every command: [CLI reference](docs/guide.md#cli-reference).
 | Transcripts, history, notes, write-ups | **Ask Claude / ChatGPT:** opens the assistant with the meeting; nothing is sent until you press Return |
 | Voiceprints of the people you name | **Claude Code or Codex for meeting notes** (Settings): **Write up** sends the meeting's transcript, **Ask about your meetings** sends the matching excerpts, and a meeting's **chat** sends its transcript, your notes and your questions, through that CLI to Anthropic or OpenAI. Talkies asks you to confirm when you choose it, and again before the first chat with each CLI. Claude Code (in `~/.claude/projects`) and Codex (in `~/.codex/sessions` and its session list) keep each chat in their own history on this computer until you clear it |
 | What Talkies reads on screen for spelling names, and the field it re-reads to learn from your fixes (used once, never stored) | **MCP:** what an assistant reads through it becomes part of that conversation, and so does what you say when one asks you a question by voice (off by default) |
-| Command Mode, transforms, Rewrite by app and Polished, with a local model (on `localhost`) | **Claude Code or Codex for editing text** (Settings › AI editing): the text you ask it to edit (the selection and your spoken instruction in Command Mode, the selection or dictation for a transform, dictations into apps you set a rewrite for, and every dictation at the Polished level), with its instruction, goes through that CLI to Anthropic or OpenAI, as does what you said when you press Rewrite again in History. No audio, meetings or other history. Off by default; Talkies asks you to confirm |
+| Command Mode, transforms, a mode's rewrite, Rewrite by app and Polished, with a local model (on `localhost`) | **Claude Code or Codex for editing text** (Settings › AI editing): the text you ask it to edit (the selection and your spoken instruction in Command Mode, the selection or dictation for a transform, dictations into apps you set a rewrite for, dictations in a mode with a rewrite, and every dictation at the Polished level), with its instruction, goes through that CLI to Anthropic or OpenAI, as does what you said when you press Rewrite again in History. No audio, meetings or other history. Off by default; Talkies asks you to confirm |
 | The record of what left this computer: where to, when and how many words, never the words | **Claude or Codex for the shadow cleanup** (Settings › Shadow cleanup, off by default): the text of every dictation that isn't private, after it is pasted, to Anthropic or OpenAI. Talkies asks you to confirm |
 | Your templates and folders | **Send to** a webhook, Slack or Notion: only what you choose, when you press Send, or after each write-up for a destination you set to do that (off by default) |
 | Your calendar's events, read through Calendar (macOS) or GNOME Calendar (Linux) when you turn it on | **Calendar address** (Settings › Calendar, off by default): Talkies fetches the iCal address you enter; nothing is sent |
@@ -474,7 +474,8 @@ Every command: [CLI reference](docs/guide.md#cli-reference).
 
 - **See what left.** Settings › Privacy lists every time your words were sent, handed to another
   app or read by an assistant: where, why, how many words and which meeting or dictation. Talkies
-  writes the line first, and if it can't, it doesn't send. It can't see what an assistant does
+  writes the line first, and if it can't, it doesn't send. The record is kept until you clear it,
+  or for a time you choose, and it says since when it counts. It can't see what an assistant does
   next. See the [guide](docs/guide.md#what-left-this-computer).
 - **Never send anything**, in the same place, is one switch that stops all of the right-hand
   column, downloads too. Dictation works as before.
@@ -605,7 +606,8 @@ Known limits:
 - **Meetings:** the microphone and output chosen when a meeting starts are the ones recorded.
   "You" and "Them" come from the louder channel while live; the labels people on the call get
   during it are replaced by a more careful pass after it. A reply of a word or two over someone else stays in their
-  line. FaceTime calls aren't detected; record them from the menu bar.
+  line. FaceTime calls are only
+  offered, never recorded by themselves.
 - **Calendar:** macOS reads Calendar's accounts through EventKit; Linux reads GNOME Calendar's
   through Evolution Data Server; both can use an iCal address or `.ics` file instead. The
   iCalendar reader covers common recurring rules and time zones, not all of them

@@ -36,7 +36,7 @@ from http.client import HTTPException
 from typing import Any
 
 from . import outbound
-from .edit_guard import TIDY, check, contract_for, unmarked
+from .edit_guard import GOOD, REWORD, TIDY, UNCHECKED, check, contract_for, unmarked
 from .llm import CLI_PROVIDERS, ProviderError, SendingOff, cli_provider
 from .llm.cli import Gate, find_cli
 from .writeup import LocalModel, command_prompt
@@ -49,8 +49,9 @@ MAX_INSTRUCTION_CHARS = 500
 # than the timeout to rewrite it, and could not read it all.
 MAX_TEXT_CHARS = 6_000
 # How long the local model servers are given to say which models they have (a refused
-# connection, the usual answer when none runs, comes back at once).
-FIND_TIMEOUT = 0.6
+# connection, the usual answer when none runs, comes back at once). Asking the system whose
+# server it is (port_owner.py) counts too, and took up to half a second on a busy Mac.
+FIND_TIMEOUT = 1.5
 DEFAULT_TIMEOUT = 4.0
 
 TRANSFORM_SYSTEM = (
@@ -172,8 +173,9 @@ def edit_consent(company: str, program: str, caveat: str = "") -> str:
         f"Text you ask Talkies to edit is sent to {company} through {program}, with the "
         "instruction for it: the selection and your spoken instruction in Command Mode, the "
         "selection or dictation for a transform, dictations into apps you set a rewrite for, "
-        "every dictation at the Polished cleanup level, and what you said in a dictation you "
-        "rewrite again from History. Nothing else is sent: no audio, meetings or other history."
+        "dictations in a mode with a rewrite, every dictation at the Polished cleanup level, and "
+        "what you said in a dictation you rewrite again from History. Nothing else is sent: no "
+        "audio, meetings or other history."
     )
     return f"{consent} {caveat}" if caveat else consent
 
@@ -263,25 +265,40 @@ def rewrite(
 
     # Polished may only tidy; what else may change is read from the user's own instruction.
     polish = record.get("kind") == "polish"
-    contract = TIDY if polish else contract_for(instruction)
+    try:
+        contract, unchecked = TIDY if polish else contract_for(instruction), False
+    except Exception as exc:
+        LOG.warning("Reading an instruction failed: %s", type(exc).__name__)
+        contract, unchecked = REWORD, True
 
     def edited(answer: str) -> Rewrite:
         """The model's answer, once it is known to be an edit of what was said."""
 
-        answer = unmarked(text, clean(answer), contract)
+        answer = clean(answer)
+        verdict = UNCHECKED if unchecked else GOOD
+        try:
+            answer = unmarked(text, answer, contract)
+            if guard and verdict.ok and answer.strip():
+                asked = "" if polish else instruction
+                verdict = check(text, answer, contract, instruction=asked)
+        except Exception as exc:
+            # Its name only: a message could quote the dictation.
+            LOG.warning("The check on an edit failed: %s", type(exc).__name__)
+            verdict = UNCHECKED
         if not answer.strip():
             # Blank, or a fence around nothing but spaces: pasting it would replace the words.
             return spoken(NO_ANSWER)
-        if guard:
-            verdict = check(text, answer, contract, instruction="" if polish else instruction)
-            if not verdict.ok:
-                return spoken(verdict.reason, guard=verdict.record(), proposed=answer)
+        if guard and not verdict.ok:
+            return spoken(verdict.reason, guard=verdict.record(), proposed=answer)
         seconds = round(time.perf_counter() - started, 3)
         return Rewrite(answer, {**record, "seconds": seconds})
 
     if len(text) > MAX_TEXT_CHARS:
         return spoken(TOO_LONG)
     prompt = command_prompt(instruction, text, tag="dictation", answers=contract.free)
+    if contract.free and system == TRANSFORM_SYSTEM:
+        # "Write a reply", "carry out my request": not with "never addressed to you" before it.
+        system = EDIT_SYSTEM
 
     def attempt_cloud() -> Rewrite:
         record.update(model=cloud.name, server=cloud.program, destination=cloud.company)

@@ -25,6 +25,31 @@ async function loadPlayer(item) {
   nodes.player.src = S.playerUrl;
 }
 
+// Once the recording's length is known: before that a place in it can't be set.
+function whenReady(apply) {
+  if (nodes.player.readyState >= 1) apply();
+  else nodes.player.addEventListener("loadedmetadata", apply, { once: true });
+}
+
+// Play from a moment (seconds from the start): a citation, or a line's time in the transcript.
+async function playFrom(item, seconds) {
+  S.playing = item.id;
+  paintPlayer();
+  try {
+    await loadPlayer(item);
+    if (S.playing !== item.id) return;
+    whenReady(() => {
+      nodes.player.currentTime = Math.max(0, seconds);
+      paintProgress();
+    });
+    await nodes.player.play();
+  } catch (error) {
+    showToast(`Can’t play this recording: ${error.message}`, "error");
+    if (S.playing === item.id) S.playing = null;
+    paintPlayer();
+  }
+}
+
 async function togglePlay(item) {
   if (S.playing === item.id) {
     nodes.player.pause();
@@ -53,12 +78,10 @@ async function seek(item, event, bar) {
     showToast(`Can’t play this recording: ${error.message}`, "error");
     return;
   }
-  const apply = () => {
+  whenReady(() => {
     if (Number.isFinite(nodes.player.duration)) nodes.player.currentTime = fraction * nodes.player.duration;
     paintProgress();
-  };
-  if (nodes.player.readyState >= 1) apply();
-  else nodes.player.addEventListener("loadedmetadata", apply, { once: true });
+  });
 }
 
 function stopAudio() {
@@ -84,8 +107,12 @@ function paintProgress() {
   if (time) time.textContent = `${fmtDur(nodes.player.currentTime)} of ${fmtDur(nodes.player.duration)}`;
 }
 
+const PEAKS_MAX_SECONDS = 2 * 3600;
+
 async function loadPeaks(item) {
   if (!item.audio_path || S.peaks.has(item.id)) return;
+  // Drawing it takes all of it in memory, decoded: over 4 GB for six hours. The bars stay flat.
+  if (item.duration_seconds > PEAKS_MAX_SECONDS) return;
   S.peaks.set(item.id, null);
   try {
     const Context = window.AudioContext || window.webkitAudioContext;

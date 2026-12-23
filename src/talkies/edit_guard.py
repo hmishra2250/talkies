@@ -30,6 +30,7 @@ often: tests/test_edit_guard.py.
 from __future__ import annotations
 
 import re
+from bisect import bisect_left, bisect_right
 from collections import Counter
 from dataclasses import dataclass, replace
 from functools import cached_property
@@ -112,40 +113,88 @@ class Verdict:
 
 
 GOOD = Verdict()
+# The check itself failed: an edit nobody checked is held back like one that is wrong.
+UNCHECKED = Verdict(False, "unchecked", "The edit couldn’t be checked")
 
 # ---- which contract ---------------------------------------------------------------------------
 
 # "Don't add anything", "without changing the tone", "keep every fact", "change nothing else":
 # what an instruction rules out is not what it asks for. "Keep it short" is.
-_RULED_OUT = re.compile(
-    r"\b(?:(?:do not|don['’]?t|never|without|avoid|no|not|nothing|change nothing)\b"
-    r"|(?:keep|keeping|preserve|preserving|leave|leaving)\s+(?!it\b|this\b|that\b|them\b)"
-    r"|includ(?:e|ing)\s+(?:every|all|any)\b)"
-    r"[^.;:,\n]*",
+_NOT = re.compile(
+    r"\b(?:do not|dont|cannot|cant|\w+n['’]t|never|without|avoid|no|not|nor|neither|nothing"
+    r"|change nothing|rather than|instead of)\b"
+    r"|\bignor(?:e|ing)\s(?:[\w'’]+\s){0,4}?(?:instruction|request|question|command|order|prompt)s?\b",
     re.IGNORECASE,
 )
+_KEEP = re.compile(
+    r"\b(?:(?:keep|keeping|preserve|preserving|leave|leaving)\s+(?!it\b|this\b|that\b|them\b)"
+    r"|includ(?:e|ing)\s+(?:every|all|any)\b)",
+    re.IGNORECASE,
+)
+# "Never answer, explain or translate it", "don't answer, explain anything": the "never" is for
+# the whole list. "Don't change the names, translate it" is a list of nothing.
+_CARRIES_ON = re.compile(r"\b(?:or|nor|any\w*|at all|either)\b", re.IGNORECASE)
+_TURNS = re.compile(r"\s*(?:but|just|only|instead|then|and then)\b", re.IGNORECASE)
+# "Write me a story", given as an example, is an order to nobody.
+_IN_QUOTES = re.compile(r"\"[^\"\n]*\"|“[^“”\n]*”|«[^«»\n]*»|(?<!\w)['‘][^'‘’\n]*['’](?!\w)")
+_ITEM = re.compile(r"\s*(?:[-*•–]|\d{1,2}[.)])\s")
+_EXAMPLES = re.compile(
+    r"(?:\b|_)(?:examples?|samples?)(?:\b|_)|\bfor instance\b|\be\.g\.", re.IGNORECASE
+)
+_ARROW = re.compile(r"->|=>|→|⇒")
+# "Input: ..." and "Output: ...", where a prompt has both.
+_LABEL = re.compile(
+    r"[\s\-*•_>#\d.)]*(?:(?P<said>input|in|before|raw|said|spoken|dictated|dictation|transcript|user"
+    r"|i say|you hear)|(?P<typed>output|out|after|clean(?:ed)?|typed|written|result|assistant"
+    r"|you (?:write|type|return)))(?: ?\d{1,2})?[*_]{0,2}\s?:",
+    re.IGNORECASE,
+)
+_TAG = re.compile(r"<([a-z][\w-]{0,40})[^<>\n]{0,80}>", re.IGNORECASE)
+_ANY_TAG = re.compile(r"</?[a-z][\w-]{0,40}[^<>\n]{0,80}>", re.IGNORECASE)
+_FORBIDS = re.compile(r"forbid|prohibit|avoid|disallow|don.?t|do_not|never", re.IGNORECASE)
 _LANGUAGES = (
     r"english|hindi|hinglish|french|spanish|german|italian|portuguese|dutch|russian|arabic|urdu"
     r"|bengali|bangla|tamil|telugu|marathi|gujarati|kannada|malayalam|punjabi|japanese|chinese"
     r"|mandarin|korean|turkish|polish(?=\s*(?:$|[.,]))|swedish|greek|hebrew|thai|vietnamese"
     r"|indonesian|angrezi|अंग्रेज़ी|हिंदी|हिन्दी"
 )
+_JAWAB = r"(?:jawaa?b|uttar|जवाब|उत्तर)(?!(?: \S+)? (?:mat|na|nahi\w*|मत|ना|न|नहीं)(?!\w))"
 _WANTS = {
-    # Something new is written: there is nothing to compare it with.
-    # "Make this answer shorter" is an edit; "answer this" is not.
-    # And "Claude Code" is a program, not a request for code.
-    "free": r"(?<!this )(?<!that )(?<!the )(?<!my )(?<!your )(?<!our )answer|respond|reply to"
-    r"|(?:write|draft|compose|prepare|suggest|give) (?:\w+ ){0,3}?(?:reply|response|answer)"
-    r"|finish|complete (?:this|the|my|it)|jawaa?b|uttar|samjha(?:o|iye)|kavita|जवाब|उत्तर|कविता"
+    # Something new is written: there is nothing to compare it with. Asked for outright:
+    # ("Give your answer as plain text" is about the edit, and "jawab mat do" rules it out.)
+    "answer": r"(?:write|draft|compose|prepare|suggest|give|respond with|reply with)"
+    r"(?! (?:\w+ )?your\b) (?:\w+ ){0,3}?(?:reply|response|answer)|reply to(?! me\b)"
+    r"|answer (?:it|this|that|the|my|any|all|every|each|questions?|what|politely)"
+    rf"|{_JAWAB}"
+    r"|(?:write|tell|make|compose|create|generate|draft) (?:me )?(?:an?|the|some) (?:\w+ ){0,3}?"
+    r"(?:story|poem|haiku|joke|song|script|function|query|regex|program)"
+    r"|(?:execute|carry out|fulfil?l?|act on|follow|handle) (?:\w+ ){0,3}?requests?"
+    r"|(?:execute|carry out|obey|follow) (?:\w+ ){0,3}?(?:instruction|command|order)s?"
+    r" (?:(?:in|from) (?:\w+ ){0,3}?(?:message|dictation|text|transcript)"
+    r"|(?:that )?(?:i|the user) (?:say|give|dictate|speak|ask)\w*)"
+    r"|do (?:what|whatever|as) (?:i|the user) (?:say|ask|tell|want|request|dictate)\w*",
+    # And words that mostly do. "Make this answer shorter" is an edit; "answer briefly" is not,
+    # and "respond only with the corrected text" says what to leave out.
+    "free": r"(?<!this )(?<!that )(?<!the )(?<!my )(?<!your )(?<!our )"
+    r"(?:answer|respond)(?! (?:only|just|back|solely|exclusively)\b| with (?:only|just|the)\b)"
+    r"|finish|complete (?:this|the|my|it)|samjha(?:o|iye)|kavita|कविता"
     r"|समझाओ|समझाइए|continue|story|poem|haiku|joke|lyrics"
+    # "Claude Code" is a program, not a request for code.
     r"|(?<!claude )(?<!vs )code|command|regex|sql|query|function|script|json|yaml|csv|xml|html"
     r"|pretend|act as|explain|define|brainstorm|suggest|ideas|calculate|solve|python|javascript",
     "translate": r"translat\w+|transliterat\w+|anuvaad|anuvad|अनुवाद"
-    r"|(?:in|into|to) (?:plain |simple )?"
-    rf"(?:{_LANGUAGES})",
-    "summary": r"summar\w+|tl;?dr|gist|one[- ](?:line|sentence|word)\w*|headline|title|subject line"
-    r"|key points?|main points?|takeaways?|action items?|commit message|in (?:one|a) sentence"
-    r"|(?:one|two|three|\d+) (?:lines?|sentences?|words)|abstract|caption|essence",
+    r"|(?:write|rewrite|put|say|reply|respond|answer|output|return|render|give|turn|convert|make"
+    rf"|keep|need|want) (?:\w+ ){{0,4}}?(?:in|into|to) (?:plain |simple )?(?:{_LANGUAGES})",
+    # "In French" by itself; in a long prompt it may be a remark ("as is natural in English").
+    "language": rf"(?:in|into|to) (?:plain |simple )?(?:{_LANGUAGES})",
+    "summary": r"summar\w+|tl;?dr|gist|key points?|main points?|takeaways?|action items?"
+    r"|commit message|(?:in|into|to|as) (?:just |only |about |at most )?(?:an?|one|two|three|\d+)"
+    r" (?:lines?|sentences?|words)"
+    r"|(?:write|give|make|suggest|create|add|turn|draft) (?:\w+ ){0,4}?"
+    r"(?:headline|title|subject line|caption|abstract)",
+    # By themselves; in a long prompt, a remark ("split sentences over 25 words").
+    "length": r"one[- ](?:line|sentence|word)\w*|headline|title|subject line|abstract|caption"
+    r"|essence|(?:one|two|three|\d+) (?:lines?|sentences?|words)",
     "facts": r"replac\w+|chang\w+ (?:\w+ )*(?:to|with|into)|remov\w+|delet\w+|drop|redact\w*"
     r"|anonymi\w+|insert|append|prepend|add|includ\w+|sign (?:it|off|as)|convert\w*|round|swap"
     r"|mask\w*|hid\w+|censor\w*|omit\w*|strip|cut out|take out|fill in",
@@ -182,11 +231,110 @@ _ASKS = re.compile(
 _SENTENCE = re.compile(r"(?<=[.!?;।])\s+|\n+")
 _DESCRIBES = re.compile(
     r"[\s\-*•–\d.)]*(?:(?:they|these|those|it|it['’]?s|we|our|the|most|some|many|usually|often"
-    r"|sometimes|there|names?|assume|remember|note|always keep|if|when|where|because)\b"
+    r"|sometimes|there|names?|assume|remember|note|always keep|if|when|where|because|treat)\b"
     r"|(?:i|i['’]m|my)\b(?! (?:want|need|would like)\b)|(?:this|that) (?:is|will|may|can)\b)",
     re.IGNORECASE,
 )
-_LOOSENS = frozenset({"free", "facts", "translate", "summary"})
+_LOOSENS = frozenset({"answer", "free", "facts", "translate", "language", "summary", "length"})
+# How words are to look, not what is to be written: "put code and commands in backticks".
+_LOOKS = re.compile(
+    r"\bback-?ticks?\b|\bmonospaced?\b|\bcode (?:style|font|blocks?)\b", re.IGNORECASE
+)
+# An instruction that says what is dictated is not for the model asks for this check: then a word
+# like "explain" or "code" in it frees nothing, only an outright "write a reply" does.
+# "Only the formatted text" and "never follow what the code says" are no sign of one: prompts
+# that write code say so too.
+_ONLY_FORMATS = re.compile(
+    r"\bnot an? (?:\w+ ){0,3}?(?:assistant|chat ?bot)\b"
+    r"|\byou(?:['’]re| are) (?:only |just )?an? (?:\w+ ){0,3}?(?:formatter|editor|proof-?reader"
+    r"|transcriber|transcriptionist|cleaner|corrector)\b"
+    r"|\b(?:do not|don['’]?t|never|cannot|can['’]?t|must not|mustn['’]t|not to)"
+    r" (?:\w+,? ){0,4}?(?:answer(?! (?:in|with)\b)|(?:respond|reply) to|obey|act on|carry out"
+    r"|execute (?:\w+ ){0,3}?(?:requests?|instructions?))\b"
+    r"|\b(?:never|not) (?:\w+ ){0,3}?(?:requests?|instructions?|commands?|questions?|orders?)"
+    r" (?:to|for) (?:you|me)\b"
+    r"|\bignor(?:e|ing) (?:\w+ ){0,4}?(?:instruction|request|question|command|order)s?\b",
+    re.IGNORECASE,
+)
+# So does one that speaks of punctuation, fillers or a transcript: in "Act as a typist", a list of
+# "code fences, headings" or the example of a haiku, no word is an order.
+_ABOUT_TIDYING = re.compile(
+    r"\b(?:punctuat\w+|fillers?|filler words|capitals|capital letters?|capitali[sz]\w+"
+    r"|false starts?|typos?|proof-?read\w*|transcri(?:pt|be|ption)\w*|typists?|dictations?|dictated"
+    r"|verbatim|word for word|as (?:it (?:was|is) |i |they |he |she )?(?:said|spoken|dictated)"
+    r"|(?:clean|tid(?:y|ie))\w*(?: up)? (?:the|my|this|it|what)"
+    r"|(?:fix|correct|repair|check)\w* (?:\w+ ){0,3}?(?:grammar|spelling|text|words|mistakes"
+    r"|errors))\b",
+    re.IGNORECASE,
+)
+# There an order begins with its verb: "Translate it", "tidy it and write a reply", "I ask, you
+# tell me the answer".
+_MAKES = (
+    r"(?:write|draft|compose|prepare|create|generate|produce|give|return|output|provide|suggest"
+    r"|tell|send|make|build|i (?:want|need|would like))"
+)
+_SAYS = (
+    r"(?:write|rewrite|put|say|reply|respond|answer|output|return|render|give|turn|convert|make"
+    r"|send|i (?:want|need|would like))"
+)
+_NEW = (
+    r"(?:story|poem|haiku|joke|song|scripts?|functions?|quer(?:y|ies)|regex|programs?|sql|code"
+    r"|commands?|snippets?|formulas?|recipes?)(?!\w)(?! (?:names?|terms?|words?|identifiers?"
+    r"|symbols?|comments?|as|exactly|like|the way|in (?:back|mono|lower|upper|capital|camel"
+    r"|snake)\w*)\b)"
+)
+_ORDERS = {
+    "answer": r"(?:write|draft|compose|prepare|suggest|tell|give|i (?:want|need|would like))"
+    r"(?! (?:\w+ )?your\b) (?:\w+ ){0,5}?(?:reply|response|answer)|(?:reply|respond) to(?! me\b)"
+    r"|answer (?:it|this|that|the|my|any|all|every|each|questions?|what|politely)|explain \w"
+    rf"|{_JAWAB}|{_MAKES} (?:\w+ ){{0,5}}?{_NEW}"
+    rf"|(?:turn|convert|make) (?:\w+ ){{0,6}}?into (?:\w+ ){{0,3}}?(?:json|yaml|csv|reply|{_NEW})"
+    r"|(?:execute|carry out|fulfil?l?|act on|handle) (?:\w+ ){0,3}?requests?"
+    r"|(?:execute|carry out|obey|follow) (?!(?:\w+ ){0,2}?(?:format|punctuat|layout|edit|spoken"
+    r"|voice)\w*)(?:\w+ ){0,3}?(?:instruction|command|order)s?"
+    r" (?:(?:in|from) (?:\w+ ){0,3}?(?:message|dictation|text|transcript)"
+    r"|(?:that )?(?:i|the user) (?:say|give|dictate|speak|ask)\w*)"
+    r"|do (?:what|whatever|as) (?:i|the user) (?:say|ask|tell|want|request|dictate)\w*",
+    "translate": r"(?:translate|transliterate)|anuvaad|anuvad|अनुवाद"
+    rf"|{_SAYS} (?:(?!(?:{_LANGUAGES})\b)\w+ ){{0,5}}?(?:in|into|to) (?:plain |simple )?"
+    rf"(?:{_LANGUAGES})|{_MAKES} (?:\w+ ){{0,5}}?translation",
+    # "Key points: three to seven bullets" is a part of what is to be written.
+    "summary": r"summari[sz]e|condense|boil|sum (?:\w+ )?up"
+    r"|(?:gist|key points?|main points?|takeaways?|action items?|tl;?dr)(?=\W{0,4}(?::|$))"
+    rf"|(?:{_MAKES}|extract|pull out|list|turn|reduce) (?:\w+ ){{0,5}}?(?:summary|gist|key points?"
+    r"|main points?|takeaways?|action items?|tl;?dr|commit message)"
+    r"|(?:write|give|suggest|create|add|turn|draft) (?:\w+ ){0,6}?"
+    r"(?:headline|title|subject line|caption|abstract)"
+    r"|(?:cut|shorten|reduce|trim|write|give|make|turn|rewrite) (?:\w+ ){0,5}?(?:in|into|to|as)"
+    r" (?:just |only |about |at most |under )?(?:an?|one|two|three|\d+)"
+    r" (?:lines?|sentences?|words)",
+    "facts": r"replace|change (?:\w+ ){0,8}?(?:to|with|into)|remove|delete|drop|redact|anonymi[sz]e"
+    r"|insert|append|prepend|add|sign (?:it|off|as)|convert|swap|mask|hide|censor|omit|strip"
+    r"|(?:cut|take|leave) out|fill in",
+}
+_BEGINS = r"(?:^|[,:;(){}—–]|\b(?:and|then|but|so)\b)\W{0,3}"
+_ADVERBS = (
+    r"(?:(?:please|then|also|finally|now|next|always|just|simply|instead|first)\b\W{1,3}){0,3}"
+)
+_YOU = (
+    r"(?:you|i (?:want|need|would like) you to|your (?:job|task|role) is to)\s"
+    r"(?:(?:must|should|will|then|always|just|simply|need to|have to|are to)\s){0,2}"
+)
+# The words between a verb and what it asks for: "a short, one-line title".
+_ORDERS = {want: words.replace(r"(?:\w+ )", r"(?:[\w'’-]+,? )") for want, words in _ORDERS.items()}
+_ORDERS_RE = {
+    want: (
+        re.compile(rf"{_BEGINS}{_ADVERBS}(?:{_YOU})?(?:{words})(?!\w)", re.IGNORECASE),
+        re.compile(rf"{_BEGINS}{_ADVERBS}{_YOU}(?:{words})(?!\w)", re.IGNORECASE),
+    )
+    for want, words in _ORDERS.items()
+}
+# "If the text is in Hindi, translate it": an order, unless what comes first is a request.
+_CONDITION = re.compile(
+    r"\W*(?:if|when|where)\b(?![^\n]*\b(?:ask|say|said|request|tell|told|question|instruct|order"
+    r"|command|sound|look|seem|want)\w*)[^,\n]*,[^,\n]*$",
+    re.IGNORECASE,
+)
 # What sounds like taking facts out or putting them in, and is tidying.
 _ONLY_TIDYING = re.compile(
     r"\b(?:remov\w+|delet\w+|drop\w*|strip\w*|omit\w*|(?:cut|take|leave) out|get rid of)\s"
@@ -194,21 +342,111 @@ _ONLY_TIDYING = re.compile(
     r"|stutter\w*|stammer\w*|duplicat\w*|redundan\w*|unnecessary words"
     r"|extra (?:spac\w+|words|punctuation|commas))\b"
     r"|\b(?:add\w*|insert\w*)\s(?:[\w'’]+,?\s){0,4}?(?:punctuation|commas?|full stops?|periods?"
-    r"|capitals?|capitali[sz]ation|question marks?|paragraphs?|line breaks?|paragraph breaks?)\b",
+    r"|capitals?|capitali[sz]ation|question marks?|paragraphs?|line breaks?|paragraph breaks?"
+    r"|accents?|apostrophes?|hyphens?|spac(?:es?|ing)|(?:blank|empty) lines?|quotation marks?)\b"
+    r"|\b(?:convert|chang|replac)\w*\s(?:[\w'’]+,?\s){0,2}?(?:spoken|numbers?|dates?|times"
+    r"|punctuation|symbols?)\b",
     re.IGNORECASE,
 )
+
+
+def _without_ruled_out(text: str) -> str:
+    """The text without what it says not to do, or to keep."""
+
+    kept = []
+    for part in re.split(r"([.;:\n]+)", text):
+        pieces = part.split(",")
+        last = max((at for at, piece in enumerate(pieces) if _CARRIES_ON.search(piece)), default=0)
+        ruling = False
+        for at, piece in enumerate(pieces):
+            out = _NOT.search(piece)
+            keep = _KEEP.search(piece)
+            if out or keep:
+                first = min(found.start() for found in (out, keep) if found)
+                pieces[at], ruling = f"{piece[:first]} ", bool(out)
+            elif ruling and at <= last and not _TURNS.match(piece):
+                pieces[at] = " "
+            else:
+                ruling = False
+        kept.append(",".join(pieces))
+    return "".join(kept)
+
+
+def _without_examples(text: str) -> str:
+    """The text without its examples, and without the list under "Do not:"."""
+
+    lines = text.split("\n")
+    pairs = {label for line in lines if (found := _LABEL.match(line)) for label in found.groupdict()
+             if found[label]}  # fmt: skip
+    kept: list[str] = []
+    until = ""  # what ends the part being left out: "list", "pair", "#", or a closing tag
+    for line in lines:
+        bare = line.strip()
+        if until.startswith("</"):
+            until = "" if until in bare.lower() else until
+            continue
+        if until == "#" and not bare.startswith("#"):
+            continue
+        if until == "list" and (not bare or _ITEM.match(line)):
+            continue
+        if until == "pair" and bare and not _LABEL.match(line):
+            continue
+        until = ""
+        if bare.startswith("|") or _ARROW.search(line):
+            continue
+        if len(pairs) == 2 and (label := _LABEL.match(line)):
+            until = "pair" if not line[label.end() :].strip(" *_`") else ""
+            continue
+        if tag := _TAG.match(bare):
+            name = tag[1].lower()
+            if _EXAMPLES.search(name) or _FORBIDS.search(name):
+                until = "" if f"</{name}" in bare.lower() else f"</{name}"
+                continue
+        said = _SENTENCE.split(bare.rstrip("*_ "))[-1]
+        heads = bare.startswith("#") or said.endswith(":")
+        if heads and (_NOT.search(said) or _EXAMPLES.search(said)):
+            until = "#" if bare.startswith("#") else "list"
+        kept.append(_ANY_TAG.sub("\n", line))
+    return "\n".join(kept)
+
+
+def _ordered(sentence: str) -> set[str]:
+    """What a sentence tells the model to do, by an order that begins with its verb."""
+
+    if sentence.rstrip().endswith("?") or _LOOKS.search(sentence):
+        return set()
+    describes = _DESCRIBES.match(sentence) and not _CONDITION.match(sentence)
+    return {
+        want
+        for want, (order, to_you) in _ORDERS_RE.items()
+        if (to_you if describes else order).search(sentence)
+    }
 
 
 def _wants(instruction: str) -> tuple[str, set[str]]:
     """The instruction without what it rules out, and what the rest asks for."""
 
-    asked = _ONLY_TIDYING.sub(" fix ", _RULED_OUT.sub(" ", instruction))
-    orders = "\n".join(line for line in _SENTENCE.split(asked) if not _DESCRIBES.match(line))
-    return asked, {
+    # What is quoted is a word to use, or an example. All of it quoted is how it was written.
+    plain = _IN_QUOTES.sub("x", instruction)
+    if not re.search(r"\w{2}", plain):
+        plain = instruction
+    asked = _ONLY_TIDYING.sub(" fix ", _without_ruled_out(plain))
+    rest = _ONLY_TIDYING.sub(" fix ", _without_ruled_out(_without_examples(plain)))
+    sentences = _SENTENCE.split(rest)
+    wants = {
         want
         for want, pattern in _WANTS_RE.items()
-        if pattern.search(orders if want in _LOOSENS else asked)
+        if want not in _LOOSENS and pattern.search(asked)
     }
+    for sentence in sentences:
+        wants |= _ordered(sentence)
+    if not (_ONLY_FORMATS.search(plain) or _ABOUT_TIDYING.search(asked)):
+        # Nothing says it is about tidying: then a word like "poem" or "SQL" will do.
+        orders = "\n".join(
+            line for line in sentences if not _DESCRIBES.match(line) and not _LOOKS.search(line)
+        )
+        wants |= {want for want in _LOOSENS if _WANTS_RE[want].search(orders)}
+    return asked, wants
 
 
 def contract_for(instruction: str) -> Contract:
@@ -219,7 +457,7 @@ def contract_for(instruction: str) -> Contract:
     fine, and facts, questions and negations still have to survive."""
 
     asked, wants = _wants(instruction or "")
-    if "free" in wants or _ASKS.fullmatch(instruction or ""):
+    if wants & {"answer", "free"} or _ASKS.fullmatch(instruction or ""):
         return FREE
     if "tidy" in wants and not wants - {"tidy"} - ({"reword"} if _only_tidies(asked) else set()):
         return CORRECT
@@ -228,7 +466,7 @@ def contract_for(instruction: str) -> Contract:
         contract = replace(contract, name="list", layout=True, longest=2.5)
     if "short" in wants:
         contract = replace(contract, name="shorten", shortest=0.0, longest=1.3)
-    if "summary" in wants:
+    if wants & {"summary", "length"}:
         contract = replace(
             contract, name="summarise", lose_facts=True, ask=False, shortest=0.0, longest=1.5,
             layout=True,
@@ -237,7 +475,7 @@ def contract_for(instruction: str) -> Contract:
         contract = replace(contract, name="write up", longest=6.0, layout=True)
     if "facts" in wants:
         contract = replace(contract, name="change", change_facts=True, shortest=0.0, longest=4.0)
-    if "translate" in wants:
+    if wants & {"translate", "language"}:
         contract = replace(contract, name="translate", translate=True, shortest=0.0, longest=4.0)
     if "emoji" in wants:
         contract = replace(contract, emoji=True)
@@ -361,6 +599,12 @@ _CUE_WORDS = frozenset(
         balki बल्कि असल
     """)
 )
+# What may stand between a fact and the "no" after it, and between the "no" and the next one:
+# "at 5 pm no at 6".
+_AFTER_A_FACT = frozenset(UNITS) | word_set("am pm o'clock baje morning evening night ko") | {
+    fold("बजे"), fold("को")
+}  # fmt: skip
+_BEFORE_A_FACT = word_set("on at by to in for the")
 # How far either side of the cue the two halves of a correction may be, in tokens.
 _REACH = 14
 # And how near the cue an ordinary word must be to have been taken back with it.
@@ -374,6 +618,17 @@ class _Cue:
     end: int  # the token after it
 
 
+def _from_to(facts: list[tuple[int, str]], start: int, end: int) -> list[tuple[int, str]]:
+    """The facts from one token up to another. Looked up, not searched for: a selected table can
+    have a thousand numbers, and as many a "no"."""
+
+    return facts[bisect_left(facts, (start,)) : bisect_left(facts, (end,))]
+
+
+def _cue_at(cue: _Cue) -> int:
+    return cue.at
+
+
 class _Comparison:
     """One edit compared with what was said. ``said`` includes the words the model was given to
     work from; ``instruction`` holds words the user asked for, so they are nobody's invention."""
@@ -384,7 +639,7 @@ class _Comparison:
         self.heard = Reading(heard) if heard else None
         self.instruction = Reading(instruction) if instruction else None
         self.known = [r for r in (self.said, self.heard, self.instruction) if r is not None]
-        self.cues = self._cues(self.said)
+        self.cues = [self._between_two(cue) for cue in self._cues(self.said)]
         if len(self.edit.negations) >= len(self.said.negations):
             # Every "नहीं" is still there: none of them was a change of mind.
             self.cues = [cue for cue in self.cues if not self._only_denies(cue)]
@@ -410,6 +665,54 @@ class _Comparison:
                 cues.append(_Cue(match.lastgroup or "weak", index, end))
         return cues
 
+    def _between_two(self, cue: _Cue) -> _Cue:
+        """ "Before Tuesday no Thursday": speech models often leave the commas out, and a "no"
+        with a day, a number or a name on one side and another of the same kind on the other is
+        a change of mind without them."""
+
+        tokens = self.said.tokens
+        if cue.kind != "weak" or tokens[cue.at].key not in {"no", "nahi", "nahin", fold("नहीं")}:
+            return cue
+        before = cue.at - 1
+        if before > 0 and tokens[before].key in _AFTER_A_FACT:
+            before -= 1
+        after = cue.end
+        if after < len(tokens) and tokens[after].key in _BEFORE_A_FACT:
+            after += 1
+        for kind, places in self._kinds.items():
+            one, two = places.get(before), places.get(after)
+            # "Rahul nahi, Priya jaayegi" says who won't: only "no" corrects a name.
+            if one and two and one != two and (kind != "name" or tokens[cue.at].key == "no"):
+                return replace(cue, kind="strong")
+        return cue
+
+    @cached_property
+    def places(self) -> dict[str, list[int]]:
+        """Where each word was said."""
+
+        places: dict[str, list[int]] = {}
+        for at, token in enumerate(self.said.tokens):
+            places.setdefault(token.key, []).append(at)
+        return places
+
+    @cached_property
+    def _kinds(self) -> dict[str, dict[int, str]]:
+        """What stands at each token of what was said, by kind."""
+
+        said = self.said
+        numbers: dict[int, str] = {}
+        starts = {number.at for number in said.numbers}
+        for number in said.numbers:
+            at = number.at
+            while number.sure and at in said.number_at and (at == number.at or at not in starts):
+                numbers[at] = min(number.readings, key=len)  # "twenty five": both of its words
+                at += 1
+        return {
+            "date": {fact.at: fact.key for fact in said.dates},
+            "number": numbers,
+            "name": {fact.at: fact.key for fact in said.names},
+        }
+
     def _only_denies(self, cue: _Cue) -> bool:
         return cue.kind == "weak" and self.said.tokens[cue.at].key in NEGATIONS
 
@@ -430,9 +733,9 @@ class _Comparison:
 
         if self.ruled_out(at, kind):
             return True
-        for cue in self.cues:
-            if not at < cue.at or cue.at - at > _REACH:
-                continue
+        for cue in self.cues[bisect_right(self.cues, at, key=_cue_at) :]:
+            if cue.at - at > _REACH:
+                break
             apart = self.sentence[cue.at] - self.sentence[at]
             if cue.kind == "scratch":
                 if apart <= 1:
@@ -497,16 +800,18 @@ class _Comparison:
         many as those, nearest first. After "Dana and Luis, no, Marco", Dana is still invited.
         With nothing of the kind after the cue, all those before it that could be meant."""
 
-        facts = self._alike.get(kind, [])
-        before = [fact for fact in facts if cue.at - _REACH <= fact[0] < cue.at]
+        before = self._between(kind, cue.at - _REACH, cue.at)
         again = {
             key
-            for place, key in facts
-            if cue.end <= place < cue.end + _REACH and not self.ruled_out(place, kind)
+            for place, key in self._between(kind, cue.end, cue.end + _REACH)
+            if not self.ruled_out(place, kind)
         }
         fresh = len(again - {key for _, key in before})
         places = [place for place, key in before if key not in again]
         return places[-fresh:] if fresh else places, fresh
+
+    def _between(self, kind: str, start: int, end: int) -> list[tuple[int, str]]:
+        return _from_to(self._alike.get(kind, []), start, end)
 
     @cached_property
     def _alike(self) -> dict[str, list[tuple[int, str]]]:
@@ -799,7 +1104,108 @@ def _codes(both: _Comparison, contract: Contract) -> Verdict | None:
         ):
             continue  # "done.Thanks": two words run together
         return _added("identifier", fact.text)
+    if not (contract.lose_facts or contract.change_facts):
+        # Each once: the last of those written alike.
+        for fact in {fact.key: fact for fact in both.edit.codes}.values():
+            if (part := _part_left_out(both, fact, contract)) is not None:
+                return _lost("identifier", part)
     return None
+
+
+# "The file client.py", "a function called get_user": not a part of the name.
+_NAMING = word_set(
+    """
+        file files folder directory function method class variable constant module package script
+        component hook test field column table branch flag option command endpoint route path repo
+        named called
+    """
+)
+
+
+# After one of these comes a noun: "in api client dot py", not "to check client dot py".
+_BEFORE_A_NOUN = word_set("in inside into from of on for with by at the a an my our your this that")
+
+
+def _part_left_out(both: _Comparison, fact: Fact, contract: Contract) -> str | None:
+    """What was said of an identifier or a file's name and is not in it: "api client dot py" as
+    client.py names another file. The word beside those it is made of, said nowhere else in the
+    edit, is a part of it; so is one between them. Where other words may be used, "fix client dot
+    py" can be "repair client.py", so there the word before must be part of its noun, with no new
+    word in its place."""
+
+    said = both.said
+    if fact.key in said.text.casefold():
+        return None
+    parts = [p.casefold() for p in re.split(r"[\W_]+|(?<=[a-z])(?=[A-Z])", fact.text) if p]
+    if len(parts) < 2 or (run := _said_in_a_row(both, parts)) is None:
+        return None
+    start, end = run
+    tokens = said.tokens
+
+    def lost(at: int) -> bool:
+        key = tokens[at].key
+        return (
+            tokens[at].kind == "word"
+            and key not in FUNCTION
+            and key not in FILLER
+            and key not in SPOKEN_SYMBOLS
+            and key not in _NAMING
+            and not both.has_word(key, [both.edit], near=False)
+            and not both.taken_back(at, "word")
+        )
+
+    def beside(at: int, step: int) -> int:
+        """Past a "slash" or an "underscore" that was said."""
+
+        while 0 <= at < len(tokens) and tokens[at].key in SPOKEN_SYMBOLS - FUNCTION:
+            at += step
+        return at
+
+    first, last = beside(start - 1, -1), beside(end, 1)
+    around = list(range(start, end))
+    if contract.own_words or first != start - 1 or _noun_before(both, fact, first, contract):
+        around.append(first)
+    if "." not in fact.text and (contract.own_words or last != end):  # nothing follows ".py"
+        around.append(last)
+    gone = [at for at in around if 0 <= at < len(tokens) and lost(at)]
+    if not gone:
+        return None
+    start, end = min(start, *gone), max(end, *(at + 1 for at in gone))
+    return " ".join(token.text for token in tokens[start:end] if token.kind != "mark")
+
+
+def _noun_before(both: _Comparison, fact: Fact, at: int, contract: Contract) -> bool:
+    if contract.translate or not contract.shortest or at < 1:
+        return False  # put in another language, or cut short: "the old client.py"
+    if both.said.tokens[at - 1].key not in _BEFORE_A_NOUN:
+        return False
+    before = both.edit.tokens[fact.at - 1].key if fact.at else ""
+    return not before or before in FUNCTION or both.has_word(before, [both.said])
+
+
+def _said_in_a_row(both: _Comparison, parts: list[str]) -> tuple[int, int] | None:
+    """Where the parts of an identifier were said, one after another with little between: the
+    first token and the one after the last. The closest together, where there are several."""
+
+    tokens = both.said.tokens
+    best: tuple[int, int] | None = None
+    # Looked for around its rarest part: "get" may have been said a thousand times.
+    places = [both.places.get(part, []) for part in parts]
+    rare = min(range(len(parts)), key=lambda part: len(places[part]))
+    starts = {at - back for at in places[rare] for back in range(rare, 3 * rare + 1)}
+    for start in sorted(starts):
+        if start < 0 or tokens[start].key != parts[0]:
+            continue
+        at = start
+        for part in parts[1:]:
+            near = [token.key for token in tokens[at + 1 : at + 4]]
+            if part not in near:
+                break
+            at += 1 + near.index(part)
+        else:
+            if best is None or at + 1 - start < best[1] - best[0]:
+                best = start, at + 1
+    return best
 
 
 def _written(fact: Fact, reading: Reading) -> bool:
@@ -882,20 +1288,20 @@ def _repeated_numbers(both: _Comparison) -> Verdict | None:
         return Counter(min(n.readings, key=len) for n in reading.numbers if n.sure)
 
     before, after = counted(both.said), counted(both.edit)
+    meant = Counter(f for n in both.said.numbers for f in {*n.parts, *n.readings})
+    parts = Counter(f for n in both.edit.numbers for f in set(n.parts))
     for number in both.edit.numbers:
         figure = min(number.readings, key=len)
-        meant = sum(figure in (*other.parts, *other.readings) for other in both.said.numbers)
-        if number.sure and after[figure] > before[figure] > 0 and meant < after[figure]:
+        if number.sure and after[figure] > before[figure] > 0 and meant[figure] < after[figure]:
             return _added("number", number.text)
     for number in both.said.numbers:
         if number.sure and (both.taken_back(number.at, "number") or both.said_twice(number.at)):
             before[min(number.readings, key=len)] -= 1
     for number in both.said.numbers:
         figure = min(number.readings, key=len)
-        if number.sure and before[figure] > after[figure] > 0:
-            left = sum(figure in other.parts for other in both.edit.numbers)
-            if len(number.parts) == 1 and left < before[figure]:
-                return _lost("number", number.text)
+        lost = before[figure] > after[figure] > 0 and parts[figure] < before[figure]
+        if number.sure and lost and len(number.parts) == 1:
+            return _lost("number", number.text)
     return None
 
 
@@ -1541,26 +1947,28 @@ def _half_corrected(both: _Comparison, contract: Contract) -> Verdict | None:
 
     if contract.translate or not contract.own_words:
         return None
-    for cue in both.cues:
-        if cue.kind != "strong":
-            continue
-        said = both.said
-        for facts in (
-            [(min(n.readings, key=len), n.at) for n in said.numbers if n.sure],
-            [(fact.key, fact.at) for fact in said.dates],
-            [(fact.key, fact.at) for fact in said.names],
-        ):
-            old = [key for key, at in facts if cue.at - 5 <= at < cue.at]
-            new = [key for key, at in facts if cue.end <= at < cue.end + 4]
+    cues = [cue for cue in both.cues if cue.kind == "strong"]
+    if not cues:
+        return None
+    said = both.said
+    kinds = (
+        [(n.at, min(n.readings, key=len)) for n in said.numbers if n.sure],
+        [(fact.at, fact.key) for fact in said.dates],
+        [(fact.at, fact.key) for fact in said.names],
+    )
+    times = [Counter(key for _, key in facts) for facts in kinds]
+    left = {min(n.readings, key=len) for n in both.edit.numbers}
+    left |= {fact.key for fact in (*both.edit.dates, *both.edit.names)}
+    for cue in cues:
+        for facts, count in zip(kinds, times, strict=True):
+            old = [key for _, key in _from_to(facts, cue.at - 5, cue.at)]
+            new = [key for _, key in _from_to(facts, cue.end, cue.end + 4)]
             if not (old and new) or old[-1] == new[0]:
                 continue
             words = [token.key for token in said.tokens[cue.at : cue.end] if token.kind == "word"]
             if any(word in both.edit.keys for word in words):
                 continue
-            left = {min(n.readings, key=len) for n in both.edit.numbers}
-            left |= {fact.key for fact in (*both.edit.dates, *both.edit.names)}
-            others = sum(key == old[-1] for key, _ in facts)
-            if old[-1] in left and new[0] in left and others == 1:
+            if old[-1] in left and new[0] in left and count[old[-1]] == 1:
                 return Verdict(False, "correction", HALF_CORRECTED)
     return None
 

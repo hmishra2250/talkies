@@ -27,7 +27,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any
 
-from .overlay import ELLIPSIS, PillContent, clamp_origin, fit_from_left, pill_row
+from .overlay import ELLIPSIS, PillContent, clamp_origin, clock_text, fit_from_left, pill_row
 
 # ---- geometry, in pixels -------------------------------------------------------------------------
 
@@ -57,6 +57,9 @@ DOT_GAP = 4
 DOTS_W = 3 * DOT + 2 * DOT_GAP  # 23
 STOP = 22
 STOP_SQUARE = 8
+PAUSE_BAR = (3, 9)  # each of the pause button's two bars: width, height
+PAUSE_BAR_GAP = 3
+PLAY = (8, 10)  # the resume button's triangle
 # The stop button's centre is the capsule end's: 5 px from its top, bottom and end.
 STOP_OVERHANG = PAD - (HEIGHT - STOP) // 2  # 7
 HIT = 28  # the controls' hit area, as on the Mac
@@ -101,7 +104,7 @@ CONTROL_TEXT = {"undo_paste": "Ctrl+Z"}
 
 @dataclass(frozen=True, slots=True)
 class Part:
-    name: str  # mic, bars, dots, glyph, error, label, quiet, stop, chip, second
+    name: str  # mic, bars, dots, glyph, error, label, quiet, side, stop, chip, second
     x: int
     width: int
 
@@ -114,14 +117,17 @@ class Layout:
     quiet: str  # the clock, Ctrl+Z or the detail ("" when not shown)
     control: Part | None  # what a click acts on
     second: Part | None = None  # and a held pill's other chip
+    side: Part | None = None  # the pause or resume button, before the stop button
 
     def part(self, name: str) -> Part | None:
         return next((part for part in self.parts if part.name == name), None)
 
-    def hit(self, control: Part | None = None) -> tuple[int, int, int, int] | None:
-        """The control's hit area (x, y, w, h): 28 px, wider than the drawn control."""
+    def hit(self, part: Part | None = None) -> tuple[int, int, int, int] | None:
+        """The control's hit area (x, y, w, h), or that of ``part`` (the side button, a held
+        pill's other chip): 28 px, wider than the drawn control. Two round buttons' areas meet
+        and don't overlap."""
 
-        control = control or self.control
+        control = part or self.control
         if control is None:
             return None
         if self.second is not None:  # two side by side: each only as wide as it is drawn
@@ -130,11 +136,6 @@ class Layout:
         left = max(0, control.x + control.width // 2 - width // 2)
         width = min(width, self.width - left)
         return left, (HEIGHT - HIT) // 2, width, HIT
-
-
-def clock_text(seconds: float) -> str:
-    seconds = max(0, int(seconds))
-    return f"{seconds // 60}:{seconds % 60:02d}"
 
 
 def fit_right(text: str, max_width: float, measure: Callable[[str], float]) -> str:
@@ -192,6 +193,8 @@ def pill_layout(
             found.append(("label", width if label_width is None else label_width))
         if quiet and (detail or content.clock or content.control == "hint"):
             found.append(("quiet", math.ceil(measure_quiet(quiet))))
+        if content.side:
+            found.append(("side", STOP))
         if content.control == "stop":
             found.append(("stop", STOP))
         elif chip_text:
@@ -239,6 +242,7 @@ def pill_layout(
         quiet=shown_quiet,
         control=control,
         second=next((part for part in placed if part.name == "second"), None),
+        side=next((part for part in placed if part.name == "side"), None),
     )
 
 

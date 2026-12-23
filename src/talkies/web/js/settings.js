@@ -24,7 +24,7 @@ function settingsPage() {
   const underCleanup = new Set(cleanupGroup ? settings.cleanup_switches || [] : []);
   const landing = landingRows(switches, options);
   if (landing.length) groups.push(["Where your words go", landing]);
-  const dictating = [...switchRows(switches, "dictate", { skip: underCleanup }), ...optionRows(options, ["max_dictation_minutes", "typing_wpm"])];
+  const dictating = [...switchRows(switches, "dictate", { skip: underCleanup }), ...optionRows(options, ["other_sound", "max_dictation_minutes", "typing_wpm"])];
   if (dictating.length) groups.push(["While you dictate", dictating]);
   const styles = settings.styles || {};
   if (Object.keys(styles).length) {
@@ -60,7 +60,7 @@ function settingsPage() {
   if (switches.keep_dictation_audio) recordings.splice(1, 0, ...optionRows(options, ["dictation_audio_retention_days"]));
   if (recordings.length) groups.push(["Recordings", recordings, "Failed recordings are kept in History for retry even when normal audio retention is off. Discard or delete them when you no longer need them."]);
   // Labelling the speakers during the call is part of telling them apart: shown with it.
-  const meetings = [...meetingModelRows(S.speech, service), ...optionRows(options, ["meeting_detection"]), ...calendarDetectionNote(settings, options), ...switchRows(switches, "meetings", { skip: switches.separate_speakers ? null : new Set(["live_speakers"]) })];
+  const meetings = [...meetingModelRows(S.speech, service), ...optionRows(options, ["meeting_detection"]), ...calendarDetectionNote(settings, options), ...optionRows(options, ["always_record"]), ...recentCallRows(settings), ...switchRows(switches, "meetings", { skip: switches.separate_speakers ? null : new Set(["live_speakers"]) })];
   if (switches.separate_speakers) {
     const at = meetings.findIndex((row) => row.includes('data-key="separate_speakers"'));
     meetings.splice(at + 1, 0, ...optionRows(options, ["speaker_separation"]));
@@ -110,6 +110,7 @@ function settingsPage() {
       ),
     ]);
   }
+  if (S.update || "check_for_updates" in switches) groups.push(updatesGroup(switches));
   groups.push(moveGroup());
   groups.push([
     "History",

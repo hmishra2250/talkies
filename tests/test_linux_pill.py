@@ -54,6 +54,36 @@ def test_a_meeting_has_its_name_the_clock_and_a_stop_button_concentric_with_the_
     assert top == (lp.HEIGHT - lp.HIT) // 2
 
 
+def test_a_recording_that_can_be_paused_has_a_button_for_it_before_stop() -> None:
+    state = {"kind": "handsfree", "message": "Meeting", "started_at": 1.0, "side": "pause"}
+    laid = layout(state, elapsed=186)
+    assert names(laid) == ["mic", "bars", "label", "quiet", "side", "stop"]
+    # Stop stays where it was, at the end, and a click on one never lands on the other.
+    assert laid.control == laid.part("stop") and laid.side == laid.part("side")
+    side, stop = laid.hit(laid.side), laid.hit()
+    assert side[0] + side[2] <= stop[0] + 2
+    assert laid.width <= lp.MAX_WIDTH
+
+    paused = layout({"kind": "paused", "message": "Paused", "detail": "3:06", "side": "resume"})
+    assert "bars" not in names(paused)  # nothing is heard: no level
+    assert names(paused)[-2:] == ["side", "stop"] and paused.quiet == "3:06"
+    content = pill_content({"kind": "paused", "detail": "3:06", "side": "resume"})
+    assert (content.side, content.side_name, content.action) == ("resume", "Resume", "stop")
+
+
+@pytest.mark.parametrize(
+    "state",
+    [
+        {"kind": "live", "message": "Listening", "side": "pause"},  # a dictation
+        {"kind": "done", "message": "42 words", "side": "pause"},
+        {"kind": "handsfree", "message": "Meeting", "side": "shutdown"},  # not one of them
+        {"kind": "handsfree", "message": "Meeting"},
+    ],
+)
+def test_no_other_state_has_a_second_button(state) -> None:
+    assert layout(state).side is None
+
+
 def test_pasted_says_where_with_ctrl_z_and_copied_is_a_clipboard() -> None:
     pasted = layout(
         {"kind": "done", "message": "42 words", "detail": "→ Slack", "action": "undo_paste"}
@@ -174,6 +204,15 @@ def test_the_gtk_pill_draws_offscreen(tmp_path: Path) -> None:
     path = tmp_path / "meeting.png"
     laid = gtk_pill.render_png(str(path), state, type_, elapsed=186)
     assert laid.quiet == "3:06" and path.stat().st_size > 0
+    # The pause and resume buttons are drawn, and light up under the pointer.
+    drawn = set()
+    for side in ("pause", "resume"):
+        kind = "handsfree" if side == "pause" else "paused"
+        for hover in ("", side):
+            state = {"kind": kind, "message": "Meeting", "detail": "3:06", "side": side}
+            assert gtk_pill.render_png(str(path), state, type_, elapsed=186, hover=hover).side
+            drawn.add(path.read_bytes())
+    assert len(drawn) == 4
 
 
 HELD = {

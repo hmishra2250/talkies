@@ -3,6 +3,7 @@ pasted in the order they were spoken."""
 
 from __future__ import annotations
 
+import contextlib
 import json
 import socket
 import threading
@@ -14,6 +15,7 @@ from mac_keyboard import eventually
 from test_hearing import sound
 from test_service import FakeRecorder, FakeTranscriber, service
 
+from talkies import finishing, hearing
 from talkies.capture import WavWriter
 from talkies.daemon import Daemon
 
@@ -341,6 +343,163 @@ def test_nothing_that_needs_an_idle_talkies_runs_while_one_waits(talkies) -> Non
     assert not talkies.transcriber.closed
     refused = talkies.handle({"command": "set_option", "key": "paste", "value": False})
     assert refused["error"] == "Talkies is busy"
+
+
+CLOUD = {"command": "set_option", "key": "edit_provider", "value": "claude-cli"}
+
+
+def test_no_words_already_spoken_go_to_a_model_chosen_after_them(talkies, monkeypatch) -> None:
+    talkies.config.behavior.edit_provider = "local"
+    turn, letting_go = threading.Event(), threading.Event()
+    gate, last_word = talkies._turns._gate, hearing.last_word
+
+    @contextlib.contextmanager
+    def later():  # the worker is slow to begin: nothing holds the operation lock
+        assert turn.wait(10)
+        with gate():
+            yield
+
+    def slow(*asked):
+        letting_go.set()
+        assert turn.wait(10)
+        return last_word(*asked)
+
+    monkeypatch.setattr(talkies._turns, "_gate", later)
+    dictate(talkies)
+    assert not talkies._operation_lock.locked()
+    for asked in (CLOUD, {"command": "undo_paste"}, {"command": "paste_last"}):
+        assert talkies.handle(asked) == {"ok": False, "error": "Talkies is busy"}
+    turn.set()
+    talkies.transcriber.go.set()
+    assert eventually(lambda: talkies.idle)
+    # Nor while a recording is being ended: the last word can take a third of a second.
+    turn.clear()
+    monkeypatch.setattr(hearing, "last_word", slow)
+    talkies.handle(START)
+    stopping = threading.Thread(target=talkies.begin, args=(STOP,))
+    stopping.start()
+    assert letting_go.wait(5)
+    assert talkies.handle(CLOUD) == {"ok": False, "error": "Talkies is busy"}
+    turn.set()
+    stopping.join(10)
+    assert eventually(lambda: talkies.idle) and len(talkies.pasted) == 2
+    assert talkies.config.behavior.edit_provider == "local"
+    assert talkies.handle({"command": "set_option", "key": "paste", "value": False})["ok"]
+
+
+def test_a_key_pressed_just_after_the_paste_is_no_fault(talkies, monkeypatch) -> None:
+    talkies.config.behavior.keep_dictation_audio = False
+    remember = finishing.remember_paste
+
+    def remembered(*pasted, **how):
+        kept = remember(*pasted, **how)
+        talkies._last_paste = None  # as the start of the next recording does
+        return kept
+
+    monkeypatch.setattr(finishing, "remember_paste", remembered)
+    talkies.transcriber.go.set()
+    dictate(talkies)
+    assert eventually(lambda: talkies.idle)
+    assert "Something went wrong" not in [notice[0] for notice in talkies.notices]
+    row = talkies.store.recent(1)[0]
+    assert row["status"] == "pasted" and row["audio_path"] is None
+
+
+def test_a_meeting_model_changed_as_a_meeting_starts_is_not_closed_under_it(
+    talkies, monkeypatch
+) -> None:
+    using, chosen = Engine("meetings"), threading.Event()
+    using.go.set()
+    talkies._meeting = ("its key", using)
+
+    def engine():
+        choosing.start()  # Settings, as the meeting has its model and isn't the active one yet
+        chosen.wait(0.3)
+        return using, None
+
+    def choose():
+        talkies.handle({"command": "set_option", "key": "meeting_model", "value": ""})
+        chosen.set()
+
+    choosing = threading.Thread(target=choose)
+    monkeypatch.setattr(talkies, "_meeting_engine", engine)
+    assert talkies.handle({"command": "record_meeting"})["ok"]
+    choosing.join(10)
+    assert talkies.active.transcriber is using and not using.closed
+    talkies.begin(STOP)
+    assert eventually(lambda: talkies.idle)
+
+
+def test_what_is_meant_for_the_meeting_just_stopped_reaches_it(talkies) -> None:
+    assert talkies.handle({"command": "record_meeting"})["ok"]
+    meeting = talkies.active
+    named = {"started_at": meeting.started_at.isoformat()}
+    talkies.begin(STOP)
+    assert eventually(lambda: talkies.transcriber.heard)
+    assert talkies.handle({"command": "record_note"})["ok"]
+    note = talkies.active
+    assert talkies.handle({"command": "meeting_notes", "text": "ask Tom", **named})["ok"]
+    assert talkies.handle({"command": "set_private", "private": True, **named})["ok"]
+    assert talkies._chat_target(None, started_at=named["started_at"]) is meeting
+    assert (meeting.notes, meeting.private) == ("ask Tom", True)
+    assert (note.notes, note.private) == ("", False)
+    assert talkies.handle({"command": "meeting_notes", "text": "milk"})["ok"]  # none named
+    assert note.notes == "milk" and meeting.notes == "ask Tom"
+    gone = {"started_at": "2026-01-01T09:00:00+00:00"}
+    refused = talkies.handle({"command": "meeting_notes", "text": "late", **gone})
+    assert "has ended" in refused["error"]
+    talkies.begin(STOP)
+    talkies.transcriber.go.set()
+    assert eventually(lambda: talkies.idle)
+
+
+def test_a_time_limit_ends_only_the_recording_that_reached_it(talkies, monkeypatch) -> None:
+    talkies.config.behavior.max_dictation_minutes = 1
+    talkies.handle(START)
+    first = talkies.active
+    level = threading.Event()
+    begin = talkies.begin
+
+    def slower(request):
+        if request.get("source") == "limit" and not level.is_set():
+            level.set()  # the key goes up and down before the limit's own stop gets in
+            begin(STOP)
+            assert begin(START)["ok"]
+        return begin(request)
+
+    monkeypatch.setattr(talkies, "begin", slower)
+    talkies.check_recording(now=first.started_at.timestamp() + 61)
+    assert level.is_set() and talkies.active is not None and talkies.active is not first
+    assert "Dictation stopped" not in [notice[0] for notice in talkies.notices]
+    talkies.check_recording(now=talkies.active.started_at.timestamp() + 61)
+    assert talkies.active is None
+    assert "Dictation stopped" in [notice[0] for notice in talkies.notices]
+    talkies.transcriber.go.set()
+
+
+def test_a_command_that_ends_badly_does_not_keep_talkies_busy(talkies, monkeypatch) -> None:
+    talkies.transcriber.go.set()
+    talkies.injector.copy_selection = lambda: "some words"
+    assert talkies.handle({"command": "start", "mode": "command"})["ok"]
+    monkeypatch.setattr(talkies, "_stop_speakers", lambda _active: 1 / 0)
+    assert not talkies.handle(STOP)["ok"]
+    assert talkies.idle and talkies.active is None
+
+
+def test_a_dictation_that_finds_no_thread_is_kept(talkies, monkeypatch) -> None:
+    def none_left(_thread):
+        raise RuntimeError("can't start new thread")
+
+    talkies.handle(START)
+    path = talkies.active.path
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr("talkies.turns.threading.Thread.start", none_left)
+        assert not talkies.handle(STOP)["ok"]
+    assert talkies.idle and path.is_file()
+    assert talkies.store.recent(1)[0]["status"] == "failed"
+    talkies.transcriber.go.set()
+    dictate(talkies)
+    assert eventually(lambda: len(talkies.pasted) == 1)
 
 
 def test_a_meeting_being_saved_still_takes_its_notes(talkies) -> None:

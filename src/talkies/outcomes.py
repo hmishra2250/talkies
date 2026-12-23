@@ -24,9 +24,9 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from . import notefile
-from .ask import question_terms, term_hits
 from .brief import sections
 from .live import MERGE_GAP_SECONDS, MERGE_LINE_CHARS, speaker_label
+from .terms import STOPWORDS, question_words, term_hits, words
 
 DECISIONS, ACTIONS = "decisions", "actions"
 WRITE_UP, TRANSCRIPT = "write-up", "transcript"
@@ -218,17 +218,29 @@ def _times(text: str) -> tuple[str, list[float]]:
     return (_TIME.sub("", text).strip(), times) if times else (text, [])
 
 
+def _terms(text: str) -> list[str]:
+    """An item's distinctive words, with the parts of a name apart: a write-up has "auth-service"
+    or "sign-up" where the words heard were "auth service" and "sign up"."""
+
+    terms: dict[str, None] = {}
+    for word in question_words(text):
+        telling = [part for part in word.parts if len(part) > 1 and part not in STOPWORDS]
+        terms.update(dict.fromkeys(telling if len(word.parts) > 1 and telling else [word.key]))
+    return list(terms)
+
+
 class _Index:
     """The lines, and how rare each word is among them."""
 
     def __init__(self, lines: list[Line]) -> None:
         self.lines = lines
+        self.words = [words(line.text) for line in lines]
 
     def near(self, times: list[float], text: str) -> Line | None:
         """The line a time in the write-up points at, if it has any of the item's words: a
         model can write a time that isn't there."""
 
-        terms = question_terms(text)
+        terms = _terms(text)
         for time in times:
             before = [line for line in self.lines if line.at is not None and int(line.at) <= time]
             if before and term_hits(before[-1].text, terms):
@@ -236,10 +248,10 @@ class _Index:
         return None
 
     def best(self, text: str) -> Line | None:
-        terms = question_terms(text)
+        terms = _terms(text)
         if len(terms) < MATCH_WORDS:
             return None
-        hits = [set(term_hits(line.text, terms)) for line in self.lines]
+        hits = [set(term_hits(line, terms)) for line in self.words]
         holding = Counter(term for held in hits for term in held)
         weight = {term: math.log(1 + len(self.lines) / (holding[term] or 1)) for term in terms}
         total = sum(weight.values())
@@ -262,7 +274,7 @@ def _quote(line: str, text: str) -> str:
 
     if len(line) <= QUOTE_CHARS:
         return line
-    terms = question_terms(text)
+    terms = _terms(text)
     sentences = _SENTENCE_END.split(line)
     held = [len(term_hits(sentence, terms)) for sentence in sentences]
     first = held.index(max(held))

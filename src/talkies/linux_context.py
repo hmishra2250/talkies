@@ -340,17 +340,18 @@ def watch_edits(
     window: str | None = None,
     popen: Callable[..., Any] = subprocess.Popen,
     limit: float = WATCH_LIMIT,
-) -> None:
+) -> str:
     """field_watch.watch on the focused AT-SPI field, in the helper: each region it reports goes to
-    ``on_region``. Setting ``stop`` makes it look once more and finish; a helper that doesn't
-    within seconds of that, or of ``limit``, is killed."""
+    ``on_region``, and how it ended is returned. Setting ``stop`` makes it look once more and
+    finish; a helper that doesn't within seconds of that, or of ``limit``, is killed."""
 
+    ended = "the helper can't be run"
     python = helper_python()
     if python is None:
-        return
+        return ended
     pid = window_pid(window)
     if window and pid is None:
-        return
+        return ended
     try:
         process = popen(
             helper_command(python, "watch"),
@@ -360,13 +361,13 @@ def watch_edits(
             text=True,
         )
     except OSError:
-        return
+        return ended
     try:
         process.stdin.write(json.dumps({"pasted": pasted, "pid": pid}) + "\n")
         process.stdin.flush()
     except (OSError, ValueError):
         process.kill()
-        return
+        return ended
 
     def stopper() -> None:
         stop.wait(limit)
@@ -384,7 +385,8 @@ def watch_edits(
     try:
         for line in process.stdout:
             try:
-                region = json.loads(line).get("region")
+                said = json.loads(line)
+                region, ended = said.get("region"), str(said.get("ended") or ended)
             except (ValueError, AttributeError):
                 continue
             if isinstance(region, str):
@@ -395,6 +397,7 @@ def watch_edits(
         except subprocess.TimeoutExpired:
             process.kill()
         stop.set()  # lets the stopper thread end
+    return ended
 
 
 # ---- the helper's side (system Python, gi) ----------------------------------------------------
@@ -673,6 +676,8 @@ def focus_field_here(field: str, pid: int, deadline: float = DEADLINE) -> bool:
 class AtspiField:
     """The focused AT-SPI text field (field_watch.Field) in the active window."""
 
+    _left_out = 0  # characters before what was read, of a longer text
+
     def __init__(self, Atspi: Any, pid: int | None = None) -> None:
         self.Atspi = Atspi
         window = active_window(Atspi, pid)
@@ -680,17 +685,22 @@ class AtspiField:
         self._element = focused_element(Atspi, window, until) if window is not None else None
 
     def read(self) -> str | None:
+        """Its text, or the end of a very long one: a terminal gives all it has scrolled past."""
+
         if self._element is None or _role(self._element) == "password-text":
             return None
         try:
-            if self.Atspi.Text.get_character_count(self._element) > VALUE_LIMIT:
+            if self._element.get_text_iface() is None:
                 return None
+            count = self.Atspi.Text.get_character_count(self._element)
+            self._left_out = max(0, count - VALUE_LIMIT)
+            return self.Atspi.Text.get_text(self._element, self._left_out, count)
         except Exception:  # noqa: BLE001
             return None
-        return _text(self._element)
 
     def cursor(self) -> int | None:
-        return _caret(self._element) if self._element is not None else None
+        caret = _caret(self._element) if self._element is not None else None
+        return None if caret is None else max(0, caret - self._left_out)
 
     def focused(self) -> bool:
         return self._element is not None and _has(self._element, self.Atspi.StateType.FOCUSED)
@@ -723,7 +733,9 @@ def watch_here(stdin: Any = None, stdout: Any = None) -> int:
         stdout.write(json.dumps({"region": region}) + "\n")
         stdout.flush()
 
-    field_watch.watch(AtspiField(_atspi(), pid), pasted, report, stop)
+    ended = field_watch.watch(AtspiField(_atspi(), pid), pasted, report, stop)
+    stdout.write(json.dumps({"ended": ended}) + "\n")
+    stdout.flush()
     return 0
 
 

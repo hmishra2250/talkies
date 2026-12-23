@@ -73,7 +73,8 @@ class Opening:
     """Waits for a recording's first sound, on a thread of its own.
 
     ``heard`` is called once, with the seconds it took; ``slow`` once if that is over
-    SLOW_SECONDS. Neither after stop(), which waits for one under way. Sound is a sample that
+    SLOW_SECONDS. Neither after stop(), which waits for one under way. The wait is also over once
+    ``ended`` answers that no sound will come. Sound is a sample that
     isn't zero: a microphone being switched on, or muted by a switch, delivers exact zeros, and
     any other is never that quiet.
     """
@@ -86,10 +87,11 @@ class Opening:
         *,
         heard: Callable[[float], None],
         slow: Callable[[], None],
+        ended: Callable[[], bool] = lambda: False,
         began: float | None = None,
     ) -> None:
         self._wav = wav
-        self._on_heard, self._on_slow = heard, slow
+        self._on_heard, self._on_slow, self._ended = heard, slow, ended
         self.began = time.monotonic() if began is None else began
         self.took: float | None = None  # seconds to the first sound, once it has come
         self.told = False  # heard() has been called
@@ -137,6 +139,8 @@ class Opening:
         while not self._stopped.is_set():
             if self.sounding():
                 self._tell_heard()
+                return
+            if self._ended():
                 return
             waited = time.monotonic() - self.began
             if not told and waited >= SLOW_SECONDS:

@@ -4,7 +4,8 @@ A recorder that has started isn't hearing yet: a Bluetooth headset can take seco
 microphone on. Until sound arrives (edges.Opening) the pill says that the microphone is being
 opened. "Listening", the start sound and the muted speakers come with the first sound. When that
 takes long, the pill names the microphone and offers the computer's own, for this recording only.
-No microphone is held open beforehand to save the wait.
+When the microphone fails instead, the system's takes its place if it isn't connected; if it is, the
+pill says that it didn't open. No microphone is held open beforehand to save the wait.
 """
 
 from __future__ import annotations
@@ -15,7 +16,7 @@ import time
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
-from . import edges
+from . import edges, hush
 from .audio import DEFAULT_MICROPHONE, AudioError, builtin_microphone, input_devices
 
 if TYPE_CHECKING:
@@ -59,18 +60,28 @@ class Hearing:
         self._began = began
         self._name = ""  # the microphone's, once it is slow
         self._instead: dict[str, Any] | None = None  # the one offered in its place
+        self._failed = False  # it won't open
+        # After a pause: the file to go on listening to, which has a part of the recording in it
+        # and so mustn't begin again; whether the start was told; the inputs that had ended.
+        self._kept: edges.GrowingWav | None = None
+        self._told = False
+        self._ended_before = 0
         self._opening = self._watch(began)
 
     def _watch(self, began: float) -> edges.Opening:
         return edges.Opening(
-            growing_wav(self._active), heard=self._heard, slow=self._slow, began=began
+            self._kept or growing_wav(self._active),
+            heard=self._heard,
+            slow=self._slow,
+            ended=self._ended,
+            began=began,
         )
 
     @property
     def opened(self) -> bool:
         """Whether anything has been heard, looking once more if not."""
 
-        return self._opening.sounding()
+        return self._kept is not None or self._opening.sounding()
 
     @property
     def waiting(self) -> bool:
@@ -86,14 +97,35 @@ class Hearing:
 
         self._opening.stop()
 
+    def pause(self, *, kept: bool) -> None:
+        """Nothing is captured for a while (pauses.py), so no sound is waited for. ``kept``: some
+        was recorded. Called once the recorder has let go."""
+
+        self._opening.stop()
+        self._told = self._told or self._opening.told
+        self._ended_before = len(self._service._input_endings())
+        if kept:
+            self._kept = growing_wav(self._active)
+            self._kept.new(last=0.01)  # all of it counts as read
+
+    def resume(self, microphone: str) -> None:
+        """Capturing goes on, and the wait for sound begins again: a headset may take seconds."""
+
+        self._microphone, self._name = microphone, ""
+        self._instead, self._failed = None, False
+        self._asked = self._began = self._ready = time.monotonic()
+        self._opening = self._watch(self._began)
+        self.begin()
+
     def pill(self, warning: str | None = None) -> dict[str, Any]:
+        action = "use_builtin_mic" if self._instead else ""
+        if self._failed:
+            message = "Microphone didn’t open"  # and stays there until the key is let go
+            return {"kind": "error", "message": message, "action": action, "auto_hide_ms": 0}
         # Beside the button there is room for the name only; the dots say that it is opening.
         name = self._name if self._name and self._instead else ""
-        return {
-            "kind": "work",
-            "message": warning or name or f"Opening {self._name or 'the microphone'}",
-            "action": "use_builtin_mic" if self._instead else "",
-        }
+        message = warning or name or f"Opening {self._name or 'the microphone'}"
+        return {"kind": "work", "message": message, "action": action}
 
     def _heard(self, took: float) -> None:
         service, active = self._service, self._active
@@ -110,12 +142,15 @@ class Hearing:
             max(0.0, now - self._ready),
         )
         behavior = service.config.behavior
+        if self._told:  # going on after a pause
+            self._publish(service._recording_state())
+            return
         if active.mode != "meeting":
             # In order on one thread: the cue is heard before the speakers go quiet.
             if behavior.sound_cues:
                 service.speakers.play("start")
-            if behavior.mute_while_dictating:
-                service.speakers.mute()
+            if behavior.other_sound != hush.LEAVE:
+                service.speakers.hush(behavior.other_sound)
         self._publish(service._recording_state())
         self._notify(*self._said, urgency="low")
 
@@ -129,8 +164,10 @@ class Hearing:
         except Exception:  # noqa: BLE001 - without a list it is "the microphone"
             LOG.debug("Listing the microphones failed", exc_info=True)
             return
-        # Not for a meeting: its recorder also has the call, which mustn't be cut.
-        other = builtin_microphone(devices) if self._active.mode != "meeting" else None
+        # Not for a meeting: its recorder also has the call, which mustn't be cut. Nor with a part
+        # recorded already: the file begins again with another microphone.
+        change = self._active.mode != "meeting" and self._kept is None
+        other = builtin_microphone(devices) if change else None
 
         def say() -> None:
             self._name = _label(devices, self._microphone)
@@ -141,11 +178,54 @@ class Hearing:
 
         self._opening.unless_heard(say)
 
-    def use_builtin(self) -> dict[str, Any]:
-        """Leave the microphone that hasn't opened for the computer's own: the same recording, in
-        the same file, which has nothing in it yet. The one chosen in Settings stays chosen."""
+    def _ended(self) -> bool:
+        """Whether the microphone has failed before anything was heard, which can show only once
+        the recording has started. A meeting still has its call to listen to."""
 
-        service, active = self._service, self._active
+        endings = self._service._input_endings()[self._ended_before :]
+        failed = any(ending.get("input") == "microphone" for ending in endings)
+        if not failed or self._active.mode == "meeting":
+            return False
+        threading.Thread(
+            target=self._go_on_without, name="talkies-microphone-gone", daemon=True
+        ).start()
+        return True
+
+    def _go_on_without(self) -> None:
+        """As when it fails at once (daemon._start): the system's microphone takes the place of one
+        that isn't connected. Otherwise the user is told, before saying more to nobody."""
+
+        service, active, opening = self._service, self._active, self._opening
+        refused = getattr(service.recorder, "refusal", None)  # no other would be allowed either
+        gone = not refused and service._microphone_gone(self._microphone)
+        with service._capture_lock:
+            if service.active is not active or self._opening is not opening:
+                return
+            if active.pauses.since is not None or opening.sounding():
+                return
+            LOG.warning("The microphone didn't open id=%s", active.capture_id)
+            self._failed = True
+            if gone and self._kept is None:
+                missing = self._microphone
+                try:
+                    self._begin_again(
+                        DEFAULT_MICROPHONE,
+                        lambda path, mode, _: service._record_with_default_microphone(
+                            path, mode, missing
+                        ),
+                    )
+                    return
+                except AudioError as exc:
+                    LOG.warning("Nor did the system's: %s", exc)
+            opening.unless_heard(lambda: self._publish(self.pill()))
+        if not refused:
+            self._name_it()
+
+    def use_builtin(self) -> dict[str, Any]:
+        """Leave the microphone that hasn't opened for the computer's own. The one chosen in
+        Settings stays chosen."""
+
+        active = self._active
         if active.mode == "meeting":
             return {"ok": False, "error": "A meeting's microphone can't be changed"}
         other = self._instead or builtin_microphone(input_devices())
@@ -157,6 +237,20 @@ class Hearing:
                 self._heard(self._opening.took or 0.0)
             return {"ok": False, "error": "The microphone has opened"}
         LOG.info("Recording id=%s with the built-in microphone instead", active.capture_id)
+        first, start = self._microphone, self._service._start_recorder
+        try:
+            self._begin_again(other["value"], start, name=other["label"])
+        except AudioError:
+            self._begin_again(first, start, name=self._name)
+            raise
+        return self._service.status()
+
+    def _begin_again(self, microphone: str, start: Callable[..., None], *, name: str = "") -> None:
+        """The same recording, in the same file, which has nothing in it yet, with another
+        microphone. Under the capture lock."""
+
+        service, active = self._service, self._active
+        self._opening.stop()
         service.recorder.abandon()
         if growing_wav(active).new():
             # Silence was written, and what reads along has read it. The file begins again, and
@@ -166,20 +260,15 @@ class Hearing:
                 active.live.cancel()
                 active.live = None
         self._began = time.monotonic()
-        self._instead = None
-        try:
-            service._start_recorder(active.path, active.mode, other["value"])
-            self._microphone, self._name = other["value"], other["label"]
-        except AudioError:
-            service._start_recorder(active.path, active.mode, self._microphone)
-            raise
-        finally:
-            if active.clock is not None:
-                active.clock.restart()
-            self._ready = time.monotonic()
-            self._opening = self._watch(self._began)
-            self.begin()
-        return service.status()
+        self._instead, self._failed = None, True
+        start(active.path, active.mode, microphone)
+        self._microphone, self._name, self._failed = microphone, name, False
+        active.endings_noticed = 0  # the recorder has none now
+        if active.clock is not None:
+            active.clock.restart()
+        self._ready = time.monotonic()
+        self._opening = self._watch(self._began)
+        self.begin()
 
 
 def _label(devices: list[dict[str, Any]], microphone: str) -> str:

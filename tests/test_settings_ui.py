@@ -95,6 +95,8 @@ def test_every_setting_in_every_section_is_in_the_window() -> None:
     # Style by app, Rewrite by app, Transforms (their shortcuts with them) and Modes.
     tables = {"replacements", "snippets", "styles", "transforms", "named_transforms", "modes"}
     tables |= {"transform_keys"}
+    # On the Dictionary page, both through one route (tests/test_web_project_names.py).
+    tables |= {"project_folders", "project_words_off"}
     assert set(Config.__annotations__) - set(sections) == tables
     script = dashboard.web_script()
     for route in ("replacements", "snippets", "styles", "transforms", "named-transforms", "modes"):
@@ -119,6 +121,8 @@ def test_every_setting_in_every_section_is_in_the_window() -> None:
         ("speaker_separation", "nemotron"),
         ("dictation_audio_retention_days", 30),
         ("dictation_audio_retention_days", 0),
+        ("left_retention_days", 90),
+        ("left_retention_days", 0),
         ("max_dictation_minutes", 30),
         ("clipboard_restore_delay_ms", 750),
         ("transform_timeout_seconds", 10),
@@ -151,6 +155,7 @@ def test_every_setting_in_every_section_is_in_the_window() -> None:
         ("vad_filter", False),
         ("offline", False),
         ("initial_prompt", "Glossary: Talkies, Kubernetes."),
+        ("always_record", "Zoom, Google Meet"),
     ],
 )
 def test_a_setting_round_trips_through_config_toml(tmp_path: Path, monkeypatch, key, value) -> None:
@@ -178,6 +183,7 @@ def test_a_setting_round_trips_through_config_toml(tmp_path: Path, monkeypatch, 
         ("meeting_detection", "always", "one of notify, calendar, auto, zoom_meet, off"),
         ("speaker_separation", "magic", "one of auto, nemotron, classic"),
         ("dictation_audio_retention_days", -1, "from 0 to 3650"),
+        ("left_retention_days", -1, "from 0 to 3650"),
         ("dictation_audio_retention_days", 2.5, "whole number"),
         ("dictation_audio_retention_days", True, "is a number"),
         ("max_dictation_minutes", "10", "is a number"),

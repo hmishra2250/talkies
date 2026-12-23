@@ -495,6 +495,24 @@ def begin() -> None:
         LOG.error("The record of what left this computer can't be opened: %s", exc)
 
 
+def clear() -> None:
+    """The user empties the record. For the window alone (dashboard.py): no command does it and no
+    assistant's tool, so that nothing which sends can also take away that it did."""
+
+    ledger.clear()
+    LOG.info("The record of what left this computer was cleared")
+
+
+def prune(days: int) -> None:
+    """Old lines go, after the time the user chose (behavior.left_retention_days). Never raises:
+    what couldn't be done now is done the next time."""
+
+    try:
+        ledger.prune(days)
+    except Exception as exc:  # noqa: BLE001 - nothing waits for this
+        LOG.warning("Couldn't remove old lines of the record of what left: %s", exc)
+
+
 # The page ----------------------------------------------------------------------------------------
 
 _CLIENTS = {
@@ -526,7 +544,8 @@ def summary() -> dict[str, Any]:
     yours = [p for p in found["places"] if p["kind"] in YOURS and not p["stopped"]]
     return {
         "since": found["since"],
-        "set_aside": found["set_aside"],
+        "because": found["because"],
+        "days": found["days"],
         "never": never(),
         "left": sum(p["count"] for p in yours),
         "places": found["places"],

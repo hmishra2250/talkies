@@ -14,7 +14,7 @@ import threading
 import time
 from typing import Any
 
-from . import mac_keys, macos_pasteboard
+from . import keylayout, mac_keys, macos_pasteboard
 from .held_keys import HoldWatch
 from .hotkeys import (
     DEFAULT_CAPTURE_MODIFIER_DEBOUNCE_SECONDS,
@@ -160,16 +160,11 @@ _BUTTON_UP = 26  # kCGEventOtherMouseUp
 _BUTTON_NUMBERS = {"Mouse_Back": 3, "Mouse_Forward": 4}
 _TAP_DISABLED_BY_TIMEOUT = 0xFFFFFFFE
 _TAP_DISABLED_BY_USER_INPUT = 0xFFFFFFFF
-_V_KEYCODE = 9
-_Z_KEYCODE = 6  # kVK_ANSI_Z
 _FN_KEYCODE = 63
 # The Globe key also sends a plain key down/up with this keycode (0xB3), with no fn flag.
 # That event is what opens the emoji picker (or the "Press 🌐 key to" action) on a tap or a
 # double tap, so hiding only the fn modifier change is not enough.
 _GLOBE_KEYCODE = 179
-_C_KEYCODE = 8
-_M_KEYCODE = 46  # kVK_ANSI_M
-_L_KEYCODE = 37  # kVK_ANSI_L
 _SHIFT_FLAG = 0x00020000  # kCGEventFlagMaskShift
 _CONTROL_FLAG = 0x00040000  # kCGEventFlagMaskControl
 _OPTION_FLAG = 0x00080000  # kCGEventFlagMaskAlternate
@@ -177,12 +172,12 @@ _COMMAND_FLAG = 0x00100000  # kCGEventFlagMaskCommand
 _SHORTCUT_FLAGS = _SHIFT_FLAG | _CONTROL_FLAG | _OPTION_FLAG | _COMMAND_FLAG
 
 # Control+Command+key shortcuts (either side's Control and Command) that the tap swallows and
-# turns into daemon commands.
-MAC_COMMAND_SHORTCUTS: dict[int, str] = {
-    _V_KEYCODE: "paste_last",
-    _C_KEYCODE: "copy_last",
-    _M_KEYCODE: "paste_context",  # the meeting so far, into an assistant's chat box
-    _L_KEYCODE: "live_panel",  # shows or hides the menu bar app's live panel
+# turns into daemon commands, by the letter the key types in the layout in use.
+MAC_COMMAND_SHORTCUTS: dict[str, str] = {
+    "v": "paste_last",
+    "c": "copy_last",
+    "m": "paste_context",  # the meeting so far, into an assistant's chat box
+    "l": "live_panel",  # shows or hides the menu bar app's live panel
 }
 
 
@@ -295,7 +290,7 @@ class MacHotkeyListener(HotkeyListener):
         lock_key: str | None = DEFAULT_MAC_LOCK_KEY,
         cancel_key: str | None = DEFAULT_MAC_CANCEL_KEY,
         note_key: str | None = DEFAULT_MAC_NOTE_KEY,
-        shortcuts: dict[int, str] | None = None,
+        shortcuts: dict[str, str] | None = None,
         talk_button: str | None = None,
     ) -> None:
         # A note key the tap cannot name would reach the app as well as start a note: none then.
@@ -690,7 +685,9 @@ class MacHotkeyListener(HotkeyListener):
     def _shortcut_command(self, keycode: int, flags: int) -> str | None:
         if flags & _SHORTCUT_FLAGS != _CONTROL_FLAG | _COMMAND_FLAG:
             return None
-        return self._shortcuts.get(keycode)
+        # Read again for the next press: the layout may have been switched since the last one.
+        keylayout.current.prepare()
+        return self._shortcuts.get(keylayout.current.letter(keycode) or "")
 
     # ---- the tap itself ------------------------------------------------------------
 
@@ -1042,13 +1039,25 @@ def _send_command_key(keycode: int) -> None:
 def send_paste() -> None:
     """Post Command+V to the frontmost app."""
 
-    _send_command_key(_V_KEYCODE)
+    _send_command_key(keylayout.current.key("v"))
 
 
-def send_undo() -> None:
-    """Post Command+Z to the frontmost app."""
+def send_copy() -> None:
+    """Post Command+C to the frontmost app."""
 
-    _send_command_key(_Z_KEYCODE)
+    _send_command_key(keylayout.current.key("c"))
+
+
+def send_undo() -> bool:
+    """Post Command+Z to the frontmost app. False, with nothing pressed, when the key that is Z
+    in the layout in use isn't known: a US keyboard's Z is W on an AZERTY one, and Command+W
+    closes the window."""
+
+    keycode = keylayout.current.key_now("z")
+    if keycode is None:
+        return False
+    _send_command_key(keycode)
+    return True
 
 
 ACCESSIBILITY_SETTINGS_URL = (

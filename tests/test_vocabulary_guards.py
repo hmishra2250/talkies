@@ -7,7 +7,7 @@ invented, none of them that study's lines.
 import pytest
 
 from talkies import text as text_module
-from talkies.text import apply_vocabulary
+from talkies.text import apply_vocabulary, normalize_text
 
 WORDS = [
     *("Salesforce", "Dropbox", "Firebase", "Copilot", "Homebrew", "Basecamp", "Snowflake"),
@@ -75,3 +75,16 @@ def test_the_guards_hold_without_a_system_word_list(monkeypatch) -> None:
     for said in ("Our sales force doubled.", "The co-pilot slept.", "I met Clara Portman."):
         assert apply_vocabulary(said, WORDS) == said
     assert apply_vocabulary("I asked Kriya about it.", WORDS) == "I asked Priya about it."
+
+
+def test_a_dictionary_of_thousands_changes_the_same_words() -> None:
+    """An imported dictionary: each entry is looked for before its pattern is tried."""
+
+    many = {f"Zorb{'abcdefghij'[i % 10]}{i:04}x": f"Zorb {i}" for i in range(3000)}
+    many |= {"cube control": "kubectl", "STRASSE": "Straße", "ığdır": "Iğdır", "Kubectl get": "kg"}
+    said = "Run Cube Control get in the strasse near IĞDIR and İzmir"
+    assert normalize_text(said, replacements=many) == "Run kg in the Straße near Iğdır and İzmir"
+    names = [*many.values(), "Kubernetes", "Priya"]
+    assert normalize_text("we told Kriya about Kubernets today", vocabulary=names) == (
+        "we told Priya about Kubernetes today"
+    )

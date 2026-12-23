@@ -78,15 +78,12 @@ def test_a_window_too_small_for_any_passage_says_so(tmp_path: Path, monkeypatch)
 
 
 def test_a_request_that_fits_exactly_is_sent(tmp_path: Path, monkeypatch) -> None:
-    # Ten meetings found, one passage ranked: its meeting is M1, and is charged as M1.
     provider = FakeProvider("Yes [M1].", cloud=False)
     instance = _asking(tmp_path, monkeypatch, provider)
     for number in range(9):
         _meeting(instance, f"The prerollout checklist, part {number}.", days_ago=number + 1)
     meeting = _meeting(instance, "The rollout is on track.")
-    rows = {meeting: instance.store.get(meeting)}
-    passage = ask.Passage(meeting, "The rollout is on track.", 0)
-    prompt, _refs = ask.request("rollout", [passage], rows)
+    prompt = ask.fit("rollout", ask.search(instance.store, "rollout"), 24_000).prompt()
     provider.window_chars = len(ask.SYSTEM_PROMPT) + len(prompt) + ask.JOIN_ROOM + REPLY_ROOM
     answer = instance.handle({"command": "ask_meetings", "question": "rollout"})
     assert answer["ok"], answer

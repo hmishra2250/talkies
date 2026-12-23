@@ -1,19 +1,16 @@
 """The speakers: quiet while the user dictates, a short cue when recording starts and stops.
 
-Wispr Flow, Superwhisper and VoiceInk stop music and videos while you dictate, so they neither
-talk over you nor leak into the microphone. Pausing players is not reliable here: on macOS the
-now-playing controls are private (and restricted since macOS 15.4), and a play/pause key press
-could just as well start music that was stopped. Muting the output device is reliable on both
-platforms, so Talkies mutes it, and unmutes it only if it was Talkies that muted it.
+What "quiet" means is the user's choice (``behavior.other_sound``): nothing, turned down, muted,
+or paused. hush.py does each, and undoes exactly what it did.
 
 The work runs on one background thread, in order, so starting a recording never waits for it,
-and the start cue plays before the mute and the stop cue after the unmute. A small file records
-a mute in effect, so a crash or a forced quit is undone at the next start.
+and the start cue plays before the hush and the stop cue after it is undone. A small file records
+what is in effect, so a crash or a forced quit is undone at the next start.
 
 The cues are two soft tones, rising to start and falling to stop, written as WAV files on first
 use (no sound theme needed on Linux). macOS plays them in-process with NSSound (afplay costs
 0.85 s a call); Linux starts pw-play, paplay or aplay. Either way the worker waits only as long
-as the cue lasts before the next step, so the mute follows the cue at once.
+as the cue lasts before the next step, so the hush follows the cue at once.
 """
 
 from __future__ import annotations
@@ -21,6 +18,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+import os
 import shutil
 import struct
 import subprocess
@@ -28,22 +26,22 @@ import time
 import wave
 from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
+from typing import Any
 
+from .hush import LinuxSound, MacSound
 from .platform import IS_MACOS
 
 LOG = logging.getLogger(__name__)
 
-# Muted only if it was not muted already; prints the state it found.
-_MAC_MUTE = """
-set found to output muted of (get volume settings)
-if found is false then set volume with output muted
-return found as text
-"""
-_MAC_UNMUTE = "set volume without output muted"
+# Music that a crash left paused starts again only this soon after: hours later it would be a
+# surprise, not a restoration. The volume and the mute are always put back.
+RESUME_AFTER_CRASH_SECONDS = 300.0
 
 
 def _run(command: list[str]) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(command, capture_output=True, text=True, timeout=5, check=False)
+    # In English: pactl answers "Mute: no" in the user's language otherwise.
+    env = {**os.environ, "LC_ALL": "C"}
+    return subprocess.run(command, capture_output=True, text=True, timeout=5, check=False, env=env)
 
 
 def _spawn(command: list[str]) -> subprocess.Popen[bytes]:
@@ -102,6 +100,7 @@ class Speakers:
         self._worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="talkies-speakers")
         self._mac_sounds: dict[str, object] = {}
         self._players: list[subprocess.Popen[bytes]] = []
+        self._hushed = False  # by this process, rather than one that crashed
 
     def prepare(self) -> Future[None]:
         """Write the cues and load them, so the first one plays without delay."""
@@ -138,10 +137,14 @@ class Speakers:
             self._players.append(_spawn([*command, str(path)]))
         time.sleep(sum(seconds for _frequency, seconds in CUES[cue]) + 0.03)
 
-    def mute(self) -> Future[None]:
-        return self._worker.submit(self._guard, self._mute)
+    def hush(self, how: str) -> Future[None]:
+        """Quiet other sound: ``how`` is one of config.OTHER_SOUND."""
+
+        return self._worker.submit(self._guard, lambda: self._hush(how))
 
     def restore(self) -> Future[None]:
+        """Undo what hush did, if anything; safe to call at any time."""
+
         return self._worker.submit(self._guard, self._restore)
 
     @staticmethod
@@ -149,37 +152,45 @@ class Speakers:
         try:
             action()
         except Exception:
-            LOG.warning("Could not change the speaker mute", exc_info=True)
+            LOG.warning("Could not change what is playing", exc_info=True)
 
-    def _mute(self) -> None:
+    @staticmethod
+    def _sound() -> LinuxSound | MacSound:
+        return MacSound(_run) if IS_MACOS else LinuxSound(_run)
+
+    def _hush(self, how: str) -> None:
         if self.marker.exists():
-            return  # already muted by Talkies
-        if IS_MACOS:
-            result = _run(["osascript", "-e", _MAC_MUTE])
-            # "missing value": a device without a mute control (some HDMI and USB outputs).
-            if result.returncode == 0 and result.stdout.strip() == "false":
-                self._remember({"device": "default"})
-            return
-        if not shutil.which("pactl"):
-            return
-        sink = _run(["pactl", "get-default-sink"]).stdout.strip()
-        if not sink:
-            return
-        unmuted = _run(["pactl", "get-sink-mute", sink]).stdout.strip().endswith("no")
-        if unmuted and _run(["pactl", "set-sink-mute", sink, "1"]).returncode == 0:
-            self._remember({"device": sink})
+            if self._hushed:
+                return  # quiet already
+            self._restore()  # what was away the last time (a headset) may be back
+        self._sound().hush(how, self._remember)
 
     def _restore(self) -> None:
+        mine, self._hushed = self._hushed, False
         try:
-            muted = json.loads(self.marker.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+            done = json.loads(self.marker.read_text(encoding="utf-8"))
+        except OSError:
             return
-        if IS_MACOS:
-            _run(["osascript", "-e", _MAC_UNMUTE])
-        elif shutil.which("pactl"):
-            _run(["pactl", "set-sink-mute", str(muted.get("device")), "0"])
+        except ValueError:
+            done = None
+        if isinstance(done, dict):
+            crashed = time.time() - float(done.get("at") or 0)
+            if not mine and not 0 <= crashed <= RESUME_AFTER_CRASH_SECONDS:
+                done.pop("players", None)
+            try:
+                self._sound().restore(done)
+            except (OSError, subprocess.SubprocessError) as exc:
+                # The output is not connected: its volume is put back when it is. The players
+                # have been told by now.
+                LOG.info("Could not put the sound back yet: %s", exc)
+                self._write({key: value for key, value in done.items() if key != "players"})
+                return
         self.marker.unlink(missing_ok=True)
 
-    def _remember(self, state: dict[str, str]) -> None:
+    def _remember(self, done: dict[str, Any]) -> None:
+        self._hushed = True
+        self._write({"at": time.time(), **done})
+
+    def _write(self, state: dict[str, Any]) -> None:
         self.marker.parent.mkdir(parents=True, exist_ok=True)
         self.marker.write_text(json.dumps(state), encoding="utf-8")

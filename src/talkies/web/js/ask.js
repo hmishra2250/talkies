@@ -1,7 +1,9 @@
 "use strict";
 
 /* Ask about your meetings: a question answered from past meetings by the model that writes up
-   notes, citing the meetings it used. Private meetings are never searched. */
+   notes. What it says is checked against what it was sent (ask.py): each citation is a line of a
+   transcript, shown with who said it and when, and opens the meeting there, playing from that
+   moment if its recording was kept. Private meetings are never searched. */
 
 function askMeetingsPanel() {
   // Hidden until there is a past meeting to ask about (updateMeetings).
@@ -18,29 +20,106 @@ function askWho() {
     return `To ask about your meetings, run Ollama or LM Studio on ${where()}, or choose Claude Code or Codex for meeting notes in ${pageLabel("settings")}.`;
   }
   if (model.cloud) {
-    return `Answered by ${model.model}. Excerpts from the matching meetings are sent to ${model.destination} (${model.model}) when you ask. Private meetings are never searched.`;
+    return `Answered by ${model.model}. Excerpts from the matching meetings, with their titles and dates, are sent to ${model.destination} (${model.model}) when you ask. Private meetings are never searched.`;
   }
   return `Answered by ${model.model} on ${where()}. Private meetings are never searched.`;
 }
 
-function askSources(sources) {
-  return `<div class="grp srcs">${sources
-    .map((source) => {
-      const what = [meetingTitle(source), source.duration_seconds ? fmtSeconds(source.duration_seconds) : ""].filter(Boolean).join(", ");
-      return `<button type="button" class="row" data-action="open-item" data-id="${source.id}"><span><span class="say"><b class="ref">${esc(source.ref)}</b>${esc(source.text || "No speech")}</span><span class="app-n">${esc(what)}</span></span><span class="tm">${esc(shortWhen(source.created_at))}</span></button>`;
-    })
-    .join("")}</div>`;
+// Meetings shown under an answer or while one is written; the rest wait behind a button.
+const ASK_SHOWN = 4;
+
+function askLine(ref) {
+  const result = S.askMtg.result;
+  const lines = [...(result?.citations || []), ...(result?.sources || []).flatMap((source) => source.lines || [])];
+  return lines.find((line) => line.ref === ref) || null;
 }
 
-// The answer, with each [M1] a button that opens the meeting it names. A reference to a meeting
-// it wasn't given stays as text.
+function askSource(id) {
+  return (S.askMtg.result?.sources || []).find((source) => source.id === id) || null;
+}
+
+// "12:43 Priya"; a line with no time kept is known by its meeting's date.
+function lineLabel(line) {
+  if (line.start !== null && line.start !== undefined) return `${fmtDur(line.start)}${line.speaker ? ` ${line.speaker}` : ""}`;
+  const when = shortWhen(askSource(line.id)?.created_at);
+  return line.kind === "notes" ? `Notes, ${when}` : when;
+}
+
+// What a written-up line says, without its Markdown.
+function lineQuote(line) {
+  return line.kind === "notes" ? line.quote.replace(/^\s*(?:[-*]\s+(?:\[[ xX]\]\s*)?|#+\s+)/, "").replace(/\*\*/g, "") : line.quote;
+}
+
+function lineOpens(line) {
+  if (line.start === null || line.start === undefined) return "Open the meeting at this line";
+  return askSource(line.id)?.audio ? "Open the meeting and play from here" : "Open the meeting at this line";
+}
+
+// A citation in the answer: a button named by its moment, with the line itself on hover or focus.
+function askCite(ref) {
+  const line = askLine(ref);
+  if (line) {
+    const source = askSource(line.id);
+    const about = [source ? sourceName(source) : "", source ? shortWhen(source.created_at) : "", line.kind === "notes" ? "from the notes" : ""].filter(Boolean).join(", ");
+    return `<span class="cited"><button type="button" class="cite" data-action="cite-open" data-ref="${ref}" aria-label="${esc(`${lineLabel(line)}: ${lineQuote(line)}`)}">${esc(lineLabel(line))}</button><span class="cite-pop" aria-hidden="true"><span class="q">${esc(lineQuote(line))}</span><span class="app-n">${esc(about)}</span></span></span>`;
+  }
+  const source = (S.askMtg.result?.sources || []).find((one) => one.ref === ref);
+  if (!source) return "";
+  return `<button type="button" class="cite" data-action="open-item" data-id="${source.id}" title="Open this meeting">${esc(shortWhen(source.created_at))}</button>`;
+}
+
 function askAnswer(result) {
-  const byRef = new Map((result.sources || []).map((source) => [source.ref, source]));
-  return markdown(result.answer).replace(/\[(M\d+)\]/g, (whole, ref) => {
-    const source = byRef.get(ref);
-    if (!source) return whole;
-    return `<button type="button" class="cite" data-action="open-item" data-id="${source.id}" title="Open the meeting from ${esc(shortWhen(source.created_at))}">${ref}</button>`;
+  return markdown(result.answer)
+    .replace(/\[([LM]\d+)\]/g, (whole, ref) => askCite(ref) || whole)
+    .replace(/\[no source\]/g, '<span class="nosrc" title="The model gave no line for this">no source</span>');
+}
+
+function sourceName(source) {
+  return source.title || meetingTitle(source);
+}
+
+// The meetings found, each with its lines: those the answer cites, or, until there is an answer,
+// those nearest the question.
+function askSources(sources, citations = null) {
+  const cards = sources.map((source) => {
+    const lines = citations ? citations.filter((line) => line.id === source.id && line.quote) : source.lines || [];
+    const about = [shortWhen(source.created_at), source.duration_seconds ? fmtSeconds(source.duration_seconds) : ""].filter(Boolean).join(", ");
+    return `<div class="src"><button type="button" class="src-h" data-action="open-item" data-id="${source.id}"><b>${esc(sourceName(source))}</b><span class="app-n">${esc(about)}</span></button>${lines
+      .map((line) => `<button type="button" class="src-l" data-action="cite-open" data-ref="${line.ref}" title="${lineOpens(line)}"><span class="tm">${esc(lineLabel(line))}</span><span class="q">${esc(lineQuote(line))}</span></button>`)
+      .join("")}</div>`;
   });
+  const rest = cards.length - ASK_SHOWN;
+  const more = rest > 0 ? `<details class="more-srcs"><summary>${rest} more ${plural(rest, "meeting")}</summary>${cards.slice(ASK_SHOWN).join("")}</details>` : "";
+  return `<div class="srcs">${cards.slice(0, ASK_SHOWN).join("")}${more}</div>`;
+}
+
+function byRank(sources) {
+  return [...sources].sort((a, b) => (a.rank ?? 0) - (b.rank ?? 0));
+}
+
+// The answer with what it rests on, and what it doesn't said plainly.
+function askDone(result, name) {
+  const count = result.sources.length;
+  const loose = result.loose ? `<p class="note">These lines share few of the words you used, so check that they answer you.</p>` : "";
+  if (result.answer === null || result.answer === undefined) {
+    // No model to ask: the lines found are still worth having.
+    return `<p class="note">${esc(result.missing || "")}${result.missing ? ". " : ""}These lines are the nearest to your question.</p>${loose}${askSources(byRank(result.sources))}`;
+  }
+  const cited = result.sources.filter((source) => (result.cited || []).includes(source.ref));
+  const others = result.sources.filter((source) => !cited.includes(source));
+  const warn = [];
+  if (result.supported === false) warn.push("This answer points to no line in your meetings, so there is nothing here to check it against.");
+  const invented = result.invented?.length || 0;
+  if (invented) warn.push(invented === 1 ? "One of its references was to a line it was not given, and is left out." : `${invented} of its references were to lines it was not given, and are left out.`);
+  return `<div class="summary answer">${askAnswer(result)}</div>${warn.length ? `<p class="note warn">${warn.join(" ")}</p>` : ""}${loose}<p class="note">Answered by ${esc(name)} from ${count} ${plural(count, "meeting")}. Select a time to open the meeting there.</p>${cited.length ? askSources(cited, result.citations || []) : askSources(byRank(result.sources))}${cited.length && others.length ? `<details class="more-srcs"><summary>${others.length} more ${plural(others.length, "meeting")} read, not cited</summary>${askSources(byRank(others)).replace('class="srcs"', 'class="srcs in"')}</details>` : ""}`;
+}
+
+// The page is drawn again every second or two while it follows a meeting: only what changed is,
+// so a citation in focus, or a list opened, stays so.
+function setHtml(node, html) {
+  if (node.shownHtml === html) return;
+  node.innerHTML = html;
+  node.shownHtml = html;
 }
 
 function updateAskMeetings() {
@@ -48,24 +127,32 @@ function updateAskMeetings() {
   const out = region("ask-answer");
   const { phase, result, error } = S.askMtg;
   const busy = phase === "searching" || phase === "asking";
-  if (go) go.innerHTML = `<button type="submit" class="btn pri"${busy ? " disabled" : ""}>${busy ? "Asking…" : "Ask"}</button>`;
+  if (go) setHtml(go, `<button type="submit" class="btn pri"${busy ? " disabled" : ""}>${busy ? "Asking…" : "Ask"}</button>`);
   if (!out) return;
   const name = result?.model?.model || S.notesModel?.model || "the model";
   if (phase === "searching") {
-    out.innerHTML = `<p class="note">Searching your meetings…</p>`;
+    setHtml(out, `<p class="note">Searching your meetings…</p>`);
   } else if (phase === "asking") {
     const count = result.sources.length;
-    out.innerHTML = `<p class="note">Asking ${esc(name)} about ${count} ${plural(count, "meeting")}…${result.consent ? ` ${esc(result.consent)}` : ""}</p>${askSources(result.sources)}`;
+    setHtml(out, `<p class="note">Asking ${esc(name)} about ${count} ${plural(count, "meeting")}…${result.consent ? ` ${esc(result.consent)}` : ""}</p>${askSources(byRank(result.sources))}`);
   } else if (phase === "error") {
-    out.innerHTML = `<p class="note err">${esc(error)}</p>`;
+    setHtml(out, `<p class="note err">${esc(error)}</p>`);
   } else if (phase === "done" && result?.no_match) {
-    out.innerHTML = `<p class="note">${esc(result.message)}</p>`;
+    setHtml(out, `<p class="note">${esc(result.message)}</p>`);
   } else if (phase === "done" && result) {
-    const count = result.sources.length;
-    out.innerHTML = `<div class="summary answer">${askAnswer(result)}</div><p class="note">Answered by ${esc(name)} from ${count} ${plural(count, "meeting")}.</p>${askSources(result.sources)}`;
+    setHtml(out, askDone(result, name));
   } else {
-    out.innerHTML = `<p class="note">${esc(askWho())}</p>`;
+    setHtml(out, `<p class="note">${esc(askWho())}</p>`);
   }
+}
+
+// A citation: its meeting, at its line, played from there if the recording was kept.
+async function openCited(ref) {
+  const line = askLine(ref);
+  if (!line) return;
+  await openItem(line.id, { start: line.start, end: line.end, speaker: line.speaker, quote: lineQuote(line), kind: line.kind });
+  const item = S.hist.items.find((candidate) => candidate.id === line.id);
+  if (item?.audio_path && line.start !== null && line.start !== undefined) await playFrom(item, line.start);
 }
 
 async function askMeetings() {
@@ -79,7 +166,7 @@ async function askMeetings() {
   try {
     // First which meetings, and who they go to, shown while the model answers.
     const found = await sendJson("/api/meetings/ask", "POST", { question, preview: true });
-    if (found.no_match) {
+    if (found.no_match || found.missing) {
       set({ phase: "done", result: found });
       return;
     }
