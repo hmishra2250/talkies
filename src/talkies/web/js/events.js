@@ -80,6 +80,16 @@ async function onClick(event) {
       flip(S.day.added, Number(target.dataset.id));
       updateDay();
       break;
+    case "year-which":
+      await turnYear(Number(target.dataset.value));
+      break;
+    case "year-look":
+      S.year.look = target.dataset.value;
+      updateYear();
+      break;
+    case "year-save":
+      saveYear();
+      break;
     case "day-copy":
       await copyDay();
       break;
@@ -673,6 +683,9 @@ function onChange(event) {
     if (id) S.day.added.delete(Number(id)); // one added by hand is simply no longer there
     else flip(S.day.out, key);
     updateDay();
+  } else if (event.target.dataset.input === "year-fact") {
+    S.year.facts[event.target.dataset.key] = event.target.checked;
+    updateYear();
   }
   if (event.target.dataset.input === "todo-tick") {
     tickTodo(S.todos.items?.[Number(event.target.dataset.index)], Boolean(event.target.checked));

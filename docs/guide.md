@@ -101,6 +101,15 @@ No model writes any of this, so nothing in it was made up. Decisions and to-dos 
 so a meeting without one is only named. Private items are left out, and the page says how many. A
 to-do ticked before this version counts as done, but not as done on a certain day.
 
+### Your year, as a picture
+
+**Your year** draws every day since your first as a bar of a sound wave, as tall as what you said
+that day, with the words above it. Tick what else goes on the picture: days, pace, time saved,
+meetings, the hour you talk most. Your fullest day, your longest dictation and the app most of it
+went into are off until you tick them, as they say more about you. **Save picture** asks where to
+put a PNG. It is counted and drawn on this computer and sent nowhere. Until January 10 the page
+shows the year that has just ended. With fewer than 30 days of talking it is **Your first weeks**.
+
 ### By keyboard, and with bigger text
 
 A page can be drawn again while you use it, as a dictation arrives or a recording begins. The field

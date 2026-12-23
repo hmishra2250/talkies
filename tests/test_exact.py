@@ -89,8 +89,9 @@ def test_marks_code_and_the_users_dictionary_are_written_as_they_should_be(exact
 def test_it_decides_every_cleanup_switch_and_names_no_other_field() -> None:
     names = {f.name for f in fields(CleanupProfile)}
     assert set(CLEANUP_SWITCHES) <= set(EXACT) <= names
-    # Left as the user has them: their own words, and a key press.
-    kept = {"replacements", "press_enter_command", "file_mentions", "language"}
+    # Left as the user has them: their own words, a key press, and the letters Hindi is written in,
+    # which change no word.
+    kept = {"replacements", "press_enter_command", "file_mentions", "language", "latin_hindi"}
     assert names - set(EXACT) == kept | {"rewrite", "writes"}  # a mode's own, and Exact has none
 
 

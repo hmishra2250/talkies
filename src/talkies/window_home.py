@@ -13,7 +13,7 @@ from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from typing import Any
 
-from . import brief, day, meeting_recall, retention
+from . import brief, day, meeting_recall, retention, year
 from .looking import Looking
 from .platform import IS_MACOS
 
@@ -25,6 +25,8 @@ READS = {
     "/api/todos": "home_todos",
     # A day as it was said, and an update made of it (day.js): ?first=2026-12-23&days=1.
     "/api/day": "home_day",
+    # A year of talking, counted (year.js): ?year=2026, else the one to look back on.
+    "/api/year": "home_year",
 }
 # What it does: path -> (daemon command, the body's fields that are passed on).
 WRITES = {
@@ -37,11 +39,12 @@ WRITES = {
     # What to keep: {"preset", "days"}, or one kind's days ({"setting", "days"}), and
     # {"confirmed"} once told what it deletes now.
     "/api/retention": ("set_retention", ("preset", "setting", "days", "confirmed")),
-    # An action item on Home, ticked or not: {"meeting_id", "text", "done"}.
     # The update of a day, as the user left it: {"text"}.
     "/api/day/copy": ("copy_update", ("text",)),
+    # An action item on Home, ticked or not: {"meeting_id", "text", "done"}.
     "/api/home/action": ("tick_action", ("meeting_id", "text", "done")),
 }
+PAGE = 500  # the most rows one search gives
 ENDS_WITHIN_SECONDS = 60.0  # longer than Talkies takes to let go of everything
 RECORDING = "Talkies is recording or transcribing: restart it when that’s done"
 
@@ -166,6 +169,18 @@ def _home_todos(service: Any, _request: dict[str, Any]) -> dict[str, Any]:
     return {"ok": True, "items": items, "days": meeting_recall.RECENT_DAYS}
 
 
+def _all(store: Any, period: Looking) -> list[dict[str, Any]]:
+    """Every row of a period: the store gives no more than a page at a time."""
+
+    rows: list[dict[str, Any]] = []
+    while True:
+        last = {"before_id": rows[-1]["id"], "before_at": rows[-1]["created_at"]} if rows else {}
+        page = store.search(limit=PAGE, looked=period, include_discarded=False, **last)
+        rows += page
+        if len(page) < PAGE:
+            return rows
+
+
 def _home_day(service: Any, request: dict[str, Any]) -> dict[str, Any]:
     days = min(31, max(1, int(request.get("days") or 1)))
     today = datetime.now().astimezone().date()
@@ -174,7 +189,7 @@ def _home_day(service: Any, request: dict[str, Any]) -> dict[str, Any]:
     except ValueError:
         raise ValueError("That is no day Talkies can read") from None
     period = Looking(since=first, until=first + timedelta(days=days))
-    rows = service.store.search(limit=500, looked=period, include_discarded=False)
+    rows = _all(service.store, period)
     since = meeting_recall.period(day.between(first, days)[1])
     said = day.said(rows, service.store.written_since(since), first=first, days=days)
     # The nearest day with anything on it, each way: past an empty weekend at one press.
@@ -183,6 +198,22 @@ def _home_day(service: Any, request: dict[str, Any]) -> dict[str, Any]:
         "after": day.dated(service.store.said_next_to(first + timedelta(days=days))),
     }
     return {"ok": True, "today": today.isoformat(), **near, **said}
+
+
+def _home_year(service: Any, request: dict[str, Any]) -> dict[str, Any]:
+    now = datetime.now().astimezone()
+    asked = str(request.get("year") or "")
+    which = int(asked) if asked.isdigit() and len(asked) == 4 else year.shown(now.date())
+    return {
+        "ok": True,
+        **year.of(
+            service.store.spoken(now),
+            service.store.meeting_times(now),
+            which,
+            today=now.date(),
+            typing_wpm=service.config.behavior.typing_wpm,
+        ),
+    }
 
 
 def _copy_update(service: Any, request: dict[str, Any]) -> dict[str, Any]:
@@ -231,6 +262,7 @@ COMMANDS: dict[str, Callable[[Any, dict[str, Any]], dict[str, Any]]] = {
     "home_recall": _home_recall,
     "home_todos": _home_todos,
     "home_day": _home_day,
+    "home_year": _home_year,
     "copy_update": _copy_update,
     "tick_action": _tick_action,
 }

@@ -33,6 +33,7 @@ from urllib.parse import urlparse
 from . import macos_window
 from .companion import PRESETS
 from .config import runtime_dir, state_dir
+from .exports import file_bytes
 from .overlay import clock_text
 from .platform import python_command
 
@@ -1946,10 +1947,10 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
         def userContentController_didReceiveScriptMessage_(  # noqa: N802
             self, _controller, message
         ):
-            """A transcript to save as a file (History, Save as), where the user says."""
+            """A transcript or a picture (the year's) to save as a file, where the user says."""
 
             body = message.body()
-            name, text = str(body.get("name") or ""), str(body.get("text") or "")
+            name, data = str(body.get("name") or ""), file_bytes(body)
             if not name:
                 return
             panel = NSSavePanel.savePanel()
@@ -1960,9 +1961,9 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
                 if answer != 1:  # NSModalResponseOK
                     return
                 try:
-                    Path(str(panel.URL().path())).write_text(text, encoding="utf-8")
+                    Path(str(panel.URL().path())).write_bytes(data)
                 except OSError as exc:
-                    LOG.warning("Couldn't save a transcript as a file: %s", exc)
+                    LOG.warning("Couldn't save a file: %s", exc)
                     alert = NSAlert.alloc().init()
                     alert.setMessageText_("Couldn’t save the file")
                     alert.setInformativeText_(exc.strerror or "")

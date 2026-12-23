@@ -1445,3 +1445,13 @@ h4 + ul > .day-from:first-child { margin-top: 0; }
   .day-cols { grid-template-columns: minmax(0, 1fr); gap: 16px; }
   .day-cols > aside { order: -1; position: static; }
 }
+
+/* ---------- A year (year.js) ---------- */
+
+.year { display: grid; grid-template-columns: minmax(0, 448px) minmax(260px, 320px); gap: 40px; align-items: start; }
+.year-pic canvas { display: block; width: 100%; height: auto; border-radius: 16px; box-shadow: 0 0 0 1px var(--hair), 0 12px 32px rgba(14, 44, 46, 0.14); }
+.year .big { margin: 0; }
+.year .lead { margin: 4px 0 16px; }
+.year-up label b { font-weight: 600; }
+.year .acts { display: flex; align-items: center; gap: 12px; margin: 20px 0 12px; }
+@media (max-width: 900px) { .year { grid-template-columns: minmax(0, 1fr); gap: 24px; } .year-pic { max-width: 448px; } }

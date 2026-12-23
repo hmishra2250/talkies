@@ -213,6 +213,16 @@ async function saveAs(item, format) {
   }
 }
 
+// A picture drawn on the page, where the user says: nothing of it passes through the service.
+function savePicture(name, canvas) {
+  const shell = window.webkit?.messageHandlers?.talkiesSave;
+  if (shell) {
+    shell.postMessage({ name, text: "", png: canvas.toDataURL("image/png").split(",", 2)[1] });
+    return;
+  }
+  canvas.toBlob((blob) => download(name, blob), "image/png");
+}
+
 // Talkies' own windows ask where with the system's dialog; a browser downloads it.
 function saveText(name, text) {
   const shell = window.webkit?.messageHandlers?.talkiesSave;
@@ -220,8 +230,12 @@ function saveText(name, text) {
     shell.postMessage({ name, text });
     return;
   }
+  download(name, new Blob([text], { type: "text/plain;charset=utf-8" }));
+}
+
+function download(name, blob) {
   const link = document.createElement("a");
-  link.href = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
+  link.href = URL.createObjectURL(blob);
   link.download = name;
   link.click();
   window.setTimeout(() => URL.revokeObjectURL(link.href), 60000);

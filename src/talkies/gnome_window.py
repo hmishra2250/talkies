@@ -1506,11 +1506,14 @@ def _application():  # noqa: C901 - the window is one piece of UI
             self.bridge.receive(body)
 
         def on_save(self, _manager, value) -> None:
-            """A transcript to save as a file (History, Save as), where the user says."""
+            """A transcript or a picture (the year's) to save as a file, where the user says."""
 
             try:
                 body = json.loads(value.to_json(0))
-                name, text = str(body["name"]), str(body["text"])
+                name = str(body["name"])
+                data = str(body["text"]).encode("utf-8")
+                if body.get("png"):
+                    data = base64.b64decode(str(body["png"]), validate=True)
             except (KeyError, TypeError, ValueError):
                 return
 
@@ -1527,7 +1530,7 @@ def _application():  # noqa: C901 - the window is one piece of UI
                 except GLib.Error:  # closed without choosing
                     return
                 file.replace_contents_bytes_async(
-                    GLib.Bytes.new(text.encode("utf-8")),
+                    GLib.Bytes.new(data),
                     None,
                     False,
                     Gio.FileCreateFlags.NONE,

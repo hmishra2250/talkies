@@ -1819,21 +1819,10 @@ class TranscriptStore:
             "count": sum(by_status.values()),
         }
 
-    def insights(
-        self, days: int = 7, now: datetime | None = None, *, typing_wpm: int = TYPING_WPM
-    ) -> dict[str, object]:
-        """Aggregate history for the Home and Insights pages; everything stays on this device.
+    def spoken(self, now: datetime) -> list[dict[str, Any]]:
+        """Every dictation and voice note kept: when, how many words, how long, into which app.
+        Days and hours are ``now``'s timezone's."""
 
-        ``days`` picks the range the headline numbers cover (0 means all time). The daily series
-        always covers the last 30 days and the weekly series the last 12 rolling weeks, so the
-        charts keep their shape whichever range is picked. Time saved: each dictation in the
-        range with a speaking time to measure, typed at ``typing_wpm`` against said in that time
-        (never below nothing); voice notes are thinking aloud, not text that would be typed.
-        """
-        # Bucket days and hours in the caller's timezone (the machine's own when none is given).
-        now = now if now is not None and now.tzinfo else (now or datetime.now()).astimezone()
-        today = now.replace(hour=0, minute=0, second=0, microsecond=0)
-        typing_wpm = typing_wpm if typing_wpm > 0 else TYPING_WPM
         with self._connect() as connection:
             self._words(connection)
             rows = connection.execute(
@@ -1860,6 +1849,36 @@ class TranscriptStore:
                     "edited": bool(edited_at),
                 }
             )
+        return entries
+
+    def meeting_times(self, now: datetime) -> list[tuple[date, float]]:
+        """The day of every meeting kept, and how many seconds it was recorded for."""
+
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT created_at, duration_seconds FROM transcripts "
+                f"WHERE mode = 'meeting' AND status NOT IN ('failed', 'cancelled') "
+                f"AND {self._NOT_EMPTY}"
+            ).fetchall()
+        stamps = [(_local_stamp(created, now), seconds) for created, seconds in rows]
+        return [(at.date(), float(seconds or 0)) for at, seconds in stamps if at is not None]
+
+    def insights(
+        self, days: int = 7, now: datetime | None = None, *, typing_wpm: int = TYPING_WPM
+    ) -> dict[str, object]:
+        """Aggregate history for the Home and Insights pages; everything stays on this device.
+
+        ``days`` picks the range the headline numbers cover (0 means all time). The daily series
+        always covers the last 30 days and the weekly series the last 12 rolling weeks, so the
+        charts keep their shape whichever range is picked. Time saved: each dictation in the
+        range with a speaking time to measure, typed at ``typing_wpm`` against said in that time
+        (never below nothing); voice notes are thinking aloud, not text that would be typed.
+        """
+        # Bucket days and hours in the caller's timezone (the machine's own when none is given).
+        now = now if now is not None and now.tzinfo else (now or datetime.now()).astimezone()
+        today = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        typing_wpm = typing_wpm if typing_wpm > 0 else TYPING_WPM
+        entries = self.spoken(now)
         first_day = min((entry["day"] for entry in entries), default=today.date())
         if days > 0:
             start = today.date() - timedelta(days=days - 1)

@@ -5,6 +5,7 @@ The window asks for one and saves it where the user says; nothing is written her
 
 from __future__ import annotations
 
+import base64
 import json
 import re
 from datetime import datetime
@@ -74,6 +75,14 @@ def file_name(row: dict[str, Any], fmt: str) -> str:
     name = re.sub(r'[\x00-\x1f\x7f<>:"/\\|?*]+', " ", meeting_title(row))
     name = " ".join(name.split()).strip(". ")[:120] or "Transcript"
     return f"{name}.{fmt}"
+
+
+def file_bytes(body: Any) -> bytes:
+    """What a window was asked to save: a picture as base64 (``png``), else ``text``."""
+
+    if body.get("png"):
+        return base64.b64decode(str(body["png"]), validate=True)
+    return str(body.get("text") or "").encode("utf-8")
 
 
 def _told_apart(lines: list[dict[str, Any]], voices: dict[str, Any]) -> bool:

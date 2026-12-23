@@ -361,7 +361,9 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
     ) {
         guard let body = message.body as? [String: Any] else { return }
         if message.name == "talkiesSave" {
-            save(body["name"] as? String ?? "", body["text"] as? String ?? "")
+            // A picture comes as base64; anything else is text.
+            let picture = (body["png"] as? String).flatMap { Data(base64Encoded: $0) }
+            save(body["name"] as? String ?? "", picture ?? Data((body["text"] as? String ?? "").utf8))
             return
         }
         if let line = body["log"] as? String {
@@ -417,7 +419,7 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
     }
 
     // A transcript saved as a file (History, Save as): where is the user's to say, each time.
-    private func save(_ name: String, _ text: String) {
+    private func save(_ name: String, _ data: Data) {
         guard !name.isEmpty, let window = web.window else { return }
         let panel = NSSavePanel()
         panel.nameFieldStringValue = name
@@ -425,7 +427,7 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
         panel.beginSheetModal(for: window) { [weak self] answer in
             guard answer == .OK, let url = panel.url else { return }
             do {
-                try text.write(to: url, atomically: true, encoding: .utf8)
+                try data.write(to: url, options: .atomic)
                 self?.show(Toast(text: "Saved \(url.lastPathComponent)"))
             } catch {
                 self?.show(Toast(text: error.localizedDescription, error: true))
