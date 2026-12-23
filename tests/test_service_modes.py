@@ -725,6 +725,31 @@ return { first, open, next, posted: posted.map((request) => request.body) };
 
 
 @pytest.mark.skipif(NODE is None, reason="node runs the window's script")
+@pytest.mark.parametrize(("skin", "page"), [("gnome", "Preferences"), ("mac", "Settings")])
+def test_the_modes_page_names_the_settings_page_as_the_window_does(
+    tmp_path, talkies, skin, page
+) -> None:
+    _set(talkies, "Client", instruction="Write an email")
+    view = talkies.handle({"command": "modes"})
+    view["languages"] = [{"code": "de", "name": "German"}]
+    result = run_page(
+        tmp_path,
+        PAGE.replace("VIEW", json.dumps(view))
+        + """
+const closed = nodes.page.innerHTML;
+await click({ action: "mode-open", name: "Client" });
+return { closed, open: nodes.page.innerHTML };
+""",
+        search=f"?skin={skin}",
+    )
+    other = "Settings" if page == "Preferences" else "Preferences"
+    assert f"The cleanup, styles and rewrites chosen in {page}" in result["closed"]
+    assert f"The cleanup in {page}, then" in result["closed"]
+    assert result["open"].count(f">As in {page}</option>") == 2  # the cleanup and the language
+    assert other not in result["closed"] + result["open"]
+
+
+@pytest.mark.skipif(NODE is None, reason="node runs the window's script")
 def test_the_page_shows_a_long_instruction_in_full_only_when_open(tmp_path, talkies) -> None:
     typed = "You write status updates.\n[Tone]\n" + "Plain words only. " * 60
     _set(talkies, "Updates", level="light", instruction=typed)

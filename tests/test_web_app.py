@@ -1650,6 +1650,55 @@ return { value: askBox().value, focused: document.activeElement === askBox(),
     assert result == {"value": "launch date", "focused": True, "unsaved": False}
 
 
+def test_only_page_label_names_the_settings_page() -> None:
+    # It is Preferences in a GNOME window and Settings on a Mac, so a hint, note, button or toast
+    # that names it goes through pageLabel("settings"). System Settings is the Mac's own.
+    named = []
+    for script in sorted((dashboard.WEB_ROOT / "js").glob("*.js")):
+        text = re.sub(r"(^|\s)/\*.*?\*/", "", script.read_text(encoding="utf-8"), flags=re.M | re.S)
+        text = re.sub(r"(^|\s)//.*$", "", text, flags=re.M)
+        text = text.replace("System Settings", "")
+        text = re.sub(r'(x-apple\.systempreferences:[^"]*">)Open Settings<', r"\1<", text)
+        named += [
+            (script.name, line.strip()[:60])
+            for line in text.splitlines()
+            if re.search(r"\b(Settings|Preferences)\b", line)
+        ]
+    assert named == [
+        ("core.js", '["settings", "Settings", "gear"],'),
+        ("core.js", 'key === "settings" && !mac() ? "Preferences" : key === "live'),
+    ]
+
+
+def test_while_a_meeting_records_it_comes_before_the_question_about_past_ones(
+    tmp_path: Path,
+) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + ASK_MEETINGS
+        + """
+const order = () => {
+  const html = nodes.page.innerHTML;
+  return ["mtg-idle", "mtg-lines", "ask-panel", "mtg-past"]
+    .filter((name) => html.includes(`data-region="${name}"`))
+    .sort((a, b) => html.indexOf(`data-region="${a}"`) - html.indexOf(`data-region="${b}"`));
+};
+go("meetings");
+await H.advance(0);
+const before = order();
+H.routes["/api/live"] = () => live("A");
+await loadLive();
+updateMeetings();
+return { before, during: order() };
+""",
+    )
+    assert result == {
+        "before": ["ask-panel", "mtg-idle", "mtg-past"],
+        "during": ["mtg-lines", "ask-panel", "mtg-past"],
+    }
+
+
 def test_ask_about_meetings_waits_for_a_meeting_and_names_preferences_on_linux(
     tmp_path: Path,
 ) -> None:

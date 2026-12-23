@@ -86,7 +86,7 @@
 html[data-skin="gnome"] {
   --ink1: rgba(0, 0, 6, 0.85);
   --ink2: rgba(0, 0, 6, 0.64);
-  --ink3: rgba(0, 0, 6, 0.5);
+  --ink3: rgba(0, 0, 6, 0.56);
   --sel: rgba(15, 92, 97, 0.11);
   --hover: rgba(0, 0, 6, 0.06);
   --hair: rgba(0, 0, 6, 0.08);
@@ -258,12 +258,15 @@ html[data-skin="gnome"] .side-foot span { font-size: 13px; line-height: 18px; pa
   user-select: none;
 }
 .ttl { display: flex; flex-direction: column; justify-content: center; min-width: 0; }
-.ttl h1 { margin: 0; font-size: 15px; line-height: 19px; font-weight: var(--ui-strong); white-space: nowrap; }
+.ttl h1 { margin: 0; font-size: 15px; line-height: 19px; font-weight: var(--ui-strong); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ttl span { font-size: 11px; line-height: 14px; color: var(--ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.tools { margin-left: auto; display: flex; gap: 8px; align-items: center; }
+.tb-left { flex: none; }
+.tools { margin-left: auto; flex: none; display: flex; gap: 8px; align-items: center; }
+.tools > [data-region="filter"]:empty { display: none; }
 .icon-btn.tb-btn { display: none; }
-html[data-skin="gnome"] .toolbar { height: 46px; display: grid; grid-template-columns: 1fr auto 1fr; padding: 0 6px; }
+html[data-skin="gnome"] .toolbar { height: 46px; display: grid; grid-template-columns: minmax(40px, 1fr) minmax(0, auto) minmax(40px, 1fr); padding: 0 6px; }
 html[data-skin="gnome"] .ttl { align-items: center; grid-column: 2; }
+html[data-skin="gnome"] .ttl > * { max-width: 100%; }
 html[data-skin="gnome"] .ttl h1 { font-size: 14.5px; line-height: 18px; font-weight: 700; }
 html[data-skin="gnome"] .ttl span { font-size: 12px; line-height: 15px; }
 html[data-skin="gnome"] .tb-left { grid-column: 1; grid-row: 1; justify-self: start; display: flex; }
@@ -456,8 +459,12 @@ html[data-skin="gnome"] .btn.icon { width: 34px; padding: 0; }
 }
 .gcap svg { width: 13px; height: 13px; color: var(--ink2); }
 .gcap .chev { width: 10px; height: 10px; margin-left: 2px; }
+/* Where the window is narrow the search gives way, not the title or the filter beside it. */
+.tools:has(> .srch) { flex: 0 999 auto; min-width: 0; padding-left: 12px; }
+.tools > [data-region="filter"] { flex: none; }
+.tools > .srch { flex: 0 1 220px; min-width: 60px; }
 .gcap.srch { width: 220px; color: var(--ink2); font-weight: 400; }
-.gcap input { flex: 1; height: 100%; border: 0; outline: 0; background: none; color: var(--ink1); padding: 0; font-size: 12.5px; }
+.gcap input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: none; color: var(--ink1); padding: 0; font-size: 12.5px; }
 .gcap input::placeholder { color: var(--ink2); }
 .gcap:focus-within { outline: 2px solid var(--accInk); outline-offset: 2px; }
 .gcap:has(select:focus-visible) { outline: 2px solid var(--accInk); outline-offset: 2px; }
@@ -467,7 +474,7 @@ html[data-skin="gnome"] .btn.icon { width: 34px; padding: 0; }
 .seg { display: inline-flex; height: 30px; border-radius: 15px; padding: 3px; gap: 2px; background: var(--gl);
   -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px);
   box-shadow: inset 0 0 0 0.5px var(--glRim), inset 0 0.5px 0 var(--glEdge), 0 3px 10px -6px rgba(0, 0, 0, 0.3); }
-.seg button { border: 0; background: none; padding: 0 12px; border-radius: 12px; font-size: 12.5px; color: var(--ink2); font-weight: 500;
+.seg button { border: 0; background: none; padding: 0 12px; border-radius: 12px; font-size: 12.5px; color: var(--ink2); font-weight: 500; white-space: nowrap;
   transition: background-color var(--t-sel) var(--ease); }
 .seg button[aria-pressed="true"] { background: var(--solid); color: var(--ink1); font-weight: var(--ui-strong); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16); }
 html[data-skin="gnome"] .seg { height: auto; border-radius: 9px; padding: 2px; gap: 0; background: var(--hover); box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
@@ -479,6 +486,7 @@ html[data-skin="gnome"] .seg button[aria-pressed="true"] { background: var(--grp
 
 /* GNOME keeps search and the filter in the page, on the clamp's edges. */
 .tools-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; margin-bottom: 20px; }
+.tools-row > :only-child { grid-column: 1 / -1; }
 .search, .dd { position: relative; height: 36px; border-radius: 9px; background: var(--hover); display: flex; align-items: center; gap: 8px; padding: 0 12px; color: var(--ink2); }
 .search input { flex: 1; height: 100%; border: 0; outline: 0; background: none; color: var(--ink1); padding: 0; }
 .search input::placeholder { color: var(--ink2); }
@@ -502,8 +510,8 @@ textarea.field { height: auto; padding: 6px 10px; line-height: 18px; resize: ver
 html[data-skin="gnome"] .field { height: 36px; border-radius: 9px; padding: 0 12px; background: var(--hover); box-shadow: none; }
 html[data-skin="gnome"] textarea.field { height: auto; padding: 8px 12px; }
 
-/* A pop-up button (Settings): the system menu, drawn small. */
-select.pop {
+/* A pop-up button: the system menu, drawn small. In Settings, and beside other controls (.sel). */
+select.pop, select.field.sel {
   appearance: none;
   -webkit-appearance: none;
   height: 24px;
@@ -516,9 +524,9 @@ select.pop {
   box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.14), 0 1px 2px rgba(0, 0, 0, 0.1);
 }
 @media (prefers-color-scheme: dark) {
-  select.pop { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23CDD6D4' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E"); }
+  select.pop, select.field.sel { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23CDD6D4' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E"); }
 }
-html[data-skin="gnome"] select.pop { height: 34px; border-radius: 9px; padding: 0 30px 0 12px; font-size: 14px; font-weight: 600; background-color: var(--hover); box-shadow: none; }
+html[data-skin="gnome"] select.pop, html[data-skin="gnome"] select.field.sel { height: 34px; border-radius: 9px; padding: 0 30px 0 12px; font-size: 14px; font-weight: 600; background-color: var(--hover); box-shadow: none; }
 
 /* A switch: Aqua Splash when on. */
 .sw { position: relative; width: 36px; height: 20px; flex: none; border: 0; border-radius: 10px; padding: 0; background: rgba(120, 120, 128, 0.28); transition: background-color var(--t-sel) var(--ease); }
@@ -634,9 +642,9 @@ html[data-skin="gnome"] .page[data-layout="split"] .list { overflow-y: auto; min
 
 /* A day: its own header, its own group, 24 apart. */
 .day { height: 16px; margin: 0 0 8px; font-size: 13px; line-height: 16px; font-weight: var(--ui-strong); }
-.day ~ .day { margin-top: 24px; }
+.day ~ .day, .head + .day { margin-top: 24px; }
 html[data-skin="gnome"] .day { height: 20px; margin: 0 0 10px; font-size: 14.5px; line-height: 20px; font-weight: 700; }
-html[data-skin="gnome"] .day ~ .day { margin-top: 24px; }
+html[data-skin="gnome"] .day ~ .day, html[data-skin="gnome"] .head + .day { margin-top: 24px; }
 .list > .older { margin-top: 16px; }
 .day:has(> .link) { display: flex; justify-content: space-between; gap: 12px; }
 
@@ -712,17 +720,20 @@ html[data-skin="gnome"] .facts dd { font-size: 14.5px; }
 .facts dd.model { white-space: normal; }
 .facts dd.model span { white-space: nowrap; } /* a word kept whole: "large-v3-turbo", not "large-v3-" */
 .det .acts { margin-top: 0; }
+.det .send-row { margin-top: 8px; }
+.det .player + .folder-row { margin-top: 12px; }
 .det .sect { margin: 16px 0 8px; font-size: 13px; line-height: 16px; font-weight: var(--ui-strong); }
 .det .sect:first-child { margin-top: 0; }
 
 .side-note { margin: 0 0 16px; padding: 12px 0; border-top: 1px solid var(--hair); display: grid; gap: 8px; justify-items: start; }
 .side-note .note { margin: 0; }
 .learn-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; }
+.learn-row > .btn, .learn-row > .acts { flex: none; }
 .learn-row .s { display: block; font-size: 11.5px; line-height: 16px; color: var(--ink2); }
 html[data-skin="gnome"] .learn-row .s { font-size: 13px; line-height: 18px; }
 .writeup { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 12px; }
 .writeup .note { margin: 0; }
-select.field.sel { width: auto; height: 28px; padding: 0 8px; font-size: 12.5px; }
+select.field.sel { width: auto; max-width: 100%; height: 28px; text-overflow: ellipsis; }
 
 .summary { margin: 12px 0 16px; }
 .summary h4 { margin: 12px 0 4px; font-size: 14px; }
@@ -737,8 +748,8 @@ select.field.sel { width: auto; height: 28px; padding: 0 8px; font-size: 12.5px;
 
 /* Its heading is first only in the panel that hides it, and follows the page's lead: it keeps its
    gap, as the Insights columns' headings do. */
-[data-region="ask-panel"] > .sh:first-child { margin-top: 28px; }
-html[data-skin="gnome"] [data-region="ask-panel"] > .sh:first-child { margin-top: 24px; }
+[data-region="ask-panel"] > .sh:first-child, [data-region="project-names"] > .sh:first-child, [data-region="talk-key"] > .sh:first-child { margin-top: 28px; }
+html[data-skin="gnome"] [data-region="ask-panel"] > .sh:first-child, html[data-skin="gnome"] [data-region="project-names"] > .sh:first-child, html[data-skin="gnome"] [data-region="talk-key"] > .sh:first-child { margin-top: 24px; }
 
 /* Ask about your meetings: the question on one line with its button; the answer reads as notes
    do. Each citation is a small button named by its moment ("12:43 Priya"): the line itself shows
@@ -837,6 +848,7 @@ html[data-skin="gnome"] .mtg > div > .sh:first-child, html[data-skin="gnome"] [d
 .chat-starters .chip:disabled { opacity: 0.5; }
 .chat .askq { margin-top: 10px; }
 .chat-foot { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-top: 10px; }
+.grp > .chat > .chat-log:empty + .chat-foot { margin-top: 0; }
 .panel-h { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; font-weight: var(--ui-strong); }
 .panel-h .acts { font-weight: 400; }
 .chip { height: 24px; padding: 0 10px; border: 0; border-radius: 12px; font-size: 12px; font-weight: 500; background: var(--grp); box-shadow: inset 0 0 0 1px var(--hair); color: var(--ink1); white-space: nowrap; }
@@ -921,6 +933,9 @@ html[data-skin="gnome"] .addform textarea.field { height: 36px; min-height: 36px
 .dict .u { text-align: right; color: var(--ink2); font-variant-numeric: tabular-nums; }
 .dict .icon-btn { width: 28px; height: 28px; }
 .dict.snips .row { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) 28px; align-items: start; }
+[data-region="project-list"]:not(:empty) + .grp, [data-region="snips"] > .grp { margin-top: 12px; }
+.dict.snips .icon-btn { margin-block: -4px; } /* in the middle of the first line */
+.dict.snips .row:has(select) { align-items: center; }
 .snips .x { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 4.6em; overflow: hidden; }
 
 /* ---------- Settings: one 620 pt form on K1 ---------- */
@@ -950,6 +965,7 @@ html[data-skin="gnome"] .addform textarea.field { height: 36px; min-height: 36px
 .mode-b { display: inline-block; margin-right: 6px; padding: 0 7px; border-radius: 8px; font-size: 11px; line-height: 16px; background: var(--hover); color: var(--ink2); }
 .mode .fr .acts { margin: 0; flex-wrap: nowrap; }
 .mode .fr select[data-input="mode-app"] { width: 180px; }
+.mode .field[data-key="name"] { margin-bottom: 4px; }
 .mode-t { margin: 0; padding: 0 16px 10px; font-size: 11.5px; line-height: 16px; color: var(--danger); }
 .mode-ex { margin: 0; padding: 10px 16px; display: grid; gap: 6px; box-shadow: inset 0 1px 0 var(--hair); }
 .mode-ex + .fr, .mode-ex + .form-state { box-shadow: inset 0 1px 0 var(--hair); }
@@ -964,7 +980,7 @@ html[data-skin="gnome"] .addform textarea.field { height: 36px; min-height: 36px
 .mode .keyrow { display: flex; gap: 8px; align-items: center; }
 .mode .keyrow .field { width: 150px; }
 .mode .fr.wide { grid-template-columns: minmax(0, 1fr); row-gap: 8px; }
-.mode .fr.wide textarea.field { width: 100%; height: auto; min-height: 48px; }
+.mode .fr.wide textarea.field { width: 100%; height: auto; min-height: 48px; max-height: 300px; field-sizing: content; }
 .mode-sw { box-shadow: inset 0 1px 0 var(--hair); }
 .mode-sw + .fr { box-shadow: inset 0 1px 0 var(--hair); }
 .mode-sw summary { padding: 12px 16px; cursor: default; }
@@ -999,16 +1015,20 @@ html[data-skin="gnome"] .addform.xform textarea.field { min-height: 56px; }
 
 /* ---------- narrower windows ---------- */
 
-/* Mac at its 760 pt minimum: the sidebar folds away and its button moves into the toolbar; the
-   list and the pane share the width. */
-@media (max-width: 860px) {
-  html[data-skin="mac"]:not([data-shell="native"]) .app { grid-template-columns: minmax(0, 1fr); }
-  html[data-skin="mac"]:not([data-shell="native"]) .sidebar { display: none; }
+/* Where the sidebar would leave a list a strip beside its pane, it folds away and its button moves
+   into the toolbar. The SwiftUI and GTK windows fold their own. */
+@media (max-width: 960px) {
+  html:not([data-shell="native"]) .app { grid-template-columns: minmax(0, 1fr); }
+  html:not([data-shell="native"]) .sidebar { display: none; }
   html[data-skin="mac"]:not([data-shell="native"]) .icon-btn.tb-btn { display: grid; margin: 0 8px 0 -8px; }
   html[data-skin="mac"][data-shell="mac"] .toolbar { padding-left: 76px; }
   html[data-skin="mac"]:not([data-shell="native"]) .toolbar { padding: 0 20px; }
   html[data-skin="mac"]:not([data-shell="native"]) .page { padding: 12px 20px 28px; }
   html[data-skin="mac"]:not([data-shell="native"]) .banner { margin-inline: 20px; }
+  html[data-skin="gnome"] .icon-btn.tb-btn { display: grid; }
+}
+/* Mac at its 760 pt minimum: the list and the pane share the width. */
+@media (max-width: 860px) {
   html[data-skin="mac"] .page[data-layout="split"] { grid-template-columns: minmax(0, 1fr) 320px; }
   html[data-skin="mac"] .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
@@ -1030,13 +1050,15 @@ html[data-skin="mac"][data-side="open"]:not([data-shell="native"]) .sidebar {
   background: color-mix(in srgb, var(--flat) 70%, transparent);
 }
 @media (max-width: 700px) {
-  html[data-skin="gnome"] .app { grid-template-columns: minmax(0, 1fr); }
-  html[data-skin="gnome"] .sidebar { display: none; }
-  html[data-skin="gnome"] .icon-btn.tb-btn { display: grid; }
   html[data-skin="gnome"] .page { padding: 8px 12px 24px; }
+  html[data-skin="gnome"] .head:has(> .seg) { grid-template-columns: minmax(0, 1fr); justify-items: start; row-gap: 12px; }
   html[data-skin="gnome"] .addform { grid-template-columns: minmax(0, 1fr); }
   html[data-skin="gnome"] .dict .row { grid-template-columns: minmax(0, 1fr) auto 28px; }
-  html[data-skin="gnome"] .dict .h { display: none; }
+  html[data-skin="gnome"] .dict .h, html[data-skin="gnome"] .dict .hdr > :nth-child(2) { display: none; }
+  html[data-skin="gnome"] .dict.snips .row { grid-template-columns: minmax(0, 1fr) 28px; row-gap: 6px; }
+  html[data-skin="gnome"] .dict.snips .row > :nth-child(2) { grid-area: 2 / 1 / auto / -1; }
+  html[data-skin="gnome"] .dict.snips .h { display: block; }
+  html[data-skin="gnome"] .dict.snips .icon-btn { grid-area: 1 / 2; }
 }
 html[data-skin="gnome"][data-side="open"] .sidebar { display: flex; position: fixed; inset: 0 auto 0 0; width: 280px; z-index: 20; background: var(--flat); box-shadow: 0 0 40px rgba(0, 0, 0, 0.35); }
 /* Phone width: the list alone; a row opens its own page, with Back. */
@@ -1050,8 +1072,21 @@ html[data-skin="gnome"][data-side="open"] .sidebar { display: flex; position: fi
   .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .addform { grid-template-columns: minmax(0, 1fr); }
   .dict .row { grid-template-columns: minmax(0, 1fr) auto 28px; }
-  .dict .h { display: none; }
+  /* A word without what it is heard as; a snippet or a project's folder with its text or choice
+     under it. */
+  .dict .h, .dict .hdr > :nth-child(2) { display: none; }
+  .dict.snips .row { grid-template-columns: minmax(0, 1fr) 28px; row-gap: 6px; }
+  .dict.snips .row > :nth-child(2) { grid-area: 2 / 1 / auto / -1; }
+  .dict.snips .h { display: block; }
+  .dict.snips .icon-btn { grid-area: 1 / 2; }
   .mtg { grid-template-columns: minmax(0, 1fr); }
+  .tools > .seg button { padding: 0 8px; }
+  /* An item's own page has no search over it: Back returns to the list, and to the search. */
+  .page:has(> .cols > .list[hidden]) > .tools-row { display: none; }
+}
+/* Files being transcribed have no day over them: the pane starts where they do. */
+@media (min-width: 640px) {
+  html[data-skin] .page[data-layout="split"]:has(.list .files) .det { margin-top: 0; height: 100%; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1081,7 +1116,9 @@ html[data-skin="gnome"][data-side="open"] .sidebar { display: flex; position: fi
 .missp details { font-size: 13px; line-height: 20px; }
 .missp details > .form-tick { margin-top: 4px; }
 .missp summary { color: var(--accInk); }
-.missp .acts { margin: 20px 0 0; }
+.missp .acts { margin: 20px 0 0; } /* beside the field, not its label; under the ticks where it is one column */
+@media (max-width: 639px) { .missp .acts { margin-top: 0; } }
+@media (max-width: 700px) { html[data-skin="gnome"] .missp .acts { margin-top: 0; } }
 html[data-skin="gnome"] .missp legend, html[data-skin="gnome"] .missp .form-tick .s { font-size: 13px; }
 html[data-skin="gnome"] .addform.missp .form-tick { font-size: 15px; }
 .tag { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 6px; font-size: 11px; line-height: 16px; color: var(--ink2); box-shadow: inset 0 0 0 1px var(--hair); vertical-align: 1px; }

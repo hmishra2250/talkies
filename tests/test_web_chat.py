@@ -186,6 +186,38 @@ return { refused, local: chatText() };
     assert "doesn’t leave" in result["local"] and 'data-input="chat-q"' in result["local"]
 
 
+@pytest.mark.parametrize(("skin", "page"), [("gnome", "Preferences"), ("mac", "Settings")])
+def test_a_chat_nobody_can_answer_names_the_page_as_the_window_does(
+    tmp_path: Path, skin: str, page: str
+) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + CHAT
+        + """
+let provider = "local";
+H.routes["/api/settings"] = () => ({ ok: true, settings: { replacements: [], snippets: [],
+  notes_provider: provider } });
+H.routes["/api/history"] = () => ({ ok: true, items: [meeting(7)] });
+H.routes["/api/meeting/chat"] = () => ({ ok: true, thread: null, model: null, private: false,
+  unavailable: "Choose another in Settings to chat about meetings" });
+go("meetings");
+await H.advance(0);
+const none = chatText();
+provider = "codex-cli";
+await loadSettings();
+await loadChat();
+return { none, gone: chatText() };
+""",
+        search=f"?skin={skin}",
+    )
+    other = "Settings" if page == "Preferences" else "Preferences"
+    assert f"choose Claude Code or Codex for meeting notes in {page}." in result["none"]
+    assert f"isn’t installed. Choose another in {page} to chat about meetings." in result["gone"]
+    assert other not in result["none"] + result["gone"]
+    assert 'data-input="chat-q"' not in result["none"] + result["gone"]
+
+
 def test_clear_chat_asks_then_deletes_it_and_copy_copies_an_answer(tmp_path: Path) -> None:
     result = run_page(
         tmp_path,
