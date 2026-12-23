@@ -474,6 +474,32 @@ The folders are in `[project_folders]` and the words left alone in `[project_wor
 
 </details>
 
+### Say the right word
+
+One word came out wrong. Hold **Shift** with the talk key and say it again: what you say then is
+never new text, always about the last dictation. While you hold the keys the pill shows a pencil
+and the end of that dictation.
+
+| Say | What happens |
+| --- | --- |
+| "Priya" | The word that sounds most like it is changed: "Ask Kriya about it" to "Ask Priya about it" |
+| "at four on Wednesday" | The part between the words that match: "at three on Wednesday" gets its four |
+| "spell that K R I Y A", "change catch to C A C H E" | The word as you spell it |
+| "change X to Y", "delete that", "make that a list" and the other [spoken edits](#spoken-edits) | As there, whether or not those are turned on |
+
+New words are written as your dictionary, and the project in front, write them. When two places fit,
+the pill shows both: press **1** or **2** (macOS), click one, or hold the keys again and say "the
+second one". When none does, it says "Nothing sounds like “Priya”" and nothing changes. A phrase of
+more than six words that fits nowhere is kept in History.
+
+After a change the pill offers **Undo**, and **Remember**, which adds the word to your dictionary.
+History keeps both versions. The change is made where the dictation was pasted, with the checks
+[spoken edits](#spoken-edits) have, up to 10 minutes after. Where Talkies can't check (a terminal,
+text typed over since), the corrected text is on the clipboard and the pill says so.
+
+**Settings → Keys → Correct the last dictation** changes Shift to another key, or turns this off
+(`behavior.correct_key`).
+
 ### Spoken edits
 
 Turn on "Edits your last dictation" in Settings (`behavior.spoken_edits`; off by default, see
@@ -1044,6 +1070,22 @@ has **Delete permanently…** (in its **More** menu): after you confirm, it remo
 History together with its recording, the sidecar beside it, its Markdown note, its voice samples and
 anything else Talkies keeps with it under the same name. That can't be undone. A file another
 History item also names is kept.
+
+## Read aloud
+
+Press **Control+Command+R** (Control+Super+R on Linux) and Talkies reads the text you selected, in
+any app; with nothing selected, your last dictation. The same key stops it, and so does **Esc** on
+macOS. The pill becomes a small player: the sentence being read with the word it has come to
+brighter, **pause**, **one sentence back** and the **speed**.
+
+It never reads during a call or while something is recorded, and starting to dictate stops it
+before the microphone is on. Links are read by their site and blocks of code are left out.
+
+The voices are this computer's own, and nothing is sent anywhere: on a Mac the system's (more can be
+added in System Settings → Accessibility → Spoken Content), and on Linux those of
+`speech-dispatcher`, if it is installed; there the word being read isn't shown. **Settings → Read
+aloud** has the shortcut, the voice with a sample, and the speed. `talkies read` does what the key
+does.
 
 ## Your dictionary
 
@@ -1741,7 +1783,7 @@ describe; Talkies has not been tried on 27.3.
 
 ### Keys
 
-The defaults match Wispr Flow:
+The defaults match Wispr Flow, and Talkies adds two of its own (Shift+fn and Control+Command+R):
 
 | Keys | Action |
 | --- | --- |
@@ -1749,6 +1791,8 @@ The defaults match Wispr Flow:
 | **fn+Space** | Hands-free: keep talking without holding anything; press **fn** to finish |
 | **Esc** while recording | Cancel: nothing is pasted, the transcript is kept in history |
 | **fn+N** | Record a voice note: it is never pasted, and is saved under Voice notes; press **fn** (or **fn+N**) to save it |
+| Hold **Shift+fn** | Correct the last dictation: say the right word, and only that is changed ([Say the right word](#say-the-right-word)) |
+| **Control+Command+R** | Read the selected text aloud, or the last dictation; again, or **Esc**, stops it ([Read aloud](#read-aloud)) |
 | **Control+Command+V** | Paste the last transcript again |
 | **Control+Command+C** | Copy the last transcript |
 | **Control+Command+M** | Paste the meeting so far |
@@ -1941,6 +1985,10 @@ Useful defaults:
 | `audio.microphone` | `"auto"` | `"auto"` (Automatic, see [Which microphone](#which-microphone)), `"default"` (the system's), or a device as Settings lists it |
 | `behavior.hold_hotkey` | `true` | Listens for the talk key (`xinput` on Xorg, the keyboards' device files on Wayland, the event tap on a Mac, which also hears the Control+Command shortcuts: off turns those off too) |
 | `behavior.talk_button` | `"off"` | A mouse's side button that talks as the hold key does, beside it: `"back"`, `"forward"` or `"off"` (Settings, Keys) |
+| `behavior.correct_key` | `"shift"` | Held with the talk key, corrects the last dictation: `"shift"`, `"control"`, `"alt"`, `"super"` or `"off"` (Settings, Keys; [Say the right word](#say-the-right-word)) |
+| `behavior.read_key` | `"Control+Super+r"` | Reads the selected text aloud, or the last dictation; `""` for none ([Read aloud](#read-aloud)) |
+| `behavior.read_voice` | `""` | The voice it reads in, by this computer's name for it; empty for the system's own |
+| `behavior.read_speed` | `1.0` | How fast it reads, from 0.5 to 3; 1 is a normal pace |
 | `behavior.note_key` | `"n"` | macOS: held with the talk key, records a voice note; `""` for none |
 | `behavior.spoken_commands` | `true` | "Comma", "full stop", "question mark" and "new line" are written as marks (not in meetings) |
 | `behavior.spoken_code` | `false` | "Snake case user id", "dash dash force" and "src slash index dot ts" are written as `user_id`, `--force` and `src/index.ts` in dictations ([Spoken code](#spoken-code)). The Exact cleanup always does |

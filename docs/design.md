@@ -164,6 +164,16 @@ under the pointer.
   while recording would turn the bars into a true level meter. `_normalise_state` would need to
   pass it through.
 
+**Correcting (Shift and the talk key, `second_pill.py`).** While held, a pencil takes the dot's place
+and the label is the end of the last dictation, quiet: it is what will change, not what is heard.
+After, "Kriya → Priya" with the old word struck through, Undo and Remember; or "Which one?" with
+both places as chips, each with its digit.
+
+**Reading aloud (`reader_card.py`, `macos_reader.py`).** A card in the pill's place, glass and type,
+380 px wide: the sentence being read, three lines of it at most, every word at 66% and the one being
+said at full strength; under it one sentence back, pause, speed, how far it is, and Stop with its key.
+It grows for a longer sentence and never shrinks while it reads, so the controls stay put.
+
 The Linux pill follows design system v2's pill for GNOME (`linux_pill.py`, drawn by
 `gtk_pill.py`): the Mac pill's states, symbols and words, 32 px tall (the height of GNOME's top
 bar, just under which it sits, top centre), 14 px Atkinson Hyperlegible Next at 600 and 500, a
