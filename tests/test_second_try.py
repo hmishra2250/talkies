@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import threading
-import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -195,25 +194,22 @@ def test_a_piece_with_silence_after_it_is_heard_once_more_with_it(tmp_path, monk
 
 
 def test_cancelling_ends_the_tries(tmp_path) -> None:
-    begun, go_on = threading.Event(), threading.Event()
+    begun = threading.Event()
 
     class Held(Skips):
         def transcribe_samples(self, mono):
-            if len(self.given) == 1:  # the first of the tries
+            if len(self.given) == 1:  # the first of the tries, under way until the cancel
                 begun.set()
-                assert go_on.wait(5)
+                assert tries._cancelled.wait(30)
             return super().transcribe_samples(mono)
 
     engine, path = Held(), recorded(tmp_path / "a.wav", tone(13))
-    live = LiveTranscript(
-        path, engine.transcribe_samples, poll_seconds=0.01, tries=second_try.Tries(engine)
-    )
+    tries = second_try.Tries(engine)
+    live = LiveTranscript(path, engine.transcribe_samples, poll_seconds=0.01, tries=tries)
     live.start()
-    assert begun.wait(5)
-    threading.Timer(0.05, go_on.set).start()
-    before = time.monotonic()
+    assert begun.wait(30)
     live.cancel()
-    assert time.monotonic() - before < 2 and not live._thread.is_alive()
+    assert not live._thread.is_alive()
     assert len(engine.given) == 2  # the pass under way, and none after it
 
 

@@ -40,13 +40,13 @@ from .qwen import is_qwen
 
 LOG = logging.getLogger(__name__)
 
-# The wait the better text may add, in seconds. The text is usually in the field well under half a
-# second after the key comes up: 0.3 more keeps that under a second, where a pause is noticed but
-# doesn't break the thought. Not yet chosen from a trial with the setting on.
+# The wait the better text may add, in seconds. Chosen to be hardly noticed; there has been no
+# trial with the setting on.
 BUDGET = 0.3
-# A pass over some audio costs about what this many seconds more of it would: 269 ms for 8 s, 433
-# for 12, 593 for 24 (Parakeet on a busy M5). From a short piece to a long recording this expects
-# too much rather than too little.
+# A pass over some audio costs about what this many seconds more of it would. A rough fit to
+# Parakeet's passes over one clip of a published data set, cut to between 2 and 24 s, on a busy
+# M5: from a short piece to a longer recording it can expect a quarter too little. To be timed
+# again on a quiet computer.
 OVERHEAD = 8.0
 RECENT = 3  # passes looked back on; the slowest of them counts
 # Parakeet now and then leaves a sentence out. The whole is not used when it has fewer than this
@@ -59,7 +59,7 @@ AFTER_THE_END = 1.0
 SETTLE = MAX_CHUNK_SECONDS  # what was said longer ago than this is not transcribed again
 POLL = 0.1  # how often the recording is looked at for a pause
 FRAME = 0.02  # loudness is judged over windows this long
-PAUSE = 0.2  # quiet for this long is a pause (between words it is rarely over 0.15)
+PAUSE = 0.2  # quiet for this long is a pause; chosen, not measured
 # What follows is "as quiet as the pause" up to this many times the pause's own level: a room's
 # noise wavers, a whispered word is well above it.
 AS_QUIET = 2.0
