@@ -101,3 +101,74 @@ def test_a_word_that_carries_meaning_is_no_tic(said: str) -> None:
 @pytest.mark.parametrize(("said", "written"), TICS_TIDIED.items())
 def test_a_plain_filler_still_goes(said: str, written: str) -> None:
     assert normalize_text(said, **EVERYDAY) == written
+
+
+# ---- punctuation and bullets said by name --------------------------------------------------------
+
+NOUNS_KEPT = (
+    "The Christmas period is always busy.",
+    "The onboarding period is too long.",
+    "The sprint period ends in March.",
+    "It was a difficult period for everyone.",
+    "It was an exciting period.",
+    "Over a longer period, sales went up.",
+    "In the comparable period last year we sold more.",
+    "After a reasonable period we can cancel.",
+    "Every pay period we check the hours.",
+    "We were profitable over the same period and I'd like to keep it that way.",
+    "She's here until the end of the transition period and then she's off for three months.",
+    "There's a busy period, a difficult period and a very difficult period.",
+    "Send the numbers for the holiday period to finance.",
+    "There's a big question mark next to the total.",
+    "There's still a huge question mark over the date.",
+    "The biggest question mark is the budget.",
+    "That's one big question mark for the board.",
+    "It's a brand new line of products.",
+    "Can you add a bullet point about pricing and another bullet point about support?",
+    "The second bullet point on slide 4 is wrong, and the last bullet point is missing.",
+    "I'd cut each bullet point to one line, and I'd start every bullet point with a verb.",
+    "The most important bullet point is retention. My second bullet point is the price.",
+    "Bullet point one is fine, but bullet point three needs a source.",
+    "The agenda bullet point is empty and the budget bullet point is too long.",
+    "Replace the first new bullet with the next bullet.",
+)
+MARKS_WRITTEN = {
+    "Thanks for the update period I'll read it tonight period": (
+        "Thanks for the update. I'll read it tonight."
+    ),
+    "I finished the report period then I sent it": "I finished the report. Then I sent it",
+    "We need the rest period": "We need the rest.",
+    "The app is free period it costs nothing": "The app is free. It costs nothing",
+    "The build failed period can you look": "The build failed. Can you look",
+    "Add the test period and then run it": "Add the test. And then run it",
+    "Fix the bug period run the tests period": "Fix the bug. Run the tests.",
+    "This is good period": "This is good.",
+    "That looks really great period ship it": "That looks really great. Ship it",
+    "The code for the parser is good period": "The code for the parser is good.",
+    "Did you read the report question mark I sent it on Monday": (
+        "Did you read the report? I sent it on Monday"
+    ),
+    "Is this one too big question mark": "Is this one too big?",
+    "Is that the biggest question mark": "Is that the biggest?",
+    "After the meeting comma in the evening comma we talk": (
+        "After the meeting, in the evening, we talk"
+    ),
+    "Here is the plan colon ship on Friday": "Here is the plan: ship on Friday",
+    "Agenda bullet point budget bullet point hiring": "Agenda:\n- Budget\n- Hiring",
+    "Here is the plan bullet point ship it bullet point tell Sam": (
+        "Here is the plan:\n- Ship it\n- Tell Sam"
+    ),
+    "Bullet point fix the header, bullet point fix it.": "- Fix the header\n- Fix it",
+    "New bullet milk new bullet eggs": "- Milk\n- Eggs",
+}
+
+
+@pytest.mark.parametrize("said", NOUNS_KEPT)
+def test_a_noun_is_no_mark_and_no_list(said: str) -> None:
+    assert normalize_text(said, **EVERYDAY) == said
+    assert normalize_text(said, hesitations=True) == said  # nor in Exact
+
+
+@pytest.mark.parametrize(("said", "written"), MARKS_WRITTEN.items())
+def test_a_mark_said_as_a_command_is_still_written(said: str, written: str) -> None:
+    assert normalize_text(said, **EVERYDAY) == written

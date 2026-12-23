@@ -11,8 +11,9 @@ nearly always wants one. A word is kept only on evidence next to it:
 - it is the object of a verb that would be left hanging without one ("type comma twice",
   "replace comma with semicolon"), unless that object came earlier ("the tools we use, mostly",
   "what should I type?");
-- it is a noun with its article or adjective ("a comma", "the trailing comma"), a delimiter
-  ("split on comma"), or part of a compound ("comma separated", "colon cancer", "trial period");
+- it is a noun with its article or adjective ("a comma", "the trailing comma", "a big question
+  mark"), a delimiter ("split on comma"), or part of a compound ("comma separated", "colon cancer",
+  "trial period"), also one that isn't known where the sentence runs on ("the sprint period ends");
 - it is joined by "and", "or" or "not" to another one that is.
 
 Words that both end a clause and begin a noun ("that", "each", "same", "first") prove nothing on
@@ -121,7 +122,14 @@ _MARK_ADJECTIVES = _one_of(
 )
 _PLAIN_ADJECTIVES = _one_of("literal simple plain regular normal ordinary actual real")
 _LOOSE_ADJECTIVES = _one_of("missing extra leading single double optional")
+# "A big question mark": what is in doubt. Not "a little", which is whole without a noun.
+_BIG = _one_of("big bigger biggest huge giant major massive enormous")
 _BE = _one_of("is are was were be been being it's that's what's he's she's there's isn't")
+
+_SEEMS = _BE | _one_of(
+    "look looks looked sound sounds sounded feel feels felt seem seems seemed work works went get"
+    " gets got"
+)
 
 # "Trial period", "grace period": always the noun.
 _PERIOD_NAMES = _one_of("grace trial probation probationary")
@@ -132,13 +140,32 @@ _PERIOD_KINDS = _one_of(
     " billing waiting cooling vesting colonial victorian medieval set fixed given certain"
     " specified limited extended prolonged initial earlier later early late sampling polling"
     " lookback observation incubation settling blackout renewal accounting free whole entire"
-    " different new"
+    " different new difficult hard tough rough tricky exciting challenging stressful intense"
+    " critical strange stable calm good great bad reasonable longer shorter comparable similar"
+    " transitional introductory"
 )
 _PERIOD_NOUNS = _one_of(
     "time rest notice review evaluation exam class test testing transition support timeout freeze"
     " holiday subscription warranty lockout same"
 )
 _DURING = _one_of("during over within throughout in for after before until of")
+# "After a trying period we", "every pay period we": so far the clause has only said when.
+_ONLY_WHEN = re.compile(
+    r"(?:(?:during|over|within|throughout|in|for|after|before|until) (?:the|an?|this|that|my|your"
+    r"|our|their|its|his|her|every|each)|every|each)(?: [\w'-]+){1,2} $"
+)
+_OPENS = r" (?:i|you|we|they|he|she|it|then|and|but|so)\b"  # a sentence after "the test."
+# What goes on with "the sprint period", and doesn't begin a sentence after "the sprint."
+_RUNS_ON = re.compile(
+    r" (?!(?:in the meantime|in the end|in short|after that|before that|for now|for example"
+    r"|to be honest|that(?: is| was|['’]s))\b)"
+    r"(?:(?:is|isn't|was|wasn't|were|has|had|will|won't|would|could|should|must|may|might|can"
+    r"|does|doesn't|did|didn't)(?! (?:it|he|she|they|we|you|i|there|this|that)\b)"
+    r"|ends|ended|starts|started|begins|began|lasts|lasted|runs|ran|comes|came|goes|went|expires"
+    r"|expired|covers|covered|applies|applied|in|on|over|of|for|from|to|between|before|after|until"
+    r"|during|with|when|where|that|which|next to)\b",
+    re.IGNORECASE,
+)
 _UNITS = r"(?:second|minute|hour|day|week|month|quarter|year)"
 _NUMBERS = (
     r"(?:\d+|two|three|four|five|six|seven|eight|nine|ten|twelve|fifteen|twenty|thirty|sixty"
@@ -207,6 +234,7 @@ _LETTER_HEADS = _one_of(
     "option plan grade step vitamin section part appendix group team column type class series"
     " exhibit variable point level tier schedule unit block node vertex paren set case"
 )
+_LAYOUT_ADVERBS = _one_of("brand whole completely entirely totally very")  # "a brand new line of"
 _LAYOUT_ARTICLES = _one_of("another each no any his her extra blank empty single double per")
 # "New Line Cinema", "New Line is the poetry night": a name, capitalised as one and running on.
 _LAYOUT_NAME = re.compile(r"(?:New Line|Next Line|Line Break|New Paragraph)(?= [A-Za-z])")
@@ -324,6 +352,8 @@ def _is_word(text: str, match: re.Match[str]) -> bool:
         return True
     if last in _LAYOUT_ARTICLES and layout:
         return True
+    if last in _LAYOUT_ADVERBS and layout and words[-2:-1] and words[-2] in _ARTICLES:
+        return True
     if _NAMED.search(spoken) and not _WORD_IDIOM.search(spoken):
         return True
     if last == "called":
@@ -337,7 +367,7 @@ def _is_word(text: str, match: re.Match[str]) -> bool:
         return not (fronted or _NO_PREPOSITION.search(spoken))
     if mark == "period" and _period_noun(words, ahead):
         return True
-    if _adjective(words, asks):
+    if _adjective(words, asks) or _big(words, ahead):
         return True
     if _demonstrative(words, mark, ahead):
         return True
@@ -382,10 +412,24 @@ def _adjective(words: list[str], asks: bool) -> bool:
     return False
 
 
+def _big(words: list[str], ahead: str) -> bool:
+    """ "There's a big question mark over it", "the biggest question mark is the date"; not "is that
+    the biggest?"."""
+
+    if words[-1] not in _BIG:
+        return False
+    before = next((word for word in reversed(words[:-1]) if word not in _ADVERBS | {"very"}), "")
+    if before in ("a", "an", "one", "another"):
+        return True  # "a big" needs its noun
+    return before in _ARTICLES | _DEMONSTRATIVES and _RUNS_ON.match(ahead) is not None
+
+
 def _demonstrative(words: list[str], mark: str, ahead: str) -> bool:
     if words[-1] not in _DEMONSTRATIVES:
         return False
     before = words[-2] if len(words) > 1 else ""
+    if mark == "period" and words[-1] == "this" and _RUNS_ON.match(ahead):
+        return True  # "Sales this period were up"
     if mark == "period" and before in _DURING:
         return before in ("during", "within", "throughout", "over") or not _ENDS.match(ahead)
     if not before or before in _CLAUSE_STARTS - {"before", "after"}:
@@ -404,9 +448,18 @@ def _period_noun(words: list[str], ahead: str) -> bool:
         rf"\b(?:a|an|the|this|that|each|every) (?:\S+[ -]){{0,2}}(?:one|1)[ -]{_UNITS}$", phrase
     ):
         return True
+    if ahead[:1] == " " and _ONLY_WHEN.fullmatch(phrase + " "):
+        return True
     if last not in _PERIOD_KINDS | _PERIOD_NOUNS:
-        return False
+        # "The sprint period ends", "the summer holiday period was": the noun before it is any.
+        lead = words[:-1]
+        if lead and lead[-1] in _PERIOD_KINDS | _PERIOD_NOUNS | _ORDINALS:
+            lead = lead[:-1]
+        named = bool(lead) and lead[-1] in _ARTICLES | _DEMONSTRATIVES | {"any", "some", "each"}
+        return named and _RUNS_ON.match(ahead) is not None
     lead = words[-4:-1]
+    if next((word for word in reversed(lead) if word not in _ADVERBS | {"very"}), "") in _SEEMS:
+        return False  # "this is good." and "that looks good."
     during = bool(set(lead) & (_DURING - {"of"}))
     article = bool(set(lead[-2:]) & (_ARTICLES | _DEMONSTRATIVES | {"any", "some", "each"}))
     if last in _PERIOD_KINDS:
@@ -415,7 +468,10 @@ def _period_noun(words: list[str], ahead: str) -> bool:
         return False
     if _ENDS.match(ahead):
         return during and article and last not in ("same",) and "at" not in lead
-    return re.match(r" (?:i|you|we|they|he|she|it|then|and|but|so)\b", ahead, re.I) is None
+    # "Over the same period and I'd like", but "add the test period and then run it".
+    span = during or bool(set(lead) & {"start", "beginning", "middle", "end", "rest", "length"})
+    opens = r" (?:i|you|we|they|he|she|it|then|but|so)\b" if span else _OPENS
+    return re.match(opens, ahead, re.IGNORECASE) is None
 
 
 def _object_said(words: list[str]) -> bool:
@@ -475,3 +531,42 @@ def _object_of_verb(words: list[str], spoken: str, mark: str, ahead: str) -> boo
     # "The placeholder should read period": a short subject and a helping verb.
     helped = len(words) > 1 and words[-2] in _MODALS
     return helped and len(left) <= 3 and not (_FRONTED | _FRONTED_HEADS) & set(left)
+
+
+# ---- bullet points -------------------------------------------------------------------------------
+
+_BULLET = re.compile(
+    r"(?<![\w'])(?:(?:(?:new|next)\s+)?bullet\s+point|(?:new|next)\s+bullet)(?![\w'])[,:]?",
+    re.IGNORECASE,
+)
+_BULLET_ARTICLE = r"\b(?:an?|the|my|your|our|their|its|every|each|another)"
+# "The second bullet point", "my most important bullet point".
+_BULLET_OF_ONE = re.compile(
+    _BULLET_ARTICLE + r"(?:\s+(?:very|most|first|second|third|fourth|fifth|last|next|final"
+    r"|previous|only|other|new|old|main|top|single|whole|empty|extra|missing|long|short|same"
+    r"|important|key)){0,3}\s+$",
+    re.IGNORECASE,
+)
+# "The budget bullet point is too long", "this bullet point needs a source".
+_BULLET_NAMED = re.compile(
+    rf"(?:{_BULLET_ARTICLE}(?:\s+[\w'’-]+){{1,2}}|\b(?:this|that|his|her|one|no))\s+$",
+    re.IGNORECASE,
+)
+_BULLET_NUMBER = re.compile(rf" (?:number )?(?:one|{_NUMBERS})\b", re.IGNORECASE)
+
+
+def bullet_points(text: str) -> list[re.Match[str]]:
+    """Each "bullet point" that begins an item, and not those talked about: "the second bullet
+    point", "bullet point three needs a source"."""
+
+    return [match for match in _BULLET.finditer(text) if not _bullet_is_noun(text, match)]
+
+
+def _bullet_is_noun(text: str, match: re.Match[str]) -> bool:
+    before, end = text[max(0, match.start() - 80) : match.start()], match.end()
+    if _BULLET_OF_ONE.search(before):
+        return True
+    if _BULLET_NAMED.search(before) and _DOES.match(text, end):
+        return True
+    number = _BULLET_NUMBER.match(text, end)
+    return number is not None and _DOES.match(text, number.end()) is not None

@@ -19,7 +19,7 @@ from .project_terms import (
     one_of,
 )
 from .spoken_code import write_code
-from .spoken_marks import keep_mentions, release
+from .spoken_marks import bullet_points, keep_mentions, release
 from .spoken_numbers import write_numbers
 
 # The letters and vowel signs of Devanagari and the other Indic scripts, without the danda (।)
@@ -1015,13 +1015,7 @@ def format_lists(text: str) -> str:
     sentence; what follows becomes a paragraph after the list (and may hold another list).
     """
 
-    bullets = list(
-        re.finditer(
-            r"(?<![\w'])(?:bullet\s+point|new\s+bullet|next\s+bullet)(?![\w'])[,:]?",
-            text,
-            re.IGNORECASE,
-        )
-    )
+    bullets = bullet_points(text)
     # One "next bullet" inside a sentence is talk about bullets ("say next bullet between each
     # one"); a single bullet is a list only where a sentence or line starts.
     if len(bullets) == 1 and not _SENTENCE_START.search(text[: bullets[0].start()]):

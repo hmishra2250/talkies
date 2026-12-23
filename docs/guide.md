@@ -321,9 +321,11 @@ starts, and the music too if that is within 5 minutes.
   "comma", "period" (or "full stop"), "question mark", "exclamation point", "colon", "semicolon",
   "open quote" / "close quote", "open paren" / "close paren", "dot dot dot".
 - Talk about a mark and it stays a word: "explain the word comma", "split on comma", "replace
-  comma with semicolon", "comma separated", "the trailing comma", "the trial period", "put a new
-  line under each name". "After that comma we left" still gets its comma. When Talkies reads you
-  wrong, say "literal" first: "literal comma" is always the word.
+  comma with semicolon", "comma separated", "the trailing comma", "the trial period", "a big
+  question mark", "put a new line under each name". A period with "the" or "a" before it and the
+  sentence running straight on is a noun too: "the sprint period ends in March". "After that comma
+  we left" still gets its comma. When Talkies reads you wrong, say "literal" first: "literal comma"
+  is always the word.
 - End a dictation with "press enter" (or "hit return") to paste it and press Return, for example
   to send a chat message. "It closes when I press enter" and "the words press enter" are
   sentences about the key: they are written, and nothing is sent. Where Talkies can read the
@@ -503,7 +505,8 @@ hiring" a bulleted one. The list starts at "first" (or "number one", or "one,") 
 must come in order; without punctuation around them it takes three items, so "I came first and
 she came second" stays a sentence, as do "first of all" and "at first". Said far apart, "first",
 "second" and "finally" are a way of telling something: they make a list only when you announced one
-("there are two reasons", "here are the steps") or counted on to "third".
+("there are two reasons", "here are the steps") or counted on to "third". "The second bullet point
+is wrong" and "add a bullet point about pricing" are sentences about one.
 
 ### Snippets
 
