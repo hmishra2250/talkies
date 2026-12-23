@@ -35,6 +35,7 @@ from . import (
     pauses,
     retention,
     shadow,
+    while_talking,
     window_home,
 )
 from .calendars import masked
@@ -1918,6 +1919,8 @@ def _normalise_transcript(row: dict[str, object]) -> dict[str, object]:
     if status == "failed" and not has_recording(audio_path):
         audio_path = None
     note_path = row.get("note_path")
+    # Without what was copied while it was said, which is nobody's words (while_talking.py).
+    said = while_talking.split(text, parsed.get("copied"))[0]
     return {
         "id": int(row.get("id") or 0),
         "created_at": str(row.get("created_at") or ""),
@@ -1927,7 +1930,8 @@ def _normalise_transcript(row: dict[str, object]) -> dict[str, object]:
         "audio_path": str(audio_path) if audio_path else None,
         "note_path": str(note_path) if note_path else None,
         "metadata": metadata,
-        "words": _word_count(text),
+        "words": _word_count(said),
+        **({"said": said} if said != text else {}),
         "duration_seconds": _duration_seconds(row, metadata),
         "app_name": str(row["app_name"]) if row.get("app_name") else None,
         "raw_text": str(row["raw_text"]) if row.get("raw_text") else None,
