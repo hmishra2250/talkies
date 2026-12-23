@@ -23,10 +23,11 @@ FIELDS = [
     ({"title": "Harbour board"}, "title", "Harbour board"),
     ({"calendar": {"title": "Harbour, weekly"}}, "title", "Harbour, weekly"),
     ({"voices": {"them-1": {"name": "Zoë Harbour"}}}, "name", "Zoë Harbour"),
+    ({"calendar": {"attendees": [{"name": "Al Harbour"}]}}, "invited", "Al Harbour"),
     ({"summary": "## Next\n- Ask the **harbour** office"}, "write_up", "Ask the harbour office"),
     ({"notes": "ropes\nharbour keys: Ana"}, "notes", "harbour keys: Ana"),
 ]
-IDS = ["title", "calendar", "name", "write-up", "notes"]
+IDS = ["title", "calendar", "name", "invited", "write-up", "notes"]
 
 
 @pytest.fixture
@@ -168,3 +169,10 @@ def test_half_an_emoji_stops_no_search_of_an_assistant(store) -> None:
     items = [_save(store, **{key: "Harbour \ud83d"}) for key in ("title", "summary", "notes")]
     items.append(_save(store, voices={"them-1": {"name": "Harbour \ud83d"}}))
     assert [item["id"] for item in _items(store, "harbour")] == items[::-1]
+
+
+def test_an_address_is_neither_found_nor_shown(store) -> None:
+    people = [{"name": "ana@harbour.example"}, {"name": "Ben", "email": "ben@harbour.example"}]
+    _save(store, calendar={"title": "Pier", "attendees": people})
+    assert _items(store, "harbour") == [] and len(_items(store, "ben")) == 1
+    assert "harbour" not in json.dumps(_search(store, "pier ben"))
