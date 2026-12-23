@@ -1798,7 +1798,7 @@ every measurement are in [meetings.md](meetings.md).
   follow-up. Claude Desktop gets it prefilled; otherwise it is on the clipboard. Nothing is sent
   until you press Return.
 - **Chat about a meeting.** Each meeting has a chat of its own: on the Meetings page while it
-  records (**Chat about this meeting**) and after it (**Chat about the last meeting**), and on the
+  records (**Chat about this meeting**) and after it (**Ask about** it, under the title), and on the
   meeting's own page (**Chat about it**). Type a question and press Return, or press a starter
   (Catch me up, Suggest a reply, Explain terms, Decisions & actions, Draft follow-up). The chat
   remembers what you asked, during the call and afterwards: the meeting saved at the end keeps it.

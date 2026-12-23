@@ -67,12 +67,14 @@ let count = 1;
 H.routes["/api/stats"] = () => ({ ok: true, stats: { count } });
 H.routes["/api/history"] = () => ({ ok: true, items: meetings });
 await poll();
+S.further = 1; // what can be asked about the last one, unfolded
 go("meetings");
 await H.advance(0);
 const before = nodes.page.innerHTML.match(/data-action="private"[^>]*data-id="(\\d+)"/)[1];
 // Another meeting starts and ends while the page sits in the background.
 meetings = [meeting(2), meeting(1)];
 count = 2;
+S.further = 2;
 await poll();
 const after = nodes.page.innerHTML.match(/data-action="private"[^>]*data-id="(\\d+)"/)[1];
 return { before, after };
@@ -1095,6 +1097,7 @@ H.routes["/api/history"] = () => ({ ok: true, items: meetings });
 H.routes["/api/notes-model"] = () => ({ ok: true, templates: [], model: { provider: "claude-cli",
   server: "Claude Code", model: "Claude", cloud: true, destination: "Anthropic" } });
 await poll();
+S.further = 1; // unfolded
 go("meetings");
 await H.advance(0);
 await loadNotesModel({ fresh: true });

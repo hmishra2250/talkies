@@ -10,6 +10,7 @@ from test_web_app import MEETING, NODE, run_page
 pytestmark = pytest.mark.skipif(NODE is None, reason="node runs the window's script")
 
 CHAT = """
+S.further = 7; // the last meeting's own part of the page, unfolded
 // The page's clock follows the harness's (its timers are fake).
 Date.now = ((real) => () => real() + H.now)(Date.now);
 const chatBox = () => nodes.page.querySelector('[data-input="chat-q"]');
@@ -394,3 +395,33 @@ return { key: S.chat.key, value: chatBox().value };
 """,
     )
     assert result == {"key": "id:7", "value": "who owns the runbook"}
+
+
+def test_after_a_call_all_that_can_be_asked_is_one_line_over_the_list(tmp_path: Path) -> None:
+    """The page is for finding meetings: a panel about the last one pushed them out of sight."""
+
+    result = run_page(
+        tmp_path,
+        MEETING
+        + """
+H.routes["/api/live"] = () => ({ ok: true, active: false });
+H.routes["/api/history"] = () => ({ ok: true, items: [meeting(7)] });
+H.routes["/api/meeting/chat"] = () => ({ ok: true, thread: null, model: null });
+S.meetings = [meeting(7)];
+S.live = { active: false };
+go("meetings");
+await H.advance(0);
+const shown = () => [nodes.page.innerHTML.includes('data-action="mtg-ask"'),
+  nodes.page.innerHTML.includes('data-region="chat"')];
+const press = () => {
+  const target = { dataset: { action: "further", id: "7" } };
+  return onClick({ target: { closest: (sel) => (sel === "[data-action]" ? target : null) } });
+};
+const folded = shown();
+await press();
+const open = shown();
+await press();
+return { folded, open, again: shown() };
+""",
+    )
+    assert result == {"folded": [False, False], "open": [True, True], "again": [False, False]}

@@ -342,6 +342,12 @@ async function onClick(event) {
       if (item) await saveAs(item, target.dataset.format);
       break;
     case "further":
+      if (S.page === "meetings") {
+        S.further = S.further === Number(target.dataset.id) ? null : Number(target.dataset.id);
+        mountMeetings();
+        nodes.page.querySelector('[data-action="further"]')?.focus();
+        break;
+      }
       S.further = S.further === item?.id ? null : item?.id;
       updateHistory();
       break;

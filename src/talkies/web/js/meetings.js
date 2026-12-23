@@ -55,6 +55,16 @@ function askPanel(title) {
     <p class="note">Opens the assistant with the conversation so far. Nothing is sent until you press Return.</p></div>`;
 }
 
+/* Just after a call: all that can be asked about it, one press away. Its own page has it too, and
+   the list of meetings is what this page is for. */
+function afterCall(last) {
+  // A chat begun while it recorded goes on here, with what is typed.
+  if (S.chat.key.startsWith("live:") && (S.chat.draft || S.chat.thread?.messages?.length)) S.further = last.id;
+  const open = S.further === last.id;
+  const line = `<p class="further"><button type="button" class="link" data-action="further" data-id="${last.id}" data-focus="further" aria-expanded="${open}">Ask about ${esc(appName(last))}, or write it up${svg("down")}</button></p>`;
+  return open ? `${line}${askPanel("Ask about it")}${chatPanel({ transcript_id: last.id }, "Chat about it")}` : line;
+}
+
 function mountMeetings() {
   S.mtgShape = meetingShape();
   S.chatTarget = null;
@@ -83,7 +93,7 @@ function mountMeetings() {
     }
   } else {
     const last = S.meetings?.[0];
-    nodes.page.innerHTML = `${top}${askMeetingsPanel()}<div data-region="mtg-idle"></div><div data-region="mtg-keep"></div>${shape === "failed" ? `<div class="grp pad"><h2>Last meeting needs transcription</h2><p>${last.audio_path ? "The recording is saved. Open it to listen or retry transcription." : "No recording is available to retry."}</p><button type="button" class="btn pri" data-action="open-item" data-id="${last.id}">${last.audio_path ? "Listen or retry" : "View error"}</button></div>` : ""}${shape === "after" ? askPanel("Ask about the last meeting") + chatPanel({ transcript_id: last.id }, "Chat about the last meeting") : ""}${past}`;
+    nodes.page.innerHTML = `${top}${askMeetingsPanel()}<div data-region="mtg-idle"></div><div data-region="mtg-keep"></div>${shape === "failed" ? `<div class="grp pad"><h2>Last meeting needs transcription</h2><p>${last.audio_path ? "The recording is saved. Open it to listen or retry transcription." : "No recording is available to retry."}</p><button type="button" class="btn pri" data-action="open-item" data-id="${last.id}">${last.audio_path ? "Listen or retry" : "View error"}</button></div>` : ""}${shape === "after" ? afterCall(last) : ""}${past}`;
   }
   // The question being typed survives the page being drawn again (a meeting starting, say).
   const question = nodes.page.querySelector('[data-input="ask-meetings"]');
