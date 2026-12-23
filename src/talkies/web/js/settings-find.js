@@ -7,6 +7,7 @@
 // Other words people use for a row, by its name (data-row).
 const SETTING_WORDS = {
   setup: "onboarding welcome start over first run wizard",
+  text_size: "bigger larger font letters zoom magnify small big read see eyes enlarge",
   background: "theme dark light mode appearance colour color look gradient transparency",
   typing_wpm: "words per minute time saved insights",
   updates: "version upgrade new release build",
@@ -279,6 +280,7 @@ function tintRow(row) {
 
 function settingsAction(action, target) {
   if (action === "set-pane") openPane(target.dataset.pane);
+  else if (action === "set-size") nativePost({ size: Number(target.dataset.step) });
   else if (action === "set-show") showSetting(target.dataset.id);
   else if (action === "set-clear") searchSettings("", { focus: true });
   else if (action === "set-more") {

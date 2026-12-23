@@ -200,6 +200,25 @@ function rowsHere() {
 
 const SHOWN = 7;
 
+// Words of the dictionary, by how they are written or what is heard: three at most.
+function dictionaryRows(typed) {
+  const wanted = typed.toLowerCase();
+  if (wanted.length < 3) return [];
+  return dictionary()
+    .filter((entry) => entry.replacement.toLowerCase().startsWith(wanted) || entry.phrase.toLowerCase().startsWith(wanted))
+    .slice(0, 3)
+    .map((entry) => ({
+      id: `word ${entry.phrase}`,
+      icon: "book",
+      name: entry.replacement,
+      detail: entry.phrase === entry.replacement ? "In your dictionary" : `In your dictionary, for “${entry.phrase}”`,
+      run: () => {
+        S.dictQuery = entry.replacement;
+        go("dictionary");
+      },
+    }));
+}
+
 function rowsNow(typed) {
   if (!typed) return [...rowsHere(), ...placeRows(4)];
   const all = [];
@@ -221,6 +240,7 @@ function rowsNow(typed) {
     const fit = fitsName(typed, page);
     if (fit) add(commandRow(page, fit.by), fit, 1, page.id);
   }
+  for (const [i, entry] of dictionaryRows(typed).entries()) add(entry, { tier: OTHER_NAME, at: i }, 1.8, entry.id);
   const commands = new Set(all.map((one) => one.row.name));
   for (const setting of settingCommands()) {
     if (commands.has(setting.name)) continue; // the command by that name does it from here
@@ -258,10 +278,13 @@ function recordingRow(row) {
 async function rowsLater(typed) {
   const found = await getJson(`/api/find?query=${encodeURIComponent(typed)}`);
   for (const row of [...found.titled, ...found.said]) placeNames.set(row.id, row);
+  const { day } = found; // "pricing tuesday" can mean that Tuesday (finding.py, read_as_day)
+  const from = day?.used ? ` from ${day.name}` : "";
   const rows = [
-    ...found.titled.map((row) => ({ ...recordingRow(row), head: "Meetings and voice notes" })),
-    ...found.said.map((row) => ({ ...recordingRow(row), head: "Dictations" })),
+    ...found.titled.map((row) => ({ ...recordingRow(row), head: `Meetings and voice notes${from}` })),
+    ...found.said.map((row) => ({ ...recordingRow(row), head: `Dictations${from}` })),
   ];
+  if (day && !day.used) rows.push({ id: "day", icon: "clock", name: `Only from ${day.name}`, run: () => searchInHistory(day.typed) });
   if (found.total > rows.length) {
     rows.push({ id: "all", icon: "clock", name: `Show all ${fmt(found.total)} in History`, run: () => searchInHistory(typed) });
   }
@@ -364,7 +387,7 @@ function sheetGroups() {
       ["Hold to dictate, let go to paste", caps(talk)],
       ...anywhere("dictate", "note"),
       ...(mac() ? [["Cancel a dictation", caps(["Escape"])], ["Paste the last dictation", caps(["⌃", "⌘", "V"], true)]] : []),
-      ...anywhere("panel", "copy-last", "live-panel"),
+      ...anywhere("correct", "panel", "copy-last", "live-panel"),
     ]],
     ["In this window", [...first, ...here.filter((command) => !first.includes(command))].map(row)],
     ["Pages", all.filter((command) => command.page && usableKeys(command).length).map(row)],

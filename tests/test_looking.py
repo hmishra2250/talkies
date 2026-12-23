@@ -9,7 +9,7 @@ import pytest
 
 from talkies.dashboard import _DashboardContext
 from talkies.found import around_all, found_all
-from talkies.looking import Looking, day_or_month, looking
+from talkies.looking import Looking, by_day, day_or_month, looking
 from talkies.store import TranscriptStore
 
 TODAY = date(2026, 12, 24)  # a Thursday
@@ -150,3 +150,51 @@ def test_history_says_how_many_and_which_word_is_the_rare_one(store: TranscriptS
     elsewhere = context.history(limit=2, query="in:mail launch")
     assert elsewhere["held"][-1] == {"words": ["launch"], "anywhere": True, "count": 5}
     assert "held" not in context.history(limit=2, query="absent")
+
+
+@pytest.mark.parametrize(
+    ("typed", "written", "name"),
+    [
+        ("pricing tuesday", "pricing on:2026-12-22", "Tuesday, December 22"),
+        ("pricing on tuesday", "pricing on:2026-12-22", "Tuesday, December 22"),
+        ("tuesday pricing", "pricing on:2026-12-22", "Tuesday, December 22"),
+        ("dec 22", "on:2026-12-22", "Tuesday, December 22"),
+        ("22nd of December", "on:2026-12-22", "Tuesday, December 22"),
+        ("export numbers dec. 3rd", "export numbers on:2026-12-03", "Thursday, December 3"),
+        ("dec 30", "on:2025-12-30", "Tuesday, December 30, 2025"),
+        ("standup yesterday", "standup on:2026-12-23", "Wednesday, December 23"),
+        ("3 days ago", "on:2026-12-21", "Monday, December 21"),
+        (
+            "priya last week",
+            "priya after:2026-12-13 before:2026-12-21",
+            "December 14 to December 20",
+        ),
+        ("in november", "after:2026-10-31 before:2026-12-01", "November"),
+        ("last month budget", "budget after:2026-10-31 before:2026-12-01", "November"),
+        ("2026-12-22 pricing", "pricing on:2026-12-22", "Tuesday, December 22"),
+    ],
+)
+def test_a_day_written_plainly_is_understood(typed, written, name) -> None:
+    today = date(2026, 12, 24)
+    read = by_day(typed, today=today)
+    assert read is not None and (read.typed, read.name) == (written, name)
+    assert read.looked == looking(written, today=today)
+
+
+@pytest.mark.parametrize(
+    "typed",
+    [
+        "",
+        "pricing",
+        "tuesday's numbers for priya",
+        "on:tuesday pricing",
+        "dec 32",
+        "marching orders",
+    ]
+    + ["monday tuesday wednesday thing", "may i", "sun is out and so are we", "decide", "25"],
+)
+def test_no_day_is_read_into_what_has_none(typed) -> None:
+    read = by_day(typed, today=date(2026, 12, 24))
+    assert read is None or read.looked.words  # a word is still looked for beside a day
+    if typed not in {"monday tuesday wednesday thing", "may i", "sun is out and so are we"}:
+        assert read is None

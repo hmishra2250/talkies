@@ -136,12 +136,14 @@ function historyQuery(extra = {}) {
 
 async function loadHistory({ reset = false, append = false } = {}) {
   // The last item's id and date: the next page starts after it, by date, even once it's deleted.
+  const asked = S.hist.query;
   const query = historyQuery(append && S.hist.next ? { before_id: String(S.hist.next), ...(S.hist.nextAt ? { before_at: S.hist.nextAt } : {}) } : {});
   try {
     const response = await getJson(`/api/history?${query}`);
     const items = response.items || [];
     S.hist.items = append ? [...S.hist.items, ...items] : items;
-    if (!append) Object.assign(S.hist, { total: response.total ?? null, held: response.held || null });
+    S.hist.shownFor = asked;
+    if (!append) Object.assign(S.hist, { total: response.total ?? null, held: response.held || null, day: response.day || null });
     S.hist.hasMore = Boolean(response.has_more);
     S.hist.next = response.next_before_id;
     S.hist.nextAt = response.next_before_at || "";

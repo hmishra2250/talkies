@@ -1,0 +1,145 @@
+"""What people who had never seen the window stumbled over: a narrow one, one without a mouse, and
+one with nothing on the computer that can rewrite."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from test_web_app import NODE, run_page
+
+pytestmark = pytest.mark.skipif(NODE is None, reason="node runs the window's script")
+
+SAID = """
+const item = (id, text, more = {}) => ({ id, mode: "dictation", status: "pasted", text, words: 3,
+  created_at: "2026-12-22T09:00:00+00:00", audio_path: "a.wav", metadata: {}, ...more });
+const el = (dataset) => ({ dataset,
+  closest: (what) => (what.includes("[data-action]") ? el(dataset) : null) });
+"""
+
+
+def test_a_day_typed_plainly_is_said_over_what_was_found(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        SAID
+        + """
+let day = { name: "Tuesday, December 22", typed: "pricing on:2026-12-22", used: true };
+const items = [item(1, "The pricing page")];
+H.routes["/api/history"] = () => ({ ok: true, items, total: 1, day });
+S.hist.query = "pricing tuesday";
+go("history"); await H.advance(0); await loadHistory({ reset: true }); updateHistory();
+const used = region("list").innerHTML;
+day = { ...day, used: false };
+await loadHistory({ reset: true }); updateHistory();
+const offered = region("list").innerHTML;
+const pressed = onClick({ target: el({ action: "hist-day" }) });
+await H.advance(0); await pressed;
+return { used, offered, asked: S.hist.query };
+""",
+    )
+    assert "1 result from Tuesday, December 22" in result["used"]
+    assert "Only from Tuesday, December 22</button>" in result["offered"]
+    assert result["asked"] == "pricing on:2026-12-22"
+
+
+def test_return_in_the_search_copies_what_is_shown_not_an_older_answer(
+    tmp_path: Path,
+) -> None:
+    result = run_page(
+        tmp_path,
+        SAID
+        + """
+H.routes["/api/history"] = () => ({ ok: true, items: [item(1, "The pricing page")], total: 1 });
+go("history"); await H.advance(0);
+S.hist.query = "pricing"; await loadHistory({ reset: true }); S.sel = 1; updateHistory();
+const done = [];
+doItem = (action) => done.push(action);
+const target = { dataset: { input: "hist-query" }, matches: () => true, closest: () => null };
+const press = () => itemKey({ key: "Enter", target, preventDefault() {} });
+press();
+S.hist.query = "pricing p"; // typed on, and not looked up yet
+press();
+return done;
+""",
+    )
+    assert result == ["copy"]
+
+
+def test_a_mode_that_rewrites_says_when_nothing_can(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        """
+S.settings = { notes_provider: "local", options: {}, switches: {} };
+S.notesModel = null;
+const without = modeModelNote({ model: "rewrite" });
+S.notesModel = { name: "Qwen" };
+return { without, there: modeModelNote({ model: "rewrite" }), plain: modeModelNote({ model: "" }) };
+""",
+    )
+    assert "needs a model, and none is running" in result["without"]
+    assert 'data-action="answerers-open"' in result["without"]
+    assert "Set it up" not in result["there"] and result["plain"] == ""
+
+
+def test_a_word_is_added_from_the_palette_as_on_its_own_page(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        """
+const sent = [];
+H.routes["/api/replacements"] = ({ body }) => {
+  sent.push(body);
+  return { ok: true, settings: S.settings };
+};
+S.settings = { replacements: [{ phrase: "cube control", replacement: "kubectl" }] };
+await addWord("cube cuddle -> kubectl");
+await addWord("Priya");
+return { sent, says: [wordSaid("cube cuddle -> kubectl"), wordSaid("Priya")],
+  found: dictionaryRows("kube").map((row) => row.name), heard: dictionaryRows("cube").length,
+  short: dictionaryRows("ku").length };
+""",
+    )
+    assert result["sent"] == [
+        {"phrase": "cube cuddle", "replacement": "kubectl"},
+        {"phrase": "Priya", "replacement": "Priya"},
+    ]
+    assert result["says"] == ["When it hears “cube cuddle”, write “kubectl”", "Add “Priya”"]
+    assert result["found"] == ["kubectl"] and result["heard"] == 1 and result["short"] == 0
+
+
+def test_a_recording_that_failed_can_be_tried_with_another_model(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        SAID
+        + """
+const lost = item(4, "", { status: "failed", shown: "x" });
+S.models = { current: "parakeet-v3", installed: ["parakeet-v3", "whisper:small.en"] };
+const offered = otherModelRow(lost, false);
+S.models = { current: "parakeet-v3", installed: ["parakeet-v3"] };
+const alone = otherModelRow(lost, false);
+const written = { ...lost, status: "pasted", text: "Here", words: 1 };
+H.routes["/api/transcripts/4/retry"] = () => ({ ok: true, item: written });
+await retry(lost, "whisper:small.en");
+return { offered, alone, sent: H.sent("/api/transcripts/4/retry").map((r) => r.body) };
+""",
+    )
+    assert 'value="whisper:small.en"' in result["offered"] and "Retry with it" in result["offered"]
+    assert 'data-setting="model"' in result["alone"]
+    assert result["sent"] == [{"shown": "x", "model": "whisper:small.en"}]
+
+
+def test_opening_something_from_home_brings_the_keyboard_to_it(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        SAID
+        + """
+const items = [item(1, "The newest"), item(2, "The one opened")];
+H.routes["/api/history"] = () => ({ ok: true, items, total: 2 });
+const landed = [];
+landOnRow = (id) => landed.push(id);
+go("home"); await H.advance(0);
+await openItem(2); await H.advance(0); await loadHistory({ reset: true }); updateHistory();
+updateHistory(); // drawn again later: the keyboard stays where it has gone since
+return { landed, sel: S.sel, landing: S.landing };
+""",
+    )
+    assert result == {"landed": [2], "sel": 2, "landing": None}

@@ -199,7 +199,7 @@ function renderHeader() {
   const to = S.page === "meeting" ? `Back to ${pageLabel(S.meeting?.from?.page || "meetings")}` : "Back";
   draw(nodes.toolbarLeft, hasBack()
     ? `<button type="button" class="icon-btn tb-back" data-action="reading-back" aria-label="${esc(to)}" title="${esc(to)}${S.page === "meeting" ? " (esc)" : ""}">${svg("back")}</button>`
-    : `<button type="button" class="icon-btn tb-btn" data-action="side" aria-label="Show Sidebar" title="Show Sidebar">${svg("side")}</button>`);
+    : `<button type="button" class="icon-btn tb-btn" data-action="side" aria-expanded="${Boolean(root.dataset.side)}" aria-label="Menu" title="Menu">${svg("side")}</button>`);
   renderTools();
   nativeSync();
 }
@@ -234,6 +234,8 @@ async function setHistFilter(filter) {
   updateHistory();
   await loadHistory({ reset: true });
   updateHistory();
+  // The keys shown under the recording are for a list that has the keyboard, not the filter.
+  if (document.activeElement?.dataset?.input === "hist-filter") focusRow();
 }
 
 /* The background (Settings, Window): the gradient, a quieter one, or a flat colour. */
@@ -341,3 +343,16 @@ const PERMISSION_LABELS = {
   input_monitoring: ["Input Monitoring", "Lets Talkies hear the talk key"],
   microphone: ["Microphone", "Lets Talkies hear you"],
 };
+
+/* The sidebar of a narrow window, which lies over the page: the keyboard goes into it, the page
+   behind can't be reached until it is closed, and focus goes back to its button. */
+function showSide(open, { back = true } = {}) {
+  if (open === Boolean(root.dataset.side)) return;
+  if (open) root.dataset.side = "open";
+  else delete root.dataset.side;
+  nodes.page.toggleAttribute?.("inert", open);
+  const button = document.querySelector('[data-action="side"]');
+  button?.setAttribute("aria-expanded", String(open));
+  if (open) nodes.nav.querySelector?.('[aria-current="page"], button')?.focus();
+  else if (back) button?.focus();
+}

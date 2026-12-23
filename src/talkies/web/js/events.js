@@ -67,8 +67,7 @@ async function onClick(event) {
       }
       break;
     case "side":
-      if (root.dataset.side) delete root.dataset.side;
-      else root.dataset.side = "open";
+      showSide(!root.dataset.side);
       break;
     case "reading-back":
       goBack();
@@ -185,6 +184,9 @@ async function onClick(event) {
       S.askWith = target.dataset.with;
       nodes.page.querySelectorAll('[data-action="ask-with"]').forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.with === S.askWith)));
       break;
+    case "hist-day":
+      await searchInHistory(S.hist.day.typed);
+      break;
     case "open-item":
       await openItem(Number(target.dataset.id));
       break;
@@ -283,6 +285,9 @@ async function onClick(event) {
     case "compare-close":
       S.compare = null;
       updateHistory();
+      break;
+    case "retry-other":
+      if (item) await retry(item, nodes.page.querySelector('[data-input="other-model"]')?.value || "");
       break;
     case "compare-use":
       if (item && S.compare?.model) await replaceText(item, action);
@@ -435,6 +440,9 @@ async function onClick(event) {
       break;
     case "mode-next":
       await nextMode(target.dataset.name);
+      break;
+    case "mode-new":
+      await newMode();
       break;
     case "mode-copy":
       await copyMode(target.dataset.name);
@@ -991,8 +999,9 @@ async function onSubmit(event) {
 
 function onKey(event) {
   if (proofKey(event) || rowKey(event) || seekKey(event) || wordKey(event) || thingsKey(event)) return;
-  if (S.page === "day" && !event.target.closest?.("input, textarea, select") && dayKeys(event)) {
+  if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && event.target.dataset.input === "mode-text") {
     event.preventDefault();
+    keepModeText();
     return;
   }
   if (event.target.dataset.input !== "draft") return;

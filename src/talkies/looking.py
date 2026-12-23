@@ -8,6 +8,10 @@ A few filters can be typed too: ``in:slack`` (the app, or a folder), ``with:priy
 meeting), ``before:``, ``after:`` and ``on:`` with a day. A day can be 2026-12-24, 2026-12,
 today, yesterday, a weekday (the last one) or a month (the last one). One that can't be read as a
 filter is looked for as it is written: "error in: parser" is what somebody said.
+
+Nobody guesses that ``on:``. So a day written plainly, before or after the words, is understood too
+(``by_day``): "pricing tuesday", "dec 22", "standup last week". Tuesday can also be a word somebody
+said, so whoever searches looks for the words first, and for the day when nobody said them.
 """
 
 from __future__ import annotations
@@ -124,6 +128,95 @@ def day_or_month(said: str, today: date) -> tuple[date, date] | None:
         except (ValueError, OverflowError):
             return None
     return None
+
+
+_DAY_WORDS = (
+    r"today|yesterday|(?:the )?day before yesterday|\d{1,2} days? ago"
+    r"|(?:this|last) (?:week|month|year)"
+    r"|\d{4}-\d{1,2}(?:-\d{1,2})?"
+    r"|(?:last |this )?(?:mon|tues?|wed(?:nes)?|thu(?:rs?)?|fri|sat(?:ur)?|sun)(?:day)?"
+    r"|(?:MONTH)\.?(?: \d{1,2}(?:st|nd|rd|th)?)?|\d{1,2}(?:st|nd|rd|th)? (?:of )?(?:MONTH)\.?"
+).replace("MONTH", "|".join(f"{name[:3]}(?:{name[3:]})?" for name in _MONTHS) + "|sept")
+_DAY_FIRST = re.compile(
+    rf"(?:(?:on|from|in) )?(?P<day>{_DAY_WORDS})(?: (?P<rest>.+))?", re.IGNORECASE
+)
+_DAY_LAST = re.compile(rf"(?P<rest>.+?) (?:(?:on|from|in) )?(?P<day>{_DAY_WORDS})", re.IGNORECASE)
+
+
+@dataclass(frozen=True)
+class ByDay:
+    """What was typed, read as words and a day."""
+
+    looked: Looking
+    typed: str  # the same with the filters written out: "pricing on:2026-12-22"
+    name: str  # "Tuesday, December 22"
+
+
+def by_day(typed: str, *, today: date | None = None) -> ByDay | None:
+    """``typed`` with a day written plainly at its end or its beginning; None without one, and when
+    a filter for days is there already."""
+
+    today = today or datetime.now().astimezone().date()
+    typed = " ".join(typed.split())
+    if re.search(r"(?:^|\s)(?:on|before|after):", typed, re.IGNORECASE):
+        return None
+    alone = _DAY_FIRST.fullmatch(typed)
+    found = alone if alone and not alone["rest"] else _DAY_LAST.fullmatch(typed) or alone
+    days = _plain_days(found["day"], today) if found else None
+    if not found or not days or days[0] > today:
+        return None
+    first, end = days
+    one = timedelta(days=1)
+    written = f"on:{first}" if end - first == one else f"after:{first - one} before:{end}"
+    whole = f"{found['rest'] or ''} {written}".strip()
+    looked = looking(whole, today=today)
+    return ByDay(looked, whole, _named(first, end - one, today)) if looked else None
+
+
+def _plain_days(said: str, today: date) -> tuple[date, date] | None:
+    said = said.lower().rstrip(".")
+    one = timedelta(days=1)
+    if said.endswith("day before yesterday"):
+        return today - 2 * one, today - one
+    if ago := re.fullmatch(r"(\d+) days? ago", said):
+        first = today - int(ago[1]) * one
+        return first, first + one
+    if span := re.fullmatch(r"(this|last) (week|month|year)", said):
+        last = span[1] == "last"
+        if span[2] == "week":
+            monday = today - today.weekday() * one - (7 * one if last else 0 * one)
+            return monday, monday + 7 * one
+        if span[2] == "year":
+            return date(today.year - last, 1, 1), date(today.year - last + 1, 1, 1)
+        before = today.replace(day=1) - one if last else today
+        return _month(before.year, before.month)
+    said = re.sub(r"^(?:last|this) ", "", said)
+    number = re.search(r"\b\d{1,2}(?=st|nd|rd|th|\b)", said)
+    month = next((n for n, name in enumerate(_MONTHS, 1) if name[:3] in said), 0)
+    if number and month and not re.match(r"\d{4}-", said):
+        for year in (today.year, today.year - 1):
+            try:
+                first = date(year, month, int(number[0]))
+            except ValueError:
+                continue
+            if first <= today:
+                return first, first + one
+        return None
+    return day_or_month(re.sub(r"^sept$", "sep", said), today)
+
+
+def _named(first: date, last: date, today: date) -> str:
+    def one(day: date, *, weekday: bool = False) -> str:
+        name = f"{_MONTHS[day.month - 1].capitalize()} {day.day}"
+        name = f"{_WEEKDAYS[day.weekday()].capitalize()}, {name}" if weekday else name
+        return name if day.year == today.year else f"{name}, {day.year}"
+
+    if first == last:
+        return one(first, weekday=True)
+    if (first, last + timedelta(days=1)) == _month(first.year, first.month):
+        month = _MONTHS[first.month - 1].capitalize()
+        return month if first.year == today.year else f"{month} {first.year}"
+    return f"{one(first)} to {one(last)}"
 
 
 def _month(year: int, month: int) -> tuple[date, date]:

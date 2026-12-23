@@ -191,6 +191,15 @@ function itemKey(event) {
   };
   if (event.key === "Escape" && closeMore()) return take();
   if (at.dataset?.input === "hist-query" && event.key === "ArrowDown") return goToRow(0) && take();
+  // Return in the search does what the recording beside the list says it does, once what is listed
+  // is what was typed.
+  if (at.dataset?.input === "hist-query" && event.key === "Enter" && !event.isComposing) {
+    const found = !narrow() && S.hist.query && S.hist.shownFor === S.hist.query && S.multi.size < 2 && S.hist.items.find((one) => one.id === S.sel);
+    const main = found && itemCommands(found).find((one) => one.key === "Enter");
+    if (!main) return false;
+    if (!event.repeat && !main.busy) doItem(main.action);
+    return take();
+  }
   if (at.matches?.("input, textarea, select") || at.isContentEditable || S.editing) return false;
   if (event.key === "Escape" && S.multi.size > 1) {
     doItem("multi-clear");

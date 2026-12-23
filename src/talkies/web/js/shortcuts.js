@@ -12,8 +12,8 @@ function appKeys(binding) {
   const after = [];
   const calls = [];
   const yours = [];
-  const second = { shift: "Shift", control: "Control", alt: "Alt", super: "Super" }[options.correct_key];
-  if (second) after.push(["Correct the last dictation", "Say the right word, and only that is changed. Or say what to do: “make that a list”", caps([second, ...binding.split("+")])]);
+  const correct = correctCaps();
+  if (correct) after.push(["Correct the last dictation", "Say the right word, and only that is changed; or what to do: “make that a list”. In a terminal, the corrected text is copied for you to paste", correct]);
   if (mac()) {
     talk.push(
       ["Hands-free", `Keeps listening until you press ${describeBinding(binding)} again`, caps([first, "space"])],
@@ -51,6 +51,13 @@ function appKeys(binding) {
     [S.hotkey?.agent_key ? "Meetings and coding agents" : "Meetings", calls],
     ["Your own", yours],
   ].filter(([, rows]) => rows.length);
+}
+
+// The talk key with the one that makes it correct; "" when that is turned off.
+function correctCaps() {
+  const second = { shift: "Shift", control: "Control", alt: "Alt", super: "Super" }[S.settings?.options?.correct_key];
+  const binding = S.hotkey?.binding || S.service?.hold_key || (mac() ? "Fn" : "Control_R");
+  return second ? caps([second, ...binding.split("+")]) : "";
 }
 
 function keyRow([title, text, keyHtml, how]) {

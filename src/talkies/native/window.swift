@@ -389,6 +389,11 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
             load()
             return
         }
+        // Settings, Text size: a step bigger or smaller, as the View menu has it.
+        if let step = body["size"] as? Int, (-1...1).contains(step) {
+            resizeText(by: step)
+            return
+        }
         // A toast arrives on its own: the page leaves the drawing to the window.
         if let toast = body["toast"] {
             let text = (toast as? [String: Any])?["text"] as? String ?? toast as? String ?? ""

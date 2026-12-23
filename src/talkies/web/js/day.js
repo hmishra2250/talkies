@@ -175,3 +175,9 @@ function dayKeys(event) {
   else return false;
   return true;
 }
+
+// Wherever the focus is on the page: it says "Earlier (←)".
+document.addEventListener("keydown", (event) => {
+  if (S.page !== "day" || event.defaultPrevented || typesText(event.target)) return;
+  if (dayKeys(event)) event.preventDefault();
+});

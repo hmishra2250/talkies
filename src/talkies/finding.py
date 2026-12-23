@@ -13,7 +13,7 @@ from typing import Any
 
 from . import found
 from .fold import fold
-from .looking import looking
+from .looking import Looking, by_day, looking
 
 TITLED = 4  # meetings and voice notes
 SAID = 6  # dictations
@@ -23,10 +23,26 @@ BEGINS_CHARS = 140
 NOTHING: dict[str, Any] = {"titled": [], "said": [], "total": 0}
 
 
+def read_as_day(
+    store: Any, typed: str, looked: Looking | None, **among: Any
+) -> tuple[Looking | None, dict[str, Any] | None]:
+    """What to look for, and the day in it. "pricing tuesday" is first two words that were said;
+    when nobody said them, it is what was said about pricing that Tuesday. When both find
+    something, the words are looked for and the day is there to be offered."""
+
+    read = by_day(typed) if looked else None
+    if read is None or not store.search(looked=read.looked, about=True, limit=1, **among):
+        return looked, None
+    said = bool(store.search(looked=looked, about=True, limit=1, **among))
+    day = {"name": read.name, "typed": read.typed, "used": not said}
+    return (looked if said else read.looked), day
+
+
 def find(store: Any, typed: str) -> dict[str, Any]:
     looked = looking(typed) if typed.strip() else None
     if not looked:
         return dict(NOTHING)
+    looked, day = read_as_day(store, typed, looked, include_discarded=False)
 
     def matching(**among: Any) -> list[dict[str, Any]]:
         return store.search(looked=looked, about=True, include_discarded=False, **among)
@@ -53,6 +69,7 @@ def find(store: Any, typed: str) -> dict[str, Any]:
         "titled": [_row(rows[ident], looked.words) for ident in first if ident in rows],
         "said": [_row(row, looked.words) for row in said],
         "total": total,
+        **({"day": day} if day else {}),
     }
 
 

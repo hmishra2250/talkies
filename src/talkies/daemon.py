@@ -5103,9 +5103,9 @@ class TalkiesService:
                 raw_text, metadata = said, again.heard_before(previous, KEPT_ON_RETRY)
         text = self._clean_retranscription(source, raw_text)
         if not text.strip():
-            raise NoTranscriptError(
-                "No speech recognized. The recording and previous text are unchanged."
-            )
+            had = str(item["text"] or "").strip()
+            kept = "recording and its text are" if had else "recording is"
+            raise NoTranscriptError(f"No words were heard in it. The {kept} as before.")
         copies = while_talking.restored(str(item["text"] or ""), previous.get("copied"))
         turned = model_turns.InTurns(engine, self.model_turns.turn)
         text, copies = while_talking.again(text, copies, path, turned, raw_text, chosen)

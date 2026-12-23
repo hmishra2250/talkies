@@ -16,7 +16,11 @@ function boot() {
     bar.addEventListener("change", onChange);
   }
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && root.dataset.side) delete root.dataset.side;
+    if (event.key === "Escape" && root.dataset.side) showSide(false);
+  });
+  // A click beside the open menu only closes it.
+  document.addEventListener("pointerdown", (event) => {
+    if (root.dataset.side && !event.target.closest(".sidebar, [data-action='side']")) showSide(false, { back: false });
   });
   // Crossing the phone width changes History between the split and the list with its pages.
   phone?.addEventListener?.("change", () => {

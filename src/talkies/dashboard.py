@@ -358,6 +358,8 @@ class _DashboardContext:
         looked = looking(query) if query.strip() else None
         if looked is not None and not looked:
             return {"items": [], "count": 0, "has_more": False, "total": 0}
+        among = {key: value for key, value in filters.items() if key != "before_at"}
+        looked, day = finding.read_as_day(self.store, query, looked, status=status, **among)
         rows = self.store.search(
             limit=limit + 1,
             looked=looked,
@@ -377,6 +379,7 @@ class _DashboardContext:
         kept["status"] = status
         return {
             **(self._how_many(looked, rows, has_more, before_id, kept) if looked else {}),
+            **({"day": day} if day else {}),
             "items": items,
             "count": len(items),
             **(

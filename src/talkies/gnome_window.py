@@ -1559,6 +1559,9 @@ def _application():  # noqa: C901 - the window is one piece of UI
                 body = json.loads(value.to_json(0))
             except (TypeError, ValueError):
                 return
+            if isinstance(body, dict) and body.get("size") in (-1, 0, 1):
+                self.resize_text(int(body["size"]))  # Settings, Text size
+                return
             self.bridge.receive(body)
 
         def on_save(self, _manager, value) -> None:

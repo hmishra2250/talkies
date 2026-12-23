@@ -122,7 +122,7 @@ const panelView = params.get("panel") === "1";
 if (panelView) root.dataset.panel = "1";
 
 // Phone width: History shows the list alone, and a row opens its own page with Back.
-const phone = typeof window.matchMedia === "function" ? window.matchMedia("(max-width: 639px)") : null;
+const phone = typeof window.matchMedia === "function" ? window.matchMedia("(max-width: 719px)") : null;
 const narrow = () => Boolean(phone?.matches);
 
 const mac = () => root.dataset.skin === "mac";

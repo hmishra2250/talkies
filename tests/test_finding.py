@@ -1,6 +1,6 @@
 """What the palette (⌘K) finds among the recordings (finding.py), and the routes it uses."""
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import quote
@@ -10,6 +10,7 @@ from test_dashboard import TOKEN, FakeService, _read_json, _send_json
 
 from talkies import finding
 from talkies.dashboard import start_dashboard
+from talkies.looking import by_day
 from talkies.store import TranscriptStore
 
 START = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
@@ -139,3 +140,25 @@ def test_stop_and_cancel_end_a_dictation_and_never_a_meeting(store, status, stop
         assert stops or not service.requests
     finally:
         handle.shutdown()
+
+
+def test_a_day_typed_plainly_is_the_day_when_nobody_said_it(store, monkeypatch) -> None:
+    monkeypatch.setattr(
+        "talkies.finding.by_day", lambda typed: by_day(typed, today=date(2026, 12, 24))
+    )
+    tuesday = _save(store, 21, "The pricing page needs a second look")
+    _save(store, 19, "The pricing page is done")
+    found = finding.find(store, "pricing tuesday")
+    assert [row["id"] for row in found["said"]] == [tuesday]
+    assert found["day"] == {
+        "name": "Tuesday, December 22",
+        "typed": "pricing on:2026-12-22",
+        "used": True,
+    }
+    # Somebody did say both: that is found, and the day can still be asked for.
+    said = _save(store, 22, "Send Priya the pricing by Tuesday")
+    found = finding.find(store, "pricing tuesday")
+    assert [row["id"] for row in found["said"]] == [said]
+    assert found["day"]["used"] is False
+    assert "day" not in finding.find(store, "pricing friday")  # nothing from then
+    assert "day" not in finding.find(store, "pricing")

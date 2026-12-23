@@ -38,6 +38,7 @@ function updateHistory() {
   // What a search found is one list, each row with its day: a heading for every one of them
   // would leave room for half as many.
   const found = Boolean(S.hist.query);
+  const oneDay = found && new Set(S.hist.items.map((entry) => isoDay(new Date(entry.created_at)))).size === 1; // then the time tells them apart
   const groups = [];
   for (const entry of S.hist.items) {
     const label = found ? "Found" : dayLabel(entry.created_at);
@@ -47,12 +48,12 @@ function updateHistory() {
   draw(
     list,
     above +
-    (found && S.hist.total ? `<p class="count" role="status">${fmt(S.hist.total)} ${plural(S.hist.total, "result")}</p>` : "") +
+    (found && S.hist.total ? `<p class="count" role="status">${fmt(S.hist.total)} ${plural(S.hist.total, "result")}${readAsDay()}</p>` : "") +
     groups
       .map(
         ([label, items], i) =>
           `${found ? "" : `<div class="day">${esc(label)}${i ? "" : chooseFileButton()}</div>`}<div class="grp" role="listbox" aria-label="${esc(label)}">${items
-            .map((entry) => histRow(entry, { selectable: true, stop: entry.id === stop, dated: found }))
+            .map((entry) => histRow(entry, { selectable: true, stop: entry.id === stop, dated: found && !oneDay }))
             .join("")}</div>`,
       )
       .join("") +
@@ -60,7 +61,20 @@ function updateHistory() {
   );
   markRows();
   paintFiles();
+  const landed = item && S.landing === item.id;
+  if (landed && !page) landOnRow(item.id);
   updatePane();
+  if (landed && page && !S.at) detail.querySelector(".det")?.focus({ preventScroll: true });
+  if (landed) S.landing = null;
+}
+
+// Opened from Home or by a search: the keyboard is on its row, which is in view.
+function landOnRow(id) {
+  const rows = listRows();
+  const at = rows.findIndex((row) => Number(row.dataset.id) === id);
+  if (at < 0) return;
+  rows[at].focus({ preventScroll: true });
+  revealRow(rows[at], at);
 }
 
 // The item shown, beside the list or on its own page. ``flying``: a key is held down, or pressed
@@ -266,6 +280,15 @@ function markFound(passage) {
   return passage.map((part, i) => (i % 2 ? `<mark class="at">${esc(part)}</mark>` : esc(part))).join("");
 }
 
+// "pricing tuesday": what was said about pricing that Tuesday, when nobody said both words. When
+// somebody did, that is what is listed, and the day is a press away.
+function readAsDay() {
+  const { day } = S.hist;
+  if (!day) return "";
+  if (day.used) return ` from ${esc(day.name)}`;
+  return ` <button type="button" class="link" data-action="hist-day">Only from ${esc(day.name)}</button>`;
+}
+
 // A search that found nothing says which of its words is the rare one, and looks for the others.
 function nothingHere() {
   if (!S.hist.query && S.hist.filter === "all") return `<p class="lead">Nothing yet. Hold ${esc(talkKey())} and speak, and your words land here.</p>`;
@@ -423,7 +446,7 @@ function detailCard(item) {
   const head = renaming
     ? `<form class="askq title-form" data-form="title"><input class="field" name="title" data-input="title-text" maxlength="120" value="${esc(S.titleEdit.text)}" aria-label="Title" placeholder="${esc(appName({ ...item, metadata: {} }))}" autocomplete="off" spellcheck="true"><button type="submit" class="btn pri">Save</button><button type="button" class="btn" data-action="title-cancel">Cancel</button></form>`
     : `<div class="dh">${itemIcon(item)}<b>${esc(appName(item))}${item.mode === "meeting" ? ` <button type="button" class="link" data-action="open-item" data-id="${item.id}">Open</button>` : titled ? ` <button type="button" class="link" data-action="title-edit">Rename</button>` : ""}</b><span>${esc(whenLong(item.created_at))}</span></div>`;
-  const card = (html) => `<div class="it-card"><div class="det">${head}${html}</div>${itemBar(item)}</div>`;
+  const card = (html) => `<div class="it-card"><div class="det" tabindex="-1" data-focus="det">${head}${html}</div>${itemBar(item)}</div>`;
   const discarded = item.status === "cancelled" ? `<p class="why">Discarded: it no longer counts in your stats, and Ask and AI assistants leave it out. Restore brings it back.</p>${deleteCard(item)}` : "";
   const busy = S.busy.has(item.id);
   if (S.editing) {
@@ -435,7 +458,7 @@ function detailCard(item) {
       <p class="why">${item.audio_path ? "The recording is saved. You can listen now or retry transcription later." : "No recording is available to retry."}</p>
       ${recoveryDetails(item)}
       ${item.text ? `<div class="sect">Partial transcript</div><div class="txt">${esc(item.text)}</div><p class="why">This transcript may be incomplete.</p>` : ""}
-      ${inputsEnded(item)}${audioMissing(item)}${discarded}${player(item)}`);
+      ${inputsEnded(item)}${audioMissing(item)}${discarded}${player(item)}${otherModelRow(item, busy)}`);
   }
   // Imported dictations: the other app's own formatting, not Talkies' dictionary, made the changes.
   // A rewrite by app changes far more than the dictionary does: no word-by-word comparison.
@@ -448,7 +471,7 @@ function detailCard(item) {
   if (words.length) {
     const [wrote, heard] = words[0];
     const more = words.length > 1 ? `, and ${words.length - 1} more` : "";
-    note = `<p class="why">${item.edited ? "You changed it to" : "Talkies wrote"} <b>${esc(wrote)}</b> where it heard “${esc(heard)}”${more}${item.edited ? "." : ", from your dictionary."}</p>`;
+    note = `<p class="why">${item.edited ? "You changed it to" : "Talkies wrote"} <b>${esc(wrote.replace(/[.,;:!?]+$/, ""))}</b> where it heard “${esc(heard.replace(/[.,;:!?]+$/, ""))}”${more}${item.edited ? "." : ", from your dictionary."}</p>`;
   }
   const long = item.mode === "meeting" || item.mode === "note";
   // Written up from a transcript corrected since: said here as in the Markdown note.
@@ -644,6 +667,35 @@ function shadowCard(item) {
   const diff = wordDiff(item.text || "", s.text, { removed: true });
   const held = s.guard ? `: Talkies would have kept your words, because ${heldReason(s.guard)}.` : "";
   return `<div class="side-note"><p class="note">${who}${held}</p><div class="txt" style="margin:0">${diff ? diff.html : esc(s.text)}</div><button type="button" class="btn" data-action="copy-shadow">${svg("copy")}Copy</button></div>`;
+}
+
+// A recording that wasn't written: a model that hears differently may get it.
+function otherModelRow(item, busy) {
+  if (!item.audio_path || item.status === "cancelled") return "";
+  if (!S.models) {
+    void loadModels(); // drawn again once they are known
+    return "";
+  }
+  const bare = (name) => String(name || "").replace(/^whisper:/, "");
+  const others = (S.models.installed || []).filter((name) => bare(name) !== bare(S.models.current));
+  if (!others.length) {
+    return `<p class="why">Another speech model may hear it: <button type="button" class="link" data-page-link="settings" data-setting="model">choose one in ${pageLabel("settings")}</button>, then retry.</p>`;
+  }
+  const options = others.map((name) => `<option value="${esc(name)}">${esc(modelName(name))}</option>`).join("");
+  return `<div class="acts other-m"><label class="again-in">Or with <select class="field sel" data-input="other-model" aria-label="Another speech model">${options}</select></label><button type="button" class="btn" data-action="retry-other"${busy ? " disabled" : ""}>Retry with it</button></div>`;
+}
+
+let modelsAsked = false;
+async function loadModels() {
+  if (S.models || modelsAsked) return;
+  modelsAsked = true;
+  try {
+    S.models = await getJson("/api/models");
+  } catch {
+    S.models = { current: "", installed: [] };
+  }
+  modelsAsked = false;
+  if (showsItem()) updateHistory();
 }
 
 /* Run the recording through another installed model, beside what was written */

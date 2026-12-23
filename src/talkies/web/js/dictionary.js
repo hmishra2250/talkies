@@ -729,7 +729,7 @@ function misspelledForm(offer) {
 
 function misspelledTicks(forms) {
   return forms
-    .map((form) => `<label class="form-tick"><input type="checkbox" name="form" value="${esc(form.written)}"${form.ordinary ? "" : " checked"}><span>“${esc(form.written)}” <span class="s">${fmt(form.count)}×${form.ordinary ? " · ordinary words, which a tick would change everywhere" : ""}</span></span></label>`)
+    .map((form) => `<label class="form-tick"><input type="checkbox" class="check" name="form" value="${esc(form.written)}"${form.ordinary ? "" : " checked"}><span>“${esc(form.written)}” <span class="s">${fmt(form.count)}×${form.ordinary ? " · ordinary words, which a tick would change everywhere" : ""}</span></span></label>`)
     .join("");
 }
 

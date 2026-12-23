@@ -32,6 +32,7 @@ async function openItem(id, at = null) {
   const opened = S.hist.items.find((item) => item.id === id);
   if (opened) wentToItem(opened);
   S.arriving = S.page === "history" ? "" : S.page;
+  S.landing = id;
   go("history");
 }
 
@@ -189,11 +190,11 @@ async function joinParts(id, first) {
   }
 }
 
-async function retry(item) {
+async function retry(item, model = "") {
   await withBusy(item, async () => {
     let response;
     try {
-      response = await sendJson(`/api/transcripts/${item.id}/retry`, "POST", { shown: item.shown });
+      response = await sendJson(`/api/transcripts/${item.id}/retry`, "POST", { shown: item.shown, ...(model ? { model } : {}) });
     } catch (error) {
       try {
         const latest = await getJson(`/api/transcripts/${item.id}`);

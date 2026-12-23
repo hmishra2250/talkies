@@ -107,8 +107,17 @@ const newFolderAsk = (ids) => ({
   },
 });
 
-async function addWord(word) {
-  const answer = await tell("/api/replacements", { phrase: word, replacement: word }, `Added ${word} to your dictionary`);
+// "kubectl" is a word, "cube cuddle -> kubectl" what is heard and what is meant, as on its page.
+function wordSaid(typed) {
+  const word = readWord(typed);
+  if (!word) return "Say what is meant after the arrow";
+  return word.phrase === word.write ? `Add “${word.write}”` : `When it hears “${word.phrase}”, write “${word.write}”`;
+}
+
+async function addWord(typed) {
+  const word = readWord(typed);
+  if (!word) return;
+  const answer = await tell("/api/replacements", { phrase: word.phrase, replacement: word.write }, `Added ${word.write} to your dictionary`);
   if (!answer) return;
   S.settings = answer.settings || S.settings;
   renderNav();
@@ -144,12 +153,13 @@ const COMMANDS = [
   { id: "pause", group: RECORDING, name: "Pause the recording", also: ["hold", "mute"], icon: "pause", when: () => isLive("note", "meeting") && !S.service.paused, here: () => true, run: () => pauseCommand("pause") },
   { id: "resume", group: RECORDING, name: "Resume the recording", also: ["continue", "unpause", "go on"], icon: "play", when: () => isLive("note", "meeting") && S.service.paused, here: () => true, run: () => pauseCommand("resume") },
   { id: "live-private", group: RECORDING, name: () => (S.live?.private ? "Let assistants see this meeting" : "Make this meeting private"), also: ["hide", "secret", "confidential"], icon: "lock", when: () => isLive("meeting") && Boolean(S.live?.active), here: () => S.page === "meetings", run: () => press("private", S.live.private ? { on: "1" } : {}) },
-  { id: "dictate", group: RECORDING, name: "Start dictating, hands-free", also: ["dictation", "record", "talk", "speak", "listen"], icon: "mic", anywhere: () => handsFreeCaps(), when: () => canRecord() && S.service?.model_ready !== false, here: () => S.page === "home", run: dictate },
+  { id: "dictate", group: RECORDING, name: "Start dictating, hands-free", also: ["dictation", "record", "talk", "speak", "listen", "without holding a key", "keep listening", "long dictation"], icon: "mic", anywhere: () => handsFreeCaps(), when: () => canRecord() && S.service?.model_ready !== false, here: () => S.page === "home", run: dictate },
   { id: "note", group: RECORDING, name: "Record a voice note", also: ["new note", "memo", "start a note"], icon: "note", anywhere: () => noteCaps(), when: canRecord, here: () => ["home", "notes"].includes(S.page), keys: ["mod+n"], run: startNote },
   { id: "meeting", group: RECORDING, name: "Record a meeting", also: ["start a call", "new meeting"], icon: "people", when: canRecord, here: () => ["home", "meetings"].includes(S.page), keys: ["mod+shift+m"], run: startMeeting },
   { id: "file", group: RECORDING, name: "Transcribe a file", also: ["audio", "video", "import", "upload", "open"], icon: "file", when: () => !S.offline, here: () => S.page === "home", keys: ["mod+o"], run: () => nodes.filePick.click() },
   { id: "copy-last", group: RECORDING, name: "Copy the last dictation", also: ["clipboard", "paste"], icon: "copy", anywhere: () => (mac() ? caps(["⌃", "⌘", "C"], true) : ""), when: () => !S.offline && Boolean(S.count), run: () => tell("/api/last/copy", {}, `Copied. Paste anywhere with ${mac() ? "⌘V" : "Ctrl+V"}.`) },
   { id: "panel", group: RECORDING, name: "Find what you said, from any app", also: ["panel", "search", "history", "overlay", "spotlight"], icon: "search", anywhere: panelCaps, when: () => mac() && !S.offline && S.service?.panel_key != null, rare: true, run: () => tell("/api/panel", {}) },
+  { id: "correct", group: RECORDING, name: "Correct the last dictation by voice", also: ["change one word", "wrong word", "fix a word", "say it again", "misheard", "typo"], icon: "pen", anywhere: correctCaps, when: () => Boolean(correctCaps()), run: () => go("shortcuts") },
   { id: "live-panel", group: RECORDING, name: "Show or hide the live panel", also: ["transcript", "overlay", "captions"], icon: "lines", anywhere: () => (mac() ? caps(["⌃", "⌘", "L"], true) : ""), when: () => !S.offline, here: () => isLive("meeting"), rare: true, run: () => tell("/api/live-panel", {}) },
 
   // The dictation, note or meeting that is open.
@@ -188,7 +198,7 @@ const COMMANDS = [
   { id: "language", group: CHANGE, name: "Change the language you speak", also: ["speech language", "hindi", "translate"], icon: "ask", when: () => Boolean(S.speech?.languages?.length), short: "Language", detail: () => S.speech.languages.find((choice) => choice.value === S.speech.language)?.label || "", choices: () => S.speech.languages.map((choice) => ({ id: `language ${choice.value}`, icon: "ask", name: choice.label, checked: choice.value === S.speech.language, run: () => setLanguage(choice.value) })) },
   { id: "background", group: CHANGE, name: "Change the window’s background", also: ["dark", "light", "appearance", "theme", "colour", "color", "gradient"], icon: "side", rare: true, when: () => Boolean(S.settings), short: "Background", detail: () => `Dark or light follows ${where()}`, choices: () => BACKGROUNDS.map(([value, name]) => ({ id: `background ${value}`, icon: "side", name, checked: (S.settings?.background || "rich") === value, run: () => setBackground({ value }) })) },
   { id: "never-send", group: CHANGE, name: () => (S.settings?.switches?.never_send ? "Allow sending again" : "Never send anything"), also: ["offline", "private", "privacy", "cloud", "local only"], icon: "lock", rare: true, when: () => "never_send" in (S.settings?.switches || {}), here: () => S.page === "left", run: () => setNeverSend(!S.settings.switches.never_send) },
-  { id: "word", group: CHANGE, name: "Add a word to the dictionary", also: ["vocabulary", "spelling", "new word", "name"], icon: "book", when: () => !S.offline, here: () => S.page === "dictionary", ask: { hint: "The word, spelled your way", does: (word) => `Add “${word}”`, run: addWord } },
+  { id: "word", group: CHANGE, name: "Add a word to the dictionary", also: ["vocabulary", "spelling", "new word", "name"], icon: "book", when: () => !S.offline, here: () => S.page === "dictionary", ask: { hint: "The word, or what is heard -> what is meant", does: (typed) => wordSaid(typed), run: addWord } },
   { id: "snippet", group: CHANGE, name: "Add a snippet", also: ["shortcut text", "template", "expansion"], icon: "book", here: () => S.page === "dictionary", run: () => toField("dictionary", '[name="trigger"]') },
   { id: "folder", group: CHANGE, name: "New folder", also: ["project", "make a folder", "create"], icon: "folder", when: () => !S.offline, ask: newFolderAsk([]) },
   { id: "pill", group: CHANGE, name: "Put the pill back in its place", also: ["reset the pill", "overlay position"], icon: "again", rare: true, when: () => !S.offline, run: () => press("pill-reset") },
@@ -201,6 +211,8 @@ const COMMANDS = [
   { id: "updates", group: ABOUT_APP, name: "Check for updates", also: ["new version", "upgrade", "release"], icon: "again", rare: true, when: () => !S.offline, here: () => S.page === "settings", run: () => { goSetting({ id: "check_for_updates", key: "check_for_updates", group: "Updates" }); return updateStep("check"); } },
   { id: "setup", group: ABOUT_APP, name: "Go through setup again", also: ["permissions", "first run", "welcome", "onboarding"], icon: "check", rare: true, when: () => !S.offline, run: () => press("setup-open") },
   { id: "import", group: ABOUT_APP, name: "Move from another app", also: ["import", "wispr flow", "superwhisper", "macwhisper"], icon: "save", rare: true, when: () => !S.offline, run: () => press("move-open") },
+  { id: "bigger", group: ABOUT_APP, name: "Bigger text", also: ["text size", "font", "zoom in", "larger letters"], icon: "lines", rare: true, when: () => nativeShell, run: () => nativePost({ size: 1 }) },
+  { id: "smaller", group: ABOUT_APP, name: "Smaller text", also: ["text size", "font", "zoom out"], icon: "lines", rare: true, when: () => nativeShell, run: () => nativePost({ size: -1 }) },
   { id: "keys", group: ABOUT_APP, name: "Show keyboard shortcuts", also: ["keys", "help", "hotkeys", "cheat sheet"], icon: "kbd", keys: ["?", "mod+/"], rare: true, here: () => S.page === "shortcuts", run: () => openKeySheet() },
 ];
 
@@ -337,9 +349,10 @@ function talkiesCommand(id) {
    toolbar, which is asked to give it the cursor. A page without one: what you said is searched. */
 async function findOnPage() {
   const inPage = () => nodes.page.querySelector('input[type="search"]') || nodes.tools.querySelector('input[type="search"]');
+  // A page with nothing to search: looking for something is what the palette is for.
   if (!inPage() && toolSpec()?.kind !== "search") {
-    go("history");
-    await sleep(0); // the page is shown once its address has changed
+    PALETTE.open();
+    return;
   }
   const field = inPage();
   if (field) {

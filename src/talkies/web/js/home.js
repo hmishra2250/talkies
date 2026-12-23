@@ -266,7 +266,7 @@ function lostRow(lost) {
     : `Its sound is kept: ${lost.seconds ? `${fmtSeconds(lost.seconds)} ` : ""}from ${whenLong(lost.created_at).replace(/^(Today|Yesterday)/, (word) => word.toLowerCase())}${where}.`;
   const act = many
     ? '<button type="button" class="btn" data-action="home-lost">See them</button>'
-    : `<span class="acts"><button type="button" class="btn" data-action="open-item" data-id="${lost.id}">Listen</button><button type="button" class="btn" data-action="home-retry" data-id="${lost.id}"${S.busy.has(lost.id) ? " disabled" : ""}>${S.busy.has(lost.id) ? "Writing it…" : "Try again"}</button></span>`;
+    : `<span class="acts"><button type="button" class="btn" data-action="home-listen" data-id="${lost.id}">Listen</button><button type="button" class="btn" data-action="home-retry" data-id="${lost.id}"${S.busy.has(lost.id) ? " disabled" : ""}>${S.busy.has(lost.id) ? "Writing it…" : "Try again"}</button></span>`;
   return `<div class="row"><span class="lost-dot" aria-hidden="true"></span><span class="step"><span>${esc(title)}</span><span class="s">${esc(detail)}</span></span>${act}</div>`;
 }
 
@@ -434,6 +434,11 @@ async function homeAction(action, target) {
   else if (action === "home-next") await startNext(target);
   else if (action === "home-retry") await retryLost(Number(target.dataset.id));
   else if (action === "home-lost") openHistory("", "failed");
+  else if (action === "home-listen") {
+    await openItem(Number(target.dataset.id));
+    const item = shownItem();
+    if (item?.id === Number(target.dataset.id)) await playFrom(item, 0);
+  }
   else if (action === "home-year") return seeYear(Number(target.dataset.year), target.dataset.see === "1"), true;
   else return false;
   return true;

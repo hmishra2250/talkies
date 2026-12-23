@@ -333,6 +333,8 @@ html[data-skin="gnome"] .big { font-size: 30px; line-height: 35px; }
 
 /* A section header: on K1, with an optional link or legend on KR. */
 .sh { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; height: 16px; margin: 28px 0 8px; }
+.sh .link { position: relative; }
+.sh .link::after { content: ""; position: absolute; inset: -6px -4px; } /* 16 high to see, 28 to hit */
 .sh h2, .sh > b { margin: 0; font-size: 13px; line-height: 16px; font-weight: var(--ui-strong); white-space: nowrap; }
 .sh .aside { font-size: 12px; color: var(--ink2); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .sh:first-child { margin-top: 0; }
@@ -665,15 +667,15 @@ html[data-skin="gnome"] .starts { padding: 12px; }
 .mem-b:hover { background: var(--hover); }
 .mem:first-child, .mem:first-child .mem-b { border-top-left-radius: 14px; border-top-right-radius: 14px; }
 .mem:last-child, .mem:last-child .mem-b { border-bottom-left-radius: 14px; border-bottom-right-radius: 14px; }
-.mem .check { margin: 13px 0 0 16px; }
-.mem .check + .mem-b { padding-left: 12px; }
+.mem .check { margin: 10px 0 0 13px; } /* 18 drawn, 24 to hit */
+.mem .check + .mem-b { padding-left: 9px; }
 /* The to-do list's choices, over what it was read from. */
 .aside-row.todo-show { margin: 0; }
 .todo-show + .note { margin-bottom: 12px; }
 .mem.done .say { color: var(--ink2); text-decoration: line-through; }
 html[data-skin="gnome"] .mem-b { padding: 12px; }
-html[data-skin="gnome"] .mem .check { margin: 13px 0 0 12px; }
-.check { appearance: none; -webkit-appearance: none; flex: none; width: 18px; height: 18px; margin: 0; border-radius: 5px; background: var(--solid) center / 12px no-repeat; box-shadow: inset 0 0 0 1.5px var(--ink3); }
+html[data-skin="gnome"] .mem .check { margin: 10px 0 0 9px; }
+.check { appearance: none; -webkit-appearance: none; box-sizing: border-box; flex: none; width: 24px; height: 24px; margin: 0; border: 3px solid transparent; border-radius: 8px; background: var(--solid) center / 12px no-repeat padding-box; box-shadow: inset 0 0 0 1.5px var(--ink3); }
 .check:checked { background-color: var(--acc); box-shadow: none; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%230E2C2E' stroke-width='3.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 12.5 4.5 4.5L19 7'/%3E%3C/svg%3E"); }
 
 /* An empty place that says what will be there, and the one way to get it. */
@@ -890,7 +892,7 @@ del.fix { color: var(--ink2); }
 .why { margin: 0 0 16px; font-size: 12.5px; line-height: 18px; color: var(--ink2); }
 .why b { color: var(--ink1); font-weight: var(--ui-strong); }
 html[data-skin="gnome"] .why { font-size: 13px; margin-bottom: 12px; }
-.det textarea.field { width: 100%; min-height: 150px; margin: 12px 0; padding: 10px 12px; font-size: 17px; line-height: 26px; border-radius: 10px; }
+.det textarea.field { width: 100%; min-height: 150px; field-sizing: content; margin: 12px 0; padding: 10px 12px; font-size: 17px; line-height: 26px; border-radius: 10px; }
 
 .player { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 12px 0; border-top: 1px solid var(--hair); border-bottom: 1px solid var(--hair); }
 .play { width: 28px; height: 28px; border: 0; border-radius: 50%; background: var(--ink1); color: var(--solid); display: grid; place-items: center; padding: 0; }
@@ -1144,7 +1146,7 @@ html[data-skin="gnome"] .addform textarea.field { height: 36px; min-height: 36px
 /* Style by app: an app of its own, with a choice as wide as the kinds' and a way to remove it. */
 .own-style b { overflow-wrap: anywhere; }
 .own-style .acts { margin: 0; flex-wrap: nowrap; }
-@media (max-width: 639px) { .fr.own-style { grid-template-columns: minmax(0, 1fr); row-gap: 8px; } }
+@media (max-width: 719px) { .fr.own-style { grid-template-columns: minmax(0, 1fr); row-gap: 8px; } }
 /* Transforms: name and shortcut side by side, the instruction under them, full width. */
 .grp > .txform { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 .txform .wide, .txform > .acts { grid-column: 1 / -1; }
@@ -1180,7 +1182,7 @@ html[data-skin="gnome"] .addform textarea.field { height: 36px; min-height: 36px
 .mode > .form-state { padding: 0 16px; }
 .mode > .form-state:not(:empty) { padding-bottom: 12px; margin-top: 0; }
 html[data-skin="gnome"] .mode-t, html[data-skin="gnome"] .mode-ex, html[data-skin="gnome"] .mode-sw summary, html[data-skin="gnome"] .mode > .form-state { padding-left: 12px; padding-right: 12px; }
-@media (max-width: 639px) {
+@media (max-width: 719px) {
   .mode .fr { grid-template-columns: minmax(0, 1fr); row-gap: 8px; }
   .mode-sw .fr { grid-template-columns: minmax(0, 1fr) auto; }
 }
@@ -1241,7 +1243,7 @@ html[data-skin="mac"][data-side="open"]:not([data-shell="native"]) .sidebar {
   box-shadow: inset 0 0 0 0.5px var(--glRim), 0 20px 50px -10px rgba(0, 0, 0, 0.4);
   -webkit-backdrop-filter: blur(30px) saturate(1.6);
   backdrop-filter: blur(30px) saturate(1.6);
-  background: color-mix(in srgb, var(--flat) 70%, transparent);
+  background: color-mix(in srgb, var(--flat) 96%, transparent); /* the page's words don't show through */
 }
 @media (max-width: 700px) {
   html[data-skin="gnome"] .page { padding: 8px 12px 24px; }
@@ -1263,7 +1265,7 @@ html[data-skin="gnome"][data-side="open"] .sidebar { display: flex; position: fi
   html[data-skin] .pane.det { margin: 6px 0 12px; min-height: 0; }
 }
 /* Phone width: the list alone; a row opens its own page, with Back. */
-@media (max-width: 639px) {
+@media (max-width: 719px) {
   .fr.wraps { grid-template-columns: minmax(0, 1fr); row-gap: 8px; }
   .fr.wraps > :last-child { justify-self: start; text-align: left; }
   /* The way out stays beside the title, and the words under both get the whole width. */
@@ -1296,7 +1298,7 @@ html[data-skin="gnome"][data-side="open"] .sidebar { display: flex; position: fi
   .page:has(> .cols > .list[hidden]) > .tools-row { display: none; }
 }
 /* Files being transcribed have no day over them: the pane starts where they do. */
-@media (min-width: 640px) {
+@media (min-width: 720px) {
   html[data-skin] .page[data-layout="split"]:has(.list .files) .det { margin-top: 0; height: 100%; }
 }
 
@@ -1323,13 +1325,13 @@ html[data-skin="gnome"][data-side="open"] .sidebar { display: flex; position: fi
 .missp fieldset { min-width: 0; margin: 0; padding: 0; border: 0; display: grid; gap: 4px; }
 .missp legend { padding: 0; font-size: 11.5px; line-height: 16px; color: var(--ink2); }
 .addform.missp .form-tick { display: flex; gap: 8px; align-items: baseline; font-size: 13px; line-height: 20px; color: var(--ink); }
-.missp .form-tick input { flex: none; margin: 0; align-self: start; margin-top: 4px; }
+.missp .form-tick input { margin: -2px -3px; align-self: start; }
 .missp .form-tick .s { font-size: 11.5px; color: var(--ink2); }
 .missp details { font-size: 13px; line-height: 20px; }
 .missp details > .form-tick { margin-top: 4px; }
 .missp summary { color: var(--accInk); }
 .missp .acts { margin: 20px 0 0; } /* beside the field, not its label; under the ticks where it is one column */
-@media (max-width: 639px) { .missp .acts { margin-top: 0; } }
+@media (max-width: 719px) { .missp .acts { margin-top: 0; } }
 @media (max-width: 700px) { html[data-skin="gnome"] .missp .acts { margin-top: 0; } }
 html[data-skin="gnome"] .missp legend, html[data-skin="gnome"] .missp .form-tick .s { font-size: 13px; }
 html[data-skin="gnome"] .addform.missp .form-tick { font-size: 15px; }
@@ -1430,7 +1432,7 @@ html[data-skin="gnome"] .move-left summary .s { font-size: 13px; }
 .day-up h4 { margin: 16px 0 4px; font-size: 12px; line-height: 16px; font-weight: 600; color: var(--ink2); }
 .day-up ul { list-style: none; margin: 0; padding: 0; }
 .day-up label { display: flex; gap: 8px; padding: 4px 0; line-height: 20px; }
-.day-up label .check { flex: none; margin-top: 3px; }
+.day-up label .check { flex: none; margin: 0 -3px; }
 .day-from { margin-top: 8px; color: var(--ink2); font-size: 12px; line-height: 16px; }
 h4 + ul > .day-from:first-child { margin-top: 0; }
 .day-go .icon-btn:disabled { opacity: 0.35; }
@@ -1574,7 +1576,7 @@ html[data-skin="gnome"] .it-menu button { height: 32px; font-size: 14px; }
 @container card (max-width: 420px) { .it-bar .btn:not(.pri) kbd { display: none; } }
 @container card (max-width: 470px) { html[data-skin="gnome"] .it-bar .btn:not(.pri) kbd { display: none; } }
 
-@media (max-width: 639px) {
+@media (max-width: 719px) {
   .page[data-layout="split"] .list { margin: 0; padding: 0; -webkit-mask-image: none; mask-image: none; }
   .it-card { height: auto; }
   .it-bar { position: sticky; bottom: 0; background: var(--solid); border-radius: 0 0 16px 16px; }
@@ -1624,8 +1626,8 @@ html[data-skin] .set-key kbd { min-width: 18px; height: 18px; padding: 0 4px; fo
 
 /* A row that has more to say: its "i" sits on the title's line, and is easy to hit. */
 .fr.has-i > span:first-child > b { display: inline; }
-.more-i { position: relative; display: inline-grid; place-items: center; width: 18px; height: 18px; margin: -3px 0 -3px 2px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--ink3); vertical-align: -4px; }
-.more-i::after { content: ""; position: absolute; inset: -5px; }
+.more-i { position: relative; display: inline-grid; place-items: center; width: 24px; height: 24px; margin: -6px -3px -6px -1px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--ink3); vertical-align: -7px; }
+.more-i::after { content: ""; position: absolute; inset: -2px; }
 .more-i svg { width: 14px; height: 14px; }
 .more-i:hover, .more-i[aria-expanded="true"] { color: var(--accInk); }
 .fr .s.set-more { margin-top: 4px; padding-left: 8px; box-shadow: inset 2px 0 0 var(--hair); color: var(--ink2); }
@@ -1987,7 +1989,7 @@ html[data-skin="gnome"] .btn:has(> kbd.k) { padding-right: 9px; }
 .home-two:has(> div:empty) { grid-template-columns: minmax(0, 1fr); }
 .home-two > div:empty { display: none; }
 @media (max-width: 760px) { .home-two { grid-template-columns: minmax(0, 1fr); } }
-.mem .check + .mem-b { margin-left: 4px; padding-left: 8px; } /* room to hit the box, not the meeting */
+.mem .check + .mem-b { margin-left: 1px; padding-left: 8px; } /* room to hit the box, not the meeting */
 .said .mem { align-items: center; }
 .said .mem-b { min-width: 0; }
 .memory .say { text-wrap: pretty; }
@@ -2112,7 +2114,7 @@ html[data-skin="gnome"] .word { height: 32px; line-height: 32px; }
 html[data-skin="gnome"] .words h3 { line-height: 32px; }
 html[data-skin="gnome"] .edit label, html[data-skin="gnome"] .edit fieldset { font-size: 13px; }
 html[data-skin="gnome"] .edit .field { font-size: 14.5px; }
-@media (max-width: 639px) {
+@media (max-width: 719px) {
   .edit { grid-template-columns: minmax(0, 1fr); }
   .wfield-f.two { flex-direction: column; align-items: stretch; }
   .wfield-f.two .arrow { display: none; }
@@ -2137,7 +2139,7 @@ html[data-skin="gnome"] .edit .field { font-size: 14.5px; }
 .out .where > * { justify-self: start; max-width: 100%; }
 .out .where > .field { width: 360px; }
 .oline { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; line-height: 20px; }
-.oline .check { margin-top: 3px; }
+.oline .check { margin: 0 -3px; }
 .oline .s { display: block; }
 .out .size { padding-top: 12px; border-top: 1px solid var(--hair); font-variant-numeric: tabular-nums; }
 .out .open { line-height: 20px; color: var(--ink2); max-width: 72ch; }
@@ -2152,14 +2154,14 @@ html[data-skin="gnome"] .edit .field { font-size: 14.5px; }
 .bring .word-h { margin-left: 6px; }
 .bring .s { display: block; }
 .out kbd { min-width: 20px; height: 18px; padding: 0 5px; border-radius: 5px; font-size: 11px; }
-@media (max-width: 639px) { .out .where { grid-template-columns: minmax(0, 1fr); gap: 4px; } }
+@media (max-width: 719px) { .out .where { grid-template-columns: minmax(0, 1fr); gap: 4px; } }
 
 
 /* ---------- Hear the proof (proof.js) ----------
    A line of a write-up is tinted under the pointer or the keyboard, and its button, "▸ 14:22", shows
    in a gutter kept free for it, so it never covers a word. Where nothing can hover the times are
    always there, and a tap on the words does the same. The card opens under the line. */
-.pf-b { display: inline-flex; align-items: center; gap: 3px; height: 20px; padding: 0 7px 0 5px; border: 0; border-radius: 10px; background: var(--solid); box-shadow: inset 0 0 0 1px var(--hair); color: var(--accInk); font-size: 11.5px; line-height: 20px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; transition: background-color var(--t-press) var(--ease), opacity var(--t-press) var(--ease); }
+.pf-b { display: inline-flex; align-items: center; gap: 3px; height: 24px; padding: 0 9px 0 7px; border: 0; border-radius: 12px; background: var(--solid); box-shadow: inset 0 0 0 1px var(--hair); color: var(--accInk); font-size: 11.5px; line-height: 20px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; transition: background-color var(--t-press) var(--ease), opacity var(--t-press) var(--ease); }
 .pf-b svg { width: 10px; height: 10px; flex: none; }
 .pf-b:not(:has(svg)) { padding: 0 7px; }
 .pf-b:hover, .pf-b[aria-expanded="true"] { background: var(--sel); }
@@ -2202,7 +2204,7 @@ html[data-skin="gnome"] .summary.proofs { margin-right: -8px; }
    meeting. */
 .mem { flex-wrap: wrap; }
 .mem-w { position: relative; flex: 1 1 0; min-width: 0; display: flex; border-radius: inherit; }
-.mem .check + .mem-w .mem-b { padding-left: 12px; }
+.mem .check + .mem-w .mem-b { padding-left: 9px; }
 .mem-w.timed .app-n { padding-right: 116px; }
 .mem-w > .pf-b { position: absolute; right: 12px; bottom: 9px; max-width: 128px; }
 .mem-w > .pf-b span { overflow: hidden; text-overflow: ellipsis; }
@@ -2276,3 +2278,11 @@ html[data-skin="gnome"] .pp-line kbd { color: var(--ink1); }
 .pp-words { max-width: 62ch; font-size: 16px; line-height: 25px; white-space: pre-wrap; overflow-wrap: anywhere; text-wrap: pretty; }
 .pp-words.heard { font-size: 14px; line-height: 21px; color: var(--ink2); }
 .pp-sheet .cite-pop { display: none; } /* the line itself stands below the answer */
+
+/* ---------- messages, and the bar under a recording ---------- */
+
+/* A message never lies over the buttons of the recording it is about. */
+body:has(.it-bar) .toast { bottom: 84px; }
+[data-region="misspelled"] > .sh:first-child { margin-top: 28px; }
+.need-m { display: block; }
+.det:focus { outline: none; }

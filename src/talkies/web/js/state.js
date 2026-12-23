@@ -99,6 +99,7 @@ const S = {
   mtgShape: "",
   reading: false, // at phone width: History shows the selected item's page instead of the list
   arriving: "", // the page an item was opened from, on the way to History
+  landing: null, // the item opened from somewhere else, until the keyboard has come to it
   backTo: "", // where Back goes from an item opened that way
   toolsSig: "",
   meaningAsked: false, // finding by meaning was switched on, and waits for its download's button
@@ -166,7 +167,7 @@ function route() {
     leaveSetup();
     S.setupOpen = false;
   }
-  delete root.dataset.side;
+  showSide(false, { back: false });
   // What plays goes on only where its player is.
   if (S.playing !== null && S.playing !== shownItem()?.id) stopAudio();
   renderNav();
@@ -251,7 +252,7 @@ async function load(page, { fresh = false } = {}) {
     } else if (page === "dictionary") {
       await Promise.all([fresh ? loadSettings() : null, loadMisspelled()]);
     } else if (page === "modes") {
-      await Promise.all([loadModes(), loadSettings()]); // the apps dictated into, and who edits
+      await Promise.all([loadModes(), loadSettings(), loadNotesModel()]); // the apps dictated into, and who edits
     } else if (page === "shortcuts") {
       await loadModes();
     } else if (page === "settings") {

@@ -57,7 +57,7 @@ function openPane(id) {
 /* What is in each pane. A switch says which group it belongs to itself (SWITCHES). */
 const PANE_GROUPS = {
   general: (c) => [
-    ["", [setupRow(), backgroundRow(c.settings), ...c.opt("typing_wpm")]],
+    ["", [setupRow(), textSizeRow(), backgroundRow(c.settings), ...c.opt("typing_wpm")]],
     S.update || "check_for_updates" in c.switches ? updatesGroup(c.switches) : null,
   ],
   speech: (c) => [
@@ -191,6 +191,14 @@ function setupRow() {
     "From the speech model to what to keep. Nothing changes until you change it",
     `<button type="button" class="btn" data-action="setup-open">Open</button>`,
   );
+}
+
+// Talkies' own windows zoom the page themselves and keep the size (View, Bigger Text).
+function textSizeRow() {
+  const [more, less] = mac() ? ["⌘ and +", "⌘ and −"] : ["Ctrl and +", "Ctrl and −"];
+  if (!nativeShell) return settingRow("text_size", "Text size", `${more} makes everything in this window bigger, ${less} smaller`, "<span></span>");
+  const button = (step, label, name) => `<button type="button" class="btn" data-action="set-size" data-step="${step}" aria-label="${name}">${label}</button>`;
+  return settingRow("text_size", "Text size", `Everything in this window. ${more}, or ${less}, do the same from any page`, `<span class="acts">${button(-1, "Smaller", "Smaller text")}${button(1, "Bigger", "Bigger text")}</span>`);
 }
 
 function backgroundRow(settings) {

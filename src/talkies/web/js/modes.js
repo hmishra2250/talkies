@@ -47,7 +47,7 @@ function modesPage() {
     <div class="grp" style="margin-top:16px">
       <div class="fr"><span><b>${esc(label)}</b><span class="s">${esc(detail)}</span></span><select class="pop" data-input="mode-default" aria-label="${esc(label)}">${defaults}</select></div>
     </div>
-    <div class="sh"><h2>Your modes</h2></div>
+    <div class="sh"><h2>Your modes</h2><button type="button" class="link" data-action="mode-new">New mode</button></div>
     ${view.modes.map((mode) => modeCard(mode, view)).join("")}
     <p class="note">Copy a mode to change it. ${esc(view.with_a_transform)}</p>
     <p class="note">${modeKeysNote()} In a terminal, <code>talkies mode</code> lists these and <code>talkies mode Exact</code> picks one for the next dictation.</p></div>`;
@@ -124,6 +124,11 @@ function modeWritesRow(mode) {
 function modeModelNote(mode) {
   if (!mode.model) return "";
   const cloud = editor(S.settings || {});
+  // Known only of the models on this computer, which editing and asking share.
+  if (!cloud && nobodyAnswers() && (S.settings?.notes_provider || "local") === "local") {
+    const what = mode.model === "rewrite" ? "The rewrite" : "The smoothing";
+    return `<span class="s need-m">${what} needs a model, and none is running on ${where()}. Until then your words go in as above. <button type="button" class="link" data-action="answerers-open" data-focus="answerers-open">Set it up</button></span>`;
+  }
   const who = cloud ? `${cloud.name}, which sends your words to ${cloud.company || "its maker"},` : `a model on ${where()}, if one is running,`;
   return `<span class="s">Then ${esc(who)} ${mode.model === "rewrite" ? "rewrites it" : "smooths it"}: that part isn’t shown here.</span>`;
 }
@@ -248,7 +253,7 @@ async function setModeText(key, value) {
     return;
   }
   if (key !== "name") {
-    await changeMode({ name: mode.name, fields: { [key]: value } });
+    await changeMode({ name: mode.name, fields: { [key]: value } }, key === "instruction" ? "Saved" : "");
     return;
   }
   const wanted = compact(value);
@@ -261,6 +266,31 @@ async function setModeText(key, value) {
   updatePage();
 }
 
+// What is being typed in a mode, saved by ⌘Return, and when the window is closed over it.
+function keepModeText() {
+  const field = document.activeElement;
+  if (S.page === "modes" && field?.dataset?.input === "mode-text") setModeText(field.dataset.key, field.value.trim());
+}
+document.addEventListener("visibilitychange", () => document.visibilityState === "hidden" && keepModeText());
+window.addEventListener("pagehide", keepModeText);
+
+// A mode of one's own, open, with its name to be typed over.
+async function newMode() {
+  const taken = new Set((S.modes?.modes || []).map((mode) => mode.name.toLowerCase()));
+  let name = "New mode";
+  for (let n = 2; taken.has(name.toLowerCase()); n += 1) name = `New mode ${n}`;
+  if (await changeMode({ name, fields: { level: "settings" }, adding: true })) nameMode(name);
+}
+
+function nameMode(name) {
+  S.modeOpen = "";
+  openMode(name);
+  const field = nodes.page.querySelector('[data-input="mode-text"][data-key="name"]');
+  field?.scrollIntoView?.({ block: "center" });
+  field?.focus();
+  field?.select?.();
+}
+
 async function copyMode(name) {
   const mode = findMode(name);
   if (!mode) return;
@@ -270,7 +300,7 @@ async function copyMode(name) {
   for (let n = 2; taken.has(copy.toLowerCase()); n += 1) copy = `${base} copy ${n}`;
   // How it cleans, not where it applies: an app and a shortcut belong to one mode.
   const fields = { level: mode.level, instruction: mode.instruction, language: mode.language, writes: mode.writes || null, ...mode.own };
-  if (await changeMode({ name: copy, fields, adding: true }, `Made ${copy}`)) openMode(copy);
+  if (await changeMode({ name: copy, fields, adding: true }, `Made ${copy}`)) nameMode(copy);
 }
 
 async function removeMode(name) {
@@ -316,6 +346,7 @@ async function captureModeKey(button) {
   if (binding) await changeMode({ name: mode, fields: { key: binding } }, `${mode}: ${describeBinding(binding)}`);
   button.disabled = false;
   paintModeState();
+  nodes.page.querySelector('[data-action="mode-capture"]')?.focus(); // where the keyboard was
 }
 
 function paintModeState() {
