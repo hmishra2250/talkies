@@ -37,6 +37,7 @@ let mainSections = [
     Section(id: "dictionary", title: "Dictionary", symbol: "book"),
     Section(id: "notes", title: "Voice notes", symbol: "doc.text"),
     Section(id: "meetings", title: "Meetings", symbol: "person.2"),
+    Section(id: "modes", title: "Modes", symbol: "slider.horizontal.3"),
     Section(id: "shortcuts", title: "Shortcuts", symbol: "keyboard"),
 ]
 let settingsSection = Section(id: "settings", title: "Settings", symbol: "gearshape")

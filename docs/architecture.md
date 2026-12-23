@@ -51,13 +51,18 @@ Model loading uses faster-whisper in offline mode after download. After
 `transcription.model_idle_timeout_seconds` seconds of idle time the model's memory is given back
 (`release_idle_model()`): a new, unloaded transcriber takes its place under both locks, and the old
 one is closed after it, so a key pressed meanwhile starts recording at once. The daemon never replaces
-or restarts its own process for this: it is the one listening for the talk key.
+or restarts its own process for this: it is the one listening for the talk key. Closing happens on a
+thread of its own, since the thread that calls it also answers commands.
 
 Where MLX runs the model (Apple silicon), closing it returns nearly all of its memory. Elsewhere it
 runs in a child process (`engine_process.py`), which ends with it: CUDA keeps half of its memory for
 as long as the process that used it lives, and ONNX Runtime stops every Python thread, the key
 listener's included, while it loads a model. `key_watch.py` logs any stretch in which nothing
 listened for the key, or in which the whole process stood still.
+
+A child that hangs is not waited for without end: loading has 180 s, and a transcription 60 s and ten
+times the length of its audio. One that goes over is killed and the audio goes to a new child, once.
+A model that MLX runs has no such limit.
 
 ## Platform Adapters
 
@@ -198,6 +203,18 @@ login item dev.talkies.login (/usr/bin/open -g -a Talkies.app)
 - One recording is transcribed and pasted at a time, in the order spoken, while the next may already
   be recording. On X11 and Wayland a paste waits until a modifier used as the talk key is up:
   `xdotool --clearmodifiers` would let go of it for the recording it holds.
+- Everything that can leave the computer goes through `outbound.py`: it checks "Never send
+  anything", writes a line in `left.sqlite3` (`ledger.py`) and only then lets the connection, the
+  cloud CLI's prompt, the link or the MCP answer go. A line that can't be written means nothing
+  is sent (a rewrite falls back to the words as spoken; loading a model falls back to the copy on
+  disk). An audit hook in the service, the CLI, the MCP server and the helpers that see audio
+  refuses connections past this computer that no open line covers (Python's own sockets; compiled
+  code can't be watched this way), and `tests/test_outbound_only.py` fails when a module gains a
+  way out that doesn't go through it. The speech model's own process (`engine_process.py`) goes
+  further: once its model is on disk it may not connect at all (`outbound.stay_here`). A line names its recording by when it started, before there
+  is a row in History, so it stands when the save fails (`outbound.saved`, `outbound.lost`). The
+  record is its own file, not a table in History, so that neither a lock on it nor damage to it
+  can hold up saving a dictation.
 - The dashboard binds only to localhost and rejects non-local hosts; write requests require
   same-origin localhost access.
 

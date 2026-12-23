@@ -28,6 +28,9 @@ function updateShortcuts() {
   for (const t of S.settings?.named_transforms || []) {
     if (t.key) rows.push([t.name, "With text selected: rewrites it. Held: listens, then rewrites what you said", caps(t.key), ""]);
   }
+  for (const mode of S.modes?.modes || []) {
+    if (mode.key) rows.push([mode.name, "A mode. Held: dictates in it. Tapped: picks it for the next dictation", caps(mode.key), ""]);
+  }
   keys.innerHTML = `<div class="sh"><h2>Keys</h2></div>
     <div class="grp">${rows
       .map(

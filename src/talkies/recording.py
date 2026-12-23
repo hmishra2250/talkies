@@ -12,6 +12,7 @@ from typing import Any
 
 from . import live_speakers
 from .live import LiveTranscript, LiveWords
+from .modes import Chosen
 from .questions import Question
 
 # A recording this long is worth a word when it heard nothing: a silent microphone's warning
@@ -54,6 +55,9 @@ class ActiveRecording:
     selection: str | None = None  # Command Mode: the text selected when it started
     destination: Any = None  # Command Mode: the field it started in (injector.Destination)
     transform: tuple[str, str] | None = None  # a transform's (name, instruction), its key held
+    # A dictation's mode, chosen as its key went down (modes.choose): another app in front, or a
+    # change to the modes, doesn't change it. None: a note, a meeting or Command Mode.
+    chosen: Chosen | None = None
     question: Question | None = None  # a coding agent's, which this dictation answers
     context: Future[list[str]] | None = None  # dictation: what the window showed at the start
     calendar: dict[str, Any] | None = None  # the calendar event this meeting is (calendars.py)

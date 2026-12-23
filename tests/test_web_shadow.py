@@ -98,7 +98,7 @@ const choices = [
 ];
 const settings = () => ({ replacements: [], snippets: [], shadow_provider: provider,
   shadow_providers: choices, options: { shadow_model: model },
-  shadow: { days: 7, compared: 42, different: 7, failed: 1 } });
+  shadow: { days: 7, compared: 42, different: 7, failed: 1, held: 2 } });
 H.routes["/api/settings"] = () => ({ ok: true, settings: settings() });
 H.routes["/api/options"] = ({ body }) => {
   if (body.key === "shadow_provider") provider = body.value;
@@ -128,7 +128,7 @@ onChange({ target: { dataset: { input: "shadow-provider" }, value: "editor" } })
 await H.advance(0);
 const on = { file: page().includes("Editor file"), local: page().includes("Stays on"),
   experimental: page().includes("Experimental."),
-  week: page().includes("This week: 42 compared, 7 different") };
+  week: page().includes("This week: 42 compared, 7 different, 2 the check would hold back") };
 onChange({ target: { dataset: { input: "option-text", key: "shadow_model" },
   value: " /m/editor.gguf " } });
 await H.advance(0);
