@@ -573,8 +573,9 @@ where Talkies uses four unless you choose more. The sets, the rules and other mo
   4070, `small.en` took 0.17 s against v3's 0.34 s on the processor for 5 s of speech, and 1.1 s
   against 3.5 s for a minute. On 36 dictations by one speaker, the author, it differed as often from
   Wispr Flow's text of them (9.8% of the words against 9.9%). With 6 GB of memory on the GPU it is
-  `large-v3-turbo`, which misheard fewer of the author's words and takes about 0.14 s longer for 6 s
-  of speech, and no longer for 20 s.
+  `large-v3-turbo`: on 476 public clips with human transcripts, there on the same GPU, it got 13.3%
+  of the words wrong and `small.en` 15.5%, and on the 100 of them in Indian English 14.9% against
+  21.3%. It takes about 0.14 s longer for 6 s of speech, and no longer for 20 s.
 - On a Mac, v3 replaced v2 after the same 36 dictations: it differed from Wispr Flow's text in
   7.1% of the words, v2 in 9.3% and `small.en` in 9.8%, and v2 had cut one dictation to 8 of its 53
   words. That is agreement with another app, not a count of mistakes. On the public clips above, v2
