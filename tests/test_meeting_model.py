@@ -268,9 +268,10 @@ def test_a_meeting_begun_while_another_is_transcribed_again_leaves_its_model(
     instance, _notices = _service(tmp_path, monkeypatch)
     _set(instance, "meeting_model", V3)
     meeting = _record(instance, "meeting")
-    engine = instance._meeting[1]._engine
+    model = instance._meeting[1]
+    engine = model._engine
     transcribe = engine.transcribe
-    closed: list[bool] = []
+    seen: list[tuple[bool, bool]] = []
 
     def start() -> None:  # as the window or a detected call does, on a thread of its own
         assert instance.handle({"command": "record_meeting"})["ok"]
@@ -280,12 +281,13 @@ def test_a_meeting_begun_while_another_is_transcribed_again_leaves_its_model(
         starting = threading.Thread(target=start)
         starting.start()
         starting.join(10)
-        closed.append(engine.closed)
+        # Set aside, not only not closed yet.
+        seen.append((engine.closed, model in instance._retired))
         return transcribe(path)
 
     engine.transcribe = meanwhile
     instance.handle({"command": "retry_transcript", "transcript_id": meeting["transcript_id"]})
-    assert closed == [False]
+    assert seen == [(False, True)]
     assert instance.active.transcriber is instance.transcriber
     instance.handle({"command": "stop"})
     instance.switch_to_downloaded_model(now=0.0)
