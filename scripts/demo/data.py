@@ -70,6 +70,18 @@ DICTATIONS: dict[str, list[str]] = {
         "Not a bug. The timer counts from the first word, not from the key press. Let's explain that in the help text.",
     ],
 }
+# A name in the dictionary that keeps coming out another way: what Insights offers to put right.
+MISHEARD = [
+    ("Slack", "Tomash found it first, he should get the credit."),
+    ("Mail", "Hi Tomaz, the fix is live. Could you try the March archive again?"),
+    ("Linear", "Reported by Tomash with a sample file attached."),
+    ("Slack", "Can Tomash join us for ten minutes on Friday?"),
+    ("Slack", "I'll ask Tomasz whether the folder is complete now."),
+    ("Ghostty", "Use the sample from Tomash as the fixture for the export test."),
+    ("Mail", "Hi Tomaz, thanks for checking so quickly."),
+    ("Slack", "Tomash says the archive opens now."),
+    ("Notes", "Ask Tomaz what he exports every month and why."),
+]
 WEIGHTS = {
     "Ghostty": 44,
     "Slack": 20,
@@ -406,6 +418,7 @@ WORDS = {
     "jason schema": "JSON Schema",
     "web hook": "webhook",
     "lynn are": "Linear",
+    "tomasz": "Tomasz",
 }
 SNIPPETS = {
     "my address": "Sam Rivera\nLindenweg 14\n10115 Berlin",
@@ -448,4 +461,8 @@ def dictations(now: datetime, weeks: int = 9, seed: int = 7) -> list[dict]:
                     "fixed": pick.random() < 0.06,
                 }
             )
+    for number, (app, text) in enumerate(MISHEARD):
+        at = when(now, 1 + number * 2, 9 + number, 12 + number)
+        seconds = round(len(text.split()) / 2.5, 1)
+        made.append({"text": text, "app": app, "at": at, "seconds": seconds, "fixed": False})
     return sorted(made, key=lambda row: row["at"])

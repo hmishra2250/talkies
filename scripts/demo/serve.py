@@ -12,12 +12,15 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 import shutil
+import struct
 import subprocess
 import sys
 import time
 import wave
+import webbrowser
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -220,13 +223,56 @@ def fill(store, recordings: Path, *, big: int = 0) -> None:
             store.move_to_folder([ident], folders[call["folder"]])
 
 
+class InventedMicrophone:
+    """What setup's microphone step listens to here: somebody talking, made of numbers."""
+
+    def __init__(self, *_args: object) -> None:
+        self._begun = self._given = time.monotonic()
+
+    def read(self) -> bytes:
+        time.sleep(0.05)
+        now = time.monotonic()
+        samples = int((now - self._given) * 16000)
+        self._given = now
+        said = now - self._begun
+        loud = abs(math.sin(said * 5.1) * math.sin(said * 1.3)) * 0.4 + 0.004
+        return struct.pack("<hh", int(loud * 32767), -int(loud * 32767)) * (samples // 2)
+
+    def close(self) -> None:
+        pass
+
+
 def quiet() -> None:
     """Take out of the service what could touch this computer."""
 
     import socket
 
-    from talkies import daemon, hearing, injector, macos_notify, media
+    from talkies import (
+        answerers,
+        capture,
+        daemon,
+        first_run,
+        hearing,
+        injector,
+        mac_keys,
+        macos,
+        macos_notify,
+        macos_pasteboard,
+        media,
+        mic,
+        ocr,
+    )
+    from talkies.audio import AudioError
+    from talkies.first_run import FirstRun
 
+    # No microphone is ever opened, whatever asks for one: an empty list of them isn't enough, as
+    # the system's own is opened by no name at all.
+    def no_microphone(*_args, **_kwargs):
+        raise AudioError("The demo has no microphone")
+
+    capture.DeviceSource.__init__ = no_microphone
+    mic.start = no_microphone
+    first_run.open_microphone = InventedMicrophone
     daemon.input_devices = lambda: []
     hearing.input_devices = lambda: []
     macos_notify.IS_MACOS = False
@@ -234,10 +280,39 @@ def quiet() -> None:
     media._run = media._spawn = media._mac_sound = lambda *_args, **_kwargs: None
     daemon.notify = lambda *_args, **_kwargs: None
 
-    def no_paste(self, *_args, **_kwargs):
-        raise RuntimeError("The demo doesn't paste")
+    # What is copied goes to a file in the demo's home, never to this computer's clipboard.
+    clipboard = Path(os.environ["HOME"]) / "clipboard.txt"
 
-    injector.TextInjector.inject = no_paste
+    def copied(text: str) -> bool:
+        clipboard.write_text(text)
+        return True
+
+    def inject(self, text, *_args, paste=True, **_kwargs):
+        if paste:
+            raise RuntimeError("The demo doesn't paste")
+        copied(text)
+        return False
+
+    injector.TextInjector.inject = inject
+    macos_pasteboard.copy_this_mac_only = macos_pasteboard.put_temporary = copied
+
+    # Nothing of this computer is opened, muted, restarted or asked for its permission.
+    begin = subprocess.Popen.__init__
+
+    def only_harmless(self, args, *rest, **options):
+        words = args.split() if isinstance(args, str) else [str(word) for word in args]
+        name = Path(words[0]).name
+        harmless = name in {"git", "sw_vers", "uname"} or name.startswith("python")
+        if not harmless and not (name == "say" and "-o" in words):
+            raise FileNotFoundError(f"The demo doesn't run {name}")
+        begin(self, args, *rest, **options)
+
+    subprocess.Popen.__init__ = only_harmless
+    webbrowser.open = lambda *_args, **_kwargs: True
+    mac_keys.request_permission = macos.request_permission = lambda _name: None
+    ocr.request_permission = lambda: "denied"
+    FirstRun.ask_to_paste = lambda _self: {"ok": True}
+    answerers.start = lambda _runner: ""  # Ollama and LM Studio are listed, never started
     daemon.TalkiesService._permissions = lambda self: {
         "accessibility": True,
         "input_monitoring": True,
@@ -255,6 +330,38 @@ def quiet() -> None:
     socket.socket.connect = local_only
 
 
+def expect_a_call(service) -> None:
+    """A calendar with one call in it, always eleven minutes from now, with people who were in an
+    earlier one: its brief has something to say. Joining it opens nothing."""
+
+    from talkies import daemon
+    from talkies.ics import Attendee, Event
+
+    def coming(now, within):
+        start = now.replace(second=0, microsecond=0) + timedelta(minutes=11)
+        return [
+            Event(
+                uid="demo-pilot",
+                title="Pilot check-in",
+                start=start,
+                end=start + timedelta(minutes=30),
+                url="https://meet.google.com/abc-defg-hij",
+                attendees=[
+                    Attendee(name="Sam Rivera", email="sam@example.com", current_user=True),
+                    Attendee(name="Priya Raman", email="priya@example.com"),
+                    Attendee(name="Leo Brandt", email="leo@example.com"),
+                ],
+            )
+        ]
+
+    daemon.open_target = lambda *_args, **_kwargs: None
+    service.config.behavior.calendar_names = True
+    service.config.behavior.meeting_brief = True
+    service.calendar.next_meetings = coming
+    service.calendar.cached_events = lambda: coming(datetime.now().astimezone(), None)
+    service.check_calendar(announce=False)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -264,6 +371,7 @@ def main() -> None:
     parser.add_argument("--fresh", action="store_true", help="make the invented data again")
     parser.add_argument("--empty", action="store_true", help="a Talkies nobody has used yet")
     parser.add_argument("--big", type=int, default=0, metavar="N", help="with this many dictations")
+    parser.add_argument("--call", action="store_true", help="with a call soon in the calendar")
     parser.add_argument("--setup", action="store_true", help="leave first-run setup to be done")
     given = parser.parse_args()
     home = given.home.resolve()
@@ -292,6 +400,8 @@ def main() -> None:
         (home / "filled").touch()
     if not given.setup:
         service.first_run.progress.mark(step=None, state="done")
+    if given.call:
+        expect_a_call(service)
     handle = start_dashboard(service, port=given.port, token="demo")
     service.dashboard_url = handle.url
     print(
