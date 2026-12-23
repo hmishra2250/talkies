@@ -260,6 +260,7 @@ def quiet() -> None:
         media,
         mic,
         ocr,
+        takeout,
     )
     from talkies.audio import AudioError
     from talkies.first_run import FirstRun
@@ -278,6 +279,9 @@ def quiet() -> None:
     macos_notify._fallback = lambda *_args: None
     media._run = media._spawn = media._mac_sound = lambda *_args, **_kwargs: None
     daemon.notify = lambda *_args, **_kwargs: None
+
+    # Everything taken out goes into the demo's home: no disk of this computer is offered.
+    takeout._drives = lambda: []
 
     # What is copied goes to a file in the demo's home, never to this computer's clipboard.
     clipboard = Path(os.environ["HOME"]) / "clipboard.txt"

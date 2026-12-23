@@ -216,6 +216,7 @@ from .store import (
     write_note,
     write_sidecar,
 )
+from .takeout import TakeOut
 from .templates import all_templates
 from .templates import resolve as resolve_template
 from .text import (
@@ -1108,6 +1109,7 @@ class TalkiesService:
         # Audio and video files added in the window.
         self.model_turns = model_turns.ModelTurns(self)  # a file's pieces, a retry's
         self.files = files.FileJobs(self, data_dir() / "added-files")
+        self.takeout = TakeOut(self)  # everything out as a folder (Your things)
         # Dictionary entries suggested by fixes made where a dictation was pasted (field_watch.py),
         # waiting for the user: {"heard", "written", "transcript_id", "app"}. Memory only.
         self._learned: list[dict[str, Any]] = []
@@ -9335,6 +9337,7 @@ class Daemon:
             self.dashboard.shutdown()
             self.dashboard = None
         self.service.files.close()
+        self.service.takeout.close()  # before the store: what it wrote so far is removed
         self.service.shadow.close()  # llama-server, if the shadow cleanup started it
         self.service.first_run.close()
         self.service.meaning.close()

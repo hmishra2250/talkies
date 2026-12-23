@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Iterable
 from datetime import datetime
 from typing import Any
 
@@ -21,15 +22,26 @@ class ExportError(ValueError):
     """Why there is nothing to save, said for the user."""
 
 
-def export(row: dict[str, Any], fmt: str, *, lines: list[dict[str, Any]], notes: str = "") -> str:
+def export(
+    row: dict[str, Any],
+    fmt: str,
+    *,
+    lines: list[dict[str, Any]],
+    notes: str = "",
+    title: str = "",
+    facts: Iterable[str] = (),
+    unheard: str = "",
+) -> str:
     """``row`` of History as ``fmt``. ``lines``: its timed lines as they are shown, none once
-    the user has edited its text; ``notes``: its write-up."""
+    the user has edited its text; ``notes``: its write-up. For the folder of everything
+    (takeout.py), Markdown's ``title`` when it isn't the meeting's, ``facts`` under the date, and
+    what to say in place of words that never came (``unheard``)."""
 
     if fmt not in FORMATS:
         raise ExportError(f"Talkies can’t save this as {fmt}")
     metadata = json.loads(str(row.get("metadata_json") or "{}"))
     voices = metadata.get("voices") or {}
-    text = str(row.get("text") or "").strip()
+    text = str(row.get("text") or "").strip() or unheard
     if not text:
         raise ExportError("There are no words in this one to save")
     if fmt in ("srt", "vtt"):
@@ -45,15 +57,16 @@ def export(row: dict[str, Any], fmt: str, *, lines: list[dict[str, Any]], notes:
         if lines and named:
             return _turns(lines, voices)
         return to_text([Cue(s["start"], s["end"], s["text"]) for s in lines]) or f"{text}\n"
-    title = meeting_title(row)
+    title = title or meeting_title(row)
     when = datetime.fromisoformat(str(row["created_at"])).strftime("%d %B %Y, %H:%M").lstrip("0")
-    parts = [f"# {title}", when]
+    parts = [f"# {title}", when, *facts]
+    said_first = len(parts)
     if notes.strip():
         parts += ["## Notes", _under(notes.strip())]
     mine = str(metadata.get("notes") or "").strip()
     if mine:
         parts += ["## My notes", _under(mine)]
-    if len(parts) > 2:
+    if len(parts) > said_first:
         parts.append("## Transcript")
     # Each turn is a paragraph: Markdown joins lines that only follow one another.
     parts.append(re.sub(r"\n+", "\n\n", format_segments(lines, voices)) if lines else text)
@@ -71,9 +84,16 @@ def for_window(service: Any, row: dict[str, Any], fmt: str) -> str:
 def file_name(row: dict[str, Any], fmt: str) -> str:
     """ "Interview with Asha.srt": safe on every system Talkies and its files go to."""
 
-    name = re.sub(r'[\x00-\x1f\x7f<>:"/\\|?*]+', " ", meeting_title(row))
-    name = " ".join(name.split()).strip(". ")[:120] or "Transcript"
-    return f"{name}.{fmt}"
+    return f"{safe_name(meeting_title(row)) or 'Transcript'}.{fmt}"
+
+
+def safe_name(name: str) -> str:
+    """A name with nothing in it that some system can't have in a file's."""
+
+    name = re.sub(r'[\x00-\x1f\x7f<>:"/\\|?*]+', " ", name)
+    name = " ".join(name.split()).strip(". ")[:120]
+    # 255 bytes is the most a name may have, and a letter of Hindi is three.
+    return name.encode()[:200].decode("utf-8", "ignore").strip(". ")
 
 
 def _told_apart(lines: list[dict[str, Any]], voices: dict[str, Any]) -> bool:

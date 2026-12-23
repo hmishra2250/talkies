@@ -33,6 +33,7 @@ from . import (
     pauses,
     retention,
     shadow,
+    things,
     window_home,
     words,
 )
@@ -1316,7 +1317,8 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                 return
             if parsed.path in window_home.WRITES:
                 command, fields = window_home.WRITES[parsed.path]
-                payload = self._read_json() if self._has_body() else {}
+                most = things.LIMITS.get(parsed.path, MAX_BODY_BYTES)
+                payload = self._read_json(most) if self._has_body() else {}
                 request = {"command": command, **{k: payload[k] for k in fields if k in payload}}
                 self._send_json(self.server.context.command(request))
                 return

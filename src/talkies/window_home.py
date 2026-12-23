@@ -13,7 +13,7 @@ from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from typing import Any
 
-from . import brief, day, meeting_recall, retention, words
+from . import brief, day, meeting_recall, retention, things, words
 from .looking import Looking
 from .platform import IS_MACOS
 
@@ -94,6 +94,8 @@ def busy_with(service: Any) -> str:
         return "Talkies is still working on a meeting: restart it when that’s done"
     if service.files.busy:
         return "Talkies is still transcribing a file: restart it when that’s done"
+    if service.takeout.running:
+        return "Talkies is still taking everything out: restart it when that’s done"
     if service.questions.waiting:
         return "A coding agent is waiting for your answer: restart Talkies after it"
     return ""
@@ -235,7 +237,7 @@ COMMANDS: dict[str, Callable[[Any, dict[str, Any]], dict[str, Any]]] = {
     "tick_action": _tick_action,
 }
 # The pages with a module of their own.
-for _page in (words,):
+for _page in (words, things):
     READS |= _page.READS
     WRITES |= _page.WRITES
     COMMANDS |= _page.COMMANDS
