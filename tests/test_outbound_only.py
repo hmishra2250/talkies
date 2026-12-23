@@ -341,6 +341,7 @@ NO_GUARD = {
     "decode.py",  # it lets FFmpeg open files only (protocol_whitelist)
     "eds_calendar.py", "gnome_window.py", "gtk_pill.py", "importers/wispr.py", "keylayout.py",
     "linux_clipboard.py", "linux_context.py", "linux_tray.py", "wayland_helper.py", "wispr.py",
+    "x11_owner.py",
 }  # fmt: skip
 
 
