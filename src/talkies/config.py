@@ -240,6 +240,10 @@ class BehaviorConfig:
     # Let coding agents using that server ask one question at a time, shown on the pill and
     # answered by holding the talk key (questions.py). Off: the tool isn't there.
     mcp_ask_by_voice: bool = False
+    # Nothing leaves this computer, whatever else is chosen: no cloud assistant, no send, no
+    # reading through MCP, no calendar address, no download, no link opened. Every process reads
+    # it from config.toml as something is about to leave (outbound.never).
+    never_send: bool = False
 
 
 # behavior.shadow_provider's values (shadow.py): off, then who writes the shadow version.
@@ -289,6 +293,7 @@ SWITCHES = (
     "offline",
     "mcp_allow_changes",
     "mcp_ask_by_voice",
+    "never_send",
 )
 # One of a few values. speaker_separation's are diarize.METHODS (config doesn't import it);
 # recorder's are audio.RECORDERS and "auto". Which of the recorders, devices and compute types
@@ -538,6 +543,10 @@ edit_provider = "local"
 # Anthropic or OpenAI. Private dictations and meetings never have one.
 shadow_provider = ""
 shadow_model = ""
+# Nothing leaves this computer while this is true, whatever else is chosen here: no Claude Code
+# or Codex, no send to Slack, Notion or a webhook, no assistant reading through MCP, no calendar
+# address, no download. What has left is listed in the window under "What left this computer".
+never_send = false
 # How much dictations are cleaned up: "none", "light", "standard", "polished" or "custom".
 # A level sets the six cleanup switches above (they apply only with "custom"); empty follows
 # the switches.
