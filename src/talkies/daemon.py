@@ -7980,14 +7980,16 @@ class TalkiesService:
                     ", hands-free" if request.get("hands_free") else "",
                 )
             if starts and time.monotonic() < self._held_until:
+                doing = "Restarting" if self.restart_requested else "Updating"
                 publish(
                     {
                         "kind": "error",
-                        "message": "Updating Talkies",
+                        "message": f"{doing} Talkies",
                         "detail": "Try again in a moment",
                     }
                 )
-                return {"ok": False, "error": "Talkies is restarting for an update"}
+                why = "" if self.restart_requested else " for an update"
+                return {"ok": False, "error": f"Talkies is restarting{why}"}
             if command == "start":
                 return self.start(
                     str(request.get("mode", "dictation")),

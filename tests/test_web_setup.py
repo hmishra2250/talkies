@@ -431,6 +431,32 @@ return {{ seen, later, back, going: part("step-main"),
     assert "Not downloaded" not in result["going"] and "progressbar" in result["going"]
 
 
+def test_a_press_meant_for_another_app_is_not_taken_for_a_try(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        SETUP
+        + """
+await open();
+await step("key");
+await H.advance(200);
+const here = asked().at(-1);
+document.hasFocus = () => false; // the window still shows, beside the app being written in
+live = { ...live, key_down: true, key_presses: 1 };
+await H.advance(200);
+const beside = { sent: asked().at(-1), press: part("press") };
+document.hasFocus = () => true;
+await H.advance(200);
+const again = asked().at(-1);
+await step("keep");
+return { here, beside, again, left: asked().at(-1) };
+""",
+    )
+    assert result["here"] == result["again"] == {"key": True}
+    assert result["beside"]["sent"] == {"key": False}
+    assert "lit" in result["beside"]["press"]  # it is still seen
+    assert result["left"] == {}  # said at once, not after a while without a word
+
+
 REHEARSAL = """
 setup.access[0].state = setup.access[1].state = "allowed";
 setup.talk_key.works = true;

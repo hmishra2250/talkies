@@ -668,7 +668,8 @@ function setupWants() {
     if (S.meter?.state === "resting" || S.meter?.state === "failed") return null;
     return { meter: true };
   }
-  if (S.step === "key") return { key: true };
+  // Tried on this page only while it has the focus: a press meant for another app is a dictation.
+  if (S.step === "key") return { key: pageHasFocus() };
   if (S.step === "try") return { words: true };
   return null;
 }
@@ -685,10 +686,10 @@ async function setupTick() {
   }
   const wants = setupWants();
   const step = S.step;
-  if (!wants?.meter) stopMeter();
+  if (!wants?.meter && !wants?.key) stopLive();
   if (wants) {
     try {
-      S.metering = Boolean(wants.meter);
+      S.metering = Boolean(wants.meter || wants.key);
       const live = await sendJson("/api/setup/live", "POST", wants);
       if (step === S.step && region("setup")) await setupLive(live);
     } catch {
@@ -723,15 +724,16 @@ async function setupLive(live) {
   if (region("setup")) updateSetup();
 }
 
-// The microphone is let go of at once, not when the service notices nobody asked.
-function stopMeter() {
+// The microphone is let go of, and the talk key records again, at once: not when the service
+// notices that nobody asked.
+function stopLive() {
   if (!S.metering) return;
   S.metering = false;
   sendJson("/api/setup/live", "POST", {}).catch(() => {});
 }
 
 function leaveSetup() {
-  stopMeter();
+  stopLive();
   if (setupTimer !== null) window.clearTimeout(setupTimer);
   setupTimer = null;
 }
@@ -751,7 +753,7 @@ function openStep(step, { focus = "title" } = {}) {
   if (step === "microphone") Object.assign(S, { meter: null, wave: null, micHeard: false });
   if (step === "key") Object.assign(S, { keyBase: null, keySeen: false, capture: "" });
   if (step === "try") S.trial = { ...NO_TRIAL, line: S.trial?.line || 0, text: S.trial?.text || "", item: S.trial?.item || null, phase: S.trial?.item ? "landed" : "", elsewhere: S.trial?.elsewhere || null };
-  if (step !== "microphone") stopMeter();
+  if (step !== "microphone") stopLive();
   drawSetup();
   updateSetup();
   if (setupTimer !== null) window.clearTimeout(setupTimer);

@@ -8,6 +8,7 @@ recordings: none of these starts one, and setup must answer while the first is b
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import Callable
 from typing import Any
 
@@ -34,6 +35,8 @@ WRITES = {
     "/api/home/action": ("tick_action", ("meeting_id", "text", "done")),
 }
 MEETINGS_READ = 60
+ENDS_WITHIN_SECONDS = 60.0  # longer than Talkies takes to let go of everything
+RECORDING = "Talkies is recording or transcribing: restart it when that’s done"
 
 
 def _setup_status(service: Any, _request: dict[str, Any]) -> dict[str, Any]:
@@ -65,8 +68,15 @@ def _ask_to_paste(service: Any, _request: dict[str, Any]) -> dict[str, Any]:
 def busy_with(service: Any) -> str:
     """What a restart would cut short, as the page says it; "" when there is nothing."""
 
-    if not service.idle:
-        return "Talkies is recording or transcribing: restart it when that’s done"
+    # Under the lock a recording starts and ends with: between the two it is in neither place
+    # that ``idle`` looks. Never waited for: whoever has it is starting or ending one.
+    if not service._capture_lock.acquire(blocking=False):
+        return RECORDING
+    try:
+        if not service.idle:
+            return RECORDING
+    finally:
+        service._capture_lock.release()
     if service.download.running:
         return "The speech model is still downloading: restart Talkies when it’s here"
     if service._writing_up or service._separating:
@@ -100,12 +110,20 @@ def _restart(service: Any, _request: dict[str, Any]) -> dict[str, Any]:
 def ends_now(service: Any) -> bool:
     """Whether the service is to end for the restart setup asked for, a moment ago. Something
     begun since is not cut short, and the restart is dropped: it would otherwise come by itself
-    when a meeting ends, long after. The page says that Talkies didn't restart."""
+    when a meeting ends, long after. The page says that Talkies didn't restart. Once it is to
+    end, no recording begins: it would be cut off."""
 
     if not service.restart_requested:
         return False
+    if service._capture_lock.acquire(blocking=False):
+        try:
+            if not busy_with(service):
+                service._held_until = time.monotonic() + ENDS_WITHIN_SECONDS
+                return True
+        finally:
+            service._capture_lock.release()
     service.restart_requested = False
-    return not busy_with(service)
+    return False
 
 
 def _set_retention(service: Any, request: dict[str, Any]) -> dict[str, Any]:

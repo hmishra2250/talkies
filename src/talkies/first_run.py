@@ -166,26 +166,6 @@ def mac_row(key: str, now: dict[str, str]) -> dict[str, str]:
     return {"key": key, "state": "allowed" if state == "granted" else "needed"}
 
 
-def permission_state(listener: Any) -> dict[str, str] | None:
-    """macOS's permissions as the running listener finds them (macos.permission_state), which
-    knows an allowance for some apps only. None from a Talkies that hasn't got it."""
-
-    from . import macos
-
-    ask = getattr(macos, "permission_state", None)
-    return ask(listener) if ask else None
-
-
-def microphone_access() -> str:
-    """granted | denied | undetermined | unknown. Linux has nothing to ask."""
-
-    if not IS_MACOS:
-        return "granted"
-    from .macos_app import microphone_status
-
-    return microphone_status()
-
-
 class FirstRun:
     """What the setup page asks the service for."""
 
@@ -223,23 +203,10 @@ class FirstRun:
         "allowed", "needed", or "unasked" (it asks by itself the first time)."""
 
         if IS_MACOS:
-            from .macos import permissions
+            from .macos import permission_state
 
-            if now := permission_state(self._service.hotkeys):
-                return [mac_row(key, now) for key in MAC_ACCESS]
-            heard = {"granted": "allowed", "denied": "needed"}.get(microphone_access(), "unasked")
-            allowed = permissions()
-            return [
-                {
-                    "key": "input_monitoring",
-                    "state": "allowed" if allowed["input_monitoring"] else "needed",
-                },
-                {
-                    "key": "accessibility",
-                    "state": "allowed" if allowed["accessibility"] else "needed",
-                },
-                {"key": "microphone", "state": heard},
-            ]
+            now = permission_state(self._service.hotkeys)  # as the running listener finds them
+            return [mac_row(key, now) for key in MAC_ACCESS]
         if not wayland.is_wayland():
             return []  # Xorg lets a program read the keyboard and paste without asking
         from .evdev_keys import readable_keyboards
@@ -275,8 +242,7 @@ class FirstRun:
         rehearsal is open, and wants to know when a dictation is recorded, written and saved."""
 
         service = self._service
-        if key:
-            self._trying_until = time.monotonic() + WATCHED_SECONDS
+        self._trying_until = time.monotonic() + WATCHED_SECONDS if key else float("-inf")
         machine = getattr(service.hotkeys, "machine", None)
         reply: dict[str, Any] = {
             "ok": True,
@@ -286,7 +252,7 @@ class FirstRun:
         if words:
             active = service.active
             reply["recording"] = active.mode if active else ""
-            reply["busy"] = not active and not service.idle
+            reply["busy"] = not active and (service._ending or not service.idle)
             if not active and not reply["busy"]:
                 newest = service.store.search(limit=1, mode="dictation")
                 reply["latest"] = int(newest[0]["id"]) if newest else 0
@@ -310,8 +276,9 @@ class FirstRun:
         return reply
 
     def trying_key(self, request: dict[str, Any]) -> bool:
-        """Whether this press of the talk key is only being tried on the setup page. The key's
-        own state starts afresh after it, so letting go or a second press does nothing more."""
+        """Whether this press of the talk key is only being tried on the setup page. The listener
+        is told no, as for any start that is refused, and forgets this press alone: a newer one,
+        made while this waited its turn, still counts."""
 
         if request.get("source") != "hotkey" or self._service.active:
             return False
@@ -319,12 +286,8 @@ class FirstRun:
             return False
         if time.monotonic() > self._trying_until:
             return False
-        if self._service.questions.waiting:
-            return False  # a coding agent's question says to hold the key: the press answers it
-        listener = self._service.hotkeys
-        if listener is not None:
-            listener.reset_recording()
-        return True
+        # A coding agent's question says to hold the key: then the press answers it.
+        return not self._service.questions.waiting
 
     # --- the page's buttons ----------------------------------------------------------------
 

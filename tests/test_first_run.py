@@ -10,11 +10,11 @@ from types import SimpleNamespace
 from urllib.error import HTTPError
 
 import pytest
-from test_service import FakeHotkeys, service
+from test_service import service
 
 from talkies import first_run, window_home
 from talkies.config import state_dir
-from talkies.hotkeys import KEY_PRESS, KEY_RELEASE, HoldKeyStateMachine, KeyEvent
+from talkies.hotkeys import KEY_PRESS, KEY_RELEASE, HotkeyListener, KeyEvent
 from talkies.mic_meter import RATE, MicMeter, peak_of
 
 
@@ -159,25 +159,60 @@ def test_the_meter_runs_only_when_asked_for(tmp_path, monkeypatch) -> None:
 # --- the talk key ------------------------------------------------------------------------------
 
 
+def pressed(instance) -> HotkeyListener:
+    """A listener whose presses the service gets as from the daemon's. Not started: what the keys
+    say is done when the test hands it over."""
+
+    def callback(command: str) -> bool:
+        mode = "note" if command == "record_note" else "dictation"
+        return instance.begin({"command": command, "mode": mode, "source": "hotkey"})["ok"]
+
+    instance.hotkeys = HotkeyListener(callback, hold_key="Control_R")
+    return instance.hotkeys
+
+
 def test_the_key_step_lights_the_keycap_and_records_nothing(tmp_path, monkeypatch) -> None:
     instance = service(tmp_path, monkeypatch)
-    machine = HoldKeyStateMachine("Control_R")
-    listener = FakeHotkeys()
-    listener.machine = machine
-    listener.reset_recording = machine.reset
-    instance.hotkeys = listener
+    listener = pressed(instance)
+    machine = listener.machine
     assert instance.handle({"command": "setup_live", "key": True})["key_down"] is False
     machine.feed(KeyEvent(KEY_PRESS, "Control_R", 10.0))
-    assert [action.command for action in machine.tick(11.0)] == ["start"]
-    reply = instance.handle({"command": "start", "mode": "dictation", "source": "hotkey"})
-    assert reply["trying"] is True and instance.active is None
+    listener._emit(machine.tick(11.0))
+    assert instance.active is None and machine.recording is False
     shown = instance.handle({"command": "setup_live", "key": True})
     assert shown["key_down"] is True and shown["key_presses"] == 1
     # Letting go does nothing more, and the next press begins afresh.
     assert machine.feed(KeyEvent(KEY_RELEASE, "Control_R", 12.0)) == []
     assert instance.handle({"command": "setup_live"})["key_down"] is False
     machine.feed(KeyEvent(KEY_PRESS, "Control_R", 20.0))
-    assert [action.command for action in machine.tick(21.0)] == ["start"]
+    listener._emit(machine.tick(21.0))  # the page asks no more: this one records
+    assert instance.active is not None
+    instance.handle({"command": "cancel"})
+
+
+def test_a_press_made_while_the_one_before_is_still_a_try_is_not_lost(
+    tmp_path, monkeypatch
+) -> None:
+    """The keys are heard while what they said waits its turn: so the answer to the press that
+    was a try can come when the next one, a real one, is already down."""
+
+    instance = service(tmp_path, monkeypatch)
+    listener = pressed(instance)
+    machine = listener.machine
+    instance.handle({"command": "setup_live", "key": True})
+    machine.feed(KeyEvent(KEY_PRESS, "Control_R", 10.0))
+    tried = machine.tick(11.0)
+    tried += machine.feed(KeyEvent(KEY_RELEASE, "Control_R", 12.0))
+    machine.feed(KeyEvent(KEY_PRESS, "Control_R", 20.0))
+    real = machine.tick(21.0)
+    listener._emit(tried)
+    assert instance.active is None
+    instance.handle({"command": "setup_live"})  # the step was left meanwhile
+    listener._emit(real)
+    assert instance.active is not None
+    released = machine.feed(KeyEvent(KEY_RELEASE, "Control_R", 25.0))
+    assert [action.command for action in released] == ["stop"]
+    instance.handle({"command": "cancel"})
 
 
 def test_the_key_records_again_once_the_step_is_left(tmp_path, monkeypatch) -> None:
@@ -188,7 +223,11 @@ def test_the_key_records_again_once_the_step_is_left(tmp_path, monkeypatch) -> N
     # A click on a button of Talkies' own is not the key being tried.
     assert instance.handle({"command": "start", "mode": "note"})["ok"]
     instance.handle({"command": "cancel"})
-    instance.first_run._trying_until = time.monotonic() - 1
+    instance.handle({"command": "setup_live"})  # said by the page as it leaves
+    assert instance.handle(press)["ok"] and instance.active is not None
+    instance.handle({"command": "cancel"})
+    instance.handle({"command": "setup_live", "key": True})
+    instance.first_run._trying_until = time.monotonic() - 1  # it was closed without a word
     assert instance.handle(press)["ok"] and instance.active is not None
     instance.handle({"command": "cancel"})
 
@@ -273,10 +312,9 @@ def test_a_permission_for_some_apps_only_is_not_shown_as_allowed(tmp_path, monke
         "talk_key": "off",
         "detail": "Pick Override System Protections.",
     }
-    monkeypatch.setattr(first_run, "permission_state", lambda _listener: now)
+    monkeypatch.setattr("talkies.macos.permission_state", lambda _listener: now)
     monkeypatch.setattr(first_run, "IS_MACOS", True)
     instance = service(tmp_path, monkeypatch)
-    pytest.importorskip("talkies.macos")
     assert instance.first_run._access_rows() == [
         {"key": "input_monitoring", "state": "needed"},
         {"key": "accessibility", "state": "limited", "detail": now["detail"]},
@@ -371,6 +409,39 @@ def test_a_restart_is_dropped_when_something_began_meanwhile(tmp_path, monkeypat
     assert window_home.ends_now(instance) is False  # not by itself, whenever that ends
     assert instance.handle({"command": "restart_service"})["ok"]
     assert window_home.ends_now(instance) is True
+    # And from then on none begins, which would be cut off when Talkies ends.
+    late = instance.handle({"command": "start", "mode": "dictation", "source": "hotkey"})
+    assert late == {"ok": False, "error": "Talkies is restarting"} and instance.active is None
+
+
+def test_a_restart_waits_for_a_recording_being_ended_or_finished(tmp_path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    monkeypatch.setattr(window_home, "_app_running", lambda: True)
+    restart = {"command": "restart_service"}
+    # Two said one after the other, waiting to be transcribed: nobody has a lock.
+    instance._finishing.extend([object(), object()])
+    assert "transcribing" in instance.handle(restart)["error"]
+    instance._finishing.pop()
+    assert "transcribing" in instance.handle(restart)["error"]
+    instance._finishing.clear()
+    assert instance.handle(restart)["ok"]
+    # One being ended at this moment, on the keys' thread: in neither place yet.
+    held, let_go = threading.Event(), threading.Event()
+
+    def ending() -> None:
+        with instance._capture_lock:
+            held.set()
+            let_go.wait(10)
+
+    thread = threading.Thread(target=ending)
+    thread.start()
+    assert held.wait(5)
+    try:
+        assert window_home.ends_now(instance) is False and instance.restart_requested is False
+        assert "recording" in window_home.busy_with(instance)
+    finally:
+        let_go.set()
+        thread.join(5)
 
 
 def test_a_restart_is_refused_where_nothing_would_start_talkies_again(
