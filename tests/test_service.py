@@ -2960,6 +2960,12 @@ def test_notify_send_reads_a_message_starting_with_a_dash_as_text(monkeypatch) -
     daemon_module._notify_linux("--help", "-u critical", "normal")
     assert commands[0][-3:] == ["--", "--help", "-u critical"]
 
+    # A body is markup to the desktop, and may be somebody else's words: shown as written.
+    # notify-send turns \074 into "<" itself, after any escaping done here.
+    said = r'<a href="https://x.example">Yes</a> & \074b\076'
+    daemon_module._notify_linux("An invitation", said, "normal")
+    assert commands[1][-1] == (r'&lt;a href="https://x.example"&gt;Yes&lt;/a&gt; &amp; \\074b\\076')
+
 
 class FakeCloudProvider:
     """A subscription CLI that answers at once, recording what it was sent."""

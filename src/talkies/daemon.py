@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import html
 import json
 import logging
 import math
@@ -412,6 +413,14 @@ def notify(summary: str, body: str = "", *, urgency: str = "normal") -> None:
 _NOTIFIER = ThreadPoolExecutor(max_workers=1, thread_name_prefix="talkies-notify")
 
 
+def _as_notification_text(body: str) -> str:
+    """``body`` for notify-send, to be shown as it is. Desktops read a body as markup, links
+    included, and notify-send reads backslash escapes in it first ("\\074" is "<"). It can be
+    somebody else's text: a coding agent's question, an invitation's title."""
+
+    return html.escape(body, quote=False).replace("\\", "\\\\")
+
+
 def _notify_linux(summary: str, body: str, urgency: str) -> None:
     global _NOTIFICATION_ID
     with _NOTIFICATION_LOCK:
@@ -429,7 +438,7 @@ def _notify_linux(summary: str, body: str, urgency: str) -> None:
         # shown, not read as one of notify-send's options.
         command += ["--", summary]
         if body:
-            command.append(body)
+            command.append(_as_notification_text(body))
         try:
             result = subprocess.run(command, check=False, capture_output=True, text=True)
             notification_id = result.stdout.strip()
