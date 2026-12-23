@@ -53,6 +53,12 @@ def corrected(row: Mapping[str, Any]) -> bool:
     return bool(row.get("edited_at")) or (isinstance(edit, dict) and not edit.get("undone"))
 
 
+def _corrected(before: Mapping[str, Any]) -> bool:
+    """``corrected``, of an earlier text."""
+
+    return corrected({**before, "metadata_json": json.dumps(before.get("metadata") or {})})
+
+
 def shown(row: Mapping[str, Any]) -> str:
     """An item as a page shows it, in short. It comes back with a button pressed there, which is
     for the text the user saw and no other."""
@@ -75,8 +81,11 @@ def replaced(row: Mapping[str, Any], kept: Collection[str]) -> dict[str, Any] | 
     if row["mode"] == "meeting" or row["status"] == "failed":
         return None
     older = metadata_of(row).get("before")
-    if isinstance(older, dict) and not older.get("newer") and not corrected(row):
-        return older
+    if isinstance(older, dict) and not corrected(row):
+        if not older.get("newer"):
+            return older
+        if _corrected(older):  # put back, and never asked about: the text shown isn't that one
+            return {key: value for key, value in older.items() if key != "newer"}
     return _of(row, kept)
 
 
@@ -116,8 +125,6 @@ def for_window(before: Any) -> dict[str, Any] | None:
     mode = (before.get("metadata") or {}).get("dictation_mode")
     return {
         "newer": bool(before.get("newer")),
-        "corrected": corrected(
-            {**before, "metadata_json": json.dumps(before.get("metadata") or {})}
-        ),
+        "corrected": _corrected(before),
         "mode": mode.get("name") if isinstance(mode, dict) else None,
     }

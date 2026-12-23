@@ -114,6 +114,21 @@ def test_a_corrected_text_is_replaced_only_when_the_user_says_so(talkies, one) -
     assert ask(talkies, "retry_transcript", one)["error"] == earlier_text.CORRECTED
 
 
+def test_a_corrected_text_is_kept_when_the_one_put_back_over_it_is_replaced(talkies, one) -> None:
+    """The text shown is then the first one, not a corrected one, so nobody is asked."""
+
+    again(talkies, one, "Second text.")
+    talkies.correct_text(one, "Second, as I want it.")
+    edited_at = talkies.store.get(one)["edited_at"]
+    assert put_back(talkies, one, replace_corrected=True)["text"] == "First text."
+    again(talkies, one, "Third text.")
+    before = meta(talkies, one)["before"]
+    assert before["text"] == "Second, as I want it." and "newer" not in before
+    again(talkies, one, "Fourth text.")
+    assert put_back(talkies, one)["text"] == "Second, as I want it."
+    assert talkies.store.get(one)["edited_at"] == edited_at
+
+
 def test_a_dictation_edited_by_voice_counts_as_corrected(talkies, one) -> None:
     record = {"original": "First text.", "edits": ["change first to last"]}
     talkies.store.record_spoken_edit(one, "Last text.", record)
