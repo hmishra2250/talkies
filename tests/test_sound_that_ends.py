@@ -26,7 +26,10 @@ from talkies.injector import (
     AccessibilityRequired,
     FocusChanged,
     InjectionError,
+    NotWhereStarted,
 )
+from talkies.mcp import answer_text
+from talkies.questions import ANSWERING, Question
 
 LOW = "low"  # never shown on a Mac
 
@@ -237,6 +240,36 @@ def test_the_end_of_a_long_recording_is_missed_too() -> None:
     ended = [{"input": "microphone"}]
     assert shortfall.missing(3600.0, 3590.0, endings=ended, stopped=True)
     assert shortfall.missing(3600.0, 3599.7, endings=ended, stopped=True) is None
+
+
+def test_an_agent_is_told_that_the_end_of_its_answer_wasnt_heard(talkies) -> None:
+    question = Question(1, "Deploy now?", "Claude Code", "shop", "a", 0.0, state=ANSWERING)
+    talkies.questions._current = question
+    talkies.config.behavior.mcp_ask_by_voice = True
+
+    def gone() -> None:
+        talkies.active.question = question
+
+    done = record(talkies, gone=1.3, then=gone)
+    assert done["ok"] and question.as_dict()["answer"] == "one two three"
+    assert question.as_dict()["words_missing"] is True
+    assert said(talkies) == ("Answered Claude Code", "Words may be missing")
+    assert "may be missing" in answer_text(question.as_dict())
+    whole = {**question.as_dict(), "words_missing": False}
+    assert "missing" not in answer_text(whole) and "one two three" in answer_text(whole)
+
+
+def test_a_dictation_held_and_pasted_later_says_so_then(talkies, monkeypatch) -> None:
+    inject = talkies.injector.inject
+
+    def moved(*_a, **_k):
+        raise NotWhereStarted("moved")
+
+    monkeypatch.setattr(talkies.injector, "inject", moved)
+    assert record(talkies, gone=1.3)["status"] == "held"
+    monkeypatch.setattr(talkies.injector, "inject", inject)
+    assert talkies.paste_held()["ok"] and talkies.injector.value == "one two three"
+    assert said(talkies) == ("3 words", "Words may be missing")
 
 
 # ---- the microphone stays, and its sound doesn't -------------------------------------------------

@@ -252,8 +252,7 @@ def finish(run: Finish, capture: Capture) -> Response:
         return edited  # it changed the dictation before, or was kept because it couldn't safely
     words = expand(run, edited, profile)
     words = add_details(run, capture, words)
-    some_missing = run.active.cut_short or words.metadata.get("words_missing")
-    if words.submit and words.text.strip() and some_missing:
+    if words.submit and words.text.strip() and _some_missing(run, words):
         # Never sent with some of it missing: the user reads it and presses Return themselves.
         words = replace(words, submit=False).noting(submitted=False, send_held=True)
     if not words.text.strip() and not cancelled:
@@ -634,6 +633,12 @@ def add_details(run: Finish, capture: Capture, words: Words) -> Words:
 # ---- nothing to paste --------------------------------------------------------------------------
 
 
+def _some_missing(run: Finish, words: Words) -> bool:
+    """Whether some of what was said may not be among the words."""
+
+    return bool(run.active.cut_short or words.metadata.get("words_missing"))
+
+
 def _withdrawn(run: Finish, words: Words, profile: CleanupProfile) -> bool:
     """Whether a dictation is empty because the speaker took it all back."""
 
@@ -993,7 +998,9 @@ def deliver(run: Finish, words: Words, transcript_id: int | None) -> Delivery:
     service, delivery = run.service, Delivery(route)
     if route.question is not None:
         # The answer to ask_user_by_voice: handed to the agent waiting for it, not typed.
-        record = service.questions.answer(route.question, words.text)
+        record = service.questions.answer(
+            route.question, words.text, words_missing=_some_missing(run, words)
+        )
         note_on_row(service.store.update_metadata, transcript_id, record)
         return replace(delivery, metadata=record)
     if route.paste:
@@ -1029,6 +1036,7 @@ def deliver(run: Finish, words: Words, transcript_id: int | None) -> Delivery:
             exc.verdict,
             app=run.active.app_name,
             named=route.forward,
+            words_missing=_some_missing(run, words),
         )
         service._held = held
         noted = {"held": exc.verdict, **({"submitted": False} if route.submit else {})}
@@ -1263,7 +1271,7 @@ def _announce_unsaved(run: Finish, words: Words, delivery: Delivery, saved: Save
             did = "Pasted" if route is None or route.paste else "Copied"
             title, became = f"{did}, but not in History", ""
     parts = [became, why]
-    some_missing = run.active.cut_short or words.metadata.get("words_missing")
+    some_missing = _some_missing(run, words)
     if some_missing:
         parts.append(WORDS_MISSING)
     if saved.on_clipboard:
@@ -1338,7 +1346,7 @@ def _announce_dictation(
         # Said as an edit, but the text before can't be checked: pasted as said.
         fallback = f"Not edited: {refused[:1].lower()}{refused[1:]}"
     undo = {"action": "undo_paste"} if route.paste else {}
-    if run.active.cut_short or words.metadata.get("words_missing"):
+    if _some_missing(run, words):
         # Before a rewrite that didn't happen: History says that too, and there the words are all
         # there. It also offers to transcribe the recording again. That a message wasn't sent
         # comes before both; History says that it was held for the words.

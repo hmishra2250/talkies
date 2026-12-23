@@ -3442,7 +3442,11 @@ class TalkiesService:
             {
                 "kind": "done",
                 "message": words_label(len(held.text.split())),
-                "detail": f"→ {label}" if label else "",
+                "detail": finishing.WORDS_MISSING
+                if held.words_missing
+                else f"→ {label}"
+                if label
+                else "",
                 "action": "undo_paste",
             }
         )

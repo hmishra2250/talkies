@@ -81,6 +81,7 @@ class Question:
     state: str = WAITING
     reason: str = ""  # one of the reasons above, when there is no answer
     answer: str = ""
+    words_missing: bool = False  # of the answer, maybe: the microphone went as it was spoken
     shown_at: float | None = None  # when the pill last put it up
     left: bool = False  # its asker ran out of time and comes back for the answer
     ended_at: float = 0.0
@@ -96,6 +97,7 @@ class Question:
             "state": self.state,
             "reason": self.reason or None,
             "answer": self.answer if self.state == ANSWERED else None,
+            **({"words_missing": True} if self.words_missing else {}),
         }
 
 
@@ -273,9 +275,12 @@ class Questions:
             if question is not None and question.state == ANSWERING:
                 question.state, question.shown_at = WAITING, None
 
-    def answer(self, question: Question, words: str) -> dict[str, Any]:
+    def answer(
+        self, question: Question, words: str, *, words_missing: bool = False
+    ) -> dict[str, Any]:
         """The words answer the question. Returns what History keeps beside them; ``given`` is
-        false when the agent had stopped waiting."""
+        false when the agent had stopped waiting. ``words_missing``: the agent is told that some
+        may be, or it would act on half an answer."""
 
         with self._lock:
             given = question.state == ANSWERING
@@ -284,7 +289,7 @@ class Questions:
                 given = False  # turned off since it was asked: the words stay in History
                 self._end(question, WITHDRAWN)
             if given:
-                question.answer = words
+                question.answer, question.words_missing = words, words_missing
                 self._end(question, "")
         return {
             "answered_question": {
@@ -399,7 +404,8 @@ def outcome(question: Question) -> dict[str, Any]:
     """What the pill says once an answer has been spoken."""
 
     if question.state == ANSWERED:
-        return {"kind": "done", "message": f"Answered {question.agent}"}
+        missing = {"detail": "Words may be missing"} if question.words_missing else {}
+        return {"kind": "done", "message": f"Answered {question.agent}", **missing}
     return {
         "kind": "quiet",
         "message": f"{question.agent} stopped waiting",

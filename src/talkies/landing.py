@@ -185,6 +185,7 @@ class Held:
     app: str | None = None
     named: bool = False  # ``start`` is only the app it was said for ("Type in Slack, ...")
     copied: bool = False  # not in History, and left on the clipboard instead
+    words_missing: bool = False  # some may be, which is said once it is pasted
 
     @property
     def is_kept(self) -> str:

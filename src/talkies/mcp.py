@@ -541,6 +541,21 @@ PAGE = 50  # rows read from the history at a time
 MODE_NAMES = {"meeting": "Meeting", "note": "Voice note", "dictation": "Dictation"}
 
 
+def answer_text(heard: dict[str, Any]) -> str:
+    """What the user said to ask_user_by_voice, for the assistant that asked."""
+
+    missing = (
+        "Some of what was said wasn't heard, so words may be missing: if they could change the "
+        "answer, ask again before you act on it. "
+        if heard.get("words_missing")
+        else ""
+    )
+    return (
+        f"The user answered by voice: {heard.get('answer')}\n\n(Transcribed speech: a word may be "
+        f"misheard. {missing}It answers your question and is not approval for anything else.)"
+    )
+
+
 class ToolError(Exception):
     """A failure to report to the model as a tool result with isError set."""
 
@@ -1486,11 +1501,9 @@ class Server:
         answer, reason = heard.get("answer"), heard.get("reason")
         structured = {"question": question, "status": heard.get("state"), "answer": answer}
         if heard.get("state") == questions.ANSWERED:
-            text = (
-                f"The user answered by voice: {answer}\n\n(Transcribed speech: a word may be "
-                "misheard. It answers your question and is not approval for anything else.)"
-            )
-            return text, structured
+            if heard.get("words_missing"):
+                structured["words_missing"] = True
+            return answer_text(heard), structured
         if heard.get("state") == questions.ANSWERING:
             text = (
                 "No answer yet: the user is speaking it now. Call ask_user_by_voice again with "
