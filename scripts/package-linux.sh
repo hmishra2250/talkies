@@ -117,6 +117,7 @@ printf '%s\n' "$VERSION" > "$SITE/talkies/BUILD"
 source "$REPO/scripts/trim-site-packages.sh"
 trim_site_packages "$SITE"
 stub_gpl_encoders "$SITE"
+forget_build_machine "$STAGED" "$PREFIX/python"
 # The python executable has the interpreter linked in; nothing loads the shared copy (32 MB).
 # The dependencies' own commands go too: Talkies runs as /usr/bin/talkies.
 rm -f "$STAGED/lib/libpython$PY_VERSION.so"* "$STAGED/lib/libpython3.so" \
@@ -161,8 +162,7 @@ EOF
   -s "$ROOT" -p / "$STDLIB" >/dev/null ||
   echo "Some files weren't compiled: they are compiled when imported instead" >&2
 
-find "$SITE" -name direct_url.json -delete  # the wheel's build path, nothing else reads it
-if leaks="$(grep -rlI "$BUILD" "$ROOT" 2>/dev/null | head -5)" && [[ -n "$leaks" ]]; then
+if leaks="$(names_build_machine "$ROOT" "$BUILD" "$SOURCE_PREFIX")"; then
   printf 'Files still naming the build folder:\n%s\n' "$leaks" >&2
   exit 1
 fi

@@ -141,6 +141,34 @@ def test_a_pyav_without_the_gpl_encoders_is_left_as_it_is(tmp_path) -> None:
     assert (result.returncode, result.stdout) == (0, "")
 
 
+@pytest.mark.skipif(shutil.which("perl") is None, reason="needs perl")
+def test_a_package_does_not_name_the_machine_it_was_built_on(tmp_path) -> None:
+    home = "/Users/someone/.local/share/uv/python/cpython-3.12.16-macos-aarch64-none"
+    library = tmp_path / "python/lib/python3.12"
+    (library / "site-packages/talkies_local-0.1.0.dist-info").mkdir(parents=True)
+    built = library / "_sysconfigdata__darwin_darwin.py"
+    built.write_text(f'x = {{"BINDIR": "{home}/bin", "LDFLAGS": "-L{home}/lib -L/opt/lib"}}\n')
+    note = library / "site-packages/talkies_local-0.1.0.dist-info/direct_url.json"
+    note.write_text(f'{{"url": "file://{home}/talkies.whl"}}')
+    (library / "clean.py").write_text("x = 1\n")
+
+    def bash(asked: str) -> subprocess.CompletedProcess[str]:
+        command = ["bash", "-c", f'set -euo pipefail; source "$1"; {asked}', "-", SCRIPT, tmp_path]
+        return subprocess.run(command, capture_output=True, text=True)
+
+    look = 'names_build_machine "$2" /nowhere /Users/someone'
+    before = bash(look)
+    assert before.returncode == 0 and set(before.stdout.split()) == {str(built), str(note)}
+    assert bash('forget_build_machine "$2/python" /opt/talkies/python').returncode == 0
+    after = (
+        '{"BINDIR": "/opt/talkies/python/bin", "LDFLAGS": "-L/opt/talkies/python/lib -L/opt/lib"}'
+    )
+    assert built.read_text() == f"x = {after}\n"
+    assert not note.exists()
+    gone = bash(look)
+    assert gone.returncode != 0 and gone.stdout == ""
+
+
 @pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
 def test_trimming_refuses_a_folder_without_talkies(tmp_path) -> None:
     (tmp_path / "rich").mkdir()

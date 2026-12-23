@@ -134,6 +134,7 @@ rm -f "$BUILD/python/lib/libpython$PY_VERSION.dylib" "$site/config-$PY_VERSION-d
 rm -rf "$site/pydoc_data"
 trim_site_packages "$site/site-packages"
 MACOSX_DEPLOYMENT_TARGET="$MIN_MACOS" stub_gpl_encoders "$site/site-packages"
+forget_build_machine "$BUILD/python" "/Applications/Talkies.app/$PYREL"
 "$PY" -I -B scripts/licences.py "$site/site-packages" "$BUILD/THIRD-PARTY-LICENCES.txt"
 # Which build this is (talkies.build(), `talkies --version`).
 printf '%s\n' "$BUILD_ID" > "$site/site-packages/talkies/BUILD"
@@ -189,6 +190,9 @@ step "Bytecode, compiled once (the signed bundle is never written to)"
 "$PY" -I -W ignore -m compileall -q -f -j 0 --invalidation-mode unchecked-hash \
   -s "$STAGE" -p /Applications "$APP/$PYREL/lib" >/dev/null ||
   printf 'compileall skipped some files (they are compiled when imported instead)\n'
+if leaks="$(names_build_machine "$APP" "$BUILD" "$PYTHON_HOME")"; then
+  die "these files name the folder they were built in: $leaks"
+fi
 
 step "Every module Talkies runs still imports from the trimmed bundle"
 mkdir -p "$BUILD/home"
