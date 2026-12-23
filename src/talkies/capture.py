@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any, BinaryIO, Protocol
 
 from . import systap
-from .audio import SYSTEM_AUDIO_PIPE, AudioError, AudioRecorder
+from .audio import SYSTEM_AUDIO_PIPE, AudioError, AudioRecorder, NoCallSound
 from .platform import IS_MACOS
 from .wavparts import UNKNOWN_SIZE
 
@@ -535,7 +535,7 @@ class PyAVRecorder(AudioRecorder):
             microphone.opened(None if monitor else OPEN_SECONDS)
             if monitor == SYSTEM_AUDIO_PIPE:
                 if tap is None or tap.stdout is None:
-                    raise AudioError("The system audio helper has no output")
+                    raise NoCallSound("The system audio helper has no output")
                 began = functools.partial(systap.began, tap)
                 sources.append(PipeSource(tap.stdout, sample_rate=rate, began=began))
             elif monitor:

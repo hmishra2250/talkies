@@ -34,7 +34,13 @@ REFUSAL_SECONDS = 0.15
 
 
 class AudioError(RuntimeError):
-    pass
+    pill = "Check microphone"  # beside "Can’t record", in the little room the pill has
+
+
+class NoCallSound(AudioError):
+    """There is nothing to record the other side of a call from."""
+
+    pill = "No speaker sound"
 
 
 class FfmpegMissing(AudioError):
@@ -42,6 +48,7 @@ class FfmpegMissing(AudioError):
     chose it needs it, so the way back is said first."""
 
     title = "The ffmpeg program isn’t installed"  # a notification's, instead of "went wrong"
+    pill = "Install ffmpeg"
 
     def __init__(self) -> None:
         super().__init__(
@@ -608,7 +615,7 @@ class AudioRecorder:
                 self.monitor = None if IS_MACOS else monitor
                 self._checked_at, self._call_moved = time.monotonic(), False
             if not monitor:
-                raise AudioError(
+                raise NoCallSound(
                     "Meeting recording needs the speaker audio: install the Xcode Command Line "
                     "Tools (xcode-select --install) on macOS 14.2 or later, or install BlackHole "
                     "and route your output through it."
