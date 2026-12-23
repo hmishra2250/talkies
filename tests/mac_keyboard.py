@@ -48,6 +48,8 @@ class FakeMac:
         self.arrived = threading.Condition(self.lock)
         self.session = {"kCGSSessionOnConsoleKey": True}
         self.asked: list[str] = []
+        self.busy_until = 0.0  # no program gets to run before this
+        self.stamp_unit = 1e-9  # what macOS counts an event's time in, in seconds
 
     # ---- the user --------------------------------------------------------------------------
 
@@ -83,6 +85,10 @@ class FakeMac:
                     self.waiting.append((tap, {"type": BY_TIMEOUT}))
             self.arrived.notify_all()
 
+    def busy(self, seconds: float) -> None:
+        """The computer has no time for Talkies: what the user does waits to be read."""
+        self.busy_until = time.monotonic() + seconds
+
     # ---- macOS -----------------------------------------------------------------------------
 
     def flags(self) -> int:
@@ -95,6 +101,7 @@ class FakeMac:
 
     def _send(self, event: dict) -> None:
         number = event.get("code", event.get("button", 0))
+        event["stamp"] = int(time.monotonic() / self.stamp_unit)
         for tap in self.live():
             heard = tap.enabled and tap.mask & (1 << event["type"])
             if heard and (tap.level, tap.option) not in self.deaf_levels:
@@ -112,6 +119,9 @@ class FakeMac:
         with self.lock:
             if not self.waiting:
                 self.arrived.wait(seconds)
+        while (left := self.busy_until - time.monotonic()) > 0:
+            time.sleep(left)
+        with self.lock:
             batch, self.waiting = list(self.waiting), deque()
         for tap, event in batch:
             if tap.gone:
@@ -174,6 +184,7 @@ class FakeMac:
             CFRunLoopStop=lambda _loop: mac.wake(),
             CFRunLoopRunInMode=lambda _mode, seconds, _once: mac.serve(seconds),
             CGEventGetIntegerValueField=lambda event, field: event.get(names[field], 0),
+            CGEventGetTimestamp=lambda event: event.get("stamp", 0),
             CGEventGetFlags=lambda event: event.get("flags", 0),
             CGEventSourceFlagsState=flags_state,
             CGEventSourceKeyState=lambda _state, code: code in mac.down,

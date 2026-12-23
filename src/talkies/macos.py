@@ -341,6 +341,9 @@ class MacHotkeyListener(HotkeyListener):
         # keycode -> whether its key-down was queued, for swallowed keys awaiting key-up.
         self._swallowed: dict[int, bool] = {}
         self._button_held = ""  # the talk button while it is down (Mouse_Back)
+        self._moved: float | None = None  # when the key being read moved
+        self._latest = 0.0  # the last such moment
+        self._known_on = 0.0  # when the tap was last seen to be on
 
     @property
     def tap_error(self) -> str | None:
@@ -432,7 +435,14 @@ class MacHotkeyListener(HotkeyListener):
         elif isinstance(event, str):
             self._emit([HotkeyAction(event, time.monotonic())])
         elif event is not None:
+            late = time.monotonic() - event.when
+            if late >= LATE_SECONDS and event.kind == KEY_PRESS and self._talks(event):
+                LOG.warning("The talk key was heard %.1f s late: this Mac is very busy", late)
             self._handle_event(event)
+
+    def _talks(self, event: KeyEvent) -> bool:
+        names = {event.key, f"keycode:{event.keycode}"}
+        return bool(names & (self._hold_tokens | {self.machine.talk_button}))
 
     def _on_event(self, event_type: int, keycode: int, flags: int, autorepeat: bool) -> bool:
         """Queue a tap event; return True when the event must be swallowed.
@@ -470,6 +480,15 @@ class MacHotkeyListener(HotkeyListener):
                     self._swallowed[keycode] = False
                     self._events.put("decline_question")
                     return True
+                if (
+                    not autorepeat
+                    and keycode == self._cancel_keycode
+                    and not flags & _SHORTCUT_FLAGS
+                    and self.held_up()
+                ):
+                    # A dictation the pill asks where to paste: Esc leaves it in History. The app
+                    # gets the Esc too, since the user may be in the middle of something there.
+                    self._events.put("leave_held")
                 if (
                     not autorepeat
                     and (flags & _SHORTCUT_FLAGS) in self._transform_keys.get(keycode, ())
@@ -552,7 +571,21 @@ class MacHotkeyListener(HotkeyListener):
             self._down_tokens.update((name, f"keycode:{keycode}"))
         else:
             self._down_tokens.difference_update((name, f"keycode:{keycode}"))
-        self._events.put(KeyEvent(kind, name, time.monotonic(), keycode))
+        self._events.put(KeyEvent(kind, name, self._moment(), keycode))
+
+    def _moment(self) -> float:
+        """When the key moved that is being read, or now for what no event told."""
+        return time.monotonic() if self._moved is None else self._moved
+
+    def _reading(self, stamp: int) -> None:
+        """The event about to be read moved a key at ``stamp``. On a busy Mac that can be a while
+        ago, and a hold read in one go with its release would pass for a tap."""
+
+        now = time.monotonic()
+        moved = mac_keys.moment(stamp, now)
+        # Never before what was already queued (a release found by asking has the time it was
+        # found), or a press could seem to come before the one it follows.
+        self._moved = self._latest = max(moved, min(self._latest, now))
 
     def _on_button(self, event_type: int, number: int) -> bool:
         """Queue the talk button's press or release; True when the app must not see it (a
@@ -563,14 +596,14 @@ class MacHotkeyListener(HotkeyListener):
             if number != _BUTTON_NUMBERS[self._button_held]:
                 return False
             name, self._button_held = self._button_held, ""
-            self._events.put(KeyEvent(KEY_RELEASE, name, time.monotonic()))
+            self._events.put(KeyEvent(KEY_RELEASE, name, self._moment()))
             return True
         if event_type != _BUTTON_DOWN or name is None or number != _BUTTON_NUMBERS[name]:
             return False
         if self._capture_state == "waiting":
             return False
         self._button_held = name
-        self._events.put(KeyEvent(KEY_PRESS, name, time.monotonic()))
+        self._events.put(KeyEvent(KEY_PRESS, name, self._moment()))
         return True
 
     # ---- keys let go unheard ------------------------------------------------------------
@@ -688,6 +721,7 @@ class MacHotkeyListener(HotkeyListener):
             source = Quartz.CFMachPortCreateRunLoopSource(None, self._tap, 0)
             Quartz.CFRunLoopAddSource(self._tap_run_loop, source, Quartz.kCFRunLoopCommonModes)
             Quartz.CGEventTapEnable(self._tap, True)
+            self._known_on = time.monotonic()
             if served:
                 self._after_gap()
             served = True
@@ -709,9 +743,11 @@ class MacHotkeyListener(HotkeyListener):
             if not quartz.CGEventTapIsEnabled(self._tap):
                 quartz.CGEventTapEnable(self._tap, True)
                 if not quartz.CGEventTapIsEnabled(self._tap):
-                    LOG.warning("macOS turned the key event tap off: making it again")
+                    self._log_off("macOS turned the key event tap off: making it again")
                     return
+                self._log_off("macOS had turned the key event tap off: on again")
                 self._after_gap()
+            self._known_on = time.monotonic()
             self._let_go(self._watch.look(self._held()))
             self._check_hearing(quartz)
             now = time.monotonic()
@@ -721,6 +757,13 @@ class MacHotkeyListener(HotkeyListener):
                     LOG.info("What macOS allows Talkies changed: making the key event tap again")
                     self._weakest = 0
                     return
+
+    def _log_off(self, what: str) -> None:
+        """Keys pressed in that time weren't heard, unless _after_gap found them still down."""
+
+        now = time.monotonic()
+        LOG.warning("%s, after at most %.1f s", what, now - self._known_on)
+        self._known_on = now
 
     def _better_tap_allowed(self) -> bool:
         """What Talkies may control has changed since the tap was made (an active tap whose
@@ -760,6 +803,12 @@ class MacHotkeyListener(HotkeyListener):
             if event_type in (_TAP_DISABLED_BY_TIMEOUT, _TAP_DISABLED_BY_USER_INPUT):
                 if self._tap is not None:
                     quartz.CGEventTapEnable(self._tap, True)
+                    late = event_type == _TAP_DISABLED_BY_TIMEOUT
+                    self._log_off(
+                        "macOS had turned the key event tap off"
+                        + (", as Talkies didn't answer in time" if late else "")
+                        + ": on again"
+                    )
                     try:
                         self._after_gap()
                     except Exception:
@@ -767,6 +816,7 @@ class MacHotkeyListener(HotkeyListener):
                 return event
             try:
                 self._hear()
+                self._reading(quartz.CGEventGetTimestamp(event))
                 # Our own Command+V paste must reach the app untouched.
                 if (
                     quartz.CGEventGetIntegerValueField(event, _TAP_FIELD_SOURCE_PID)
@@ -788,6 +838,8 @@ class MacHotkeyListener(HotkeyListener):
             except Exception:
                 LOG.exception("Could not read a key event")
                 return event
+            finally:
+                self._moved = None
             return None if swallow else event
 
         mask = (
@@ -838,6 +890,7 @@ class MacHotkeyListener(HotkeyListener):
 # firing. A session tap is too late for that: the picker opens even when the event is dropped. An
 # active tap ("Default") needs Accessibility; one that only listens needs Input Monitoring.
 _TAPS = (("HID", "Default"), ("Session", "Default"), ("Session", "ListenOnly"))
+LATE_SECONDS = 0.5  # a talk key heard this long after it moved is worth a line in the log
 _RELEASE_UNKNOWN = "release_unknown"  # queued by the tap thread for the listener's
 _BUTTON_CODE = 1000  # mouse buttons among keycodes: this plus the button's number
 

@@ -784,6 +784,8 @@ class HotkeyListener:
         self._told = ""
         # Whether a coding agent's question is up, which Esc declines on the Mac (questions.py).
         self.question_up: Callable[[], bool] = lambda: False
+        # Whether a dictation waits on the pill to be pasted, which Esc leaves in History (Mac).
+        self.held_up: Callable[[], bool] = lambda: False
 
     @property
     def running(self) -> bool:

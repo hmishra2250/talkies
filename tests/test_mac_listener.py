@@ -13,6 +13,7 @@ from mac_keyboard import (
     FLAGS_CHANGED,
     FN,
     KEY_DOWN,
+    NOTE_N,
     OPTION_R,
     SPACE,
     FakeMac,
@@ -172,6 +173,62 @@ def test_a_tap_that_will_not_come_back_on_is_made_again(mac, listen):
     assert eventually(lambda: len(mac.taps) == 2 and listener.running)
     mac.press(FN)
     assert eventually(lambda: said == ["start"])
+
+
+# ---- a Mac too busy to run Talkies at once ----------------------------------------------------
+
+
+@pytest.mark.parametrize("unit", [1e-9, 125 / 3 * 1e-9])  # nanoseconds, or Apple silicon's ticks
+def test_keys_heard_late_are_timed_by_when_they_were_pressed(mac, listen, unit):
+    mac.stamp_unit = unit
+    listener, said = listen()
+    mac.busy(0.8)
+    for wait in (0.4, 0.4):  # held twice for 0.35 s: no tap, and no double tap
+        mac.press(FN)
+        time.sleep(wait - 0.05)
+        mac.release(FN)
+        time.sleep(0.05)
+    assert eventually(lambda: said == ["start", "stop", "start", "stop"])
+    assert not listener.machine.recording
+
+
+def test_a_double_tap_heard_late_still_begins_hands_free(mac, listen):
+    listener, said = listen()
+    mac.press(FN)
+    time.sleep(0.05)
+    mac.release(FN)
+    mac.busy(0.6)  # the second tap is read long after the time for one is over
+    time.sleep(0.05)
+    mac.press(FN)
+    time.sleep(0.05)
+    mac.release(FN)
+    # The first tap looked held while its release waited to be read, so it recorded a moment.
+    assert eventually(lambda: said == ["start", "stop", "start"])
+    assert listener.machine.locked
+
+
+def test_a_talk_key_heard_late_is_logged_and_no_other_key_is(mac, listen, caplog):
+    caplog.set_level("INFO", "talkies")
+    listen()
+    mac.busy(0.7)
+    mac.press(NOTE_N)
+    mac.release(NOTE_N)
+    mac.press(FN)
+    assert eventually(lambda: "heard" in caplog.text)
+    late = [r.message for r in caplog.records if "late" in r.message]
+    assert len(late) == 1 and late[0].startswith("The talk key was heard 0.")
+
+
+@pytest.mark.parametrize("tells", [True, False])
+def test_the_log_says_how_long_the_tap_was_off(mac, listen, caplog, tells):
+    caplog.set_level("INFO", "talkies")
+    listen()
+    mac.busy(0.4)
+    mac.tap_off(tells=tells)
+    assert eventually(lambda: "event tap off" in caplog.text)
+    (said,) = [r.getMessage() for r in caplog.records if "event tap off" in r.message]
+    assert "at most 0.4" in said or "at most 0.5" in said
+    assert ("didn't answer in time" in said) is tells
 
 
 # ---- permissions given and taken while Talkies runs ------------------------------------------

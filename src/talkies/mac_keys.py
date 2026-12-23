@@ -34,6 +34,24 @@ _SIDES = {
 }
 
 
+_TICK_SECONDS = 125 / 3 * 1e-9  # Apple silicon's own clock, 24 million a second
+_LONGEST_WAIT = 30.0  # an event older than this has a stamp that means something else
+
+
+def moment(stamp: int, now: float) -> float:
+    """When an event's key moved, on time.monotonic()'s clock, from macOS's stamp for it.
+
+    Apple calls the stamp roughly the nanoseconds since the Mac started; whether that is so on
+    every Mac or it counts the processor's ticks isn't documented, so whichever gives a moment
+    just past is taken. ``now`` when neither does (an event some program made has no stamp).
+    """
+
+    for unit in (1e-9, _TICK_SECONDS):
+        if 0 <= now - stamp * unit <= _LONGEST_WAIT:
+            return stamp * unit
+    return now
+
+
 def modifier_down(flags: int, shared: int, side: int) -> bool:
     """Whether one side's modifier is down in ``flags``: with the other side held, only the
     side's own bit tells; flags without any side's bit are believed for either."""
