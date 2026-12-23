@@ -957,6 +957,7 @@ class TalkiesService:
             )
         self._last_audio_prune = time.monotonic()
         self._last_left_prune = float("-inf")
+        self._search_thread: threading.Thread | None = None  # ready_search_if_idle
         self.active: ActiveRecording | None = None
         # Held by whatever must have Talkies to itself: a recording being finished, a retry, a
         # setting being changed. Most requests are refused while it is held ("Talkies is busy").
@@ -1622,6 +1623,26 @@ class TalkiesService:
             threading.Thread(
                 target=outbound.prune, args=(days,), name="talkies-left-prune", daemon=True
             ).start()
+
+    def ready_search_if_idle(self) -> None:
+        """Titles, names and notes made ready for History's search, those of a whole history
+        after an update. On a thread of its own, as the loop also takes the shortcuts' requests."""
+
+        thread = self._search_thread
+        if not self.store.about_left or not self._model_idle() or (thread and thread.is_alive()):
+            return
+        self._search_thread = threading.Thread(
+            target=self._ready_search, name="talkies-search", daemon=True
+        )
+        self._search_thread.start()
+
+    def _ready_search(self) -> None:
+        try:
+            while self._model_idle() and self.store.fill_about():
+                time.sleep(0.05)  # whoever else has something to save goes first
+        except Exception as exc:  # noqa: BLE001 - History is still searched by its words
+            LOG.warning("Reading titles and notes for History's search stopped: %s", exc)
+            self.store.about_left = False  # until a search finds some left
 
     @property
     def idle(self) -> bool:
@@ -8830,6 +8851,7 @@ class Daemon:
             ("Stopping the shadow editor", service.shadow.stop_if_idle),
             ("Reading meetings to find them by meaning", service.meaning.tick),
             ("Clearing what was deleted from History before", service.remains.tick),
+            ("Reading titles and notes for History's search", service.ready_search_if_idle),
             ("Looking for an update", service.updates.check_if_due),
             ("Switching to the downloaded speech model", service.switch_to_downloaded_model),
             ("Checking the recording", service.check_recording),

@@ -19,6 +19,7 @@ JOBS = (
     "shadow.stop_if_idle",
     "meaning.tick",
     "remains.tick",
+    "ready_search_if_idle",
     "updates.check_if_due",
     "switch_to_downloaded_model",
     "check_recording",

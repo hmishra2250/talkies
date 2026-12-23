@@ -26,6 +26,7 @@ from . import (
     earlier_text,
     exports,
     files,
+    found,
     gnome_window,
     notefile,
     outbound,
@@ -329,11 +330,20 @@ class _DashboardContext:
                 raise DashboardError(HTTPStatus.BAD_REQUEST, "Not a date: before_at") from None
             filters["before_at"] = before_at
         rows = self.store.search(
-            limit=limit + 1, query=query, status=status, before_id=before_id, **filters
+            limit=limit + 1,
+            query=query,
+            status=status,
+            before_id=before_id,
+            about=True,
+            **filters,
         )
         has_more = len(rows) > limit
         rows = rows[:limit]
         items = [_normalise_transcript(row) for row in rows]
+        if query:
+            # Only the rows sent are read for this, not all the search looked through.
+            for item in items:
+                item["found"] = found.found(item, query)
         return {
             "items": items,
             "count": len(items),
