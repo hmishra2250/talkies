@@ -6,7 +6,9 @@ What must hold, whatever happens:
 - one recording at a time, and one transcription at a time, never with a model already let go;
 - a start is refused only because something records already, or the microphone didn't open;
 - dictations are pasted in the order they were spoken;
-- every recording with sound in it ends in History, once.
+- every recording with sound in it ends in History, once;
+- no two threads can wait for each other's locks: whatever is waited for with a lock held is never
+  held, by anyone, while waiting for that lock.
 
 The threads are real, so a seed repeats what is asked, not how the threads meet.
 """
@@ -28,6 +30,53 @@ from talkies.capture import WavWriter
 
 REQUESTS = 60
 KEY = {"source": "hotkey"}
+
+
+class Watched:
+    """A lock that notes which others were held by whoever waited for it."""
+
+    held = threading.local()
+
+    def __init__(self, name: str, lock, order: set[tuple[str, str]]) -> None:
+        self.name, self.lock, self.order = name, lock, order
+
+    def mine(self) -> list[str]:
+        self.held.names = getattr(self.held, "names", [])
+        return self.held.names
+
+    def acquire(self, blocking: bool = True, timeout: float = -1) -> bool:
+        if blocking and self.name not in self.mine():
+            self.order.update((other, self.name) for other in self.mine())
+        taken = self.lock.acquire(blocking, timeout)
+        if taken:
+            self.mine().append(self.name)
+        return taken
+
+    def release(self) -> None:
+        self.lock.release()
+        self.mine().remove(self.name)
+
+    def locked(self) -> bool:
+        return self.lock.locked()
+
+    def __enter__(self) -> bool:
+        return self.acquire()
+
+    def __exit__(self, *_exc) -> None:
+        self.release()
+
+
+def in_circles(order: set[tuple[str, str]]) -> list[str]:
+    """The locks that can be waited for in a circle."""
+
+    left = set(order)
+    while True:
+        waited_for = {second for _first, second in left}
+        waiting = {first for first, _second in left}
+        kept = {(one, two) for one, two in left if one in waited_for and two in waiting}
+        if kept == left:
+            return sorted({name for pair in left for name in pair})
+        left = kept
 
 
 class Microphone:
@@ -98,8 +147,12 @@ class World:
         talkies.recorder, talkies.transcriber = Microphone(self), Model(self)
         monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
         monkeypatch.setattr("talkies.daemon.PILL_BACK_SECONDS", 0.01)
-        monkeypatch.setattr(talkies, "_use_new_model", self.new_model)
+        monkeypatch.setattr(talkies, "_replace_transcriber", self.new_model)
         monkeypatch.setattr(talkies, "_speech_key", lambda: self.chosen)
+        self.order: set[tuple[str, str]] = set()
+        for name in ("operation", "capture", "pill", "model", "meeting"):
+            lock = getattr(talkies, f"_{name}_lock")
+            setattr(talkies, f"_{name}_lock", Watched(name, lock, self.order))
         inject = talkies.injector.inject
 
         def paste(text: str, **how):
@@ -108,10 +161,11 @@ class World:
 
         talkies.injector.inject = paste
 
-    def new_model(self) -> None:
+    def new_model(self) -> Model:
         self.models += 1
-        self.talkies._retired.append(self.talkies.transcriber)
-        self.talkies.transcriber = Model(self)
+        old, self.talkies.transcriber = self.talkies.transcriber, Model(self)
+        self.talkies._built_for = self.chosen
+        return old
 
     # ---- what is asked ---------------------------------------------------------------------------
 
@@ -139,6 +193,12 @@ class World:
         self.chosen += 1
         self.talkies._speech_changed()
 
+    def downloaded(self) -> None:
+        """The window asks whether the model is there, and it has just come."""
+
+        self.talkies._model_ready, self.talkies._model_checked = False, float("-inf")
+        self.talkies.model_ready()
+
     def change_setting(self) -> None:
         self.talkies.handle(
             {"command": "set_option", "key": "sound_cues", "value": self.random.random() < 0.5}
@@ -160,6 +220,7 @@ class World:
             "hands_free": (lambda: self.end("hands_free"), 1),
             "loop": (self.loop, 4),
             "change model": (self.change_model, 3),
+            "downloaded": (self.downloaded, 2),
             "change setting": (self.change_setting, 2),
             "retry": (self.retry, 1),
         }
@@ -177,6 +238,7 @@ class World:
         assert eventually(lambda: talkies.idle, 20), "something never ended"
         assert not talkies._finishing and talkies.recorder.path is None
         assert not self.wrong, self.wrong
+        assert not in_circles(self.order), f"could wait for each other: {sorted(self.order)}"
         rows = talkies.store.recent(1000)
         kept = []
         for row in rows:
@@ -187,6 +249,11 @@ class World:
         assert not missing, f"not in History: {sorted(missing)}"
         assert len(kept) == len(set(kept)), f"twice in History: {sorted(map(str, kept))}"
         assert self.pasted == sorted(self.pasted), f"pasted out of order: {self.pasted}"
+
+
+def test_a_circle_is_seen() -> None:
+    assert in_circles({("a", "b"), ("b", "c"), ("d", "a")}) == []
+    assert in_circles({("a", "b"), ("b", "c"), ("c", "a"), ("c", "d")}) == ["a", "b", "c"]
 
 
 @pytest.mark.parametrize("seed", range(12))

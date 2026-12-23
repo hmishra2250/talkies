@@ -182,6 +182,79 @@ def test_a_new_recording_does_not_swap_the_model_under_the_one_being_transcribed
     assert old.closed and not new.closed
 
 
+def test_a_key_pressed_as_an_idle_model_is_let_go_records_with_the_new_one(
+    talkies, monkeypatch
+) -> None:
+    old, new = talkies.transcriber, Engine("new")
+    new.go.set()
+    pressed = threading.Thread(target=talkies.begin, args=(START,))
+
+    def replaced():
+        pressed.start()  # after the look at what is under way, before the new one is in place
+        time.sleep(0.1)
+        talkies.transcriber = new
+        return old
+
+    monkeypatch.setattr(talkies, "should_release_model", lambda _now=None: True)
+    monkeypatch.setattr(talkies, "_replace_transcriber", replaced)
+    heard = []
+    monkeypatch.setattr(talkies, "_start_words", lambda _active: heard.append(talkies.transcriber))
+    assert talkies.release_idle_model()
+    pressed.join(10)
+    assert heard == [new] and talkies.active is not None
+    talkies.begin(STOP)
+    assert eventually(lambda: talkies.pasted == ["new words 1"])
+
+
+def test_a_key_pressed_as_a_downloaded_model_is_put_to_use_does_not_hang(
+    talkies, monkeypatch
+) -> None:
+    old, looking = talkies.transcriber, talkies.model_ready
+    at_the_model = threading.Event()
+
+    def replaced():  # Settings or the window looked whether the model is here, and it is
+        pressed.start()
+        assert at_the_model.wait(5)
+        time.sleep(0.1)
+        talkies.transcriber = Engine("new")
+        return old
+
+    def ready(*now):
+        if threading.current_thread() is pressed:
+            at_the_model.set()
+        return looking(*now)
+
+    pressed = threading.Thread(target=talkies.begin, args=(START,), daemon=True)
+    monkeypatch.setattr(talkies, "model_ready", ready)
+    monkeypatch.setattr(talkies, "_replace_transcriber", replaced)
+    talkies._model_ready, talkies._model_checked = False, float("-inf")
+    window = threading.Thread(target=ready, daemon=True)
+    window.start()
+    window.join(5)
+    pressed.join(5)
+    hung = window.is_alive() or pressed.is_alive()
+    if hung:  # or the test itself would never end
+        talkies._capture_lock, talkies.active = threading.RLock(), None
+    assert not hung
+    talkies.transcriber.go.set()
+
+
+def test_the_wait_for_its_turn_is_not_counted_as_transcribing(talkies) -> None:
+    dictate(talkies)
+    dictate(talkies)
+    time.sleep(0.4)
+    talkies.transcriber.go.set()
+    assert eventually(lambda: talkies.idle)
+    second, first = (
+        json.loads(talkies.store.get(row["id"])["metadata_json"])["timing"]
+        for row in talkies.store.recent(2)
+    )
+    assert "queued" not in first and second["queued"] >= 0.3 > second["transcribe"]
+    for timing in (first, second):
+        parts = sum(seconds for part, seconds in timing.items() if part != "total")
+        assert parts == pytest.approx(timing["total"], abs=0.25)
+
+
 def test_a_new_recording_leaves_the_counts_of_the_one_before(talkies) -> None:
     engine = talkies.transcriber
     talkies.handle(START)

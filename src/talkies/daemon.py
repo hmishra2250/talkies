@@ -829,7 +829,8 @@ class TalkiesService:
         self._operator: int | None = None  # the thread that holds it for a request or a finish
         # Held for as long as it takes to start the recorder or to stop it, and to change
         # ``active``. Those don't need the operation lock: a key pressed while the last words are
-        # transcribed records at once. With both, the operation lock is taken first.
+        # transcribed records at once. With both, the operation lock is taken first; the locks
+        # about the models are taken after this one, and never held while waiting for it.
         self._capture_lock = threading.RLock()
         self._pill_lock = threading.Lock()  # between looking at ``active`` and the pill
         self._turns = turns.Turns(self._operating)
@@ -1123,14 +1124,21 @@ class TalkiesService:
         return not busy and not warming
 
     def _close_retired(self) -> None:
-        """Let go of replaced transcribers (v2 holds about 2 GB on the GPU) once they are idle."""
+        """Let go of replaced transcribers (v2 holds about 2 GB on the GPU) once they are idle:
+        now, or when the service's loop asks again."""
 
         if not self._retired or not self._model_idle():
             return
-        with self._capture_lock:  # so that no recording begins with one of them
+        # Under the capture lock, so that no recording begins with one of them. Never waited for:
+        # model_ready() gets here with _model_lock held, which a start waits for.
+        if not self._capture_lock.acquire(blocking=False):
+            return
+        try:
             if not self._model_idle():
                 return
             retired, self._retired = self._retired, []
+        finally:
+            self._capture_lock.release()
         for old in retired:
             try:
                 old.close()
@@ -2811,7 +2819,8 @@ class TalkiesService:
             if isinstance(capture, dict):  # no audio at all, which History says
                 self._let_go(active, cancelled=cancelled)
                 return capture
-            if self._finishing[0] is not active or self._operation_lock.locked():
+            run.queued = self._finishing[0] is not active or self._operation_lock.locked()
+            if run.queued:
                 self._say({"kind": "work", "message": "Transcribing"})  # once it is its turn
             return self._turns.add(lambda: self._finish_recording(run, capture))
 

@@ -68,6 +68,12 @@ class Finish:
     keeps_audio: bool = field(init=False)
     clock: float = field(default_factory=time.perf_counter)  # when the key was let go
     timing: dict[str, float] = field(default_factory=dict)  # seconds each part took
+    queued: bool = False  # another recording was being finished, or a request was under way
+
+    def since_last(self) -> float:
+        """Seconds since the key was let go that no part has yet, so the parts add up."""
+
+        return time.perf_counter() - self.clock - sum(self.timing.values())
 
     def __post_init__(self) -> None:
         behavior = self.service.config.behavior
@@ -152,6 +158,8 @@ def finish(run: Finish, capture: Capture) -> Response:
     and paste."""
 
     cancelled, profile = run.cancelled, run.profile
+    if run.queued:
+        run.timing["queued"] = run.since_last()  # its turn has come
     heard = recognise(run, capture).noting(**modes.kept(run.active.chosen))
     words = normalise(run, heard, profile)
     edited = edit_by_voice(run, capture, words, profile)
@@ -264,7 +272,7 @@ def stop_capture(run: Finish, *, at_once: bool = False) -> Capture | Response:
     active.recorded = recorded  # for a spoken edit kept unedited (_keep_unedited)
     if active.speakers is not None:
         active.speakers.hear_the_rest()  # while the last words are transcribed
-    run.timing["audio"] = time.perf_counter() - run.clock
+    run.timing["audio"] = run.since_last()
     return Capture(path, recorded, endings)
 
 
@@ -314,7 +322,7 @@ def recognise(run: Finish, capture: Capture) -> Words:
             if not active.model_notice:  # it couldn't load once the meeting began
                 LOG.warning("Meeting model: %s", notice)
                 run.notify("Transcribed this meeting with dictation’s model", notice)
-        run.timing["transcribe"] = time.perf_counter() - run.clock - run.timing["audio"]
+        run.timing["transcribe"] = run.since_last()
         take_stats = getattr(engine, "take_stats", None)
         if active.mode == "dictation" and take_stats is not None:
             taken = take_stats()
@@ -639,13 +647,7 @@ def deliver(run: Finish, words: Words, transcript_id: int) -> Delivery:
         service.store.set_status(transcript_id, "failed")
         LOG.warning("Injection failed: %s", delivery.error)
         run.notify("Couldn’t paste", f"Saved in History. {delivery.error}", urgency="critical")
-    run.timing["paste"] = (
-        time.perf_counter()
-        - run.clock
-        - run.timing["audio"]
-        - run.timing["transcribe"]
-        - run.timing.get("transform", 0.0)
-    )
+    run.timing["paste"] = run.since_last()
     return delivery
 
 

@@ -250,7 +250,7 @@ def test_the_key_let_go_on_the_last_syllable_keeps_it(talkies) -> None:
     assert 0.3 <= talkies.recorder.stopped - began < 1.5  # it went on talking: the longest wait
     row = talkies.store.get(answer["transcript_id"])
     timing = json.loads(row["metadata_json"])["timing"]
-    assert 0.3 <= timing["last_word"] <= timing["audio"]
+    assert timing["last_word"] >= 0.3 and timing["last_word"] + timing["audio"] <= timing["total"]
     restored = talkies.cues.index("restore")
     assert talkies.cues[restored:] == ["restore", "stop"]
 
