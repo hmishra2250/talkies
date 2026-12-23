@@ -182,12 +182,13 @@ has a question: whether to use names from the folder the project is in ("Use nam
 You can allow the folder, that project only, or neither. Until then Talkies only looks whether there
 is a repository, and reads no names. Projects in Documents, Desktop or Downloads are never asked
 about; add such a folder by hand on the same page. What an allowed folder gives is the names git
-tracks: files, folders, branches, and the packages listed in `package.json`,
-`pyproject.toml`, `Cargo.toml` or `requirements.txt`. **Those, and names inside the code**, chosen
-for a folder on the same page, is a second step: Talkies then opens the source files too, for the
-names of functions, classes and variables. Ignored files, links, `.env` and files that look as if
-they hold a secret are never opened. The names stay on this computer, one private file for each
-project, until you press **Delete them** or take the folder back.
+tracks: files, folders, branches, and the packages listed in `package.json`, `pyproject.toml`,
+`Cargo.toml` or `requirements.txt`. **Those, and names inside the code**, chosen for a folder on the
+same page, is a second step: Talkies then opens the source files too, for the names of functions,
+classes and variables. Ignored files, links, `.env` and files that look as if they hold a secret are
+never opened. The names stay on this computer, one private file for each project, until you press
+**Delete them** or take the folder back. Dictations already made keep the names they were written
+with, also when you transcribe them again.
 
 A phrase becomes a name only when it was clearly said as one (its ending, or a word such as "file",
 "component" or "function" beside it, or letters that make no English) and the project spells it one
