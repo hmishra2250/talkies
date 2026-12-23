@@ -2573,4 +2573,5 @@ html[data-skin="gnome"] .sh-foot kbd { height: 18px; font-size: 11px; }
 
 /* A shape nobody can write yet, and what it needs once it is pressed. */
 .nsh .seg button.cant { color: var(--ink3); }
+@media (prefers-color-scheme: dark) { .nsh .seg button.cant { color: color-mix(in srgb, var(--ink2) 75%, var(--ink3)); } }
 .nsh-need { margin: 12px 0 0; }

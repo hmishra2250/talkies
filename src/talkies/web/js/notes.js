@@ -10,13 +10,13 @@ function noteTop() {
   const saving = !recording && (S.noteAction === "stop" || (service.busy && S.noteRecording));
   if (recording) {
     const paused = Boolean(service.paused);
-    return `<div class="nt-top rec"><span class="clock">${recordingDot(paused)}<span data-region="note-clock">${fmtDur(noteElapsed())}</span></span>${pauseButton(paused)}<button type="button" class="btn pri" data-action="note-stop" data-focus="note-stop">Stop and save</button><p class="note" role="status">${paused ? "Paused. Nothing is recorded until you resume." : "Recording a voice note. Stop to save it here."}</p></div>`;
+    return `<div class="nt-top rec"><span class="clock">${recordingDot(paused)}<span data-region="note-clock">${fmtDur(noteElapsed())}</span></span>${pauseButton(paused)}<button type="button" class="btn pri" data-action="note-stop">Stop and save</button><p class="note" role="status">${paused ? "Paused. Nothing is recorded until you resume." : "Recording a voice note. Stop to save it here."}</p></div>`;
   }
   // Something else records (a dictation, a meeting): one recording at a time.
   const off = saving || service.state === "recording" || S.offline || S.noteAction;
   const keys = noteKeys();
-  const how = saving ? "Saving your voice note." : keys ? `or <span class="keys">${caps(keys, !mac())}</span> in any app` : "";
-  return `<div class="nt-top"><button type="button" class="btn pri" data-action="note-start" data-focus="note-start"${off ? " disabled" : ""}>${saving ? "Saving…" : "Record a voice note"}</button>${how ? `<p class="note"${saving ? ' role="status"' : ""}>${how}</p>` : ""}</div>`;
+  const how = saving ? "Saving your voice note." : keys ? `or <span class="keys">${caps(keys, !mac())}</span> in any app` : "or from the Talkies menu bar";
+  return `<div class="nt-top"><button type="button" class="btn pri" data-action="note-start"${off ? " disabled" : ""}>${saving ? "Saving…" : "Record a voice note"}</button>${how ? `<p class="note"${saving ? ' role="status"' : ""}>${how}</p>` : ""}</div>`;
 }
 
 function noteFoot() {
@@ -42,7 +42,7 @@ function noteRow(item, { html, line, when, stop }) {
     ? `<span class="say">${where === "title" ? markFound(passage) : esc(title)}</span>${failed ? "" : `<span class="begins found">${said}</span>`}`
     : `<span class="say untitled">${html}</span>${line ? `<span class="begins found">${line}</span>` : ""}`;
   const length = item.duration_seconds ? `<span class="len">${fmtSeconds(item.duration_seconds)}</span>` : "";
-  return `<button type="button" class="row it nt${where ? " hit" : ""}${failed || item.status === "cancelled" ? " dim" : ""}" data-action="select" data-id="${item.id}" draggable="true" role="option" aria-selected="${S.multi.size ? S.multi.has(item.id) : item.id === S.sel}" tabindex="${stop ? 0 : -1}"><span>${words}${facts ? `<span class="app-n">${esc(facts)}</span>` : ""}</span><span class="tm">${esc(when)}${length}</span></button>`;
+  return `<button type="button" class="row it nt${where ? " hit" : ""}${failed || item.status === "cancelled" ? " dim" : ""}" data-action="select" data-id="${item.id}" draggable="true" role="option" aria-selected="${S.multi.size ? S.multi.has(item.id) : item.id === S.sel}" tabindex="${stop ? 0 : -1}"><span>${words}${facts ? `<span class="app-n">${esc(facts.charAt(0).toUpperCase() + facts.slice(1))}</span>` : ""}</span><span class="tm">${esc(when)}${length}</span></button>`;
 }
 
 // Under the page's name: all there are, also while a search shows a few. With more to load, how
