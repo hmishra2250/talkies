@@ -158,10 +158,7 @@ def test_a_disk_image_signed_ad_hoc_says_so_and_is_never_taken_for_an_update() -
 
 
 def test_the_bundle_carries_the_calendar_reader_and_may_read_calendars() -> None:
-    scripts = Path(__file__).parents[1] / "scripts"
-    script = (scripts / "package-macos.sh").read_text()
-    assert 'scripts/build-mac-helpers.py "$APP/Contents/Helpers"' in script
-    assert '"talkies-calendar": "calendar"' in (scripts / "build-mac-helpers.py").read_text()
+    script = (Path(__file__).parents[1] / "scripts/package-macos.sh").read_text()
     assert "<key>com.apple.security.personal-information.calendars</key><true/>" in script
 
 

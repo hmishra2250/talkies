@@ -153,7 +153,7 @@ mv "$BUILD/python" "$APP/$PYREL"
 mv "$BUILD/THIRD-PARTY-LICENCES.txt" "$APP/Contents/Resources/"
 PY="$APP/$PYBIN"
 
-step "The window, notifications, meeting audio, calendar and screen reading, in Contents/Helpers"
+step "Talkies' own programs (src/talkies/native), in Contents/Helpers"
 # Signed with the app, so Talkies never runs a copy in the data folder that the user's other
 # processes could replace (macos_notify.app_path).
 "$PY" -I -B scripts/build-mac-helpers.py "$APP/Contents/Helpers" "$MIN_MACOS"
@@ -317,6 +317,7 @@ xargs -0 -n 1 "${SIGN[@]}" --entitlements "$ENTITLEMENTS" <"$BUILD/executables" 
 
 step "Verifying the signature"
 codesign --verify --strict --deep --verbose=2 "$APP"
+"$PY" -I -B scripts/build-mac-helpers.py --check "$APP" # before Apple's notary is waited for
 spctl -a -vv -t exec "$APP" 2>&1 || printf '(Gatekeeper rejects ad hoc signatures; expected unless notarized)\n'
 
 NOTARIZE=(xcrun notarytool submit --keychain-profile "$NOTARY_PROFILE" --wait --timeout 45m)

@@ -7,6 +7,7 @@
 set -euo pipefail
 
 DMG="${1:?check-dmg.sh needs a disk image}"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 WORK="$(mktemp -d)"
 VOLUME="$WORK/volume"
 mkdir -p "$VOLUME" "$WORK/home"
@@ -35,9 +36,7 @@ fi
 
 BUILD="$(/usr/libexec/PlistBuddy -c "Print :TalkiesBuild" "$APP/Contents/Info.plist")"
 [[ "$(basename "$DMG")" == "Talkies-$BUILD-arm64"*.dmg ]] || die "its name doesn't match its build, $BUILD"
-for item in "MacOS/Talkies" "Resources/THIRD-PARTY-LICENCES.txt" "Helpers/talkies-systap" \
-  "Helpers/talkies-calendar" "Helpers/talkies-ocr" "Helpers/Talkies Window.app" \
-  "Helpers/Talkies Notifications.app"; do
+for item in "MacOS/Talkies" "Resources/THIRD-PARTY-LICENCES.txt"; do
   [[ -e "$APP/Contents/$item" ]] || die "Contents/$item is missing"
 done
 
@@ -49,6 +48,8 @@ talkies() {
 }
 said="$(talkies -m talkies --version)" || die "its Python doesn't run"
 [[ "$said" == *"$BUILD"* ]] || die "talkies --version says $said, not $BUILD"
+# One for every Swift file the app itself carries, by the list the build uses.
+talkies "$HERE/build-mac-helpers.py" --check "$APP" || die "a helper is missing, unsigned or broken"
 # The libraries that do the work load from the read-only, signed copy, and HTTPS has certificates.
 talkies - <<'PYTHON' || die "a library doesn't load (above)"
 import ssl
