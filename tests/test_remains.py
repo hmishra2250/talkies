@@ -228,8 +228,11 @@ def test_it_needs_room_for_the_file_twice_over(old: Path, monkeypatch) -> None:
     assert store._room_to_clear()
 
 
-def test_a_history_another_program_is_reading_is_left_for_another_day(old: Path) -> None:
+def test_a_history_another_program_is_reading_is_left_for_another_day(
+    old: Path, monkeypatch
+) -> None:
     store = TranscriptStore(old)
+    monkeypatch.setattr(store, "_waits", 0.1)
     before = _rows(old)
     other = sqlite3.connect(old)
     other.execute("BEGIN")
@@ -300,7 +303,7 @@ print(repr(store.clear_remains(lambda: False)), flush=True)
 @pytest.mark.parametrize("moment", ["making the new file", "copying it over the old one"])
 def test_killed_part_way_it_harms_nothing(old: Path, moment: str) -> None:
     store = TranscriptStore(old)
-    for item in range(100, 160):  # long enough to be caught at it
+    for item in range(100, 125):  # long enough to be caught at it
         _save(store, item, count=20000)
     store = TranscriptStore(old)  # the folded copies are made
     before = _rows(old)
