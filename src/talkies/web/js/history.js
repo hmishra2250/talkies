@@ -97,10 +97,31 @@ function showMoment(detail, reading = false) {
     spot?.classList.add("at");
   }
   if (!spot || !(S.at.fresh || reading)) return;
-  spot.tabIndex = -1; // focusable, so a screen reader reads on from it; not a stop for Tab
-  spot.focus({ preventScroll: true });
+  // Beside the list, a search's match leaves the focus where it is: in the search or on the row.
+  if (!S.at.searched || narrow() || reading) {
+    spot.tabIndex = -1; // focusable, so a screen reader reads on from it; not a stop for Tab
+    spot.focus({ preventScroll: true });
+  }
   if (S.at.fresh) spot.scrollIntoView({ block: "center" });
   S.at.fresh = false;
+}
+
+// While History is searched, the item shown opens where the words were found (found.py). One
+// already there stays as the reader has scrolled it.
+function showFound(item) {
+  if (!S.hist.query) {
+    if (S.at?.searched) S.at = null;
+    return;
+  }
+  const at = item?.found?.at;
+  const key = at ? JSON.stringify([item.id, S.hist.query, at]) : "";
+  if (key && S.at?.searched === key) return;
+  S.at = at ? { ...at, id: item.id, fresh: true, searched: key } : null;
+}
+
+// The words around a search's match, the match marked.
+function markFound([before, match, after]) {
+  return `${esc(before)}<mark class="at">${esc(match)}</mark>${esc(after)}`;
 }
 
 function histRow(item, { selectable = false, link = false } = {}) {
@@ -108,10 +129,18 @@ function histRow(item, { selectable = false, link = false } = {}) {
   const text = failed ? recoveryTitle(item) : compact(item.text) || "No speech";
   // A word the dictionary corrected is underlined here as in the pane.
   const diff = !failed && item.raw_text && !item.metadata?.source && !rewritten(item) ? wordDiff(compact(item.raw_text), compact(item.text)) : null;
-  const html = diff && diff.pairs.length ? diff.html : esc(text);
+  const begins = diff && diff.pairs.length ? diff.html : esc(text);
+  // Searched, a row shows the words around the match instead of how the text begins: in the
+  // line of its words, or in one of its own where that line says something else.
+  const where = item.found?.where;
+  const html = where === "words" && !failed ? markFound(item.found.passage) : begins;
+  let line = "";
+  if (where === "heard") line = `Heard “${markFound(item.found.passage)}”`;
+  else if (where === "mine") line = `My notes: ${markFound(item.found.passage)}`;
+  else if (where === "notes" || (where === "words" && failed)) line = markFound(item.found.passage);
   const app = `${appName(item)}${failed && item.audio_path ? " · recording saved" : ""}${failed && item.metadata?.recovery?.reason === "no_output" ? ` · ${recoverySignal(item)}` : ""}${item.status === "cancelled" ? ", discarded" : ""}${shadowDiffers(item) ? " · shadow differs" : ""}${item.mode === "command" && item.metadata?.guard ? " · not pasted" : ""}`;
   const when = !selectable && dayLabel(item.created_at) !== "Today" ? shortWhen(item.created_at) : timeLabel(item.created_at);
-  const words = item.mode === "meeting" ? meetingWords(item, html) : `<span class="say">${html}</span><span class="app-n">${esc(app)}</span>`;
+  const words = item.mode === "meeting" ? meetingWords(item, html, line) : `<span class="say">${html}</span><span class="app-n">${esc(app)}</span>${line ? `<span class="begins found">${line}</span>` : ""}`;
   const attrs = selectable
     ? `data-action="select" data-id="${item.id}" role="option" aria-selected="${S.multi.size ? S.multi.has(item.id) : item.id === S.sel}"`
     : `data-action="open-item" data-id="${item.id}"`;
@@ -120,8 +149,9 @@ function histRow(item, { selectable = false, link = false } = {}) {
 
 /* A meeting in a list, alike in History, on Home and under Past meetings. Its title comes first,
    as that is what one looks for, then how long it was and who took part, then how its notes or
-   its words begin. One without a title begins with its words (``said``, already HTML). */
-function meetingWords(item, said) {
+   its words begin. One without a title begins with its words (``said``, already HTML).
+   ``line``: where a search found it, if not in its words. */
+function meetingWords(item, said, line = "") {
   const failed = item.status === "failed";
   const meta = item.metadata || {};
   const title = String(meta.title || meta.calendar?.title || "").trim();
@@ -132,21 +162,29 @@ function meetingWords(item, said) {
     failed && meta.recovery?.reason === "no_output" ? recoverySignal(item) : "",
     item.status === "cancelled" ? "discarded" : "",
     item.duration_seconds ? fmtSeconds(item.duration_seconds) : "",
-    tookPart(meta.voices),
+  ];
+  const more = [
     item.folder ? `in ${item.folder}` : "",
     meta.private ? "private" : "",
     meta.summary ? "notes written" : "",
-  ].filter(Boolean).join(", ");
+  ];
+  const { where, passage } = item.found || {};
+  const small = [...facts.map(esc), tookPart(meta.voices, where === "name" ? passage : null), ...more.map(esc)].filter(Boolean).join(", ");
+  const words = title && !failed && where === "words" ? said : line;
   const begins = title && !failed ? esc(notesBegin(meta.summary)) || said : "";
-  return `<span class="say">${title ? esc(title) : said}</span><span class="app-n">${esc(facts)}</span>${begins ? `<span class="begins">${begins}</span>` : ""}`;
+  const third = words ? `<span class="begins found">${words}</span>` : begins ? `<span class="begins">${begins}</span>` : "";
+  return `<span class="say">${where === "title" ? markFound(passage) : title ? esc(title) : said}</span><span class="app-n">${small}</span>${third}`;
 }
 
-// "with Priya, Ana and 2 more": only once somebody has a name.
-function tookPart(voices) {
+// "with Priya, Ana and 2 more", as HTML: only once somebody has a name. ``found``: the name a
+// search found, in three parts, which comes first.
+function tookPart(voices, found = null) {
   const people = Object.values(voices || {});
   const names = [...new Set(people.map((one) => String(one?.name || "").trim()).filter(Boolean))];
   if (!names.length) return "";
-  const shown = names.slice(0, 3);
+  const looked = found?.join("");
+  const first = names.includes(looked) ? [looked, ...names.filter((name) => name !== looked)] : names;
+  const shown = first.slice(0, 3).map((name) => (name === looked ? markFound(found) : esc(name)));
   const more = names.length - shown.length + people.filter((one) => !one?.name).length;
   const said = more ? [...shown, `${fmt(more)} more`] : shown;
   return `with ${said.length > 1 ? `${said.slice(0, -1).join(", ")} and ${said.at(-1)}` : said[0]}`;
@@ -261,6 +299,9 @@ function detailCard(item) {
   const summary = long && item.metadata?.summary
     ? `<div class="sect">Notes</div>${stale}<div class="summary">${markdown(item.metadata.summary)}</div><p class="why">Written up by ${esc(item.metadata.summary_model || "a local model")}${templateLabel(item.metadata.summary_template) ? ` with the ${esc(templateLabel(item.metadata.summary_template))} template` : ""}. <button type="button" class="link" data-action="copy-notes">Copy notes</button></p>`
     : "";
+  const mine = long && String(item.metadata?.notes || "").trim()
+    ? `<div class="sect">My notes</div><div class="summary">${markdown(item.metadata.notes)}</div>`
+    : "";
   if (item.metadata?.transform) note += rewriteNote(item, busy);
   note += modeNote(item);
   if (item.metadata?.spoken_edit) note += spokenEditNote(item, busy);
@@ -282,7 +323,7 @@ function detailCard(item) {
       ? '<button type="button" role="menuitem" data-action="restore">Restore</button><button type="button" role="menuitem" class="del" data-action="delete-ask">Delete permanently…</button>'
       : '<button type="button" role="menuitem" class="del" data-action="discard">Discard</button>',
   ].join("");
-  return `<div class="det">${head}${fileNote(item)}${summary}${long && summary ? '<div class="sect">Transcript</div>' : ""}${text}${segments.length ? "" : pausesNote(item)}${inputsEnded(item)}${audioMissing(item)}${discarded}${callParts(item)}${note}${projectNote(item)}${shadowCard(item)}${learnedCard(item)}
+  return `<div class="det">${head}${fileNote(item)}${summary}${mine}${summary || mine ? '<div class="sect">Transcript</div>' : ""}${text}${segments.length ? "" : pausesNote(item)}${inputsEnded(item)}${audioMissing(item)}${discarded}${callParts(item)}${note}${projectNote(item)}${shadowCard(item)}${learnedCard(item)}
     ${long ? `<div class="acts" style="margin:0 0 4px">${privateSwitch(Boolean(item.metadata?.private), item.id)}<span class="note" style="margin:0">${kept ? "Kept away from AI assistants" : "Can be shared with AI assistants"}</span></div>` : ""}
     ${long && (!kept || localNotes()) ? writeUpRow(item.id, { privateOnly: kept }) : ""}
     ${long ? sendRow(item) : ""}

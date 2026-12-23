@@ -26,6 +26,7 @@ from . import (
     earlier_text,
     exports,
     files,
+    found,
     gnome_window,
     notefile,
     outbound,
@@ -334,6 +335,10 @@ class _DashboardContext:
         has_more = len(rows) > limit
         rows = rows[:limit]
         items = [_normalise_transcript(row) for row in rows]
+        if query:
+            # Only the rows sent are read for this, not all the search looked through.
+            for item in items:
+                item["found"] = found.found(item, query)
         return {
             "items": items,
             "count": len(items),

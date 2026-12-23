@@ -361,6 +361,8 @@ html[data-skin="gnome"] .row { column-gap: 12px; padding: 12px; }
 .say { margin: 0; font-size: 14px; line-height: 20px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; text-wrap: pretty; }
 .app-n { display: block; font-size: 12px; line-height: 16px; color: var(--ink2); margin-top: 2px; }
 .begins { display: block; font-size: 12px; line-height: 16px; color: var(--ink2); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Where a search found its words: about 100 characters, so in two lines. */
+.begins.found { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; white-space: normal; overflow-wrap: anywhere; }
 .tm { font-size: 12px; line-height: 20px; color: var(--ink2); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .row.dim .say { color: var(--ink2); }
 html[data-skin="gnome"] .say { font-size: 14.5px; line-height: 21px; }
@@ -968,6 +970,9 @@ html[data-skin="gnome"] [data-region="ask-panel"] > .sh:first-child, html[data-s
 /* The line a citation opened a meeting at. */
 mark.at, .summary .at { background: var(--sel); color: inherit; border-radius: 4px; outline: none; }
 mark.at { padding: 1px 3px; margin: 0 -3px; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+/* In a row, close to the words beside it; a selected row has the mark's colour itself. */
+.row mark.at { padding: 1px 2px; margin: 0 -1px; color: var(--ink); font-weight: 600; }
+.row[aria-selected="true"] mark.at { background: var(--grp); }
 .ln .who small .link { font: inherit; }
 
 .mtg { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(260px, 1fr); gap: 0 20px; align-items: start; }
@@ -1259,7 +1264,7 @@ html[data-skin="gnome"][data-side="open"] .sidebar { display: flex; position: fi
   .setup-head .leave { grid-area: 1 / 2; }
   .setup-head .lead { grid-column: 1 / -1; }
   .setup-head .big { font-size: 30px; line-height: 35px; }
-  .begins { display: none; } /* a title takes two lines here already */
+  .begins:not(.found) { display: none; } /* a title takes two lines here already */
   /* A menu, a field or buttons that would leave their words no room go under them. */
   .grp:not(.mode) > .fr:has(> select.pop, > input.field, > .acts) { display: flex; flex-wrap: wrap; row-gap: 8px; }
   .fr:has(> select.pop, > input.field, > .acts) > span:first-child { flex: 1 1 160px; min-width: 0; }
