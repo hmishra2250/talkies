@@ -221,7 +221,8 @@ def remove_hesitations(text: str, language: str = "") -> str:
 
 
 # Verbal tics: "you know", "I mean", "like", a stray "yeah", and words said twice. Measured on
-# 2,453 dictations against what Wispr Flow's cleanup wrote; see remove_verbal_tics.
+# 2,453 dictations against what Wispr Flow's cleanup wrote, then narrowed to where the word is
+# certain to be a filler; see remove_verbal_tics.
 _LIKE_KEEP_AFTER = frozenset(
     {
         *("feel", "feels", "felt", "feeling", "look", "looks", "looked", "looking", "seem"),
@@ -230,20 +231,6 @@ _LIKE_KEEP_AFTER = frozenset(
         *("he", "she", "would", "i'd", "you'd", "we'd", "they'd", "do", "don't", "didn't"),
         *("doesn't", "really", "also", "not", "'d", "to", "what's", "whats", "just", "me"),
     }
-)
-_LIKE_KEEP_BEFORE = frozenset(
-    {
-        *("that", "shit", "crazy", "hell", "crap", "new"),
-        # A comparison: "in a place like this", "like everybody does".
-        *("this", "these", "those", "everybody", "everyone", "anybody", "anyone", "somebody"),
-        *("someone", "nobody", "him", "them", "us"),
-    }
-)
-# "Like I said", "like you told me": "like" as "as", before someone saying something.
-_LIKE_AS = re.compile(
-    r"[^\w'’]*(?:I|you|we|they|he|she)\s+(?:said|say|says|told|mentioned|wrote|asked|explained"
-    r"|was saying|were saying|suggested)\b",
-    re.IGNORECASE,
 )
 # "I mean" opens a sentence when a new one follows it: "I mean we could try", "I mean, it works".
 # Without the comma "it", "you" and "that" may be what is meant ("I mean it", "I mean you").
@@ -258,16 +245,67 @@ _LIKE_NUMBERS = frozenset(
         *("twenty", "thirty", "forty", "fifty", "hundred", "thousand", "half", "couple"),
     }
 )
+# Where a clause begins, and the words that join it to the one before.
+_CLAUSE = r"(?:^|[.!?,;:\n]\s*)"
+_JOINS = re.compile(_CLAUSE + r"(?:and|but|so|because|or)\s+$", re.IGNORECASE)
+# "It was like": who or what it is said of. Of a person it may be what they said or thought.
+_BE = re.compile(
+    r"(?:\b(?P<person>I|we|you|they|he|she|who|everyone|everybody)"
+    r"(?:\s+(?:was|were|am|is|are)|['’](?:s|re|m))|\b(?:was|were|is|are)|['’]s),?\s+$",
+    re.IGNORECASE,
+)
+_VERY = r"(?:really|very|super|totally|completely|absolutely|extremely|incredibly|quite)"
+# "It was like really slow", but not "it's like really good coffee", a comparison.
+_LIKE_VERY = re.compile(
+    rf"\s+{_VERY}\s+[\w'’-]+(?:\s*(?:[.,;:!?\n]|$)|\s+(?:to|and|but|for|in|on|at|when|because)\b)",
+    re.IGNORECASE,
+)
+_LIKE_DOING = re.compile(r"\s+(?:thinking|wondering|trying|hoping|going to|gonna)\b", re.IGNORECASE)
+_OF_A_PERSON = re.compile(rf",\s+(?:{_VERY}|so|an?|the|\w+ing)\b", re.IGNORECASE)
+# "And like we could wait", "so like what do we do": a clause of its own. With a comma to come it
+# may be "as": "and like we should have known, it failed".
+_LIKE_CLAUSE = re.compile(
+    r"\s+(?:(?:I|we|they|he|she|it)\s+(?:could|should|might|can|can['’]t|need to|have to)"
+    r"\s+(?!have\b|see\b|tell\b|expect\b|imagine\b)|(?:what|why|how|when|where|who)\s+"
+    r"(?:do|does|did|is|are|can|could|should|would)\s)[^.,;:!?\n]*(?:[.!?\n]|$)",
+    re.IGNORECASE,
+)
+# "We need like a better cache", but not "what we need, like a cache", nor "like a week" (about).
+_HAS = re.compile(
+    _CLAUSE + r"(?:(?:and|but|so|because|or|then|maybe|I think)\s+)*(?:there(?:['’]s|\s+(?:is|was))"
+    r"|(?:I|we|you|they|he|she|it)\s+(?:(?:just|really|also|only|still)\s+)?"
+    r"(?:need|want|have|add)(?:s|ed)?|(?:I|we|you|they|he|she|it)\s+(?:has|had))\s+$",
+    re.IGNORECASE,
+)
+_LIKE_A = re.compile(
+    r",?\s+an?\s+(?!(?:second|minute|hour|day|week|month|quarter|year|dozen|hundred|thousand"
+    r"|million|billion|couple|few|lot|bit|half|third)\b)",
+    re.IGNORECASE,
+)
+# "Users can follow, like, and share a post": the verb, in a list of them.
+_LIKE_LISTED = re.compile(r",\s+(?:[\w'’-]+,?\s+)?(?:and|or)\b", re.IGNORECASE)
 _YOU_KNOW_KEEP_AFTER = frozenset(
     {"do", "did", "don't", "didn't", "if", "would", "as", "could", "let", "lets", "let's"}
 )
-_YOU_KNOW_KEEP_BEFORE = frozenset(
-    {"how", "where", "who", "why", "him", "her", "them", "it", "what", "whether", "that"}
+_AND_YOU_KNOW = re.compile(_CLAUSE + r"(?:and|but)\s+$", re.IGNORECASE)
+_KNOWN = re.compile(r"\bknows?\b[^.!?\n]*$", re.IGNORECASE)  # "I know, and you know, that ..."
+_YOU_KNOW_ASKS = re.compile(r",?\s+(?:right|don['’]t you|do you|and|or)\b", re.IGNORECASE)
+# "It was you know the best", but not "all that matters is you know the risks".
+_IT_IS = re.compile(
+    _CLAUSE + r"(?:(?:and|but|so|because)\s+)?(?:it|this|that|he|she|they)"
+    r"(?:\s+(?:was|were|is|are)|['’](?:s|re))\s+$",
+    re.IGNORECASE,
 )
-# "You know the drill", "you know my number": the verb with its object, but only where it starts
-# a clause; mid-clause ("it was you know the best") these words follow the filler too.
-_YOU_KNOW_KEEP_CLAUSE = frozenset(
-    {"the", "this", "these", "those", "my", "your", "our", "his", "their"}
+_YOU_KNOW_THEN = re.compile(rf"\s+(?:the|an?|just|not|so|{_VERY})\b", re.IGNORECASE)
+# "It's hard you know": nobody means "it's hard that you know", as with "good" or "funny".
+_HARD = one_of(
+    "hard difficult tricky tough easy slow fast expensive cheap complicated long big small boring"
+    " busy tired late broken messy noisy"
+)
+_ENDS_HERE = re.compile(r"\s*(?:[.!]|\n|$)")
+# "She said yeah", "no, yeah, I agree": the answer.
+_YEAH_KEEP_AFTER = one_of(
+    "say says said saying like goes went answer answered no nope nah yes yep oh hell a"
 )
 # "When I say urgent, I mean before noon": "I mean" defines the word, it is no tic or correction.
 _I_MEAN_DEFINES = re.compile(
@@ -283,17 +321,76 @@ _WORD_BEFORE = re.compile(r"([\w'’]+)[^\w'’]*$")
 _WORD_AFTER = re.compile(r"^[^\w'’]*([\w'’]+)")
 
 
+def _like_goes(text: str, match: re.Match[str], previous: str, following: str) -> bool:
+    """Whether this "like" is plainly a filler: between pauses, or in one of a few patterns."""
+
+    lead, end = text[: match.start("tic")], match.end("tic")
+    start = _SENTENCE_START.search(lead) is not None
+    joins = _JOINS.search(lead) is not None
+    said_of = _BE.search(lead)
+    person = said_of is not None and said_of.group("person") is not None
+    paused = lead.rstrip().endswith(",")
+    if match.group("after") and (start or joins or paused):
+        if following[:1].isdigit() or following.casefold() in _LIKE_NUMBERS:
+            return False  # about: "like, ten minutes"
+        if following[:1].isupper() and following != "I":
+            return False  # an example: "a model, like, VLM"
+        if person:
+            return _OF_A_PERSON.match(text, end) is not None
+        listed = said_of is None and _LIKE_LISTED.match(text, end) is not None
+        plural = len(previous) > 3 and previous.endswith("s") and not previous.endswith("ss")
+        return not (listed or plural or previous in _LIKE_KEEP_AFTER)
+    if paused:
+        return False
+    return bool(
+        (said_of and (_LIKE_DOING if person else _LIKE_VERY).match(text, end))
+        or (joins and _LIKE_CLAUSE.match(text, end))
+        or (_HAS.search(lead) and _LIKE_A.match(text, end))
+    )
+
+
+def _you_know_goes(text: str, match: re.Match[str], previous: str) -> bool:
+    """Whether this "you know" is plainly a filler, and not what somebody knows."""
+
+    lead, end = text[: match.start("tic")], match.end("tic")
+    if previous in _YOU_KNOW_KEEP_AFTER or previous in ("know", "knows"):
+        return False
+    paused = lead.rstrip().endswith(",")
+    if match.group("after"):
+        opens = _SENTENCE_START.search(lead) or _AND_YOU_KNOW.search(lead)
+        if paused or (opens and not _KNOWN.search(lead)):
+            return not _YOU_KNOW_ASKS.match(text, match.end())
+    if _KNOWN.search(lead):
+        return False
+    if paused:
+        return _ENDS_HERE.match(text, end) is not None
+    if previous in _HARD:
+        return match.group("after") is not None or _ENDS_HERE.match(text, end) is not None
+    return bool(_IT_IS.search(lead) and _YOU_KNOW_THEN.match(text, end))
+
+
+def _yeah_goes(text: str, match: re.Match[str], previous: str) -> bool:
+    """Whether this "yeah" is only said along the way, and not the answer."""
+
+    if previous in _YEAH_KEEP_AFTER:
+        return False
+    lead = text[: match.start("tic")]
+    ends = _ENDS_HERE.match(text, match.end()) is not None
+    if lead.rstrip().endswith(","):
+        return match.group("after") is not None or ends
+    joins = _JOINS.search(lead) is not None
+    return joins or (previous == "so" and (match.group("after") is not None or ends))
+
+
 def remove_verbal_tics(text: str) -> str:
     """Drop "you know", "I mean", "like" and a stray "yeah" used as filler, and words said twice.
 
-    Wispr Flow's cleanup deletes these (on one user's 2,453 dictations it dropped 96% of "you
-    know" and 79% of "like"). Each is kept where it carries meaning: "like" after a verb of
-    seeming or liking ("feels like", "I like", "would like") and before "that"; "you know"
-    asked or followed by its object ("do you know", "you know how"); "I mean" except where it only
-    opens a sentence, as it may correct what was said before it ("tabs, no, I mean spaces");
-    "yeah" at the start of a sentence (an answer). "like"
-    also stays before examples ("tools like Codex", ", like the ...") and numbers ("like 500").
-    Against Wispr Flow's choices: 94.4% of the words removed were words it removed too.
+    A filler left in looks untidy; a word erased changes the message and nobody notices. So each
+    goes only where it is plainly a filler: between pauses ("it was, like, hard"), opening a
+    sentence before one, or in a few patterns that mean nothing else ("it was like really slow",
+    "and like we could wait", "it was you know the best"). Everywhere else it may compare ("someone
+    like you"), or be the verb ("let me know what you know"), and stays. "I mean" goes only where
+    it opens a sentence, as it may correct what was said before it ("tabs, no, I mean spaces").
     """
 
     def drop(match: re.Match[str]) -> str:
@@ -302,50 +399,25 @@ def remove_verbal_tics(text: str) -> str:
         start = _SENTENCE_START.search(before_text) is not None
         word_before = _WORD_BEFORE.search(before_text)
         previous = word_before.group(1).casefold() if word_before and not start else ""
-        word_after = _WORD_AFTER.search(text[match.end("tic") :])
-        following = word_after.group(1).casefold() if word_after else ""
-        keep = False
         if tic == "like":
-            keep = (
-                previous in _LIKE_KEEP_AFTER
-                # Examples after a plural: "tools like Codex", "products like these".
-                or (len(previous) > 3 and previous.endswith("s") and not previous.endswith("ss"))
-                or (not match.group("after") and following in _LIKE_KEEP_BEFORE)
-                # Examples: "logs, like Sentry", "a model like VLM", ", like the best of both".
-                or (
-                    word_after is not None
-                    and word_after.group(1)[:1].isupper()
-                    and following != "i"
-                )
-                or (
-                    match.group("before")
-                    and not match.group("after")
-                    and following in {"the", "a", "an"}
-                )
-                # About: "like 500 tokens", "like ten minutes".
-                or following[:1].isdigit()
-                or following in _LIKE_NUMBERS
-                or (not match.group("after") and _LIKE_AS.match(text, match.end("tic")))
-            )
+            word_after = _WORD_AFTER.search(text[match.end("tic") :])
+            goes = _like_goes(text, match, previous, word_after.group(1) if word_after else "")
         elif tic == "you know":
-            keep = previous in _YOU_KNOW_KEEP_AFTER or (
-                not match.group("after")
-                and (
-                    following in _YOU_KNOW_KEEP_BEFORE
-                    or (following in _YOU_KNOW_KEEP_CLAUSE and (start or match.group("before")))
-                )
-            )
+            goes = _you_know_goes(text, match, previous)
         elif tic == "i mean":
             opens = _I_MEAN_OPENS.match(text, match.end("tic"))
-            keep = not start or not (opens or (match.group("after") and not before_text.strip()))
-        elif tic == "yeah":
-            keep = start and not previous
-        if keep:
+            goes = start and bool(opens or (match.group("after") and not before_text.strip()))
+        else:
+            goes = not start and _yeah_goes(text, match, previous)
+        if not goes:
             return match.group(0)
         if start:
             return _CAPITAL
+        if tic != "yeah" and _JOINS.search(before_text):
+            return " "  # "but like, why" -> "but why"
         # "it's hard you know, but" -> "it's hard, but": the comma after it ended a clause.
-        return ", " if match.group("after") and not match.group("before") else " "
+        paused = text[: match.start("tic")].rstrip().endswith(",")
+        return ", " if match.group("after") and not paused else " "
 
     value = _TIC.sub(drop, text)
     value = said_twice.once(value)
@@ -503,7 +575,8 @@ def _kind(word: str) -> str | None:
 _RESTATED = re.compile(r"(?:[^.,!?;।॥\n]|[.,](?=\w)|(?<=[ap]\.m)\.(?=\s+[a-z]))+", re.IGNORECASE)
 # Punctuation said aloud ends them as well; it isn't written as such yet.
 _SAID_MARK = re.compile(
-    r"\s+(?:comma|period|full stop|question mark|exclamation (?:mark|point)|new (?:line|paragraph))\b",
+    r"\s+(?:comma|period|full stop|question mark|exclamation (?:mark|point)"
+    r"|new (?:line|paragraph))\b",
     re.IGNORECASE,
 )
 _CLOCK = re.compile(r"\d\s?[ap]\.?m\b", re.IGNORECASE)
