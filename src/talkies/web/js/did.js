@@ -62,7 +62,7 @@ function viewPace() {
   const pace = S.pace;
   const line = paceLine();
   const said = pace.spoken > 0;
-  paint("step-title", said ? "Your two numbers" : pace.typed ? "Now say it" : STEP_TITLES.pace);
+  paint("step-title", said ? "Your two numbers" : pace.typed ? "Now say it" : line ? STEP_TITLES.pace : "Type a sentence");
   const lit = Boolean(S.liveSetup?.key_down) || S.trial.phase === "listening";
   const what = line ? "this line" : "a sentence of ten words or so";
   let lead = `<p class="p">Insights counts the time that talking saves you, as if you typed ${typingNow()} words a minute. Type ${what} to count with your own speed, then say it to see the two side by side.</p>`;

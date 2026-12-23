@@ -719,6 +719,30 @@ return { never, before, typed, listens, state, status: part("status-pace"), on: 
     assert "Go to Home" in result["on"] and "You type 40" in result["status"]
 
 
+def test_in_another_language_the_sentence_is_ones_own_and_return_ends_it(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        SETUP
+        + DID
+        + REHEARSAL
+        + PACE
+        + """
+S.speech = { ...(S.speech || {}), language: "hi" };
+await step("pace");
+await H.advance(0);
+const asks = { title: part("step-title"), line: part("pace-line") };
+await typeLine("Main thoda late ho jaunga please", 12);
+const waits = [...options];
+await step("pace");
+await typeLine("Main thoda late ho jaunga please\\n", 12);
+return { asks, waits, options };
+""",
+    )
+    assert result["asks"] == {"title": "Type a sentence", "line": ""}
+    assert result["waits"] == []
+    assert result["options"] == [{"key": "typing_wpm", "value": 30}]
+
+
 @pytest.mark.parametrize(
     ("typed", "why"),
     [
