@@ -100,8 +100,12 @@ class BehaviorConfig:
     clipboard_restore_delay_ms: int = 350
     keep_dictation_audio: bool = True
     dictation_audio_retention_days: int = 14
+    # Voice note and meeting audio is kept until these many days have passed; 0 keeps it always.
+    # The text stays, and one that failed keeps its audio (retention.py has the three together).
     keep_note_audio: bool = True
+    note_audio_retention_days: int = 0
     keep_meeting_audio: bool = True
+    meeting_audio_retention_days: int = 0
     # Transcribe meetings and voice notes while they record (live view, MCP, fast stop).
     live_transcription: bool = True
     # When a call app (Zoom, Teams, Meet in a browser, ...) uses the microphone:
@@ -218,6 +222,11 @@ class BehaviorConfig:
     # The pill shows the words heard so far while you dictate (the pasted text is still the
     # final transcription). Off until it is verified on the real pill on both platforms.
     live_words: bool = False
+    # Where a dictation over 12 seconds gets its text (whole.py): "pieces", transcribed as they
+    # were spoken and joined; "whole", the recording transcribed again in one go once the key is
+    # up, when that is expected to add under 0.3 s; "pauses", the whole so far at each pause, so
+    # that it is ready when the key comes up. "pieces" until the wait has been measured.
+    dictation_text: str = "pieces"
     # A dictation stops (and is transcribed) after this many minutes: a stuck or missed key
     # release can't record forever. 0 for no limit. Notes and meetings have none.
     max_dictation_minutes: int = 10
@@ -348,6 +357,7 @@ OTHER_SOUND = ("leave", "lower", "mute", "pause")
 CHOICES: dict[str, tuple[str | int, ...]] = {
     "meeting_detection": ("notify", "calendar", "auto", "zoom_meet", "off"),
     "speaker_separation": ("auto", "nemotron", "classic"),
+    "dictation_text": ("pieces", "whole", "pauses"),
     "other_sound": OTHER_SOUND,
     "recorder": ("auto", "ffmpeg", "pyav"),
     "sample_rate": (16000, 22050, 32000, 44100, 48000),
@@ -359,6 +369,8 @@ CHOICES: dict[str, tuple[str | int, ...]] = {
 # A number: (section, int or float, lowest, highest).
 NUMBERS: dict[str, tuple[str, type, float, float]] = {
     "dictation_audio_retention_days": ("behavior", int, 0, 3650),
+    "note_audio_retention_days": ("behavior", int, 0, 3650),
+    "meeting_audio_retention_days": ("behavior", int, 0, 3650),
     "left_retention_days": ("behavior", int, 0, 3650),
     "max_dictation_minutes": ("behavior", int, 0, 240),
     "typing_wpm": ("behavior", int, 10, 200),
@@ -539,7 +551,11 @@ clipboard_restore_delay_ms = 350
 keep_dictation_audio = true
 dictation_audio_retention_days = 14
 keep_note_audio = true
+# Days to keep voice note and meeting audio; 0 keeps it always. The text stays. Typed here,
+# audio already older is deleted at the next start without asking; Settings asks first.
+note_audio_retention_days = 0
 keep_meeting_audio = true
+meeting_audio_retention_days = 0
 live_transcription = true
 # "zoom_meet" records Zoom and Google Meet and offers other calls.
 # "notify" offers to record a call that starts, "auto" records it, "off" ignores calls.
@@ -624,6 +640,11 @@ other_sound = "leave"
 sound_cues = false
 # Show the words heard so far in the pill while you dictate.
 live_words = false
+# A dictation over 12 seconds: "pieces" joins what was transcribed as you spoke; "whole"
+# transcribes it again in one go once you let go, if that adds under 0.3 seconds; "pauses"
+# transcribes all of it at each pause too, so that it is ready when you let go, and uses more
+# battery (Linux only; on a Mac it is "whole"). The whole makes fewer mistakes.
+dictation_text = "pieces"
 # Dictations stop and are transcribed after this many minutes (0: no limit).
 max_dictation_minutes = 10
 # Insights' time saved compares each dictation with typing it at this many words a minute.
@@ -1006,8 +1027,8 @@ def save_named_transforms(
 
 @_one_at_a_time
 def save_modes(modes: dict[str, dict[str, Any]], path: Path | None = None) -> None:
-    """The [modes] table, one line per mode. A mode written by hand as a table of its own
-    ([modes."Client email"]) becomes a line like the others."""
+    """The [modes] table, one line per mode, in the order the window lists them. A mode written by
+    hand as a table of its own ([modes."Client email"]) becomes a line like the others."""
 
     path = path or config_dir() / "config.toml"
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -1018,7 +1039,7 @@ def save_modes(modes: dict[str, dict[str, Any]], path: Path | None = None) -> No
         comments = re.search(_LAST_COMMENTS, plain[own.end() : end]) if after else None
         about_next = original[end - len(comments.group(0)) : end] if comments else ""
         original = original[: own.start()] + about_next + original[end:]
-    _atomic_write_toml(path, _with_table(original, "modes", modes))
+    _atomic_write_toml(path, _with_table(original, "modes", modes, in_order=True))
 
 
 def _header(name: str) -> str:
@@ -1071,14 +1092,19 @@ def _toml_key(key: str) -> str:
     return key if re.fullmatch(r"[A-Za-z0-9_-]+", key) else json.dumps(key, ensure_ascii=False)
 
 
-def _with_table(original: str, name: str, values: dict[str, Any]) -> str:
-    """The file's text with its [name] table of strings (or inline tables) replaced or added."""
+def _with_table(original: str, name: str, values: dict[str, Any], *, in_order: bool = False) -> str:
+    """The file's text with its [name] table of strings (or inline tables) replaced or added: by
+    name, or ``in_order`` as ``values`` has them."""
 
     plain = _plain(original)
     section = re.search(_header(re.escape(name)), plain)
     lines = "".join(
         f"{json.dumps(source, ensure_ascii=False)} = {_toml(target)}\n"
-        for source, target in sorted(values.items(), key=lambda pair: pair[0].casefold())
+        for source, target in (
+            values.items()
+            if in_order
+            else sorted(values.items(), key=lambda pair: pair[0].casefold())
+        )
     )
     if section:
         next_section = re.search(_ANY_SECTION, plain[section.end() :])

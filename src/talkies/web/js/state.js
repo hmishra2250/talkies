@@ -13,9 +13,16 @@ const S = {
   build: "", // the window files' fingerprint this page was loaded with
   hotkey: null,
   insights: new Map(),
-  homeDays: 7,
   insightDays: 30,
-  recent: [],
+  recent: null, // Home's last dictations
+  recall: null, // Home's decisions and open action items from meetings (/api/home)
+  // Setting up (setup.js): what the service says, and which step is open. setupOpen: opened again
+  // from Settings, whatever the service says.
+  setup: undefined,
+  setupOpen: false,
+  step: "",
+  trial: null, // the rehearsal: { phase, item, text, ... }
+  keep: { ask: null, days: 0, asked: false }, // what to keep: a choice waiting for its confirm
   hist: { items: [], filter: "all", query: "", recoveryCounts: null, hasMore: false, next: null, loaded: false, stale: false, error: "" },
   sel: null,
   // The line of the item shown that a citation opened it at: { id, start, end, speaker, quote,
@@ -85,6 +92,7 @@ const S = {
   toolsSig: "",
   meaningAsked: false, // finding by meaning was switched on, and waits for its download's button
   modelAsked: false, // the Download button was pressed and the service hasn't answered yet
+  modelRefused: "", // why it answered no: setup's step says so until the next press
   update: null, // Settings' Updates: this build and what the last check found (/api/update)
   updateSig: "",
   updateAsked: null, // when the menu last asked to check: Settings scrolls to the answer
@@ -141,6 +149,10 @@ function route() {
   S.reading = Boolean(S.arriving) && S.page === "history" && narrow();
   S.backTo = S.reading ? S.arriving : S.page === "left" ? (from === "home" ? "home" : "settings") : "";
   S.arriving = "";
+  if (S.page !== "home") {
+    leaveSetup();
+    S.setupOpen = false;
+  }
   delete root.dataset.side;
   renderNav();
   document.title = S.page === "home" ? "Talkies" : `${pageLabel(S.page)}, Talkies`;
@@ -193,7 +205,7 @@ async function poll() {
 async function load(page, { fresh = false } = {}) {
   try {
     if (page === "home") {
-      await Promise.all([loadInsights(S.homeDays), loadRecent(), loadLeft()]);
+      await Promise.all([loadInsights(7), loadRecent(), loadRecall(), loadSetup(), loadLeft()]);
     } else if (page === "insights") {
       await loadInsights(S.insightDays);
     } else if (page === "history") {

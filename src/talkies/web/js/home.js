@@ -51,6 +51,8 @@ function mountPage() {
   } else if (S.page === "live") {
     mountLive();
     return;
+  } else if (S.page === "home") {
+    mountHome();
   } else {
     nodes.page.innerHTML = "";
   }
@@ -59,7 +61,7 @@ function mountPage() {
 
 function updatePage() {
   const page = S.page;
-  if (page === "home") nodes.page.innerHTML = homePage();
+  if (page === "home") updateHome();
   else if (page === "insights") nodes.page.innerHTML = insightsPage();
   else if (page === "notes") nodes.page.innerHTML = notesPage();
   else if (page === "settings") nodes.page.innerHTML = settingsPage();
@@ -79,35 +81,220 @@ function region(name) {
   return nodes.page.querySelector(`[data-region="${name}"]`);
 }
 
-/* Home: is this worth it? */
+// Regions drawn again only when what they show has changed, so a poll never takes the focus, a
+// menu being used or a screen reader's place with it.
+const painted = new WeakMap();
 
-function homePage() {
-  const data = S.insights.get(S.homeDays);
-  if (!data) return `<p class="empty">Loading…</p>`;
-  if (!data.first_day) return firstRunPage();
-  const week = S.homeDays === 7;
-  const words = data.words;
-  const daily = data.daily;
-  const shown = week ? daily.slice(-14) : daily.slice(-30);
-  const lead = week
-    ? compareLead(words, sum(daily.slice(-14, -7).map((d) => d.words)), data.first_day)
-    : `${fmt(data.dictations)} ${plural(data.dictations, "dictation")} since ${longDate(data.since)}.`;
-  const legend = week
-    ? `<span class="legend"><span><i style="background:var(--barThen)"></i>Last week</span><span><i style="background:var(--barNow)"></i>This week</span></span>`
-    : "";
-  return `
-    <div class="head"><div><h2 class="big">${fmt(words)} ${plural(words, "word")} ${week ? "this week" : "this month"}</h2>
-      <p class="lead">${esc(lead)}</p></div>${mac() ? "" : rangeTool(toolSpec())}</div>
-    ${modelMissing() ? setupPanel() : ""}
-    <div class="sh"><h2>Words per day</h2>${legend}</div>
-    ${chart(shown, week ? 7 : 0)}
-    <div class="sh"><h2>Recent</h2><button type="button" class="link" data-page-link="history">Show all</button></div>
-    ${
-      S.recent.length
-        ? `<div class="grp">${S.recent.slice(0, 3).map((item) => histRow(item, { link: true })).join("")}</div>`
-        : '<div class="grp"><p class="empty">Nothing yet.</p></div>'
-    }
-    ${modelMissing() ? "" : setupPanel()}`;
+function paint(name, html) {
+  const el = region(name);
+  if (!el || painted.get(el) === html) return el;
+  const active = document.activeElement;
+  const had = Boolean(el.contains?.(active)) && active !== el;
+  const { focus, action, id } = (had && active.dataset) || {};
+  el.innerHTML = html;
+  painted.set(el, html);
+  if (had) {
+    const same = focus ? `[data-focus="${focus}"]` : action ? `[data-action="${action}"]${id ? `[data-id="${id}"]` : ""}` : "";
+    const next = (same && el.querySelector(same)) || el.querySelector("button, a[href], select, input, textarea") || region("step-title");
+    next?.focus();
+  }
+  return el;
+}
+
+/* Home: start something, then what your meetings left you with, then what you said. A new
+   Talkies shows its setup here instead (setup.js). */
+
+function mountHome() {
+  if (settingUp()) {
+    mountSetup();
+    return;
+  }
+  leaveSetup();
+  nodes.page.innerHTML = `<div data-region="home-top"></div>
+    <div data-region="home-fix"></div>
+    <div class="grp starts"><span class="starts-b" data-region="home-acts"></span><span class="starts-q" data-region="home-ask"></span></div>
+    <div data-region="home-memory"></div>
+    <div data-region="home-recent"></div>
+    <div class="home-foot"><div data-region="home-words"></div><div data-region="home-left"></div></div>`;
+}
+
+function updateHome() {
+  const setup = settingUp();
+  // Setup is over, or was opened: another page on the same address.
+  if (setup !== Boolean(region("setup")) || (!setup && !region("home-top"))) mountHome();
+  if (setup) {
+    updateSetup();
+    return;
+  }
+  if (setup === null) {
+    paint("home-top", '<p class="empty">Loading…</p>');
+    return;
+  }
+  paint("home-top", homeTop());
+  paint("home-fix", homeFix());
+  paint("home-acts", homeActs());
+  const ask = Boolean(S.recall?.latest);
+  const before = region("home-ask")?.innerHTML;
+  const field = paint("home-ask", ask ? HOME_ASK : "");
+  if (ask && !before) {
+    const input = field?.querySelector('[data-input="ask-meetings"]');
+    if (input) input.value = S.askMtg.question;
+  }
+  paint("home-memory", homeMemory());
+  paint("home-recent", homeRecent());
+  paint("home-words", homeWords());
+  paint("home-left", leftLine()); // what left this computer (ledger.js)
+}
+
+// The page's one big line is how to dictate, with the key itself in it.
+function homeTop() {
+  const talk = S.setup?.talk_key;
+  if (talk && talk.on === false) {
+    return mac()
+      ? `<h2 class="big">Dictate from the menu bar</h2><p class="lead">The talk key is off. Turn it on under Keys in <button type="button" class="link" data-page-link="settings">${pageLabel("settings")}</button>.</p>`
+      : `<h2 class="big">Press ${bigCaps(["Ctrl", "Super", "Space"])} and talk</h2><p class="lead">Press it again to stop, and your words are pasted at your cursor.</p>`;
+  }
+  const handsFree = mac() ? "Add space to go hands-free." : "Press it twice to go hands-free.";
+  return `<h2 class="big">Hold ${talkCaps()} and talk</h2><p class="lead">Let go to paste at your cursor. ${handsFree}</p>`;
+}
+
+function bigCaps(labels) {
+  return `<span class="cap-run">${labels.map((label) => `<kbd class="cap">${esc(label)}</kbd>`).join("")}</span>`;
+}
+
+function talkCaps() {
+  const binding = S.hotkey?.binding || S.service?.hold_key || (mac() ? "Fn" : "Control_R");
+  const name = describeBinding(binding);
+  if (name.startsWith("the ")) return esc(name); // "the Copilot key" is one key with no name on it
+  return bigCaps(binding.split("+").filter(Boolean).map(keyLabel));
+}
+
+// Only what stops Talkies working, each with its one way out.
+function homeFix() {
+  const service = S.service || {};
+  const fetching = ["downloading", "loading"].includes(service.model_download?.state) && service.model_download_for !== "meetings";
+  const rows = [];
+  if (!S.offline && (service.model_ready === false || service.model_upgrade || fetching)) rows.push(modelStep(service, false));
+  const needed = (S.setup?.access || []).filter((item) => item.state === "needed");
+  // On a Mac the banner above the page says so already.
+  if (needed.length && !service.permissions) {
+    rows.push(`<div class="row"><span class="tick" aria-hidden="true"></span><span class="step"><span>${needed.some((item) => item.key === "keyboards") ? "Talkies can’t hear the talk key yet" : "Talkies can’t paste into other apps yet"}</span></span><button type="button" class="btn" data-action="setup-open" data-step="access">Put it right</button></div>`);
+  }
+  return rows.length ? `<div class="grp todo fix">${rows.join("")}</div>` : "";
+}
+
+function homeActs() {
+  const service = S.service || {};
+  const mode = service.state === "recording" ? service.mode : "";
+  if (mode === "meeting" || mode === "note") {
+    const stop = mode === "meeting" ? "mtg-stop" : "note-stop";
+    const what = mode === "meeting" ? "Recording a meeting" : "Recording a voice note";
+    return `<span class="now"><span class="live-dot"></span>${what}</span>${mode === "meeting" ? '<button type="button" class="btn" data-page-link="meetings">Open it</button>' : ""}<button type="button" class="btn pri" data-action="${stop}">Stop and save</button>`;
+  }
+  const off = S.offline || mode || service.busy ? " disabled" : "";
+  const keys = noteKeys();
+  return `<button type="button" class="btn" data-action="mtg-start"${off}>${svg("people")}Record a meeting</button><button type="button" class="btn" data-action="note-start"${off}>${svg("note")}New voice note</button>${keys ? `<span class="keys">${caps(keys, !mac())}</span>` : ""}`;
+}
+
+const HOME_ASK = `<form class="askq" data-form="home-ask"><input class="field" name="question" data-input="ask-meetings" maxlength="500" placeholder="Ask your meetings a question" aria-label="Ask your meetings a question" autocomplete="off" spellcheck="true"><button type="submit" class="btn">Ask</button></form>`;
+
+// Asked on the Meetings page, which says who answers. Only a model on this computer is asked
+// straight away: with a cloud one, that page says what would be sent, and waits for its button.
+async function askFromHome() {
+  if (!S.askMtg.question.trim()) return;
+  S.askMtg = { ...S.askMtg, phase: "", result: null, error: "" };
+  go("meetings");
+  await loadNotesModel();
+  if (S.notesModel && !S.notesModel.cloud) await askMeetings();
+  else {
+    updatePage();
+    nodes.page.querySelector('[data-input="ask-meetings"]')?.focus();
+  }
+}
+
+// Settings, Move from another app (import.js), which looks for the apps once it is chosen.
+const MOVE_LINE = 'Coming from another dictation app? <button type="button" class="link" data-action="move-open">Bring its words over</button>';
+
+// How Home opens the meeting something was said in: the one place to point it at a line, once
+// meetings can be opened at one.
+function meetingLink(source) {
+  return `data-action="open-item" data-id="${Number(source.meeting_id)}"`;
+}
+
+function homeMemory() {
+  const data = S.recall;
+  if (!data) return "";
+  const day = (value) => dayLabel(value).replace(/^(Today|Yesterday)$/, (word) => word.toLowerCase());
+  const from = (item) => `${esc(item.title)}, ${esc(day(item.created_at))}`;
+  const teach = (title, text, action = "") => `<div class="sh"><h2>${title}</h2></div><div class="grp teach"><p>${text}</p>${action}</div>`;
+  if (!data.latest) {
+    return teach("From your meetings", `Record a meeting, and what was decided and who does what are listed here. ${mac() ? "Talkies" : "It"} also offers to record when a call starts.`);
+  }
+  if (!data.written) {
+    const last = data.latest;
+    return last.written
+      ? ""
+      : teach("From your meetings", `Write up ${esc(last.title)}, and its decisions and action items are listed here.`, `<button type="button" class="btn" ${meetingLink(last)}>Open the meeting</button>`);
+  }
+  const actions = data.actions || [];
+  const decisions = data.decisions || [];
+  if (!actions.length && !decisions.length) return "";
+  const more = data.open_actions > actions.length ? `<span class="aside">${fmt(actions.length)} of ${fmt(data.open_actions)}</span>` : "";
+  const todo = actions
+    .map((item, i) => {
+      const done = Boolean(item.done);
+      return `<li class="mem${done ? " done" : ""}"><input type="checkbox" class="check" data-input="home-tick" data-index="${i}" data-focus="tick-${i}"${done ? " checked" : ""} aria-label="Done: ${esc(item.text)}"><button type="button" class="mem-b" ${meetingLink(item)}><span class="say">${esc(item.text)}</span><span class="app-n">${from(item)}</span></button></li>`;
+    })
+    .join("");
+  const decided = decisions
+    .map((item) => `<li class="mem"><button type="button" class="mem-b" ${meetingLink(item)}><span class="say">${esc(item.text)}</span><span class="app-n">${from(item)}</span></button></li>`)
+    .join("");
+  return `<div class="two memory"><div><div class="sh"><h2>Still to do</h2>${more}</div>${todo ? `<ul class="grp">${todo}</ul>` : '<div class="grp"><p class="empty">Nothing is left open from the last month’s meetings.</p></div>'}</div>
+    <div><div class="sh"><h2>Decided</h2></div>${decided ? `<ul class="grp">${decided}</ul>` : '<div class="grp"><p class="empty">No decisions in the last month’s write-ups.</p></div>'}</div></div>`;
+}
+
+async function tickAction(box) {
+  const item = S.recall?.actions[Number(box.dataset.index)];
+  if (!item) return;
+  const done = Boolean(box.checked);
+  item.done = done;
+  updatePage();
+  try {
+    const response = await sendJson("/api/home/action", "POST", { meeting_id: item.meeting_id, text: item.text, done });
+    S.hist.stale = true; // the meeting's write-up changed with it
+    if (response.note_error) showToast(response.note_error, "error");
+  } catch (error) {
+    item.done = !done;
+    updatePage();
+    showToast(error.message, "error");
+  }
+}
+
+function homeRecent() {
+  if (!S.recent) return "";
+  if (!S.recent.length) {
+    return `<div class="sh"><h2>Recent dictations</h2></div><div class="grp teach"><p>What you dictate is kept here, to copy or correct. Click into any text field, hold ${esc(talkKey())} and talk.</p></div>`;
+  }
+  return `<div class="sh"><h2>Recent dictations</h2><button type="button" class="link" data-page-link="history">Show all</button></div>
+    <div class="grp">${S.recent.slice(0, 3).map((item) => histRow(item, { link: true })).join("")}</div>`;
+}
+
+// The numbers are Insights' own page now: one line says how the week went, and links there. With
+// nothing dictated yet there is no week, but there may be another app's words to bring.
+function homeWords() {
+  const data = S.insights.get(7);
+  if (data && !data.first_day) return `<p class="home-words">${MOVE_LINE}</p>`;
+  if (!data) return "";
+  const before = sum(data.daily.slice(-14, -7).map((d) => d.words));
+  return `<p class="home-words">${fmt(data.words)} ${plural(data.words, "word")} this week. ${esc(compareLead(data.words, before, data.first_day))} <button type="button" class="link" data-page-link="insights">Insights</button></p>`;
+}
+
+async function loadRecall() {
+  try {
+    S.recall = await getJson("/api/home");
+  } catch {
+    S.recall = null;
+  }
 }
 
 // The sentence under the weekly total: the comparison that explains it. Only gains are called
@@ -169,57 +356,9 @@ function chart(days, firstCurrent) {
   return `<div class="grp chart${month ? " month" : ""}" style="--n:${days.length}" role="img" aria-label="${esc(label)}"><div class="bars" aria-hidden="true">${bars}</div><div class="days" aria-hidden="true">${labels}</div></div>`;
 }
 
-function firstRunPage() {
-  const live = S.service?.state === "recording";
-  const key = talkKey();
-  const noteChord = noteKeys();
-  const notes = noteChord ? caps(noteChord, !mac()) : "";
-  const first = modelMissing() ? setupPanel() : "";
-  return `
-    <h2 class="big">Welcome to Talkies</h2>
-    <p class="lead">Speech becomes text on ${where()}. No account, and nothing is uploaded.</p>
-    ${first}
-    <div class="sh"><h2>Try it</h2></div>
-    <div class="grp try">
-      <span class="keycap${live ? " lit" : ""}">${esc(key)}</span>
-      <b>${live ? "Listening. Let go to paste." : `Hold ${esc(key)}, say something, then let go`}</b>
-      <p>Click into any text field first. What you say is pasted at the cursor, and every dictation shows up here.</p>
-      ${notes ? `<p>For a voice note that is kept and never pasted, press <span class="keys">${notes}</span>.</p>` : ""}
-    </div>
-    ${first ? "" : setupPanel()}`;
-}
-
 // The service has said its speech model isn't downloaded (an older service says nothing).
 function modelMissing() {
   return S.service?.model_ready === false && !S.offline;
-}
-
-function setupPanel() {
-  const service = S.service || {};
-  const steps = [];
-  // First: nothing is transcribed until the speech model is on this computer. A better default
-  // (Parakeet v3 where v2 or Whisper stands in) is offered the same way; dictation works meanwhile.
-  const fetching = ["downloading", "loading"].includes(service.model_download?.state);
-  const modelDone = Boolean(service.model_ready) && !service.model_upgrade && !fetching;
-  if (service.model_ready !== undefined && !S.offline) steps.push(["model", modelDone, null]);
-  if (service.permissions) {
-    const ok = Object.values(service.permissions).every(Boolean);
-    steps.push(["Allow Accessibility and Input Monitoring", ok, "settings"]);
-  }
-  steps.push(["Choose a talk key", Boolean(S.hotkey?.binding || service.hold_key), "shortcuts"]);
-  steps.push(["Try your first dictation", Boolean(S.count), null]);
-  steps.push(["Add a word Talkies gets wrong", Boolean(S.settings?.replacements?.length), "dictionary"]);
-  const done = steps.filter((step) => step[1]).length;
-  if (done === steps.length) return "";
-  return `<div class="sh"><h2>Finish setting up</h2><span class="aside">${done} of ${steps.length} done</span></div>
-    <div class="grp todo">${steps
-      .map(
-        ([text, ok, page]) =>
-          text === "model" ? modelStep(service, ok) : `<div class="row"><span class="tick${ok ? " done" : ""}" aria-label="${ok ? "Done" : "To do"}">${ok ? svg("check") : ""}</span><span>${esc(text)}</span>${
-            !ok && page ? `<button type="button" class="link" data-page-link="${page}">${page === "settings" ? `Open ${pageLabel("settings")}` : page === "shortcuts" ? "Choose" : "Add one"}</button>` : "<span></span>"
-          }</div>`,
-      )
-      .join("")}</div>`;
 }
 
 // The speech model's step: its size and a Download button; then a progress bar in megabytes
@@ -252,7 +391,7 @@ function modelStep(service, ok) {
     action = `<button type="button" class="btn pri" data-action="model-download"${S.modelAsked ? " disabled" : ""}>Download</button>`;
   }
   const tone = download.state === "failed" && !ok ? " err" : "";
-  return `<div class="row model-step" data-region="model-step"><span class="tick${ok ? " done" : ""}" aria-label="${ok ? "Done" : "To do"}">${ok ? svg("check") : ""}</span><span class="step"><span>${better ? "Download the better speech model" : "Download the speech model"}</span><span class="s${tone}" aria-live="polite">${esc(detail)}</span>${extra}</span>${action}</div>`;
+  return `<div class="row model-step" data-region="model-step"><span class="tick${ok ? " done" : ""}" aria-label="${ok ? "Done" : "To do"}">${ok ? svg("check") : ""}</span><span class="step"><span>${better ? "Download the better speech model" : "Download the speech model"}</span><span class="s${tone}">${esc(detail)}</span>${extra}</span>${action}</div>`;
 }
 
 function megabytes(bytes) {
@@ -268,6 +407,7 @@ function sizeLabel(bytes) {
 
 async function downloadModel(body = {}) {
   S.modelAsked = true;
+  S.modelRefused = "";
   updatePage();
   try {
     const response = await sendJson("/api/model/download", "POST", body);
@@ -277,7 +417,9 @@ async function downloadModel(body = {}) {
       showToast(`${modelName(response.model_download.model)} is downloading. Try again once it’s done`);
     }
   } catch (error) {
-    showToast(error.message, "error");
+    const setup = Boolean(region("setup"));
+    if (setup) S.modelRefused = error.message;
+    if (!setup || S.step !== "model") showToast(error.message, "error");
   }
   S.modelAsked = false;
   await loadHealth();

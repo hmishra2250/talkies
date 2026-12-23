@@ -12,6 +12,7 @@ from test_retry_turns import saved
 from test_service import service
 
 from talkies import earlier_text
+from talkies.again import SAME_WORDS
 from talkies.store import as_imported
 
 
@@ -93,7 +94,7 @@ def test_the_same_words_again_change_nothing(talkies, one) -> None:
     again(talkies, one, "Second text.")
     row = talkies.store.get(one)
     answer = again(talkies, one, "Second text.")
-    assert answer["unchanged"] is True and talkies.store.get(one) == row
+    assert answer["unchanged"] == SAME_WORDS and talkies.store.get(one) == row
 
 
 def test_a_corrected_text_is_replaced_only_when_the_user_says_so(talkies, one) -> None:

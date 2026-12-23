@@ -15,8 +15,9 @@ import numpy as np
 import pytest
 from test_service import service
 
-from talkies import daemon, files, model_turns, parakeet
+from talkies import chunks, daemon, files, model_turns, parakeet, window_home
 from talkies.config import TranscriptionConfig
+from talkies.live import find_speech, speech_finder
 from talkies.transcriber import InLanguage, Transcriber, in_language
 
 RATE = 16000
@@ -342,12 +343,14 @@ def test_the_model_and_talkies_stay_while_a_retry_runs(talkies, tmp_path: Path) 
     retry = Running(talkies, saved(talkies, tmp_path))
     assert not talkies._model_idle() and not talkies.should_release_model(much_later)
     assert talkies.handle({"command": "hold_for_update"})["held"] is False
+    assert "transcribing a recording again" in window_home.busy_with(talkies)  # setup's restart
     # One that began after the model was found idle, too.
     talkies.should_release_model = lambda _now=None: True
     assert talkies.release_idle_model() is False and talkies.transcriber is engine
     del talkies.should_release_model
     assert retry.finish()["ok"]
     assert talkies._model_idle() and talkies.should_release_model(much_later)
+    assert window_home.busy_with(talkies) == ""
 
 
 @pytest.mark.parametrize("gives", ["word times", "no word times later on", "the same line"])
@@ -415,6 +418,57 @@ def test_a_model_without_word_times_is_asked_in_pieces_too() -> None:
         f"Line {number}." for number in range(1, len(Whisper.lengths) + 1)
     ]
     assert [start for start, _end, _text in found] == sorted(start for start, _e, _t in found)
+
+
+class Asked(Engine):
+    """A model in a process of its own, which has the voice detector too (engine_process.py)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.turns = 0  # held now
+        self.questions: list[tuple[str, float, int]] = []  # which, seconds of sound, turns held
+        self.spans = iter([[(20.0, 25.0)], [(0.0, 3.0), (10.0, 12.0)], [(1.0, 2.0)]])
+
+    @contextlib.contextmanager
+    def turn(self):
+        self.turns += 1
+        yield
+        self.turns -= 1
+
+    def speech_chances(self, samples: Any) -> Any:
+        self.questions.append(("chances", len(samples) / RATE, self.turns))
+        return np.zeros(-(-len(samples) // chunks.FRAME))
+
+    def speech(self, samples: Any, _rate: int) -> list[tuple[float, float]]:
+        self.questions.append(("speech", len(samples) / RATE, self.turns))
+        return next(self.spans)
+
+
+@pytest.mark.parametrize("for_meetings", [False, True])
+def test_the_voice_detector_is_asked_in_the_models_process_and_in_turn(
+    monkeypatch, for_meetings
+) -> None:
+    for here in ("talkies.chunks.speech_chances", "talkies.live.find_speech"):
+        monkeypatch.setattr(here, lambda *_: pytest.fail("the service loaded one of its own"))
+    model = Asked()
+    engine = daemon.MeetingEngine(model, lambda: None) if for_meetings else model
+    if for_meetings:
+        model.load = lambda: None
+    sound = np.random.default_rng(1).normal(0, 0.1, 60 * RATE).astype(np.float32)
+    in_turns = model_turns.InTurns(engine, model.turn)
+    assert in_turns.transcribe_samples(sound)
+    assert len(model.questions) >= 2 and {held for _q, _s, held in model.questions} == {1}
+    assert max(seconds for _q, seconds, _held in model.questions) < 10
+    # Where a meeting has no words: a piece at a time, and speech over a cut is one stretch.
+    model.questions.clear()
+    found = speech_finder(in_turns)(sound, RATE)
+    assert found == [(20.0, 28.0), (35.0, 37.0), (51.0, 52.0)]
+    assert model.questions == [("speech", 25.0, 1), ("speech", 25.0, 1), ("speech", 10.0, 1)]
+
+
+def test_a_model_without_a_voice_detector_leaves_it_to_the_service() -> None:
+    in_turns = model_turns.InTurns(Engine(), contextlib.nullcontext)
+    assert in_turns.speech is None and speech_finder(in_turns) is find_speech
 
 
 class ManyLanguages:

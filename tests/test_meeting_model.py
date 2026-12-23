@@ -11,12 +11,14 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from mac_keyboard import eventually
 from test_pickers import V2, V3, _have, _resolve
 from test_service import FakeTranscriber, service
 from test_web_app import NODE, SPEECH, run_page
 
 from talkies import daemon, notefile
 from talkies.config import DEFAULT_CONFIG, TranscriptionConfig, load_config, save_setting
+from talkies.live import speech_finder
 
 SMALL = "whisper:small.en"
 
@@ -99,6 +101,36 @@ def test_the_meeting_model_round_trips_and_is_empty_by_default(tmp_path: Path) -
     assert load_config(old).transcription.meeting_model == ""
 
 
+def test_speech_is_looked_for_by_the_model_that_has_the_meeting(monkeypatch) -> None:
+    """In its own process. What a meeting was given at its start follows a model that fails."""
+
+    monkeypatch.setattr("talkies.live.find_speech", lambda *_: pytest.fail("loaded here"))
+    monkeypatch.setattr("talkies.chunks.speech_chances", lambda _: pytest.fail("loaded here"))
+
+    class Asked:
+        def __init__(self, name: str) -> None:
+            self.config, self.fails = SimpleNamespace(model=name), False
+
+        def load(self) -> None:
+            if self.fails:
+                raise RuntimeError("no runtime")
+
+        def close(self) -> None: ...
+
+        def speech(self, _samples, _rate):
+            return self.config.model
+
+        def speech_chances(self, _samples):
+            return self.config.model
+
+    own, dictation = Asked(V3), Asked("small.en")
+    engine = daemon.MeetingEngine(own, lambda: dictation)
+    speech, chances = speech_finder(engine), engine.speech_chances
+    assert speech([], 16000) == chances([]) == V3
+    own.fails = True
+    assert speech([], 16000) == chances([]) == "small.en"
+
+
 def test_settings_saves_the_choice_to_config_toml(tmp_path: Path, monkeypatch) -> None:
     instance, _notices = _service(tmp_path, monkeypatch)
     assert _set(instance, "meeting_model", V3) == {
@@ -170,9 +202,14 @@ def test_live_transcription_of_a_meeting_uses_the_meeting_model(
             by_channel=False,
             preview=None,
             poll_seconds=2.0,
+            tries=None,
+            speech=None,
         ) -> None:
-            started.append(transcribe.__self__)
-            previews.append((preview.__self__ if preview else None, poll_seconds))
+            transcribe([])  # whose it is shows in who hears it (a dictation's is wrapped)
+            started.append(heard.pop())
+            if preview:
+                preview([])
+            previews.append((heard.pop() if preview else None, poll_seconds))
 
         def start(self) -> None:
             pass
@@ -180,7 +217,13 @@ def test_live_transcription_of_a_meeting_uses_the_meeting_model(
         def cancel(self) -> None:
             pass
 
-    Engine.transcribe_samples = Engine.transcribe_words = lambda self, samples: []
+    heard: list = []
+
+    def hears(self, _samples, **_options) -> list:
+        heard.append(self)
+        return [(0.0, 1.0, "words")]
+
+    Engine.transcribe_samples = Engine.transcribe_words = hears
     try:
         monkeypatch.setattr(daemon, "LiveTranscript", Live)
         instance.handle({"command": "start", "mode": "meeting"})
@@ -207,7 +250,7 @@ def test_a_change_during_a_meeting_applies_at_the_next_meeting(tmp_path: Path, m
     assert not first.closed  # nothing replaced it yet
     assert _model(instance, _record(instance, "meeting")) == V2
     instance.switch_to_downloaded_model(now=0.0)
-    assert first.closed  # let go once the next meeting had its own
+    assert eventually(lambda: first.closed)  # let go once the next meeting had its own
 
 
 def test_the_same_model_for_both_is_shared_not_loaded_twice(tmp_path: Path, monkeypatch) -> None:
@@ -291,7 +334,7 @@ def test_a_meeting_begun_while_another_is_transcribed_again_leaves_its_model(
     assert instance.active.transcriber is instance.transcriber
     instance.handle({"command": "stop"})
     instance.switch_to_downloaded_model(now=0.0)
-    assert engine.closed
+    assert eventually(lambda: engine.closed)
 
 
 def test_a_language_the_meeting_model_doesnt_know_puts_meetings_back_on_dictations(
@@ -388,7 +431,7 @@ def test_choosing_dictations_model_to_match_meetings_lets_the_meeting_copy_go(
     _set(instance, "model", V3)
     assert instance._meeting is None
     instance.switch_to_downloaded_model(now=0.0)
-    assert meeting.closed  # one v3 in memory, dictation's
+    assert eventually(lambda: meeting.closed)  # one v3 in memory, dictation's
     instance.handle({"command": "start", "mode": "meeting"})
     assert instance.active.transcriber is instance.transcriber
 

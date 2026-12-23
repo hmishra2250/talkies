@@ -474,8 +474,14 @@ class HoldKeyStateMachine:
         self._modified = False
         self._press_time = 0.0
         self._last_tap_time: float | None = None
+        self.presses = 0  # of the hold key, since it was started: setup lights its keycap
         self._since: float | None = None  # when the keys began the recording going on
         self._in_doubt = False  # hands-free only because a release may have gone unheard
+
+    @property
+    def held(self) -> bool:
+        """The hold key is down now, whether or not it records anything."""
+        return self._hold_down
 
     @property
     def locked(self) -> bool:
@@ -567,6 +573,7 @@ class HoldKeyStateMachine:
     def _press_hold(self, when: float) -> list[HotkeyAction]:
         if self._hold_down:
             return []
+        self.presses += 1
         if self._locked:
             self._locked = False
             self._last_tap_time = None

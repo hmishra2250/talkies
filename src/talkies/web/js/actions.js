@@ -247,6 +247,7 @@ function captureDone(capture) {
   if (capture.binding) {
     const input = nodes.page.querySelector('[data-input="binding"]');
     if (input) input.value = capture.binding;
+    S.capturedKey = capture.binding; // setup uses it at once
     S.capture = `Detected ${describeBinding(capture.binding)}. Save to use it.`;
     return true;
   }

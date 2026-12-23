@@ -112,6 +112,7 @@ def test_every_setting_in_every_section_is_in_the_window() -> None:
         ("meeting_detection", "calendar"),
         ("speaker_separation", "classic"),
         ("speaker_separation", "nemotron"),
+        ("dictation_text", "whole"),
         ("dictation_audio_retention_days", 30),
         ("dictation_audio_retention_days", 0),
         ("left_retention_days", 90),
@@ -308,6 +309,10 @@ def test_settings_groups_the_new_settings_and_saves_a_choice(tmp_path: Path) -> 
         PAGE
         + """
 await loadSettings();
+H.routes["/api/retention"] = ({ body }) => {
+  settings = { ...settings, options: { ...settings.options, [body.setting]: body.days } };
+  return { ok: true, saved: true, deletes: 0 };
+};
 go("settings");
 await H.advance(0);
 const before = { heads: heads(), detection: chosen("meeting_detection"),
@@ -318,6 +323,7 @@ await H.advance(0);
 change("dictation_audio_retention_days", "90", true);
 await H.advance(0);
 return { before, sent: H.sent("/api/options").map((r) => r.body),
+  days: H.sent("/api/retention").map((r) => r.body),
   detection: chosen("meeting_detection"), retention: chosen("dictation_audio_retention_days") };
 """,
     )
@@ -331,6 +337,7 @@ return { before, sent: H.sent("/api/options").map((r) => r.body),
             "Meeting notes",
             "Folders",
             "Send to other tools",
+            "Setup",
             "Pill",
             "Window",
             "Advanced",
@@ -345,8 +352,9 @@ return { before, sent: H.sent("/api/options").map((r) => r.body),
     }
     assert result["sent"] == [
         {"key": "meeting_detection", "value": "auto"},
-        {"key": "dictation_audio_retention_days", "value": 90},
     ]
+    # Its own request: one that would delete audio already saved is asked about first.
+    assert result["days"] == [{"setting": "dictation_audio_retention_days", "days": 90}]
     assert result["detection"] == "auto" and result["retention"] == "90"
 
 

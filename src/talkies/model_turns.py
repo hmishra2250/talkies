@@ -34,6 +34,9 @@ RATE = chunks.SAMPLE_RATE
 PIECE = int(chunks.MAX_SECONDS * RATE)
 SURE = 0.5  # of a language, from 0 to 1: under it faster-whisper would look further too
 READ_FRAMES = 60 * RATE
+# Between two stretches of speech (live.find_speech): half a second of silence parts them, less a
+# tenth that each is given at either end.
+PARTED_SECONDS = 0.3
 
 
 class ModelTurns:
@@ -135,7 +138,8 @@ class InTurns:
     """A speech model that waits its turn before each piece of a recording. The pieces are cut
     and joined as Parakeet does it with a long recording (chunks.hear); they are only asked for
     one at a time. A Whisper, which would take the recording whole, gets the same pieces.
-    ``turn`` is held for each (ModelTurns.turn). All else is the model's own."""
+    ``turn`` is held for each (ModelTurns.turn), and for each question to the voice detector in the
+    model's process, which a dictation would wait for too. All else is the model's own."""
 
     def __init__(self, engine: Any, turn: Callable[[], AbstractContextManager[Any]]) -> None:
         self._engine = engine
@@ -154,6 +158,25 @@ class InTurns:
     @property
     def transcribe_samples(self) -> Any:
         return self._segments if getattr(self._engine, "transcribe_samples", None) else None
+
+    @property
+    def speech(self) -> Any:
+        """As the model's own (live.speech_finder): None where it has no process to ask."""
+
+        return self._speech if getattr(self._engine, "speech", None) else None
+
+    def _speech(self, samples: Any, rate: int) -> list[tuple[float, float]]:
+        """Asked about a piece at a time: one side of a meeting can be without words for long."""
+
+        found: list[tuple[float, float]] = []
+        for first in range(0, len(samples), PIECE):
+            at = first / rate
+            heard = self._ask(self._engine.speech, samples[first : first + PIECE], rate)
+            spans = [(at + start, at + end) for start, end in heard]
+            if found and spans and spans[0][0] - found[-1][1] < PARTED_SECONDS:
+                spans[0] = (found.pop()[0], spans[0][1])  # the cut was in the middle of it
+            found += spans
+        return found
 
     def transcribe(self, audio_path: Path) -> tuple[str, dict[str, Any]]:
         hear = self.transcribe_words or self.transcribe_samples
@@ -198,11 +221,13 @@ class InTurns:
                 return self._ask(engine.transcribe_samples, audio)
             options = {"careful": True} if careful else {}
             found = self._ask(functools.partial(engine.transcribe_words, **options), audio)
-            if found and not any(starts for _start, _end, _text, starts in found):
-                timed = False  # another model stands in, or this one failed to give them
+            if found and not any(more and more[0] for _start, _end, _text, *more in found):
+                timed = False  # a Whisper has the meetings or stands in, or none came this time
             return found
 
-        found = chunks.hear(samples, recognise, lambda: timed, careful=careful)
+        ask = getattr(engine, "speech_chances", None)
+        chances = functools.partial(self._ask, ask) if ask is not None else None
+        found = chunks.hear(samples, recognise, lambda: timed, careful=careful, chances=chances)
         # As the model does for a whole recording: a line made up in piece after piece.
         heard, _dropped = keep_heard([SimpleNamespace(text=r[2], result=r) for r in found])
         return [segment.result for segment in heard]

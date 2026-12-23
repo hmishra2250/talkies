@@ -183,3 +183,93 @@ def test_standing_still_is_logged_once_a_minute_at_most(caplog) -> None:
 
 def _steady(first: int, last: int) -> list[tuple[float, bool]]:
     return [(float(at), True) for at in range(first, last)]
+
+
+# ---- a model that another has replaced ----------------------------------------------------------
+
+
+@pytest.fixture
+def replaced(instance):
+    """The model made for meetings, no longer wanted, and slow to let go of."""
+
+    engine, go = Engine(loaded=True), threading.Event()
+
+    def close() -> None:
+        engine.began.set()
+        go.wait(120)
+        engine.closed.set()
+
+    engine.began, engine.close, engine.go = threading.Event(), close, go
+    meeting = daemon.MeetingEngine(engine, lambda: instance.transcriber)
+    instance._meeting = (("the model chosen before",), meeting)
+    yield engine
+    go.set()
+    assert engine.closed.wait(60)
+
+
+def _at_once(ask) -> dict:
+    """The answer, from a thread of its own: none if it waits for the model that is let go."""
+
+    answers: list[dict] = []
+    asking = threading.Thread(target=lambda: answers.append(ask()), daemon=True)
+    asking.start()
+    asking.join(40)
+    assert answers, "it waited"
+    return answers[0]
+
+
+def test_a_press_while_a_replaced_meeting_model_is_let_go_records_at_once(
+    instance, replaced
+) -> None:
+    change = {"command": "set_option", "key": "meeting_model", "value": ""}
+    assert _at_once(lambda: instance.handle(change))["ok"]
+    assert replaced.began.wait(60)
+    assert _at_once(lambda: instance.handle({"command": "start", "mode": "dictation"}))["ok"]
+    assert instance.active is not None and not replaced.closed.is_set()
+
+
+def test_a_meeting_does_not_wait_for_the_model_it_no_longer_uses(instance, replaced) -> None:
+    assert _at_once(lambda: instance.handle({"command": "record_meeting"}))["ok"]
+    assert replaced.began.wait(60) and not replaced.closed.is_set()
+    assert instance.active.transcriber is instance.transcriber
+
+
+def test_commands_are_answered_while_a_replaced_model_is_let_go(instance, replaced) -> None:
+    """The service's loop closes what a recording was still using when it was replaced, and is
+    also what hears a desktop shortcut's `talkies start`."""
+
+    instance._retired.append(instance._meeting[1])
+    instance._meeting = None
+    _at_once(lambda: instance.switch_to_downloaded_model(now=0.0) or {"ok": True})
+    assert replaced.began.wait(60) and not replaced.closed.is_set()
+    assert instance._retired == []
+
+
+def test_a_meeting_starts_though_no_thread_is_left_to_let_a_model_go(
+    instance, replaced, monkeypatch
+) -> None:
+    start = threading.Thread.start
+
+    def none_left(thread) -> None:
+        if thread.name == "talkies-release":
+            raise RuntimeError("can't start new thread")
+        start(thread)
+
+    replaced.go.set()  # closed in place, then
+    monkeypatch.setattr(threading.Thread, "start", none_left)
+    assert _at_once(lambda: instance.handle({"command": "record_meeting"}))["ok"]
+    assert replaced.closed.is_set() and instance.active is not None
+
+
+def test_a_model_replaced_during_a_retry_is_let_go_after_it_and_nobody_waits(
+    instance, replaced
+) -> None:
+    model = instance._meeting[1]
+    instance._retrying.add(7)  # a recording being transcribed again, with that model perhaps
+    change = {"command": "set_option", "key": "meeting_model", "value": ""}
+    assert _at_once(lambda: instance.handle(change))["ok"]
+    assert instance._retired == [model] and not replaced.began.is_set()
+    instance._retrying.discard(7)
+    _at_once(lambda: instance.switch_to_downloaded_model(now=0.0) or {"ok": True})
+    assert replaced.began.wait(60) and not replaced.closed.is_set()
+    assert instance._retired == []

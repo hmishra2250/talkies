@@ -35,7 +35,7 @@ from typing import Any, BinaryIO
 
 from . import decode, model_turns, speech_model
 from .config import data_dir
-from .live import LiveTranscript, format_segments
+from .live import LiveTranscript, format_segments, speech_finder
 from .store import write_note
 from .transcriber import in_language
 
@@ -402,6 +402,7 @@ class _Transcript(LiveTranscript):
             chunk_seconds=PIECE_SECONDS[0],
             max_chunk_seconds=PIECE_SECONDS[1],
             fill_holes=self._hear_again if careful else None,
+            speech=self._speech_in,
             read_seconds=READ_SECONDS,
         )
 
@@ -463,6 +464,11 @@ class _Transcript(LiveTranscript):
 
     def _hear_again(self, mono: Any) -> list[tuple[Any, ...]]:
         return self._hear(mono, careful=True)
+
+    def _speech_in(self, mono: Any, rate: int) -> list[tuple[float, float]]:
+        with self.jobs.turn(self.job) as waited:  # it may be the model's process that is asked
+            self.waited += waited
+            return speech_finder(self.engine()[0])(mono, rate)
 
 
 # ---- the service's part ----------------------------------------------------------------------

@@ -55,12 +55,18 @@ the end of a recording once it is done; `begin()` is for callers that must not w
 keys, the time limit, call detection, the pill's Cancel, and the socket, whose loop has the next
 request to read.
 
+Making a meeting private and sending it somewhere take turns on `_privacy_lock`, which a send holds
+while its request goes out: up to 20 seconds on a network that has gone away. Nothing the talk key
+or a paste waits for may take it. A recording's row is written under `_saving_lock` instead
+(`_put_in_history()`), which "private" takes too, inside the other, and no send ever holds.
+
 Model loading uses faster-whisper in offline mode after download. After
 `transcription.model_idle_timeout_seconds` seconds of idle time the model's memory is given back
 (`release_idle_model()`): a new, unloaded transcriber takes its place under both locks, and the old
 one is closed after it, so a key pressed meanwhile starts recording at once. The daemon never replaces
 or restarts its own process for this: it is the one listening for the talk key. Closing happens on a
-thread of its own, since the thread that calls it also answers commands.
+thread of its own (`_close_apart()`), as it does for a model that another has replaced: the caller may
+hold a lock the key waits for, or be the thread that answers commands.
 
 Where MLX runs the model (Apple silicon), closing it returns nearly all of its memory. Elsewhere it
 runs in a child process (`engine_process.py`), which ends with it: CUDA keeps half of its memory for
@@ -253,6 +259,16 @@ login item dev.talkies.login (/usr/bin/open -g -a Talkies.app)
 - Dictations, notes and meetings are transcribed in pause-aligned chunks while they record, so
   a stop only waits for the last chunk; a recording whose live transcription failed is
   transcribed whole at the end.
+- With `behavior.dictation_text = "whole"` or `"pauses"` (off by default: `whole.py`), a
+  dictation is transcribed as one recording, not joined from 12 second chunks: at the stop, when
+  that is expected to add under 0.3 s judging by the last few passes on this computer, and with
+  `"pauses"` at each pause while it is spoken. A pass under way when the key comes up has to end
+  before anything else is transcribed, so a key let go in mid-sentence can wait a little longer.
+- `scripts/release_to_paste.py` measures from the key's release to the text in a field, on
+  Linux/X11, with the real daemon on a private screen, clipboard and microphone, and how much
+  of the audio the recording kept. It refuses to measure on battery or a hot processor. Its
+  docstring says what a real key press adds. There is no such measurement for macOS, which has
+  one screen and one clipboard, the user's own.
 - The meeting recorder uses the default input/output devices selected when recording starts.
 - The daemon handles one recording stop/transcribe operation at a time.
 

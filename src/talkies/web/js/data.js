@@ -114,7 +114,7 @@ async function loadInsights(days) {
 }
 
 async function loadRecent() {
-  const response = await getJson("/api/history?limit=4");
+  const response = await getJson("/api/history?mode=dictation&limit=3");
   S.recent = response.items || [];
 }
 
@@ -216,7 +216,8 @@ async function refreshWritten(ids) {
       /* it was deleted meanwhile */
     }
   }
-  if (S.page === "history" || S.page === "meetings") updatePage();
+  if (S.page === "home" && ids.length) await loadRecall(); // its decisions and action items
+  if (S.page === "history" || S.page === "meetings" || S.page === "home") updatePage();
 }
 
 async function loadNotes() {

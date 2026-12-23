@@ -22,7 +22,7 @@ function settingsPage() {
   if (shadowing) groups.push(shadowing);
   // With a cleanup level, its switches are under Cleanup (shown when it is Custom).
   const underCleanup = new Set(cleanupGroup ? settings.cleanup_switches || [] : []);
-  const dictating = [...switchRows(switches, "dictate", { skip: underCleanup }), ...optionRows(options, ["other_sound", "max_dictation_minutes", "typing_wpm"])];
+  const dictating = [...switchRows(switches, "dictate", { skip: underCleanup }), ...optionRows(options, ["dictation_text", "other_sound", "max_dictation_minutes", "typing_wpm"], settings.choices)];
   if (dictating.length) groups.push(["While you dictate", dictating]);
   const styling = styleGroup(settings);
   if (styling) groups.push(styling);
@@ -44,9 +44,12 @@ function settingsPage() {
   ]);
   const keys = groups[groups.length - 1][1];
   keys.push(...switchRows(switches, "keys"), ...optionRows(options, mac() ? ["note_key", "talk_button"] : ["talk_button"]));
-  const recordings = [...switchRows(switches, "recordings")];
-  if (switches.keep_dictation_audio) recordings.splice(1, 0, ...optionRows(options, ["dictation_audio_retention_days"]));
-  if (recordings.length) groups.push(["Recordings", recordings, "Failed recordings are kept in History for retry even when normal audio retention is off. Discard or delete them when you no longer need them."]);
+  // Each kind of audio that is kept says for how long, under its own switch.
+  const recordings = switchRows(switches, "recordings").flatMap((row) => {
+    const kind = row.match(/data-key="keep_(dictation|note|meeting)_audio"/)?.[1];
+    return kind && switches[`keep_${kind}_audio`] ? [row, ...optionRows(options, [`${kind}_audio_retention_days`])] : [row];
+  });
+  if (recordings.length) groups.push(["Recordings", [...keepRow(), ...recordings], `${keepNote(settings.retention)} Discard or delete a failed recording when you no longer need it.`]);
   // Labelling the speakers during the call is part of telling them apart: shown with it.
   const meetings = [...meetingModelRows(S.speech, service), ...optionRows(options, ["meeting_detection"]), ...calendarDetectionNote(settings, options), ...optionRows(options, ["always_record"]), ...recentCallRows(settings), ...switchRows(switches, "meetings", { skip: switches.separate_speakers ? null : new Set(["live_speakers"]) })];
   if (switches.separate_speakers) {
@@ -64,6 +67,12 @@ function settingsPage() {
   if (calendar) groups.push(calendar);
   const privacy = privacyGroup(switches);
   if (privacy) groups.push(privacy);
+  groups.push([
+    "Setup",
+    [
+      `<div class="fr"><span><b>Go through setup again</b><span class="s">The speech model, ${mac() ? "permissions" : "what your desktop allows"}, microphone, talk key and what to keep. Nothing changes until you change it.</span></span><button type="button" class="btn" data-action="setup-open">Open</button></div>`,
+    ],
+  ]);
   groups.push([
     "Pill",
     [
@@ -111,7 +120,7 @@ function settingsPage() {
   ]);
   return `<div class="form">
     ${groups.map(([title, rows, note]) => `<div class="sh" data-region="group ${title}"><h2>${title}</h2></div><div class="grp">${rows.join("")}</div>${note ? `<p class="note">${note}</p>` : ""}`).join("")}
-    <p class="note">${privacyNote(settings)} Changes here apply at once, or at the next recording where Settings says so: a recording under way keeps the recorder, sample rate and speech model it started with.</p></div>`;
+    <p class="note">${privacyNote(settings)} Changes here apply at once, or at the next recording where ${pageLabel("settings")} says so: a recording under way keeps the recorder, sample rate and speech model it started with.</p></div>`;
 }
 
 // A link to one group (data-group beside data-page-link) opens Settings there, not at the top.

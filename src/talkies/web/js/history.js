@@ -227,6 +227,7 @@ function detailCard(item) {
   if (item.mode === "command" && item.metadata?.instruction) {
     note = `<p class="why">You said <b>“${esc(item.metadata.instruction)}”</b>${item.metadata.selection_chars ? ` to ${fmt(item.metadata.selection_chars)} selected characters` : ""}, and ${esc(item.metadata.model || "the local model")} wrote this.${item.metadata.guard ? ` It wasn’t pasted: ${heldReason(item.metadata.guard)}.` : uncheckedNote({ guessed: item.metadata.guessed, name: item.metadata.transform_name })}</p>`;
   }
+  note += missingNote(item);
   // A meeting as said, line by line and by speaker, until the user edits its text.
   const segments = item.mode === "meeting" && !item.edited ? item.metadata?.segments || [] : [];
   const at = S.at?.id === item.id ? S.at : null;
@@ -278,6 +279,17 @@ function inputsEnded(item) {
     }
     return `<p class="why">Your microphone stopped${esc(when)}${meeting && !gone.has("call") ? "; the call kept recording." : "."}</p>`;
   }).join("");
+}
+
+// A dictation in which enough speech gave no words to say so (second_try.py, WORTH_SAYING), until
+// the user edits its text. Transcribe again is below, with the recording (againRow).
+function missingNote(item) {
+  const seconds = item.metadata?.words_missing;
+  if (item.mode !== "dictation" || item.edited || !(seconds > 0)) return "";
+  const about = seconds < 1.5 ? "About a second" : `About ${Math.round(seconds)} seconds`;
+  const held = item.metadata.send_held ? " That is why Return was not pressed after “press enter”." : "";
+  const why = `${about} of speech gave no words, so some may be missing.${held}`;
+  return `<p class="why">${why}${item.audio_path ? "" : " There is no recording to transcribe again."}</p>`;
 }
 
 // Sound that never reached the file (shortfall.py): the words are those of the rest.
