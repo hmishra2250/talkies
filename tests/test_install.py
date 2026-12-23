@@ -1,6 +1,8 @@
 import plistlib
 import subprocess
+import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -148,8 +150,9 @@ def test_quit_running_app_leaves_a_recording_alone(monkeypatch) -> None:
         "talkies.cli.send_request", lambda request, **_: {"ok": True, "state": "recording"}
     )
     assert install.quit_running_app() == "busy"
+    # Nor one of a service that runs without the app.
     monkeypatch.setattr("talkies.macos_app.app_running", lambda path=None: False)
-    assert install.quit_running_app() == "none"
+    assert install.quit_running_app() == "busy"
 
 
 def test_quit_running_app_waits_for_voices_and_for_a_daemon_that_does_not_answer(
@@ -182,6 +185,67 @@ def test_quit_running_app_leaves_talkies_alone_when_it_will_not_hold(monkeypatch
     monkeypatch.setattr("talkies.cli.send_request", send)
     assert install.quit_running_app() == "busy"
     assert asked == ["hold_for_update"]
+
+
+@pytest.fixture
+def old_talkies(monkeypatch, tmp_path):
+    """An idle Talkies.app and its service, as stand-ins. ``go`` quits it: the outcome, and what
+    was done. ``service`` is how the service takes the app's quitting: "child" (the app ends it),
+    "other" (it was there before the app), "stays" (it agrees to end, and doesn't), "silent"."""
+
+    def go(service: str, *, app: bool = True):
+        done: list[str] = []
+        runs = {"app": app, "service": service != "none"}
+
+        def terminate():
+            done.append("quit")
+            runs["app"] = False
+            if service == "child":
+                runs["service"] = False
+
+        def send(request, **_):
+            if not runs["service"]:
+                return {"ok": False, "error": "Could not reach", "unreachable": True}
+            if request["command"] != "shutdown":
+                return {"ok": True, "held": True, "state": "idle"}
+            done.append("shutdown")
+            if service == "silent":
+                return {"ok": False, "error": "did not answer", "timeout": True}
+            runs["service"] = service == "stays"
+            return {"ok": True, "shutdown": True}
+
+        lock = tmp_path / "app.lock"
+        lock.write_text("4242\n")
+        old = SimpleNamespace(
+            terminate=terminate, bundleURL=lambda: SimpleNamespace(path=lambda: "/A/Talkies.app")
+        )
+        found = SimpleNamespace(runningApplicationWithProcessIdentifier_=lambda pid: old)
+        monkeypatch.setitem(sys.modules, "AppKit", SimpleNamespace(NSRunningApplication=found))
+        monkeypatch.setattr("talkies.macos_app.app_lock_path", lambda: lock)
+        monkeypatch.setattr("talkies.macos_app.app_running", lambda path=None: runs["app"])
+        monkeypatch.setattr("talkies.cli.send_request", send)
+        monkeypatch.setattr(
+            "talkies.cli._wait_for_socket", lambda *, present, seconds: runs["service"] == present
+        )
+        monkeypatch.setattr(install, "_run", lambda command, **_: done.append(command[0]))
+        return install.quit_running_app(), done
+
+    return go
+
+
+def test_an_update_ends_a_service_that_the_app_leaves_running(old_talkies) -> None:
+    assert old_talkies("child") == ("quit", ["quit"])  # the app has ended it
+    # Started before the app, or without it: the new app would go on with the old service.
+    assert old_talkies("other") == ("quit", ["quit", "shutdown"])
+    assert old_talkies("other", app=False) == ("none", ["shutdown"])
+    assert old_talkies("none", app=False) == ("none", [])
+
+
+@pytest.mark.parametrize("service", ["stays", "silent"])
+def test_an_update_never_takes_a_service_for_gone_that_is_not(old_talkies, service) -> None:
+    # Nothing is replaced then, so the app that has quit is opened again.
+    assert old_talkies(service) == ("stuck", ["quit", "shutdown", "/usr/bin/open"])
+    assert old_talkies(service, app=False) == ("stuck", ["shutdown"])
 
 
 @pytest.mark.macos

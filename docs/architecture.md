@@ -129,7 +129,9 @@ login item dev.talkies.login (/usr/bin/open -g -a Talkies.app)
 - **Single instance and IPC.** The app holds an `flock` on `<runtime>/app.lock`. `talkies dashboard`
   posts the `dev.talkies.app.showWindow` distributed notification when the app is running, and
   otherwise runs `open -a Talkies.app --args --show-window`. `talkies restart` asks the daemon to shut
-  down and lets the app start a fresh one.
+  down and lets the app start a fresh one; a daemon that is busy, or doesn't answer, is left as it
+  is, and the command fails. An update that quits the app asks a daemon the app didn't start to end
+  too (`install.quit_running_app`), and replaces nothing while one is left.
 - **Install.** `install.install_app()` builds `~/Applications/Talkies.app` (skipped when the bundle's
   fingerprint is unchanged, because ad-hoc signed apps keep their permissions only while their code
   signature stays the same), writes the `dev.talkies.login` LaunchAgent, boots out and removes the
