@@ -64,10 +64,11 @@ function spokenCard(item, busy) {
 function earlierNote(item, busy) {
   const before = item.metadata?.before;
   if (!before || item.status === "cancelled") return "";
-  const mode = before.mode ? ` It was made in ${esc(before.mode)}.` : "";
+  const made = before.mode ? `, made in ${esc(before.mode)},` : "";
+  const yours = before.corrected ? " with your corrections" : "";
   const said = before.newer
     ? "This is the text from before the recording was transcribed again."
-    : `The recording was transcribed again. The text before is kept${before.corrected ? ", with your corrections" : ""}.${mode}`;
+    : `The recording was transcribed again. The text before${made} is kept${yours}.`;
   return `<p class="why">${said} <button type="button" class="link" data-action="put-back"${busy ? " disabled" : ""}>${before.newer ? "Use the new text" : "Put it back"}</button></p>${replaceCard(item, "put-back")}`;
 }
 
