@@ -131,19 +131,19 @@ function folderGroup() {
     .filter((folder) => folder.id !== f.editing)
     .map((folder) => {
       const what = `${fmt(folder.count)} ${plural(folder.count, "item")}${folder.rule ? `. Meetings whose title contains “${folder.rule}” go here` : ""}`;
-      return `<div class="fr"><span><b>${esc(folder.name)}</b><span class="s">${esc(what)}</span></span><span class="acts" style="margin:0"><button type="button" class="btn" data-action="fold-edit" data-id="${folder.id}">Edit</button><button type="button" class="icon-btn" data-action="fold-delete" data-id="${folder.id}" aria-label="Delete ${esc(folder.name)}" title="Delete the folder; what’s in it stays in History">${svg("x")}</button></span></div>`;
+      return `<div class="fr" data-row="folder-${folder.id}"><span><b>${esc(folder.name)}</b><span class="s">${esc(what)}</span></span><span class="acts" style="margin:0"><button type="button" class="btn" data-action="fold-edit" data-id="${folder.id}">Edit</button><button type="button" class="icon-btn" data-action="fold-delete" data-id="${folder.id}" aria-label="Delete ${esc(folder.name)}" title="Delete the folder; what’s in it stays in History">${svg("x")}</button></span></div>`;
     });
   if (f.open || f.editing != null) {
-    rows.push(`<form class="addform stack" data-form="folder">
+    rows.push(`<form class="addform stack" data-row="folder-new" data-form="folder">
       <label>Name<input class="field" name="name" data-input="fold-name" maxlength="60" required value="${esc(f.name)}" placeholder="Clients" autocomplete="off" spellcheck="true"></label>
       <label>File meetings here whose title contains (optional)<input class="field" name="rule" data-input="fold-rule" maxlength="100" value="${esc(f.rule)}" placeholder="Acme" autocomplete="off" spellcheck="false"></label>
       ${f.error ? `<p class="form-state err" role="status">${esc(f.error)}</p>` : ""}
       <span class="acts" style="margin:0"><button type="submit" class="btn pri">${f.editing != null ? "Save folder" : "Make folder"}</button><button type="button" class="btn" data-action="fold-cancel">Cancel</button></span>
     </form>`);
   } else {
-    rows.push(`<div class="fr"><span><b>${S.folders.length ? "Another folder" : "No folders yet"}</b><span class="s">File dictations, notes and meetings from their pane in History</span></span><button type="button" class="btn" data-action="fold-new">New folder</button></div>`);
+    rows.push(`<div class="fr" data-row="folder-new"><span><b>${S.folders.length ? "Another folder" : "No folders yet"}</b><span class="s">File dictations, notes and meetings from their pane in History</span></span><button type="button" class="btn" data-action="fold-new">New folder</button></div>`);
   }
-  return ["Folders", rows, "A meeting is filed by a rule when it’s saved or renamed, unless you’ve filed it already. Deleting a folder keeps what’s in it, in no folder."];
+  return ["Folders", rows, "A meeting is filed by a rule when it’s saved or renamed, unless you’ve filed it already. Deleting a folder keeps what’s in it, in no folder.", true];
 }
 
 async function changeFolder(body, done) {

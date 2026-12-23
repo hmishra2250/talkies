@@ -548,7 +548,7 @@ invented owners or dates.
   is written up in parts: notes on each part ("part 2 of 5" while it works), then the write-up
   from those notes. Ollama's default context is 4,096 tokens; raise `OLLAMA_CONTEXT_LENGTH` for
   long meetings.
-- **With Claude Code or Codex** (Settings > Write meeting notes with, `behavior.notes_provider`
+- **With Claude Code or Codex** (Settings > Meetings > Write meeting notes with, `behavior.notes_provider`
   `"claude-cli"` or `"codex-cli"`): the CLI the user already has writes it, the transcript going
   to Anthropic or OpenAI. Talkies says so and saves nothing until the user confirms the choice.
   The write-up is saved like a local one. Each run gets a fresh, empty working folder.
@@ -758,7 +758,7 @@ POST `/api/meeting/chat/ask` (`question` or `preset`, `consent` once), `/cancel`
 
 ### 9. Calendar names and briefs (done)
 
-Everything here is off until the user turns it on in Settings › Calendar: **Names meetings from
+Everything here is off until the user turns it on in Settings › Connections: **Names meetings from
 your calendar** (`behavior.calendar_names`) and **Briefs you before meetings**
 (`behavior.meeting_brief`). `talkies calendar` says whether the calendar can be read and what is
 next; `talkies calendar --next` prints the next meeting's brief.
@@ -836,7 +836,7 @@ meetings, 3 open action items"), and the pill shows it when nothing is recording
 event, and only when there is an earlier meeting. A meeting made private after a brief was
 built is left out of it the next time the window asks.
 
-**Offers** (`behavior.meeting_reminder`, on by default, Settings › Calendar › **Reminds you
+**Offers** (`behavior.meeting_reminder`, on by default, Settings › Connections › **Reminds you
 as meetings start**). From a minute before an event with a call link until a minute after it
 starts, the pill shows "In 1 min: <title>" (then "Starting: <title>") with **Join**, for 20 s,
 and a notification "<title> starts in a minute". Join opens the event's link (only an http(s)

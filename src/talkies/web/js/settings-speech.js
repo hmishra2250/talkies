@@ -1,6 +1,6 @@
 "use strict";
 
-/* Transcription: the language, the speech model and the microphone. A choice whose model isn't
+/* Speech: the microphone, the language and the speech model. A choice whose model isn't
    downloaded says so and waits for a click, which saves it and starts the download; the service
    uses the new model between recordings, without a restart. */
 function speechRows(speech, service, loaded) {
@@ -41,11 +41,10 @@ function speechRows(speech, service, loaded) {
     text: modelText(choice),
   }));
   const chosenModel = models.find((choice) => choice.value === speech.model);
-  const fr = (label, detail, control, tone = "") =>
-    `<div class="fr"><span><b>${esc(label)}</b>${detail ? `<span class="s${tone}">${esc(detail)}</span>` : ""}</span>${control}</div>`;
   const rows = [
-    fr("Language", languageDetail, pick("speech-language", "Language", languageChoices, language)),
-    fr("Speech model", chosenModel ? `${chosenModel.description}. ${loaded}` : loaded, pick("speech-model", "Speech model", modelChoices, model)),
+    settingRow("microphone", "Microphone", microphoneDetail(speech), pick("speech-microphone", "Microphone", microphoneChoices(speech), microphoneNow(speech)), { tone: speech.microphone_missing ? " warn" : "" }),
+    settingRow("language", "Language", languageDetail, pick("speech-language", "Language", languageChoices, language)),
+    settingRow("model", "Speech model", chosenModel ? `${chosenModel.description}. ${loaded}` : loaded, pick("speech-model", "Speech model", modelChoices, model)),
   ];
   // A choice for meetings waits under Meetings (meetingModelRows), not here.
   const waiting = pending && pending.key !== "meeting_model" && speechNeeds(speech, pending);
@@ -58,8 +57,7 @@ function speechRows(speech, service, loaded) {
   if (service.model_download_for !== "meetings" && (download.state === "downloading" || download.state === "loading" || (download.state === "failed" && !service.model_ready))) {
     rows.push(speechDownloadRow(download));
   }
-  if (speech.pending && service.state === "recording") rows.push(fr("Applies when this recording ends", "", "<span></span>"));
-  rows.push(fr("Microphone", microphoneDetail(speech), pick("speech-microphone", "Microphone", microphoneChoices(speech), microphoneNow(speech)), speech.microphone_missing ? " warn" : ""));
+  if (speech.pending && service.state === "recording") rows.push(`<div class="fr"><span><b>Applies when this recording ends</b></span><span></span></div>`);
   return rows;
 }
 
@@ -88,11 +86,12 @@ function calendarDetectionNote(settings, options) {
   if (options.meeting_detection !== "calendar" || !settings.calendar) return [];
   const state = S.calendar?.state;
   const text = !settings.calendar.names
-    ? "Turn on Names meetings from your calendar, under Calendar below. Until then, every call is offered."
+    ? "Turn on “Names meetings from your calendar”. Until then, every call is offered."
     : state && state !== "ok" && state !== "off"
       ? "Talkies can’t read your calendar now, so every call is offered."
       : "";
-  return text ? [`<div class="fr"><span><b>Calendar</b><span class="s warn">${esc(text)}</span></span></div>`] : [];
+  const show = `<button type="button" class="link" data-page-link="settings" data-setting="calendar_names">Show it</button>`;
+  return text ? [`<div class="fr"><span><b>Calendar</b><span class="s warn">${esc(text)}</span></span>${show}</div>`] : [];
 }
 
 /* Settings, Meetings: what became of the last calls ("Zoom call at 19:31: offered, not
@@ -102,7 +101,7 @@ function recentCallRows(settings) {
   const calls = settings.calls || [];
   if (!calls.length) return [];
   return [
-    `<div class="fr"><span><b>Recent calls</b>${calls.map((call) => `<span class="s">${esc(call.text)}</span>`).join("")}</span></div>`,
+    `<div class="fr" data-row="recent_calls"><span><b>Recent calls</b>${calls.map((call) => `<span class="s">${esc(call.text)}</span>`).join("")}</span></div>`,
   ];
 }
 
@@ -134,10 +133,10 @@ function meetingModelRows(speech, service) {
   const detail = notice
     ? `${notice}, so meetings use ${dictating || "the dictation model"}.`
     : chosen && chosen.value
-      ? `${chosen.description}. While a meeting records, when it’s saved and when it’s transcribed again. Applies from the next meeting`
-      : "While a meeting records, when it’s saved and when it’s transcribed again. Voice notes use the dictation model";
+      ? `${chosen.description}. Used from the next meeting`
+      : "Voice notes use the dictation model";
   const rows = [
-    `<div class="fr"><span><b>Transcribe meetings with</b><span class="s${notice ? " warn" : ""}">${esc(detail)}</span></span><select class="pop" data-input="meeting-model" aria-label="Transcribe meetings with">${options}</select></div>`,
+    `<div class="fr" data-row="meeting_model"><span><b>Transcribe meetings with</b><span class="s${notice ? " warn" : ""}">${esc(detail)}</span></span><select class="pop" data-input="meeting-model" aria-label="Transcribe meetings with">${options}</select></div>`,
   ];
   const waiting = pending && speechNeeds(speech, pending);
   if (waiting) {

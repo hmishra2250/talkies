@@ -27,7 +27,8 @@ await loadSettings();
 updatePage();
 const shown = region("keys").innerHTML;
 return {
-  switch: settings.includes('data-key="spoken_edits"') && settings.includes("“change … to …”"),
+  switch: settings.includes('data-key="spoken_edits"')
+    && settings.includes("“Change Tuesday to Wednesday”"),
   listed: off.includes("<h2>Spoken edits</h2>") && off.includes("“Change Tuesday to Wednesday”")
     && off.includes("“Make that a list”"),
   off: off.includes("Off: turn on"),

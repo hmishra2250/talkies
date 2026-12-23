@@ -79,13 +79,13 @@ function leftLine() {
   return text ? `<p class="note">${esc(text)}. <button type="button" class="link" data-page-link="left">${S.left.left ? "See what" : "How it knows"}</button></p>` : "";
 }
 
-function privacyGroup(switches) {
+function privacyRows(switches) {
   const rows = switchRows(switches, "privacy");
   const text = leftSentence();
   if (text) {
-    rows.push(`<div class="fr"><span><b>What left ${where()}</b><span class="s">${esc(text)}</span></span><button type="button" class="link" data-page-link="left">See the record</button></div>`);
+    rows.push(settingRow("what_left", `What left ${where()}`, text, `<button type="button" class="link" data-page-link="left">See the record</button>`));
   }
-  return rows.length ? ["Privacy", rows] : null;
+  return [...rows, ...switchRows(switches, "network")];
 }
 
 const YOURS = ["sent", "handed", "read"];
@@ -95,7 +95,7 @@ const WHY = {
   chat: "To answer in a meeting’s chat",
   edit: "To edit text you selected",
   rewrite: "To rewrite a dictation",
-  shadow: "To clean up a dictation (shadow)",
+  shadow: "To clean up a dictation a second time",
   send_to: "Send to",
   model: "A download",
   calendar: "To read your calendar",

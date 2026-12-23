@@ -130,7 +130,7 @@ function homeTop() {
   const talk = S.setup?.talk_key;
   if (talk && talk.on === false) {
     return mac()
-      ? `<h2 class="big">Dictate from the menu bar</h2><p class="lead">The talk key is off. Turn it on under Keys in <button type="button" class="link" data-page-link="settings">${pageLabel("settings")}</button>.</p>`
+      ? `<h2 class="big">Dictate from the menu bar</h2><p class="lead">The talk key is off. Turn it on under Keys in <button type="button" class="link" data-page-link="settings" data-setting="hold_hotkey">${pageLabel("settings")}</button>.</p>`
       : `<h2 class="big">Press ${bigCaps(["Ctrl", "Super", "Space"])} and talk</h2><p class="lead">Press it again to stop, and your words are pasted at your cursor.</p>`;
   }
   const handsFree = mac() ? "Add space to go hands-free." : "Press it twice to go hands-free.";

@@ -119,9 +119,9 @@ def test_settings_turns_on_the_shadow_and_says_what_it_does(tmp_path: Path) -> N
         tmp_path,
         SETTINGS
         + """
-const off = { group: page().includes("<h2>Shadow cleanup</h2>"),
+const off = { group: page().includes("Try another cleanup alongside"),
   why: page().includes(
-    "Compare a second cleanup in the background: it never changes what’s pasted"),
+    "History shows its version under yours, to compare. What’s pasted never changes"),
   week: page().includes("This week: 42 compared, 7 different"),
   file: page().includes("Editor file") };
 onChange({ target: { dataset: { input: "shadow-provider" }, value: "editor" } });
@@ -161,7 +161,7 @@ await click({ action: "shadow-provider-confirm" });
 await H.advance(0);
 return { asked, cancelled, sent: H.sent("/api/options").map((r) => r.body),
   note: page().includes("Each dictation you paste also goes to Anthropic."),
-  privacy: page().includes("each dictation goes to Anthropic for the shadow cleanup") };
+  privacy: page().includes("each dictation goes to Anthropic for a second cleanup") };
 """,
     )
     assert result == {
@@ -181,7 +181,7 @@ H.routes["/api/settings"] = () => ({ ok: true, settings: { replacements: [], sni
 await loadSettings();
 go("settings");
 await H.advance(0);
-return nodes.page.innerHTML.includes("Shadow cleanup");
+return nodes.page.innerHTML.includes("Try another cleanup");
 """,
     )
     assert result is False

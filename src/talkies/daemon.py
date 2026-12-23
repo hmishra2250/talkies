@@ -345,7 +345,7 @@ DISCARDED_REFUSAL = (
 DISCARDED_SEND_REFUSAL = "It was discarded meanwhile, so Talkies doesn't send it"
 # An AI assistant asked to change a meeting (rename a speaker, add a note) with the setting off.
 MCP_CHANGES_OFF = (
-    "Assistants can only read Talkies: turn on Settings › Advanced › "
+    "Assistants can only read Talkies: turn on Settings › Connections › "
     "“Lets AI assistants rename speakers and add notes” first."
 )
 WRITE_UP_HANDOFF_CHARS = 120_000
@@ -8498,7 +8498,7 @@ class TalkiesService:
             return self.allow_calendar()
         if command == "calendar_next":
             if not self.config.behavior.calendar_names:
-                raise ValueError("The calendar is off: turn on Settings › Calendar first")
+                raise ValueError("The calendar is off: turn on Settings › Connections first")
             return {"ok": True, "next": self.check_calendar(announce=False)}
         if command == "forget_person":
             return self.forget_person(str(request.get("name") or ""))

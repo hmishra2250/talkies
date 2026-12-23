@@ -309,7 +309,7 @@ More: [Dictation reference](docs/guide.md#dictation).
   (Ollama, LM Studio or llama-server, on `localhost` only) or Claude Code or Codex writes it and
   it is saved at the top of the meeting's Markdown note. **With Claude** or **With ChatGPT** opens
   that assistant with the transcript instead; the answer stays there.
-- **Your own templates.** Settings › Write-up templates: give a template a name, instructions
+- **Your own templates.** Settings › Meetings › Write-up templates: give a template a name, instructions
   and, if you like, the sections to use. Built-in templates can't be changed but can be
   duplicated and edited. Yours appear wherever you choose a template: the Meetings page, History,
   `talkies write-up --template` and MCP.
@@ -359,7 +359,7 @@ written up, paused and made private like meetings.
 <details>
 <summary><b>Folders</b>: file dictations, notes and meetings</summary>
 
-- Make folders in Settings › Folders, or from **New folder…** in an item's pane in History.
+- Make folders in Settings › Meetings › Folders, or from **New folder…** in an item's pane in History.
 - Put an item in a folder from its pane. To move several, ⌘-click (Ctrl-click on Linux) or
   Shift-click them in the list.
 - Filter History by folder, or by "Not in a folder", with the filter menu.
@@ -373,7 +373,7 @@ written up, paused and made private like meetings.
 <details>
 <summary><b>Send to other tools</b>: a webhook, Slack or Notion</summary>
 
-Add a destination in Settings › Send to other tools:
+Add a destination in Settings › Connections › Send to other tools:
 
 - **Webhook**: Talkies posts JSON to the address (Zapier Catch Hook, Make custom webhook, n8n
   Webhook node, or your own server).
@@ -394,11 +394,11 @@ Notion itself.**
 <details>
 <summary><b>Style and rewrite by app</b></summary>
 
-- **Style by app** (Settings › Style by app, or `[styles]`): messages (Slack, WhatsApp, Messages,
+- **Style by app** (Settings › Rewriting › Style by app, or `[styles]`): messages (Slack, WhatsApp, Messages,
   Discord, Teams) are casual by default, without a final full stop; email, code and everything
   else are written as said. Styles: "as-said", "formal", "casual", "lowercase". An app can have
   its own.
-- **Rewrite by app** (Settings › Rewrite by app, or `[transforms]`): save an instruction for an
+- **Rewrite by app** (Settings › Rewriting › Rewrite by app, or `[transforms]`): save an instruction for an
   app, such as "Turn this into a short, friendly Slack message", and the model under **Edit text
   with** rewrites each dictation into that app before it is pasted. If it fails, takes too long
   (4 seconds for a local model, 30 for Claude Code or Codex), or you press Cancel on the pill,
@@ -424,13 +424,13 @@ with its own cleanup, shortcut and, if you like, a rewrite by a model. More:
   spellings), **Standard** (also verbal tics, corrections and spoken lists; the default),
   **Polished** (Standard, then a model smooths each dictation), or **Custom** to set each switch.
   Only Polished uses a model.
-- **Transforms** (Settings › Transforms): a name and an instruction, such as "Make it formal",
+- **Transforms** (Settings › Rewriting › Transforms): a name and an instruction, such as "Make it formal",
   with an optional shortcut. Select text and tap the shortcut to rewrite it in place; hold it and
   speak to dictate, then rewrite. Also in the menu bar or top-bar menu, and `talkies transform`.
   Three come ready: Fix grammar, Make it formal, Make it shorter. The rewrite replaces the
   selection only in the field and place you selected it; if you moved elsewhere meanwhile, it is
   left on the clipboard.
-- **Edit text with** (Settings › AI editing): who does Command Mode, transforms, a mode's rewrite,
+- **Edit text with** (Settings › Rewriting): who does Command Mode, transforms, a mode's rewrite,
   Rewrite by app and Polished. A model on your computer (Ollama or LM Studio) by default, or Claude
   Code or Codex on the plan you already pay for. Choosing one shows exactly what it sends and waits
   for you to confirm. The pill shows the edit working, with a Cancel button.
@@ -444,7 +444,7 @@ with its own cleanup, shortcut and, if you like, a rewrite by a model. More:
 Code, Codex, Claude Desktop and other clients: the live meeting (or only what is new since the
 assistant last looked), recent meetings, transcripts with speaker names, your notes and
 write-ups, search, and prompts such as "Catch me up". Meeting text is marked as data, not
-instructions. It only reads, unless you turn on Settings › Advanced › "Lets AI assistants rename
+instructions. It only reads, unless you turn on Settings › Connections › "Lets AI assistants rename
 speakers and add notes". Private meetings are left out. What a tool returns becomes part of your
 conversation with that assistant. Setup: [docs/mcp.md](docs/mcp.md).
 
@@ -495,12 +495,12 @@ Every command: [CLI reference](docs/guide.md#cli-reference).
 | Transcripts, history, notes, write-ups | **Ask Claude / ChatGPT:** opens the assistant with the meeting; nothing is sent until you press Return |
 | Voiceprints of the people you name | **Claude Code or Codex for meeting notes** (Settings): **Write up** sends the meeting's transcript, **Ask about your meetings** sends the matching excerpts, and a meeting's **chat** sends its transcript, your notes and your questions, through that CLI to Anthropic or OpenAI. Talkies asks you to confirm when you choose it, and again before the first chat with each CLI. Claude Code (in `~/.claude/projects`) and Codex (in `~/.codex/sessions` and its session list) keep each chat in their own history on this computer until you clear it |
 | What Talkies reads on screen for spelling names, and the field it re-reads to learn from your fixes (used once, never stored) | **MCP:** what an assistant reads through it becomes part of that conversation, and so does what you say when one asks you a question by voice (off by default) |
-| Command Mode, transforms, a mode's rewrite, Rewrite by app and Polished, with a local model (on `localhost`) | **Claude Code or Codex for editing text** (Settings › AI editing): the text you ask it to edit (the selection and your spoken instruction in Command Mode, the selection or dictation for a transform, dictations into apps you set a rewrite for, dictations in a mode with a rewrite, and every dictation at the Polished level), with its instruction, goes through that CLI to Anthropic or OpenAI, as does what you said when you press Rewrite again in History. No audio, meetings or other history. Off by default; Talkies asks you to confirm |
-| The record of what left this computer: where to, when and how many words, never the words | **Claude or Codex for the shadow cleanup** (Settings › Shadow cleanup, off by default): the text of every dictation that isn't private, after it is pasted, to Anthropic or OpenAI. Talkies asks you to confirm |
+| Command Mode, transforms, a mode's rewrite, Rewrite by app and Polished, with a local model (on `localhost`) | **Claude Code or Codex for editing text** (Settings › Rewriting): the text you ask it to edit (the selection and your spoken instruction in Command Mode, the selection or dictation for a transform, dictations into apps you set a rewrite for, dictations in a mode with a rewrite, and every dictation at the Polished level), with its instruction, goes through that CLI to Anthropic or OpenAI, as does what you said when you press Rewrite again in History. No audio, meetings or other history. Off by default; Talkies asks you to confirm |
+| The record of what left this computer: where to, when and how many words, never the words | **Claude or Codex for the shadow cleanup** (Settings › Cleanup › Try another cleanup alongside, off by default): the text of every dictation that isn't private, after it is pasted, to Anthropic or OpenAI. Talkies asks you to confirm |
 | Your templates and folders | **Send to** a webhook, Slack or Notion: only what you choose, when you press Send, or after each write-up for a destination you set to do that (off by default) |
-| Your calendar's events, read through Calendar (macOS) or GNOME Calendar (Linux) when you turn it on | **Calendar address** (Settings › Calendar, off by default): Talkies fetches the iCal address you enter; nothing is sent |
+| Your calendar's events, read through Calendar (macOS) or GNOME Calendar (Linux) when you turn it on | **Calendar address** (Settings › Connections › Calendar, off by default): Talkies fetches the iCal address you enter; nothing is sent |
 | | **Join** on a meeting's reminder opens its call link in your browser or its app |
-| | **Updates** (Settings › Updates, or `talkies update`): asks GitHub which releases there are, when you press it, or once a day if you turn that on (off by default). Nothing about you is sent; GitHub sees your internet address, as any website does |
+| | **Updates** (Settings › General › Updates, or `talkies update`): asks GitHub which releases there are, when you press it, or once a day if you turn that on (off by default). Nothing about you is sent; GitHub sees your internet address, as any website does |
 
 - **See what left.** Settings › Privacy lists every time your words were sent, handed to another
   app or read by an assistant: where, why, how many words and which meeting or dictation. Talkies
@@ -523,7 +523,7 @@ Every command: [CLI reference](docs/guide.md#cli-reference).
 - **Your folders are private.** Talkies runs with umask 077 and, when the service starts, makes its
   folders 0700 and their files 0600, repairing what older versions left readable.
 - **Audio retention.** Saved dictation audio expires after 14 days by default; voice note and
-  meeting audio is kept until you delete it. Settings › Recordings changes both, with one choice
+  meeting audio is kept until you delete it. Settings › Privacy › Recordings changes both, with one choice
   for everything or a switch and a time for each.
   If transcription fails or returns no text, Talkies keeps the recording locally for retry even
   when normal audio retention is off. Delete the item to remove the recording.
@@ -681,7 +681,7 @@ Whisper when present.
 
 English and 24 other European languages with Parakeet v3; Hindi, and Hindi mixed with English
 (Hinglish), with Qwen3-ASR 0.6B; other languages with Whisper `small`. Pick one under
-Settings › Language. Choosing Hindi offers Qwen3-ASR's download (about 3 GB with the PyTorch it
+Settings › Speech › Language. Choosing Hindi offers Qwen3-ASR's download (about 3 GB with the PyTorch it
 runs on); it writes Hindi words in Devanagari and English words in Latin letters. See
 [Hindi and Hinglish](docs/guide.md#hindi-and-hinglish).
 
@@ -690,7 +690,7 @@ runs on); it writes Hindi words in Devanagari and English words in Latin letters
 <details>
 <summary><b>Can I keep using my Wispr Flow dictionary and history?</b></summary>
 
-Yes: Settings › **Move from another app**, or `talkies import wispr`, reads a private copy of Wispr
+Yes: Settings › Connections › **Move from another app**, or `talkies import wispr`, reads a private copy of Wispr
 Flow's local database. You see what would come over before anything changes, and can take it out
 again. See [Coming from another app](docs/guide.md#coming-from-another-app).
 

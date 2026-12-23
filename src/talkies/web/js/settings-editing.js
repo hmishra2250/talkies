@@ -18,20 +18,20 @@ function rewriteGroup(settings) {
   const rows = saved.map((t) =>
     t.app.toLowerCase() === x.editing.toLowerCase()
       ? ""
-      : `<div class="fr"><span><b>${esc(t.app)}</b><span class="s">${esc(t.instruction)}</span></span><span class="acts" style="margin:0"><button type="button" class="btn" data-action="xform-edit" data-app="${esc(t.app)}">Edit</button><button type="button" class="icon-btn" data-action="xform-remove" data-app="${esc(t.app)}" aria-label="Stop rewriting for ${esc(t.app)}" title="Remove">${svg("x")}</button></span></div>`,
+      : `<div class="fr" data-row="rewrite-${esc(t.app)}"><span><b>${esc(t.app)}</b><span class="s">${esc(t.instruction)}</span></span><span class="acts" style="margin:0"><button type="button" class="btn" data-action="xform-edit" data-app="${esc(t.app)}">Edit</button><button type="button" class="icon-btn" data-action="xform-remove" data-app="${esc(t.app)}" aria-label="Stop rewriting for ${esc(t.app)}" title="Remove">${svg("x")}</button></span></div>`,
   );
   if (apps.length) {
     const options = apps.map((app) => `<option value="${esc(app)}"${app === chosen ? " selected" : ""}>${esc(app)}</option>`).join("");
     const picker = x.editing
       ? `<input class="field" name="app" value="${esc(x.editing)}" readonly aria-label="App">`
       : `<select class="pop" name="app" data-input="xform-app" aria-label="App">${options}</select>`;
-    rows.push(`<form class="addform xform" data-form="xform">
+    rows.push(`<form class="addform xform" data-row="rewrite-new" data-form="xform">
       <label>${x.editing ? "App" : "For dictations into"}${picker}</label>
       <label>Rewrite them to<textarea class="field" name="instruction" data-input="xform-text" maxlength="500" required rows="2" placeholder="Turn this into a short, friendly message" spellcheck="true">${esc(x.text)}</textarea></label>
       <span class="acts" style="margin:0"><button type="submit" class="btn pri">${x.editing ? "Save" : "Add"}</button>${x.editing ? '<button type="button" class="btn" data-action="xform-cancel">Cancel</button>' : ""}</span>
     </form>`);
   } else if (!saved.length) {
-    rows.push(`<div class="fr"><span><b>No apps yet</b><span class="s">Dictate into an app, and you can choose it here.</span></span><span></span></div>`);
+    rows.push(`<div class="fr" data-row="rewrite-new"><span><b>No apps yet</b><span class="s">Dictate into an app, and you can choose it here.</span></span><span></span></div>`);
   }
   const cloud = editor(settings);
   rows.push(...optionRows(settings.options || {}, [cloud ? "cloud_edit_timeout_seconds" : "transform_timeout_seconds"]));
@@ -39,7 +39,7 @@ function rewriteGroup(settings) {
   const seconds = Number(timeout) || (cloud ? 30 : 4);
   const who = cloud ? `${cloud.name} (${cloud.company})` : `A model on ${where()} (Ollama or LM Studio)`;
   const note = `${who} rewrites what you dictate into these apps before it’s pasted. If ${cloud ? "it doesn’t answer" : "none is running, or it takes over"}${cloud ? ` within ${fmt(seconds)} seconds` : ` ${fmt(seconds)} ${plural(seconds, "second")}`}, or you press Cancel, your words go in as you said them.`;
-  return ["Rewrite by app", rows, note];
+  return ["Rewrite by app", rows, note, true];
 }
 
 async function saveRewrite(app, instruction) {
@@ -67,7 +67,7 @@ function privacyNote(settings) {
   }
   const shadow = settings.shadow_provider;
   if (shadow === "claude" || shadow === "codex") {
-    sent.push(`each dictation goes to ${shadow === "claude" ? "Anthropic" : "OpenAI"} for the shadow cleanup`);
+    sent.push(`each dictation goes to ${shadow === "claude" ? "Anthropic" : "OpenAI"} for a second cleanup`);
   }
   if (!sent.length) return `Audio and text stay on ${where()} unless you send them somewhere, and the speech model runs locally.`;
   return `Audio stays on ${where()}, and the speech model runs locally; ${sent.join(", and ")}, as chosen above. Other text stays here unless you send it somewhere.`;
@@ -77,10 +77,10 @@ function privacyNote(settings) {
    those switches; Polished also has the model under Edit text with smooth each dictation;
    Custom shows the switches themselves. */
 const CLEANUP_LEVELS = [
-  ["none", "None", "Your words as transcribed. Spoken punctuation and your dictionary still apply."],
+  ["none", "None", "Your words as transcribed. Spoken punctuation and your dictionary still apply"],
   ["light", "Light", "Leaves out “um” and “uh”, and spells your words and names your way"],
-  ["standard", "Standard", "Light, and leaves out verbal tics, keeps the words you correct to, and writes spoken lists as lists"],
-  ["polished", "Polished", "Standard, then the model under Edit text with smooths each dictation"],
+  ["standard", "Standard", "Light, and leaves out “you know”, keeps the words you correct to, and writes spoken lists as lists"],
+  ["polished", "Polished", "Standard, then the model chosen in Rewriting smooths each dictation"],
   ["custom", "Custom", "Choose each part below"],
 ];
 
@@ -90,7 +90,7 @@ function cleanupSettings(settings) {
   const options = CLEANUP_LEVELS.map(([value, name]) => `<option value="${value}"${value === level ? " selected" : ""}>${name}</option>`).join("");
   const detail = CLEANUP_LEVELS.find(([value]) => value === level)?.[2] || "";
   const rows = [
-    `<div class="fr"><span><b>Cleanup</b><span class="s">${esc(detail)}</span></span><select class="pop" data-input="cleanup-level" aria-label="Cleanup">${options}</select></div>`,
+    `<div class="fr" data-row="cleanup_level"><span><b>How much to clean up</b><span class="s">${esc(detail)}</span></span><select class="pop" data-input="cleanup-level" aria-label="How much to clean up">${options}</select></div>`,
   ];
   if (level === "custom") rows.push(...switchRows(settings.switches || {}, null, { only: new Set(settings.cleanup_switches || []) }));
   let note = "";
@@ -100,7 +100,7 @@ function cleanupSettings(settings) {
       ? `Each dictation is sent to ${esc(cloud.company)} through ${esc(cloud.name)} to be edited, which takes a few seconds. If it fails, or you press Cancel, it goes in with the Standard cleanup.`
       : `A model on ${where()} (Ollama or LM Studio) edits each dictation before it’s pasted. If none is running, it goes in with the Standard cleanup.`;
   }
-  return ["Cleanup", rows, note];
+  return ["", rows, note];
 }
 
 /* Shadow cleanup (shadow.py): a second editor cleans up each pasted dictation in the background,
@@ -109,9 +109,9 @@ function cleanupSettings(settings) {
    text with does. */
 const SHADOW_MODEL = {
   editor: ["Editor file", "The editor’s .gguf file, which llama-server runs on this computer", "/path/to/editor.gguf"],
-  local: ["Model", "Empty uses the server’s first model", "llama3.2"],
-  claude: ["Model", "Empty uses the CLI’s default", "sonnet"],
-  codex: ["Model", "Empty uses the CLI’s default", ""],
+  local: ["Its model", "Leave it empty for the server’s first model", "llama3.2"],
+  claude: ["Its model", "Leave it empty for the usual one", "sonnet"],
+  codex: ["Its model", "Leave it empty for the usual one", ""],
 };
 
 function shadowGroup(settings) {
@@ -127,7 +127,7 @@ function shadowGroup(settings) {
     })
     .join("");
   const rows = [
-    `<div class="fr"><span><b>Shadow cleanup</b><span class="s">Compare a second cleanup in the background: it never changes what’s pasted</span></span><select class="pop" data-input="shadow-provider" aria-label="Shadow cleanup">${options}</select></div>`,
+    `<div class="fr" data-row="shadow_provider"><span><b>Try another cleanup alongside</b><span class="s">History shows its version under yours, to compare. What’s pasted never changes</span></span><select class="pop" data-input="shadow-provider" aria-label="Try another cleanup alongside">${options}</select></div>`,
   ];
   const pending = S.shadowPending && choices.find((choice) => choice.id === S.shadowPending);
   const chosen = choices.find((choice) => choice.id === saved);
@@ -141,7 +141,7 @@ function shadowGroup(settings) {
     const value = settings.options?.shadow_model || "";
     const typed = "shadow_model" in S.optDraft ? S.optDraft.shadow_model : value;
     rows.push(
-      `<div class="fr"><span><b>${esc(label)}</b><span class="s">${esc(detail)}</span></span><input class="field" data-input="option-text" data-key="shadow_model" value="${esc(typed)}" placeholder="${esc(placeholder)}" aria-label="${esc(label)}" spellcheck="false" autocomplete="off"></div>`,
+      `<div class="fr" data-row="shadow_model"><span><b>${esc(label)}</b><span class="s">${esc(detail)}</span></span><input class="field" data-input="option-text" data-key="shadow_model" value="${esc(typed)}" placeholder="${esc(placeholder)}" aria-label="${esc(label)}" spellcheck="false" autocomplete="off"></div>`,
     );
   }
   const counts = settings.shadow;
@@ -156,7 +156,7 @@ function shadowGroup(settings) {
       : saved === "local"
         ? `Stays on ${where()}. ${never}`
         : `Each dictation you paste also goes to ${esc(chosen?.company || chosen?.name || saved)}. ${never}`;
-  return ["Shadow cleanup", rows, note];
+  return ["A second opinion", rows, note];
 }
 
 async function chooseShadowProvider(value) {
@@ -210,7 +210,9 @@ function editGroup(settings) {
     })
     .join("");
   const rows = [
-    `<div class="fr"><span><b>Edit text with</b><span class="s">Command Mode, transforms, a mode’s rewrite, Rewrite by app and Polished cleanup</span></span><select class="pop" data-input="edit-provider" aria-label="Edit text with">${options}</select></div>`,
+    settingRow("edit_provider", "Edit text with", "For transforms, rewrites, Polished cleanup and Command Mode", `<select class="pop" data-input="edit-provider" aria-label="Edit text with">${options}</select>`, {
+      more: "Command Mode: select text in any app, and say what to do with it.",
+    }),
   ];
   const pending = S.editPending && choices.find((choice) => choice.id === S.editPending);
   if (pending) {
@@ -226,7 +228,7 @@ function editGroup(settings) {
     (settings.edit_provider || "local") === "local"
       ? `The text never leaves ${where()}. ${choices.length > 1 ? "Claude Code or Codex can edit instead, on the plan you already pay for: they send the text to Anthropic or OpenAI, and take a few seconds each time." : "Claude Code or Codex, once installed, can edit instead."}`
       : "Each edit takes a few seconds. The pill shows it working; press Cancel on it to stop.";
-  return ["AI editing", rows, note];
+  return ["", rows, note];
 }
 
 async function chooseEditProvider(value) {
@@ -266,9 +268,9 @@ function transformsGroup(settings) {
     .filter((x) => x.name.toLowerCase() !== editing)
     .map(
       (x) =>
-        `<div class="fr"><span><b>${esc(x.name)}</b><span class="s">${esc(x.instruction)}</span></span><span class="acts" style="margin:0">${x.key ? `<span class="keys">${caps(x.key)}</span>` : ""}<button type="button" class="btn" data-action="tx-edit" data-name="${esc(x.name)}">Edit</button><button type="button" class="icon-btn" data-action="tx-remove" data-name="${esc(x.name)}" aria-label="Remove ${esc(x.name)}" title="Remove">${svg("x")}</button></span></div>`,
+        `<div class="fr" data-row="transform-${esc(x.name)}"><span><b>${esc(x.name)}</b><span class="s">${esc(x.instruction)}</span></span><span class="acts" style="margin:0">${x.key ? `<span class="keys">${caps(x.key)}</span>` : ""}<button type="button" class="btn" data-action="tx-edit" data-name="${esc(x.name)}">Edit</button><button type="button" class="icon-btn" data-action="tx-remove" data-name="${esc(x.name)}" aria-label="Remove ${esc(x.name)}" title="Remove">${svg("x")}</button></span></div>`,
     );
-  rows.push(`<form class="addform xform txform" data-form="tx">
+  rows.push(`<form class="addform xform txform" data-row="transform_new" data-form="tx">
       <label>Name<input class="field" name="name" data-input="tx-name" maxlength="40" required placeholder="Translate to Spanish" value="${esc(t.name)}" autocomplete="off"></label>
       <label>Shortcut (optional)<span class="keyrow"><input class="field" name="key" data-input="tx-key" value="${esc(t.key)}" placeholder="Control+Alt+S" autocomplete="off" spellcheck="false" aria-label="Shortcut"><button type="button" class="btn" data-action="tx-capture">Detect keys…</button></span></label>
       <label class="wide">Instruction<textarea class="field" name="instruction" data-input="tx-text" maxlength="500" required rows="2" placeholder="Translate this into Spanish" spellcheck="true">${esc(t.text)}</textarea></label>
@@ -278,7 +280,7 @@ function transformsGroup(settings) {
     ? "Talkies keeps a shortcut’s keys from the app in front."
     : "On Linux the app in front also sees a shortcut’s keys: choose one it doesn’t use, such as Ctrl+Alt and a letter. Shortcuts work on X11.";
   const note = `Select text in any app and press a transform’s shortcut to rewrite it, or hold the shortcut and speak to dictate, then rewrite. ${keys} Transforms are also in the ${mac() ? "menu bar" : "top-bar menu"}, and <code>talkies transform NAME</code> runs one.`;
-  return ["Transforms", rows, note];
+  return ["Transforms", rows, note, true];
 }
 
 async function saveTransform(name, instruction, key) {
@@ -341,13 +343,13 @@ function styleGroup(settings) {
   const kinds = STYLE_KINDS.map(([kind]) => kind);
   const rows = STYLE_KINDS.map(
     ([kind, label, detail]) =>
-      `<div class="fr"><span><b>${esc(label)}</b><span class="s">${esc(detail)}</span></span><select class="pop" data-input="style" data-kind="${kind}" aria-label="Style in ${esc(label)}">${choices(styles[kind])}</select></div>`,
+      `<div class="fr" data-row="style-${kind}"><span><b>${esc(label)}</b><span class="s">${esc(detail)}</span></span><select class="pop" data-input="style" data-kind="${kind}" aria-label="Style in ${esc(label)}">${choices(styles[kind])}</select></div>`,
   );
   const own = Object.keys(styles).filter((name) => !kinds.includes(name));
   rows.push(
     ...own.map(
       (app) =>
-        `<div class="fr own-style"><span><b>${esc(app)}</b><span class="s">This app’s own style</span></span><span class="acts"><select class="pop" data-input="style" data-app="${esc(app)}" aria-label="Style in ${esc(app)}">${choices(styles[app])}</select><button type="button" class="icon-btn" data-action="style-remove" data-app="${esc(app)}" aria-label="Remove ${esc(app)}’s own style" title="Remove">${svg("x")}</button></span></div>`,
+        `<div class="fr own-style" data-row="style-${esc(app)}"><span><b>${esc(app)}</b><span class="s">This app’s own style</span></span><span class="acts"><select class="pop" data-input="style" data-app="${esc(app)}" aria-label="Style in ${esc(app)}">${choices(styles[app])}</select><button type="button" class="icon-btn" data-action="style-remove" data-app="${esc(app)}" aria-label="Remove ${esc(app)}’s own style" title="Remove">${svg("x")}</button></span></div>`,
     ),
   );
   const taken = new Set(own.map((app) => app.toLowerCase()));
@@ -355,13 +357,13 @@ function styleGroup(settings) {
   if (apps.length) {
     const chosen = apps.includes(S.ownStyle.app) ? S.ownStyle.app : apps[0];
     const options = apps.map((app) => `<option value="${esc(app)}"${app === chosen ? " selected" : ""}>${esc(app)}</option>`).join("");
-    rows.push(`<form class="addform styleform" data-form="style">
+    rows.push(`<form class="addform styleform" data-row="style-new" data-form="style">
       <label>For dictations into<select class="pop" name="app" data-input="style-app">${options}</select></label>
       <label>Style<select class="pop" name="style" data-input="style-new">${choices(S.ownStyle.style)}</select></label>
       <button type="submit" class="btn pri">Add</button>
     </form>`);
   }
-  return ["Style by app", rows];
+  return ["Style by app", rows, "", true];
 }
 
 async function setStyle(select) {

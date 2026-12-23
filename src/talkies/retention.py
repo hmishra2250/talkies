@@ -1,7 +1,7 @@
 """What Talkies keeps, as one choice instead of eight settings.
 
 Three presets cover the audio of dictations, voice notes and meetings, and the voices the user
-names. Each is only a name for a set of ordinary settings (config.toml, Settings › Recordings),
+names. Each is only a name for a set of ordinary settings (config.toml, Settings › Privacy),
 so nothing new decides what is deleted: the switches decide whether audio is saved at all, and
 the three numbers of days decide when saved audio is pruned (store.prune_audio). Settings that
 match no preset are "custom", which is also what a fresh install is until somebody chooses.

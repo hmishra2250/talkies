@@ -210,12 +210,12 @@ all on a standard Ubuntu desktop); without them Talkies uses a plainer Tk pill, 
 `TALKIES_PILL=tk` in the service's environment chooses that one. Drag it anywhere
 to move it (a click on its Stop or Undo still clicks): later pills on that screen come back to the
 same spot, after a restart or a change of resolution too. Double-click the pill, or use
-Settings › Pill › Reset, to put it back in its own place.
+Settings › Speech › Where the pill sits › Reset, to put it back in its own place.
 
 ### Where your words go
 
 A dictation is pasted where the keyboard is when it is ready, even if you moved while it was
-being transcribed. **Settings › Where your words go › If you move while it's transcribing**
+being transcribed. **Settings › Speech › If you move while it's transcribing**
 changes that (`behavior.paste_where`):
 
 - **Paste where I am now** (`"follow"`, the default).
@@ -297,7 +297,7 @@ takes a line break for Return.
 
 ### Which microphone
 
-Settings › Microphone lists the microphones connected, best for dictation first, and offers
+Settings › Speech › Microphone lists the microphones connected, best for dictation first, and offers
 **Automatic** (the default for new installs), **System default**, or one by name:
 
 1. a headset (USB, or a wired one in the headset jack), whose microphone is nearest your mouth;
@@ -476,7 +476,7 @@ The folders are in `[project_folders]` and the words left alone in `[project_wor
 
 ### Spoken edits
 
-Turn on "Edits your last dictation" in Settings (`behavior.spoken_edits`; off by default, see
+Turn on "Edits your last dictation when you say so" in Settings › Cleanup (`behavior.spoken_edits`; off by default, see
 below). Then a dictation that is only one of these phrases edits the dictation Talkies pasted
 just before, instead of being pasted itself. The Shortcuts page lists them too.
 
@@ -557,7 +557,7 @@ is only the phrase becomes only the text. Snippets apply to dictations and notes
 
 ### Style by app
 
-Dictations take a style from the app they go into (Settings › Style by app, or `[styles]`):
+Dictations take a style from the app they go into (Settings › Rewriting › Style by app, or `[styles]`):
 messages (Slack, WhatsApp, Messages, Discord, Teams) are casual by default, without a final full
 stop, as people write in chat; email, code (terminals and editors) and everything else are
 written as said. The styles are "as-said", "formal" (capitalised, ending in a full stop),
@@ -568,7 +568,7 @@ Browsers count as "everything else", whatever the page. Snippets keep their own 
 
 ### Rewrite by app
 
-Save an instruction for an app (Settings › Rewrite by app, or `[transforms]`), such as
+Save an instruction for an app (Settings › Rewriting › Rewrite by app, or `[transforms]`), such as
 `"Slack" = "Turn this into a short, friendly Slack message"`, and the model under
 [Edit text with](#who-edits-text) rewrites each cleaned dictation into that app before it is
 pasted. No app has one until you add it. With a local model (Ollama, LM Studio or llama-server)
@@ -713,7 +713,7 @@ as under `[behavior]`, such as `spoken_code` or `file_mentions`, or `snippets`, 
 
 ## Transforms
 
-A transform is a named instruction (Settings › Transforms, or `[named_transforms]`), such as
+A transform is a named instruction (Settings › Rewriting › Transforms, or `[named_transforms]`), such as
 `"Make it formal" = "Rewrite this in a clear, formal tone."`, with an optional shortcut
 (`[transform_keys]`, such as `"Make it formal" = "Control+Alt+f"`). Three come ready: Fix grammar,
 Make it formal and Make it shorter; none has a shortcut until you give it one.
@@ -780,7 +780,7 @@ was, the result, and who edited it.
 
 ## Who edits text
 
-Settings › AI editing › **Edit text with** chooses the model for Command Mode, transforms, a
+Settings › Rewriting › **Edit text with** chooses the model for Command Mode, transforms, a
 mode's rewrite, Rewrite by app and the Polished cleanup level (`behavior.edit_provider`):
 
 - **A model on this computer** (`"local"`, the default): Ollama, LM Studio or llama-server, the
@@ -841,11 +841,11 @@ It is a safety net, not a proof. On 120 invented edits it had not been built on 
 English, Hindi, Hinglish and developer talk), it held back 6 of the 60 good ones and let through 9
 of the 60 harmful ones: mostly who did what, and mistakes in translations and rewrites, where most
 words are new anyway. Read what matters before you send it. Turn it off with **Checks each edit
-before it's pasted** (Settings › AI editing, `behavior.check_edits`).
+before it's pasted** (Settings › Rewriting, `behavior.check_edits`).
 
 ## Shadow cleanup
 
-Settings › Shadow cleanup compares a second editor with the cleanup you use, on what you really
+Settings › Cleanup › Try another cleanup alongside compares a second editor with the cleanup you use, on what you really
 dictate, without changing anything you paste. Once a dictation is pasted, the shadow editor
 cleans it up again in the background (from what was heard and what was pasted), and History
 shows its version under yours as "Shadow (model)", with the differing words marked and a Copy
@@ -925,7 +925,7 @@ It runs in its own process, so dictation keeps working while a long file is tran
 
 ## Coming from another app
 
-Settings, **Move from another app** (or `talkies import`) brings over what another dictation app
+Settings › Connections › **Move from another app** (or `talkies import`) brings over what another dictation app
 has that Talkies can keep. It looks for the apps' folders by name and opens none of them until you
 choose one. Then it shows how much there is of each kind, with a few examples and a switch for
 each, and lists what stays behind. Nothing changes until you press **Import**.
@@ -967,7 +967,7 @@ as nothing, or the import says what it couldn't read; look at the examples befor
   selected text, the clipboard and the app in front. Talkies gives it only what you said, so the
   preview names the prompts that use them; they come over unchanged. Superwhisper's own kinds,
   such as Message and Email, bring only a formal or casual tone, as a style for each of their
-  apps, which Settings, **Style by app** then lists: their prompts aren't in its files. Scripts,
+  apps, which Settings › Rewriting › **Style by app** then lists: their prompts aren't in its files. Scripts,
   API keys, a prompt's examples, translating to English and switching by website never come over.
 - **Recordings are off by default**: they can take many gigabytes. They follow Settings,
   Recordings, so a dictation's audio older than Talkies would keep isn't copied. Choose them with
@@ -1056,7 +1056,7 @@ wrong, and adds none until you press **Add**. In code,
 ### Learns from your fixes
 
 Most fixes are made where the dictation landed, not in History. With **Learns from your fixes**
-(Settings › While you dictate, `behavior.learn_from_edits`, on by default) Talkies reads the field
+(Settings › Cleanup, `behavior.learn_from_edits`, on by default) Talkies reads the field
 it pasted into again each second, until the dictation is gone from it (you sent the message), you
 move to another field or app, the next dictation starts, or a minute has passed. It finds the
 dictation between the text that was around it, also in the box a coding agent draws in a terminal,
@@ -1136,7 +1136,7 @@ the window's title and the text it shows, in the background, for that dictation 
 
 - **macOS:** through Accessibility. Electron and other custom-drawn apps, remote desktops, PDFs
   and images can show next to nothing there. Turn on **Reads the screen when an app shows no
-  text** (Settings › While you dictate, `behavior.screen_ocr`, off by default) and, when an app
+  text** (Settings › Cleanup, `behavior.screen_ocr`, off by default) and, when an app
   gives only its title and a few words, the window you dictate into (the one in front when the
   dictation starts, matched by its window number; none if it has gone or another app's is in
   front) is captured with ScreenCaptureKit and read with Apple's Vision on your Mac,
@@ -1161,7 +1161,7 @@ Qwen's open speech model (Apache-2.0), pinned to one revision. It writes Hindi w
 Devanagari and English words in Latin letters, as people type Hinglish: "मुझे कल की meeting के
 लिए slides बनानी हैं।"
 
-Choose **Hindi** under Settings › Language. Talkies asks before it downloads anything: **Download
+Choose **Hindi** under Settings › Speech › Language. Talkies asks before it downloads anything: **Download
 and use** fetches the model (1.9 GB) and the PyTorch runtime it runs on (about 1.1 GB on a Mac,
 1.4 GB on Linux, more with an NVIDIA GPU) into an environment of its own, made with
 [uv](https://docs.astral.sh/uv/). The Speech model picker marks Qwen3-ASR as suggested for Hindi.
@@ -1257,7 +1257,7 @@ talkies benchmark ~/.local/share/talkies/benchmark/manifest.json --model small.e
 it to download a missing model. More in [benchmark.md](benchmark.md).
 
 To try another model for dictation, download it once and then change `transcription.model` (or
-pick it under Settings › Speech model):
+pick it under Settings › Speech › Speech model):
 
 ```bash
 talkies download-model distil-large-v3
@@ -1393,7 +1393,7 @@ every measurement are in [meetings.md](meetings.md).
   meeting in History (**Chat about it**). Type a question and press Return, or press a starter
   (Catch me up, Suggest a reply, Explain terms, Decisions & actions, Draft follow-up). The chat
   remembers what you asked, during the call and afterwards: the meeting saved at the end keeps it.
-  - **Who answers:** the model that writes up notes (Settings › Write meeting notes with).
+  - **Who answers:** the model that writes up notes (Settings › Meetings › Write meeting notes with).
     Claude Code or Codex keep a session of the chat, in a folder of the chat's own: the first
     question sends the transcript so far, your notes and the question; each later one sends only
     the lines said since, your notes if they changed, and the question. If the CLI no longer has
@@ -1455,8 +1455,8 @@ every measurement are in [meetings.md](meetings.md).
     characters at most; a window too small for even one says so instead.
 - **Write-ups.** **Write up** in History or on the Meetings page (or `talkies write-up`) turns the
   transcript and your notes into a summary, decisions and action items, from a template (general,
-  standup, 1:1, interview, customer call). Who writes it is chosen in Settings › Write meeting
-  notes with:
+  standup, 1:1, interview, customer call). Who writes it is chosen in Settings › Meetings ›
+  Write meeting notes with:
   - **A model on this computer** (Ollama, LM Studio or llama-server, only ever on `localhost`);
   - **Claude Code or Codex**, if installed: the transcript is sent to Anthropic or OpenAI through
     that CLI, and Talkies asks you to confirm when you choose it.
@@ -1464,7 +1464,7 @@ every measurement are in [meetings.md](meetings.md).
   Either way the write-up is saved in the meeting and at the top of its Markdown note.
   **With Claude** or **With ChatGPT** (`--with claude|chatgpt`) instead opens that assistant with
   the transcript, like Ask; its answer stays in the assistant and is not brought back.
-- **Your own templates.** Settings › Write-up templates lists the built-in templates and yours.
+- **Your own templates.** Settings › Meetings › Write-up templates lists the built-in templates and yours.
   **New template** takes a name, instructions (what to write, for whom, how long) and, if you
   like, sections, one per line, which the write-up uses as headings in that order. Built-in
   templates can't be changed; **Duplicate** one to start from it. Yours are kept in
@@ -1483,7 +1483,7 @@ every measurement are in [meetings.md](meetings.md).
   and Talkies never hands it to an assistant: not through Ask, the paste shortcut, a Claude,
   ChatGPT, Claude Code or Codex write-up, Ask about your meetings, its chat, MCP, or Send to. A
   write-up or a chat on your computer is still allowed.
-- **Calendar (off by default).** Settings › Calendar › **Names meetings from your calendar**
+- **Calendar (off by default).** Settings › Connections › **Names meetings from your calendar**
   names a meeting after the calendar event under way when it starts, matched by time and by the
   call's link or app, and keeps who was invited. The Speakers list then offers the invitees as
   names, and "It's <name>" when one voice and one invitee are left. **Briefs you before
@@ -1516,7 +1516,7 @@ every measurement are in [meetings.md](meetings.md).
   week's calls". `talkies mcp install claude-code` (or `claude-desktop`, `codex`, `cursor`)
   connects one, after showing the exact change and asking. It can list the decisions and action items of many meetings, each with its time
   and quote, and a Claude Code plugin turns a call into a brief to build from. Meeting
-  text reaches the assistant marked as data, not instructions. With Settings › Advanced › "Lets
+  text reaches the assistant marked as data, not instructions. With Settings › Connections › "Lets
   AI assistants rename speakers and add notes" on (off by default), an assistant can also
   rename a speaker or add to a meeting's notes, never in a private or discarded one. With "Lets
   AI assistants ask you a question by voice" on (off by default), a coding agent can show you a
@@ -1529,7 +1529,7 @@ every measurement are in [meetings.md](meetings.md).
 
 Dictations, voice notes and meetings can each be in one folder.
 
-- **Make, rename and delete** folders in Settings › Folders. Deleting a folder keeps what was in
+- **Make, rename and delete** folders in Settings › Meetings › Folders. Deleting a folder keeps what was in
   it; those items are then in no folder.
 - **File an item** from its pane in History: choose a folder, or **New folder…** to make one and
   put the item in it.
@@ -1563,7 +1563,7 @@ table to it and changes nothing else; older versions of Talkies can still read i
 Talkies can send a meeting's or voice note's notes and transcript to another tool. Nothing is set
 up at first, and nothing is sent until you press **Send** or turn on auto-send for a destination.
 
-**Set up a destination** in Settings › Send to other tools › **Add destination**:
+**Set up a destination** in Settings › Connections › Send to other tools › **Add destination**:
 
 | Kind | What you paste | What Talkies sends |
 | --- | --- | --- |
@@ -1720,7 +1720,7 @@ macOS asks for three permissions, each naming **Talkies**, and a fourth if you u
 | **Input Monitoring** | hearing the hold key anywhere | when Talkies starts |
 | **Accessibility** | pasting with Command+V, and swallowing Fn, Esc and the shortcuts below | when Talkies starts |
 | **Microphone** | recording | when you press **Allow the microphone** in setup, or on your first recording |
-| **Calendars** (optional) | naming meetings from Calendar | when you turn on Settings › Calendar with Calendar as the source |
+| **Calendars** (optional) | naming meetings from Calendar | when you turn on Settings › Connections › Calendar with Calendar as the source |
 
 [Setup](#setting-up) and the menu bar menu list the permissions with a check mark; choose a missing
 one to open the right pane of System Settings → Privacy & Security. The talk key starts working a

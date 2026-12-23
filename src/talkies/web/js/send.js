@@ -37,7 +37,7 @@ function sendRow(item) {
   const panel = S.send?.id === item.id ? sendPanel(item) : "";
   const button = S.destinations.length
     ? `<button type="button" class="btn" data-action="send-open"${panel ? " disabled" : ""}>${svg("share")}Send to…</button>`
-    : `<button type="button" class="link" data-page-link="settings">Set up Send to in ${esc(pageLabel("settings"))}</button>`;
+    : `<button type="button" class="link" data-page-link="settings" data-setting="destination-new">Set up Send to in ${esc(pageLabel("settings"))}</button>`;
   return `<div class="acts send-row">${button}</div>${sendRecords(item)}${panel}`;
 }
 
@@ -147,7 +147,7 @@ function destinationGroup() {
     .map((dest) => {
       const auto = dest.auto_send ? dest.auto_parts.join(",") : "";
       const select = `<select class="pop" data-input="dest-auto" data-id="${esc(dest.id)}" aria-label="When ${esc(dest.name)} gets meetings">${DEST_AUTO.map(([value, label]) => `<option value="${value}"${value === auto ? " selected" : ""}>${label}</option>`).join("")}</select>`;
-      return `<div class="fr"><span><b>${esc(dest.name)} <span class="tag">${esc(dest.kind_label)}</span></b><span class="s">Sends to ${esc(dest.where)}</span></span><span class="acts" style="margin:0">${select}<button type="button" class="btn" data-action="dest-edit" data-id="${esc(dest.id)}">Edit</button><button type="button" class="icon-btn" data-action="dest-delete" data-id="${esc(dest.id)}" aria-label="Remove ${esc(dest.name)}" title="Remove">${svg("x")}</button></span></div>`;
+      return `<div class="fr" data-row="destination-${esc(dest.id)}"><span><b>${esc(dest.name)} <span class="tag">${esc(dest.kind_label)}</span></b><span class="s">Sends to ${esc(dest.where)}</span></span><span class="acts" style="margin:0">${select}<button type="button" class="btn" data-action="dest-edit" data-id="${esc(dest.id)}">Edit</button><button type="button" class="icon-btn" data-action="dest-delete" data-id="${esc(dest.id)}" aria-label="Remove ${esc(dest.name)}" title="Remove">${svg("x")}</button></span></div>`;
     });
   if (d.open || d.editing) {
     const err = (key) => (d.fields?.[key] ? `<span class="s err">${esc(d.fields[key])}</span>` : "");
@@ -161,7 +161,7 @@ function destinationGroup() {
         <label>Its link or id<input class="field" name="parent_id" data-input="dest-parent-id" maxlength="400" value="${esc(d.parent_id)}" placeholder="${esc(kept ? "Saved. Paste another to change it" : "https://www.notion.so/…")}" autocomplete="off" spellcheck="false"></label>
         ${d.parent_kind !== "page" ? `<label>The database’s title column<input class="field" name="title_property" data-input="dest-title-property" maxlength="100" value="${esc(d.title_property)}" placeholder="Name" autocomplete="off" spellcheck="false"></label>` : ""}`
       : `<label>Address${err("url")}<input class="field" type="password" name="url" data-input="dest-url" maxlength="2000" value="${esc(d.url)}" placeholder="${esc(kept || (d.kind === "slack" ? "https://hooks.slack.com/services/…" : "https://hooks.zapier.com/…"))}" autocomplete="off" spellcheck="false"></label>`;
-    rows.push(`<form class="addform stack" data-form="dest">${kind}
+    rows.push(`<form class="addform stack" data-row="destination-new" data-form="dest">${kind}
       <label>Name${err("name")}<input class="field" name="name" data-input="dest-name" maxlength="40" required value="${esc(d.name)}" placeholder="${d.kind === "slack" ? "Team channel" : d.kind === "notion" ? "Meeting notes" : "Zapier"}" autocomplete="off" spellcheck="true"></label>
       ${fields}
       <p class="note">${esc(DEST_HELP[d.kind])}</p>
@@ -169,9 +169,9 @@ function destinationGroup() {
       <span class="acts" style="margin:0"><button type="submit" class="btn pri">${d.editing ? "Save" : "Add"}</button><button type="button" class="btn" data-action="dest-cancel">Cancel</button></span>
     </form>`);
   } else {
-    rows.push(`<div class="fr"><span><b>${S.destinations.length ? "Another destination" : "No destinations yet"}</b><span class="s">A webhook for Zapier, Make or n8n, a Slack channel, or a Notion page</span></span><button type="button" class="btn" data-action="dest-new">Add destination</button></div>`);
+    rows.push(`<div class="fr" data-row="destination-new"><span><b>${S.destinations.length ? "Another destination" : "No destinations yet"}</b><span class="s">A webhook for Zapier, Make or n8n, a Slack channel, or a Notion page</span></span><button type="button" class="btn" data-action="dest-new">Add destination</button></div>`);
   }
-  return ["Send to other tools", rows, `Nothing is sent until you press Send on a meeting or voice note, or choose above to send after each write-up. Private meetings are never sent. Addresses and keys are kept in <code>~/.config/talkies/destinations.json</code>, which only you can read.`];
+  return ["Send to other tools", rows, `Nothing is sent until you press Send on a meeting or voice note, or choose here to send after each write-up. Private meetings are never sent. Addresses and keys are kept in <code>~/.config/talkies/destinations.json</code>, which only you can read.`, true];
 }
 
 function destDraft(dest) {

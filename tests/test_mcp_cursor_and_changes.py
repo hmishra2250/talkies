@@ -363,7 +363,7 @@ def _tool_names(**kwargs: Any) -> set[str]:
 def test_changes_are_hidden_and_refused_while_the_setting_is_off() -> None:
     assert not {"rename_speaker", "add_note"} & _tool_names()
     refused = call("add_note", {"text": "x", "id": 1})
-    assert refused["isError"] is True and "Settings › Advanced" in text_of(refused)
+    assert refused["isError"] is True and "Settings › Connections" in text_of(refused)
     assert {"rename_speaker", "add_note"} <= _tool_names(allow_changes=lambda: True)
     instructions = rpc("initialize", {"protocolVersion": "2025-11-25"})["result"]["instructions"]
     assert instructions.endswith("Read-only.")
@@ -469,7 +469,7 @@ def test_the_daemon_refuses_an_assistant_while_the_setting_is_off(
         store=instance.store,
         allow_changes=lambda: True,
     )
-    assert result["isError"] is True and "Settings › Advanced" in text_of(result)
+    assert result["isError"] is True and "Settings › Connections" in text_of(result)
     assert json.loads(instance.store.get(meeting)["metadata_json"])["notes"] == "- my own line"
 
 
@@ -490,7 +490,7 @@ def test_the_daemon_takes_only_a_real_true(tmp_path: Path, monkeypatch) -> None:
     direct = instance.handle(
         {"command": "add_meeting_note", "transcript_id": meeting, "text": "x", "via": "mcp"}
     )
-    assert direct["ok"] is False and "Settings › Advanced" in direct["error"]
+    assert direct["ok"] is False and "Settings › Connections" in direct["error"]
 
 
 def test_an_assistant_may_not_merge_two_speakers() -> None:

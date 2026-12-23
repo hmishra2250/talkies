@@ -1000,7 +1000,7 @@ class _DashboardContext:
         return {**self.settings(), "pending": bool(response.get("pending"))}
 
     def set_background(self, background: str) -> dict[str, object]:
-        """The window's background (Settings, Window): saved to config.toml, and to the running
+        """The window's background (Settings, General): saved to config.toml, and to the running
         service's config so the next page load shows it."""
 
         from .config import BACKGROUNDS, WindowConfig, save_background
@@ -1186,11 +1186,11 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                 self._send_json({"ok": True, "capture": self.server.context.capture_hotkey()})
                 return
             if parsed.path == "/api/pill/reset":
-                # Settings, Pill position: back to the default place.
+                # Settings, Where the pill sits: back to the default place.
                 self._send_json(self.server.context.service_call({"command": "reset_pill"}))
                 return
             if parsed.path in {f"/api/update/{step}" for step in UPDATE_STEPS}:
-                # Settings, Updates. "check" and "download" are the clicks that reach GitHub.
+                # Settings, General. "check" and "download" are the clicks that reach GitHub.
                 step = parsed.path.rsplit("/", 1)[1]
                 self._send_json(self.server.context.service_call({"command": f"update_{step}"}))
                 return

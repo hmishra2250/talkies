@@ -88,7 +88,7 @@ function spokenEdits() {
   const rows = SPOKEN_EDITS.map(([said, what]) => `<div class="fr"><span><b>${esc(said)}</b><span class="s">${esc(what)}</span></span><span></span></div>`).join("");
   const state = on
     ? "On."
-    : `Off: turn on “Edits your last dictation” in <button type="button" class="link" data-page-link="settings">${pageLabel("settings")}</button>.`;
+    : `Off: turn on “Edits your last dictation” in <button type="button" class="link" data-page-link="settings" data-setting="spoken_edits">${pageLabel("settings")}</button>.`;
   return `<div class="sh"><h2>Spoken edits</h2></div><div class="grp">${rows}</div>
     <p class="note">${state} Say one on its own, within 2 minutes of a dictation and into the same app; “that” or “this” alike, in English. Talkies first checks that what it pasted is still just before the cursor, and never edits in a terminal; if it can’t, your words go in as you said them.</p>`;
 }
