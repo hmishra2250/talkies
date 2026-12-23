@@ -165,7 +165,7 @@ async function retry(item) {
   await withBusy(item, async () => {
     let response;
     try {
-      response = await sendJson(`/api/transcripts/${item.id}/retry`, "POST", {});
+      response = await sendJson(`/api/transcripts/${item.id}/retry`, "POST", { shown: item.shown });
     } catch (error) {
       try {
         const latest = await getJson(`/api/transcripts/${item.id}`);

@@ -26,6 +26,7 @@ from .transforms import NO_CLI, SENDING_OFF, find_transform
 AGAIN = "again"  # why a dictation has the mode it has (modes.Chosen.why): picked beside the button
 SAME_WORDS = "The same words again, so nothing changed"
 NO_MORE_WORDS = "No more words were found. The text is unchanged"
+CANCELLED = "Cancelled. The text is unchanged"
 PRIVATE = "It is private: turn Private off to transcribe it again"
 NO_CHOICE = "Only a dictation can be transcribed again in a mode of your choice"
 # What of an item's metadata says how its text was made, not what was heard.
@@ -60,8 +61,9 @@ def mode_of(metadata: Mapping[str, Any]) -> str:
 def in_mode(row: Mapping[str, Any], name: str, config: Any) -> dict[str, Any]:
     """``row`` as it would be had it been dictated in the mode ``name``; as it is when it was.
 
-    With it go the names of the project it was dictated into, which aren't looked up again: the
-    earlier text may have them where this one, made in a mode that leaves names alone, has none."""
+    The names of the project it was dictated into aren't looked up again: they are in its metadata,
+    in every mode, and are written as its text has them. The text here, made in a mode that leaves
+    names alone, doesn't say how: the earlier one may."""
 
     metadata = earlier_text.metadata_of(row)
     if row["mode"] != "dictation" or answers(metadata):
@@ -71,17 +73,18 @@ def in_mode(row: Mapping[str, Any], name: str, config: Any) -> dict[str, Any]:
     mode = modes.find(name, modes.of(config))
     if mode is None:
         raise ValueError(f"There is no mode called {name} any more")
-    text = row["text"]
-    names = metadata.pop("project_words", None)
+    text, before = row["text"], metadata.get("before") or {}
+    if not _writes_names(metadata, config) and _writes_names(before.get("metadata") or {}, config):
+        text = before.get("text") or text
     metadata.pop("dictation_mode", None)
-    if mode.profile(config).project_names:
-        before = metadata.get("before")
-        if names is None and isinstance(before, dict):
-            names, text = before["metadata"].get("project_words"), before["text"]
-        if names is not None:
-            metadata["project_words"] = names
     metadata.update(modes.kept(modes.Chosen(mode, AGAIN)))
     return {**row, "text": text, "metadata_json": json.dumps(metadata)}
+
+
+def _writes_names(metadata: Mapping[str, Any], config: Any) -> bool:
+    """Whether the mode a dictation was made in writes the names of a project."""
+
+    return modes.of_recording(modes.of_row(metadata, config), config, "dictation").project_names
 
 
 def transform_held(metadata: Mapping[str, Any], config: Any) -> tuple[str, str] | None:

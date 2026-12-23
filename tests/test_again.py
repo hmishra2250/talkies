@@ -4,6 +4,7 @@ what stays as it is when no better text comes back."""
 from __future__ import annotations
 
 import json
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -14,9 +15,10 @@ from test_outbound import never
 from test_retry_turns import saved
 from test_service import service
 
-from talkies import again
+from talkies import again, earlier_text
 from talkies.dashboard import start_dashboard
 from talkies.llm import SendingOff
+from talkies.transforms import CANCELLED, Rewrite
 
 SAID = "Um, so we ship on Tuesday, no, Wednesday."
 CLEAN = "So we ship on Wednesday."
@@ -112,9 +114,9 @@ def test_project_names_come_back_with_the_mode_that_writes_them(
     )
     key = dictation(talkies, tmp_path, text="The CartService.", metadata={"project_words": pairs})
     press(talkies, key, "Exact")
-    assert "project_words" not in now(talkies, key)[1] and seen == []
+    assert now(talkies, key)[1]["project_words"] == pairs and seen == []  # kept, and not used
     press(talkies, key, "Everyday")
-    assert seen == [(pairs, "The CartService.")]
+    assert seen == [(pairs, "The CartService.")]  # the text that has them, not Exact's
     assert now(talkies, key)[1]["project_words"] == pairs
 
 
@@ -217,6 +219,24 @@ def test_a_rewritten_text_never_becomes_an_unrewritten_one_by_itself(
     text, metadata = now(talkies, key)
     assert text == "We ship on Friday." and metadata["transform"]["fallback"]
     assert metadata["before"]["text"] == CLEAN  # the first text of all
+
+
+@pytest.mark.parametrize("text", [CLEAN, POEM])
+def test_a_cancelled_rewrite_changes_nothing(talkies, tmp_path, monkeypatch, text: str) -> None:
+    """Whether the text there is as spoken or a model's."""
+
+    record = {"transform": {"kind": "mode", "name": "Poet", "original": CLEAN}}
+    key = dictation(talkies, tmp_path, text=text, metadata=record if text == POEM else {})
+    before = talkies.store.get(key)
+    hears(talkies, "We ship on Friday.")
+
+    def cancelled(_app: Any, words: str, **_kwargs: Any) -> Rewrite:
+        return Rewrite(words, {"fallback": CANCELLED, "original": words}, CANCELLED)
+
+    monkeypatch.setattr(talkies, "_rewrite_for_app", cancelled)
+    answer = press(talkies, key, "Poet")
+    assert answer["ok"] and answer["unchanged"] == again.CANCELLED and "as_spoken" not in answer
+    assert talkies.store.get(key) == before
 
 
 def test_the_transform_held_runs_again_unless_it_was_put_back(
@@ -325,7 +345,8 @@ def test_nothing_is_sent_while_sending_is_off(talkies, tmp_path, monkeypatch) ->
 
 
 def test_no_more_words_leave_the_text_or_clean_the_old_ones(talkies, tmp_path) -> None:
-    key = dictation(talkies, tmp_path, metadata={"words_missing": True, "model": "old"})
+    model = talkies._name_of(talkies.transcriber)
+    key = dictation(talkies, tmp_path, metadata={"words_missing": True, "model": model})
     before = talkies.store.get(key)
     hears(talkies, "We ship.")
     assert press(talkies, key, "Everyday")["unchanged"] == again.NO_MORE_WORDS
@@ -335,10 +356,53 @@ def test_no_more_words_leave_the_text_or_clean_the_old_ones(talkies, tmp_path) -
     # Another mode is what was asked for: it gets the words there are.
     assert press(talkies, key, "Exact")["text"] == EXACTLY
     metadata = now(talkies, key)[1]
-    assert metadata["words_missing"] is True and metadata["model"] == "old"
+    assert metadata["words_missing"] is True and metadata["model"] == model
     hears(talkies, f"{SAID} And then we rest.")
     assert press(talkies, key, "Exact")["text"] == f"{EXACTLY} And then we rest."
     assert "words_missing" not in now(talkies, key)[1]
+
+
+def test_another_model_is_asked_for_its_own_text(talkies, tmp_path) -> None:
+    """The words were missing from another model's text: this one's may be fewer and right."""
+
+    key = dictation(talkies, tmp_path, metadata={"words_missing": True, "model": "another"})
+    hears(talkies, "We ship.")
+    assert press(talkies, key, "Everyday")["text"] == "We ship."
+
+
+# ---- what the page showed ----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("command", ["retry_transcript", "put_back_transcript"])
+def test_a_button_is_for_the_text_the_page_showed(talkies, tmp_path, command: str) -> None:
+    key = dictation(talkies, tmp_path)
+    hears(talkies, "We ship on Friday.")
+    press(talkies, key, "Everyday")
+    seen = earlier_text.shown(talkies.store.get(key))
+    talkies.store.update_text(key, "Edited by voice since.", by_user=False)
+    row = talkies.store.get(key)
+    hears(talkies, "We ship on Monday.")
+    request = {"command": command, "transcript_id": key, "shown": seen}
+    assert talkies.handle(request) == {"ok": False, "error": earlier_text.CHANGED}
+    assert talkies.store.get(key) == row
+    assert talkies.handle({**request, "shown": earlier_text.shown(row)})["ok"]
+
+
+def test_a_recording_deleted_meanwhile_leaves_the_text(talkies, tmp_path) -> None:
+    """By the time dictations are kept for, while it is transcribed or waits."""
+
+    key = dictation(talkies, tmp_path, created_at=datetime.now().astimezone() - timedelta(days=40))
+
+    def transcribe(_path: Path) -> tuple[str, dict[str, Any]]:
+        assert talkies.store.prune_audio(30) == 1
+        return "We ship on Friday.", {"model": "new"}
+
+    talkies.transcriber.transcribe = transcribe
+    refused = press(talkies, key, "Everyday")
+    assert refused["ok"] is False and "recording was deleted meanwhile" in refused["error"]
+    assert talkies.store.get(key)["text"] == CLEAN
+    refused = press(talkies, key, "Everyday")
+    assert refused["ok"] is False and "no longer available" in refused["error"]
 
 
 # ---- through the window's server ---------------------------------------------------------------
@@ -355,8 +419,10 @@ def test_the_window_asks_and_presses(talkies, tmp_path, monkeypatch) -> None:
         body = {"mode": "Poet", "sends_to": "Anthropic"}
         item = _send_json(f"{url}/retry", "POST", body)["item"]
         assert item["text"] == POEM and item["metadata"]["before"]["newer"] is False
-        same = _send_json(f"{url}/retry", "POST", {"mode": "Exact"})["item"]
+        body = {"mode": "Exact", "shown": item["shown"]}
+        same = _send_json(f"{url}/retry", "POST", body)["item"]
         assert same["text"] == EXACTLY and "unchanged" not in same
+        assert same["shown"] not in ("", item["shown"])
         same = _send_json(f"{url}/retry", "POST", {"mode": "Exact"})["item"]
         assert same["unchanged"] == again.SAME_WORDS
         assert _send_json(f"{url}/put-back", "POST", {})["item"]["text"] == CLEAN

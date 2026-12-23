@@ -17,10 +17,14 @@ import json
 from collections.abc import Collection, Mapping
 from typing import Any, NamedTuple
 
+from . import notefile
+from .store import TEXT_COLUMNS
+
 # Kept through a new transcription in the same mode, but another mode has its own.
-WITH_THE_MODE = ("dictation_mode", "project_words")
+WITH_THE_MODE = ("dictation_mode",)
 CORRECTED = "You corrected this text: Talkies replaces it only when you say so"
 NONE_KEPT = "There is no earlier text of this one"
+CHANGED = "It has changed since this page showed it. Look at it again, then press the button"
 
 
 class Text(NamedTuple):
@@ -41,6 +45,21 @@ def corrected(row: Mapping[str, Any]) -> bool:
 
     edit = metadata_of(row).get("spoken_edit")
     return bool(row.get("edited_at")) or (isinstance(edit, dict) and not edit.get("undone"))
+
+
+def shown(row: Mapping[str, Any]) -> str:
+    """An item as a page shows it, in short. It comes back with a button pressed there, which is
+    for the text the user saw and no other."""
+
+    said = [row.get(key) for key in (*TEXT_COLUMNS, "status")]
+    return notefile.fingerprint(json.dumps([*said, corrected(row)]))
+
+
+def check_shown(row: Mapping[str, Any], seen: str) -> None:
+    """``seen``: what the page sent, "" from a caller that shows no text (the command line)."""
+
+    if seen and seen != shown(row):
+        raise ValueError(CHANGED)
 
 
 def replaced(row: Mapping[str, Any], kept: Collection[str]) -> dict[str, Any] | None:

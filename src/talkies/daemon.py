@@ -220,6 +220,7 @@ from .transcriber import (
     resolve_model,
 )
 from .transforms import (
+    CANCELLED,
     EDIT_SYSTEM,
     MAX_INSTRUCTION_CHARS,
     MAX_NAME_CHARS,
@@ -623,6 +624,8 @@ def _changed_since(item: dict[str, Any], now: dict[str, Any] | None) -> str:
         return "Transcript not found"
     if now["status"] == "cancelled":
         return "It was discarded meanwhile, so it was left as it is"
+    if item["audio_path"] and not now["audio_path"]:
+        return "Its recording was deleted meanwhile, so its text was left as it is"
     if any(now[key] != item[key] for key in TEXT_COLUMNS):
         return "Its text was changed meanwhile, so it was left as it is"
     return ""
@@ -4177,6 +4180,7 @@ class TalkiesService:
         as_spoken: bool = False,
         sends_to: str = "",
         replace_corrected: bool = False,
+        shown: str = "",
     ) -> dict[str, Any]:
         """Transcribe a saved recording again, with the configured model or ``model``.
 
@@ -4186,6 +4190,7 @@ class TalkiesService:
         (again.py). Without, it is cleaned in its own and never rewritten: a failed recording's
         Retry, a voice note, another model's words.
         ``replace_corrected``: the user has said that the text they corrected may be replaced.
+        ``shown``: the text the page showed as the button was pressed (earlier_text.shown).
         Outside the operation lock, so that dictation goes on: it asks the model for one piece at
         a time, and for none while a dictation is under way (model_turns.py). The window that
         asked says how it went, not the pill, which may be showing a dictation.
@@ -4201,7 +4206,7 @@ class TalkiesService:
             with self._retry_lock:
                 LOG.info("Retry started history=%d", transcript_id)
                 result = self._retry_transcript(
-                    transcript_id, model, mode, as_spoken, sends_to, replace_corrected
+                    transcript_id, model, mode, as_spoken, sends_to, replace_corrected, shown
                 )
             LOG.info("Retry saved history=%d", transcript_id)
             return result
@@ -4236,6 +4241,7 @@ class TalkiesService:
         as_spoken: bool,
         sends_to: str,
         replace_corrected: bool,
+        shown: str,
     ) -> dict[str, Any]:
         item = self.store.get(transcript_id)
         if not item:
@@ -4245,6 +4251,7 @@ class TalkiesService:
             raise RuntimeError("The audio for this transcript is no longer available")
         if item["status"] == "cancelled":
             raise RuntimeError("It was discarded: restore it to transcribe it again")
+        earlier_text.check_shown(item, shown)
         failed = item["status"] == "failed"
         if not failed and model is None and item["mode"] != "meeting" and is_private(item):
             raise ValueError(again.PRIVATE)
@@ -4296,8 +4303,10 @@ class TalkiesService:
             finally:
                 self._last_model_activity = time.monotonic()
         metadata = {key: value for key, value in metadata.items() if key != "_loaded_now"}
-        if model is None and not failed and previous.get("words_missing"):
+        same_model = model is None and self._name_of(engine) == previous.get("model")
+        if same_model and not failed and previous.get("words_missing"):
             # Asked for the words that were missing: a text with no more of them isn't better.
+            # Another model, chosen since, is asked for its own text.
             said = str(item.get("raw_text") or "")
             if len(raw_text.split()) <= len(said.split()):
                 if same_mode:
@@ -4309,7 +4318,7 @@ class TalkiesService:
                 "No speech recognized. The recording and previous text are unchanged."
             )
         if profile is not None:
-            self._retry_turn(0.0)  # a model on this computer is shared with dictation too
+            self.model_turns.wait()  # a dictation under way may want its own rewrite
             # The words go to a model now: not if the item was corrected, discarded or made
             # private meanwhile, nor to anyone chosen since the button was pressed.
             current = self.store.get(transcript_id)
@@ -4327,6 +4336,8 @@ class TalkiesService:
                 item=_left_item(item),
             )
             assert rewrite is not None
+            if rewrite.fallback == CANCELLED:  # by the user: then nothing at all changes
+                return self._unchanged(item, again.CANCELLED)
             metadata = {**metadata, "transform": rewrite.metadata}
             if rewrite.fallback is None and rewrite.text.strip():
                 text = rewrite.text
@@ -4574,7 +4585,7 @@ class TalkiesService:
         }
 
     def put_back_transcript(
-        self, transcript_id: int, *, replace_corrected: bool = False
+        self, transcript_id: int, *, replace_corrected: bool = False, shown: str = ""
     ) -> dict[str, Any]:
         """The text from before a recording was transcribed again, in History and in a voice note's
         file; the one it has now is kept in its place (earlier_text.py)."""
@@ -4587,6 +4598,7 @@ class TalkiesService:
             raise RuntimeError("Transcript not found")
         if row["status"] == "cancelled":
             raise RuntimeError("It was discarded: restore it first")
+        earlier_text.check_shown(row, shown)
         back = earlier_text.put_back(row, KEPT_ON_RETRY)
         if not replace_corrected and earlier_text.corrected(row):
             raise ValueError(earlier_text.CORRECTED)
@@ -4598,7 +4610,7 @@ class TalkiesService:
             status=None,
             note_path=None,
             keep=tuple(key for key in KEPT_ON_RETRY if key not in earlier_text.WITH_THE_MODE),
-            was=row,
+            was={**row, "audio_path": None},  # with or without its recording
             edited_at=back.edited_at,
         )
         if updated is None:
@@ -7858,6 +7870,7 @@ class TalkiesService:
             return self.put_back_transcript(
                 int(request["transcript_id"]),
                 replace_corrected=request.get("replace_corrected") is True,
+                shown=str(request.get("shown") or ""),
             )
         if command == "transform_transcript":
             # Outside the lock: the model may take seconds, and a dictation needn't wait.
@@ -8075,6 +8088,7 @@ class TalkiesService:
                     as_spoken=request.get("as_spoken") is True,
                     sends_to=str(request.get("sends_to") or ""),
                     replace_corrected=request.get("replace_corrected") is True,
+                    shown=str(request.get("shown") or ""),
                 )
             except Exception as exc:  # noqa: BLE001
                 return {"ok": False, "error": str(exc)}

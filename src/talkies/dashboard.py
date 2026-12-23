@@ -866,6 +866,8 @@ class _DashboardContext:
             for key in ("model", "mode", "sends_to"):
                 if payload.get(key):
                     request[key] = str(payload[key])
+        if payload.get("shown"):
+            request["shown"] = str(payload["shown"])
         for key in ("replace_corrected", "as_spoken"):
             if payload.get(key) is True:
                 request[key] = True
@@ -1811,6 +1813,7 @@ def _normalise_transcript(row: dict[str, object]) -> dict[str, object]:
         "app_name": str(row["app_name"]) if row.get("app_name") else None,
         "raw_text": str(row["raw_text"]) if row.get("raw_text") else None,
         "edited": bool(row.get("edited_at")),
+        "shown": earlier_text.shown(row),  # comes back with a button that replaces the text
         # Its write-up was made from a transcript corrected since (notefile.summary_is_stale).
         "summary_stale": notefile.summary_is_stale(row),
         "folder_id": int(row["folder_id"]) if row.get("folder_id") is not None else None,

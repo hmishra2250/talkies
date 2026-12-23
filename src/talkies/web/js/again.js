@@ -90,7 +90,8 @@ async function replaceText(item, action, agreed = false) {
   const model = S.compare?.model;
   const picked = S.again?.id === item.id ? S.again : null;
   const mode = S.spoken?.id === item.id && action === "as-spoken" ? S.spoken.mode : picked?.mode;
-  const body = agreed ? { replace_corrected: true } : {};
+  // What the page shows of it: if it has changed since, nothing is replaced.
+  const body = { shown: item.shown, ...(agreed ? { replace_corrected: true } : {}) };
   if (action === "compare-use") body.model = model;
   else if (action !== "put-back" && mode) {
     body.mode = mode;

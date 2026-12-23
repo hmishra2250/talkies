@@ -903,14 +903,15 @@ pressed and no app is touched. Private and discarded items don't have the button
   then the new one can be put back in turn. However many modes you try, the text kept is the one
   from before the first try, or the last one you corrected yourself.
 - **Your own corrections** are replaced only after you confirm it on the page. If you correct or
-  discard the item while it is being transcribed, it stays as you left it.
+  discard the item while it is being transcribed, it stays as you left it. It also stays if its
+  recording is deleted meanwhile, because the time you keep dictations for is over.
 - **Rewrites run as when you dictate:** the mode's own, the one for the app, or the transform whose
   shortcut you held, with the same check that the result is still what you said. The page says who
   does it before you press the button, and the company your words go to if that is Claude Code or
   Codex. With **Never send anything** on, nothing is sent.
 - **If the rewrite can't run,** or its result is held back, you get your words as spoken, and
   History says why. If the text you have now is itself a rewrite, it stays, and **Use the words as
-  spoken** is a second button.
+  spoken** is a second button. If you cancel the rewrite, nothing changes.
 - **Dictation comes first.** The recording goes to the model in pieces of at most 25 seconds, and
   none while you dictate, so the talk key records at once.
 

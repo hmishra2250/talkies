@@ -70,6 +70,12 @@ class ModelTurns:
             with self._lock:
                 self._line.remove(mine)
 
+    def wait(self) -> None:
+        """Until a piece could be asked for: for work that isn't the speech model's."""
+
+        with self.turn():
+            pass
+
     def _free(self) -> bool:
         """No dictation is under way, and a meeting or voice note has had its half."""
 

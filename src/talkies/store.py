@@ -33,8 +33,9 @@ VOICE_NOTES_APP = "Voice notes"
 SCHEMA_VERSION = 2
 MAX_FOLDER_NAME = 60
 MAX_FOLDER_RULE = 100
-# What tells whether an item's text was changed: a correction sets edited_at.
-TEXT_COLUMNS = ("text", "raw_text", "edited_at")
+# What tells whether an item's text was changed: a correction sets edited_at. When it was made too:
+# the number of an item deleted for good can be given to a new one.
+TEXT_COLUMNS = ("text", "raw_text", "edited_at", "created_at")
 SEARCH_SEPARATOR = "\x1f"  # between a row's folded text and raw text in search_text
 
 
@@ -1092,7 +1093,8 @@ class TranscriptStore:
         """A new transcription of a recording. ``keep``: metadata the user made (notes,
         Private...), taken from the row as it is now, not as it was when transcribing began.
         ``status``: None leaves it as it is now. ``was``: the row as it was when transcribing
-        began; if it has been discarded or its text changed since, nothing is saved (None).
+        began; if it has been discarded, its text changed or its recording deleted since, nothing
+        is saved (None).
         ``edited_at``: when the user corrected this text, for one that is put back."""
 
         if status not in {None, "saved", "pasted", "cancelled", "failed"}:
@@ -1100,14 +1102,16 @@ class TranscriptStore:
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             row = connection.execute(
-                f"SELECT metadata_json, status, {', '.join(TEXT_COLUMNS)} FROM transcripts "
-                "WHERE id = ?",
+                f"SELECT metadata_json, status, audio_path, {', '.join(TEXT_COLUMNS)} "
+                "FROM transcripts WHERE id = ?",
                 (transcript_id,),
             ).fetchone()
             if row is None:
                 return None
             if was is not None and (
-                row[1] == "cancelled" or tuple(row[2:]) != tuple(was[key] for key in TEXT_COLUMNS)
+                row[1] == "cancelled"
+                or (was["audio_path"] and not row[2])
+                or tuple(row[3:]) != tuple(was[key] for key in TEXT_COLUMNS)
             ):
                 return None
             current = json.loads(row[0] or "{}")

@@ -12,7 +12,7 @@ HISTORY = """
 const at = new Date(Date.now() - 60000).toISOString();
 let item = { id: 5, mode: "dictation", status: "pasted", text: "The new text",
   raw_text: "the new text", app_name: "Slack", words: 3, created_at: at, edited: false,
-  audio_path: "/r/5.wav",
+  audio_path: "/r/5.wav", shown: "print",
   metadata: { before: { newer: false, corrected: true, mode: "Exact" } } };
 H.routes["/api/history"] = () => ({ ok: true, items: [item] });
 H.routes["/api/transcripts/5/put-back"] = () => {
@@ -62,7 +62,7 @@ return { kept, after, asks, cancelled, before, sent: sent("put-back") };
         "asks": True,
         "cancelled": True,
         "before": 1,
-        "sent": [{}, {"replace_corrected": True}],
+        "sent": [{"shown": "print"}, {"shown": "print", "replace_corrected": True}],
     }
 
 
@@ -95,7 +95,7 @@ return {{ asked, sent: sent("retry"), text: S.hist.items[0].text, open: Boolean(
     )
     assert result == {
         "asked": {"says": True, "sent": 0},
-        "sent": [{"replace_corrected": True, "model": "two"}],
+        "sent": [{"shown": "print", "replace_corrected": True, "model": "two"}],
         "text": "What the other heard",
         "open": False,
     }
@@ -133,7 +133,12 @@ await H.advance(0);
 return { button: starts, quiet, sent: sent("retry"), text: S.hist.items[0].text };
 """,
     )
-    assert result == {"button": True, "quiet": True, "sent": [{"mode": "Exact"}], "text": "Again"}
+    assert result == {
+        "button": True,
+        "quiet": True,
+        "sent": [{"shown": "print", "mode": "Exact"}],
+        "text": "Again",
+    }
 
 
 def test_who_gets_the_words_is_said_before_the_button_is_pressed(tmp_path: Path) -> None:
@@ -163,7 +168,10 @@ return { cloud, asked, local, off, sent: sent("retry") };
         "asked": 0,
         "local": True,
         "off": True,
-        "sent": [{"mode": "Poet", "sends_to": "Anthropic"}, {"mode": "Poet"}],
+        "sent": [
+            {"shown": "print", "mode": "Poet", "sends_to": "Anthropic"},
+            {"shown": "print", "mode": "Poet"},
+        ],
     }
 
 
@@ -198,7 +206,7 @@ return { asks, before, sent: sent("retry") };
     assert result == {
         "asks": True,
         "before": 0,
-        "sent": [{"replace_corrected": True, "mode": "Exact"}],
+        "sent": [{"shown": "print", "replace_corrected": True, "mode": "Exact"}],
     }
 
 
@@ -222,7 +230,7 @@ return { says, sent: sent("retry").at(-1), text: S.hist.items[0].text,
     )
     assert result == {
         "says": True,
-        "sent": {"mode": "Poet", "as_spoken": True},
+        "sent": {"shown": "print", "mode": "Poet", "as_spoken": True},
         "text": "As spoken",
         "gone": True,
     }
