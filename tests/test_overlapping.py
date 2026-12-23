@@ -338,6 +338,36 @@ def test_a_paste_waits_until_the_talk_key_is_up(talkies) -> None:
     assert eventually(lambda: talkies.pasted == ["old words 1", "old words 2"])
 
 
+@pytest.mark.parametrize("command", ["stop", "cancel"])
+def test_stopping_twice_is_no_fault(talkies, command) -> None:
+    dictate(talkies)
+    # A second click on Stop, or the time limit just after the key: its recording has ended.
+    assert talkies.handle({"command": command}) == {
+        "ok": False,
+        "error": "Nothing is being recorded",
+    }
+    talkies.transcriber.go.set()
+    assert eventually(lambda: talkies.idle)
+    assert talkies.pasted == ["old words 1"]
+    assert "Something went wrong" not in [notice[0] for notice in talkies.notices]
+
+
+def test_one_who_waits_is_answered_even_if_telling_the_user_fails(talkies, monkeypatch) -> None:
+    def broken(*_said, **_how) -> None:
+        raise OSError("no notifications here")
+
+    monkeypatch.setattr(talkies, "_finish_recording", lambda _run, _capture: 1 / 0)
+    talkies.handle(START)
+    active = talkies.active
+    monkeypatch.setattr("talkies.daemon.notify", broken)
+    answer = talkies.begin(STOP)
+    waiting = threading.Thread(target=answer, daemon=True)
+    waiting.start()
+    waiting.join(5)
+    assert not waiting.is_alive() and answer()["error"] == "division by zero"
+    talkies._finishing.remove(active)
+
+
 def test_many_quick_dictations_all_arrive_in_order(talkies) -> None:
     engine = talkies.transcriber
     transcribe = engine.transcribe

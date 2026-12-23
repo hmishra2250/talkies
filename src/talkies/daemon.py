@@ -4493,7 +4493,7 @@ class TalkiesService:
 
         self._say({"kind": "work", "message": "Listening to the instruction"})
         try:
-            raw_text, _metadata = self.transcriber.transcribe(path)
+            raw_text, _metadata = active.transcriber.transcribe(path)
         finally:
             self._last_model_activity = time.monotonic()
             path.unlink(missing_ok=True)
@@ -6967,8 +6967,13 @@ class TalkiesService:
 
         def finished(turn: turns.Turn) -> None:
             exc = turn.exception()
-            command = str(request.get("command"))
-            answer.set_result(self._failed(command, exc, request) if exc else turn.result())
+            if exc is None:
+                answer.set_result(turn.result())
+                return
+            try:
+                self._failed(str(request.get("command")), exc, request)
+            finally:
+                answer.set_result({"ok": False, "error": str(exc)})
 
         turn.add_done_callback(finished)
         return answer.result
@@ -7160,10 +7165,11 @@ class TalkiesService:
             if (
                 command in {"stop", "cancel"}
                 and not self.active
-                and request.get("source") == "hotkey"
+                and (request.get("source") == "hotkey" or self._finishing)
             ):
                 # The key let go after a start that was refused (no speech model yet, an
-                # update): the pill already said why; nothing went wrong.
+                # update): the pill already said why; nothing went wrong. Or Stop clicked twice:
+                # what was recorded is being transcribed.
                 return {"ok": False, "error": "Nothing is being recorded"}
             if command == "hold_for_update":
                 # The installer is about to quit Talkies: agree only when nothing is under way,
