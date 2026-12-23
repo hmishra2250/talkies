@@ -894,10 +894,12 @@ def number_beside_icon(item: Any, number: str) -> None:
 
     button = item.button()
     item.setLength_(NSVariableStatusItemLength if number else NSSquareStatusItemLength)
-    button.setImagePosition_(NSImageLeft if number else NSImageOnly)
     size = float(NSFont.menuBarFontOfSize_(0).pointSize()) - 1
     button.setFont_(NSFont.monospacedDigitSystemFontOfSize_weight_(size, 0.23))  # medium
     button.setTitle_(number)
+    button.setImageHugsTitle_(True)
+    # After the title, which would lay itself over an image that is alone.
+    button.setImagePosition_(NSImageLeft if number else NSImageOnly)
     waiting = "1 agent waits" if number == "1" else f"{number} agents wait"
     button.setAccessibilityLabel_(f"Talkies, {waiting} for you" if number else "Talkies")
 

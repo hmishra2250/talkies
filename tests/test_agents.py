@@ -7,6 +7,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -19,6 +20,7 @@ from talkies.terminals import Before, Reached
 
 HOOK = 100  # the hook's process, under a shell, under the agent
 CODE, TERMINAL = "42", "77"
+ON_MAC = sys.platform == "darwin"  # talkies.platform is patched in tests
 EDITOR = (CODE, "one", "body")
 
 
@@ -495,8 +497,30 @@ def test_one_answered_by_hand_takes_nobody_back_later(three, computer) -> None:
     three.agents.go()
     pass_time(three, computer, 4, lambda: computer.writes(11))
     assert len(rows(three)) == 2
+    pass_time(three, computer, int(agents.ANSWERED_SECONDS))
     _answer(three)
     assert three.injector.at == (TERMINAL, "tab 11", "prompt")
+
+
+def test_an_agent_at_work_before_the_answer_is_noted_still_takes_them_back(three, computer) -> None:
+    three.agents.go()
+    del computer.programs[11]  # or it has written the message down
+    pass_time(three, computer, 1)
+    assert len(rows(three)) == 2
+    _answer(three)
+    assert three.injector.at == EDITOR
+
+
+def test_a_moment_in_front_is_not_moving_on(three, computer) -> None:
+    three.agents.go()
+    three.injector.at = ("88", "one", "body")
+    computer.now += 1
+    for _ in range(20):  # requests make the service's loop go round faster
+        three.agents.tick()
+    three.injector.at = (TERMINAL, "tab 11", "prompt")
+    pass_time(three, computer, 1)
+    _answer(three)
+    assert three.injector.at == EDITOR
 
 
 def test_talking_again_already_keeps_the_keyboard_where_it_is(three) -> None:
@@ -537,6 +561,23 @@ def test_the_icon_has_a_number_only_while_somebody_waits() -> None:
     assert not any(
         "agent" in (item.action or "").lower() for item in macos_app.menu_items(*_state())
     )
+
+
+@pytest.mark.skipif(not ON_MAC, reason="needs AppKit")
+def test_the_number_is_drawn_beside_the_icon_and_taken_away_again() -> None:
+    from AppKit import NSButton, NSImageLeft, NSImageOnly, NSMakeRect
+
+    button = NSButton.alloc().initWithFrame_(NSMakeRect(0, 0, 60, 22))
+    lengths: list[float] = []
+    item = SimpleNamespace(button=lambda: button, setLength_=lengths.append)
+    macos_app.number_beside_icon(item, "2")
+    assert (str(button.title()), button.imagePosition()) == ("2", NSImageLeft)
+    assert str(button.accessibilityLabel()) == "Talkies, 2 agents wait for you"
+    macos_app.number_beside_icon(item, "1")
+    assert str(button.accessibilityLabel()) == "Talkies, 1 agent waits for you"
+    macos_app.number_beside_icon(item, "")
+    assert (str(button.title()), button.imagePosition()) == ("", NSImageOnly)
+    assert str(button.accessibilityLabel()) == "Talkies" and lengths == [-1.0, -1.0, -2.0]
 
 
 def test_nothing_of_the_agents_is_in_a_plain_status(three) -> None:

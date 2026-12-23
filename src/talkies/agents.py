@@ -60,6 +60,7 @@ STILL_SECONDS = 0.5 if IS_MACOS else 10.0
 SETTLE_SECONDS = 2.0  # an agent may still write down its own last message after it says it waits
 DONE_SECONDS = 3600.0  # one that only has finished isn't news after an hour
 VISIT_SECONDS = 1800.0  # nobody is taken back to where they were longer ago
+ANSWERED_SECONDS = 5.0  # an agent at work so soon after Return is told of has had that answer
 SENT_SECONDS = 0.15  # Return is the terminal's before another window comes forward
 MOST = 20  # agents kept at once
 FOLDER = 30  # characters of its name
@@ -209,6 +210,8 @@ class _Visit:
     target: str = ""  # the terminal's app
     there: Destination | None = None  # the place in it
     away: int = 0  # looks in a row at which another app was in front
+    looked: float = 0.0
+    over: float | None = None  # when the agent was seen to have stopped waiting
 
 
 class Agents:
@@ -318,6 +321,8 @@ class Agents:
                 entry.looked = now
                 if self._over(entry, processes):
                     del self._waiting[entry.number]
+                    if (visit := self._visit) is not None and visit.agent == entry.number:
+                        visit.over = now
                     LOG.info("%s no longer waits (%d waiting)", entry.agent, len(self._waiting))
 
     def _over(self, entry: Waiting, processes: Processes) -> bool:
@@ -405,6 +410,7 @@ class Agents:
                 continue
             visit.seen.add(one.number)
             visit.agent, visit.target, visit.away = one.number, reached.target, 0
+            visit.over = None
             visit.there = injector.capture_place(reached.target)
             self._visit = visit
             self._tell(one, reached)
@@ -440,7 +446,7 @@ class Agents:
             return
         try:
             visit = self._visit
-            if visit is None or visit.agent not in self._waiting:
+            if visit is None or not (visit.agent in self._waiting or self._just_over(visit)):
                 return  # answered before, by hand: they stay where they are
             if self._service.injector.whereabouts(visit.there) == place.MOVED:
                 self._visit = None
@@ -454,6 +460,11 @@ class Agents:
             LOG.exception("Couldn't go back from the agent")
         finally:
             self._moving.release()
+
+    def _just_over(self, visit: _Visit) -> bool:
+        """The agent took the answer up before this was told of it."""
+
+        return visit.over is not None and self._clock() - visit.over < ANSWERED_SECONDS
 
     def _back(self, visit: _Visit) -> None:
         self._visit = None
@@ -478,8 +489,9 @@ class Agents:
             return
         try:
             visit = self._visit
-            if visit is None:
+            if visit is None or 0 <= self._clock() - visit.looked < LOOK_SECONDS:
                 return
+            visit.looked = self._clock()
             elsewhere = self._service.injector.capture_target() != visit.target
             visit.away = visit.away + 1 if elsewhere else 0
             if visit.away >= 2 or self._clock() - visit.at > VISIT_SECONDS:
