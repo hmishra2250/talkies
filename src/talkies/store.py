@@ -611,9 +611,12 @@ class TranscriptStore:
 
     # Dictations that heard nothing (saved by earlier versions): hidden from history and
     # insights. Failed ones stay visible, since their audio can be transcribed again.
-    # Meetings and notes the user marked private: never handed to an AI assistant.
+    # Meetings and notes the user marked private: never handed to an AI assistant. Also where
+    # SQLite can't read the JSON, as with a NaN in it: then by the mark as json.dumps writes it.
     _NOT_PRIVATE = (
-        "NOT (json_valid(metadata_json) AND coalesce(json_extract(metadata_json, '$.private'), 0))"
+        "NOT coalesce(CASE WHEN json_valid(metadata_json) "
+        "THEN json_extract(metadata_json, '$.private') "
+        "ELSE instr(metadata_json, '\"private\": true') END, 0)"
     )
     # Discarded (or a recording the user cancelled): kept for Restore, out of stats and Ask.
     _NOT_DISCARDED = "status != 'cancelled'"
