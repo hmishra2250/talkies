@@ -65,9 +65,11 @@ class CallWatch:
         path: Path,
         *,
         publish: Callable[[dict[str, Any]], None],
+        notify: Callable[..., None],
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
-        self.service, self.publish, self.clock = service, publish, clock
+        self.service, self.clock = service, clock
+        self.publish, self.notify = publish, notify
         self.log = CallLog(path)
         self.last: joining.PastCall | None = None  # the last call recorded, once saved
         self.joins: list[tuple[int, int]] = []  # (first, second), to join once both rest
@@ -101,7 +103,7 @@ class CallWatch:
         self.service._set_value("always_record", ", ".join(dict.fromkeys([*apps, app])))
         LOG.info("Always recording %s calls from now on", app)
         self.publish(
-            {"kind": "done", "message": f"{app} calls: always recorded", "detail": "In Settings"}
+            {"kind": "done", "message": f"Recording all {app} calls", "detail": "Set in Settings"}
         )
         return {"ok": True, "app": app}
 
@@ -192,11 +194,16 @@ class CallWatch:
             return
         self.asking = app
         self.log.asked_always(app)
+        self.notify(
+            f"Always record {app} calls?",
+            "Choose Always on the pill, or any time in Settings, under Meetings.",
+        )
+        # The label beside Always says which: the whole question left the pill no room.
         self.publish(
             {
                 "kind": "info",
-                "message": f"Always record {app} calls?",
-                "detail": "Change it any time in Settings",
+                "message": f"{app} calls",
+                "detail": "Record them all?",
                 "action": "always_record",
                 "auto_hide_ms": OFFER_HIDE_MS,
             }

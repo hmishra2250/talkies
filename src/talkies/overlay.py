@@ -499,6 +499,7 @@ ACTIONS = (
     "open_permissions",
     "record_meeting",
     "join_meeting",
+    "always_record",
 )
 LIVE_KINDS = frozenset({"live", "handsfree"})
 
@@ -618,6 +619,7 @@ _PILL_CONTROL_TEXT = {
     "open_permissions": "Open",
     "record_meeting": "Record",
     "join_meeting": "Join",
+    "always_record": "Always",
     "cancel": "Cancel",
 }
 _PILL_CONTROL_NAMES = {
@@ -627,6 +629,7 @@ _PILL_CONTROL_NAMES = {
     "open_permissions": "Open System Settings",
     "record_meeting": "Record this meeting",
     "join_meeting": "Join and record this meeting",
+    "always_record": "Always record these calls",
 }
 
 
@@ -1087,6 +1090,7 @@ _OSD_BUTTON_TEXT = {
     "open_permissions": "Open",
     "record_meeting": "Record",
     "join_meeting": "Join",
+    "always_record": "Always",
 }
 # Width of the level bar over one second, as in the spec's @keyframes lvl.
 _OSD_LEVEL_KEYFRAMES = ((0.0, 0.22), (0.35, 0.78), (0.6, 0.48), (0.8, 0.92), (1.0, 0.22))

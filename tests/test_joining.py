@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import wave
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -14,7 +14,7 @@ from talkies.joining import CannotJoin, PastCall, join, same_call
 from talkies.meetings import MeetingSignal
 from talkies.store import TranscriptStore
 
-ENDED = datetime(2026, 12, 23, 10, 0, tzinfo=timezone.utc)
+ENDED = datetime(2026, 12, 23, 10, 0, tzinfo=UTC)
 
 
 def past(**changes) -> PastCall:

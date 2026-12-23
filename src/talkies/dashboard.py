@@ -63,6 +63,8 @@ VALID_MODES = {"dictation", "note", "meeting"}
 MEETING_COMMANDS = {
     "/api/meeting/start": "record_meeting",
     "/api/meeting/stop": "stop",
+    # A call that dropped and came back: join this meeting onto the one just before it.
+    "/api/meeting/join": "join_parts",
     "/api/meeting/notes": "meeting_notes",
     # Name a voice on the call while the meeting records ({"voice": "them-2", "name": "Priya"}).
     "/api/meeting/voices": "name_live_voice",
@@ -449,6 +451,7 @@ class _DashboardContext:
         edit_provider = str(getattr(behavior, "edit_provider", "local") or "local")
         shadow_provider = str(getattr(behavior, "shadow_provider", "") or "")
         offered = getattr(self.target, "option_choices", None)
+        calls = getattr(self.target, "calls", None)
         used = (
             self.store.term_counts(sorted(set(replacements.values())))
             if hasattr(self.store, "term_counts")
@@ -518,6 +521,8 @@ class _DashboardContext:
             "transform_timeout": getattr(behavior, "transform_timeout_seconds", None),
             # Settings with a value (meeting detection, retention, the notes model, ...).
             "options": option_values(config),
+            # What became of the last calls, in plain words ({"at", "text"}), newest first.
+            "calls": calls.log.recent() if calls is not None else [],
             # The recorders, devices and compute types this computer has (the rest of CHOICES
             # is the same everywhere); Settings leaves out a setting with only one.
             "choices": offered() if callable(offered) else {},

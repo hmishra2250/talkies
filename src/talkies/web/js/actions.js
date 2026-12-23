@@ -133,6 +133,28 @@ async function deleteItem(item) {
   });
 }
 
+// This meeting becomes the end of the one before it, whose title, notes and place it keeps.
+async function joinParts(id, first) {
+  if (S.busy.has(id)) return;
+  S.busy.add(id);
+  updatePage();
+  try {
+    await sendJson("/api/meeting/join", "POST", { transcript_id: id });
+    S.meetings = null;
+    S.insights.clear();
+    showToast("Joined. The gap is marked in the transcript");
+    S.busy.delete(id);
+    S.hist.stale = true; // the list still has the two
+    await openItem(first);
+    await loadStats();
+  } catch (error) {
+    showToast(error.message, "error");
+  } finally {
+    S.busy.delete(id);
+    updatePage();
+  }
+}
+
 async function retry(item) {
   await withBusy(item, async () => {
     let response;

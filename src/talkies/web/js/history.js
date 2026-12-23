@@ -194,7 +194,7 @@ function detailCard(item) {
       ? '<button type="button" role="menuitem" data-action="restore">Restore</button><button type="button" role="menuitem" class="del" data-action="delete-ask">Delete permanently…</button>'
       : '<button type="button" role="menuitem" class="del" data-action="discard">Discard</button>',
   ].join("");
-  return `<div class="det">${head}${summary}${long && summary ? '<div class="sect">Transcript</div>' : ""}${text}${inputsEnded(item)}${discarded}${note}${shadowCard(item)}${learnedCard(item)}
+  return `<div class="det">${head}${summary}${long && summary ? '<div class="sect">Transcript</div>' : ""}${text}${inputsEnded(item)}${discarded}${callParts(item)}${note}${shadowCard(item)}${learnedCard(item)}
     ${long ? `<div class="acts" style="margin:0 0 4px">${privateSwitch(Boolean(item.metadata?.private), item.id)}<span class="note" style="margin:0">${item.metadata?.private ? "Kept away from AI assistants" : "Can be shared with AI assistants"}</span></div>` : ""}
     ${long && (!item.metadata?.private || localNotes()) ? writeUpRow(item.id, { privateOnly: Boolean(item.metadata?.private) }) : ""}
     ${long ? sendRow(item) : ""}
@@ -205,6 +205,17 @@ function detailCard(item) {
     <dl class="facts"><div><dt>Words</dt><dd>${fmt(item.words)}</dd></div><div><dt>Pace</dt><dd>${pace && pace < 400 ? `${pace} wpm` : "–"}</dd></div><div><dt>Length</dt><dd>${seconds ? fmtSeconds(seconds) : "–"}</dd></div><div><dt>Model</dt><dd class="model" title="${esc(model)}">${esc(modelName(model)).replace(/\S+/g, (word) => `<span>${word}</span>`)}</dd></div></dl>
     <div class="acts"><button type="button" class="btn pri" data-action="copy"${busy ? " disabled" : ""}>${svg("copy")}Copy</button><button type="button" class="btn" data-action="edit">Fix a word</button>
       <details class="more"><summary class="btn icon" aria-label="More" title="More">${svg("more")}</summary><div class="menu-pop" role="menu">${menu}</div></details></div></div>`;
+}
+
+// A call that began just after another in the same app: Talkies joins the two by itself when
+// something says they are one call (the same Meet room, the same event). Else only the user knows.
+function callParts(item) {
+  const follows = item.metadata?.follows;
+  if (!follows?.id || item.status !== "saved") return "";
+  const away = Math.max(1, Math.round((Date.parse(follows.began) - Date.parse(follows.ended)) / 1000));
+  const gap = away < 90 ? `${away} ${plural(away, "second")}` : `${Math.round(away / 60)} minutes`;
+  if (follows.same) return `<p class="why">The same call as the meeting before, ${gap} later. Talkies joins the two in a moment.</p>`;
+  return `<div class="why call-parts">This call began ${gap} after the one before it ended. If it was the same call, make them one meeting. <button type="button" class="link" data-action="join-parts" data-id="${item.id}" data-first="${follows.id}"${S.busy.has(item.id) ? " disabled" : ""}>Join them</button></div>`;
 }
 
 // An input that ended while it recorded (a microphone unplugged mid-call), and what went on.

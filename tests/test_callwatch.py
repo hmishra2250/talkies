@@ -136,7 +136,8 @@ def test_always_is_offered_after_the_second_offer_taken_and_then_records(desk) -
         assert desk.service.active is None  # it stops with the call
         desk.run(400)
         assert len(desk.offers("always_record")) == (taken == 2)
-    assert desk.offers("always_record")[0]["message"] == "Always record Zoom calls?"
+    assert desk.offers("always_record")[0]["message"] == "Zoom calls"
+    assert desk.said.count("Always record Zoom calls?") == 1
     offers = len(desk.offers())
     desk.call()  # asked, not answered: still only offered
     assert desk.service.active is None and len(desk.offers()) == offers + 1

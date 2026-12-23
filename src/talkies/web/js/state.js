@@ -109,6 +109,7 @@ function route() {
   nodes.scroller.scrollTop = 0;
   mountPage();
   renderHeader();
+  renderBanner(); // a call being on is said on every page but the Meetings page
   load(S.page);
 }
 

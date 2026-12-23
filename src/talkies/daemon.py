@@ -796,7 +796,10 @@ class TalkiesService:
         )
         # What became of each call: offers, "Always record", a dropped call's two parts.
         self.calls = CallWatch(
-            self, state_dir() / "calls.json", publish=lambda state: publish(state)
+            self,
+            state_dir() / "calls.json",
+            publish=lambda state: publish(state),
+            notify=lambda *words, **how: notify(*words, **how),
         )
         self.calls.recover()
         # The user's calendar (off until Settings turns it on): meeting names and briefs.
