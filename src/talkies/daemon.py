@@ -3507,6 +3507,7 @@ class TalkiesService:
             replacements=profile.replacements,
             spoken_commands=profile.spoken_commands,
             fillers=profile.remove_fillers,
+            hesitations=profile.hesitations,
             backtrack=profile.backtrack,
             lists=profile.spoken_lists,
             tics=profile.remove_verbal_tics,

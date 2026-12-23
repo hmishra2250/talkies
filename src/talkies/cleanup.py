@@ -102,6 +102,7 @@ class CleanupProfile:
     project_names: bool = False
     file_mentions: bool = False  # "at file auth provider" -> @src/AuthProvider.tsx, with them
     remove_fillers: bool = False
+    hesitations: bool = False  # "um" and "uh" alone, where remove_fillers is off (Exact)
     remove_verbal_tics: bool = False
     backtrack: bool = False
     spoken_lists: bool = False
@@ -160,6 +161,8 @@ class CleanupProfile:
 # - project_names: "auth provider dot tsx", in a project the user has allowed (project_terms.py);
 # - spell_vocabulary: the user's own dictionary, which corrects the recogniser, not the speaker.
 #
+# One thing goes: "um" and "uh" said as hesitations, never the unit, a name or a quoted one.
+#
 # Not named here, so as the user has them: replacements (their dictionary too), file mentions, and
 # "press enter" at the end, which is a key press and not cleanup.
 EXACT: dict[str, Any] = {
@@ -169,6 +172,7 @@ EXACT: dict[str, Any] = {
     "project_names": True,
     "spell_vocabulary": True,
     "remove_fillers": False,
+    "hesitations": True,
     "remove_verbal_tics": False,
     "backtrack": False,
     "spoken_lists": False,

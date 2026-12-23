@@ -7,6 +7,7 @@ from test_service import service
 
 from talkies.cleanup import CLEANUP_SWITCHES, EXACT, CleanupProfile
 from talkies.config import Config
+from talkies.text import remove_hesitations
 
 
 @pytest.fixture
@@ -43,7 +44,7 @@ def exact(tmp_path, monkeypatch):
         "First, run the tests. Second, fix the lint. Third, commit.",
         "Hmm is a valid reply here.",
         "Name it with an er suffix.",
-        "Um, open the file, uh, twice.",
+        "The word um should stay.",
         "add the flag and rerun",
         "The line is 5 um wide.",
         "Bullet point one is wrong.",
@@ -52,6 +53,26 @@ def exact(tmp_path, monkeypatch):
 )
 def test_nothing_said_is_lost(exact, said: str) -> None:
     assert exact(said) == said
+
+
+@pytest.mark.parametrize(
+    ("said", "written"),
+    [
+        ("Um, open the file, uh, twice.", "Open the file, twice."),
+        ("Open the, uh, second file.", "Open the second file."),
+        ("Open uh the second file", "Open the second file"),
+        ("Run it again, um.", "Run it again."),
+        ("The tests aren't flaky, uh, the runner is.", "The tests aren't flaky, the runner is."),
+        ("Um.", ""),
+    ],
+)
+def test_only_um_and_uh_go(exact, said: str, written: str) -> None:
+    assert exact(said) == written
+
+
+def test_a_hesitation_inside_code_is_part_of_it() -> None:
+    for kept in ("Open um.py please", "Call uh() twice", "Set um=1", "It said “um” twice"):
+        assert remove_hesitations(kept) == kept
 
 
 def test_marks_code_and_the_users_dictionary_are_written_as_they_should_be(exact) -> None:
