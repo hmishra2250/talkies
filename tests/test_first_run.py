@@ -481,8 +481,9 @@ def test_a_press_answers_a_waiting_question_even_on_the_talk_key_step(
 
 def test_every_command_of_the_page_has_a_function() -> None:
     asked = {*window_home.READS.values(), *(command for command, _ in window_home.WRITES.values())}
-    # The panel's go to the service itself; "proofs" takes a list, which its route reads.
-    panel = {"panel", "panel_view", "panel_find", "panel_paste", "panel_join"}
+    # The panel's and the look-over card's go to the service itself; "proofs" takes a list, which
+    # its route reads.
+    panel = {"panel", "panel_view", "panel_find", "panel_paste", "panel_join", "look_paste"}
     assert asked - panel == set(window_home.COMMANDS) - panel - {"proofs"}
 
 

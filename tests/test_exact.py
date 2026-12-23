@@ -92,7 +92,11 @@ def test_it_decides_every_cleanup_switch_and_names_no_other_field() -> None:
     # Left as the user has them: their own words, a key press, and the letters Hindi is written in,
     # which change no word.
     kept = {"replacements", "press_enter_command", "file_mentions", "language", "latin_hindi"}
-    assert names - set(EXACT) == kept | {"rewrite", "writes"}  # a mode's own, and Exact has none
+    assert names - set(EXACT) == kept | {
+        "rewrite",
+        "writes",
+        "look_over",
+    }  # a mode's own: Exact has none
 
 
 def test_code_said_aloud_is_a_switch_of_its_own_and_off() -> None:

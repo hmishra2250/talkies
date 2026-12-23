@@ -6,7 +6,6 @@ import json
 import logging
 import math
 import os
-import re
 import shutil
 import sqlite3
 import threading
@@ -117,6 +116,8 @@ class TranscriptStore:
         self.database.parent.mkdir(parents=True, exist_ok=True)
         self._not_clearing = threading.Event()  # unset only while clear_remains holds the file
         self._not_clearing.set()
+        # What term_counts counted, and of which texts (their number, last, length and edit).
+        self._counted: tuple[tuple[object, ...] | None, dict[str, int]] = (None, {})
         # Talkies keeps no write-ahead log. A tool that opened the history may have turned one on:
         # that lasts, and holds what is deleted until SQLite next empties it. Turned off again; if
         # another program has the history open now, that is left for the next start, unwaited for.
@@ -2134,22 +2135,24 @@ class TranscriptStore:
         """How many times each dictionary term appears in transcripts that were kept."""
         if not terms:
             return {}
+        kept = "FROM transcripts WHERE status NOT IN ('failed', 'cancelled')"
         with self._connect() as connection:
-            texts = [
-                row[0]
-                for row in connection.execute(
-                    "SELECT text FROM transcripts WHERE status NOT IN ('failed', 'cancelled')"
-                )
-            ]
-        corpus = "\n".join(texts)
-        counts = {}
-        for term in terms:
-            if not term.strip():
-                counts[term] = 0
-                continue
-            pattern = re.compile(r"(?<!\w)" + re.escape(term.strip()) + r"(?!\w)", re.IGNORECASE)
-            counts[term] = len(pattern.findall(corpus))
-        return counts
+            # Settings asks with every change of one: counted again only when a text has changed.
+            now = tuple(
+                connection.execute(
+                    f"SELECT count(*), max(id), sum(length(text)), max(edited_at) {kept}"
+                ).fetchone()
+            )
+            was, counts = self._counted
+            counts = dict(counts) if was == now else {}
+            missing = [term for term in terms if term not in counts]
+            texts = [row[0] for row in connection.execute(f"SELECT text {kept}")] if missing else []
+        # Found as plain text and only then looked at the ends of: a pattern for each word took
+        # half a second for ten in 8,000 dictations.
+        corpus = "\n".join(texts).lower()
+        counts |= {term: _whole_words(corpus, term.strip().lower()) for term in missing}
+        self._counted = (now, counts)
+        return {term: counts[term] for term in terms}
 
     # Dictations and voice notes that Talkies itself heard. Not a meeting, which is mostly other
     # people's words, nor one brought over from another app, which misspells in its own way.
@@ -2362,6 +2365,22 @@ def _trigger(connection: sqlite3.Connection, sql: str) -> None:
     if there != (sql,):
         connection.execute(f"DROP TRIGGER IF EXISTS {name}")
         connection.execute(sql)
+
+
+def _whole_words(corpus: str, term: str) -> int:
+    """How often ``term`` stands in ``corpus`` as words of its own, both in small letters."""
+
+    def in_word(at: int) -> bool:
+        return 0 <= at < len(corpus) and (corpus[at].isalnum() or corpus[at] == "_")
+
+    count = 0
+    at = corpus.find(term) if term else -1
+    while at >= 0:
+        end = at + len(term)
+        whole = not in_word(at - 1) and not in_word(end)
+        count += whole
+        at = corpus.find(term, end if whole else at + 1)
+    return count
 
 
 def _said(text: object, metadata: object) -> object:

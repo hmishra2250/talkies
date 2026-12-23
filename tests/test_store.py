@@ -403,6 +403,21 @@ def test_insights_cover_range_series_apps_and_hours(tmp_path: Path) -> None:
     assert everything["previous_wpm"] is None
 
 
+def test_words_are_counted_again_once_a_text_changes(tmp_path: Path) -> None:
+    store = TranscriptStore(tmp_path / "history.sqlite3")
+
+    def save(text: str) -> int:
+        return store.save(mode="dictation", text=text, audio_path=None, note_path=None, metadata={})
+
+    first = save("Kubernetes, kubernetes_1 and re-Kubernetes. Naïve NAÏVE")
+    terms = ["Kubernetes", "naïve", "ubern"]
+    assert store.term_counts(terms) == {"Kubernetes": 2, "naïve": 2, "ubern": 0}
+    save("kubernetes")
+    assert store.term_counts([*terms, "and"])["Kubernetes"] == 3
+    store.set_status(first, "cancelled")
+    assert store.term_counts(terms) == {"Kubernetes": 1, "naïve": 0, "ubern": 0}
+
+
 def test_term_counts_match_whole_words_case_insensitively(tmp_path: Path) -> None:
     store = TranscriptStore(tmp_path / "history.sqlite3")
     for text, status in (
