@@ -315,39 +315,68 @@ def test_the_model_and_talkies_stay_while_a_retry_runs(talkies, tmp_path: Path) 
     assert talkies._model_idle() and talkies.should_release_model(much_later)
 
 
-def test_pieces_asked_for_in_turn_give_what_the_model_gives_at_once(monkeypatch) -> None:
-    """Every word once and in order, with the stretch a long piece left out heard again."""
+@pytest.mark.parametrize("gives", ["word times", "no word times later on", "the same line"])
+def test_in_turn_a_long_recording_gives_what_the_model_gives_at_once(monkeypatch, gives) -> None:
+    """The same loop (chunks.hear), so the same words at the same times: with a stretch that is
+    only heard when it is asked about again, and one that is silence."""
 
-    samples = (0.05 * np.random.default_rng(1).standard_normal(70 * RATE)).astype(np.float32)
+    samples = (0.05 * np.random.default_rng(1).standard_normal(110 * RATE)).astype(np.float32)
+    samples[60 * RATE : 95 * RATE] = 0.0
     model = parakeet.ParakeetTranscriber(TranscriptionConfig(model="parakeet-tdt-0.6b-v3"))
     model._model = object()
 
-    def recognise(piece: Any, **options: Any) -> list[tuple[Any, ...]]:
+    def recognise(piece: Any, *, words: bool, careful: bool) -> list[tuple[Any, ...]]:
         at = lambda audio: audio.__array_interface__["data"][0]  # noqa: E731
         offset = (at(piece) - at(samples)) / 4 / RATE
         seconds = len(piece) / RATE
-        words = [n for n in range(70) if offset <= n + 0.5 < offset + seconds]
-        if not options["careful"]:
-            words = [n for n in words if not 30 <= n < 40]
-        times = [n + 0.5 - offset for n in words]
-        return [(times[0], seconds, " ".join(f"w{n}" for n in words), times)] if words else []
+        if gives == "the same line":
+            return [(0.0, seconds, "We go on.", [0.1, 0.4, 0.7])]
+        if gives == "no word times later on" and offset > 40:
+            model._untimed = True
+        said = [n for n in range(110) if offset <= n + 0.5 < offset + seconds]
+        said = [n for n in said if not 60 <= n < 95 and (careful or not 30 <= n < 40)]
+        times = [n + 0.5 - offset for n in said]
+        line = " ".join(f"w{n}" for n in said)
+        return [(times[0], seconds, line, None if model._untimed else times)] if said else []
 
     monkeypatch.setattr(parakeet, "use_mlx", lambda: True)
     monkeypatch.setattr(parakeet, "_release_memory", lambda: None)
     monkeypatch.setattr(model, "_recognise", recognise)
-    looked: list[int] = []
+    asked: list[int] = []
 
     @contextlib.contextmanager
     def turn():
-        looked.append(1)
+        asked.append(1)
         yield
 
     in_turns = model_turns.InTurns(model, turn)
+    for hear in ("transcribe_words", "transcribe_samples"):
+        model._untimed = False
+        at_once = getattr(model, hear)(samples)
+        model._untimed = False
+        assert getattr(in_turns, hear)(samples) == at_once
+    assert len(asked) >= 4
+    heard = " ".join(str(result[2]) for result in at_once).split()
+    if gives == "word times":
+        assert heard == [f"w{n}" for n in range(110) if not 60 <= n < 95]
 
-    def words(found: list[tuple[Any, ...]]) -> list[str]:
-        return " ".join(str(result[2]) for result in found).split()
 
-    everything = [f"w{n}" for n in range(70)]
-    assert words(model.transcribe_words(samples)) == everything
-    assert words(in_turns.transcribe_words(samples)) == everything
-    assert len(looked) >= 4  # three pieces or more, and the stretch heard again
+def test_a_model_without_word_times_is_asked_in_pieces_too() -> None:
+    """A Whisper would take a recording whole, and a dictation begun meanwhile would wait."""
+
+    class Whisper:
+        lengths: list[float] = []
+
+        def transcribe_samples(self, samples: Any) -> list[tuple[float, float, str]]:
+            self.lengths.append(len(samples) / RATE)
+            return [(0.5, 1.0, f" Line {len(self.lengths)}. ")]
+
+    samples = (0.05 * np.random.default_rng(1).standard_normal(60 * RATE)).astype(np.float32)
+    in_turns = model_turns.InTurns(Whisper(), contextlib.nullcontext)
+    assert in_turns.transcribe_words is None
+    found = in_turns.transcribe_samples(samples)
+    assert sum(Whisper.lengths) == pytest.approx(60) and max(Whisper.lengths) <= 25.0
+    assert [text for _start, _end, text in found] == [
+        f"Line {number}." for number in range(1, len(Whisper.lengths) + 1)
+    ]
+    assert [start for start, _end, _text in found] == sorted(start for start, _e, _t in found)

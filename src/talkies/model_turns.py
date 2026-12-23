@@ -19,6 +19,7 @@ import time
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 from . import chunks
@@ -86,9 +87,9 @@ class ModelTurns:
 
 class InTurns:
     """A speech model that waits its turn before each piece of a recording. The pieces are cut
-    where Parakeet cuts a long recording itself (chunks.py); they are only asked for one at a
-    time. A Whisper, which would take the recording whole, gets the same pieces. ``turn`` is held
-    for each (ModelTurns.turn). All else is the model's own."""
+    and joined as Parakeet does it with a long recording (chunks.hear); they are only asked for
+    one at a time. A Whisper, which would take the recording whole, gets the same pieces.
+    ``turn`` is held for each (ModelTurns.turn). All else is the model's own."""
 
     def __init__(self, engine: Any, turn: Callable[[], AbstractContextManager[Any]]) -> None:
         self._engine = engine
@@ -126,62 +127,32 @@ class InTurns:
             return call(*args)
 
     def _segments(self, samples: Any) -> list[tuple[Any, ...]]:
-        found = self._in_pieces(self._engine.transcribe_samples, samples, timed=False)
-        return [tuple(result[:3]) for result in found]
+        # By its word times where it has them, as the model joins a long recording itself.
+        timed = self.transcribe_words is not None
+        return [result[:3] for result in self._hear(samples, words=timed)]
 
     def _words(self, samples: Any, *, careful: bool = False) -> list[tuple[Any, ...]]:
-        return self._in_pieces(self._hearing(careful), samples, timed=True)
+        return self._hear(samples, words=True, careful=careful)
 
-    def _hearing(self, careful: bool) -> Callable[..., Any]:
-        words = self._engine.transcribe_words
-        return functools.partial(words, careful=True) if careful else words
+    def _hear(self, samples: Any, *, words: bool, careful: bool = False) -> list[chunks.Result]:
+        from .transcriber import keep_heard
 
-    def _in_pieces(
-        self, hear: Callable[..., Any], samples: Any, *, timed: bool
-    ) -> list[chunks.Result]:
-        """As ParakeetTranscriber takes a long recording: pieces that overlap where no pause was
-        found, and the speech a piece left without words heard again, carefully."""
+        timed = words
 
-        pieces = chunks.plan(samples, overlap=timed)
-        if len(pieces) == 1:
-            return [_from(0.0, result) for result in self._ask(hear, samples)]
-        results: list[list[chunks.Result]] = []
-        for piece in pieces:
-            begin, end = piece.start / RATE, piece.end / RATE
-            part = samples[piece.start : piece.end]
-            silent = chunks.silent(part)
-            found = [] if silent else [_from(begin, result) for result in self._ask(hear, part)]
-            if timed and found and not any(starts for _start, _end, _text, starts in found):
-                # No word times after all (another model stands in): pieces that only meet.
-                return self._in_pieces(hear, samples, timed=False)
-            gaps = chunks.holes(samples, begin, end, found) if timed and not silent else []
-            for gap in gaps:
-                found += self._heard_again(samples, *gap)
-            if gaps:
-                found = chunks.split_at(found, [start for start, _end in gaps])
-                found.sort(key=lambda result: result[3][0] if result[3] else result[0])
-            results.append(found)
-        return chunks.join(pieces, results)
+        def recognise(audio: Any, careful: bool) -> list[Any]:
+            nonlocal timed
+            if not words:
+                return self._ask(self._engine.transcribe_samples, audio)
+            options = {"careful": True} if careful else {}
+            found = self._ask(functools.partial(self._engine.transcribe_words, **options), audio)
+            if found and not any(starts for _start, _end, _text, starts in found):
+                timed = False  # another model stands in, or this one failed to give them
+            return found
 
-    def _heard_again(self, samples: Any, start: float, end: float) -> list[chunks.Result]:
-        first = max(0, int((start - chunks.HOLE_PAD_SECONDS) * RATE))
-        part = samples[first : int((end + chunks.HOLE_PAD_SECONDS) * RATE)]
-        pieces = chunks.plan(part, chunks.HOLE_MAX_SECONDS)
-        hear = self._hearing(careful=True)
-        results = [
-            [_from(piece.start / RATE, r) for r in self._ask(hear, part[piece.start : piece.end])]
-            for piece in pieces
-        ]
-        found = [_from(first / RATE, result) for result in chunks.join(pieces, results)]
-        return chunks.within(found, start, end)
-
-
-def _from(offset: float, result: Any) -> chunks.Result:
-    """A result timed from ``offset``, with a place for word times whether it has them or not."""
-
-    start, end, text, *more = result
-    starts = [offset + time for time in more[0]] if more and more[0] else None
-    return (offset + start, offset + end, str(text), starts)
+        found = chunks.hear(samples, recognise, lambda: timed, careful=careful)
+        # As the model does for a whole recording: a line made up in piece after piece.
+        heard, _dropped = keep_heard([SimpleNamespace(text=r[2], result=r) for r in found])
+        return [segment.result for segment in heard]
 
 
 def _more_than_a_piece(path: Path) -> Any:
