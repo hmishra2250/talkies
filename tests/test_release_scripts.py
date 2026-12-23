@@ -154,6 +154,14 @@ def test_the_notes_say_how_to_install_each_file_and_that_a_mac_build_is_not_sign
     adhoc = notes()
     assert "not signed by a developer registered with Apple" in adhoc and "Open Anyway" in adhoc
     assert "sudo apt install ./talkies_0.2.0+2.gabc_amd64.deb" in adhoc
+    assert "pip" not in adhoc
+    (files / "talkies_local-0.2.0-py3-none-any.whl").write_text("")
+    python = notes()
+    assert (
+        "\ntalkies-env/bin/python -m pip install -c Talkies-constraints.txt "
+        "./talkies_local-0.2.0-py3-none-any.whl\n" in python
+    )
+    assert "sudo apt install ./talkies_0.2.0+2.gabc_amd64.deb" in python  # still the package
 
 
 def test_the_licence_list_names_each_package_and_library_and_reports_the_unknown(tmp_path) -> None:
@@ -210,6 +218,52 @@ def test_an_install_from_source_gets_the_library_versions_in_uv_lock(tmp_path) -
     for script in ("install.sh", "install-macos.sh"):
         text = (ROOT / "scripts" / script).read_text()
         assert "\nscripts/install-tool.sh" in text and "uv tool install" not in text
+
+
+def test_a_release_still_carries_the_wheel_and_its_constraints(tmp_path) -> None:
+    """The README sends people to them, and the workflow must not lose them unnoticed."""
+
+    uv = shutil.which("uv")
+    if uv is None:
+        pytest.skip("needs uv")
+    workflow = (ROOT / ".github/workflows/release.yml").read_text()
+    assert "run: scripts/release-wheel.sh dist" in workflow
+    for file in ("dist/talkies_local-*.whl", "dist/Talkies-constraints.txt"):
+        assert f"\n            {file}\n" in workflow
+    # The real uv reads the lock. Building and installing are pretend: a wheel by name only, and
+    # an environment whose pip is written down and whose talkies answers ``version``.
+    said = tmp_path / "said"
+    fake = tmp_path / "bin/uv"
+    fake.parent.mkdir()
+    fake.write_text(f"""#!/bin/bash
+case "$1" in
+  build) while [[ "$1" != --out-dir ]]; do shift; done
+    mkdir -p "$2"; touch "$2/talkies_local-{__version__}-py3-none-any.whl" ;;
+  venv) for env; do :; done
+    mkdir -p "$env/bin"
+    printf '#!/bin/bash\\necho "$*" >> "{said}"\\n' > "$env/bin/python"
+    printf '#!/bin/bash\\necho {tmp_path.name}\\n' > "$env/bin/talkies"
+    [[ -e "{tmp_path}/old" ]] || printf '#!/bin/bash\\necho {__version__}\\n' > "$env/bin/talkies"
+    chmod +x "$env"/bin/* ;;
+  *) exec "{uv}" --offline "$@" ;;
+esac
+""")
+    fake.chmod(0o755)
+    path = f"{fake.parent}:{os.environ['PATH']}"
+    made = tmp_path / "dist"
+    done = _script("release-wheel.sh", made, PATH=path)
+    assert done.returncode == 0, done.stderr
+    wheel = f"talkies_local-{__version__}-py3-none-any.whl"
+    assert {file.name for file in made.iterdir()} == {wheel, "Talkies-constraints.txt"}
+    install, check = said.read_text().splitlines()
+    assert install.startswith("-m pip install") and check == "-m pip check"
+    assert f"-c {made}/Talkies-constraints.txt {made}/{wheel}" in install
+    named = (made / "Talkies-constraints.txt").read_text()
+    assert "huggingface-hub==" in named and "talkies" not in named and "#" not in named
+    # A wheel of another version than its name says is not released.
+    (tmp_path / "old").touch()
+    refused = _script("release-wheel.sh", made, PATH=path)
+    assert refused.returncode == 1 and "talkies --version says" in refused.stderr
 
 
 def test_the_test_runner_gives_every_file_to_exactly_one_share() -> None:

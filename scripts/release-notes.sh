@@ -12,6 +12,7 @@ name() { (cd "$FOLDER" && find . -maxdepth 1 -name "$1" | sed 's|^\./||' | sort 
 signed="$(name "Talkies-*-arm64.dmg")"
 adhoc="$(name "Talkies-*-arm64-adhoc.dmg")"
 deb="$(name "talkies_*_amd64.deb")"
+wheel="$(name "talkies_local-*.whl")"
 
 echo "## What changed"
 echo
@@ -31,6 +32,10 @@ elif [[ -n "$adhoc" ]]; then
 fi
 if [[ -n "$deb" ]]; then
   printf '\n**Ubuntu 24.04** (GNOME, x86_64): download `%s`, then run `sudo apt install ./%s` in the folder it is in.\n' "$deb" "$deb"
+fi
+if [[ -n "$wheel" ]]; then
+  printf '\n**Python 3.12**, on a Mac or Linux, for the `talkies` command alone: download `%s` and `Talkies-constraints.txt` to a new folder and run this in it. Take both from this release: the wheel of every build of a version has the same name.\n' "$wheel"
+  printf '\n```sh\npython3.12 -m venv talkies-env\ntalkies-env/bin/python -m pip install -c Talkies-constraints.txt ./%s\ntalkies-env/bin/talkies --version\n```\n' "$wheel"
 fi
 printf '\nThe first time, Talkies offers to download a speech model. After that, transcribing needs no internet.\n'
 printf '\nTo check a download, compare `shasum -a 256 FILE` with `SHA256SUMS.txt`. `THIRD-PARTY-LICENCES-*.txt` lists what each package carries, and `sbom.cdx.json` the same for tools.\n'
