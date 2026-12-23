@@ -479,7 +479,7 @@ class DaemonSupervisor:
     """Start the daemon as a child process, restart it with backoff, and stop it on quit.
 
     A daemon that is already answering on the socket (for example one started by the legacy
-    LaunchAgent, or a recycled one) is left alone: starting a second would steal its socket.
+    LaunchAgent) is left alone: starting a second would steal its socket.
     """
 
     def __init__(
@@ -1906,7 +1906,7 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
         def webView_didFailProvisionalNavigation_withError_(  # noqa: N802
             self, _webview, _navigation, _error
         ):
-            # Usually the daemon restarting (or recycling); retry from the next tick.
+            # Usually the daemon restarting; retry from the next tick.
             self.loaded_url = None
             self.needs_load = True
 

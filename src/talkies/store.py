@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import re
@@ -7,7 +8,7 @@ import sqlite3
 import wave
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from . import notefile
 from .config import data_dir, state_dir
@@ -43,6 +44,31 @@ def has_recording(value: object) -> bool:
         return path.is_file() and path.stat().st_size > EMPTY_WAV_BYTES and _wav_seconds(path) != 0
     except (OSError, ValueError):
         return False
+
+
+class ImportedRow(NamedTuple):
+    id: int
+    mode: str
+    worked_on: bool
+
+
+def as_imported(text: str, metadata: dict[str, Any]) -> str:
+    """A mark of what an import saved in a row, kept with it. The whole of it, not a list of the
+    changes a user can make: one added to Talkies later must not count as no change."""
+
+    said = {key: value for key, value in metadata.items() if value and key != "imported_as"}
+    whole = json.dumps([text, said], sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(whole.encode("utf-8", "replace")).hexdigest()
+
+
+def _worked_on(row: sqlite3.Row) -> bool:
+    """Whether an imported row is no longer as it was imported: corrected, titled, in a folder,
+    given notes or a write-up, made private, or anything else that changes what it holds."""
+
+    if "folder_id" in row.keys() and row["folder_id"] is not None:  # noqa: SIM118
+        return True
+    metadata = json.loads(row["metadata_json"])
+    return as_imported(row["text"], metadata) != metadata.get("imported_as")
 
 
 class TranscriptStore:
@@ -658,19 +684,21 @@ class TranscriptStore:
         return None
 
     def save_many(self, items: list[dict[str, Any]]) -> int:
-        """Insert many finished transcripts in one transaction (an import)."""
+        """Insert many finished transcripts in one transaction (an import). An ``audio_path``
+        is of a recording already in Talkies' own folder."""
 
         with self._connect() as connection:
             connection.executemany(
                 """INSERT INTO transcripts
                    (created_at, mode, text, audio_path, note_path, metadata_json,
                     status, raw_text, duration_seconds, app_name)
-                   VALUES (?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?)""",
+                   VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)""",
                 [
                     (
                         item["created_at"].isoformat(timespec="seconds"),
                         item["mode"],
                         item["text"],
+                        str(item["audio_path"]) if item.get("audio_path") else None,
                         json.dumps(item.get("metadata") or {}, sort_keys=True),
                         item.get("status", "saved"),
                         item.get("raw_text"),
@@ -696,6 +724,46 @@ class TranscriptStore:
             if metadata.get("source") == source and metadata.get("source_id"):
                 ids.add(str(metadata["source_id"]))
         return ids
+
+    # What `talkies import` and "Move from another app" added, which they mark "imported". What
+    # `talkies import-wispr` added has only a source, and was never offered to be taken out.
+    _IMPORTED = (
+        "json_valid(metadata_json) AND json_extract(metadata_json, '$.source') = ? "
+        "AND json_extract(metadata_json, '$.imported') IS NOT NULL"
+    )
+
+    def imported_rows(self, source: str) -> list[ImportedRow]:
+        """The History rows an import from ``source`` added, each with whether the user has
+        worked on it since. Every one is read whole: for when that is asked, not for a list."""
+
+        with self._connect() as connection:
+            connection.row_factory = sqlite3.Row
+            rows = connection.execute(
+                f"SELECT * FROM transcripts WHERE {self._IMPORTED}", (source,)
+            )
+            return [ImportedRow(row["id"], row["mode"], _worked_on(row)) for row in rows]
+
+    def delete_imported(
+        self, source: str, ids: set[int], *, worked_on: bool = False
+    ) -> list[dict[str, object]]:
+        """Delete those of ``ids`` that an import from ``source`` added, with their voice
+        samples, in one transaction; the rows as they were, for their files to be removed. One
+        the user has worked on, even a moment ago, stays unless ``worked_on``."""
+
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            connection.row_factory = sqlite3.Row
+            rows = [
+                row
+                for row in connection.execute(
+                    f"SELECT * FROM transcripts WHERE {self._IMPORTED}", (source,)
+                )
+                if row["id"] in ids and (worked_on or not _worked_on(row))
+            ]
+            gone = [(row["id"],) for row in rows]
+            connection.executemany("DELETE FROM voice_samples WHERE transcript_id = ?", gone)
+            connection.executemany("DELETE FROM transcripts WHERE id = ?", gone)
+        return [dict(row) for row in rows]
 
     def update_text(
         self, transcript_id: int, text: str, *, by_user: bool = True
@@ -1290,7 +1358,8 @@ class TranscriptStore:
 
     def shadow_counts(self, since: str) -> dict[str, int]:
         """Dictations since ``since`` (ISO time) the shadow cleanup compared, how many of those
-        it wrote differently, and how many it couldn't (an error, or cut short). Counts only."""
+        it wrote differently, how many the edit check would have held back, and how many it
+        couldn't (an error, or cut short). Counts only."""
 
         with self._connect() as connection:
             row = connection.execute(
@@ -1300,6 +1369,8 @@ class TranscriptStore:
                                    AND json_extract(metadata_json, '$.shadow.same') = 0
                                    THEN 1 END), 0),
                       coalesce(sum(CASE WHEN json_extract(metadata_json, '$.shadow.error')
+                                   IS NOT NULL THEN 1 END), 0),
+                      coalesce(sum(CASE WHEN json_extract(metadata_json, '$.shadow.guard.code')
                                    IS NOT NULL THEN 1 END), 0)
                    FROM transcripts
                    WHERE mode = 'dictation' AND julianday(created_at) >= julianday(?)
@@ -1307,7 +1378,12 @@ class TranscriptStore:
                      AND json_extract(metadata_json, '$.shadow') IS NOT NULL""",
                 (since,),
             ).fetchone()
-        return {"compared": int(row[0]), "different": int(row[1]), "failed": int(row[2])}
+        return {
+            "compared": int(row[0]),
+            "different": int(row[1]),
+            "failed": int(row[2]),
+            "held": int(row[3]),
+        }
 
     def shadowed(self, since: str | None = None) -> list[dict[str, object]]:
         """The dictations with a shadow version, oldest first, since ``since`` (ISO time) if

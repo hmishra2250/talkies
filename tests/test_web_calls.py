@@ -25,7 +25,8 @@ def test_a_call_not_recorded_is_said_on_every_page_that_does_not_show_it(tmp_pat
 S.live = { active: false, detected: "Zoom" };
 const at = async (page) => { go(page); await H.advance(0); renderStatus();
   return nodes.banner.hidden ? "" : nodes.banner.innerHTML; };
-const pages = { home: await at("home"), history: await at("history"), meetings: await at("meetings") };
+const pages = {};
+for (const page of ["home", "history", "meetings"]) pages[page] = await at(page);
 S.service = { ...S.service, call_unrecorded: null };
 return { ...pages, after: await at("home") };
 """,

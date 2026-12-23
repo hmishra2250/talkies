@@ -38,6 +38,7 @@ from functools import cache
 from pathlib import Path
 from typing import Any
 
+from . import outbound
 from .config import data_dir
 
 LOG = logging.getLogger(__name__)
@@ -266,8 +267,11 @@ def _install(uv: str, folder: Path, *, terminal: bool) -> None:
         [str(python), "-I", "-c", "import qwen_asr, torch"],
     ]
     try:
-        for step in steps:
-            _run(step, terminal=terminal)
+        # From PyPI, with uv, which downloads its own Python 3 when there is none to use, and
+        # PyTorch from its own index.
+        with outbound.download(f"what {LABEL} needs to run", who="PyPI"):
+            for step in steps:
+                _run(step, terminal=terminal)
         (staging / RUNTIME_MARKER).write_text(
             json.dumps({"requirements": _requirements(), "installed": time.time()}) + "\n",
             "utf-8",
@@ -324,9 +328,12 @@ def model_path(*, offline: bool = True) -> Path:
 
     from huggingface_hub import snapshot_download
 
-    return Path(
-        snapshot_download(REPO, revision=REVISION, allow_patterns=FILES, local_files_only=offline)
-    )
+    with outbound.download(f"the speech model {LABEL}", offline=offline):
+        return Path(
+            snapshot_download(
+                REPO, revision=REVISION, allow_patterns=FILES, local_files_only=offline
+            )
+        )
 
 
 def weights_here() -> bool:
@@ -422,7 +429,9 @@ class QwenTranscriber:
                 f"{LABEL}'s runtime isn’t installed. Download the model in the Talkies window, "
                 f"or run talkies download-model {MODEL}"
             )
-        self._path = model_path(offline=self.config.offline)
+        self._path, _offline = outbound.or_here(
+            lambda offline: model_path(offline=offline), self.config.offline
+        )
         device = self.config.device if self.config.device in {"cpu", "cuda"} else "auto"
         threads = cpu_threads(self.config.cpu_threads)
         command = [

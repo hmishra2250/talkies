@@ -72,6 +72,8 @@ function settingsPage() {
   groups.push(destinationGroup());
   const calendar = calendarGroup(settings);
   if (calendar) groups.push(calendar);
+  const privacy = privacyGroup(switches);
+  if (privacy) groups.push(privacy);
   groups.push([
     "Pill",
     [
@@ -106,6 +108,7 @@ function settingsPage() {
       ),
     ]);
   }
+  groups.push(moveGroup());
   groups.push([
     "History",
     [
