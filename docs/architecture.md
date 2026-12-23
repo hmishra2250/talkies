@@ -182,7 +182,11 @@ login item dev.talkies.login (/usr/bin/open -g -a Talkies.app)
   What is deleted or replaced is written over in the file (`PRAGMA secure_delete`, asked for by each
   connection), since SQLite otherwise only lets go of it. There is no write-ahead log, and one that
   another program turned on is turned off when the store opens; the journal goes as each change
-  ends.
+  ends. What versions before this one had let go of is cleared once (`remains.py`): SQLite writes
+  the file anew (`VACUUM`) once nothing has been recorded, transcribed or written up for ten
+  minutes, with no call on, on mains power and with room on the disk. A recording that begins breaks
+  it off, except while the new file is copied over the old one, and it is tried again another day;
+  `meta` in the database says when it was done.
 - **Benchmarks:** dashboard corrections set `edited_at`; `talkies export-benchmark` writes corrected
   retained-audio pairs, and `talkies benchmark` compares local models with word error rate, elapsed
   time, and process peak RSS.

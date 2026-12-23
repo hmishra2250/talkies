@@ -1,0 +1,384 @@
+"""Clearing, once, what earlier versions of Talkies deleted from History and left in its file."""
+
+from __future__ import annotations
+
+import builtins
+import contextlib
+import io
+import os
+import re
+import resource
+import shutil
+import signal
+import sqlite3
+import subprocess
+import sys
+import threading
+import time
+from datetime import date
+from pathlib import Path
+
+import pytest
+from test_deleted_words import _delete, _marks, _of, _save, sqlite_as_most_build_it  # noqa: F401
+from test_service import service
+
+from talkies import remains
+from talkies import store as store_module
+from talkies.remains import Remains
+from talkies.store import TranscriptStore
+
+ITEMS = 40
+
+
+@pytest.fixture
+def old(tmp_path: Path) -> Path:
+    """A history as an earlier Talkies left it: every other item deleted, and only let go of."""
+
+    database = tmp_path / "history.sqlite3"
+    store = TranscriptStore(database)
+    store._connect = lambda: sqlite3.connect(database)  # which asked for nothing
+    rows = [_save(store, item, count=300) for item in range(1, ITEMS + 1)]
+    store.create_folder("Clients")
+    for row in rows[::2]:
+        _delete(store, row)
+    with sqlite3.connect(database) as connection:
+        connection.execute("DROP TABLE meta")
+    connection.close()
+    assert _of(_marks(store), 1) and _of(_marks(store), 2)
+    return database
+
+
+def _rows(database: Path) -> dict[str, list]:
+    """Everything the history holds but the notes it keeps about itself."""
+
+    connection = sqlite3.connect(database)
+    try:
+        assert connection.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+        tables = "SELECT name FROM sqlite_master WHERE type = 'table' AND name != 'meta'"
+        return {
+            name: sorted(connection.execute(f"SELECT * FROM {name}").fetchall(), key=repr)
+            for (name,) in connection.execute(tables).fetchall()
+        }
+    finally:
+        connection.close()
+
+
+def _deleted(store: TranscriptStore) -> set[str]:
+    marks = _marks(store)
+    return set().union(*(_of(marks, item) for item in range(1, ITEMS + 1, 2)))
+
+
+def test_it_is_cleared_once_and_everything_else_stays(old: Path, monkeypatch) -> None:
+    monkeypatch.setattr(remains, "QUIET_SECONDS", 0.0)
+    store = TranscriptStore(old)
+    before = _rows(old)
+    assert store.has_remains and _deleted(store)
+
+    job = Remains(store, idle=lambda: True, mains=lambda: True)
+    job.tick()
+    assert job.wait(30)
+
+    assert not _deleted(store) and not store.has_remains
+    assert _rows(old) == before and len(before["transcripts"]) == ITEMS / 2
+    assert [path.name for path in old.parent.iterdir()] == [old.name]
+    monkeypatch.setattr(store, "clear_remains", lambda _stop: pytest.fail("once is enough"))
+    job._next = float("-inf")
+    job.tick()
+    assert job.wait(30)
+    assert not TranscriptStore(old).has_remains
+
+
+def test_a_new_history_has_nothing_to_clear(tmp_path: Path) -> None:
+    assert not TranscriptStore(tmp_path / "history.sqlite3").has_remains
+    assert not TranscriptStore(tmp_path / "history.sqlite3").has_remains
+
+
+def test_it_waits_until_nothing_has_been_under_way_for_a_while(old: Path, monkeypatch) -> None:
+    clock, idle, asked = [1000.0], [True], []
+    monkeypatch.setattr(remains.time, "monotonic", lambda: clock[0])
+    store = TranscriptStore(old)
+    monkeypatch.setattr(store, "clear_remains", lambda _stop: asked.append(clock[0]) or "no room")
+    job = Remains(store, idle=lambda: idle[0], mains=lambda: True)
+    for second in range(0, 1100, 10):  # a dictation at 500 s: nor in the minutes after the start
+        clock[0], idle[0] = 1000.0 + second, second != 500
+        job.tick()
+        assert job.wait(30)
+    assert not asked
+    clock[0] = 1000.0 + 1100
+    job.tick()
+    assert job.wait(30) and asked == [2100.0]
+    clock[0] += 60  # given up: not again at once
+    job.tick()
+    assert job.wait(30) and len(asked) == 1
+
+
+def test_on_a_battery_it_waits_for_the_charger_not_for_another_day(old: Path, monkeypatch) -> None:
+    clock, mains = [1000.0], [False]
+    monkeypatch.setattr(remains.time, "monotonic", lambda: clock[0])
+    store = TranscriptStore(old)
+    job = Remains(store, idle=lambda: True, mains=lambda: mains[0])
+    clock[0] += 600
+    job.tick()
+    assert job.wait(30) and store.has_remains and _deleted(store)
+    clock[0], mains[0] = clock[0] + 600, True
+    job.tick()
+    assert job.wait(30) and not store.has_remains and not _deleted(store)
+
+
+def test_on_the_services_loop_it_opens_no_file_and_no_database(tmp_path: Path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    clock, started = [time.monotonic()], []
+    instance.store.has_remains = True
+
+    class Thread:
+        def __init__(self, **said: object) -> None:
+            started.append(said["name"])
+
+        def start(self) -> None:
+            pass
+
+        def join(self, _timeout: float | None = None) -> None:
+            pass
+
+        def is_alive(self) -> bool:
+            return False
+
+    def opened(*args: object, **_kwargs: object) -> None:
+        raise AssertionError(f"opened on the loop: {args}")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(remains.threading, "Thread", Thread)
+        patch.setattr(remains.time, "monotonic", lambda: clock[0])
+        for owner, name in (
+            (sqlite3, "connect"),
+            (subprocess, "Popen"),
+            (builtins, "open"),
+            (io, "open"),
+            *((os, name) for name in ("open", "stat", "listdir", "scandir")),
+        ):
+            patch.setattr(owner, name, opened)
+        for _ in range(3):  # too soon, due, begun
+            instance.remains.tick()
+            clock[0] += remains.QUIET_SECONDS + 1
+        patch.setattr(instance, "active", object())
+        instance.remains.tick()
+    assert started == ["talkies-remains"] * 2
+
+
+def test_the_services_loop_never_waits_for_it(old: Path, monkeypatch) -> None:
+    monkeypatch.setattr(remains, "QUIET_SECONDS", 0.0)
+    store = TranscriptStore(old)
+    began, go_on, threads = threading.Event(), threading.Event(), []
+
+    def held(_stop: object) -> str:
+        threads.append(threading.current_thread())
+        began.set()
+        go_on.wait(20)
+        return ""
+
+    monkeypatch.setattr(store, "clear_remains", held)
+    job = Remains(store, idle=lambda: True, mains=lambda: True)
+    job.tick()
+    assert began.wait(20) and not job.wait(0)
+    job._next = float("-inf")
+    job.tick()  # and doesn't begin a second
+    go_on.set()
+    assert job.wait(20)
+    assert [thread is threading.current_thread() for thread in threads] == [False]
+
+
+def test_a_recording_that_begins_ends_it_at_once_until_another_day(old: Path, monkeypatch) -> None:
+    store = TranscriptStore(old)
+    before, asked = _rows(old), []
+
+    def begins() -> bool:
+        asked.append(True)
+        return len(asked) >= 3
+
+    monkeypatch.setattr(store_module, "PROGRESS_STEPS", 50)  # a small history is soon written
+    assert store.clear_remains(begins) == "interrupted"
+    assert len(asked) == 3 and store.has_remains and _rows(old) == before
+    _save(store, 90)  # the dictation is saved
+    assert _of(_marks(store), 90) and _deleted(store)
+
+    assert "today" in store.clear_remains(lambda: False) and _deleted(store)
+    assert "today" in TranscriptStore(old).clear_remains(lambda: False)  # started again
+
+    class Tomorrow(date):
+        @classmethod
+        def today(cls) -> date:
+            return date.fromordinal(date.today().toordinal() + 1)
+
+    monkeypatch.setattr(store_module, "date", Tomorrow)
+    assert store.clear_remains(lambda: False) == ""
+    assert not _deleted(store) and _of(_marks(store), 90)
+
+
+def test_it_needs_room_for_the_file_twice_over(old: Path, monkeypatch) -> None:
+    store = TranscriptStore(old)
+    size, spare = old.stat().st_size, store_module.SPARE_BYTES
+    usage = shutil.disk_usage(old.parent)
+    monkeypatch.setattr(store_module, "_sqlite_temporary_folder", lambda: old.parent)
+    free = [2 * (size + spare) - 1]
+    monkeypatch.setattr(
+        store_module.shutil, "disk_usage", lambda _folder: usage._replace(free=free[0])
+    )
+    assert "room" in store.clear_remains(lambda: pytest.fail("begun")) and _deleted(store)
+    free[0] += 100_000
+    assert store._room_to_clear()
+
+
+def test_a_history_another_program_is_reading_is_left_for_another_day(
+    old: Path, monkeypatch
+) -> None:
+    store = TranscriptStore(old)
+    monkeypatch.setattr(store, "_waits", 0.1)
+    before = _rows(old)
+    other = sqlite3.connect(old)
+    other.execute("BEGIN")
+    other.execute("SELECT count(*) FROM transcripts").fetchone()
+    # It can't even write down that it tried.
+    with pytest.raises(sqlite3.OperationalError, match="locked"):
+        store.clear_remains(lambda: False)
+    other.close()
+    assert store.has_remains and _rows(old) == before
+    assert store.clear_remains(lambda: False) == "" and not _deleted(store)
+
+
+def test_a_disk_that_fills_up_leaves_the_history_as_it_was(old: Path, monkeypatch) -> None:
+    store = TranscriptStore(old)
+    for item in range(100, 110):
+        _save(store, item, count=20000)
+    store = TranscriptStore(old)
+    before = _rows(old)
+    limits = resource.getrlimit(resource.RLIMIT_FSIZE)
+
+    def fills_up() -> bool:  # while the new file is made: no file can be written past this
+        resource.setrlimit(resource.RLIMIT_FSIZE, (200_000, limits[1]))
+        return False
+
+    monkeypatch.setattr(store_module, "PROGRESS_STEPS", 50)
+    try:
+        given_up = store.clear_remains(fills_up)
+    finally:
+        resource.setrlimit(resource.RLIMIT_FSIZE, limits)
+    assert re.search("full|I/O", given_up) and store.has_remains
+    assert _rows(old) == before
+    _save(store, 93)
+    assert _of(_marks(store), 93)
+
+
+def test_a_dictation_saved_meanwhile_waits_and_is_kept(old: Path, monkeypatch) -> None:
+    store = TranscriptStore(old)
+    monkeypatch.setattr(store_module, "PROGRESS_STEPS", 50)
+    began, saved = threading.Event(), []
+
+    def dictate() -> None:
+        assert began.wait(20)
+        saved.append(_save(store, 91, mode="dictation"))
+
+    def stop() -> bool:  # never: as if the recording had begun as the copying did
+        began.set()
+        time.sleep(0.01)
+        return False
+
+    other = threading.Thread(target=dictate)
+    other.start()
+    given_up = store.clear_remains(stop)
+    other.join(60)
+    assert given_up == "" and not _deleted(store)
+    assert store.get(saved[0])["text"].startswith("Mark91x0y")
+
+
+CLEAR = """
+import sys
+from pathlib import Path
+from talkies.store import TranscriptStore
+store = TranscriptStore(Path(sys.argv[1]))
+print("ready", flush=True)
+print(repr(store.clear_remains(lambda: False)), flush=True)
+"""
+
+
+@pytest.mark.parametrize("moment", ["making the new file", "copying it over the old one"])
+def test_killed_part_way_it_harms_nothing(old: Path, moment: str) -> None:
+    store = TranscriptStore(old)
+    for item in range(100, 125):  # long enough to be caught at it
+        _save(store, item, count=20000)
+    store = TranscriptStore(old)  # the folded copies are made
+    before = _rows(old)
+    journal = old.with_name(f"{old.name}-journal")
+    command = [sys.executable, "-c", CLEAR, str(old)]
+    with subprocess.Popen(command, stdout=subprocess.PIPE, text=True) as clearing:
+        assert clearing.stdout.readline() == "ready\n"
+        until = time.monotonic() + 20
+        while clearing.poll() is None and time.monotonic() < until:
+            # The journal of the day's note is a page or two; the copying's grows with the file.
+            if moment.startswith("making") or (journal.exists() and _size(journal) > 100_000):
+                break
+        clearing.send_signal(signal.SIGKILL)
+        clearing.wait()
+    if clearing.returncode != -signal.SIGKILL or (
+        moment.startswith("copying") and not _size(journal)
+    ):
+        pytest.skip("it was over before it could be killed")
+    store = TranscriptStore(old)  # SQLite puts back what the journal holds
+    assert _rows(old) == before
+    _save(store, 92)
+    assert _of(_marks(store), 92) and _of(_marks(store), 2)
+
+
+def _size(path: Path) -> int:
+    try:
+        return path.stat().st_size
+    except FileNotFoundError:
+        return 0
+
+
+def test_it_is_for_when_nothing_at_all_is_under_way(tmp_path: Path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    assert instance.remains.idle()
+    for busy in ("_writing_up", "_separating", "_retrying"):
+        getattr(instance, busy).add(7)
+        assert not instance.remains.idle(), busy
+        getattr(instance, busy).clear()
+    with instance._operation_lock:
+        assert not instance.remains.idle()
+    instance._finishing.append(object())  # stopped, and not saved yet
+    assert not instance.remains.idle()
+    instance._finishing.clear()
+    instance.meeting_watcher.current = object()  # a call, recorded or not
+    assert not instance.remains.idle()
+    instance.meeting_watcher.current = None
+    assert instance.remains.idle()
+    monkeypatch.setattr(instance, "active", object())
+    assert not instance.remains.idle()
+
+
+def test_a_dictation_that_can_never_be_saved_is_kept_as_its_recording(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Should the history stay locked for longer than a dictation waits for it. History comes
+    before the pasting, so nothing is pasted then; the next start brings the recording back."""
+
+    instance = service(tmp_path, monkeypatch)
+    monkeypatch.setattr(instance.store, "_waits", 0.1)
+    assert instance.handle({"command": "start"})["ok"]
+    holding = sqlite3.connect(instance.store.database)
+    holding.execute("BEGIN EXCLUSIVE")
+    with contextlib.suppress(sqlite3.OperationalError):
+        assert not instance.handle({"command": "stop"})["ok"]
+    holding.rollback()
+    holding.close()
+    assert instance.injector.value == "" and not instance.store.recent(5)
+    assert instance.recorder.path.is_file()
+
+    [kept] = service(tmp_path, monkeypatch).store.recent(5)
+    assert kept["status"] == "failed" and kept["audio_path"] == str(instance.recorder.path)
+
+
+def test_the_words_of_the_rows_are_all_that_is_left(old: Path) -> None:
+    store = TranscriptStore(old)
+    assert store.clear_remains(lambda: False) == ""
+    held = set(re.findall(r"mark\d+x\d+y", repr(_rows(old)).lower()))
+    assert _marks(store) == held
