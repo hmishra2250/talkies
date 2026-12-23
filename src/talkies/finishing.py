@@ -22,7 +22,6 @@ import logging
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
-from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -207,7 +206,7 @@ def stop_capture(run: Finish) -> Capture | Response:
         service.speakers.play("stop")
     # Speaking time: the recording up to now, before the transcription (and whatever
     # follows it) takes its time.
-    recorded = (datetime.now().astimezone() - active.started_at).total_seconds()
+    recorded = active.pauses.finish(active.started_at)
     active.recorded = recorded
     active.wall_seconds = round(recorded, 3)
     try:
@@ -402,6 +401,8 @@ def add_details(run: Finish, capture: Capture, words: Words) -> Words:
         metadata = {**metadata, "voice_hints": hints}
     if capture.endings:
         metadata = {**metadata, "inputs_ended": capture.endings}
+    if active.pauses.gaps:
+        metadata = {**metadata, "pauses": active.pauses.gaps}
     LOG.info("Cleanup finished id=%s cleaned_words=%d", active.capture_id, len(words.text.split()))
     return replace(words, metadata=metadata)
 
