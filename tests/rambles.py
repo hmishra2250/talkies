@@ -9,6 +9,7 @@ speech model does where somebody hesitates. So the pauses are a guess about peop
 
 from __future__ import annotations
 
+import itertools
 import math
 import random
 import re
@@ -290,6 +291,38 @@ def minds(name: str, *, show: bool = False) -> Minds:
             score.part += bool(got) and got != group
             if show and got != group:
                 print("  missed:", title, "|", [said[n] for n in group - got])
+    return score
+
+
+def minds_as_heard(name: str, *, show: bool = False) -> Minds:
+    """The same, with the full stops where a speech model puts them (``_said``), and the sentences
+    as they are cut for the card: right is a change that leads to the words taken back."""
+
+    score = Minds()
+    for title, things, _ in _read(name):
+        said, taken = _marked(" ".join(things))
+        ends = [0, *itertools.accumulate(len(one.split()) for one in said)]
+        groups = [
+            {word for n in run for word in range(ends[n], ends[n + 1])} for run in _runs(taken)
+        ]
+        heard = _said(title, [" ".join(said)], (), seed=title)
+        pieces = [
+            one for block in blocks.split(heard.text, heard.segments) for one in block.sentences
+        ]
+        starts = [0, *itertools.accumulate(len(one.text.split()) for one in pieces)]
+        found = [
+            {word for n in one.old for word in range(starts[n], starts[n + 1])}
+            for one in second_thoughts.changes([one.text for one in pieces])
+        ]
+        score.there += len(groups)
+        score.right += sum(any(group & one for one in found) for group in groups)
+        for change in second_thoughts.changes([one.text for one in pieces]):
+            words = {word for n in change.old for word in range(starts[n], starts[n + 1])}
+            if not any(group & words for group in groups):
+                score.wrong += 1
+                if show:
+                    old, new = ([pieces[n].text for n in part] for part in (change.old, change.new))
+                    print("  wrong :" if change.sure else "  unsure:", title, "|", old, "<-", new)
     return score
 
 

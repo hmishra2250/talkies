@@ -2407,6 +2407,13 @@ html[data-skin] .toast .undo kbd { min-width: 0; height: 18px; padding: 0 6px; b
 .lk-head .btn:last-child { margin-right: -8px; }
 .lk-k { margin-left: 8px; }
 .lk-foot .pri kbd { color: var(--accOn); box-shadow: inset 0 0 0 1px rgba(14, 44, 46, 0.28); }
+@media (max-width: 560px) {
+  .lk-head { flex-wrap: wrap; }
+  .lk-head h2 { flex: 1; }
+  .lk-head > span { order: 1; flex: 1 0 100%; }
+  .lk-mind .lk-choose p { flex: 1 0 100%; }
+  .lk-pair:nth-last-child(2) { margin-left: 0; padding-left: 8px; }
+}
 .lk-used { margin: 6px 0 0; }
 .lk-used > summary { display: list-item; width: fit-content; font-size: 13px; line-height: 24px; color: var(--ink2); cursor: pointer; border-radius: 6px; }
 .lk-used .txt { margin-top: 6px; white-space: pre-line; }

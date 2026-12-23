@@ -149,3 +149,8 @@ def test_most_changes_of_mind_are_found_and_hardly_one_that_is_none() -> None:
     # Said by others than those the rules were set on: what the guide says of it.
     held = rambles.minds("mind_held.txt")
     assert (held.there, held.right, held.wrong) == (12, 7, 0)
+
+
+def test_they_are_found_too_where_a_speech_model_put_the_full_stops() -> None:
+    held = rambles.minds_as_heard("mind_held.txt")
+    assert held.right >= 6 and held.wrong == 0

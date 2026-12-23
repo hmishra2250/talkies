@@ -377,9 +377,10 @@ blocks: one for each thing, its first words as its title.
   nothing else of its block; K keeps both. While something you took back is still in, Return stops
   once and says so; Return again uses it as it is. Where Talkies isn't certain, it asks.
 - **It doesn't find every one.** On 17 made-up dictations it had not been tried on, it found 7 of 12
-  changes of mind and saw none where there was none. It goes by words such as “not Redis”, “make
-  that five” and “scratch that”, and by what you come back to; a “my brother had one, and it never
-  worked” passes it by. Read what matters before you send it.
+  changes of mind and saw none where there was none; elsewhere it now and then asks about one that
+  wasn't (K). It goes by words such as “not Redis”, “make that five” and “scratch that”, and by what
+  you come back to; “my brother had one, and it never worked” passes it by. Read what matters
+  before you send it.
 - **Where a block begins.** Where you paused for long, said "next thing" or "another thing", or went
   on to something else. It isn't always right. On made-up rambles, with made-up pauses, it found
   two of three changes of subject, and one block in six began where none was: J joins those, and S

@@ -360,7 +360,9 @@ def _taken_back(lines: list[_Line], at: int, often: Counter[str], earlier: list[
     asked = [one for one in earlier if lines[one].asks]
     if not asked:
         return set()
-    turns, doubts = _turns(line), bool(_DOUBTS.search(line.text))
+    turns = _turns(line)
+    # "If that's too big, mark the rows" doubts nothing.
+    doubts = bool(_DOUBTS.search(re.sub(r"\bif [^,.;]*", " ", line.text, flags=re.IGNORECASE)))
     if _THAT.search(line.text):  # "No, scratch that."
         return {asked[-1]} if asked[-1] >= at - 2 else set()
     kept = _AS_IT_WAS.search(line.text)
@@ -385,7 +387,7 @@ def _taken_back(lines: list[_Line], at: int, often: Counter[str], earlier: list[
     if doubts and not forbids and (follows or _alternative(line, after=False)):
         return _against(line, lines, asked, often)
     if len(line.words) <= 5 and _VALUE.match(line.text):  # "Nine is too little. Twelve, then."
-        new, doubted = line.values, lines[at - 1].values - line.values
+        new, doubted = line.values, lines[at - 1].values - line.values - {("number", "one")}
         if {kind for kind, _ in new} & {kind for kind, _ in doubted} - {"span"}:
             for one in reversed([one for one in earlier if one < at - 1]):
                 if lines[one].values & doubted:
