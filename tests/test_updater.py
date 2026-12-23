@@ -396,6 +396,41 @@ def test_a_finished_file_stays_until_a_newer_one_is_in_its_place(github) -> None
     assert second.read_bytes() == b"a newer package" and list(second.parent.iterdir()) == [second]
 
 
+@pytest.mark.parametrize("wrong", ["a file", "read-only", "its lock"])
+def test_a_folder_it_cant_write_in_is_said_and_nothing_is_asked(github, wrong) -> None:
+    if wrong != "a file" and os.geteuid() == 0:
+        pytest.skip("root may write anywhere")
+    github.publish(github.release())
+    found = updater.check(deb(), github.source)
+    asked, trips = len(github.requests), ledger.trips()
+    folder = updater.updates_dir()
+    locked = folder.with_name("updates.lock")
+    if wrong == "a file":
+        folder.write_text("not a folder")
+    elif wrong == "read-only":
+        folder.mkdir(mode=0o500)
+    else:
+        locked.touch(mode=0o400)
+    with pytest.raises(updater.UpdateError, match="can’t write in .*/updates: "):
+        updater.download(found.release, deb(), github.source)
+    # Nothing left, so the record has no line that says something did, and then failed.
+    assert (len(github.requests), ledger.trips()) == (asked, trips)
+
+
+@pytest.mark.parametrize("how", ["no checksums", "checksums elsewhere", "package elsewhere"])
+def test_what_is_refused_before_github_is_asked_isnt_in_the_record(github, how) -> None:
+    made = _tampered(github, how)
+    for asset in made["assets"]:
+        if how == ("checksums" if asset["name"] == updater.CHECKSUMS else "package") + " elsewhere":
+            asset["browser_download_url"] = "https://example.com/file"
+    github.publish(made)
+    found = updater.check(deb(), github.source)
+    asked, trips = len(github.requests), ledger.trips()
+    with pytest.raises(updater.Refused, match="has no SHA256SUMS.txt|example.com isn’t where"):
+        updater.download(found.release, deb(), github.source)
+    assert (len(github.requests), ledger.trips()) == (asked, trips)
+
+
 def test_a_full_disk_is_said_before_the_download(github, monkeypatch) -> None:
     github.publish(github.release())
     found = updater.check(deb(), github.source)
