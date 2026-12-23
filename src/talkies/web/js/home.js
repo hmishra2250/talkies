@@ -340,7 +340,7 @@ function homeMemory() {
   // for whoever. The rest are a click away. One ticked just now stays, to be unticked.
   const mine = actions.some((item) => item.whose === "you");
   const rows = actions
-    .map((item, i) => (mine && item.whose !== "you" ? "" : todoItem({ ...item, text: item.say || item.text }, i, "home-tick")))
+    .map((item, i) => (mine && item.whose !== "you" ? "" : todoItem(item, i, "home-tick", item.say)))
     .filter(Boolean)
     .slice(0, HOME_TODOS);
   const more = `<button type="button" class="link" data-page-link="todos">${data.open_actions > rows.length ? `Show all ${fmt(data.open_actions)}` : "Show all"}</button>`;
@@ -351,7 +351,7 @@ function homeMemory() {
 function homeDecided() {
   const rows = (S.recall?.decisions || [])
     .slice(0, 3)
-    .map((item) => `<li class="mem"><button type="button" class="mem-b" ${meetingLink(item)}><span class="say">${esc(item.text)}</span><span class="app-n">${saidIn(item)}</span></button></li>`)
+    .map((item) => `<li class="mem">${memLine(item, item.text)}</li>`)
     .join("");
   return rows ? `<div class="sh"><h2>Decided lately</h2></div><div class="memory decided"><ul class="grp">${rows}</ul></div>` : "";
 }
@@ -478,6 +478,7 @@ async function loadRecall() {
   homeRead = Date.now();
   try {
     S.recall = await getJson("/api/home");
+    loadProofs([...(S.recall.actions || []), ...(S.recall.decisions || [])].map((item) => item.meeting_id), { again: true });
   } catch {
     S.recall = null;
   }

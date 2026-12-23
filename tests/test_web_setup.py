@@ -1077,30 +1077,27 @@ await open();
 const link = part("home-memory");
 go("todos");
 await H.advance(0);
-const mine = { listed: listed(), head: part("todo-head"), list: part("todo-list"),
+const open_ = { listed: listed(), head: part("todo-head"), list: part("todo-list"),
   title: nodes.pageTitle.textContent, back: nodes.toolbarLeft.innerHTML };
-click({ action: "todo-whose", value: "all" });
-const everybody = { listed: listed(), list: part("todo-list") };
 click({ action: "todo-state", value: "done" });
 const finished = listed();
 goBack();
 await H.advance(0);
-return { link, mine, everybody, finished, page: S.page };
+return { link, open_, finished, page: S.page };
 """,
     )
     assert 'data-page-link="todos">Show all 2<' in result["link"]
-    assert result["mine"]["listed"] == ["You: call the venue"]
-    assert "Mine (1)" in result["mine"]["head"] and "Everybody’s (3)" in result["mine"]["head"]
-    assert "Done (1)" in result["mine"]["head"] and "in the last 30 days" in result["mine"]["head"]
-    assert "1 more doesn’t begin with whose it is" in result["mine"]["list"]
-    assert result["mine"]["title"] == "To-dos" and "reading-back" in result["mine"]["back"]
-    assert result["everybody"]["listed"] == [
-        "Ana: send the draft",
+    # Yours first, then what you wait for, then those that don't say whose they are.
+    assert result["open_"]["listed"] == [
         "You: call the venue",
+        "Ana: send the draft",
         "Hire a tester",
     ]
-    assert "Budget &lt;review&gt;, today" in result["everybody"]["list"]
-    assert 'data-action="open-item" data-id="4"' in result["everybody"]["list"]
+    assert "Open (3)" in result["open_"]["head"] and "Done (1)" in result["open_"]["head"]
+    assert "in the last 30 days" in result["open_"]["head"]
+    assert result["open_"]["title"] == "To-dos" and "reading-back" in result["open_"]["back"]
+    assert "Budget &lt;review&gt;, today" in result["open_"]["list"]
+    assert 'data-action="open-item" data-id="4"' in result["open_"]["list"]
     assert result["finished"] == ["You: book the room"] and result["page"] == "home"
 
 
@@ -1122,15 +1119,17 @@ const finished = listed();
 click({ action: "todo-state", value: "open" });
 const open_ = part("todo-list");
 H.routes["/api/home/action"] = () => ({ ok: false, error: "Its write-up has changed since" });
-click({ action: "todo-whose", value: "all" });
 await tick("0", true);
 return { ticked, finished, open_, refused: part("todo-list").includes('class="mem done"'),
   toast: nodes.toast.textContent, sent: H.sent("/api/home/action").map((r) => r.body) };
 """,
     )
-    assert result["ticked"] == {"listed": ["You: call the venue"], "done": True}
+    assert result["ticked"] == {
+        "listed": ["You: call the venue", "Ana: send the draft", "Hire a tester"],
+        "done": True,
+    }
     assert result["finished"] == ["You: call the venue", "You: book the room"]
-    assert "Nothing left open that a write-up says is yours." in result["open_"]
+    assert "You said you would" not in result["open_"]
     assert result["refused"] is False and "write-up has changed" in result["toast"]
     assert result["sent"] == [
         {"meeting_id": 9, "text": "You: call the venue", "done": True},
@@ -1158,8 +1157,8 @@ await refreshWritten([4]);
 return { before, after: listed() };
 """,
     )
-    assert result["before"] == ["You: call the venue"]
-    assert result["after"] == ["You: write to Ben", "You: call the venue"]
+    assert result["before"][0] == "You: call the venue"
+    assert result["after"][:2] == ["You: write to Ben", "You: call the venue"]
 
 
 @pytest.mark.parametrize(

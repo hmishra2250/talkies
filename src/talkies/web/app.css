@@ -2153,3 +2153,76 @@ html[data-skin="gnome"] .edit .field { font-size: 14.5px; }
 .bring .s { display: block; }
 .out kbd { min-width: 20px; height: 18px; padding: 0 5px; border-radius: 5px; font-size: 11px; }
 @media (max-width: 639px) { .out .where { grid-template-columns: minmax(0, 1fr); gap: 4px; } }
+
+
+/* ---------- Hear the proof (proof.js) ----------
+   A line of a write-up is tinted under the pointer or the keyboard, and its button, "▸ 14:22", shows
+   in a gutter kept free for it, so it never covers a word. Where nothing can hover the times are
+   always there, and a tap on the words does the same. The card opens under the line. */
+.pf-b { display: inline-flex; align-items: center; gap: 3px; height: 20px; padding: 0 7px 0 5px; border: 0; border-radius: 10px; background: var(--solid); box-shadow: inset 0 0 0 1px var(--hair); color: var(--accInk); font-size: 11.5px; line-height: 20px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; transition: background-color var(--t-press) var(--ease), opacity var(--t-press) var(--ease); }
+.pf-b svg { width: 10px; height: 10px; flex: none; }
+.pf-b:not(:has(svg)) { padding: 0 7px; }
+.pf-b:hover, .pf-b[aria-expanded="true"] { background: var(--sel); }
+
+.summary.proofs { position: relative; padding-right: 62px; margin-right: -14px; }
+html[data-skin="gnome"] .summary.proofs { margin-right: -8px; }
+.proofs .pf { border-radius: 5px; -webkit-box-decoration-break: clone; box-decoration-break: clone; transition: background-color var(--t-press) var(--ease); }
+.proofs .pf:hover, .proofs .pf:focus-within, .proofs .pf:has([aria-expanded="true"]) { background: var(--hover); box-shadow: 0 0 0 3px var(--hover); }
+.proofs .pf .pf-b { position: absolute; right: 0; opacity: 0; }
+.proofs .pf:hover .pf-b, .proofs .pf-b:focus-visible, .proofs .pf-b[aria-expanded="true"] { opacity: 1; }
+.proofs .pf-in { flex: 1; min-width: 0; }
+
+.proof { flex: 0 0 100%; margin: 8px 0 10px; padding: 10px 12px; border-radius: 12px; background: var(--solid); box-shadow: inset 0 0 0 1px var(--hair); font-size: 13.5px; line-height: 20px; animation: proof-in var(--t-sel) var(--ease); }
+.proofs .proof { margin-right: -62px; }
+@media (hover: none) {
+  .summary.proofs, html[data-skin="gnome"] .summary.proofs { padding-right: 0; margin-right: 0; }
+  .proofs .pf .pf-b { opacity: 1; }
+  .proofs p .pf .pf-b { position: static; margin-left: 6px; vertical-align: 1px; }
+  .proofs .pf-in { position: relative; padding-right: 62px; }
+  .proofs > .proof { margin-right: 0; }
+  /* Not marked as without a source: that is said once its words are tapped. */
+  .proofs .pf .pf-b.bare:not([aria-expanded="true"], :focus-visible) { position: absolute; opacity: 0; pointer-events: none; }
+}
+.proof p { margin: 0; line-height: 20px; }
+.proof .pf-h { display: flex; align-items: center; gap: 7px; min-height: 22px; }
+.proof .pf-h b { font-size: 12.5px; font-weight: var(--ui-strong); }
+.proof .pf-q { margin: 2px 0 6px; overflow-wrap: anywhere; }
+.proof .pf-l, .proof .pf-tm { font-size: 12px; color: var(--ink2); font-variant-numeric: tabular-nums; }
+.proof .pf-l { margin-bottom: 4px; }
+.proof .pf-f { display: flex; align-items: center; gap: 8px; font-size: 12.5px; }
+.proof .pf-f kbd { height: 18px; min-width: 18px; padding: 0 5px; font-size: 11px; line-height: 18px; }
+.pf-p + .pf-p { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--hair); }
+.pf-x { display: grid; place-items: center; width: 22px; height: 22px; margin: 0 -4px 0 auto; padding: 0; border: 0; border-radius: 11px; background: none; color: var(--ink2); }
+.pf-x:hover { background: var(--hover); color: var(--ink1); }
+.pf-x svg { width: 12px; height: 12px; }
+@keyframes proof-in { from { opacity: 0; transform: translateY(-3px); } }
+@media (prefers-reduced-motion: reduce) { .proof { animation: none; } .pf-b, .proofs .pf { transition: none; } }
+
+/* A to-do or a decision: the time and who said it, at the right end of the line that names its
+   meeting. */
+.mem { flex-wrap: wrap; }
+.mem-w { position: relative; flex: 1 1 0; min-width: 0; display: flex; border-radius: inherit; }
+.mem .check + .mem-w .mem-b { padding-left: 12px; }
+.mem-w.timed .app-n { padding-right: 116px; }
+.mem-w > .pf-b { position: absolute; right: 12px; bottom: 9px; max-width: 128px; }
+.mem-w > .pf-b span { overflow: hidden; text-overflow: ellipsis; }
+.mem > .proof { margin: 0 12px 12px; flex-basis: calc(100% - 24px); }
+.mem > .check ~ .proof { margin-left: 46px; flex-basis: calc(100% - 58px); }
+html[data-skin="gnome"] .mem > .check ~ .proof { margin-left: 42px; flex-basis: calc(100% - 54px); }
+
+/* The to-do list: its groups, the older ones folded under each, and its keys. */
+.todo-show .btn kbd { height: 18px; min-width: 18px; margin-left: 2px; padding: 0 5px; font-size: 11px; line-height: 18px; }
+.mem-more { box-shadow: inset 0 1px 0 var(--hair); }
+.mem-more:first-child { box-shadow: none; }
+.mem-more button { display: flex; align-items: center; gap: 6px; width: 100%; padding: 10px 16px; border: 0; border-radius: inherit; background: none; color: var(--ink2); font: inherit; font-size: 12.5px; text-align: left; }
+.mem-more:first-child, .mem-more:first-child button { border-top-left-radius: 14px; border-top-right-radius: 14px; }
+.mem-more:last-child, .mem-more:last-child button { border-bottom-left-radius: 14px; border-bottom-right-radius: 14px; }
+.mem-more button:hover { background: var(--hover); }
+.mem-more svg { width: 14px; height: 14px; transform: rotate(-90deg); transition: transform var(--t-sel) var(--ease); }
+.mem-more [aria-expanded="true"] svg { transform: none; }
+.mem-more span { margin-left: auto; font-variant-numeric: tabular-nums; }
+.mem-more + .mem { box-shadow: inset 0 1px 0 var(--hair); }
+.todo-keys { display: flex; flex-wrap: wrap; gap: 6px 18px; }
+.todo-keys span { display: inline-flex; align-items: center; gap: 5px; }
+.todo-keys kbd { height: 18px; min-width: 18px; padding: 0 5px; font-size: 11px; line-height: 18px; }
+html[data-skin="gnome"] .mem-more button { padding: 10px 12px; font-size: 13.5px; }

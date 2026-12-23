@@ -459,7 +459,7 @@ function detailCard(item) {
     : "";
   const stale = item.summary_stale ? `<p class="why stale">Summary written before the transcript was corrected${rewrite}</p>` : "";
   const summary = long && item.metadata?.summary
-    ? `<div class="sect">Notes</div>${stale}<div class="summary">${markdown(item.metadata.summary)}</div><p class="why">Written up by ${esc(item.metadata.summary_model || "a local model")}${templateLabel(item.metadata.summary_template) ? ` with the ${esc(templateLabel(item.metadata.summary_template))} template` : ""}. <button type="button" class="link" data-action="copy-notes">Copy notes</button></p>`
+    ? `<div class="sect">Notes</div>${stale}${proofSummary(item)}<p class="why">Written up by ${esc(item.metadata.summary_model || "a local model")}${templateLabel(item.metadata.summary_template) ? ` with the ${esc(templateLabel(item.metadata.summary_template))} template` : ""}. <button type="button" class="link" data-action="copy-notes">Copy notes</button></p>`
     : "";
   const mine = long && String(item.metadata?.notes || "").trim()
     ? `<div class="sect">My notes</div><div class="summary">${markdown(item.metadata.notes)}</div>`

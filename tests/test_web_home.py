@@ -62,7 +62,7 @@ return { top: part("home-top"), memory: part("home-memory") };
 """,
     )
     assert "Two things waiting" in result["top"]
-    assert "Send Priya the runbook" in result["memory"] and "You:" not in result["memory"]
+    assert "Send Priya the runbook" in result["memory"] and ">You:" not in result["memory"]
     assert "Ana" not in result["memory"] and "Show all 3" in result["memory"]
 
 

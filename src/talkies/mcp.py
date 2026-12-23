@@ -1381,7 +1381,7 @@ class Server:
         if cut:
             head += f" {cut} more not shown: raise limit, or narrow by days, folder or id."
         after = (
-            "A written-up item's quote is the transcript line sharing most of its words, found "
+            "A written-up item's quote is the transcript line it rests on, matched by its words "
             "by Talkies: a place to look (get_transcript), not proof. Unconfirmed lines are not "
             "decisions or commitments until the user says so."
         )

@@ -1628,6 +1628,11 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
             asked = {key: _first(query, key) for key in ("first", "days", "year") if key in query}
             self._send_json(context.command({"command": window_home.READS[path], **asked}))
             return
+        if path == "/api/proofs":
+            # Where the lines of these meetings' write-ups were said: ?ids=12,15 (proof.js).
+            ids = [int(one) for one in (_first(query, "ids") or "").split(",") if one.isdigit()]
+            self._send_json(context.command({"command": "proofs", "ids": ids}))
+            return
         if path == "/api/notes-model":
             self._send_json(self.server.context.command({"command": "notes_model"}))
             return

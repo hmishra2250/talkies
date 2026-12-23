@@ -85,11 +85,18 @@ which of them send words out, and to whom.
 write-ups from the last 30 days. Your own come first: those that begin with "You", as write-ups call
 whoever records, or with your name, if your calendar said which of the people invited you are.
 Choose one to open its meeting. Ticking an action item ticks it in that meeting's write-up, and in
-its Markdown note. **Show all** opens the whole list, newest first: yours or everybody's, open or
-done. One that doesn't begin with whose it is counts as nobody's, and is under **Everybody's**.
-Meetings you marked private are never on Home or in the list, nor are discarded ones. At the foot
-are the week's words, with the rest in **Insights**, and whether anything of yours has left this
-computer, with a link to the record.
+its Markdown note. Beside each is when it was said and by whom, "12:43 Priya": one press plays just
+that and shows the words (see [Hear where a line was said](#hear-where-a-line-was-said)).
+
+**Show all** opens the whole list, newest first, open or done: **You said you would**, **You're
+waiting for** (it begins with somebody else's name) and **Everybody's** (it doesn't say whose it
+is). Open ones from more than a week ago are folded under **Older, still open**. **Copy list**
+(<kbd>C</kbd>) puts the list on the clipboard. <kbd>↑</kbd> and <kbd>↓</kbd> go from one to the
+next, <kbd>Space</kbd> ticks it and <kbd>P</kbd> plays where it was said. Meetings you marked
+private are never on Home or in the list, nor are discarded ones.
+
+At the foot of Home are the week's words, with the rest in **Insights**, and whether anything of
+yours has left this computer, with a link to the record.
 
 ### Your day, and an update made of it
 
@@ -123,6 +130,20 @@ meetings, the hour you talk most. Your fullest day, your longest dictation and t
 went into are off until you tick them, as they say more about you. **Save picture** asks where to
 put a PNG. It is counted and drawn on this computer and sent nowhere. Until January 10 the page
 shows the year that has just ended. With fewer than 30 days of talking it is **Your first weeks**.
+
+### Hear where a line was said
+
+A write-up is written by a model, which can be wrong. Point at one of its lines in History and it
+shows when that was said, "▸ 14:22": press it to hear just that passage and to read the words under
+the line, with **Open in transcript** (<kbd>O</kbd>) below them. By keyboard, <kbd>Tab</kbd> goes to
+the write-up, <kbd>↑</kbd> and <kbd>↓</kbd> from line to line, <kbd>Space</kbd> plays and
+<kbd>Esc</kbd> closes. On a touch screen, tap the line. Without its recording you get the words
+alone, and without times when the transcript was corrected by hand.
+
+Talkies finds the passage itself, by the words, with no model. A number, date or name in the line
+has to have been said there, and a to-do has to have been taken on by whoever it names, or there is
+no match. Where few of the words are shared it says **Probably here**, and where nothing is close
+enough, **No source found**: the model may have put it in quite other words, or made it up.
 
 ### By keyboard, and with bigger text
 

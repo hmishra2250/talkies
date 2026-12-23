@@ -16,9 +16,9 @@ const S = {
   insightDays: 30,
   recent: null, // Home's last dictations
   recall: null, // Home's decisions and open action items from meetings (/api/home)
-  // All of them (todos.js): { text, done, whose, meeting_id, title, created_at, turned }, and
-  // which are shown.
-  todos: { items: null, days: 0, mine: true, done: false },
+  // All of them (todos.js): { text, say, done, whose, group, older, meeting_id, title, created_at,
+  // turned }, and which are shown: the open or the done ones, and the older ones of which groups.
+  todos: { items: null, days: 0, done: false, unfolded: {} },
   // The day shown (day.js) as the service gave it, and what the user did there: which lines are
   // left out of the update, which dictations are added to it, which stretches are open.
   day: { first: "", days: 1, loaded: false, out: new Set(), added: new Set(), open: new Set() },

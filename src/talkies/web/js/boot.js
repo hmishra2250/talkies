@@ -37,6 +37,7 @@ function boot() {
   listenForFiles();
   listenForItems();
   listenForKeys();
+  listenForPassages();
   watchTyping();
   window.addEventListener("hashchange", () => {
     if (takeKey()) {

@@ -248,10 +248,10 @@ function goAlong(holder, rect) {
   offerWayBack(!listening.follow && !seen);
   if (!listening.follow || now < listening.moving) return;
   const place = (rect.top - around.top) / around.height;
-  if (place < 0.08 || rect.bottom > around.bottom - around.height * 0.28) scrollTo(view, view.scrollTop + rect.top - around.top - around.height * 0.3);
+  if (place < 0.08 || rect.bottom > around.bottom - around.height * 0.28) glideTo(view, view.scrollTop + rect.top - around.top - around.height * 0.3);
 }
 
-function scrollTo(view, top) {
+function glideTo(view, top) {
   const far = Math.abs(top - view.scrollTop) > view.clientHeight * 1.5;
   listening.moving = performance.now() + (still() || far ? 80 : 600);
   view.scrollTo({ top, behavior: still() || far ? "auto" : "smooth" });

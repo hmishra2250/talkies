@@ -22,6 +22,7 @@ from . import (
     meeting_recall,
     retention,
     things,
+    window_proof,
     words,
     year,
 )
@@ -60,6 +61,8 @@ WRITES = {
     "/api/home/next": ("home_next", ("uid", "start", "join")),
     # Start one of the programs /api/answerers lists, or with "get" open its maker's page: {"id"}.
     "/api/answerers": ("answerer_open", ("id", "get")),
+    # The to-do list as text, to paste elsewhere: the open ones, or {"done": true}.
+    "/api/todos/copy": ("copy_todos", ("done",)),
 }
 PAGE = 500  # the most rows one search gives
 ENDS_WITHIN_SECONDS = 60.0  # longer than Talkies takes to let go of everything
@@ -246,7 +249,7 @@ def _open_answerer(_service: Any, request: dict[str, Any]) -> dict[str, Any]:
 def _home_todos(service: Any, _request: dict[str, Any]) -> dict[str, Any]:
     since = meeting_recall.period()
     items = meeting_recall.todos(service.store.written_since(since), since=since)
-    return {"ok": True, "items": items, "days": meeting_recall.RECENT_DAYS}
+    return {"ok": True, "items": window_proof.grouped(items), "days": meeting_recall.RECENT_DAYS}
 
 
 def _all(store: Any, period: Looking) -> list[dict[str, Any]]:
@@ -348,6 +351,8 @@ COMMANDS: dict[str, Callable[[Any, dict[str, Any]], dict[str, Any]]] = {
     "tick_action": _tick_action,
     "answerers": _answerers,
     "answerer_open": _open_answerer,
+    "proofs": window_proof.proofs,
+    "copy_todos": window_proof.copy_todos,
 }
 # The pages with a module of their own.
 for _page in (words, things):

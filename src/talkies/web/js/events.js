@@ -16,6 +16,10 @@ async function onClick(event) {
     await moveAction(action, target);
     return;
   }
+  if (PROOF_ACTIONS[action]) {
+    await PROOF_ACTIONS[action](target);
+    return;
+  }
   if (action.startsWith("set-")) {
     settingsAction(action, target);
     return;
@@ -64,9 +68,6 @@ async function onClick(event) {
       break;
     case "reading-back":
       goBack();
-      break;
-    case "todo-whose":
-      showTodos({ mine: target.dataset.value === "mine" });
       break;
     case "todo-state":
       showTodos({ done: target.dataset.value === "done" });
@@ -985,7 +986,7 @@ async function onSubmit(event) {
 }
 
 function onKey(event) {
-  if (rowKey(event) || seekKey(event) || wordKey(event) || thingsKey(event)) return;
+  if (proofKey(event) || rowKey(event) || seekKey(event) || wordKey(event) || thingsKey(event)) return;
   if (S.page === "day" && !event.target.closest?.("input, textarea, select") && dayKeys(event)) {
     event.preventDefault();
     return;

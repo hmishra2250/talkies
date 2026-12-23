@@ -253,7 +253,7 @@ function meetingSaid(item) {
 /* ---------- Notes ---------- */
 
 // A line that is all bold is a heading: models write both.
-const readable = (text) => markdown(text).replace(/<p><b>([^<]*)<\/b><\/p>/g, "<h4>$1</h4>");
+const readable = (text, unit = null) => markdown(text, unit).replace(/<p><b>([^<]*)<\/b><\/p>/g, "<h4>$1</h4>");
 
 function notesTab(item) {
   const about = item.metadata || {};
@@ -266,7 +266,7 @@ function notesTab(item) {
   const rewrite = S.notesModel && !(S.notesModel.cloud && kept) ? ` <button type="button" class="link" data-action="write-up" data-with="local" data-id="${item.id}"${writing ? " disabled" : ""}>Rewrite</button>` : "";
   const stale = item.summary_stale ? `<p class="why stale">Written before the transcript was corrected.${rewrite}</p>` : "";
   const template = templateLabel(about.summary_template);
-  return `${stale}<div class="summary read">${readable(about.summary)}</div>
+  return `${stale}${proofSummary(item, readable, " read")}
     <p class="why mt-by">Written up by ${esc(about.summary_model || "a local model")}${template ? ` with the ${esc(template)} template` : ""}.</p>${canWrite ? writeUpRow(item.id, { privateOnly: kept }) : ""}`;
 }
 
@@ -384,7 +384,7 @@ function showLine(index) {
   const line = nodes.page.querySelector(`[data-line="${index}"]`);
   const view = scrollerOf(line);
   if (!view) return;
-  scrollTo(view, view.scrollTop + line.getBoundingClientRect().top - view.getBoundingClientRect().top - view.clientHeight * 0.3);
+  glideTo(view, view.scrollTop + line.getBoundingClientRect().top - view.getBoundingClientRect().top - view.clientHeight * 0.3);
   listening.follow = true;
 }
 
@@ -453,7 +453,7 @@ function showHit() {
   const around = view.getBoundingClientRect();
   const rect = marks[0].getBoundingClientRect();
   Object.assign(listening, { follow: false, scrolled: performance.now() });
-  if (rect.top < around.top + 40 || rect.bottom > around.bottom - 60) scrollTo(view, view.scrollTop + rect.top - around.top - around.height * 0.35);
+  if (rect.top < around.top + 40 || rect.bottom > around.bottom - 60) glideTo(view, view.scrollTop + rect.top - around.top - around.height * 0.35);
 }
 
 const findSoon = debounce((query) => lookInMeeting(query), 80); // not at every letter, in hours of words
