@@ -1625,6 +1625,35 @@ return { value: askBox().value, focused: document.activeElement === askBox(),
     assert result == {"value": "launch date", "focused": True, "unsaved": False}
 
 
+def test_while_a_meeting_records_it_comes_before_the_question_about_past_ones(
+    tmp_path: Path,
+) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + ASK_MEETINGS
+        + """
+const order = () => {
+  const html = nodes.page.innerHTML;
+  return ["mtg-idle", "mtg-lines", "ask-panel", "mtg-past"]
+    .filter((name) => html.includes(`data-region="${name}"`))
+    .sort((a, b) => html.indexOf(`data-region="${a}"`) - html.indexOf(`data-region="${b}"`));
+};
+go("meetings");
+await H.advance(0);
+const before = order();
+H.routes["/api/live"] = () => live("A");
+await loadLive();
+updateMeetings();
+return { before, during: order() };
+""",
+    )
+    assert result == {
+        "before": ["ask-panel", "mtg-idle", "mtg-past"],
+        "during": ["mtg-lines", "ask-panel", "mtg-past"],
+    }
+
+
 def test_ask_about_meetings_waits_for_a_meeting_and_names_preferences_on_linux(
     tmp_path: Path,
 ) -> None:

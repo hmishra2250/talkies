@@ -502,8 +502,8 @@ textarea.field { height: auto; padding: 6px 10px; line-height: 18px; resize: ver
 html[data-skin="gnome"] .field { height: 36px; border-radius: 9px; padding: 0 12px; background: var(--hover); box-shadow: none; }
 html[data-skin="gnome"] textarea.field { height: auto; padding: 8px 12px; }
 
-/* A pop-up button (Settings): the system menu, drawn small. */
-select.pop {
+/* A pop-up button: the system menu, drawn small. In Settings, and beside other controls (.sel). */
+select.pop, select.field.sel {
   appearance: none;
   -webkit-appearance: none;
   height: 24px;
@@ -516,9 +516,9 @@ select.pop {
   box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.14), 0 1px 2px rgba(0, 0, 0, 0.1);
 }
 @media (prefers-color-scheme: dark) {
-  select.pop { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23CDD6D4' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E"); }
+  select.pop, select.field.sel { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23CDD6D4' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E"); }
 }
-html[data-skin="gnome"] select.pop { height: 34px; border-radius: 9px; padding: 0 30px 0 12px; font-size: 14px; font-weight: 600; background-color: var(--hover); box-shadow: none; }
+html[data-skin="gnome"] select.pop, html[data-skin="gnome"] select.field.sel { height: 34px; border-radius: 9px; padding: 0 30px 0 12px; font-size: 14px; font-weight: 600; background-color: var(--hover); box-shadow: none; }
 
 /* A switch: Aqua Splash when on. */
 .sw { position: relative; width: 36px; height: 20px; flex: none; border: 0; border-radius: 10px; padding: 0; background: rgba(120, 120, 128, 0.28); transition: background-color var(--t-sel) var(--ease); }
@@ -722,7 +722,7 @@ html[data-skin="gnome"] .facts dd { font-size: 14.5px; }
 html[data-skin="gnome"] .learn-row .s { font-size: 13px; line-height: 18px; }
 .writeup { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 12px; }
 .writeup .note { margin: 0; }
-select.field.sel { width: auto; height: 28px; padding: 0 8px; font-size: 12.5px; }
+select.field.sel { width: auto; max-width: 100%; height: 28px; text-overflow: ellipsis; }
 
 .summary { margin: 12px 0 16px; }
 .summary h4 { margin: 12px 0 4px; font-size: 14px; }
@@ -1080,7 +1080,9 @@ html[data-skin="gnome"][data-side="open"] .sidebar { display: flex; position: fi
 .missp details { font-size: 13px; line-height: 20px; }
 .missp details > .form-tick { margin-top: 4px; }
 .missp summary { color: var(--accInk); }
-.missp .acts { margin: 20px 0 0; }
+.missp .acts { margin: 20px 0 0; } /* beside the field, not its label; under the ticks where it is one column */
+@media (max-width: 639px) { .missp .acts { margin-top: 0; } }
+@media (max-width: 700px) { html[data-skin="gnome"] .missp .acts { margin-top: 0; } }
 html[data-skin="gnome"] .missp legend, html[data-skin="gnome"] .missp .form-tick .s { font-size: 13px; }
 html[data-skin="gnome"] .addform.missp .form-tick { font-size: 15px; }
 .tag { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 6px; font-size: 11px; line-height: 16px; color: var(--ink2); box-shadow: inset 0 0 0 1px var(--hair); vertical-align: 1px; }
