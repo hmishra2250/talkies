@@ -1115,11 +1115,12 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                 return
             if parsed.path == "/api/model/download":
                 # Home's Download button: the one time Talkies fetches anything for speech.
-                # Settings, Meetings asks for the model chosen for meetings ("for": "meetings").
+                # Settings, Meetings asks for the model chosen for meetings ("for": "meetings")
+                # and the one that finds lines by meaning ("for": "meaning").
                 payload = self._read_json() if self._has_body() else {}
                 request = {"command": "download_model"}
-                if payload.get("for") == "meetings":
-                    request["for"] = "meetings"
+                if payload.get("for") in {"meetings", "meaning"}:
+                    request["for"] = payload["for"]
                 self._send_json(self.server.context.service_call(request))
                 return
             if parsed.path in {"/api/files", "/api/files/cancel"}:

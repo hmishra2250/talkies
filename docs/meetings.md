@@ -22,7 +22,7 @@ CLI. Private meetings are never sent.
 | Meetings page in the window: live transcript, Ask, My notes, write-ups, private switch | `web/js/` |
 | Ask about this meeting: ⌃⌘M (Ctrl+Super+M on GNOME) paste, menu bar, `talkies context` / `ask` | `companion.py` |
 | Write-ups: summary, decisions, action items; a local model, Claude Code or Codex, or handed to Claude/ChatGPT | `writeup.py`, `llm/`, `talkies write-up` |
-| Ask about your meetings: a question answered from past meetings, each point with the line it rests on | `ask.py`, `retrieval.py` |
+| Ask about your meetings: a question answered from past meetings, each point with the line it rests on | `ask.py`, `retrieval.py`, `meaning.py` |
 | A meeting's chat: a thread per meeting, live and after, kept in the CLI's session | `chat.py`, `llm/cli.py`, `talkies chat` |
 | Call detection (Zoom, Teams, Meet and others) with notify or auto-record | `meetings.py` |
 | Private meetings, never handed to an assistant | `daemon.py`, `talkies private` |
@@ -605,6 +605,30 @@ source". An answer that cites nothing says that it points to no line in your mee
 the nearest lines instead. A transcript corrected by hand, or an old or imported one, has no
 times: its lines are cited by their words, without a time, and nothing is said to be played.
 
+**Finding by meaning** (`meaning.py`, `meaning_worker.py`; off by default). "Why are people
+leaving?" and "Three customers cancelled" share no word. **Settings › Meetings › Finds answers by
+meaning** offers a download of EmbeddingGemma 2 (Google, Apache 2.0, 207 MB from Hugging Face, at a
+fixed commit), and nothing is downloaded until its button is pressed. The model runs on the
+processor, in ONNX Runtime, which Talkies already ships, in a process of its own that ends two
+minutes after its last use. It turns each line into 256 bytes, kept in the history's database; the
+lines closest to a question are ranked, and that order is merged with the one by words
+(reciprocal rank fusion). A meeting not read yet is found by its words.
+
+- The index is built in the background, newest meeting first, on one processor core and only on
+  mains power (`power.py`: unplugged, it stops after the lines it is reading). It also stops while
+  anything is recorded or transcribed, and rests as long as it works. A question doesn't wait for
+  mains power: it is one line to read.
+- It reads the last 90 days. Older meetings are found by their words alone until **Reads older
+  meetings too** is turned on, which says how many there are and what they would take. The Meetings
+  page says so beside the answer, and how many are still to read. What was read stays when a
+  meeting grows older than that, and when the switch is turned off again.
+- It never holds a private or discarded meeting. The database deletes a meeting's part with the
+  meeting, when it is made private or discarded, and when its words change. Turning the setting
+  off deletes all of it (the downloaded model stays in the Hugging Face cache).
+- On an M-series Mac busy with other work, reading 608 lines, about an hour of talk, took 106 s of
+  processor time and at most 420 MB of memory; a question took 0.25 s, or 3 s when the model had
+  to be loaded first. That was with two threads; it has one since, which was not measured yet.
+
 **Privacy.** Private and discarded meetings are left out in the database query itself, and looked
 for again just before anything is sent. A preview first says which meetings would be sent, and to
 whom: nothing leaves the computer with a local model; with Claude Code or Codex the excerpts, with
@@ -620,24 +644,32 @@ place of the first passage that holds one, averaged.
 |---|---|---|---|
 | Before this search | 0.61 / 0.50 | 0.50 / 0.48 | 0.39 / 0.37 |
 | The question's words | 0.76 / 0.70 | 0.65 / 0.58 | 0.45 / 0.44 |
-| and other words for them (what Ask does) | 0.95 / 0.81 | 0.80 / 0.70 | 0.56 / 0.52 |
+| and other words for them (as shipped) | 0.95 / 0.81 | 0.80 / 0.70 | 0.56 / 0.52 |
+| and by meaning (with the download) | 0.98 / 0.89 | 0.85 / 0.76 | 0.77 / 0.65 |
 
 - *Development* is what the search was built against, so it flatters. *Held-out* was written
-  before the search and scored at the end; nothing was tuned on it. While building, a script
-  printed some of its meeting lines, never its questions or answers.
+  before the search and scored at the end, with each of the two models below; nothing was tuned on
+  it. While building, a script printed some of its meeting lines, never its questions or answers.
 - *Blind* came last, from an author (an AI model, as for the other sets) who had seen neither the
   search nor the other sets. 40 of its 98 answerable questions share no telling word with their
   answer and 25 are asked in another language than the meeting's, far more than people's own
   questions would be. It is the fairest of the three and the hardest.
-- Ordinary questions, which share words with the answer, are nearly all found. Questions in quite
-  other words mostly are not: only 5 of the 40 in the blind set were, and 2 of the 10 in the
-  held-out one.
+- The model was chosen on the blind set, by a rule fixed beforehand: at least 10 points more in
+  the first five than words and other words, and the smaller model if it came within 3 points.
+  Granite Embedding 97M (123 MB) added 8 points (95% interval 2 to 15) and EmbeddingGemma 2 added
+  20 (12 to 29). On the development half the two had looked alike. Choosing with it makes the
+  blind set's own number a little kind to the winner.
+- Ordinary questions, which share words with the answer, are found with or without the model. It
+  is for questions asked in other words: of those in the blind set, 5 of 40 are found without it
+  and 25 of 40 with it. On the held-out half it found 2 more of 10, which is too few to say much.
 - **No answer.** The search nearly always finds something: of the 20 questions in the held-out and
   blind sets that no meeting answers, it came back empty for none. A note says so when the best
   passage shares few of the question's words. In the blind set it appeared for 5 of the 12 that no
-  meeting answers, and wrongly for 36 of the 98 that one does, so it asks the reader to check and
-  claims nothing more. Saying that the lines don't answer is left to the model that reads them,
-  which these numbers don't measure.
+  meeting answers, and wrongly for 37 of the 98 that one does, so it asks the reader to check and
+  claims nothing more. Closeness in meaning can't tell either: the best line for a question nobody
+  answered scored 0.72 to 0.86, and lines that do answer 0.73 to 0.95 (development half). Saying
+  that the lines don't answer is left to the model that reads them, which these numbers don't
+  measure.
 
 ### 8b. Chat about a meeting (done)
 

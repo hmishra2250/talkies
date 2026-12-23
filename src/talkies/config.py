@@ -201,6 +201,11 @@ class BehaviorConfig:
     separate_channels: bool = False
     # Recognise people named in earlier meetings by their voice (kept on this machine only).
     remember_voices: bool = True
+    # Ask your meetings finds lines by what they mean, not only by their words (meaning.py).
+    # Off until the user downloads the model it needs (EmbeddingGemma 2, 207 MB) in Settings.
+    search_by_meaning: bool = False
+    # ... in meetings from before the last 90 days too: for a long history, hours of work.
+    search_by_meaning_older: bool = False
     # "you know", "I mean", filler "like", a stray "yeah" and words said twice, in dictations
     # and notes (meetings stay verbatim); see text.remove_verbal_tics.
     remove_verbal_tics: bool = True
@@ -324,6 +329,8 @@ SWITCHES = (
     "separate_speakers",
     "live_speakers",
     "remember_voices",
+    "search_by_meaning",
+    "search_by_meaning_older",
     "backtrack",
     "press_enter_command",
     "spoken_edits",
@@ -630,6 +637,12 @@ speaker_separation = "auto"
 separate_channels = false
 # Name people you named in earlier meetings by their voice (voiceprints stay on this computer).
 remember_voices = true
+# Ask your meetings finds lines by what they mean, not only by their words. It needs a model
+# (EmbeddingGemma 2, 207 MB), which Settings downloads; everything stays on this computer.
+search_by_meaning = false
+# Read meetings from before the last 90 days for that too. Otherwise they are found by their words
+# alone. About two minutes of processor time for an hour of talk, on mains power only.
+search_by_meaning_older = false
 # Your dictionary words are spelled your way when the transcript nearly has them.
 spell_vocabulary = true
 # Spell names as the window you dictate into shows them (read there, never stored).

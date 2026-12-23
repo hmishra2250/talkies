@@ -48,6 +48,27 @@ def linux_platform(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_recording_outlives_its_test(monkeypatch):
+    """A test may leave its Talkies recording. Its threads went on, and said "Meeting" on the pill
+    of whichever test came 1.5 s later (daemon._say_now)."""
+
+    made = []
+    begin = daemon.TalkiesService.__init__
+
+    def init(self, *args, **kwargs):
+        made.append(self)
+        begin(self, *args, **kwargs)
+
+    monkeypatch.setattr(daemon.TalkiesService, "__init__", init)
+    yield
+    for service in made:
+        waiting = getattr(getattr(service, "active", None), "hearing", None)
+        if waiting is not None:
+            waiting.stop()
+        service.active = None
+
+
+@pytest.fixture(autouse=True)
 def private_user_folders(monkeypatch, tmp_path_factory):
     """Never read or write the real state, data or config folders: the dashboard key, history
     and settings of a Talkies running on this machine leaked into tests once it wrote a key."""

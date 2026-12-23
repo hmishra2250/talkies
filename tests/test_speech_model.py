@@ -247,7 +247,7 @@ def test_a_failed_download_says_why_and_can_be_tried_again(monkeypatch) -> None:
     download.wait(5)
     snapshot = download.snapshot()
     assert snapshot["state"] == "failed"
-    assert snapshot["error"] == "There isn’t enough disk space for the speech model"
+    assert snapshot["error"] == "There isn’t enough disk space for the model"
     assert not download.running
     halfway, go = _fake_download(monkeypatch)
     assert download.start(PARAKEET, lambda: None)  # Retry

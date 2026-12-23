@@ -49,6 +49,7 @@ from . import (
     macos_notify,
     macos_pasteboard,
     macos_window,
+    meaning,
     mic,
     modes,
     name_cues,
@@ -286,6 +287,7 @@ KEPT_ON_RETRY = (
     "summary_basis",
     "private",
     "dictation_mode",  # what it is cleaned as, this time and the next (modes.of_row)
+    "project_words",  # and the names it is spelled with (ProjectWords.written_before)
     "chat_thread",  # the meeting's chat goes on with the new transcript
     "pauses",
     "file",  # the file it was made from (files.py)
@@ -423,6 +425,7 @@ BRIEF_LEAD = timedelta(minutes=5)
 UNDO_PASTE_SECONDS = 10.0
 START_WAIT_SECONDS = 2.0  # at most, before a paste: for a recording that is just starting
 PILL_BACK_SECONDS = 1.5  # after this, a recording's pill comes back from under an error
+FAILED_AGAIN_SECONDS = 60.0  # a job of the loop that goes on failing is logged this often
 _NOTIFICATION_ID: str | None = None
 _NOTIFICATION_LOCK = threading.Lock()
 
@@ -975,6 +978,13 @@ class TalkiesService:
         # The speech model: downloaded or not (looked up now and then), and its download.
         self.download = speech_model.Download()
         self._download_for = "dictation"  # or "meetings": which model the download is for
+        # Ask finds lines by meaning too, once Settings has turned it on (meaning.py).
+        self.meaning = meaning.Meaning(
+            self.store,
+            wanted=lambda: self.config.behavior.search_by_meaning,
+            older=lambda: self.config.behavior.search_by_meaning_older,
+            busy=lambda: bool(self._separating or self.files.busy) or not self._model_idle(),
+        )
         self._model_ready: bool | None = None
         self._model_upgrade: str | None = None  # the default, offered while another stands in
         self._model_checked = float("-inf")
@@ -1517,6 +1527,7 @@ class TalkiesService:
             "model_upgrade": self._model_upgrade,
             "model_download": self.download.snapshot(),
             "model_download_for": self._download_for,
+            "meaning": self.meaning.snapshot(),
             "backend": self.transcriber.backend if self.transcriber.loaded else None,
             "dashboard_url": self.dashboard_url,
             "hold_key": self.config.behavior.hold_key,
@@ -4321,46 +4332,27 @@ class TalkiesService:
             finally:
                 self._last_model_activity = time.monotonic()
         metadata = {key: value for key, value in metadata.items() if key != "_loaded_now"}
-        names: list[tuple[str, str]] = []
-        text = self._clean_retranscription(item, raw_text, names)
+        text = self._clean_retranscription(item, raw_text)
         if not text.strip():
             self._say({"kind": "error", "message": "No speech recognized", "detail": "Audio saved"})
             raise NoTranscriptError(
                 "No speech recognized. The recording and previous text are unchanged."
             )
-        if self._names_written(item) is not None:  # History marks them, as after a dictation
-            named = [pair for pair in dict.fromkeys(names) if pair[1] in text]
-            metadata = {**metadata, "project_words": named}
         return self._save_retranscription(item, path, raw_text, text, metadata)
 
-    def _profile_of(self, item: dict[str, Any]) -> CleanupProfile:
-        chosen = modes.of_row(json.loads(str(item.get("metadata_json") or "{}")), self.config)
-        return modes.of_recording(chosen, self.config, item["mode"])
+    def _clean_retranscription(self, item: dict[str, Any], raw_text: str) -> str:
+        """As it was cleaned the first time: in its mode, with the settings of now, and with the
+        names of the project it was dictated into, which isn't read again."""
 
-    def _names_written(self, item: dict[str, Any]) -> WrittenBefore | None:
-        """The names of a project it was spelled with: the project isn't read again."""
-
-        if not self._profile_of(item).project_names:
-            return None
-        noted = json.loads(str(item.get("metadata_json") or "{}")).get("project_words")
-        return self.project_words.written_before(noted, str(item.get("text") or ""))
-
-    def _clean_retranscription(
-        self,
-        item: dict[str, Any],
-        raw_text: str,
-        names: list[tuple[str, str]] | None = None,
-    ) -> str:
-        """As it was cleaned the first time: in its mode, with the settings of now. The names
-        written as in the project it was dictated into are added to ``names``."""
-
-        return self._cleaned(
-            raw_text,
-            self._profile_of(item),
-            app_name=item.get("app_name"),
-            before=self._names_written(item),
-            changed=names,
-        )
+        metadata = json.loads(str(item.get("metadata_json") or "{}"))
+        chosen = modes.of_row(metadata, self.config)
+        profile = modes.of_recording(chosen, self.config, item["mode"])
+        before = None
+        if profile.project_names:
+            before = self.project_words.written_before(
+                metadata.get("project_words"), str(item.get("text") or "")
+            )
+        return self._cleaned(raw_text, profile, app_name=item.get("app_name"), before=before)
 
     def _cleaned(
         self,
@@ -4369,13 +4361,10 @@ class TalkiesService:
         *,
         app_name: str | None,
         before: WrittenBefore | None = None,
-        changed: list[tuple[str, str]] | None = None,
     ) -> str:
         """All of ``profile``'s cleanup but the model's, for text that isn't being dictated."""
 
-        text = self._normalised(
-            raw_text, profile, app_name=app_name, before=before, changed=changed
-        )
+        text = self._normalised(raw_text, profile, app_name=app_name, before=before)
         if profile.press_enter_command:
             text, _submit = take_submit_command(text)  # never presses keys
         if profile.snippets:
@@ -4395,8 +4384,8 @@ class TalkiesService:
         changed: list[tuple[str, str]] | None = None,
     ) -> str:
         """What was recognised, cleaned as ``profile`` says; its snippets come later, once a
-        closing "press enter" is off. The names written as the project in ``front`` spells them,
-        or as they were written ``before``, are added to ``changed``."""
+        closing "press enter" is off. The names written as the project in ``front`` spells them
+        are added to ``changed``; without one, those written ``before`` are written again."""
 
         return normalize_text(
             raw_text,
@@ -6359,6 +6348,7 @@ class TalkiesService:
             ),
             timeout=ASK_TIMEOUT,
             gate=lambda ids, refusal: self._ask_gate(ids, may_leave, refusal),
+            meaning=self.meaning.near,
         )
 
     def _ask_gate(
@@ -7208,6 +7198,10 @@ class TalkiesService:
             self.injector.restore_clipboard = value
         if key == "readable_terminals":
             self.injector.readable_terminals = value
+        if key == "search_by_meaning":
+            self.meaning.switched(value)
+        if key == "search_by_meaning_older":
+            self.meaning.older_switched(value)
         if key == "learn_from_edits" and not value:
             self._watch_token += 1  # the watch running now reports nothing more
             self._edit_watch.set()
@@ -7872,6 +7866,10 @@ class TalkiesService:
                 return {"ok": False, "error": str(exc)}
         if command == "download_model":
             # Outside the operation lock: it only starts the download's thread.
+            if request.get("for") == "meaning":
+                started = self.meaning.fetch()
+                self.set_option("search_by_meaning", True)
+                return {**self.status(), "started": started}
             return self.download_model(meetings=request.get("for") == "meetings")
         if command in update_flow.COMMANDS:
             # Outside the operation lock too: each only starts the updater's own thread.
@@ -8059,6 +8057,7 @@ class TalkiesService:
                         or self._separating
                         or self.files.busy
                         or self.download.running
+                        or self.meaning.download.running
                     ):
                         return {"ok": True, "held": False}
                     self._held_until = time.monotonic() + UPDATE_HOLD_SECONDS
@@ -8380,6 +8379,7 @@ class Daemon:
         self.dashboard: DashboardHandle | None = None
         self.hotkeys: HotkeyListener | None = None
         self.key_watch = KeyWatch(self._listening)
+        self._failed_at: dict[str, float] = {}  # the loop's jobs that failed, when last logged
 
     def _listening(self) -> bool | None:
         """Whether the talk key is listened for; None when Settings has it off."""
@@ -8393,6 +8393,34 @@ class Daemon:
         self.running = False
         if self.server:
             self.server.close()
+
+    def _between_requests(self) -> None:
+        """What the loop sees to now and then. One that fails, as when another program holds the
+        database for longer than Talkies waits, is logged and tried again; the rest go on. An
+        error that left the loop would end Talkies."""
+
+        service = self.service
+        for what, step in (
+            ("Deleting old audio", service.prune_audio_if_due),
+            ("Clearing the record of what left", service.prune_left_if_due),
+            ("Looking at the microphones", service.rank_microphones_if_due),
+            ("Releasing the model compared with", service.release_alternate_if_idle),
+            ("Stopping the shadow editor", service.shadow.stop_if_idle),
+            ("Reading meetings to find them by meaning", service.meaning.tick),
+            ("Looking for an update", service.updates.check_if_due),
+            ("Switching to the downloaded speech model", service.switch_to_downloaded_model),
+            ("Checking the recording", service.check_recording),
+            ("Letting go of a question", service.questions.tick),
+            # In this process, which goes on listening for the key: it never restarts itself.
+            ("Releasing the idle speech model", service.release_idle_model),
+        ):
+            try:
+                step()
+            except Exception:
+                now = time.monotonic()
+                if now - self._failed_at.get(what, float("-inf")) >= FAILED_AGAIN_SECONDS:
+                    self._failed_at[what] = now
+                    LOG.exception("%s failed", what)
 
     def _finish_active_recording(self) -> None:
         """Close ffmpeg cleanly on shutdown so the mic is released and the WAV is valid.
@@ -8455,6 +8483,7 @@ class Daemon:
             self.dashboard = None
         self.service.files.close()
         self.service.shadow.close()  # llama-server, if the shadow cleanup started it
+        self.service.meaning.close()
         stop_overlay()
 
     def _pill_action(self, action: str) -> None:
@@ -8724,26 +8753,7 @@ class Daemon:
         self.service.warm_model_in_background()  # ready for the first dictation after login
         try:
             while self.running:
-                self.service.prune_audio_if_due()
-                self.service.prune_left_if_due()
-                self.service.rank_microphones_if_due()
-                self.service.release_alternate_if_idle()
-                self.service.shadow.stop_if_idle()
-                self.service.updates.check_if_due()
-                try:
-                    self.service.switch_to_downloaded_model()
-                except Exception:
-                    LOG.exception("Switching to the downloaded speech model failed")
-                try:
-                    self.service.check_recording()
-                except Exception:
-                    LOG.exception("Checking the recording failed")
-                self.service.questions.tick()
-                # In this process, which goes on listening for the key: it never restarts itself.
-                try:
-                    self.service.release_idle_model()
-                except Exception:
-                    LOG.exception("Releasing the idle speech model failed")
+                self._between_requests()
                 try:
                     connection, _ = self.server.accept()
                 except TimeoutError:
