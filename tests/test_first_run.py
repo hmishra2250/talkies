@@ -1,0 +1,350 @@
+"""Setting Talkies up: the microphone's level, the talk key coming back, and how far one got."""
+
+from __future__ import annotations
+
+import json
+import struct
+import threading
+import time
+from types import SimpleNamespace
+from urllib.error import HTTPError
+
+import pytest
+from test_service import FakeHotkeys, service
+
+from talkies import first_run, window_home
+from talkies.config import state_dir
+from talkies.hotkeys import KEY_PRESS, KEY_RELEASE, HoldKeyStateMachine, KeyEvent
+from talkies.mic_meter import RATE, MicMeter, peak_of
+
+
+def tone(seconds: float, peak: int) -> bytes:
+    return struct.pack("<h", peak) * int(RATE * seconds)
+
+
+class FakeSource:
+    """A microphone that gives ``pcm`` again and again, a twentieth of a second at a time."""
+
+    def __init__(self, pcm: bytes | None = tone(0.05, 8000)) -> None:
+        self.pcm = pcm
+        self.closed = threading.Event()
+
+    def read(self) -> bytes | None:
+        time.sleep(0.005)
+        return self.pcm
+
+    def close(self) -> None:
+        self.closed.set()
+
+
+def until(condition, seconds: float = 3.0):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if value := condition():
+            return value
+        time.sleep(0.01)
+    raise AssertionError("it never happened")
+
+
+# --- the level bar -----------------------------------------------------------------------------
+
+
+def test_peak_of_a_chunk_is_a_share_of_full_scale() -> None:
+    assert peak_of(tone(0.01, 16384)) == 0.5
+    assert peak_of(tone(0.01, -32768)) == 1.0
+    assert peak_of(b"") == 0.0
+    assert peak_of(b"\x01") == 0.0  # half a sample
+
+
+def test_the_meter_hears_a_voice_and_writes_nothing(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    source = FakeSource()
+    meter = MicMeter(lambda _device: source)
+    reading = until(lambda: r if (r := meter.read("auto"))["heard"] else None)
+    assert reading["state"] == "listening" and reading["level"] > 0.5
+    assert reading["silent"] is False
+    meter.stop()
+    assert source.closed.wait(2)
+    assert not meter.running
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_the_microphone_closes_when_nobody_asks() -> None:
+    now = [100.0]
+    opened: list[FakeSource] = []
+
+    def open_source(_device: str) -> FakeSource:
+        opened.append(FakeSource())
+        return opened[-1]
+
+    meter = MicMeter(open_source, clock=lambda: now[0])
+    until(lambda: meter.read("auto")["state"] == "listening")
+    now[0] += 1.0
+    meter.read("auto")
+    now[0] += 1.0  # asked a second ago: still open
+    time.sleep(0.05)
+    assert not opened[0].closed.is_set()
+    now[0] += 5.0
+    assert opened[0].closed.wait(2)
+    until(lambda: meter.read("auto")["state"] == "listening")  # the step is opened again
+    assert len(opened) == 2
+    meter.stop()
+
+
+def test_a_step_left_open_does_not_leave_the_microphone_on() -> None:
+    now = [0.0]
+    source = FakeSource()
+    meter = MicMeter(lambda _device: source, clock=lambda: now[0])
+    until(lambda: meter.read("auto")["state"] == "listening")
+    for _ in range(200):  # the page goes on asking
+        now[0] += 1.0
+        meter.read("auto")
+    assert source.closed.wait(2)
+    assert until(lambda: meter.read("auto")["state"] == "resting")
+    assert not meter.running
+
+
+def test_another_microphone_is_opened_when_chosen() -> None:
+    sources: dict[str, FakeSource] = {}
+    meter = MicMeter(lambda device: sources.setdefault(device, FakeSource()))
+    until(lambda: meter.read("desk")["state"] == "listening")
+    until(lambda: meter.read("headset")["state"] == "listening")
+    assert sources["desk"].closed.wait(2)
+    meter.stop()
+
+
+def test_a_muted_microphone_and_one_that_fails_are_told_apart() -> None:
+    now = [0.0]
+    muted = MicMeter(lambda _device: FakeSource(tone(0.05, 0)), clock=lambda: now[0])
+    until(lambda: muted.read("auto")["state"] == "listening")
+    now[0] += 1.0
+    assert muted.read("auto")["silent"] is False  # too soon to say
+    now[0] += 1.0
+    muted.read("auto")
+    now[0] += 1.0
+    reading = muted.read("auto")
+    assert reading["silent"] is True and reading["heard"] is False
+    muted.stop()
+
+    def broken(_device: str) -> FakeSource:
+        raise RuntimeError("no such device")
+
+    failed = MicMeter(broken)
+    reading = until(lambda: r if (r := failed.read("auto"))["state"] == "failed" else None)
+    assert reading["error"] == "no such device"
+
+
+def test_a_recording_takes_the_microphone_from_the_meter(tmp_path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    source = FakeSource()
+    instance.first_run.meter = MicMeter(lambda _device: source)
+    live = {"command": "setup_live", "meter": True}
+    until(lambda: instance.handle(live)["meter"]["state"] == "listening")
+    assert instance.handle({"command": "start", "mode": "note"})["ok"]
+    assert source.closed.wait(2)
+    assert instance.handle(live)["meter"]["state"] == "busy"
+    assert not instance.first_run.meter.running
+    instance.handle({"command": "cancel"})
+
+
+def test_the_meter_runs_only_when_asked_for(tmp_path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    opened: list[str] = []
+    instance.first_run.meter = MicMeter(lambda device: opened.append(device) or FakeSource())
+    assert "meter" not in instance.handle({"command": "setup_live", "key": True})
+    assert "meter" not in instance.handle({"command": "setup_live", "meter": "yes"})
+    assert opened == []
+
+
+# --- the talk key ------------------------------------------------------------------------------
+
+
+def test_the_key_step_lights_the_keycap_and_records_nothing(tmp_path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    machine = HoldKeyStateMachine("Control_R")
+    listener = FakeHotkeys()
+    listener.machine = machine
+    listener.reset_recording = machine.reset
+    instance.hotkeys = listener
+    assert instance.handle({"command": "setup_live", "key": True})["key_down"] is False
+    machine.feed(KeyEvent(KEY_PRESS, "Control_R", 10.0))
+    assert [action.command for action in machine.tick(11.0)] == ["start"]
+    reply = instance.handle({"command": "start", "mode": "dictation", "source": "hotkey"})
+    assert reply["trying"] is True and instance.active is None
+    shown = instance.handle({"command": "setup_live", "key": True})
+    assert shown["key_down"] is True and shown["key_presses"] == 1
+    # Letting go does nothing more, and the next press begins afresh.
+    assert machine.feed(KeyEvent(KEY_RELEASE, "Control_R", 12.0)) == []
+    assert instance.handle({"command": "setup_live"})["key_down"] is False
+    machine.feed(KeyEvent(KEY_PRESS, "Control_R", 20.0))
+    assert [action.command for action in machine.tick(21.0)] == ["start"]
+
+
+def test_the_key_records_again_once_the_step_is_left(tmp_path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    press = {"command": "start", "mode": "dictation", "source": "hotkey"}
+    instance.handle({"command": "setup_live", "key": True})
+    assert instance.handle(press).get("trying")
+    # A click on a button of Talkies' own is not the key being tried.
+    assert instance.handle({"command": "start", "mode": "note"})["ok"]
+    instance.handle({"command": "cancel"})
+    instance.first_run._trying_until = time.monotonic() - 1
+    assert instance.handle(press)["ok"] and instance.active is not None
+    instance.handle({"command": "cancel"})
+
+
+def stand_in(**listener) -> SimpleNamespace:
+    calls: list[int] = []
+    return SimpleNamespace(
+        config=SimpleNamespace(behavior=SimpleNamespace(hold_hotkey=True)),
+        active=None,
+        hotkeys=SimpleNamespace(**{"running": False, **listener}),
+        listen_again=lambda: calls.append(1),
+        calls=calls,
+    )
+
+
+def test_the_talk_key_comes_back_when_it_is_allowed() -> None:
+    allowed = [False, False]
+    talkies = stand_in()
+    recovery = first_run.TalkKeyRecovery(lambda: tuple(allowed))
+    for now in range(0, 40, 4):  # nothing allowed: nothing to try
+        assert recovery.check(talkies, now) is False
+    allowed[0] = True
+    assert recovery.check(talkies, 38) is False  # looked a moment ago
+    assert recovery.check(talkies, 44) is True
+    assert recovery.check(talkies, 48) is False  # tried once with this, not again and again
+    assert recovery.needs_restart is False  # the other permission may be what it wants
+    allowed[1] = True
+    assert recovery.check(talkies, 52) is True
+    assert recovery.check(talkies, 56) is False
+    assert recovery.needs_restart is True  # all allowed and still no key: only a new process
+    talkies.hotkeys = SimpleNamespace(running=True)
+    recovery.check(talkies, 60)
+    assert recovery.needs_restart is False
+    assert len(talkies.calls) == 2
+
+
+def test_the_lesser_listener_is_replaced_once_accessibility_is_allowed() -> None:
+    allowed = [False, True]
+    talkies = stand_in(running=True, tap_listen_only=True)
+    recovery = first_run.TalkKeyRecovery(lambda: tuple(allowed))
+    assert recovery.check(talkies, 0) is False
+    allowed[0] = True
+    assert recovery.check(talkies, 4) is True
+
+
+def test_recovery_leaves_a_recording_and_a_choice_alone() -> None:
+    talkies = stand_in()
+    allowed = [False]
+    recovery = first_run.TalkKeyRecovery(lambda: tuple(allowed))
+    recovery.check(talkies, 0)
+    allowed[0] = True
+    talkies.active = object()
+    assert recovery.check(talkies, 4) is False
+    talkies.active = None
+    talkies.config.behavior.hold_hotkey = False  # turned off in Settings
+    assert recovery.check(talkies, 8) is False
+    xorg = first_run.TalkKeyRecovery(lambda: ())
+    assert xorg.check(stand_in(), 0) is False and xorg.needs_restart is False
+    assert talkies.calls == []
+
+
+# --- how far the user got ----------------------------------------------------------------------
+
+
+def test_progress_is_kept_and_only_for_steps_there_are(tmp_path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    monkeypatch.setattr(first_run, "IS_MACOS", False)
+    monkeypatch.setenv("XDG_SESSION_TYPE", "x11")
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    status = instance.handle({"command": "setup_status"})
+    assert status["state"] == "" and status["steps"] == [] and status["access"] == []
+    instance.handle({"command": "setup_mark", "state": "started"})
+    instance.handle({"command": "setup_mark", "step": "try"})
+    assert instance.handle({"command": "setup_mark", "step": "microphone"})["steps"] == [
+        "microphone",
+        "try",
+    ]
+    assert instance.handle({"command": "setup_mark", "step": "rm"})["ok"] is False
+    assert instance.handle({"command": "setup_mark", "state": "over"})["ok"] is False
+    again = first_run.Progress()  # after a restart
+    assert again.read() == {"state": "started", "steps": ["microphone", "try"]}
+    assert again.path.stat().st_mode & 0o777 == 0o600
+
+
+@pytest.mark.parametrize("kept", ["", "[]", '{"state": 4, "steps": "all"}', "not json"])
+def test_a_damaged_progress_file_starts_afresh(kept: str) -> None:
+    state_dir().mkdir(parents=True, exist_ok=True)
+    progress = first_run.Progress()
+    progress.path.write_text(kept)
+    assert progress.read() == {"state": "", "steps": []}
+    assert progress.mark(step="key")["steps"] == ["key"]
+    assert json.loads(progress.path.read_text())["steps"] == ["key"]
+
+
+def test_wayland_says_which_of_its_two_things_is_missing(tmp_path, monkeypatch) -> None:
+    from talkies import evdev_keys, wayland
+
+    instance = service(tmp_path, monkeypatch)
+    monkeypatch.setattr(first_run, "IS_MACOS", False)
+    monkeypatch.setattr(wayland, "session_type", lambda env=None: wayland.WAYLAND)
+    monkeypatch.setattr(evdev_keys, "readable_keyboards", lambda paths=None: [])
+    monkeypatch.setattr(wayland, "listed_in_input_group", lambda: True)
+    monkeypatch.setattr(wayland, "portal_status", lambda: {"ok": True, "session": True})
+    keyboards, paste = instance.handle({"command": "setup_status"})["access"]
+    assert keyboards["state"] == "needed" and keyboards["log_in_again"] is True
+    assert keyboards["command"] == wayland.INPUT_GROUP_COMMAND
+    assert paste["state"] == "allowed"
+    monkeypatch.setattr(evdev_keys, "readable_keyboards", lambda paths=None: ["/dev/input/e1"])
+    monkeypatch.setattr(wayland, "portal_status", lambda: {"ok": False, "error": "refused"})
+    keyboards, paste = instance.handle({"command": "setup_status"})["access"]
+    assert keyboards["state"] == "allowed" and keyboards["log_in_again"] is False
+    assert paste["state"] == "needed" and paste["error"] == "refused"
+
+
+def test_a_restart_waits_for_what_is_under_way(tmp_path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    restart = {"command": "restart_service"}
+    assert instance.handle({"command": "start", "mode": "note"})["ok"]
+    assert "recording" in instance.handle(restart)["error"]
+    instance.handle({"command": "cancel"})
+    instance._separating.add(7)
+    assert "meeting" in instance.handle(restart)["error"]
+    assert instance.restart_requested is False
+    instance._separating.clear()
+    assert instance.handle(restart)["ok"] and instance.restart_requested
+
+
+def test_every_command_of_the_page_has_a_function() -> None:
+    asked = {*window_home.READS.values(), *(command for command, _ in window_home.WRITES.values())}
+    assert asked == set(window_home.COMMANDS)
+
+
+def test_the_page_reaches_them_with_its_key_and_only_the_fields_they_take(
+    tmp_path, monkeypatch
+) -> None:
+    from test_dashboard import TOKEN, _read_json, _send_json
+
+    from talkies.dashboard import start_dashboard
+
+    instance = service(tmp_path, monkeypatch)
+    asked: list[dict] = []
+    handled = instance.handle
+    monkeypatch.setattr(
+        instance, "handle", lambda request: asked.append(request) or handled(request)
+    )
+    window = start_dashboard(instance, port=0, token=TOKEN)
+    try:
+        assert _read_json(f"{window.url}api/home")["decisions"] == []
+        live = _send_json(f"{window.url}api/setup/live", "POST", {"key": True, "mode": "note"})
+        assert live["key_down"] is False
+        assert asked[-1] == {"command": "setup_live", "key": True}
+        with pytest.raises(HTTPError) as refused:
+            _send_json(f"{window.url}api/retention", "POST", {"preset": "none of these"})
+        assert refused.value.code == 400
+        with pytest.raises(HTTPError) as refused:
+            _send_json(f"{window.url}api/setup/restart", "POST", {}, {"X-Talkies-Token": "wrong"})
+        assert refused.value.code in (401, 403) and instance.restart_requested is False
+    finally:
+        window.shutdown()

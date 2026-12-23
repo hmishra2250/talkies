@@ -47,6 +47,7 @@ from . import (
     speech_model,
     systap,
     wayland,
+    window_home,
 )
 from . import brief as briefs
 from . import chat as meeting_chat
@@ -98,6 +99,7 @@ from .config import (
     write_dashboard_token,
 )
 from .dashboard import DashboardHandle, start_dashboard
+from .first_run import FirstRun
 from .hotkeys import HotkeyListener, XInputHotkeyListener
 from .ics import Event
 from .injector import (
@@ -954,6 +956,12 @@ class TalkiesService:
         self._ranking = threading.Lock()
         # The daemon's: turns the hold-key listener on or off (Settings, behavior.hold_hotkey).
         self.hold_hotkey_changed: Callable[[bool], None] | None = None
+        # The daemon's too: listen for the talk key afresh, once what it needs is allowed.
+        self.listen_again: Callable[[], None] | None = None
+        # The setup page and Home (first_run.py, window_home.py); the daemon starts itself
+        # again when the page asks (a permission macOS gives only to a new process).
+        self.first_run = FirstRun(self)
+        self.restart_requested = False
         # Dictionary entries suggested by fixes made where a dictation was pasted (field_watch.py),
         # waiting for the user: {"heard", "written", "transcript_id", "app"}. Memory only.
         self._learned: list[dict[str, Any]] = []
@@ -1446,6 +1454,7 @@ class TalkiesService:
                 raise ValueError(f"No transform called {transform}")
         if self.active:
             raise RuntimeError(f"Already recording a {self.active.mode}")
+        self.first_run.meter.stop()  # setup's level bar lets go of the microphone
         if self._speech_pending:
             self._apply_speech_change()  # chosen while the last recording was under way
         if self.config.audio.recorder != self._recorder_for:
@@ -7221,6 +7230,11 @@ class TalkiesService:
             return self.status()
         if command == "open_permissions":
             return open_permissions()
+        if command in window_home.COMMANDS:
+            return window_home.run(self, request)
+        if self.first_run.trying_key(request):
+            # Setup's talk key step: the keycap on the page answers the press, nothing records.
+            return {"ok": False, "error": "Trying the talk key", "trying": True}
         if command == "reset_pill":
             # Settings' Reset: the pill forgets where it was dragged to (a pill that is up moves).
             reset_pill_position()
@@ -7713,6 +7727,7 @@ class Daemon:
             self.dashboard.shutdown()
             self.dashboard = None
         self.service.shadow.close()  # llama-server, if the shadow cleanup started it
+        self.service.first_run.close()
         stop_overlay()
 
     def _pill_action(self, action: str) -> None:
@@ -7729,21 +7744,22 @@ class Daemon:
             daemon=True,
         ).start()
 
-    def _hold_hotkey_changed(self, _on: bool) -> None:
-        """Start the hold-key listener, or stop it, as behavior.hold_hotkey now says."""
+    def _hold_hotkey_changed(self, _on: bool, *, ask: bool = True) -> None:
+        """Start the hold-key listener, or stop it, as behavior.hold_hotkey now says. ``ask``:
+        macOS may show its dialogs for what is still missing."""
 
         if self.hotkeys:
             self.hotkeys.stop()
             self.hotkeys = None
             self.service.hotkeys = None
-        self.hotkeys = self._create_hotkey_listener()
+        self.hotkeys = self._create_hotkey_listener(ask=ask)
         if self.hotkeys:
             self.service.hotkeys = self.hotkeys
             # Transforms' shortcuts, on whichever listener this is (Mac tap, X11, evdev).
             self.service._apply_transform_keys()
             self.hotkeys.start()
 
-    def _create_hotkey_listener(self) -> HotkeyListener | None:
+    def _create_hotkey_listener(self, *, ask: bool = True) -> HotkeyListener | None:
         behavior = self.service.config.behavior
         if not behavior.hold_hotkey:
             return None
@@ -7799,7 +7815,7 @@ class Daemon:
             from .macos import MacHotkeyListener, permissions
 
             # Ask at startup, but not after an idle recycle: the answer has not changed.
-            granted = permissions(prompt=not os.environ.get("TALKIES_RECYCLED"))
+            granted = permissions(prompt=ask and not os.environ.get("TALKIES_RECYCLED"))
             missing = [name for name, ok in granted.items() if not ok]
             if missing:
                 LOG.warning("Missing macOS permissions: %s", ", ".join(missing))
@@ -7903,6 +7919,7 @@ class Daemon:
                 target=_open_wayland_portal, name="talkies-wayland-portal", daemon=True
             ).start()
         self.service.hold_hotkey_changed = self._hold_hotkey_changed
+        self.service.listen_again = functools.partial(self._hold_hotkey_changed, True, ask=False)
         self._hold_hotkey_changed(True)
         try:
             token = self._dashboard_token()
@@ -7942,8 +7959,16 @@ class Daemon:
                     self.service.check_recording()
                 except Exception:
                     LOG.exception("Checking the recording failed")
-                if self.service.should_recycle_model():
-                    LOG.info("Recycling idle daemon to release speech model memory")
+                try:
+                    self.service.first_run.recovery.check(self.service)
+                except Exception:
+                    LOG.exception("Listening for the talk key again failed")
+                if self.service.restart_requested or self.service.should_recycle_model():
+                    LOG.info(
+                        "Restarting, asked for in setup"
+                        if self.service.restart_requested
+                        else "Recycling idle daemon to release speech model memory"
+                    )
                     self._stop_companions()
                     self.server.close()
                     path.unlink(missing_ok=True)

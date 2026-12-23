@@ -19,7 +19,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
-from . import cleanup, gnome_window, notefile, retention, shadow
+from . import cleanup, gnome_window, notefile, retention, shadow, window_home
 from .calendars import masked
 from .config import option_values, switch_values
 from .llm import notes_providers
@@ -1076,6 +1076,12 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                 settings = self.server.context.update_named_transform(self._read_json())
                 self._send_json({"ok": True, "settings": settings})
                 return
+            if parsed.path in window_home.WRITES:
+                command, fields = window_home.WRITES[parsed.path]
+                payload = self._read_json() if self._has_body() else {}
+                request = {"command": command, **{k: payload[k] for k in fields if k in payload}}
+                self._send_json(self.server.context.command(request))
+                return
             if parsed.path in MEETING_COMMANDS:
                 payload = self._read_json(
                     MAX_NOTES_BODY_BYTES if parsed.path == "/api/meeting/notes" else MAX_BODY_BYTES
@@ -1283,6 +1289,9 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
 
     def _handle_api_get(self, path: str, query: dict[str, list[str]]) -> None:
         context = self.server.context
+        if path in window_home.READS:
+            self._send_json(context.command({"command": window_home.READS[path]}))
+            return
         if path == "/api/notes-model":
             self._send_json(self.server.context.command({"command": "notes_model"}))
             return

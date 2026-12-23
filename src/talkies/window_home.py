@@ -1,0 +1,130 @@
+"""The requests behind Home and first-run setup: the dashboard's paths and what each one does.
+
+They are here rather than in the daemon's long list of commands because they belong together and
+to one page. The daemon asks ``run`` for a command it finds in ``COMMANDS``, outside its lock on
+recordings: none of these starts one, and setup must answer while the first is being transcribed.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable
+from typing import Any
+
+from . import brief, meeting_recall, retention
+
+# What the page asks for: path -> daemon command.
+READS = {
+    "/api/setup": "setup_status",
+    "/api/home": "home_recall",
+}
+# What it does: path -> (daemon command, the body's fields that are passed on).
+WRITES = {
+    # {"step"} was gone through, or {"state": "started" | "done"}.
+    "/api/setup": ("setup_mark", ("step", "state")),
+    # The talk key and the microphone's level now ({"meter": true} opens the microphone).
+    "/api/setup/live": ("setup_live", ("meter", "key", "words")),
+    "/api/setup/paste": ("setup_ask_to_paste", ()),
+    "/api/setup/restart": ("restart_service", ()),
+    # What to keep: {"preset", "days"}, or one kind's days ({"setting", "days"}), and
+    # {"confirmed"} once told what it deletes now.
+    "/api/retention": ("set_retention", ("preset", "setting", "days", "confirmed")),
+    # An action item on Home, ticked or not: {"meeting_id", "text", "done"}.
+    "/api/home/action": ("tick_action", ("meeting_id", "text", "done")),
+}
+MEETINGS_READ = 60
+
+
+def _setup_status(service: Any, _request: dict[str, Any]) -> dict[str, Any]:
+    return service.first_run.status()
+
+
+def _setup_mark(service: Any, request: dict[str, Any]) -> dict[str, Any]:
+    step, state = request.get("step"), request.get("state")
+    return {
+        "ok": True,
+        **service.first_run.progress.mark(
+            step=str(step) if step else None, state=str(state) if state else None
+        ),
+    }
+
+
+def _setup_live(service: Any, request: dict[str, Any]) -> dict[str, Any]:
+    return service.first_run.live(
+        meter=request.get("meter") is True,
+        key=request.get("key") is True,
+        words=request.get("words") is True,
+    )
+
+
+def _ask_to_paste(service: Any, _request: dict[str, Any]) -> dict[str, Any]:
+    return service.first_run.ask_to_paste()
+
+
+def _restart(service: Any, _request: dict[str, Any]) -> dict[str, Any]:
+    if service.active or service._operation_lock.locked():
+        raise ValueError("Talkies is recording or transcribing: restart it when that’s done")
+    if service.download.running:
+        raise ValueError("The speech model is still downloading: restart Talkies when it’s here")
+    if service._writing_up or service._separating:
+        raise ValueError("Talkies is still working on a meeting: restart it when that’s done")
+    service.restart_requested = True
+    return {"ok": True}
+
+
+def _set_retention(service: Any, request: dict[str, Any]) -> dict[str, Any]:
+    setting = str(request.get("setting") or "")
+    days = request.get("days", retention.DEFAULT_DAYS)
+    preset = str(request.get("preset") or "")
+    result = retention.save(
+        retention.one_setting(setting, days) if setting else retention.settings_for(preset, days),
+        store=service.store,
+        behavior=service.config.behavior,
+        set_option=service.set_option,
+        confirmed=request.get("confirmed") is True,
+    )
+    if result["saved"] and not setting:
+        service.first_run.progress.mark(step="keep")
+    return {"ok": True, **result, "retention": retention.current(service.config.behavior)}
+
+
+def _home_recall(service: Any, _request: dict[str, Any]) -> dict[str, Any]:
+    rows = service.store.search(limit=MEETINGS_READ, mode="meeting", include_private=False)
+    return {"ok": True, **meeting_recall.recall(rows)}
+
+
+def _tick_action(service: Any, request: dict[str, Any]) -> dict[str, Any]:
+    meeting_id = int(request.get("meeting_id") or 0)
+    text = str(request.get("text") or "").strip()
+    done = request.get("done", True) is not False
+    row = service.store.get(meeting_id)
+    if row is None or row.get("mode") != "meeting":
+        raise ValueError("That meeting is no longer in History")
+    if meeting_id in service._writing_up:
+        raise ValueError("Talkies is writing this meeting up: try again when that’s done")
+    metadata = json.loads(str(row.get("metadata_json") or "{}"))
+    summary = brief.tick(str(metadata.get("summary") or ""), text, done)
+    if summary is None:
+        raise ValueError("Its write-up has changed since: open the meeting to see it")
+    service.store.update_metadata(meeting_id, {"summary": summary})
+    note_error = service._sync_note(meeting_id)
+    return {"ok": True, "done": done, **({"note_error": note_error} if note_error else {})}
+
+
+COMMANDS: dict[str, Callable[[Any, dict[str, Any]], dict[str, Any]]] = {
+    "setup_status": _setup_status,
+    "setup_mark": _setup_mark,
+    "setup_live": _setup_live,
+    "setup_ask_to_paste": _ask_to_paste,
+    "restart_service": _restart,
+    "set_retention": _set_retention,
+    "home_recall": _home_recall,
+    "tick_action": _tick_action,
+}
+
+
+def run(service: Any, request: dict[str, Any]) -> dict[str, Any]:
+    try:
+        return COMMANDS[str(request["command"])](service, request)
+    except (ValueError, TypeError, RuntimeError, OSError) as exc:
+        return {"ok": False, "error": str(exc)}

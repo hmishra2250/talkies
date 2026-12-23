@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from datetime import datetime, timedelta
 
+from test_service import service
+
 from talkies import brief, meeting_recall
 
 NOW = datetime(2026, 12, 10, 12, 0).astimezone()
@@ -94,3 +96,31 @@ def test_only_an_action_item_can_be_ticked() -> None:
     assert brief.tick(SUMMARY, "Ship the beta on Friday") is None
     assert brief.tick(SUMMARY, "Something else") is None
     assert brief.tick("Next steps: Cy calls the venue\n", "Cy calls the venue") is None  # no bullet
+
+
+def test_ticking_on_home_reaches_the_meeting_and_its_note(tmp_path, monkeypatch) -> None:
+    from talkies.store import write_note
+
+    instance = service(tmp_path, monkeypatch)
+    started = datetime.now().astimezone()
+    note = write_note("meeting", "We talked.", None, started)
+    item = instance.store.save(
+        mode="meeting",
+        text="We talked.",
+        audio_path=None,
+        note_path=note,
+        metadata={"summary": SUMMARY},
+        status="saved",
+    )
+    shown = instance.handle({"command": "home_recall"})
+    assert texts(shown["actions"]) == ["Ana: send the pricing draft"]
+    tick = {"command": "tick_action", "meeting_id": item, "text": shown["actions"][0]["text"]}
+    assert instance.handle(tick) == {"ok": True, "done": True}
+    assert instance.handle({"command": "home_recall"})["actions"] == []
+    assert "- [x] Ana: send the pricing draft" in note.read_text()
+    assert instance.handle({**tick, "done": False})["ok"]  # Undo
+    assert texts(instance.handle({"command": "home_recall"})["actions"]) == [tick["text"]]
+    assert instance.handle({**tick, "text": "Nothing like it"})["ok"] is False
+    assert instance.handle({**tick, "meeting_id": 999})["ok"] is False
+    instance._writing_up.add(item)
+    assert "writing this meeting up" in instance.handle(tick)["error"]

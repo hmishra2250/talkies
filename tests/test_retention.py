@@ -6,9 +6,10 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
+from test_service import service
 
 from talkies import notefile, retention
-from talkies.config import BehaviorConfig
+from talkies.config import BehaviorConfig, load_config
 from talkies.store import TranscriptStore, write_note
 
 
@@ -55,6 +56,48 @@ def test_a_preset_is_its_settings_and_reads_back_as_itself(preset, days, audio, 
         assert now["days"] == 7
     behavior.keep_note_audio = not behavior.keep_note_audio
     assert retention.current(behavior)["preset"] == "custom"
+
+
+@pytest.mark.parametrize(
+    ("preset", "days"),
+    [("everythin", 30), ("", 30), ("audio_days", 0), ("audio_days", True), ("audio_days", "7")],
+)
+def test_a_choice_that_is_not_one_changes_nothing(tmp_path, monkeypatch, preset, days) -> None:
+    instance = service(tmp_path, monkeypatch)
+    before = retention.current(instance.config.behavior)
+    reply = instance.handle({"command": "set_retention", "preset": preset, "days": days})
+    assert reply["ok"] is False
+    assert retention.current(instance.config.behavior) == before
+    assert instance.first_run.progress.read()["steps"] == []
+
+
+def test_a_preset_is_saved_to_config_and_remembered_as_chosen(tmp_path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    reply = instance.handle({"command": "set_retention", "preset": "audio_days", "days": 90})
+    assert reply["ok"] and reply["saved"] and reply["retention"]["preset"] == "audio_days"
+    behavior = load_config().behavior
+    assert behavior.meeting_audio_retention_days == behavior.note_audio_retention_days == 90
+    assert behavior.dictation_audio_retention_days == 90
+    assert instance.first_run.progress.read()["steps"] == ["keep"]
+    assert instance.handle({"command": "set_retention", "preset": "text_only"})["saved"]
+    assert load_config().behavior.keep_meeting_audio is False
+    assert load_config().behavior.meeting_audio_retention_days == 90  # said when old audio goes
+
+
+def test_deleting_audio_already_saved_is_asked_about_first(tmp_path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    old = saved(instance.store, tmp_path / "audio", "meeting", 40)
+    new = saved(instance.store, tmp_path / "audio", "meeting", 2)
+    wanted = {"command": "set_retention", "preset": "audio_days", "days": 30}
+    reply = instance.handle(wanted)
+    assert reply["ok"] and reply["saved"] is False and reply["deletes"] == 1
+    assert instance.config.behavior.meeting_audio_retention_days == 0
+    instance._prune_audio()
+    assert audio_of(instance.store, old)
+    assert instance.handle({**wanted, "confirmed": True})["saved"]
+    instance.prune_audio_if_due()  # the service's loop, in a moment
+    assert audio_of(instance.store, old) is None and audio_of(instance.store, new)
+    assert instance.store.get(old)["text"] == "Tea at four."
 
 
 def test_pruning_keeps_what_is_failed_busy_or_of_another_kind(tmp_path) -> None:
