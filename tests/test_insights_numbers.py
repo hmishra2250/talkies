@@ -161,12 +161,16 @@ INSIGHTS = {
     "wpm": 120,
     "previous_wpm": None,
     "saved_minutes": 2.0,
+    "seconds": 60,
+    "failed": 0,
+    "bars": [{"from": "2026-12-06", "to": "2026-12-06", "words": 120, "dictations": 1, "notes": 0}],
     "daily": [{"date": "2026-12-06", "words": 120}],
     "weekly": [{"start": "2026-11-30", "words": 120, "wpm": 120, "fixed_pct": 0}],
     "apps": [],
     "hours": [[0] * 12 for _ in range(7)],
     "streak": {"current": 1, "longest": 1, "active_days": 1},
 }
+SAID = "You talked for 1 min. Typing your dictations at {} words a minute would have taken {}."
 
 
 @needs_node
@@ -210,12 +214,12 @@ return {{ before, after, sent: H.sent("/api/options").map((r) => r.body),
     )
     assert result["before"] == {
         "chosen": "40",
-        "lead": "Dictating at 120 wpm saved about 2 min over typing at 40 wpm.",
+        "lead": SAID.format(40, "3 min"),
     }
     assert result["sent"] == [{"key": "typing_wpm", "value": 60}]
     assert result["after"] == {
         "chosen": "60",
-        "lead": "Dictating at 120 wpm saved about 1 min over typing at 60 wpm.",
+        "lead": SAID.format(60, "2 min"),
     }
     assert result["settings"] == "60"
-    assert result["elsewhere"].endswith("over typing at 80 wpm."), result
+    assert "at 80 words a minute" in result["elsewhere"], result

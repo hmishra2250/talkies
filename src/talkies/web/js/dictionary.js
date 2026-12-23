@@ -71,6 +71,7 @@ async function loadMisspelled() {
     S.misspelledLoading = false;
   }
   if (S.page === "dictionary") updateMisspelled();
+  else if (S.page === "insights") updatePage();
 }
 
 async function answerMisspelled(payload, done) {
@@ -83,6 +84,7 @@ async function answerMisspelled(payload, done) {
     showToast(error.message);
   }
   if (S.page === "dictionary") updateDictionary();
+  else if (S.page === "insights") updatePage();
 }
 
 function updateMisspelled() {

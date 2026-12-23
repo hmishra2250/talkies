@@ -23,10 +23,7 @@ function writeUpRow(id, { live = false, privateOnly = false } = {}) {
   const handoff = privateOnly ? "" : [["claude", "Claude"], ["chatgpt", "ChatGPT"]]
     .map(([key, label]) => `<button type="button" class="btn" data-action="write-up" data-with="${key}"${at}>${label}</button>`)
     .join("");
-  const hint = S.notesModel || privateOnly
-    ? ""
-    : live ? "" : `<p class="note" style="margin:8px 0 0">To write notes without leaving ${where()}, run Ollama or LM Studio.</p>`;
-  return `<div class="writeup"><span class="note">Write up</span>${select}<span class="note">notes with</span>${local}${handoff}</div>${hint}`;
+  return `<div class="writeup"><span class="note">Write up</span>${select}<span class="note">notes with</span>${local}${handoff}</div>`;
 }
 
 /* Notes can be written up without the meeting leaving this computer. */

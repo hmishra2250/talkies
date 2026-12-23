@@ -19,7 +19,7 @@ function chatKey(target) {
 function chatPanel(target, heading) {
   S.chatTarget = target;
   const box = `<div class="chat" data-region="chat" aria-live="polite"></div>`;
-  return heading ? `<div class="sh"><h2>${heading}</h2></div><div class="grp pad">${box}</div>` : `<div class="sect">Chat about it</div>${box}`;
+  return heading ? `<div data-region="chat-panel"><div class="sh"><h2>${heading}</h2></div><div class="grp pad">${box}</div></div>` : `<div class="sect">Chat about it</div>${box}`;
 }
 
 // The question being typed, and whether it had the cursor, before the page is drawn again.
@@ -28,19 +28,13 @@ function chatFocus() {
   return box ? { start: box.selectionStart, end: box.selectionEnd } : null;
 }
 
-// Nobody can answer: what to do about it, in the window's own words, since the service's always
-// call the page Settings. Its reason for a private meeting names no page and is shown as it is.
-function chatNobody(shown) {
-  if (!shown.unavailable || shown.private) return shown.unavailable || "";
-  const page = pageLabel("settings");
-  return (S.settings?.notes_provider || "local") === "local"
-    ? `To chat about a meeting, run Ollama or LM Studio on ${where()}, or choose Claude Code or Codex for meeting notes in ${page}.`
-    : `The CLI chosen for meeting notes isn’t installed. Choose another in ${page} to chat about meetings.`;
-}
+// Nobody can answer a meeting's chat. For a private one the service says why, as only a model on
+// this computer may; for any other the line and its button do (answerers.js).
+const chatNeeds = () => Boolean(S.chat.unavailable) && !S.chat.private && nobodyAnswers();
 
 function chatWho() {
   const c = S.chat;
-  if (c.unavailable) return c.unavailable;
+  if (c.unavailable) return chatNeeds() ? "" : c.unavailable;
   const model = c.model;
   if (!model) return "";
   if (model.cloud) return `Answered by ${model.server || model.model}. The transcript, your notes and your questions go to ${model.destination}.${c.history_note ? ` ${c.history_note}` : ""}`;
@@ -80,6 +74,7 @@ function chatHtml() {
       ? `<span class="acts" style="margin:0"><span class="note" style="margin:0">Delete this chat${c.model?.cloud ? `, and ${esc(c.model.server)}’s copy of it` : ""}?</span><button type="button" class="btn" data-action="chat-clear-yes">Delete</button><button type="button" class="btn" data-action="chat-clear-no">Keep</button></span>`
       : `<button type="button" class="link" data-action="chat-clear">Clear chat</button>`
     : "";
+  if (chatNeeds()) parts.push(needModel());
   if (who || clear) parts.push(`<div class="chat-foot"><span class="note" style="margin:0">${esc(who)}</span>${clear}</div>`);
   return parts.join("");
 }
@@ -102,6 +97,10 @@ function updateChat(focus = null) {
   } else if (S.chat.loaded && !S.chat.busy && Date.now() - S.chat.loadedAt > (S.chat.unavailable || S.chat.private ? 5000 : 15000)) {
     loadChat(); // made private (or not) elsewhere, or a local model started: who answers now
   }
+  // The Meetings page says it once, where its own question would be asked.
+  const panel = region("chat-panel");
+  const asks = region("ask-panel");
+  if (panel) panel.hidden = chatNeeds() && !S.chat.thread?.messages?.length && Boolean(asks && !asks.hidden) && askNeeds();
   const html = chatHtml();
   const same = box.dataset.html === html && box.dataset.key === key;
   if (same && !focus) return;
@@ -149,7 +148,7 @@ async function loadChat() {
       consent: shown.consent || "",
       consentFor: shown.consent ? shown.provider || "" : S.chat.consentFor,
       history_note: shown.history_note || "",
-      unavailable: chatNobody(shown),
+      unavailable: shown.unavailable || "",
       private: Boolean(shown.private),
     });
     // Asked in another window, or before this one was opened: follow it until it is answered.

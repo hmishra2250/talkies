@@ -15,6 +15,15 @@
   font-style: normal;
   font-display: block;
 }
+/* The text font's zero has a slash, which reads as code in a sentence: this one is plain. */
+@font-face {
+  font-family: "Atkinson Hyperlegible Next";
+  src: url("fonts/FunnelDisplay.ttf") format("truetype");
+  font-weight: 200 800;
+  font-style: normal;
+  font-display: block;
+  unicode-range: U+0030;
+}
 @font-face {
   font-family: "Funnel Display";
   src: url("fonts/FunnelDisplay.ttf") format("truetype");
@@ -1408,3 +1417,85 @@ html[data-skin="gnome"] .move-left summary .s { font-size: 13px; }
 .nav-item.end { order: 2; }
 .sidebar:has(.side-foot:not([hidden])) .nav-item.end { margin-top: 0; }
 .side-foot[hidden] { display: none; }
+
+/* A key inside a button, or a field: smaller than one in a line of text. */
+kbd.k { min-width: 18px; height: 18px; padding: 0 5px; margin-left: 2px; border-radius: 5px; font-size: 11px; line-height: 18px; font-weight: 500; color: inherit; background: color-mix(in srgb, currentColor 9%, transparent); box-shadow: none; }
+.btn:has(> kbd.k) { padding-right: 6px; }
+html[data-skin="gnome"] .btn:has(> kbd.k) { padding-right: 9px; }
+.sh .link { line-height: 16px; }
+.sh-links { display: inline-flex; align-items: baseline; gap: 16px; }
+
+/* Home's first line, and the talk key small beside it. */
+.home-head { min-height: 38px; }
+.home-head .big:last-child { margin-bottom: 0; }
+.hold { margin: 0; height: 38px; display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink2); white-space: nowrap; }
+.mid { margin: 0 0 4px; font: 600 20px/26px var(--f-disp); letter-spacing: -0.01em; text-wrap: balance; }
+.grp.next { margin-top: 20px; }
+.home-acts { margin-top: 16px; }
+.owe { display: block; margin: 12px 0 0; padding: 0; border: 0; background: none; text-align: left; font-size: 15px; line-height: 22px; font-weight: var(--ui-strong); color: var(--ink1); text-wrap: pretty; }
+.owe:hover { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+.lost-dot { width: 8px; height: 8px; margin: 0 2px; border-radius: 50%; background: var(--danger); }
+
+/* To-dos and dictations side by side; one alone takes the width. */
+.home-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 20px; }
+.home-two:has(> div:empty) { grid-template-columns: minmax(0, 1fr); }
+.home-two > div:empty { display: none; }
+@media (max-width: 760px) { .home-two { grid-template-columns: minmax(0, 1fr); } }
+.mem .check + .mem-b { margin-left: 4px; padding-left: 8px; } /* room to hit the box, not the meeting */
+.said .mem { align-items: center; }
+.said .mem-b { min-width: 0; }
+.memory .say { text-wrap: pretty; }
+.said .say { -webkit-line-clamp: 4; } /* cut at a word before it comes to that (firstWords) */
+.copy-b { flex: none; min-width: 86px; justify-content: center; margin: 0 12px 0 4px; }
+.starts { margin-top: 28px; }
+.starts .askq { position: relative; }
+.starts .askq .field { padding-right: 34px; }
+.starts .askq kbd.in { position: absolute; right: 62px; pointer-events: none; color: var(--ink2); }
+.starts .askq .field:focus ~ kbd.in { visibility: hidden; }
+[data-region="home-decided"] > .sh:first-child { margin-top: 28px; }
+.decided .mem-b { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; }
+.decided .app-n { flex: none; margin: 0; }
+
+/* Nobody can answer: one line and the way out. */
+.need { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; color: var(--ink2); }
+.need-grp { margin: 20px 0 28px; padding: 12px 16px; }
+.need-grp .need { justify-content: space-between; }
+.sheet { width: min(480px, calc(100vw - 32px)); max-height: calc(100vh - 48px); overflow: auto; margin: auto; padding: 24px; border: 0; border-radius: 18px; color: var(--ink1); background: var(--flat); box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.18), 0 24px 60px -16px rgba(0, 0, 0, 0.45); }
+.sheet::backdrop { background: rgba(10, 24, 26, 0.32); }
+.sheet[open] { animation: fade-in var(--t-sel) var(--ease); }
+.sheet h2 { margin: 0 0 4px; font: 600 20px/26px var(--f-disp); letter-spacing: -0.01em; }
+.sheet h3 { margin: 20px 0 8px; font-size: 13px; line-height: 16px; font-weight: var(--ui-strong); }
+.sheet .lead { font-size: 13px; line-height: 18px; }
+.sheet .sheet-end { margin-top: 20px; justify-content: flex-end; }
+
+/* Insights. */
+.ins-range { display: flex; justify-content: flex-end; margin-bottom: 16px; }
+.fix-first { padding: 20px; margin-bottom: 32px; }
+.fix-first .acts { margin-top: 16px; }
+.fix-first .acts .link { margin-left: auto; }
+.heard-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.heard-as { display: inline-flex; align-items: baseline; gap: 8px; height: 28px; padding: 0 10px; border: 0; border-radius: 8px; background: var(--hover); color: var(--ink1); font-size: 14px; line-height: 28px; white-space: nowrap; }
+.heard-as b { font-size: 12px; font-weight: 400; color: var(--ink2); font-variant-numeric: tabular-nums; }
+.heard-as:hover { background: var(--sel); }
+.num { padding: 0; border: 0; background: none; font: inherit; letter-spacing: inherit; color: inherit; text-decoration: underline 1.5px var(--hair); text-underline-offset: 0.16em; }
+.num:hover { text-decoration-color: currentColor; }
+.ch { display: grid; grid-template-columns: 40px minmax(0, 1fr); grid-template-rows: 150px auto; column-gap: 8px; padding: 20px 16px 12px 12px; }
+.ch-y { position: relative; grid-column: 1 / -1; grid-row: 1; }
+.ch-y span { position: absolute; left: 48px; right: 0; border-top: 1px solid var(--hair); }
+.ch-y b { position: absolute; left: -48px; top: -8px; width: 40px; text-align: right; font-size: 11px; line-height: 14px; font-weight: 400; color: var(--ink2); font-variant-numeric: tabular-nums; }
+.ch-p, .ch-x { grid-column: 2; display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); }
+.ch-p { grid-row: 1; position: relative; }
+.ch-b { display: flex; align-items: flex-end; justify-content: center; height: 100%; padding: 0 max(1px, 8%); border: 0; border-radius: 4px; background: none; }
+.ch-b i { display: block; width: 100%; max-width: 44px; border-radius: 4px 4px 0 0; background: var(--barNow); transition: background-color var(--t-press) var(--ease); }
+.ch-b:hover, .ch-b:focus-visible { background: var(--hover); }
+.ch-p:has(.ch-b:hover) .ch-b:not(:hover) i, .ch-p:has(.ch-b:focus-visible) .ch-b:not(:focus-visible, :hover) i { background: color-mix(in srgb, var(--barNow) 55%, transparent); }
+.ch-x { margin-top: 6px; font-size: 11px; line-height: 14px; color: var(--ink2); font-variant-numeric: tabular-nums; }
+.ch-x span { display: flex; justify-content: center; white-space: nowrap; overflow: visible; }
+.apps { padding: 6px 0; }
+.app-r { display: grid; grid-template-columns: 132px minmax(0, 1fr) 52px; gap: 12px; align-items: center; width: 100%; height: 32px; padding: 0 16px; border: 0; background: none; color: inherit; text-align: left; }
+button.app-r:hover { background: var(--hover); }
+.app-r .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.app-r .tr i { display: block; height: 8px; min-width: 4px; border-radius: 4px; background: var(--barNow); }
+.app-r .v { text-align: right; color: var(--ink2); font-variant-numeric: tabular-nums; }
+.ins-speed { margin-top: 28px; }
+html[data-skin="gnome"] .ch-x, html[data-skin="gnome"] .ch-y b { font-size: 12px; }

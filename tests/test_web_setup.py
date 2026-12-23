@@ -934,7 +934,7 @@ H.routes["/api/history"] = () => ({ ok: true, items: [] });
 """
 
 
-def test_home_leads_with_what_to_start_then_what_meetings_left(tmp_path: Path) -> None:
+def test_home_teaches_the_key_then_shows_what_waits_and_what_was_said(tmp_path: Path) -> None:
     result = run_page(
         tmp_path,
         SETUP
@@ -944,27 +944,31 @@ await open();
 const order = [...nodes.page.innerHTML.matchAll(/data-region="(home-[a-z]+)"/g)].map((m) => m[1]);
 return { order, top: part("home-top"), acts: part("home-acts"), ask: part("home-ask"),
   memory: part("home-memory"), recent: part("home-recent"), words: part("home-words"),
-  asked: H.requests.some((r) => r.query === "mode=dictation&limit=3") };
+  decided: part("home-decided"),
+  asked: H.requests.some((r) => r.query === "mode=dictation&limit=8") };
 """,
     )
     assert result["order"] == [
         "home-top",
         "home-fix",
-        "home-acts",
-        "home-ask",
         "home-memory",
         "home-recent",
+        "home-ask",
+        "home-acts",
+        "home-decided",
         "home-words",
         "home-left",
     ]
-    assert '<kbd class="cap">fn</kbd>' in result["top"]
+    assert '<h2 class="big">Hold' in result["top"] and '<kbd class="cap">fn</kbd>' in result["top"]
     assert (
         'data-action="mtg-start"' in result["acts"] and 'data-action="note-start"' in result["acts"]
     )
-    assert "Ask your meetings a question" in result["ask"]
-    assert "Ship &lt;on&gt; Friday" in result["memory"]
-    assert result["memory"].count('data-action="open-item" data-id="9"') == 2
-    assert "1 of 2" in result["memory"] and "Beta check-in, today" in result["memory"]
+    # Nobody can answer (the harness has no model): one line and its button, never a dead box.
+    assert "Asking needs a model on this Mac" in result["ask"] and "<input" not in result["ask"]
+    assert "Ship &lt;on&gt; Friday" in result["decided"]
+    assert 'data-action="open-item" data-id="9"' in result["decided"]
+    assert 'data-action="open-item" data-id="9"' in result["memory"]
+    assert "Show all 2" in result["memory"] and "Beta check-in, today" in result["memory"]
     assert "What you dictate is kept here" in result["recent"]
     assert (
         "12 words this week" in result["words"] and 'data-page-link="insights"' in result["words"]
@@ -1083,7 +1087,7 @@ await H.advance(0);
 return { link, mine, everybody, finished, page: S.page };
 """,
     )
-    assert 'data-page-link="todos">1 of 2, show all<' in result["link"]
+    assert 'data-page-link="todos">Show all 2<' in result["link"]
     assert result["mine"]["listed"] == ["You: call the venue"]
     assert "Mine (1)" in result["mine"]["head"] and "Everybody’s (3)" in result["mine"]["head"]
     assert "Done (1)" in result["mine"]["head"] and "in the last 30 days" in result["mine"]["head"]

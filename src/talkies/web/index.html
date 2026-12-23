@@ -37,6 +37,7 @@
     <input type="file" id="filePick" accept="audio/*,video/*,.mkv,.flac,.opus,.ogg,.m4b,.caf,.amr,.wma,.ts" multiple hidden aria-label="Audio or video files to transcribe" />
     <audio id="player" preload="none"></audio>
     <!-- Plain scripts sharing one scope, in this order: helpers that tables use as they load come first, boot.js last. -->
+    <dialog class="sheet" id="answerers" aria-label="Choose what answers"></dialog>
     <script src="js/core.js"></script>
     <script src="js/format.js"></script>
     <script src="js/state.js"></script>
@@ -57,6 +58,7 @@
     <script src="js/files.js"></script>
     <script src="js/notes.js"></script>
     <script src="js/meetings.js"></script>
+    <script src="js/answerers.js"></script>
     <script src="js/ask.js"></script>
     <script src="js/chat.js"></script>
     <script src="js/voices.js"></script>

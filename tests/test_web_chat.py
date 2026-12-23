@@ -186,9 +186,9 @@ return { refused, local: chatText() };
     assert "doesn’t leave" in result["local"] and 'data-input="chat-q"' in result["local"]
 
 
-@pytest.mark.parametrize(("skin", "page"), [("gnome", "Preferences"), ("mac", "Settings")])
-def test_a_chat_nobody_can_answer_names_the_page_as_the_window_does(
-    tmp_path: Path, skin: str, page: str
+@pytest.mark.parametrize(("skin", "here"), [("gnome", "computer"), ("mac", "Mac")])
+def test_a_chat_nobody_can_answer_says_so_once_with_a_way_to_change_it(
+    tmp_path: Path, skin: str, here: str
 ) -> None:
     result = run_page(
         tmp_path,
@@ -211,11 +211,12 @@ return { none, gone: chatText() };
 """,
         search=f"?skin={skin}",
     )
-    other = "Settings" if page == "Preferences" else "Preferences"
-    assert f"choose Claude Code or Codex for meeting notes in {page}." in result["none"]
-    assert f"isn’t installed. Choose another in {page} to chat about meetings." in result["gone"]
-    assert other not in result["none"] + result["gone"]
-    assert 'data-input="chat-q"' not in result["none"] + result["gone"]
+    assert f"Asking needs a model on this {here}<" in result["none"]
+    assert "isn’t installed any more" in result["gone"]
+    for shown in result.values():
+        assert shown.count('data-action="answerers-open"') == 1
+        assert "Choose another in Settings" not in shown  # the service's own words: a second time
+        assert 'data-input="chat-q"' not in shown and "chat-ask" not in shown
 
 
 def test_clear_chat_asks_then_deletes_it_and_copy_copies_an_answer(tmp_path: Path) -> None:

@@ -63,19 +63,32 @@ How far you got is in `~/.local/state/talkies/setup.json`.
 
 ## Home
 
-Home starts with how to dictate, with your own talk key, then **Record a meeting**, **New voice
-note** and a box to ask your meetings a question. A local model answers at once; with a cloud one,
-the Meetings page first says what would be sent, and waits for its button.
+Home leads with what is waiting for you. A meeting in your calendar within the hour comes first (if
+Talkies may read your calendar): when it is, with whom, one line worth knowing, such as "You owe
+Priya the runbook", and **Join and record** or **Record it** (`J`). Otherwise it says how many things
+wait, or that nothing does. Your talk key is beside it; for your first 20 dictations, how to use it
+is the headline instead. While a meeting or a voice note records, that leads, with **Stop and save**.
 
-**Still to do** and **Decided** are the open action items and the decisions in your meetings'
+A recording from the last week that wasn't written, though its sound is kept, has a row of its own
+with **Try again**. The number beside History in the sidebar counts the same ones, and is the only
+number there.
+
+Below are your last four dictations. **Copy**, or the row's number on the keyboard, puts one on the
+clipboard. Then a box to ask your meetings a question (`/`), **Record a meeting** and **New voice
+note**. A local model answers at once; with a cloud one, the Meetings page first says what would be
+sent, and waits for its button. When nothing on your computer can answer, one line says so, and
+**Set it up** lists what Talkies found (Ollama, LM Studio, Claude Code, Codex), how each is now, and
+which of them send words out, and to whom.
+
+**Still to do** and **Decided lately** are the open action items and the decisions in your meetings'
 write-ups from the last 30 days. Your own come first: those that begin with "You", as write-ups call
 whoever records, or with your name, if your calendar said which of the people invited you are.
 Choose one to open its meeting. Ticking an action item ticks it in that meeting's write-up, and in
 its Markdown note. **Show all** opens the whole list, newest first: yours or everybody's, open or
 done. One that doesn't begin with whose it is counts as nobody's, and is under **Everybody's**.
-Meetings you marked private are never on Home or in the list, nor are discarded ones. Below are your last three dictations, and the week's words, with the rest
-in **Insights**. The last line says whether anything of yours has left this computer, and links to
-the record.
+Meetings you marked private are never on Home or in the list, nor are discarded ones. At the foot
+are the week's words, with the rest in **Insights**, and whether anything of yours has left this
+computer, with a link to the record.
 
 ### By keyboard, and with bigger text
 
@@ -93,6 +106,15 @@ where it was.
   read out.
 - **Bigger text:** ⌘ and + or − on a Mac (Ctrl on Linux), up to 200%, and with 0 back to normal.
   Both windows keep the size. On a Mac the toolbar's title and search stay as they are.
+
+## Insights
+
+If a name keeps coming out wrong and its spelling is certain, that comes first, with how it was
+written instead, how often, and a button to always write it right. From the next day on, **Put
+right** says how often it has been wrong since. Then the words of the week, the month or all time, a
+chart (point at a bar, or go along them with the arrow keys, for its numbers), the apps you dictate
+in, and whether everything was written. Every count opens what it counted, in History. Meetings
+aren't counted.
 
 ## What Talkies keeps
 
@@ -994,7 +1016,7 @@ can make a benchmark of your Wispr recordings. It can't be undone in one go.
 It reads a private copy of Wispr Flow's local database (nothing is written to Wispr or sent
 anywhere) and brings over your dictionary: words become vocabulary and replacements stay
 replacements. Add `--history` to copy your past dictations into History and Insights, so your
-words, pace, time saved, top apps and streaks carry on where they were:
+words, time saved and top apps carry on where they were:
 
 ```bash
 talkies import-wispr --history --dry-run   # what would change

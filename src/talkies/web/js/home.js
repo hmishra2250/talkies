@@ -80,8 +80,14 @@ function updatePage() {
   else if (page === "live") updateLive();
 }
 
-/* Home: start something, then what your meetings left you with, then what you said. A new
-   Talkies shows its setup here instead (setup.js). */
+/* Home: what is waiting for you, then what you said last, then a question. The one big line is the
+   most pressing thing: a recording under way, the next meeting, how much is waiting, or that
+   nothing is. How to dictate is that line until you have done it a few times, and small beside it
+   from then on. A new Talkies shows its setup here instead (setup.js). */
+
+const LEARNED = 20; // dictations, after which the talk key needs no headline
+const HOME_TODOS = 5; // shown beside
+const HOME_SAID = 4; // dictations, which are longer: the two come out about as high
 
 function mountHome() {
   if (settingUp()) {
@@ -91,9 +97,9 @@ function mountHome() {
   leaveSetup();
   nodes.page.innerHTML = `<div data-region="home-top"></div>
     <div data-region="home-fix"></div>
-    <div class="grp starts"><span class="starts-b" data-region="home-acts"></span><span class="starts-q" data-region="home-ask"></span></div>
-    <div data-region="home-memory"></div>
-    <div data-region="home-recent"></div>
+    <div class="home-two"><div data-region="home-memory"></div><div data-region="home-recent"></div></div>
+    <div class="grp starts"><span class="starts-q" data-region="home-ask"></span><span class="starts-b" data-region="home-acts"></span></div>
+    <div data-region="home-decided"></div>
     <div class="home-foot"><div data-region="home-words"></div><div data-region="home-left"></div></div>`;
 }
 
@@ -112,21 +118,119 @@ function updateHome() {
   paint("home-top", homeTop());
   paint("home-fix", homeFix());
   paint("home-acts", homeActs());
-  const ask = Boolean(S.recall?.latest);
-  const before = region("home-ask")?.innerHTML;
-  const field = paint("home-ask", ask ? HOME_ASK : "");
-  if (ask && !before) {
-    const input = field?.querySelector('[data-input="ask-meetings"]');
-    if (input) input.value = S.askMtg.question;
-  }
+  paintAsk("home-ask", S.recall?.latest ? HOME_ASK : "");
   paint("home-memory", homeMemory());
   paint("home-recent", homeRecent());
+  paint("home-decided", homeDecided());
   paint("home-words", homeWords());
   paint("home-left", leftLine()); // what left this computer (ledger.js)
 }
 
-// The page's one big line is how to dictate, with the key itself in it.
+// The question's box with what was typed in it, or, when nobody can answer, how to change that.
+function paintAsk(name, box) {
+  const before = region(name)?.innerHTML;
+  const field = paint(name, box && nobodyAnswers() ? needModel() : box);
+  const input = field?.querySelector('[data-input="ask-meetings"]');
+  if (input && before !== field.innerHTML) input.value = S.askMtg.question;
+}
+
+const learned = () => Number(S.stats?.by_mode?.dictation || 0) >= LEARNED;
+
+// How many of the open to-dos are yours; from a service that doesn't say, those shown.
+const yoursOpen = () => Number(S.recall?.yours ?? (S.recall?.actions || []).filter((item) => item.whose === "you").length);
+
+const SPELLED = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten"];
+
 function homeTop() {
+  const service = S.service || {};
+  const mode = service.state === "recording" ? service.mode : "";
+  if (mode === "meeting" || mode === "note") return homeHead(recordingNow(mode));
+  if (!learned()) return `${talkBig()}${S.recall?.next ? `<div class="grp pad next">${nextMeeting(S.recall.next, "h3")}</div>` : ""}`;
+  if (S.recall?.next) return homeHead(nextMeeting(S.recall.next));
+  if (!S.recall) return homeHead(""); // not known yet, so nothing is claimed
+  const waiting = yoursOpen() + Number(S.recall.to_retry?.count || 0);
+  if (!waiting) return homeHead('<h2 class="big">Nothing waiting</h2>');
+  return homeHead(`<h2 class="big">${SPELLED[waiting] || fmt(waiting)} ${plural(waiting, "thing")} waiting</h2>`);
+}
+
+// What leads, with the talk key small beside it.
+function homeHead(html) {
+  return `<div class="head home-head"><div>${html}</div>${talkSmall()}</div>`;
+}
+
+function talkSmall() {
+  // One recording at a time: the key does nothing until this one ends.
+  if (S.service?.state === "recording" && S.service.mode !== "dictation") return '<p class="hold">Dictation waits until you stop</p>';
+  const talk = S.setup?.talk_key;
+  if (talk && talk.on === false) {
+    return `<p class="hold">${mac() ? "Dictate from the menu bar" : `Press <span class="keys">${caps(["Ctrl", "Super", "Space"], true)}</span> to talk`}</p>`;
+  }
+  const binding = S.hotkey?.binding || S.service?.hold_key || (mac() ? "Fn" : "Control_R");
+  const name = describeBinding(binding);
+  return `<p class="hold">Hold ${name.startsWith("the ") ? esc(name) : `<span class="keys">${caps(binding.split("+").filter(Boolean))}</span>`} to talk</p>`;
+}
+
+function recordingNow(mode) {
+  const live = S.live?.active && S.live.mode === mode ? S.live : null;
+  const named = mode === "meeting" && live ? meetingTitle(live, "") : "";
+  const title = named ? `Recording ${esc(named)}` : mode === "meeting" ? "Recording a meeting" : "Recording a voice note";
+  const paused = Boolean(S.service?.paused);
+  const since = live?.started_at ? `${paused ? "Paused. Began" : "Since"} ${timeLabel(live.started_at)}` : paused ? "Paused" : "";
+  const open = mode === "meeting" ? '<button type="button" class="btn" data-page-link="meetings">Open it</button>' : "";
+  return `<h2 class="big">${title}</h2><p class="lead">${recordingDot(paused)}${esc(since || "Talkies is listening")}</p>
+    <div class="acts home-acts"><button type="button" class="btn pri" data-action="${mode === "meeting" ? "mtg-stop" : "note-stop"}">Stop and save</button>${open}</div>`;
+}
+
+// "in 11 min", "is starting", "began 8 min ago": how near the next meeting is, which stays here
+// until it ends, for whoever comes late.
+function startsIn(start) {
+  const minutes = Math.ceil((new Date(start).getTime() - Date.now()) / 60000);
+  if (minutes > 0) return `in ${minutes} min`;
+  return minutes > -3 ? "is starting" : `began ${-minutes} min ago`;
+}
+
+// The next meeting: when, with whom, the one line of its brief worth reading now, and in.
+function nextMeeting(next, tag = "h2") {
+  const people = next.people || [];
+  const more = people.length - 3;
+  const who = people.length ? `, with ${more > 1 ? `${people.slice(0, 3).join(", ")} and ${more} others` : andList(people)}` : "";
+  const at = `data-uid="${esc(next.uid)}" data-start="${esc(next.start)}"`;
+  const line = next.line ? `<button type="button" class="owe" data-action="open-item" data-id="${Number(next.line.meeting_id)}" title="Open the meeting this is from">${esc(next.line.text)}</button>` : "";
+  const join = next.call
+    ? `<button type="button" class="btn pri" data-action="home-next" data-join="1" ${at}>Join and record<kbd class="k">J</kbd></button><button type="button" class="btn" data-action="home-next" ${at}>Only record</button>`
+    : `<button type="button" class="btn pri" data-action="home-next" ${at}>Record it<kbd class="k">J</kbd></button>`;
+  return `<${tag} class="${tag === "h2" ? "big" : "mid"}">${esc(next.title || "Your next meeting")} ${startsIn(next.start)}</${tag}>
+    <p class="lead">${esc(`${timeLabel(next.start)} to ${timeLabel(next.end)}${who}`)}</p>${line}<div class="acts home-acts">${join}</div>`;
+}
+
+const andList = (names) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
+
+async function startNext(target) {
+  const body = { uid: target.dataset.uid, start: target.dataset.start, ...(target.dataset.join ? { join: true } : {}) };
+  target.disabled = true;
+  try {
+    await sendJson("/api/home/next", "POST", body);
+    if (S.recall) S.recall.next = null;
+    await loadHealth();
+    await loadLive();
+  } catch (error) {
+    showToast(error.message, "error");
+    target.disabled = false;
+  }
+  if (S.page === "home") updatePage();
+}
+
+// While Home is open: the minutes to the next meeting pass, and a new one comes near.
+let homeRead = 0;
+async function pollHome() {
+  if (settingUp()) return;
+  if (S.service?.state === "recording") await loadLive();
+  if (Date.now() - homeRead > 30000) await Promise.all([loadRecall(), loadNotesModel()]);
+  if (S.page === "home") updatePage();
+}
+
+// Until it is learned the page's one big line is how to dictate, with the key itself in it.
+function talkBig() {
   const talk = S.setup?.talk_key;
   if (talk && talk.on === false) {
     return mac()
@@ -148,7 +252,7 @@ function talkCaps() {
   return bigCaps(binding.split("+").filter(Boolean).map(keyLabel));
 }
 
-// Only what stops Talkies working, each with its one way out.
+// What went wrong, each with its one way out.
 function homeFix() {
   const service = S.service || {};
   const fetching = ["downloading", "loading"].includes(service.model_download?.state) && service.model_download_for !== "meetings";
@@ -159,23 +263,51 @@ function homeFix() {
   if (needed.length && !service.permissions) {
     rows.push(`<div class="row"><span class="tick" aria-hidden="true"></span><span class="step"><span>${needed.some((item) => item.key === "keyboards") ? "Talkies can’t hear the talk key yet" : "Talkies can’t paste into other apps yet"}</span></span><button type="button" class="btn" data-action="setup-open" data-step="access">Put it right</button></div>`);
   }
+  const lost = S.recall?.to_retry;
+  if (lost?.count) rows.push(lostRow(lost));
   return rows.length ? `<div class="grp todo fix">${rows.join("")}</div>` : "";
+}
+
+// A recording that no words came of: its sound is there, so it can be tried again.
+function lostRow(lost) {
+  const what = { note: "voice note", meeting: "meeting" }[lost.mode] || "dictation";
+  const many = lost.count > 1;
+  const title = many ? `${SPELLED[lost.count] || fmt(lost.count)} recordings weren’t written` : `A ${what} wasn’t written`;
+  const where = lost.app_name && lost.mode === "dictation" ? `, in ${lost.app_name}` : "";
+  const detail = many
+    ? `The sound of all of them is kept. The latest is from ${shortWhen(lost.created_at)}${where}.`
+    : `Its sound is kept: ${lost.seconds ? `${fmtSeconds(lost.seconds)} ` : ""}from ${whenLong(lost.created_at).replace(/^(Today|Yesterday)/, (word) => word.toLowerCase())}${where}.`;
+  const act = many
+    ? '<button type="button" class="btn" data-action="home-lost">See them</button>'
+    : `<span class="acts"><button type="button" class="btn" data-action="open-item" data-id="${lost.id}">Listen</button><button type="button" class="btn" data-action="home-retry" data-id="${lost.id}"${S.busy.has(lost.id) ? " disabled" : ""}>${S.busy.has(lost.id) ? "Writing it…" : "Try again"}</button></span>`;
+  return `<div class="row"><span class="lost-dot" aria-hidden="true"></span><span class="step"><span>${esc(title)}</span><span class="s">${esc(detail)}</span></span>${act}</div>`;
+}
+
+async function retryLost(id) {
+  S.busy.add(id);
+  updatePage();
+  try {
+    await sendJson(`/api/transcripts/${id}/retry`, "POST", {});
+    showToast("Written. It’s in History");
+  } catch (error) {
+    showToast(error.message, "error");
+  }
+  S.busy.delete(id);
+  S.hist.stale = true;
+  await Promise.all([loadStats(), loadRecall(), loadRecent()]);
+  if (S.page === "home") updatePage();
 }
 
 function homeActs() {
   const service = S.service || {};
-  const mode = service.state === "recording" ? service.mode : "";
-  if (mode === "meeting" || mode === "note") {
-    const stop = mode === "meeting" ? "mtg-stop" : "note-stop";
-    const what = mode === "meeting" ? "Recording a meeting" : "Recording a voice note";
-    return `<span class="now"><span class="live-dot"></span>${what}</span>${mode === "meeting" ? '<button type="button" class="btn" data-page-link="meetings">Open it</button>' : ""}<button type="button" class="btn pri" data-action="${stop}">Stop and save</button>`;
-  }
-  const off = S.offline || mode || service.busy ? " disabled" : "";
+  const recording = service.state === "recording";
+  if (recording && ["meeting", "note"].includes(service.mode)) return ""; // said in the big line, with its Stop
+  const off = S.offline || recording || service.busy ? " disabled" : "";
   const keys = noteKeys();
   return `<button type="button" class="btn" data-action="mtg-start"${off}>${svg("people")}Record a meeting</button><span class="with-keys"><button type="button" class="btn" data-action="note-start"${off}>${svg("note")}New voice note</button>${keys ? `<span class="keys">${caps(keys, !mac())}</span>` : ""}</span>`;
 }
 
-const HOME_ASK = `<form class="askq" data-form="home-ask"><input class="field" name="question" data-input="ask-meetings" maxlength="500" placeholder="Ask your meetings a question" aria-label="Ask your meetings a question" autocomplete="off" spellcheck="true"><button type="submit" class="btn">Ask</button></form>`;
+const HOME_ASK = `<form class="askq" data-form="home-ask"><input class="field" name="question" data-input="ask-meetings" maxlength="500" placeholder="Ask your meetings a question" aria-label="Ask your meetings a question" autocomplete="off" spellcheck="true"><kbd class="k in" aria-hidden="true">/</kbd><button type="submit" class="btn">Ask</button></form>`;
 
 // Asked on the Meetings page, which says who answers. Only a model on this computer is asked
 // straight away: with a cloud one, that page says what would be sent, and waits for its button.
@@ -201,10 +333,11 @@ function meetingLink(source) {
   return `data-action="open-item" data-id="${Number(source.meeting_id)}"`;
 }
 
+const teach = (title, text, action = "") => `<div class="sh"><h2>${title}</h2></div><div class="grp teach"><p>${text}</p>${action}</div>`;
+
 function homeMemory() {
   const data = S.recall;
   if (!data) return "";
-  const teach = (title, text, action = "") => `<div class="sh"><h2>${title}</h2></div><div class="grp teach"><p>${text}</p>${action}</div>`;
   if (!data.latest) {
     return teach("From your meetings", `Record a meeting, and what was decided and who does what are listed here. Talkies also offers to record when a call starts.`);
   }
@@ -215,29 +348,107 @@ function homeMemory() {
       : teach("From your meetings", `Write up ${esc(last.title)}, and its decisions and action items are listed here.`, `<button type="button" class="btn" ${meetingLink(last)}>Open the meeting</button>`);
   }
   const actions = data.actions || [];
-  const decisions = data.decisions || [];
-  if (!actions.length && !decisions.length) return "";
-  // Those a write-up says are yours come first (meeting_recall.py); the rest are a click away.
-  const more = `<button type="button" class="link" data-page-link="todos">${data.open_actions > actions.length ? `${fmt(actions.length)} of ${fmt(data.open_actions)}, show all` : "Show all"}</button>`;
-  const todo = actions.map((item, i) => todoItem(item, i, "home-tick")).join("");
-  const decided = decisions
+  if (!actions.length) return "";
+  // Yours, when a write-up says any are (meeting_recall.py puts those first); else what is open
+  // for whoever. The rest are a click away. One ticked just now stays, to be unticked.
+  const mine = actions.some((item) => item.whose === "you");
+  const rows = actions
+    .map((item, i) => (mine && item.whose !== "you" ? "" : todoItem({ ...item, text: item.say || item.text }, i, "home-tick")))
+    .filter(Boolean)
+    .slice(0, HOME_TODOS);
+  const more = `<button type="button" class="link" data-page-link="todos">${data.open_actions > rows.length ? `Show all ${fmt(data.open_actions)}` : "Show all"}</button>`;
+  return `<div class="sh"><h2>${mine ? "Still to do" : "Still open, whoever does it"}</h2>${more}</div><div class="memory"><ul class="grp">${rows.join("")}</ul></div>`;
+}
+
+// What the last meetings decided: nothing to do about it, so it comes last.
+function homeDecided() {
+  const rows = (S.recall?.decisions || [])
+    .slice(0, 3)
     .map((item) => `<li class="mem"><button type="button" class="mem-b" ${meetingLink(item)}><span class="say">${esc(item.text)}</span><span class="app-n">${saidIn(item)}</span></button></li>`)
     .join("");
-  return `<div class="two memory"><div><div class="sh"><h2>Still to do</h2>${more}</div>${todo ? `<ul class="grp">${todo}</ul>` : `<div class="grp"><p class="empty">Nothing is left open from the meetings of ${inDays(data.days)}.</p></div>`}</div>
-    <div><div class="sh"><h2>Decided</h2></div>${decided ? `<ul class="grp">${decided}</ul>` : `<div class="grp"><p class="empty">No decisions in the write-ups of ${inDays(data.days)}.</p></div>`}</div></div>`;
+  return rows ? `<div class="sh"><h2>Decided lately</h2></div><div class="memory decided"><ul class="grp">${rows}</ul></div>` : "";
 }
 
 async function tickAction(box) {
   await tickTodo(S.recall?.actions[Number(box.dataset.index)], Boolean(box.checked));
 }
 
+let homeCopied = 0; // the dictation just copied from Home: its button says so for a moment
+let copiedTimer = null;
+
+const homeSaid = () => (S.recent || []).filter((item) => !["failed", "cancelled"].includes(item.status) && compact(item.text)).slice(0, HOME_SAID);
+
+// The first words of a longer text, ending at a word.
+function firstWords(text, most) {
+  if (text.length <= most) return text;
+  const cut = text.slice(0, most + 1);
+  return `${cut.slice(0, cut.lastIndexOf(" ") > most / 2 ? cut.lastIndexOf(" ") : most).replace(/[\s,;:.]+$/, "")}…`;
+}
+
 function homeRecent() {
   if (!S.recent) return "";
-  if (!S.recent.length) {
-    return `<div class="sh"><h2>Recent dictations</h2></div><div class="grp teach"><p>What you dictate is kept here, to copy or correct. Click into any text field, hold ${esc(talkKey())} and talk.</p></div>`;
+  const said = homeSaid();
+  if (!said.length) {
+    return `<div class="sh"><h2>Last dictations</h2></div><div class="grp teach"><p>What you dictate is kept here, to copy or correct. Click into any text field, hold ${esc(talkKey())} and talk.</p></div>`;
   }
-  return `<div class="sh"><h2>Recent dictations</h2><button type="button" class="link" data-page-link="history">Show all</button></div>
-    <div class="grp">${S.recent.slice(0, 3).map((item) => histRow(item, { link: true })).join("")}</div>`;
+  const rows = said.map((item, i) => {
+    const text = compact(item.text);
+    const day = dayLabel(item.created_at);
+    const when = day === "Today" ? timeLabel(item.created_at) : day === "Yesterday" ? `yesterday at ${timeLabel(item.created_at)}` : whenLong(item.created_at);
+    const done = homeCopied === item.id;
+    return `<li class="mem"><button type="button" class="mem-b" data-action="open-item" data-id="${item.id}"><span class="say">${esc(firstWords(text, 100))}</span><span class="app-n">${esc([appName(item), when].filter(Boolean).join(", "))}</span></button><button type="button" class="btn copy-b" data-action="home-copy" data-id="${item.id}" data-focus="home-copy-${i}" aria-label="${done ? "Copied" : `Copy: ${esc(text.slice(0, 80))}`}">${done ? `${svg("check")}Copied` : `Copy<kbd class="k">${i + 1}</kbd>`}</button></li>`;
+  });
+  return `<div class="sh"><h2>Last dictations</h2><span class="sh-links"><button type="button" class="link" data-page-link="history">Show all</button></span></div><div class="memory said"><ul class="grp">${rows.join("")}</ul></div>`;
+}
+
+async function copySaid(id) {
+  try {
+    await sendJson(`/api/transcripts/${id}/paste`, "POST", {});
+  } catch (error) {
+    showToast(error.message, "error");
+    return;
+  }
+  homeCopied = id;
+  if (S.page === "home") updatePage();
+  window.clearTimeout(copiedTimer);
+  copiedTimer = window.setTimeout(() => {
+    homeCopied = 0;
+    if (S.page === "home") updatePage();
+  }, 1500);
+}
+
+// Home's own keys: a dictation's number copies it, J joins the next meeting, / asks. Never while
+// something is being typed, or with a modifier: those belong to the window and the system.
+function homeKey(event) {
+  if (S.page !== "home" || settingUp() !== false || event.defaultPrevented) return;
+  if (event.metaKey || event.ctrlKey || event.altKey || event.repeat) return;
+  if (typesText(event.target) || event.target?.isContentEditable || answererSheet.open) return;
+  if (/^[1-9]$/.test(event.key)) {
+    const item = homeSaid()[Number(event.key) - 1];
+    if (!item) return;
+    event.preventDefault();
+    copySaid(item.id);
+  } else if (event.key === "/") {
+    const field = nodes.page.querySelector('[data-input="ask-meetings"]');
+    if (!field) return;
+    event.preventDefault();
+    field.focus();
+  } else if (event.key.toLowerCase() === "j" && S.recall?.next && S.service?.state !== "recording") {
+    const button = nodes.page.querySelector('[data-action="home-next"]');
+    if (!button || button.disabled) return;
+    event.preventDefault();
+    startNext(button);
+  }
+}
+document.addEventListener("keydown", homeKey);
+
+async function homeAction(action, target) {
+  if (action === "home-copy") await copySaid(Number(target.dataset.id));
+  else if (action === "home-next") await startNext(target);
+  else if (action === "home-retry") await retryLost(Number(target.dataset.id));
+  else if (action === "home-lost") openHistory("", "failed");
+  else return false;
+  return true;
 }
 
 // The numbers are Insights' own page now: one line says how the week went, and links there. With
@@ -251,6 +462,7 @@ function homeWords() {
 }
 
 async function loadRecall() {
+  homeRead = Date.now();
   try {
     S.recall = await getJson("/api/home");
   } catch {
@@ -281,40 +493,6 @@ function compareLead(now, before, firstDay) {
 
 function sum(values) {
   return values.reduce((a, b) => a + b, 0);
-}
-
-// Words per day as bars: the week before in grey, this week in aqua; the peak is labelled, and
-// every day's value is in the chart's label for screen readers, zeros included.
-function chart(days, firstCurrent) {
-  const values = days.map((d) => d.words);
-  const top = Math.max(0, ...values);
-  const peak = top ? values.indexOf(top) : -1;
-  const month = days.length > 14;
-  const label = `Words per day: ${days
-    .map((d, i) => `${parseDay(d.date).toLocaleDateString(undefined, { day: "numeric", month: "long" })}: ${fmt(values[i])}`)
-    .join(", ")}`;
-  const bars = values
-    .map(
-      (v, i) =>
-        `<i class="${i >= firstCurrent ? "wk" : ""}${i === peak ? " top" : ""}" data-v="${fmt(v)}" style="height:${
-          v ? Math.max(2, (v / top) * 100) : 0
-        }%" title="${esc(
-          parseDay(days[i].date).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" }),
-        )}: ${fmt(v)} ${plural(v, "word")}"></i>`,
-    )
-    .join("");
-  const labels = days
-    .map((d, i) => {
-      const date = parseDay(d.date);
-      if (!month) return `<span>${esc(shortDay(d.date))}<b>${date.getDate()}</b></span>`;
-      // A month reads like a calendar: every day's date, and the month's name where the
-      // chart starts and where a new month begins; weekends a shade quieter.
-      const monthName = i === 0 || date.getDate() === 1 ? date.toLocaleDateString(undefined, { month: "short" }) : "";
-      const weekend = date.getDay() === 0 || date.getDay() === 6;
-      return `<span class="${weekend ? "we" : ""}">${monthName ? esc(monthName) : "&nbsp;"}<b>${date.getDate()}</b></span>`;
-    })
-    .join("");
-  return `<div class="grp chart${month ? " month" : ""}" style="--n:${days.length}" role="img" aria-label="${esc(label)}"><div class="bars" aria-hidden="true">${bars}</div><div class="days" aria-hidden="true">${labels}</div></div>`;
 }
 
 // The service has said its speech model isn't downloaded (an older service says nothing).
