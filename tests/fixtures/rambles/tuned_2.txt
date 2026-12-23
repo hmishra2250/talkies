@@ -1,0 +1,199 @@
+### agent brief, long
+mind: SQLite > a plain file; rewrite > a small fix
+Alright, I'm going to describe the whole thing and then you tell me what you think. We have a small tool that watches a folder and when a file lands in it, it converts it and puts the result somewhere else. It's a Python script, about four hundred lines, and it runs on a machine under Sam's desk. It works, mostly. When it doesn't work nobody knows until a customer rings.
+==
+The first problem is that it forgets what it did. If the machine restarts in the middle of a file, the file is half done, and the script thinks it's finished because it's not in the folder any more. I think it needs to remember, and I'd use SQLite for that, one table, one row for each file, with where it is and when.
+==
+The second problem is that nobody can see anything. I'd like a page, a very plain page, that lists the last hundred files with a green or a red dot. No login, it's on the office network only. If a file failed, I want to read why, right there, the last twenty lines of the log.
+==
+Now, how do we get there. I was going to say rewrite the whole thing, it's old, the names are terrible, there's a function called do stuff two… but honestly it's been running for three years and it knows about a lot of odd files that we've all forgotten about. So no rewrite. A small fix, step by step, and it keeps running all the time.
+==
+Let me think about the database again. It's one machine, one process, there will never be two of them. A database is too much. A plain file will do, one line for each step, append only. Then I can open it with a text editor when it all goes wrong. So not SQLite, a plain file.
+==
+What else. The alerts. When something fails twice in a row, send me a message. Not once, because once happens all the time, the scanner sends an empty file and then a good one. Twice.
+==
+And testing. Take the last two hundred files, Sam has them, and run old and new side by side, and the results have to be the same byte for byte. That's the only test I believe in here.
+==
+Write me a plan first. Don't change any code before I've read it. I'd like to see what the steps are, what could go wrong in each one, and how we go back.
+
+### mobile layout
+On the phone the header takes a third of the screen. The logo, then the title, then the tabs, and then finally there's something to read. Put the title and the tabs on one line and drop the logo, people know which app they opened.
+==
+Buttons at the bottom, not at the top. I can't reach the top with my thumb. The main one goes in the bottom right corner, and it hides when you scroll down and comes back when you scroll up.
+==
+Also the keyboard covers the field you're typing in. That's just a bug. I saw it on an iPhone 13, in the notes field on the order page.
+
+### docs cleanup
+The docs. There's a getting started page, a quick start page, and a page called introduction, and they all say the same thing in slightly different ways. Make it one. Keep the quick start, it's the best one, and move over what the others have that it doesn't.
+==
+Every code example has to run. I tried four of them and two didn't work, one because of a missing import and one because the function was renamed in March. Is there a way to test them automatically? If there is, do that. If it's more than a day of work, just fix them by hand.
+==
+I'd like the reference to be made from the code and never written by hand. We forget. Everybody forgets.
+
+### meeting followup
+mind: Friday > Monday
+Hi Maya, thank you for the call this morning, it was really helpful. Here's what I took from it. You need the export by the end of the quarter, in the format your auditors use, and you'd like to test it with last year's data first. I'll send you a first version on Friday.
+==
+On the price, I spoke to Dana and we can keep it as it is until the summer. After that it goes up by eight percent, the same as for everyone, and I'd rather tell you now than surprise you in June.
+==
+Looking at my calendar, Friday won't work, I'm travelling. You'll have it on Monday instead, before noon.
+==
+And could you send me the name of the person at the auditors? It'll be quicker if I ask them directly about the date format.
+
+### garden notes
+The tomatoes want more water than I thought. The ones in the pots especially, they were hanging this morning and it wasn't even warm. So every evening from now on, and twice when it's over thirty.
+==
+The corner by the fence, nothing grows there. It's too dark and the soil is full of roots. I'm thinking ferns, or just… a bench. A bench would be nice there actually, it's the only place with shade in the afternoon.
+==
+I have to order bulbs before October. Last year I was too late and got the leftovers. Two hundred, only white and purple, and this time plant them in groups and not in a line like soldiers.
+==
+Ask Peter for his ladder, the apple tree needs cutting and I can't reach the top.
+
+### type errors
+There are three hundred and forty type errors and I want to get to zero without stopping everything else for a month. So turn the checker on for new files now, today, and keep a list of the old files that are allowed to fail. The list can only get shorter.
+==
+Start with the ones that matter. The payment module, then the user module. Don't start with the tests, there's a lot of them and it feels like progress but it isn't.
+==
+Please don't use any to make an error go away. If you really can't express something leave a comment that says why, with your name.
+
+### incident notes
+mind: the deploy > the certificate
+Okay writing down what happened last night while I still remember. At ten past two the alerts started, all of the API calls from the mobile app were failing. Web was fine. I thought it was the deploy, because we'd deployed at one, so I rolled it back. That took ten minutes and it changed nothing.
+==
+Then Tom looked at the certificate. And it wasn't the deploy, it was the certificate, it had run out at two in the morning. The web uses a different one that renews by itself. The mobile one was set up by hand two years ago by someone who doesn't work here any more.
+==
+So what do we do about it. One, the mobile endpoint uses the same automatic certificate as the web. Two, there's a check that tells us thirty days before any certificate runs out. Three, and this is the one I care about, when something breaks at night the first thing we look at is a list of what changed and what expired, so that we're not guessing.
+==
+What went well. The alert came within a minute. Tom answered his phone. The rollback worked, even if it was the wrong thing to do.
+
+### icons
+I want to redo the icons. They come from three different sets, some are filled, some are outlines, and one of them is an emoji. Take one set and stick to it. Twenty four pixels, one and a half pixel lines, round ends.
+==
+Don't put an icon on everything. If the word says it, the word is enough. I'd keep them in the sidebar and in the toolbar, and take them out of the menus and the settings.
+
+### state management
+mind: Redux > plain React state
+So the front end. The state is everywhere, some in the components, some in local storage, some in the address, and when you go back in the browser the filter is gone. I was thinking we bring in Redux and put it all in one place.
+==
+What really annoys people is the filter, let me be clear about that. You filter the list, you open an item, you go back, and you start again. If you only fix one thing, fix that one. Put the filter in the address and it works by itself, and you can send somebody a link too.
+==
+And if the filter is in the address then what's left isn't much, is it. The open panel, the selection. So I don't want Redux after all. Plain React state is fine for that.
+==
+Delete the local storage thing. It's from a time when we had no accounts. Read it once, move what's there to the server, and remove it.
+==
+One request, no new dependencies without asking me. We added eleven last year and I can't tell you what four of them do.
+
+### book notes
+I finished the book about bridges and there are a few things I want to remember. The first is that most of them didn't fail because of a mistake in the numbers, they failed because somebody changed something late and didn't tell the others. That's exactly how our outages work.
+==
+There was a chapter about inspection. They walk the whole bridge every two years and they touch it, literally, with a hammer, and listen. I like that. We have dashboards and nobody ever touches anything. What would it be for us, reading a hundred random log lines every month?
+==
+And the bit about beauty. He says a bridge looks right when you can see where the weight goes. I think that's true of code as well. You should be able to see where the weight goes.
+
+### permissions model
+Permissions are a mess so let me say how I think it should work and you check whether it can. There are three roles, owner, editor, viewer. That's all. No custom roles. Everyone who asks for custom roles really wants one of two things, somebody who can see everything but not the money, or somebody from outside who can only see one project.
+==
+For the money thing, billing is a separate switch. You can be an editor with billing or without.
+==
+For the people from outside, you invite them to a project and not to the account. They don't show up in the list of members, they show up on the project, with a little label that says guest.
+==
+When you check a permission in the code there's one function, can, and you give it a person, a verb and a thing. I don't want to see a role name anywhere outside that function… because then in two years we add a role and we're looking for strings all over the place.
+==
+Migration. Admins become owners, managers become editors, everybody else becomes a viewer. For accounts where that takes something away from someone, make a list, I want to call them.
+
+### podcast plan
+mind: weekly > every two weeks; an hour > thirty minutes
+I've been thinking about doing the podcast after all. The two of us, talking about one thing that broke and how we fixed it. Weekly, an hour each, that's what the good ones do.
+==
+Guests. Not in the first five. We need to learn how to do it first, and I'd rather be bad at it without a guest in the room.
+==
+How much work is it really? Recording is an hour, but then there's cutting it, writing the notes, the picture, putting it up… that's a day. A day every week is too much next to everything else. So not weekly, every two weeks. And thirty minutes, not an hour. Nobody has an hour.
+==
+We need microphones that don't sound like a tin can. There's a pair that everyone recommends, about a hundred and fifty each. I'll order them.
+==
+Names, I have a list, they're all terrible. Can you give me ten that aren't puns?
+
+### invoice bug
+Customers in Switzerland get an invoice with the wrong rounding. They round to five cents there. We show 10.02 and it should be 10.00. It's only on the total, the lines stay exact. Look at how the total is made in invoice.py, there's a round at the end, and make it depend on the currency.
+==
+Then the PDF. It cuts off long names. "Schweizerische Unfallversicherungsanstalt" is not even that long. Let it wrap to a second line and push everything down.
+==
+Send me a before and after of both, as pictures, before you merge.
+
+### voice feature
+Let me think out loud about the voice feature because I keep changing my mind. People want to talk to it while they walk, that's the whole point. So it has to work with the screen off, with headphones, and it can't ask me to look at anything.
+==
+What does it say back? As little as possible. If I say "remind me to call Sam" I want one short sound and nothing else. If it didn't understand, it says so in three words. No "I'm sorry, I didn't quite catch that, could you please".
+==
+The hard part is knowing when I've finished. I pause a lot, I'm walking, I'm crossing a street… and most of these things cut you off after a second. I'd rather hold a button. Everybody says a button is old fashioned but a button never gets it wrong.
+==
+Privacy. The sound stays on the phone. If we can't do that on older phones then we don't support older phones. I'm quite firm on this one.
+==
+So could you look at which phones can do it on the device, how much battery an hour costs, and how good it is with wind noise. That's the first thing we need to know, all the rest is just wishes.
+
+### code review
+I read the branch. The logic is right, I ran it, it does what it says. Two things I'd change. The function in parser.py that takes nine arguments, make that an object. And the names, "data" and "data2" and "result final", please call things what they are.
+==
+There's something I don't understand in the retry loop. It catches every exception, also the ones that mean we did something wrong, like a type error. So a typo in our own code gets retried five times and then says "network problem". Catch the network errors only.
+==
+I like the tests. The one with the clock is really neat, I'm going to steal that.
+==
+You don't have to do the names now if you're in a hurry. The retry loop I do want before it goes in.
+
+### kitchen renovation
+mind: an island > a table
+We talked to the kitchen people today. They can start in the second week of March and it takes three weeks, and in that time there's no kitchen at all, so we need to think about where we eat. The small gas cooker on the balcony, I guess.
+==
+The layout. I really wanted an island. She measured it and it leaves seventy centimetres on each side, and you can't open the dishwasher and walk past it. So no island. A table, against the window, and that's where the light is anyway.
+==
+Worktop. Not the white one. I know it looks great in the pictures but we drink a lot of coffee.
+==
+Money. It's eleven thousand without the machines and I'd like to keep it under fifteen in total. The oven we have is fine, we keep it. So it's a fridge, a dishwasher and a hob.
+
+### log format
+Logging, short one. Every line is JSON, with the time, the level, the request id and the message, and then whatever else. The request id is what's missing now, and without it I can't follow anything through the three services.
+==
+Never log a body. Never. We had an address in the logs last month and that's not something I want to explain to anybody again. If you need to see a body, log its size and its hash.
+==
+Keep fourteen days. We pay for ninety and I've never looked at anything older than a week.
+
+### teaching plan
+For the course in autumn I want to change the order. Last year I started with theory and I lost half of them by week three. So we build something in the first hour. It'll be ugly and they won't understand why it works, and that's fine, that's what week two is for.
+==
+Homework. Small, every week, and we look at it together in the first ten minutes. No grades on the homework. When there were grades they copied from each other and I learned nothing about what they didn't understand.
+==
+The exam… I'd like to get rid of it. I'm not allowed to. So make it a project, two people each, and they explain it to me for fifteen minutes. You can't fake that.
+==
+I need a room with sockets. Last year half of them sat on the floor in the corridor to charge.
+
+### notifications rethink
+We send too many notifications. I got fourteen yesterday and one of them mattered. So here's the rule, a notification is for something that waits for you, and where somebody is stuck until you do it. Everything else goes in a list that you can look at when you feel like it.
+==
+That means approvals stay. Mentions stay. "Tom commented on a thing you once looked at" goes. "Your weekly report is ready" goes.
+==
+Another thing is the timing. If I've already seen the thing on the web, don't send it to my phone a minute later. Wait two minutes, check whether I've read it, and only then send.
+==
+At night, nothing. From eight in the evening until eight in the morning in your own time zone. Except for people on call and they turn that on themselves.
+
+### tiny tool
+mind: Python > Go
+I need a little command line tool that takes a log file and tells me the ten slowest requests. Python, a single file, no dependencies, I want to copy it onto a server and run it.
+==
+The lines look like this, time, method, path, status, and then the duration in milliseconds at the end. Group them by path with the numbers taken out, so slash users slash 17 and slash users slash 42 are the same thing.
+==
+Hang on, those servers don't have Python. Half of them are really bare. So make it Go instead, one binary, built for Linux.
+==
+Output is a plain table. Count, median, the ninety ninth percentile, path. Sorted by the ninety ninth.
+
+### conference talk
+I said yes to the talk, twenty minutes in front of people who know more than I do. So what do I actually want to say? I think it's this, we made it faster by doing less. Not by being clever. Every example comes back to that.
+==
+I'll open with the graph. No introduction, nobody cares who I am, the graph where it goes from nine seconds to one. Then I ask them what they think we did. They'll say caching, they always say caching.
+==
+Three stories in the middle. The query that nobody needed, the image that was four thousand pixels wide, and the script that loaded itself twice. Each one is four minutes, each one has one picture.
+==
+And at the end I don't want a slide that says thank you. End on the graph again, but with what we'll try next.
+==
+Slides, dark background, one sentence each at the most, big enough to read from the back. I'll do the pictures myself.
+==
+Practise it out loud three times. Once for Dana because she'll tell me what's boring.

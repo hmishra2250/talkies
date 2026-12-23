@@ -1,0 +1,216 @@
+### billing webhook
+mind: a queue > a cron job
+So the billing webhook. Sometimes the provider sends the same event twice and we book the payment twice, which, you know, people notice. We need to keep the event id and ignore it when we've had it before. Put a unique constraint on it so that the database says no and not our code.
+==
+For the ones that fail I was thinking a queue, with workers, and a dead letter thing for the ones that never work.
+==
+The amounts are in cents in one place and in francs in another. I found it in three files. Cents everywhere, and only the template turns it into something with a dot.
+==
+Okay about that queue. How many fail, five a day? That's not a queue, that's a cron job. Every ten minutes, try the failed ones again, done. No queue.
+
+### editor plugin
+I want to be able to select some code in the editor and say what's wrong with it. The plugin sends the selection, the file name and the line numbers, and the answer comes back in a panel on the right. Not inline. Inline moves my code around and I lose my place.
+==
+It should stream. If the first word takes more than a second people think that it's broken. And there's a stop button, escape does the same.
+==
+What we don't do is change the file. It can suggest a change and I press a key to take it. If the file changed in the meantime then say so and don't apply it.
+==
+I'd start with VS Code only. The others later, if anyone asks.
+
+### move to monorepo
+mind: Bazel > plain scripts
+We have seven repositories and four people. Every change to the shared types is three pull requests in a fixed order and somebody always forgets the third. So, one repository. I've thought about it for a year and I'm sure.
+==
+How to get there. Keep the history, I want blame to work. There's a way to rewrite each one into a subfolder and then merge them all. Do the smallest one first and show me.
+==
+Building. If we do it, we do it properly, with Bazel, so it only builds what changed.
+==
+CI needs to know which folder changed and only run those tests. That's a list of paths in the workflow, nothing more.
+==
+I read up on it last night and Bazel is a full time job. For four people that's insane… so no Bazel. Plain scripts, a make file, whatever. We can regret it when we're forty.
+==
+Nobody works on anything else on the day we switch. Pick a Friday, tell everyone two weeks ahead, and the old ones become read only that evening.
+
+### doctor appointment
+Notes for the doctor on Thursday so I don't forget half of it like last time. The knee still hurts, mostly going down stairs, not up. It's worse in the morning and it's better after I've moved. It's been about six weeks now.
+==
+I stopped taking the tablets after ten days because of my stomach. I should say that and not pretend.
+==
+Ask about swimming. Is that good or bad for it. And cycling, because I'd like to cycle to work again when it gets warmer.
+==
+The blood test from November, I never heard anything about it. Is that good news or did they forget?
+
+### charts
+The charts page tries to show everything. Twelve lines in twelve colours, and nobody can tell which is which. Show the total and let me pick one to see beside it. Two lines at most, ever.
+==
+Start the axis at zero. I know that it looks less dramatic. That's the point.
+==
+And when I move the mouse over it I want the number and the date, close to the pointer, and it should work with the arrow keys as well.
+==
+If there's no data for a day then leave a gap. Now it draws a line down to zero and I had two people on the phone last week who thought that the shop had burned down.
+
+### newsletter
+mind: monthly > when there is something to say
+I'd like to start a newsletter. Monthly, first Tuesday, so there's a rhythm to it. Three short pieces. What we made, what we broke, and something good we found that isn't ours.
+==
+It has to be plain text. No pictures, no buttons, nothing that has to load. It should read like an email from a person, because it is one.
+==
+Who gets it? Only people who ask for it. We don't add the customers, I don't care that we're allowed to.
+==
+On the rhythm, I know myself, by the third month I'd be writing something just to fill it. So not monthly. We send it when there is something to say, and we tell people that when they sign up.
+
+### performance budget
+The page is four megabytes. Two of those are one picture on the front page, so that's easy, make it smaller, use a modern format, load it late if it's below the fold.
+==
+JavaScript. It's nine hundred kilobytes and I bet that half of it is the date library with every language in the world. Find out what's in there and write me a list from big to small. Don't remove anything yet.
+==
+Set a limit in CI. Say one megabyte for the whole page, and the build fails above that. If someone really needs more they can raise it in the same pull request, and then we at least talk about it.
+==
+Fonts, we load six and use two.
+
+### customer call notes
+Spoke with the people from the hospital. They like it. What they like is that it works offline, which we never even mention anywhere, we should. They have basements with no signal and that's where the machines are.
+==
+Two things stop them. They need single sign on, with their own system, and it's SAML, sorry. And they need a contract that says where the data is, in which country, in writing. We have that, it's just not on the site.
+==
+They asked about a price for four hundred people. I didn't have one. I said I'd come back this week, so somebody has to work out what we want for that… I'd say fourteen a month each and we go down to eleven if they sign for two years.
+==
+The person who decides is Ruth and not the one that we've been writing to. Put her on everything from now on.
+==
+They want to see it once more on the ninth with the head of nursing. Let's show the offline part first, before anything else, and use a phone, not a laptop.
+
+### background jobs
+mind: five workers > one worker
+The jobs. We run them in the web process and when there's a big import the site gets slow for everyone. So they go in their own process. I'd start five workers so that we have room.
+==
+You need to see what's running. A page for us, not for customers, with the job, who started it, how long it's been going, and a button to stop it.
+==
+A job that's stopped has to leave things tidy. Either all of the import or nothing. Use one transaction, and if that's too big then mark the rows with the job's id and delete them when it fails.
+==
+And five workers, no, wait. They would all write to the same tables and then we have locking to think about. One worker. One is enough for what we have, and it's simple. We can always add more.
+
+### moving house
+Okay the move, list in my head, let me get it out. The van is booked for the twenty first, eight in the morning, and I need two more people. Ask Jonas and ask his brother.
+==
+Internet at the new place takes three weeks, they said, so order that today, really today.
+==
+The big wardrobe doesn't fit through the door. It came in through the window six years ago with four people and a rope. I'm not doing that again. Give it away, somebody can come and get it before the twentieth.
+==
+Tell people the new address. The bank, the insurance, the tax office, the kids' school. And the post, they forward it for a year if you fill in the form.
+==
+The old place has to be painted, white, and there's the hole behind the door that nobody knows about.
+
+### feature flags
+We have forty feature flags and thirty of them have been on for everyone for more than a year. Each one is an if with a dead branch. Go through them, and for each one that's on for everybody take out the flag and the dead branch. One pull request each so they're easy to read.
+==
+For the ones that are off for everybody, ask whoever wrote it. If they've left, delete it.
+==
+From now on a flag has a date when you make it. Three months. When it's over the date the build gives a warning with the name of the person. Not an error, a warning, we're all adults.
+
+### story idea
+mind: a lighthouse > a radio station
+I had an idea for the story. It's a woman who lives alone in a lighthouse, and every night she writes down the ships. And one night a ship passes that sank forty years ago.
+==
+The trouble is the ending. Everything I think of is either a dream or a ghost, and both feel cheap. What if she's wrong about the date… what if it's her calendar that's off. She's the one from forty years ago.
+==
+I like that a lot. But a lighthouse, everyone does a lighthouse. Let's make it a radio station instead, up north, she reads the weather for the ships. And then somebody answers.
+==
+Keep it short. Ten pages. No explanation at the end, she just reads the weather for the next day and it's a date in 1984.
+
+### rate limiting
+We need rate limiting before the launch. A hundred requests a minute for each key, and when you go over it you get a 429 with a header that says when you can try again. Count in Redis, we've got it anyway.
+==
+The dashboard uses the same API and it makes about thirty calls when it opens. So our own pages don't count. There's an internal key for that, look at how the mobile app does it.
+==
+Somebody's going to hit it on day one and be angry, so I want an email when a paying customer goes over the limit, to us and not to them, and then we call them.
+==
+Write it in the docs, on the first page, not hidden in a table at the end.
+
+### hiring
+mind: a senior > two juniors; take-home test > working together for a day
+Let me think about the next hire. We need somebody who can take the whole payments thing off my hands. That's a senior person, somebody who's done it before.
+==
+The process now is a call, a take-home test, another call, and then lunch. People drop out at the test. I would too, it's six hours of work for free.
+==
+So no take-home test. What about working together for a day, paid, on something real? We did that with Marta by accident, and it told us more than any test ever did.
+==
+Going back to who it is. The seniors we talked to want more than all of us are paid, and to be honest payments isn't that hard any more, it's just a lot. Two juniors, and I spend a morning a week with them. So not a senior.
+==
+The ad. No "rockstar", no "fast paced". Say what they would do in the first month, say the salary, say that we don't work on weekends.
+==
+Put it up on Monday and give it three weeks. I'll read all of them myself.
+
+### translation
+Translations. We have German and French and both are about eighty percent done, and the rest shows up in English in the middle of a sentence. Until a language is complete it shouldn't be in the menu. So finish the German one, and hide French.
+==
+Dates and numbers come from the system and not from the translation file. I saw "3/4/2026" on a German page and I really don't know which day that is.
+==
+There are places where we glue words together, "You have" plus a number plus "messages". That doesn't work in half of the languages. One whole sentence with a gap in it.
+==
+Who checks it? Not a machine. Ask Lena for the German, we'll pay her.
+
+### running plan
+Training plan. The race is on the fourth of October, so that's sixteen weeks. I run three times a week now, about twenty five kilometres altogether. I'd like to get to forty five without hurting myself again.
+==
+Long run on Sunday, always. It goes up a kilometre and a half every week, and every fourth week is easy.
+==
+Tuesdays are for the fast stuff. I don't enjoy it. So make that short… thirty minutes with the warm up, and I'm home before breakfast.
+==
+If the shin starts again I stop for three days. Not one day, three. Write that at the top in big letters, because I won't want to hear it then.
+
+### backup strategy
+mind: Dropbox > a second disk
+Backups. If this laptop dies tonight then I lose the pictures from the last two years, and that's stupid. The simple way is Dropbox, put it all in there and forget about it.
+==
+The pictures are the big part, four hundred gigabytes. The rest, documents, code, all of that is maybe twenty, and the code is on GitHub anyway.
+==
+Four hundred gigabytes in Dropbox costs a hundred and twenty a year, every year. A second disk is eighty, once. So a second disk, not Dropbox, and it lives at my sister's and we swap it at Christmas and in the summer.
+==
+Test it. A backup that you've never read back isn't a backup. Take ten random files and open them.
+
+### chat widget
+The chat bubble in the corner covers the save button on small screens. I've seen three screen recordings where people click on it four times and give up. Move the bubble to the left, or better, put help in the menu and get rid of the bubble.
+==
+If someone writes to us outside of office hours tell them so. "We're back at nine." At the moment it says "typically replies in a few minutes" at two in the morning, that's just a lie.
+==
+And give us some context. Which page they were on, which browser, what the last error was. Ask them first if that's okay, one line with a tick box.
+==
+The robot. Turn it off. It answers a question about invoices with a link to the page about invoices, which is the page they're on.
+
+### long design thinking
+mind: a wizard > a single form; a modal > its own page
+I want to talk through how people create a project, because I think that we've got it wrong. Today you press new and you get a modal with a name, and then you land on an empty page with eleven things that you could do, and people just… stop. The numbers say that forty percent never do a second thing.
+==
+My first thought was a wizard. Five steps, one question each, with a bar at the top. What is it, who's in it, when does it end, and so on. It's friendly, it never shows too much at once.
+==
+But let me look at what they really need. It's three things. A name, at least one other person, and one first task. That's all. A project with those three is alive, we can see that in the numbers, and the ones without a second person are dead in a week.
+==
+Three questions aren't a wizard. That's a single form. So no wizard, one form, three fields, and it all fits on one screen without scrolling.
+==
+And where does it live? It's in a modal today and if you click outside by accident it's all gone. I've done it myself. I don't want a modal for that. It gets its own page, with an address, so you can reload it and nothing is lost.
+==
+The person field. You start typing and it suggests people from your account, and if it's an email address that we don't know then it says "invite". Don't make people go somewhere else to invite someone first.
+==
+The first task, I think there should be an example in there in grey. Something normal, "Book the room". Not "Synergise the stakeholders".
+==
+After you press create you land on the project, and there's your task, and there's the other person's face, and nothing else. The other nine things come later, when there's a reason for them.
+==
+We should measure it. The share of projects with a second person after a day. It's thirty eight percent now. If we get to fifty I'll buy everyone lunch.
+==
+What I don't want to touch is the templates. I know that they're half finished. Leave them. That's another conversation.
+
+### printer
+Quick one about the label printer. It prints fine from Windows and on the Mac the label's turned by ninety degrees. I think the Mac driver takes the paper as landscape. So in the print view set the page size by hand, a hundred by sixty two millimetres.
+==
+When it's out of paper we show nothing at all. The driver does tell us, there's a status, I saw it in the log. Show "The printer is out of labels" and keep the job so that it prints when there's paper again.
+==
+Test it on the one at the front desk, not on mine, mine has newer firmware.
+
+### team retro
+Alright, retro, I'll start. What was good, we shipped the thing, on the day we said, and nobody worked on the weekend. I don't think we've ever done that before.
+==
+What wasn't good. We found out about the change in the tax rules from a customer. That's not somebody's fault, there's just nobody whose job it is. I'd like that to be someone's job, an hour a month, I don't mind if that's me.
+==
+The other thing that I noticed is that we stopped writing things down. In January every decision had a page and now it's all in chat, and I spent an hour on Tuesday looking for why we'd picked this mail provider.
+==
+So one thing to try, only one. When we decide something, whoever says "okay let's do that" writes two lines on the decisions page, right then. Two lines. Let's look at it again in a month.
