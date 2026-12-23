@@ -565,7 +565,7 @@ return { first, open: nodes.page.innerHTML };
     assert "You write status updates.\n[Tone]\nPlain words only." in result["open"]
     # Pasted text is never cut by the browser: the service refuses it, and says how long it is.
     row = result["open"].split('data-key="instruction"')[1].split("</textarea>")[0]
-    assert "maxlength" not in row and "suits Claude Code or Codex" in result["open"]
+    assert "maxlength" not in row and "but they send your words away" in result["open"]
 
 
 @pytest.mark.skipif(NODE is None, reason="node runs the window's script")
