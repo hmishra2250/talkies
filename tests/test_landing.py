@@ -598,6 +598,30 @@ def test_a_paste_no_app_asked_for_is_not_called_pasted(tmp_path, monkeypatch, th
     assert instance._typed is None and not instance.undo_paste()["ok"]
 
 
+@pytest.mark.parametrize("outcome", ["pasted", "failed", "aside"])
+def test_one_discarded_during_its_first_paste_stays_discarded(
+    tmp_path, monkeypatch, outcome
+) -> None:
+    """In History from before the paste, which can take seconds: so it can be discarded there."""
+
+    instance, desk, _pills = _desk(tmp_path, monkeypatch, "follow")
+    page, inject = _DashboardContext(instance, instance.store), desk.inject
+
+    def meanwhile(text, *, paste=True, **how) -> bool:
+        for row in instance.store.search(limit=5):
+            page.set_status(row["id"], "cancelled")
+        if outcome == "aside" and paste:
+            raise NewerBeganThere  # it is copied instead, and that fails as well
+        if outcome != "pasted":
+            raise CopiedMeanwhile
+        return inject(text, paste=paste, **how)
+
+    monkeypatch.setattr(desk, "inject", meanwhile)
+    done = _dictate(instance)
+    assert _status(instance, done["transcript_id"]) == "cancelled"
+    assert (desk.text == {}) == (outcome != "pasted")
+
+
 def test_one_discarded_before_a_paste_is_found_to_have_failed_stays_discarded(
     tmp_path, monkeypatch
 ) -> None:
