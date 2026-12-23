@@ -217,9 +217,7 @@ RECENT_MEETING = timedelta(hours=3)
 # How much of a meeting a write-up reads at once is the provider's window_chars: a local
 # model's context is small, a cloud model's far larger. Each call to it may take this long.
 WRITE_UP_TIMEOUT = 600
-# Ask about your meetings: the newest meetings searched for each word of the question, and how
-# long the model may take to answer.
-ASK_MEETINGS_PER_WORD = 100
+# Ask about your meetings: how long the model may take to answer.
 ASK_TIMEOUT = 300
 CHAT_TIMEOUT = meeting_chat.CHAT_TIMEOUT
 PARTIAL_WRITE_UP = (
@@ -5828,103 +5826,26 @@ class TalkiesService:
         return format_segments(segments, metadata.get("voices")) if segments else str(row["text"])
 
     def ask_meetings(self, question: str, *, preview: bool = False) -> dict[str, Any]:
-        """Answer a question from the passages of past meetings that bear on it (see ask.py),
-        with the model that writes up notes. Private meetings are never searched. ``preview``
-        stops before the model: which meetings would be sent, and to whom."""
+        """Answer a question from the lines of past meetings that bear on it (see ask.py), with
+        the model that writes up notes. Private meetings are never searched. ``preview`` stops
+        before the model: which lines were found, and to whom they would be sent."""
 
-        question = " ".join(str(question or "").split())
-        if not question:
-            raise ValueError("Type a question about your meetings")
-        if len(question) > ask.QUESTION_CHARS:
-            raise ValueError(f"Questions are limited to {ask.QUESTION_CHARS} characters")
-        terms = ask.question_terms(question)
-        if not terms:
-            raise ValueError("Ask with a word or two someone would have said in the meeting")
-        provider = self._notes_provider()
-        if provider is None:
-            if self.config.behavior.notes_provider in CLI_PROVIDERS:
-                raise ValueError(
-                    "The CLI chosen to write up notes isn't installed. Choose another in "
-                    "Settings to ask about your meetings"
-                )
-            raise ValueError(
-                "No local model is running. Start Ollama or LM Studio to ask about your "
+        chosen = self.config.behavior.notes_provider in CLI_PROVIDERS
+        return ask.ask_meetings(
+            self.store,
+            question,
+            self._notes_provider(),
+            preview=preview,
+            missing=(
+                "The CLI chosen to write up notes isn't installed. Choose another in Settings to "
+                "ask about your meetings"
+                if chosen
+                else "No local model is running. Start Ollama or LM Studio to ask about your "
                 "meetings, or choose Claude Code or Codex in Settings"
-            )
-        # Each word is searched on its own: the store looks for the text as one literal string.
-        rows: dict[int, dict[str, Any]] = {}
-        for term in terms:
-            for row in self.store.search(
-                mode="meeting", query=term, include_private=False, limit=ASK_MEETINGS_PER_WORD
-            ):
-                if not is_private(row) and str(row["text"] or "").strip():
-                    rows[int(row["id"])] = row
-        passages: list[ask.Passage] = []
-        notes: dict[int, ask.Passage] = {}
-        for meeting_id, row in rows.items():
-            for position, text in enumerate(ask.chunk_text(self._labelled_transcript(row))):
-                passages.append(ask.Passage(meeting_id, text, position))
-            summary = str(json.loads(str(row.get("metadata_json") or "{}")).get("summary") or "")
-            if summary.strip():
-                notes[meeting_id] = ask.Passage(meeting_id, summary.strip()[: ask.NOTES_CHARS], -1)
-        ranked = ask.rank_passages([*passages, *notes.values()], terms)
-        answer: dict[str, Any] = {
-            "ok": True,
-            "question": question,
-            "model": provider.describe(),
-            "consent": ask.consent(provider),
-        }
-        if not ranked:
-            return {
-                **answer,
-                "answer": None,
-                "no_match": True,
-                "sources": [],
-                "message": ask.no_match_message(terms, question),
-            }
-        # As much as fits the model's window whole, with room for its answer (ask.fit).
-        chosen, prompt, refs = ask.fit(question, ranked, notes, rows, provider.window_chars)
-        if not chosen:
-            raise ValueError(
-                "The model's window is too small to ask about meetings: choose another in Settings"
-            )
-        sources = [
-            {
-                "ref": ref,
-                "id": meeting_id,
-                "created_at": rows[meeting_id]["created_at"],
-                "app_name": rows[meeting_id].get("app_name"),
-                "duration_seconds": rows[meeting_id].get("duration_seconds"),
-                "text": " ".join(str(rows[meeting_id]["text"]).split())[:200],
-            }
-            for ref, meeting_id in refs.items()
-        ]
-        answer["sources"] = sources
-        answer["searched"] = len(rows)
-        if preview:
-            return {**answer, "answer": None, "preview": True}
-        # Made private (or deleted) since it was searched: nothing is sent.
-        for meeting_id in refs.values():
-            current = self.store.get(meeting_id)
-            if current is None or is_private(current) or current.get("status") == "cancelled":
-                raise ValueError("A meeting changed while it was searched: ask again")
-        if provider.cloud:
-            # Checked again, and kept, as the CLI is handed the prompt (_send_gate).
-            changed = "A meeting changed while it was searched: ask again"
-            gate = self._send_gate(list(refs.values()), changed)
-            try:
-                reply = provider.complete(ask.SYSTEM_PROMPT, prompt, timeout=ASK_TIMEOUT, gate=gate)
-            except ProviderError:
-                current = [self.store.get(meeting_id) for meeting_id in refs.values()]
-                if any(row is None or is_private(row) for row in current):
-                    raise ValueError(changed) from None  # cancelled: made private
-                raise
-        else:
-            reply = provider.complete(ask.SYSTEM_PROMPT, prompt, timeout=ASK_TIMEOUT)
-        text, cited = ask.cite(reply, refs)
-        for source in sources:
-            source["cited"] = source["ref"] in cited
-        return {**answer, "answer": text, "cited": cited}
+            ),
+            timeout=ASK_TIMEOUT,
+            gate=self._send_gate,
+        )
 
     # Chat about a meeting (chat.py) -------------------------------------------------------------
 

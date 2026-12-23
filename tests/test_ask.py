@@ -10,6 +10,7 @@ from test_service import service
 
 from talkies import ask
 from talkies.daemon import TalkiesService
+from talkies.passages import Line, Passage
 
 
 class FakeProvider:
@@ -59,67 +60,167 @@ def _asking(tmp_path: Path, monkeypatch, provider: FakeProvider | None) -> Talki
     return instance
 
 
-# Retrieval
+# The request
 
 
-def test_the_question_is_searched_by_its_distinctive_words() -> None:
-    terms = ask.question_terms("What did we decide about the launch date, and Priya's Q3 plan?")
-    assert terms == ["decid", "launch", "date", "priya", "q3", "plan"]
-    assert ask.question_terms("What did we talk about in the meeting?") == []
+SAID = [
+    {"start": 0.0, "end": 4.0, "text": "When does the new site go live, then?", "speaker": "you"},
+    {
+        "start": 65.0,
+        "end": 71.0,
+        "text": "The launch is on the third of March, if the audit is done by then.",
+        "speaker": "them",
+        "voice": "them-1",
+    },
+    {
+        "start": 3723.0,
+        "end": 3729.0,
+        "text": "And the launch budget is nine thousand, which nobody has signed off yet.",
+        "speaker": "you",
+    },
+]
+VOICES = {"them-1": {"name": "Priya"}}
 
 
-def test_a_transcript_is_cut_into_passages_between_lines() -> None:
-    lines = [f"[00:{i:02d}] You: line number {i} " + "x" * 80 for i in range(40)]
-    chunks = ask.chunk_text("\n".join(lines))
-    assert len(chunks) > 1 and all(len(chunk) <= ask.CHUNK_CHARS for chunk in chunks)
-    # Every line is whole, in one passage, in order.
-    assert "\n".join(chunks).splitlines() == lines
-    # A transcript with no line breaks is cut between sentences.
-    long = " ".join(f"Sentence {i} is here." for i in range(300))
-    pieces = ask.chunk_text(long)
-    assert all(len(piece) <= ask.CHUNK_CHARS and piece.endswith(".") for piece in pieces)
+def _request(*passages: Passage) -> ask.Request:
+    rows = {
+        p.meeting_id: {
+            "id": p.meeting_id,
+            "created_at": f"2026-11-{p.meeting_id:02d}T10:00:00+00:00",
+            "app_name": "Zoom",
+            "metadata_json": json.dumps({"title": f"Weekly {p.meeting_id}"}),
+        }
+        for p in passages
+    }
+    request = ask.Request("When do we launch?", rows)
+    for passage in passages:
+        assert request.add(passage, limit=100_000)
+    return request
 
 
-def test_a_rare_word_outranks_a_common_one() -> None:
-    passages = [
-        ask.Passage(1, "the launch party and the launch video", 0),
-        ask.Passage(2, "launch is set, the date is March 3", 0),
-        ask.Passage(3, "launch prep; launch checklist", 0),
-        ask.Passage(4, "lunch orders", 0),
+def _lines(*texts: str, start: float | None = 0.0) -> tuple[Line, ...]:
+    return tuple(
+        Line(text, "said", start + 60 * i, start + 60 * i + 5, "Priya")
+        if start is not None
+        else Line(text, "text")
+        for i, text in enumerate(texts)
+    )
+
+
+def test_lines_are_numbered_in_the_order_they_were_said_oldest_meeting_first() -> None:
+    later = Passage(9, 4, _lines("Launch is on the tenth.", "Sorry, the eleventh."))
+    earlier = Passage(2, 0, _lines("Launch is on the third."))
+    request = _request(later, earlier)
+    assert list(request.meetings().items()) == [("M1", 2), ("M2", 9)]
+    assert [(ref, meeting) for ref, (meeting, _) in request.lines().items()] == [
+        ("L1", 2),
+        ("L2", 9),
+        ("L3", 9),
     ]
-    ranked = ask.rank_passages(passages, ["launch", "date"])
-    # "date" is in one passage, "launch" in three: the one with the date comes first.
-    assert [p.meeting_id for p in ranked][0] == 2
-    assert 4 not in [p.meeting_id for p in ranked]  # holds neither word
+    prompt = request.prompt()
+    assert '<meeting ref="M1" name="Weekly 2, Zoom call on Monday 2 November 2026' in prompt
+    assert "L1 [00:00] Priya: Launch is on the third." in prompt
+    assert "L3 [01:00] Priya: Sorry, the eleventh." in prompt
 
 
-def test_the_best_passages_that_fit_are_chosen_with_their_meetings_notes() -> None:
-    passages = [
-        ask.Passage(1, "a" * 900, 0),
-        ask.Passage(2, "b" * 900, 0),
-        ask.Passage(3, "c" * 50, 0),
+def test_passages_that_overlap_are_sent_once_and_a_gap_is_shown() -> None:
+    said = _lines("one thing", "another thing", "a third thing", "a fourth", "a fifth")
+    request = _request(Passage(1, 0, said[:2]), Passage(1, 1, said[1:3]), Passage(1, 4, said[4:]))
+    prompt = request.prompt()
+    assert prompt.count("another thing") == 1 and "a fourth" not in prompt
+    assert prompt.count("<excerpt>") == prompt.count("</excerpt>") == 2
+    assert "a third thing\n</excerpt>\n<excerpt>\nL4" in prompt
+
+
+def test_a_passage_that_does_not_fit_leaves_the_request_as_it_was() -> None:
+    request = _request(Passage(1, 0, _lines("Launch is on the third.")))
+    before = request.prompt()
+    for other in (Passage(1, 1, _lines("x" * 300)), Passage(2, 0, _lines("x" * 300))):
+        request.rows[2] = request.rows[1]
+        assert not request.add(other, limit=len(before) + 100)
+        assert request.prompt() == before
+
+
+def test_a_title_cannot_close_the_tag_it_is_in() -> None:
+    request = _request(Passage(1, 0, _lines("Hello there.")))
+    request.rows[1]["metadata_json"] = json.dumps({"title": 'The "big"\n one'})
+    assert "name=\"The 'big' one, Zoom call on" in request.prompt()
+
+
+# Citations
+
+
+def _two_meetings() -> ask.Request:
+    return _request(
+        Passage(1, 0, _lines("Launch is on the third.", "The budget is nine thousand.")),
+        Passage(2, 0, _lines("Launch moved to the tenth.", start=763.0)),
+    )
+
+
+def test_citations_are_checked_against_the_lines_sent() -> None:
+    checked = ask.cite("It moved to the tenth [L3], from the third [L1, L9].", _two_meetings())
+    assert checked.text == "It moved to the tenth [L3], from the third [L1]."
+    assert checked.cited == ["L3", "L1"] and checked.invented == ["L9"]
+
+
+def test_every_way_a_model_writes_a_citation_is_read() -> None:
+    request = _two_meetings()
+    for written, cited in (
+        ("[L1, L2]", ["L1", "L2"]),
+        ("[L1; L3]", ["L1", "L3"]),
+        ("[L1] [L2]", ["L1", "L2"]),
+        ("[L1-L3]", ["L1", "L2", "L3"]),
+        ("[L1-3]", ["L1", "L2", "L3"]),
+        ("[l2]", ["L2"]),
+        ("[L1 and L3]", ["L1", "L3"]),
+        ("(L2)", ["L2"]),
+        ("【L2】", ["L2"]),
+        ("[12:43]", ["L3"]),  # by its time, which only one line has
+        ("[M2]", ["M2"]),  # a meeting, not a line in it
+    ):
+        checked = ask.cite(f"The launch moved again {written}.", request)
+        assert checked.cited == cited, written
+        assert checked.invented == [], written
+        assert checked.text.endswith("".join(f"[{ref}] " for ref in cited).strip() + "."), written
+
+
+def test_a_reference_it_was_not_given_is_taken_out_and_the_point_marked() -> None:
+    reply = (
+        "Two things were agreed:\n"
+        "- The launch is on the tenth [L3].\n"
+        "- Priya signs the contract on Friday [L40] [M7].\n"
+        "- The lines don't say who pays for it."
+    )
+    checked = ask.cite(reply, _two_meetings())
+    assert checked.text.splitlines() == [
+        "Two things were agreed:",
+        "- The launch is on the tenth [L3].",
+        "- Priya signs the contract on Friday. [no source]",
+        "- The lines don't say who pays for it.",
     ]
-    for score, passage in zip((3.0, 2.0, 1.0), passages, strict=True):
-        passage.score = score
-    notes = {1: ask.Passage(1, "notes of one", -1), 3: ask.Passage(3, "n" * 500, -1)}
-    chosen = ask.choose(passages, notes, budget=1000)
-    # The second passage doesn't fit beside the first; the third and the first's notes do.
-    assert [(p.meeting_id, p.position) for p in chosen] == [(1, 0), (3, 0), (1, -1)]
+    assert checked.cited == ["L3"] and checked.invented == ["L40", "M7"]
 
 
-def test_citations_are_mapped_to_the_meetings_given() -> None:
-    text, cited = ask.cite("Moved twice [M2, M1]; see also [M9] and [M3;M2].", {"M1": 7, "M2": 9})
-    assert text == "Moved twice [M2] [M1]; see also [M9] and [M3] [M2]."
-    assert cited == ["M2", "M1"]  # M3 and M9 name no meeting it was given
+def test_ordinary_brackets_and_times_are_left_alone() -> None:
+    reply = "They used [placeholder] and array[3] at [09:15], in Q3 (L shaped) [L1]."
+    checked = ask.cite(reply, _two_meetings())
+    assert checked.text == reply and checked.cited == ["L1"] and checked.invented == []
+
+
+def test_an_answer_with_no_citation_at_all_is_not_marked_line_by_line() -> None:
+    # The window says it of the whole answer instead.
+    checked = ask.cite("The launch is on the tenth, I believe.", _two_meetings())
+    assert checked.text == "The launch is on the tenth, I believe."
+    assert checked.cited == [] and checked.invented == []
 
 
 # The service
 
 
-def test_an_answer_cites_meetings_and_the_prompt_holds_only_the_chosen_excerpts(
+def test_an_answer_cites_lines_and_the_prompt_holds_only_the_chosen_excerpts(
     tmp_path: Path, monkeypatch
 ) -> None:
-    provider = FakeProvider("Launch moved from 3 March [M1] to 17 March [M2].")
+    provider = FakeProvider("Launch moved from 3 March [L1] to 17 March [L3].")
     instance = _asking(tmp_path, monkeypatch, provider)
     first = _meeting(instance, "We agreed the launch date is 3 March.", days_ago=9)
     second = _meeting(
@@ -137,12 +238,17 @@ def test_an_answer_cites_meetings_and_the_prompt_holds_only_the_chosen_excerpts(
         ("M1", first, True),
         ("M2", second, True),
     ]
-    assert answer["cited"] == ["M1", "M2"]
+    assert answer["cited"] == ["M1", "M2"] and answer["supported"] is True
+    assert [(c["ref"], c["meeting"], c["id"], c["quote"]) for c in answer["citations"]] == [
+        ("L1", "M1", first, "We agreed the launch date is 3 March."),
+        ("L3", "M2", second, "The launch date slips to 17 March because of the audit."),
+    ]
     assert answer["consent"] == (
-        "Excerpts from the matching meetings are sent to Anthropic (Claude) when you ask."
+        "Excerpts from the matching meetings, with their titles and dates, are sent to "
+        "Anthropic (Claude) when you ask."
     )
     [(system, prompt)] = provider.calls
-    assert "only what the excerpts say" in system
+    assert "only what the lines say" in system
     assert "Question: When is the launch date?" in prompt
     assert '<meeting ref="M1" name="Zoom call on' in prompt
     assert "3 March" in prompt and "17 March because of the audit" in prompt
@@ -168,14 +274,14 @@ def test_a_meeting_made_private_while_searched_is_not_sent(tmp_path: Path, monke
     provider = FakeProvider()
     instance = _asking(tmp_path, monkeypatch, provider)
     meeting = _meeting(instance, "The launch date is 3 March.")
-    searched = instance.store.search
+    searched = ask.search
 
-    def search_then_private(**options):
-        rows = searched(**options)
+    def search_then_private(*args, **options):
+        found = searched(*args, **options)
         instance.store.update_metadata(meeting, {"private": True})
-        return rows
+        return found
 
-    monkeypatch.setattr(instance.store, "search", search_then_private)
+    monkeypatch.setattr(ask, "search", search_then_private)
     refused = instance.handle({"command": "ask_meetings", "question": "launch date"})
     assert refused["ok"] is False and "ask again" in refused["error"]
     assert provider.calls == []
@@ -241,16 +347,94 @@ def test_a_local_model_gets_only_what_fits_its_window(tmp_path: Path, monkeypatc
     assert answer["sources"][0]["cited"] is False
 
 
-def test_the_transcript_is_read_with_who_said_it(tmp_path: Path, monkeypatch) -> None:
-    provider = FakeProvider()
+def test_a_citation_is_the_line_with_who_said_it_and_when(tmp_path: Path, monkeypatch) -> None:
+    provider = FakeProvider("On the third of March [L2]. The budget is nine thousand [L3].")
     instance = _asking(tmp_path, monkeypatch, provider)
-    segments = [
-        {"start": 0.0, "end": 4.0, "text": "When do we launch?", "speaker": "you"},
-        {"start": 65.0, "end": 70.0, "text": "Launch is the 3rd.", "speaker": "them"},
-    ]
-    _meeting(instance, "When do we launch? Launch is the 3rd.", segments=segments)
-    instance.handle({"command": "ask_meetings", "question": "launch"})
+    text = " ".join(segment["text"] for segment in SAID)
+    meeting = _meeting(instance, text, segments=SAID, voices=VOICES, title="Site weekly")
+    answer = instance.handle({"command": "ask_meetings", "question": "When is the launch?"})
     prompt = provider.calls[0][1]
-    assert "[00:00] You: When do we launch?" in prompt
-    assert "[01:05] Them: Launch is the 3rd." in prompt
-    assert json.loads(instance.store.search(limit=1)[0]["metadata_json"])["segments"]
+    assert "L1 [00:00] You: When does the new site go live, then?" in prompt
+    assert "L2 [01:05] Priya: The launch is on the third of March" in prompt
+    assert answer["citations"] == [
+        {
+            "ref": "L2",
+            "meeting": "M1",
+            "id": meeting,
+            "kind": "said",
+            "start": 65.0,
+            "end": 71.0,
+            "time": "01:05",
+            "speaker": "Priya",
+            "quote": SAID[1]["text"],
+        },
+        {
+            "ref": "L3",
+            "meeting": "M1",
+            "id": meeting,
+            "kind": "said",
+            "start": 3723.0,
+            "end": 3729.0,
+            "time": "1:02:03",
+            "speaker": "You",
+            "quote": SAID[2]["text"],
+        },
+    ]
+    [source] = answer["sources"]
+    assert source["title"] == "Site weekly" and source["audio"] is False
+    assert SAID[1]["text"] in [line["quote"] for line in source["lines"]]
+
+
+def test_a_corrected_transcript_is_quoted_without_a_time(tmp_path: Path, monkeypatch) -> None:
+    # Its segments still say what was heard, not what the user made of it.
+    provider = FakeProvider("On the fourth [L2].")
+    instance = _asking(tmp_path, monkeypatch, provider)
+    meeting = _meeting(instance, "Launch is on the third.", segments=SAID, voices=VOICES)
+    instance.store.update_text(meeting, "Two things today.\nThe launch is on the fourth.")
+    answer = instance.handle({"command": "ask_meetings", "question": "When is the launch?"})
+    [citation] = answer["citations"]
+    assert citation["quote"] == "The launch is on the fourth." and citation["kind"] == "text"
+    assert citation["start"] is None and citation["time"] == "" and citation["speaker"] == ""
+    assert "third of March" not in provider.calls[0][1]
+
+
+def test_a_line_from_the_notes_is_said_to_be_one(tmp_path: Path, monkeypatch) -> None:
+    provider = FakeProvider("On the tenth [L2].")
+    instance = _asking(tmp_path, monkeypatch, provider)
+    _meeting(instance, "We went through it all.", summary="The launch is on the tenth.")
+    # Only what was said is searched for the meeting; its notes are read once it is found.
+    _meeting(instance, "The launch, again.", summary="The launch is on the tenth.")
+    answer = instance.handle({"command": "ask_meetings", "question": "When is the launch?"})
+    assert answer["citations"][0]["kind"] == "notes"
+
+
+def test_an_answer_that_cites_nothing_it_was_given_says_so(tmp_path: Path, monkeypatch) -> None:
+    provider = FakeProvider("The launch is on 9 May [L77].")
+    instance = _asking(tmp_path, monkeypatch, provider)
+    _meeting(instance, "The launch date is 3 March.")
+    answer = instance.handle({"command": "ask_meetings", "question": "When is the launch?"})
+    assert answer["ok"] and answer["answer"] == "The launch is on 9 May."
+    assert answer["supported"] is False and answer["invented"] == ["L77"]
+    assert answer["citations"] == [] and answer["cited"] == []
+
+
+def test_a_preview_without_a_model_still_shows_the_lines(tmp_path: Path, monkeypatch) -> None:
+    instance = _asking(tmp_path, monkeypatch, None)
+    _meeting(instance, "The launch date is 3 March.")
+    found = instance.handle({"command": "ask_meetings", "question": "launch date", "preview": True})
+    assert found["ok"] and found["model"] is None and found["consent"] == ""
+    assert found["missing"].startswith("No local model is running.")
+    assert found["sources"][0]["lines"][0]["quote"] == "The launch date is 3 March."
+
+
+def test_a_question_with_little_in_common_with_what_was_found_is_loose(
+    tmp_path: Path, monkeypatch
+) -> None:
+    instance = _asking(tmp_path, monkeypatch, FakeProvider())
+    _meeting(instance, "The parking permits are renewed in June.")
+    for question, loose in (
+        ("When are the parking permits renewed?", False),
+        ("Who booked the swimming pool parking for Saturday's regatta?", True),
+    ):
+        found = instance.handle({"command": "ask_meetings", "question": question, "preview": True})
+        assert found["sources"] and found["loose"] is loose, question

@@ -111,6 +111,12 @@ async function onClick(event) {
     case "open-item":
       await openItem(Number(target.dataset.id));
       break;
+    case "cite-open":
+      await openCited(target.dataset.ref);
+      break;
+    case "play-at":
+      if (item) await playFrom(item, Number(target.dataset.start));
+      break;
     case "select":
       if ((event.metaKey || event.ctrlKey || event.shiftKey) && !narrow()) {
         selectMany(Number(target.dataset.id), event.shiftKey);
@@ -121,6 +127,7 @@ async function onClick(event) {
       S.titleEdit = null;
       S.send = null;
       S.sel = Number(target.dataset.id);
+      S.at = null;
       S.anchor = S.sel;
       S.editing = false;
       S.reading = narrow();
