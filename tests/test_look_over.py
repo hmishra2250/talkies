@@ -3,6 +3,7 @@ it, when it waits, and what is pasted then. The desktop is the fake one of test_
 
 from __future__ import annotations
 
+import json
 from datetime import timedelta
 
 import pytest
@@ -55,14 +56,19 @@ def dictate(instance, *, seconds: int = 90, hands_free: bool = True, move=None) 
     return instance.handle({"command": "stop"})
 
 
-def look(instance, given: dict, *order: list[int], **more) -> dict:
+def look(instance, given: dict, *blocks: list[int], **more) -> dict:
+    """Use the blocks of these numbers, each with all of its sentences; or ``order`` as it is."""
+
     view = instance.look.view(given["transcript_id"])
+    ends = [*view["blocks"][1:], len(view["sentences"])]
+    of = [list(range(*span)) for span in zip(view["blocks"], ends, strict=True)]
+    order = more.pop("order", None) or [[one for n in some for one in of[n]] for some in blocks]
     return instance.handle(
         {
             "command": "look_paste",
             "transcript_id": view["id"],
             "stamp": view["stamp"],
-            "order": list(order),
+            "order": order,
             **more,
         }
     )
@@ -194,8 +200,9 @@ def test_blocks_that_were_joined_are_one_paragraph(desk) -> None:
 
 def test_only_its_own_blocks_each_once_and_of_the_text_as_it_is_now(desk) -> None:
     done = dictate(desk)
-    for wrong in ([[0], [0]], [[3]], [[-1]], []):
-        assert look(desk, done, *wrong)["ok"] is False
+    for wrong in ([[0], [0]], [[99]], [[-1]]):
+        assert look(desk, done, order=wrong)["ok"] is False
+    assert look(desk, done)["ok"] is False
     stamp = desk.look.view(done["transcript_id"])["stamp"]
     desk.store.update_text(done["transcript_id"], "Something else. Next thing, another.")
     request = {"transcript_id": done["transcript_id"], "stamp": stamp, "order": [[0]]}
@@ -242,16 +249,61 @@ def test_a_note_can_be_looked_over_and_a_meeting_or_a_discarded_one_cannot(desk)
         assert desk.handle({"command": "look_view", "id": ident})["ok"] is False
 
 
-def test_a_change_of_mind_is_told_with_the_block_it_is_in(desk) -> None:
-    text = f"{FIRST} Keep the queue in Redis. {SECOND} So no, not Redis, use Postgres."
+REDIS = "I think it has to remember, so let's use Redis for that, one entry for each file."
+
+
+def test_exactly_what_was_taken_back_can_be_left_out_of_its_block(desk) -> None:
+    text = f"{FIRST} {REDIS} {SECOND} So no, not Redis, use Postgres."
     ident = desk.store.save(
         mode="note", text=text, raw_text=text, audio_path=None, note_path=None, metadata={}
     )
     view = desk.look.view(ident)
     (change,) = view["changes"]
-    assert (change["old"], change["new"]) == ("Redis", "Postgres")
-    block = view["blocks"][change["block"]]
-    assert "Postgres" in f"{block['title']} {block['rest']}"
+    said = [one["text"] for one in view["sentences"]]
+    assert " ".join(said) == text
+    assert [said[n] for n in change["old"]] == [REDIS]
+    assert "Postgres" in said[change["new"][-1]]
+    rest = [n for n in range(len(said)) if n not in change["old"]]
+    assert look(desk, {"transcript_id": ident}, order=[rest], copy=True)["copied"]
+    assert desk.injector.clipboard == text.replace(f"{REDIS} ", "")
+
+
+def test_the_card_is_kept_as_it_was_left_until_the_text_changes(desk) -> None:
+    done = dictate(desk)
+    view = desk.look.view(done["transcript_id"])
+    assert view["left"] is None
+    given = {"transcript_id": view["id"], "stamp": view["stamp"], "both": [0]}
+    rows = [{"of": [0, 1], "gone": [1], "out": False}, {"of": [2, 3, 4, 5], "out": True}]
+    assert desk.handle({"command": "look_keep", "rows": rows, **given})["ok"]
+    desk.handle({"command": "look_leave"})
+    left = desk.look.view(view["id"])["left"]
+    assert (left["rows"][0], left["both"]) == (rows[0], [0])
+    desk.store.update_text(view["id"], "Something else. Next thing, another.")
+    assert desk.look.view(view["id"])["left"] is None
+    desk.handle({"command": "look_keep", "rows": [], **given})
+    assert desk.look._left == {}
+
+
+def test_history_keeps_the_shorter_version_beside_the_whole(desk) -> None:
+    done = dictate(desk)
+    assert look(desk, done, [0], [2], copy=True)["copied"]
+    row = desk.store.get(done["transcript_id"])
+    kept = json.loads(row["metadata_json"])[look_over.LOOKED]
+    assert (kept["text"], kept["how"]) == (f"{FIRST}\n\n{THIRD}", "copied")
+    assert row["text"].strip() == TEXT
+    desk.injector.clipboard = ""
+    again = {"command": "paste_transcript", "transcript_id": row["id"], "what": "looked"}
+    assert desk.handle(again)["ok"]
+    assert desk.injector.clipboard == f"{FIRST}\n\n{THIRD}"
+    look(desk, done, [0], [1], [2], copy=True)  # the whole of it: nothing shorter to show
+    assert look_over.LOOKED not in json.loads(desk.store.get(row["id"])["metadata_json"])
+
+
+def test_the_app_the_first_one_stays_in_is_named(desk, monkeypatch) -> None:
+    done = dictate(desk)
+    monkeypatch.setattr(look_over, "_terminal", lambda _target: True)
+    view = desk.look.view(done["transcript_id"])
+    assert (view["way"], view["there"]) == ("copy", "Mail")
 
 
 def test_off_a_mac_it_opens_in_the_window(desk, monkeypatch) -> None:

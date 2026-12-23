@@ -8,7 +8,8 @@ leans on the last one ("It should", "Because"). ``WEIGHTS`` were set on 40 inven
 two of three changes of subject found (0.67), five of six blocks begun at one (0.83). The pauses in
 all of them are drawn, not recorded.
 
-Every word of the text is in one block, in order: a block is a span of the text and nothing else.
+Every word of the text is in one sentence, and every sentence in one block, in order: both are spans
+of the text and nothing else.
 """
 
 from __future__ import annotations
@@ -27,10 +28,17 @@ LONG_PAUSE = 1.2  # seconds: what a pause has to last to count as one between tw
 MOST = 24  # blocks: more than this is a list of sentences again
 LEAST_WORDS = 5  # a block shorter than this goes with the one after it ("Okay. So.")
 TITLE_WORDS = 8
-KEYS = 3  # words in bold in one block, at most, and one for every KEY_EVERY words
-KEY_EVERY = 10
-EVERYWHERE = 0.4  # a word in more of the blocks than this tells none from another
 NEAR = 45  # words on each side of a sentence's start that are compared
+
+
+@dataclass(frozen=True, slots=True)
+class Sentence:
+    """The smallest piece that can be left out, or that a block can begin with."""
+
+    text: str
+    title: int  # how many of its letters are the title of a block that begins with it
+    start: float | None = None  # seconds into the recording, where that is known
+    end: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -40,18 +48,15 @@ class Block:
     text: str
     title: str
     rest: str
-    keys: tuple[str, ...] = ()  # the words of ``rest`` to set in bold, as they are written there
-    start: float | None = None  # seconds into the recording, where that is known
-    end: float | None = None
+    sentences: tuple[Sentence, ...]
 
+    @property
+    def start(self) -> float | None:
+        return next((one.start for one in self.sentences if one.start is not None), None)
 
-@dataclass(frozen=True, slots=True)
-class Change:
-    """The speaker changed their mind: ``old`` was said first, then ``new``."""
-
-    old: str
-    new: str
-    block: int = 0  # the block (its number) the new one is in
+    @property
+    def end(self) -> float | None:
+        return next((one.end for one in reversed(self.sentences) if one.end is not None), None)
 
 
 @dataclass(slots=True)
@@ -351,27 +356,10 @@ def split(text: str, segments: Sequence[dict[str, Any]] | None = None) -> list[B
     if not words:
         return []
     begins = _begins(words)
-    # How many sentences have it: "byte for byte" is said once.
-    counts, sentence = Counter(), 0
-    seen: dict[str, int] = {}
-    for word in words:
-        sentence += word.first
-        stem = _stem(word.plain)
-        if _telling(word) and seen.get(stem) != sentence:
-            seen[stem] = sentence
-            counts[stem] += 1
-    names = _names(words)
-    spans = list(zip(begins, [*begins[1:], len(words)], strict=True))
-    if len(spans) > 3:
-        within = Counter(
-            stem
-            for first, end in spans
-            for stem in {_stem(word.plain) for word in words[first:end] if _telling(word)}
-        )
-        for stem, count in within.items():
-            if count > EVERYWHERE * len(spans):
-                del counts[stem]
-    return [_block(text, words, first, end, counts, names) for first, end in spans]
+    return [
+        _block(text, words, first, end)
+        for first, end in zip(begins, [*begins[1:], len(words)], strict=True)
+    ]
 
 
 def _begins(words: list[_Word]) -> list[int]:
@@ -419,7 +407,7 @@ def _brief(count: int) -> float:
     return COST * max(0, BRIEF - count) / BRIEF
 
 
-# ---- its title and its key words -----------------------------------------------------------------
+# ---- its title and its sentences -----------------------------------------------------------------
 
 COMMON = STOPWORDS | _set(
     """
@@ -447,37 +435,34 @@ def _telling(word: _Word) -> bool:
     return len(word.plain) > 2 and word.plain not in COMMON and not word.plain.isdigit()
 
 
-def _names(words: Sequence[_Word]) -> set[str]:
-    """Words written as a name is: a capital inside a sentence, or as code is."""
-
-    found = set()
-    for word in words:
-        core = re.sub(r"^\W+|\W+$", "", word.text)
-        capital = core[:1].isupper() and not word.first and core not in {"I"}
-        coded = re.search(r"[a-z][A-Z]|_|\w\.\w|\d[A-Za-z]|[A-Za-z]\d", core)
-        if (capital or coded) and len(core) > 1 and word.plain not in COMMON:
-            found.add(word.plain)
-    return found
-
-
-def _block(
-    text: str,
-    words: list[_Word],
-    first: int,
-    end: int,
-    counts: Counter[str],
-    names: set[str],
-) -> Block:
-    inside = words[first:end]
-    stop = words[end].at if end < len(words) else len(text)
-    whole = text[inside[0].at : stop].rstrip()
-    cut = _title_end(inside)
-    split_at = inside[cut].at - inside[0].at if cut < len(inside) else len(whole)
+def _block(text: str, words: list[_Word], first: int, end: int) -> Block:
+    whole = _span(text, words, first, end)
+    cut = first + _title_end(words[first:end])
+    split_at = words[cut].at - words[first].at if cut < end else len(whole)
+    begins = [first, *(one for one in range(first + 1, end) if words[one].first)]
     return Block(
         text=whole,
         title=whole[:split_at].rstrip(),
         rest=whole[split_at:],
-        keys=_keys(inside[cut:], counts, names),
+        sentences=tuple(
+            _one_sentence(text, words, begin, after)
+            for begin, after in zip(begins, [*begins[1:], end], strict=True)
+        ),
+    )
+
+
+def _span(text: str, words: list[_Word], first: int, end: int) -> str:
+    stop = words[end].at if end < len(words) else len(text)
+    return text[words[first].at : stop].rstrip()
+
+
+def _one_sentence(text: str, words: list[_Word], first: int, end: int) -> Sentence:
+    inside = words[first:end]
+    whole = _span(text, words, first, end)
+    cut = first + _title_end(inside)
+    return Sentence(
+        text=whole,
+        title=len(_span(text, words, first, cut)) if cut < end else len(whole),
         start=next((word.start for word in inside if word.start is not None), None),
         end=next((word.end for word in reversed(inside) if word.end is not None), None),
     )
@@ -500,23 +485,3 @@ def _title_end(words: Sequence[_Word]) -> int:
     while count > 4 and words[count - 1].plain in _OPEN:
         count -= 1
     return count
-
-
-def _keys(words: Sequence[_Word], counts: Counter[str], names: set[str]) -> tuple[str, ...]:
-    """The words of a block to set in bold: names, and what is said again and again, by counting."""
-
-    here = Counter(_stem(word.plain) for word in words if _telling(word))
-    worth: dict[str, tuple[float, int, str]] = {}
-    for index, word in enumerate(words):
-        stem = _stem(word.plain)
-        if not _telling(word) or stem in worth:
-            continue
-        name = word.plain in names
-        if counts[stem] < 2 and not (name and counts[stem]):
-            continue
-        score = here[stem] + 0.5 * min(counts[stem], 4) + 2.0 * name + min(len(stem), 8) / 8
-        core = re.sub(r"^\W+|\W+$", "", word.text)
-        worth[stem] = (score, index, core)
-    most = min(KEYS, 1 + len(words) // KEY_EVERY) if len(words) >= 4 else 0
-    best = sorted(sorted(worth.values(), key=lambda one: -one[0])[:most], key=lambda one: one[1])
-    return tuple(core for _score, _index, core in best)

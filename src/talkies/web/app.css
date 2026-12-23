@@ -2364,32 +2364,55 @@ html[data-skin] .toast .undo kbd { min-width: 0; height: 18px; padding: 0 6px; b
 .lk-list li[aria-selected="true"] { background: var(--sel); }
 .lk-t { display: block; font-size: 14px; line-height: 20px; font-weight: var(--ui-strong); text-wrap: pretty; }
 .lk-list p { margin: 2px 0 0; font-size: 14.5px; line-height: 22px; text-wrap: pretty; }
-.lk-list p + p { margin-top: 8px; }
-.lk-list p b { font-weight: 600; }
+.lk-list p + .lk-t { margin-top: 4px; }
 .lk-list .out { display: flex; align-items: baseline; gap: 12px; padding-block: 5px; }
 .lk-list .out .lk-t { flex: 1; min-width: 0; font-weight: 400; color: var(--ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lk-out { flex: none; font-size: 12px; line-height: 18px; color: var(--ink2); }
-.lk-mind p { margin: 0; padding: 9px 24px; font-size: 13px; line-height: 18px; color: var(--ink2); box-shadow: inset 0 1px 0 var(--hair); }
-.lk-said { margin: 0; padding: 0 24px 8px; color: var(--danger); font-size: 13px; line-height: 18px; }
+/* A sentence: the lit one; one left out; what was taken back (dashed) and what came instead. */
+.lk-s { border-radius: 4px; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.lk-lit { background: var(--sel); box-shadow: 0 0 0 3px var(--sel); }
+.lk-gone { color: var(--ink2); font-weight: 400; text-decoration: line-through; }
+:is(.lk-took, .lk-now) { text-decoration: underline 1px var(--accInk); text-underline-offset: 4px; }
+.lk-took { text-decoration-style: dashed; }
+.lk-mind > * { box-shadow: inset 0 1px 0 var(--hair); }
+.lk-mind p { margin: 0; font-size: 13px; line-height: 18px; color: var(--ink2); }
+.lk-mind .lk-done { padding: 9px 24px; }
+.lk-change { display: grid; gap: 6px; padding: 8px 16px 10px 24px; }
+.lk-mind .lk-choose p { flex: 1; min-width: 0; color: var(--ink1); font-weight: var(--ui-strong); }
+.lk-change dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 12px; margin: 0; font-size: 13.5px; line-height: 21px; }
+.lk-change dt { color: var(--ink2); }
+.lk-change dd { margin: 0; min-width: 0; }
+.lk-quote { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; width: 100%; padding: 0 0 2px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: default; border-radius: 4px; }
+.lk-quote:hover { background: var(--hover); }
+.lk-choose { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.lk-choose .btn { height: 28px; min-width: 0; padding: 0 8px 0 10px; font-size: 13px; }
+.lk-said { margin: 0; padding: 0 24px 10px; font-size: 13px; line-height: 18px; }
 .lk-said:empty { display: none; }
-.lk-foot { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 8px 10px; box-shadow: inset 0 1px 0 var(--hair); }
+.lk-mind:empty + .lk-said:not(:empty) { padding-top: 9px; box-shadow: inset 0 1px 0 var(--hair); }
+.lk-foot { flex: none; box-shadow: inset 0 1px 0 var(--hair); }
+.lk-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 7px 16px 0; }
+.lk-end { display: flex; align-items: center; justify-content: flex-end; gap: 16px; padding: 7px 16px 12px 24px; }
+.lk-end p { flex: 1; min-width: 0; margin: 0; font-size: 13px; line-height: 18px; color: var(--ink2); }
 :is(.lk-foot, .lk-head) .btn { flex: none; height: 28px; min-width: 0; padding: 0 8px; font-size: 13px; }
 :is(.lk-foot, .lk-head) .btn:not(.pri) { background: none; box-shadow: none; }
 :is(.lk-foot, .lk-head) .btn:not(.pri):not(:disabled):hover { background: var(--hover); }
-.lk-foot .btn.pri { flex: 0 1 auto; max-width: 100%; margin-right: 4px; padding: 0 8px 0 12px; }
+.lk-foot .btn.pri { flex: 0 1 auto; max-width: 60%; padding: 0 8px 0 12px; }
 .lk-foot .btn.pri span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.lk-foot .lk-move { margin-left: auto; }
-@media (min-width: 600px) { .lk-foot { flex-wrap: nowrap; } }
-.lk-move { display: inline-flex; }
-.lk-move .btn + .btn { padding-left: 0; }
-:is(.lk-foot, .lk-head) kbd, .lk-k { flex: none; min-width: 18px; height: 18px; margin-left: 2px; padding: 0 5px; border-radius: 5px; font-size: 11px; color: var(--ink2); background: none; box-shadow: inset 0 0 0 1px var(--hair); }
+.lk-pair { display: inline-flex; align-items: center; margin-left: 8px; }
+.lk-pair .lk-name { margin-right: 2px; font-size: 13px; }
+.lk-foot .lk-pair .btn { padding: 0 2px; }
+.lk-foot .lk-pair kbd { margin: 0; }
+:is(.lk-foot, .lk-head, .lk-choose) kbd, .lk-k { flex: none; min-width: 18px; height: 18px; margin-left: 2px; padding: 0 5px; border-radius: 5px; font-size: 11px; color: var(--ink2); background: none; box-shadow: inset 0 0 0 1px var(--hair); }
 .lk-head .btn { align-self: center; margin: -4px 0; }
 .lk-head .btn:last-child { margin-right: -8px; }
 .lk-k { margin-left: 8px; }
 .lk-foot .pri kbd { color: var(--accOn); box-shadow: inset 0 0 0 1px rgba(14, 44, 46, 0.28); }
-html[data-skin="gnome"] :is(.lk-foot, .lk-head) .btn { height: 28px; padding: 0 7px; font-size: 13px; }
-html[data-skin="gnome"] :is(.lk-foot, .lk-head) kbd, html[data-skin="gnome"] .lk-k { min-width: 18px; height: 20px; padding: 0 5px; font-size: 12px; }
-html[data-skin="gnome"] .lk-move .btn + .btn { padding-left: 0; }
+.lk-used { margin: 6px 0 0; }
+.lk-used > summary { display: list-item; width: fit-content; font-size: 13px; line-height: 24px; color: var(--ink2); cursor: pointer; border-radius: 6px; }
+.lk-used .txt { margin-top: 6px; white-space: pre-line; }
+html[data-skin="gnome"] :is(.lk-foot, .lk-head, .lk-choose) .btn { height: 28px; padding: 0 7px; font-size: 13px; }
+html[data-skin="gnome"] :is(.lk-foot, .lk-head, .lk-choose) kbd, html[data-skin="gnome"] .lk-k { min-width: 18px; height: 20px; padding: 0 5px; font-size: 12px; }
+html[data-skin="gnome"] .lk-foot .lk-pair .btn { padding: 0 2px; }
 html[data-look], html[data-look] body { background: transparent; }
 html[data-look] :is(.ground, .app, .pal-out) { display: none; }
 html[data-look] .lk-box { inset: 0; width: auto; max-height: none; transform: none; box-shadow: none; }

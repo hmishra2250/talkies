@@ -114,7 +114,7 @@ async function copyItem(item, what = "text") {
   try {
     // The service puts the text on the system clipboard, which works in every shell.
     await sendJson(`/api/transcripts/${item.id}/paste`, "POST", what === "text" ? {} : { what });
-    const copied = { notes: "Notes copied", mine: "Your notes copied", shadow: "Shadow version copied" }[what] || shapeCopied(what.replace("shape:", ""));
+    const copied = { notes: "Notes copied", mine: "Your notes copied", shadow: "Shadow version copied", looked: "Shorter version copied" }[what] || shapeCopied(what.replace("shape:", ""));
     showToast(`${copied}. Paste anywhere with ${mac() ? "⌘V" : "Ctrl+V"}.`);
   } catch (error) {
     showToast(error.message, "error");

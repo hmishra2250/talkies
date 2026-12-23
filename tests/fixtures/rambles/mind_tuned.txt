@@ -1,0 +1,95 @@
+### sync tool
+Okay, so the sync tool. It watches a folder, converts what lands there, and puts the result somewhere else. The first problem is that it forgets what it did. If the machine restarts in the middle of a file, the tool thinks it's finished. «I think it has to remember, so let's use Redis for that, one entry for each file.» The second problem is that nobody can see anything. I'd like a very plain page that lists the last hundred files. Actually, about remembering. It's one machine and we already run Postgres for everything else. So no, not Redis, use Postgres. One table, one row for each step of a file.
+
+### two mentions
+The session store. «Let's put the sessions in Redis.» With Redis we get the expiry for free. The cookie stays as it is. Hmm, we'd have to run another server for it. Forget Redis, a table in Postgres does the same. Clean it up once an hour.
+
+### a fact about the old one
+The jobs table. We run Redis today for the cache. «For the job queue I'd use Redis as well.» Each job has a name and a time. Actually no, not Redis for the queue. Use a table, then we can look at it. The cache stays where it is.
+
+### withdrawn
+The settings page needs three things. «Add a search field at the top.» Group what belongs together. Say what each one does in one line. Actually, forget the search field, with three groups nobody needs it. And save as soon as something is changed.
+
+### scratch that
+The report goes out every Monday. «Send it to the whole company.» No, scratch that. Send it to the team leads only. Put the numbers first and the words after. If a number is missing leave the line out.
+
+### days
+Dana is back next week. «Let's do the review on Tuesday at ten.» Bring the numbers for March. The room upstairs is free all week. Wait, Tuesday is a holiday in Belgium. Wednesday then, same time. And send everybody the document the day before.
+
+### numbers
+The import reads one line at a time. «Do it in batches of five hundred.» Write down how many were done after each batch. If one line is wrong skip it and go on. Make the batches a hundred, the lines are longer than I thought. At the end say how many were skipped.
+
+### instead at the end
+On the first page there's a video. «Replace it with a drawing.» The title is too long, take out the second half. The button should say what happens. Actually let's have a short text there instead of a drawing. Three lines, no more.
+
+### rather
+The errors go to a file nobody reads. «Send them to me by email.» Only the new ones, not the same one a hundred times. Email is where things go to die, though. I'd rather have them in Slack. One channel, with a link to the line in the log.
+
+### change of plan in one go
+For the app icon, «I want the letter T on a blue square.» It has to be readable at sixteen pixels. Actually, on second thought, no letter. A small wave, that says sound at once. Same blue.
+
+### in one sentence
+The timeout is far too short. Let's make it thirty seconds, no, sixty. And tell the user after ten that it's still working. When it does time out, keep what they typed.
+
+### it was fine
+The colours of the chart. «Change the green to a darker one.» Give every line a label at its end. Take the grid out. Leave the green as it is after all, I just looked at it on the other screen and it's fine.
+
+### on reflection
+The onboarding has five steps. «Cut it down to two.» Name and calendar, that's it. The rest can wait until they need it. On reflection two is too few, because without the time zone everything is wrong. Three steps, with the time zone in the middle.
+
+### would be better
+Tests for the parser. «Write them as one long file with a function for each case.» Use real examples from the support mails. A table would be better, now that I think of it. One row for each case, with what goes in and what comes out. And one test that throws garbage at it.
+
+### no change, a specification
+When a file fails twice in a row, send me a message. Not once, because once happens all the time. The dot is green or red, not yellow. Count the bytes that were sent, not the parts. Don't touch the server. If you think the server needs a change, write it down instead. I don't need a login, it's on the office network.
+
+### no change, a story
+At ten past two the alerts started. The web was fine, it was only the app. I thought it was my laptop. It rained the whole day and there was no train. We should not have to do this at night. Next time call me first and not Tom. The alert came within a minute, and that's good.
+
+### no change, thoughts
+I don't think the size matters much. It isn't fast, but it isn't slow either. People say they want more settings and they don't use the ones they have. What I actually want is less to look at. No badges, no counters, no dots. The word is enough. Instead of a tour, make the first page so plain that nobody needs one.
+
+### no change, a list
+Milk, bread, not the white one. Call the plumber on Tuesday. The appointment is on Wednesday at nine. On Thursday we're at my mother's. Pay the invoice before Friday. Get five of the small screws, and the three long ones. Actually, get the drill back from Peter too.
+
+### naming
+The function is called do stuff. «Rename it to process.» It's called in four places. It reads the file and then it writes it. Process says nothing either. Call it convert. And the file too.
+
+### where it lives
+The button for a new project. «Put it in the sidebar.» It should be there on every page. When there's no project yet make it big. In the sidebar nobody will find it. Let's move it to the top right, where the other buttons are. And give it a key.
+
+### login page
+The login page. «Ask for the password on a second page.» Show the logo and nothing else. If the password is wrong, say that and not something about credentials. Hmm, a second page breaks the password managers. Put both on the same page. And remember the email.
+
+### the price
+«The basic plan is nine euros.» It has everything except the shared folders. The big plan has those too. Nine is less than what one customer costs us. Twelve, then. And a year costs ten months.
+
+### the talk
+«I'll begin with a joke.» Then the problem, then what we did. Twenty minutes and then questions. A joke at nine in the morning, I don't know. Better to begin with the picture of the broken bridge. And no slides with lists.
+
+### documentation
+«Write the guide as one page.» Every example has to run. Say what it doesn't do as well. One page gets too long to find anything. Split it by what people want to do. And a search at the top.
+
+### colours
+«The buttons should be green.» White text, a bit of space on both sides. The links stay blue. Mm, green on white fails the contrast check. Dark blue for the buttons then. And a grey one for cancel.
+
+### who does it
+«Tom can do the migration.» It has to be done before the holidays. Write down every step before you start. Oh, Tom is away until the tenth. Ask Mira to do it. And somebody has to be there on the evening itself.
+
+### plugin
+«Make it a plugin for the editor.» It reads the open file and marks what's odd. It must never change the file by itself. Honestly, a plugin means one for each editor and I don't want to look after five of them. A command line tool, that works everywhere. The output is one line for each thing it found.
+
+### keep it
+The old export. «Take it out, nobody uses it.» The new one has everything it had. Check that the help page points to the new one. Okay, I looked, forty people used the old export last month. So leave it in for now. Put a line on it that says there's a new one.
+
+### no change, instructions
+Read the file first and don't guess. If the test fails, fix the code and not the test. The name should be short but not so short that nobody understands it. We use four spaces, not tabs. Better one long function than five that only call each other. Never push to main. When you're not sure, stop and ask.
+
+### no change, a diary
+It was too hot to work today. I went to the lake with Anna and we didn't talk about the house. The water was cold but not too cold. On the way back I thought about the job in Vienna. I don't need to decide this week. Then we had soup, not the good one. Tomorrow I'll call my brother.
+
+### no change, a review
+The first part reads well. The second part has too many numbers, take half of them out. The picture of the engine is better than the one of the building, and I'd put it first. Page nine says Monday and page twelve says Tuesday, check which one is right. The end is good, don't touch it.
+
+### no change, a problem
+The sync stops after an hour. Not always, but often enough. It isn't the token, that lasts a day. Restarting helps for a while. I think something keeps the connection open. Look at the log from Thursday, that's a good one, and not the one from Friday. Then tell me what you think before you change anything.

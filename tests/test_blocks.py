@@ -47,7 +47,8 @@ def test_every_word_is_in_one_block_in_the_order_it_was_said() -> None:
         for one in found:
             assert one.text in ramble.text
             assert f"{one.title} {one.rest}".split() == one.text.split()
-            assert all(key in one.rest for key in one.keys)
+            assert " ".join(part.text for part in one.sentences).split() == one.text.split()
+            assert all(part.text in one.text for part in one.sentences)
 
 
 def test_a_block_plays_from_its_first_word_to_its_last() -> None:
@@ -82,19 +83,65 @@ def test_the_rambles_are_split_better_than_by_pauses_and_next_thing_alone() -> N
     assert ours.errors < plain.errors
 
 
-def told(text: str) -> list[tuple[str, str]]:
-    return [(one.old, one.new) for _where, one in second_thoughts.changes(text)]
-
-
-def test_a_change_of_mind_is_told_in_the_words_of_both() -> None:
-    assert told("Let's use Redis for that. Hmm, no, not Redis, use Postgres.") == [
-        ("Redis", "Postgres")
+def test_a_block_is_as_long_as_its_sentences_and_each_plays_by_itself() -> None:
+    _first, second, _third = blocks.split(*SAID)
+    said = [one.text for one in second.sentences]
+    assert said == [
+        "Next thing, the progress bar.",
+        "It jumps from ten to ninety and nobody believes it.",
+        "Count the bytes that were sent, not the parts.",
     ]
-    assert told("Send it on Tuesday. Actually no, let's do Thursday.") == [("Tuesday", "Thursday")]
+    assert [one.start for one in second.sentences] == [one["start"] for one in SAID[1][2:5]]
+
+
+def told(*said: str) -> list[tuple[list[str], str]]:
+    return [
+        ([said[n] for n in one.old], said[one.new[-1]]) for one in second_thoughts.changes(said)
+    ]
+
+
+REDIS = "I think it has to remember, so let's use Redis for that, one entry for each file."
+
+
+def test_a_change_of_mind_leads_to_what_was_taken_back() -> None:
+    assert told(
+        "The first problem is that it forgets what it did.",
+        REDIS,
+        "Actually, about remembering.",
+        "We already run Postgres for everything else.",
+        "So no, not Redis, use Postgres.",
+    ) == [([REDIS], "So no, not Redis, use Postgres.")]
+
+
+def test_it_is_known_by_a_day_a_number_a_word_or_as_that() -> None:
+    assert told("Send it on Tuesday.", "Keep it short.", "Actually no, let's do Thursday.") == [
+        (["Send it on Tuesday."], "Actually no, let's do Thursday.")
+    ]
+    assert told("Retry it three times.", "Log each one.", "Actually, make that five times.") == [
+        (["Retry it three times."], "Actually, make that five times.")
+    ]
+    assert told("Add a tour.", "Say what it does.", "Forget the tour, nobody reads it.") == [
+        (["Add a tour."], "Forget the tour, nobody reads it.")
+    ]
+    assert told("Send it to everybody.", "No, scratch that.", "Send it to the leads.") == [
+        (["Send it to everybody."], "Send it to the leads.")
+    ]
+
+
+def test_a_fact_about_the_old_one_is_not_what_was_taken_back() -> None:
+    said = ("We run Redis today for the cache.", "For the jobs I'd use Redis as well.")
+    ((old, _new),) = told(*said, "Name each job.", "Actually no, not Redis.", "Use a table.")
+    assert old == [said[1]]
 
 
 def test_a_plain_no_or_not_is_no_change_of_mind() -> None:
-    assert told("Don't touch the server. It should not be slow, and there is no rush.") == []
-    assert told("Not once, because once happens all the time.") == []
-    assert told("If it hurts I stop for three days. Not one day, three.") == []
-    assert told("We need a senior person. So not a senior. The ad. Say the salary.") == []
+    assert told("Don't touch the server.", "It should not be slow, and there is no rush.") == []
+    assert told("When it fails twice, tell me.", "Not once, because once happens all day.") == []
+    assert told("If it hurts I stop for three days.", "Not one day, three.") == []
+    assert told("Say the salary.", "No rockstar, no fast paced.", "Read the design first.") == []
+
+
+def test_most_changes_of_mind_are_found_and_hardly_one_that_is_none() -> None:
+    tuned, held = rambles.minds("mind_tuned.txt"), rambles.minds("mind_held.txt")
+    assert (tuned.right, tuned.wrong) >= (20, 0) and tuned.wrong == 0
+    assert held.right >= 12 and held.wrong <= 1

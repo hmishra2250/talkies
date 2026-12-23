@@ -38,6 +38,12 @@ async function onClick(event) {
     case "look-over":
       if (item) await openLook(item.id, { copy: true });
       break;
+    case "look-used":
+      L.usedOpen = target.closest("details").open ? 0 : item?.id; // the browser folds it, as "thrown"
+      break;
+    case "look-copy":
+      if (item) await copyItem(item, "looked");
+      break;
     case "reconnect":
       await refreshAll();
       break;

@@ -15,7 +15,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from talkies import blocks
+from talkies import blocks, second_thoughts
 
 FOLDER = Path(__file__).parent / "fixtures" / "rambles"
 LEAST_SECONDS = 60.0
@@ -222,6 +222,75 @@ def measure(*names: str, show: bool = False) -> tuple[Score, Score]:
                 if not any(abs(begin - one) <= 2 for begin in begins):
                     print("  missed:", " ".join(said[one : one + 9]))
     return ours, plain
+
+
+@dataclass
+class Minds:
+    """How the changes of mind found compare with those the writer marked."""
+
+    there: int = 0
+    right: int = 0  # exactly the sentences that were taken back, and no other
+    part: int = 0  # some of them, and no other
+    wrong: int = 0  # leads to a sentence that wasn't taken back
+
+    def __str__(self) -> str:
+        missed = self.there - self.right - self.part
+        return (
+            f"{self.there} changes of mind: {self.right} found whole, {self.part} in part, "
+            f"{missed} missed, {self.wrong} wrong"
+        )
+
+
+def _marked(text: str) -> tuple[list[str], list[int]]:
+    said, taken, inside = [], [], False
+    for one in re.split(r"(?<=[.?!])(?=\s)|(?<=[.?!]»)(?=\s)", " ".join(text.split())):
+        inside = inside or "«" in one
+        if inside:
+            taken.append(len(said))
+        inside = inside and "»" not in one
+        said.append(re.sub("[«»]", "", one).strip())
+    return said, taken
+
+
+def _runs(numbers: list[int]) -> list[set[int]]:
+    runs: list[set[int]] = []
+    for one in numbers:
+        if runs and one - 1 in runs[-1]:
+            runs[-1].add(one)
+        else:
+            runs.append({one})
+    return runs
+
+
+def minds(name: str, *, show: bool = False) -> Minds:
+    """The dictations of a file in which « » stand around each sentence that is taken back later.
+    Two of them one after the other belong to one change."""
+
+    score = Minds()
+    for title, things, _ in _read(name):
+        said, taken = _marked(" ".join(things))
+        groups = _runs(taken)
+        found = second_thoughts.changes(said)
+        score.there += len(groups)
+        for change in found:
+            if not set(change.old) <= set(taken):
+                score.wrong += 1
+                if show:
+                    print(
+                        "  wrong :",
+                        title,
+                        "|",
+                        [said[n] for n in change.old],
+                        "<-",
+                        [said[n] for n in change.new],
+                    )
+        for group in groups:
+            got = {n for one in found for n in one.old} & group
+            score.right += got == group
+            score.part += bool(got) and got != group
+            if show and got != group:
+                print("  missed:", title, "|", [said[n] for n in group - got])
+    return score
 
 
 if __name__ == "__main__":
