@@ -321,6 +321,31 @@ def test_what_stays_here_passes(source) -> None:
     assert ways_out(source) == []
 
 
+# Programs of Talkies' own that run on the system's Python for GTK, or read another app's files:
+# they load no library that could connect by itself, and what they do is read above.
+NO_GUARD = {
+    "eds_calendar.py", "gnome_window.py", "gtk_pill.py", "importers/wispr.py",
+    "linux_clipboard.py", "linux_context.py", "linux_tray.py", "wayland_helper.py", "wispr.py",
+}  # fmt: skip
+
+
+def test_every_process_that_loads_a_model_refuses_connections_without_a_trip() -> None:
+    """The guard holds in the process that sets it up, not in one that process starts."""
+
+    programs = {
+        str(path.relative_to(SOURCE)): path.read_text(encoding="utf-8")
+        for path in SOURCE.rglob("*.py")
+        if '__name__ == "__main__"' in path.read_text(encoding="utf-8")
+    }
+    guarded = {
+        name
+        for name, source in programs.items()
+        if re.search(r"^    (outbound\.guard|stay_here)\(\)", source, re.MULTILINE)
+    }
+    assert {"cli.py", "diarize.py", "engine_process.py", "nano_worker.py"} <= guarded
+    assert set(programs) - guarded == NO_GUARD, "call outbound.guard() first thing in its main()"
+
+
 def test_only_the_cloud_runner_starts_a_cloud_program() -> None:
     assert ways_out("def chat():\n    subprocess.run(argv)", "llm/cli.py")
     assert not ways_out("def run_cli():\n    subprocess.Popen(argv)", "llm/cli.py")

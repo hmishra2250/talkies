@@ -36,7 +36,7 @@ from pathlib import Path
 from threading import Lock
 from typing import Any, BinaryIO
 
-from . import parakeet, transcriber
+from . import outbound, parakeet, transcriber
 from .config import TranscriptionConfig
 from .platform import python_command
 from .transcriber import ModelUnavailableError, TranscriptionError
@@ -271,6 +271,7 @@ def _answer(
 
 def main() -> int:
     logging.basicConfig(level=logging.INFO, format=LOG_FORMAT)
+    outbound.guard()  # it hears everything said: nothing connects from here unrecorded
     # Ctrl-C in a terminal reaches the whole group; the service ends this by closing its input.
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     # Answers go to the original output; anything a library prints goes to the log.
