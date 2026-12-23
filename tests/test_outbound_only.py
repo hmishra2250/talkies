@@ -16,6 +16,8 @@ from __future__ import annotations
 import ast
 import os
 import re
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import pytest
@@ -342,10 +344,10 @@ def test_every_process_that_loads_a_model_refuses_connections_without_a_trip() -
     guarded = {
         name
         for name, source in programs.items()
-        if re.search(r"^    (outbound\.guard|stay_here)\(\)", source, re.MULTILINE)
+        if re.search(r"^    (outbound\.)?(guard|stay_here)\(\)", source, re.MULTILINE)
     }
     assert {"cli.py", "diarize.py", "engine_process.py", "nano_worker.py"} <= guarded
-    assert set(programs) - guarded == NO_GUARD, "call outbound.guard() first thing in its main()"
+    assert set(programs) - guarded == NO_GUARD, "call outbound.guard() as it starts"
 
 
 def test_only_the_cloud_runner_starts_a_cloud_program() -> None:
@@ -382,3 +384,31 @@ def test_the_native_code_reaches_only_this_computer() -> None:
             assert way not in text, f"{path.name} uses {way}"
         # The window asks whether its own page is up, at 127.0.0.1 and nowhere else.
         assert text.count("URLSession(") == (path.name == "window.swift"), path.name
+
+
+def test_a_playlist_among_the_files_to_transcribe_fetches_nothing(tmp_path) -> None:
+    """FFmpeg's own sockets are out of the guard's sight. A playlist names addresses, and FFmpeg
+    follows them when it is handed an open file, but not when it is given a path, as here."""
+
+    from faster_whisper.audio import decode_audio
+
+    asked: list[str] = []
+
+    class Listener(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:  # noqa: N802
+            asked.append(self.path)
+            self.send_error(404)
+
+        def log_message(self, *_args: object) -> None:
+            pass
+
+    with HTTPServer(("127.0.0.1", 0), Listener) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        address = f"http://127.0.0.1:{server.server_port}/words.ts"
+        for name in ("call.m3u8", "call.wav"):
+            playlist = tmp_path / name
+            playlist.write_text(f"#EXTM3U\n#EXTINF:10,\n{address}\n#EXT-X-ENDLIST\n")
+            with pytest.raises(Exception):  # noqa: B017, PT011 - whatever FFmpeg calls it
+                decode_audio(str(playlist))
+        server.shutdown()
+    assert asked == []
