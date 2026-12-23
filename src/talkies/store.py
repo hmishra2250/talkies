@@ -11,7 +11,7 @@ import shutil
 import sqlite3
 import threading
 import wave
-from collections.abc import Callable, Collection, Iterator
+from collections.abc import Callable, Collection, Iterator, Sequence
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -37,7 +37,7 @@ VOICE_NOTES_APP = "Voice notes"
 # PRAGMA user_version once the folders below are in place. Each step only adds (a table, a
 # column, an index) in one transaction, so a database is never left half changed, and an older
 # Talkies can still open it: it reads the columns it knows and never sees the rest.
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 MAX_FOLDER_NAME = 60
 MAX_FOLDER_RULE = 100
 # What tells whether an item's text was changed: a correction sets edited_at. When it was made too:
@@ -318,6 +318,8 @@ class TranscriptStore:
             since = connection.execute("SELECT 1 FROM meta WHERE key = 'written_over_since'")
             self.has_remains = since.fetchone() is None
             version = connection.execute("PRAGMA user_version").fetchone()[0]
+            if version < 3:  # folded without the names of those invited (_about)
+                connection.execute("DELETE FROM search_about")
             if version < SCHEMA_VERSION:
                 connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
@@ -476,15 +478,22 @@ class TranscriptStore:
             )
 
     # The parts of a row _about reads, by SQLite: reading metadata_json here would take far longer.
+    # As bytes, since Python refuses to read, or to be given, a text with half an emoji (_readable).
     _ABOUT_PARTS = """mode,
-        CASE WHEN json_valid(metadata_json) THEN coalesce(
+        CASE WHEN json_valid(metadata_json) THEN CAST(coalesce(
             nullif(trim(json_extract(metadata_json, '$.title')), ''),
-            json_extract(metadata_json, '$.calendar.title')) END,
-        CASE WHEN json_valid(metadata_json) THEN (
+            json_extract(metadata_json, '$.calendar.title')) AS BLOB) END,
+        CASE WHEN json_valid(metadata_json) THEN CAST((
             SELECT group_concat(json_extract(value, '$.name'), char(10))
-            FROM json_each(metadata_json, '$.voices') WHERE type = 'object') END,
-        CASE WHEN json_valid(metadata_json) THEN json_extract(metadata_json, '$.summary') END,
-        CASE WHEN json_valid(metadata_json) THEN json_extract(metadata_json, '$.notes') END"""
+            FROM json_each(metadata_json, '$.voices') WHERE type = 'object') AS BLOB) END,
+        CASE WHEN json_valid(metadata_json) THEN CAST((
+            SELECT group_concat(json_extract(value, '$.name'), char(10))
+            FROM json_each(metadata_json, '$.calendar.attendees')
+            WHERE type = 'object') AS BLOB) END,
+        CASE WHEN json_valid(metadata_json) THEN
+            CAST(json_extract(metadata_json, '$.summary') AS BLOB) END,
+        CASE WHEN json_valid(metadata_json) THEN
+            CAST(json_extract(metadata_json, '$.notes') AS BLOB) END"""
     _NOT_ABOUT = (
         "mode IN ('meeting', 'note') AND id NOT IN (SELECT transcript_id FROM search_about)"
     )
@@ -504,9 +513,14 @@ class TranscriptStore:
         with self._connect() as connection:
             return self._fill_about(connection) and self.about_left
 
+    def _has_search_about(self, connection: sqlite3.Connection) -> bool:
+        """Whether the history has that table yet (one opened read-only may be older)."""
+
+        there = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'search_about'"
+        return connection.execute(there).fetchone() is not None
+
     def _fill_about(self, connection: sqlite3.Connection) -> bool:
         waiting = f"SELECT id FROM transcripts WHERE {self._NOT_ABOUT} ORDER BY id DESC"
-        as_before, connection.text_factory = connection.text_factory, _readable
         kept = self._fill(
             connection,
             # Which ones first: put in order with their parts, those of all would be read.
@@ -516,7 +530,6 @@ class TranscriptStore:
             lambda row: _about(*row[1:]),
             batches=1,
         )
-        connection.text_factory = as_before
         self.about_left = connection.execute(f"{waiting} LIMIT 1").fetchone() is not None
         return kept
 
@@ -685,6 +698,8 @@ class TranscriptStore:
         folder: int | str | None = None,
         include_discarded: bool | None = None,
         about: bool = False,
+        ids: Sequence[int] | None = None,
+        brief: bool = False,
     ) -> list[dict[str, object]]:
         """Newest first, by when each was said. ``before_id`` (and ``before_at``, its
         ``created_at``) is the row the last page ended with. ``folder``: a folder's id, or "none"
@@ -694,12 +709,18 @@ class TranscriptStore:
         discarded is left out of it too, unless ``include_discarded`` says otherwise. History
         lists both, so a discarded item can be restored.
 
-        ``about``: look through titles, the names of voices, write-ups and the user's own notes
-        too, for the user's own window and terminal. A store that only reads never does."""
+        ``about``: look through titles, the names of voices and of those invited, write-ups and
+        the user's own notes too. A store that only reads folds those not kept yet as it reads
+        them; any other finds these once they are kept (fill_about).
 
-        about = about and not self.read_only
+        ``ids``: only among these. ``brief``: all there are, whatever the limit, but only each
+        one's id: a row holds its whole transcript."""
+
         clauses: list[str] = [self._NOT_EMPTY]
         parameters: list[object] = []
+        if ids is not None:
+            clauses.append(f"id IN ({', '.join('?' * len(ids))})")
+            parameters.extend(ids)
         if recovery == "empty":
             clauses.append(
                 "status = 'failed' AND "
@@ -730,12 +751,18 @@ class TranscriptStore:
                 said = "instr({folded}, ?) > 0"
                 parameters.append(needle)
                 if about:
-                    said = (
-                        f"({said} OR id IN "
-                        "(SELECT transcript_id FROM search_about WHERE instr(words, ?) > 0))"
+                    said += (
+                        " OR id IN "
+                        "(SELECT transcript_id FROM search_about WHERE instr(words, ?) > 0)"
                     )
                     parameters.append(needle)
-                clauses.append(said)
+                    if self.read_only:
+                        said += (
+                            f" OR ({self._NOT_ABOUT}"
+                            f" AND instr(talkies_about({self._ABOUT_PARTS}), ?) > 0)"
+                        )
+                        parameters.append(needle)
+                clauses.append(f"({said})")
             else:
                 # Nothing but accents (folded to nothing) finds nothing, not everything.
                 clauses.append("0")
@@ -757,14 +784,19 @@ class TranscriptStore:
                 )
                 parameters.extend([before_id, before_id])
         where = " WHERE " + " AND ".join(clauses) if clauses else ""
-        parameters.append(max(1, min(limit, 500)))
+        parameters.append(-1 if brief else max(1, min(limit, 500)))
         with self._connect() as connection:
             if recovery:
                 connection.create_function("talkies_audio_exists", 1, has_recording)
             if query:
                 self._fold_unfolded(connection)
                 connection.create_function("talkies_fold", 2, _folded, deterministic=True)
-                if about:
+                if about and self.read_only:
+                    connection.create_function("talkies_about", 6, _about, deterministic=True)
+                    if not self._has_search_about(connection):
+                        none = "FROM (SELECT 0 AS transcript_id, '' AS words LIMIT 0)"
+                        clauses = [clause.replace("FROM search_about", none) for clause in clauses]
+                elif about:
                     self._fill_about(connection)
                 # A row not folded yet (read-only, or changed a moment ago) is folded as read.
                 folded = (
@@ -784,7 +816,7 @@ class TranscriptStore:
             rows = connection.execute(
                 # By when it was said, not when it was added: an import from Wispr Flow and a
                 # recording recovered later add old items with new ids. As UTC: julianday.
-                f"{self._select(connection)}{where} "
+                f"{'SELECT id FROM transcripts' if brief else self._select(connection)}{where} "
                 "ORDER BY julianday(created_at) DESC, id DESC LIMIT ?",
                 parameters,
             ).fetchall()
@@ -2088,13 +2120,16 @@ def _folded(text: object, raw_text: object) -> str:
     return folded + SEARCH_SEPARATOR + fold(str(raw_text)) if raw_text else folded
 
 
-def _about(mode: object, title: object, names: object, summary: object, notes: object) -> str:
+def _about(mode: str, *parts: bytes | None) -> str:
     """What a search finds a meeting or note by beside its words, folded: the parts the window
-    shows (found.py), each line apart so that no match spans two."""
+    shows (found.py; read by _ABOUT_PARTS), each line apart so that no match spans two."""
 
+    title, names, invited, summary, notes = (_readable(part or b"") for part in parts)
     lines = [*plain_lines(summary), *plain_lines(notes)]
     if mode == "meeting":
-        shown = [str(title or ""), *str(names or "").splitlines()]
+        # A calendar can give an address as the name: no address is shown or looked through.
+        shown = [title, *names.splitlines()]
+        shown += [name for name in invited.splitlines() if "@" not in name]
         lines = [" ".join(line.split()) for line in shown] + lines
     return SEARCH_SEPARATOR.join(fold(line) for line in lines)
 

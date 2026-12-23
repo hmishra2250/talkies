@@ -137,6 +137,7 @@ function histRow(item, { selectable = false, link = false } = {}) {
   let line = "";
   if (where === "heard") line = `Heard “${markFound(item.found.passage)}”`;
   else if (where === "mine") line = `My notes: ${markFound(item.found.passage)}`;
+  else if (where === "invited") line = `Invited: ${markFound(item.found.passage)}`;
   else if (where === "notes" || (where === "words" && failed)) line = markFound(item.found.passage);
   const app = `${appName(item)}${failed && item.audio_path ? " · recording saved" : ""}${failed && item.metadata?.recovery?.reason === "no_output" ? ` · ${recoverySignal(item)}` : ""}${item.status === "cancelled" ? ", discarded" : ""}${shadowDiffers(item) ? " · shadow differs" : ""}${item.mode === "command" && item.metadata?.guard ? " · not pasted" : ""}`;
   const when = !selectable && dayLabel(item.created_at) !== "Today" ? shortWhen(item.created_at) : timeLabel(item.created_at);

@@ -90,14 +90,15 @@ def test_what_is_changed_or_taken_back_is_no_longer_found_nor_kept(store: Transc
     assert _kept(store) == []
 
 
-def test_only_the_users_own_window_and_terminal_look_there(
+def test_a_private_meeting_is_found_so_by_the_user_alone(
     store: TranscriptStore, monkeypatch, capsys
 ) -> None:
     item = _save(store, title="Harbour board", private=True)
     assert _ids(store, "harbour") == [item]
     assert _ids(store, "harbour", include_private=False) == []
     assert store.search(query="harbour") == []
-    assert mcp.ReadOnlyStore(store.database).search(query="harbour", about=True) == []
+    assistants = mcp.ReadOnlyStore(store.database)
+    assert assistants.search(query="harbour", about=True, include_private=False) == []
     monkeypatch.setattr(cli, "TranscriptStore", lambda: store)
     assert cli.main(["history", "--search", "harbour"]) == 0
     assert "Good morning." in capsys.readouterr().out
@@ -248,3 +249,14 @@ def test_a_failure_while_idle_is_said_once_and_not_tried_over_and_over(monkeypat
     service.ready_search_if_idle()
     assert service._search_thread is done
     assert caplog.text.count("disk I/O error") == 1
+
+
+def test_what_an_earlier_talkies_kept_is_folded_again(store: TranscriptStore) -> None:
+    people = [{"name": "Dana Whitfield", "email": "dana@acme.example"}]
+    item = _save(store, title="Renewal", calendar={"attendees": people})
+    with sqlite3.connect(store.database) as connection:  # as 0.2.0 kept it: nobody invited
+        connection.execute("INSERT INTO search_about VALUES (?, 'renewal')", (item,))
+        connection.execute("PRAGMA user_version = 2")
+    assert _ids(store, "dana") == []
+    assert _ids(TranscriptStore(store.database), "dana") == [item]
+    assert _ids(TranscriptStore(store.database), "acme") == []  # an address isn't looked through

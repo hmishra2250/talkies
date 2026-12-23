@@ -1,10 +1,10 @@
 """Where a search in History found its words, so that a row can show why it is listed.
 
 A row otherwise shows how its text begins, and in a meeting of an hour the match can be anywhere.
-Looked for where a reader would first see it: the title, the people, the notes written up from it,
-the user's own notes, then what was said. ``passage`` is the words around the match in three parts,
-the second being the match as written; ``at`` is where opening the item brings the reader, as a
-citation in Ask does.
+Looked for where a reader would first see it: the title, the people (those who spoke, then those
+invited), the notes written up from it, the user's own notes, then what was said. ``passage`` is
+the words around the match in three parts, the second being the match as written; ``at`` is where
+opening the item brings the reader, as a citation in Ask does.
 """
 
 from __future__ import annotations
@@ -33,13 +33,16 @@ def found(item: dict[str, Any], query: str) -> dict[str, Any] | None:
         return None
     metadata = item["metadata"]
     if item["mode"] == "meeting":
-        title = _title(metadata)
-        if spot := fold_find(title, query):
-            return {"where": "title", "passage": _parts(title, *spot)}
-        for name in _names(metadata):
+        called = title(metadata)
+        if spot := fold_find(called, query):
+            return {"where": "title", "passage": _parts(called, *spot)}
+        for name in names(metadata):
             if spot := fold_find(name, query):
                 spoke = _first_said(item, name)
                 return {"where": "name", "passage": _parts(name, *spot), **_at(spoke)}
+        for name in invited(metadata):
+            if spot := fold_find(name, query):
+                return {"where": "invited", "passage": _parts(name, *spot)}
     for where, notes in (("notes", metadata.get("summary")), ("mine", metadata.get("notes"))):
         for line in plain_lines(notes):
             if needle in fold(line) and (spot := fold_find(line, query)):
@@ -156,14 +159,29 @@ def _at(line: Line | None) -> dict[str, Any]:
     return {"at": at}
 
 
-def _title(metadata: dict[str, Any]) -> str:
+def title(metadata: dict[str, Any]) -> str:
+    """The title the user gave it, else its calendar event's."""
+
     calendar = metadata.get("calendar")
     event = calendar.get("title") if isinstance(calendar, dict) else ""
     return " ".join(str(metadata.get("title") or event or "").split())
 
 
-def _names(metadata: dict[str, Any]) -> list[str]:
+def invited(metadata: dict[str, Any]) -> list[str]:
+    """Who the meeting's calendar event invited, by name. A calendar can give an address as the
+    name: never an address."""
+
+    calendar = metadata.get("calendar")
+    people = calendar.get("attendees") if isinstance(calendar, dict) else None
+    people = people if isinstance(people, list) else ()
+    called = [str(one.get("name") or "").strip() for one in people if isinstance(one, dict)]
+    return [name for name in called if name and "@" not in name]
+
+
+def names(metadata: dict[str, Any]) -> list[str]:
+    """Those who spoke, where the user gave them a name."""
+
     voices = metadata.get("voices")
     known = voices.values() if isinstance(voices, dict) else ()
-    names = [str(one.get("name") or "").strip() for one in known if isinstance(one, dict)]
-    return [name for name in names if name]
+    called = [str(one.get("name") or "").strip() for one in known if isinstance(one, dict)]
+    return [name for name in called if name]

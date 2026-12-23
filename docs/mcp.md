@@ -22,10 +22,10 @@ prompts that put the meeting into the chat with a request such as "catch me up" 
 | --- | --- |
 | `live_meeting` `{minutes?, since?, notes?, speaker_names?}` | The meeting or voice note being recorded right now, as `[mm:ss] You: …` lines labelled with who spoke, then the notes you have typed so far. It also returns a `cursor`: pass it back as `since` to get only what was said after it (see [What's new since](#whats-new-since)). `minutes` keeps only the last N minutes. The header shows when it started, how long it has run, and how many seconds of audio are not transcribed yet. When nothing is recording, it names the most recent meeting instead. |
 | `list_meetings` `{limit?, folder?}` | Recent meetings and voice notes, newest first: id, title (from your calendar), local time, duration, word count, folder and the opening words. `folder` is a folder's name, or `none` for those in no folder. The default limit is 10. |
-| `get_transcript` `{id, write_up?, notes?, speaker_names?, lines?}` | One meeting, voice note or dictation, with its metadata. A meeting reads by speaker, after its title, the names invited, its write-up and your own notes. With `lines: true` it reads as short lines, a sentence or two each with its time, and a structured result also has each one's start and end in seconds. |
+| `get_transcript` `{id, around?, write_up?, notes?, speaker_names?, lines?}` | One meeting, voice note or dictation, with its metadata. A meeting reads by speaker, after its title, the names invited, its write-up and your own notes. With `around: "12:43"` it gives only what was said from a minute before that time to four minutes after (see [Reading on from a line](#reading-on-from-a-line)). With `lines: true` it reads as short lines, a sentence or two each with its time, and a structured result also has each one's start and end in seconds. |
 | `get_decisions` `{days?, id?, folder?, limit?}` | What was decided, across the meetings of the last `days` (7 by default) or in one meeting, each with its time and quote (see [Decisions and action items](#decisions-and-action-items)). |
 | `get_action_items` `{days?, id?, folder?, limit?}` | The same for what people have to do, with the owner a write-up names. Items ticked off in the write-up are left out. |
-| `search_transcripts` `{query, mode?, folder?, limit?}` | Saved transcripts that contain the text, with a snippet around each match. A meeting shows the lines that match instead (three at most), as `[12:43] Priya: …`, so an assistant can cite the moment; the structured result has their exact start and end. `mode` is `dictation`, `note` or `meeting`; `folder` as for `list_meetings`. The default limit is 20. |
+| `search_transcripts` `{query, mode?, folder?, limit?}` | Saved recordings that hold a phrase or a few words, with the lines that match (see [Searching](#searching)). `mode` is `dictation`, `note` or `meeting`; `folder` as for `list_meetings`. The default limit is 20. |
 | `list_folders` | Your folders, with how many items are in each and any title rule. |
 | `rename_speaker` `{speaker, name, id?}` | Only when changes are on. Names a speaker, given as the transcript labels them ("Speaker 2", "Them", a name) or by voice id (`them-2`). |
 | `add_note` `{text, id?}` | Only when changes are on. Adds text at the end of a meeting's typed notes. |
@@ -45,6 +45,34 @@ write-up. If you corrected the transcript after the write-up was made, the write
 To leave any of these out, set `notes`, `write_up` or `speaker_names` to `false`; all three
 default to `true`. With `speaker_names: false`, everyone is "You", "Them" or "Speaker N", and no
 invitee names are returned.
+
+### Searching
+
+`search_transcripts` looks in what was said, in a meeting's title, the names of its speakers and of
+those invited, and in the write-up and your own notes of a meeting or voice note. Case and accents
+don't matter.
+
+- **The words side by side** come first, newest first.
+- **The words apart** follow, for a search of several words such as "billing change Priya": the
+  recordings that hold more than half of them, those where they stand closest together first, five
+  at most. Endings don't matter here: "change" finds "changes". A line counts who said it, and a
+  meeting's title counts with every line. One that lacks a word says so ("without date"), as the
+  meeting that moved the launch may never say "date".
+- With too few of the words together anywhere, the answer names those that are in no recording at
+  all (`nowhere`). Private and discarded ones are left out of that as of everything else.
+
+A meeting shows the lines that match, three at most, as `[12:43] Priya: …`, so an assistant can cite
+the moment; the structured result has their exact start and end. Each result says where the match
+was and quotes it: `match.where` is `title`, `name`, `invited`, `write_up`, `notes` (your own) or
+`words`, or `heard` when only the words first heard have it, which are not quoted. `match.apart` is
+true where the words stand apart, and `match.without` lists those that are missing.
+
+### Reading on from a line
+
+An hour's meeting is some 50,000 characters, and an answer usually stands near the line a search
+found. `get_transcript` with that line's time as `around` gives those five minutes alone, without
+the write-up and notes unless they are asked for. A meeting whose times weren't kept can't be read
+so, and says it.
 
 ### Citing a moment
 
