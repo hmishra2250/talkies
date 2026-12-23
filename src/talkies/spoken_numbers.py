@@ -42,14 +42,11 @@ _LABELS = one_of(
     " deepseek grok gemma phi whisper parakeet rtx gtx rx geforce radeon ryzen epyc xeon esp stm"
     " raspberry"
 )
+# These are followed by nothing but their number. After any other a plain count must end the
+# clause: "ask Claude forty different ways", "windows ten feet high".
+_STRICT = one_of("port ports localhost version rfc sha sha- aes rsa utf http https")
 _PAIRED = {("pull", "request"), ("merge", "request"), ("exit", "code"), ("status", "code")}
 _BETWEEN = one_of("number no is of to at was")  # "port number eighty eighty", "exit code of ..."
-# Everyday words too ("windows ten feet high"): a plain count after one must end the clause.
-_LOOSE = one_of(
-    "line lines issue issues ticket code error exit status release build node react rails windows"
-    " pixel galaxy chrome safari swift rust ruby electron flutter opus sonnet haiku fable whisper"
-    " parakeet raspberry phi"
-)
 
 # Set to a number: "the timeout to thirty". It must end there, or go on in another clause.
 _SETTINGS = one_of(
@@ -73,9 +70,8 @@ _TIMES = one_of("seconds second minutes minute hours hour days day")  # after a 
 
 # Straight after a number read out in pieces: "the eighty eighty port", "a four oh four error".
 _LABELLED = one_of("port error errors response status pr prs issue ticket model series build line")
-_CLOCK = one_of(
-    "at by until till around before after about past from is it's its was am pm o'clock"
-)
+_CLOCK = one_of("at by until till around before after about past from is it's its was")
+_HOURS = one_of("am pm a.m p.m o'clock")
 
 
 @dataclass(slots=True)
@@ -286,12 +282,10 @@ def _is_meant(words: list[_Word], group: list[_Number]) -> bool:
         before = []
     ends = not after or not after[0].isalpha() or after in _GOES_ON
     if label := _label(before, kinds):
-        if read_out:
+        # "Line forty of the parser", but not "Python twenty times" or "version ten people use".
+        of_it = label.startswith("line") and after == "of"
+        if read_out or ends or of_it or (label in _STRICT and not _counts(after)):
             return True
-        if label in _LOOSE:  # and "line forty of the parser"
-            return ends or (label.startswith("line") and after == "of")
-        # "Python twenty times": the number counts what follows.
-        return not _counts(after)
     if _set_to(before):
         return ends or after in _TIMES
     if len(group) == 1 and kinds == {"version"}:
@@ -305,7 +299,7 @@ def _is_meant(words: list[_Word], group: list[_Number]) -> bool:
     if kinds == {"pairs"}:
         if after in _LABELLED:
             return True
-        clock = (before and before[-1] in _CLOCK) or after in _CLOCK
+        clock = (before and before[-1] in _CLOCK) or after in _HOURS
         counting = _counts(after) and group[0].digits[:2] == "20"
         return _read_out(spoken) and not counting and not (clock and len(group[0].digits) < 4)
     # "The Radeon fifty two hundred", "it is a fifty two hundred": a model, not a quantity.
@@ -334,6 +328,8 @@ def _read_out(spoken: list[str]) -> bool:
         return False
     if first == second:  # said twice, but for the ports everybody has
         return first in (80, 90)
+    if first + second == 100:  # "sixty forty"
+        return False
     if second in (95, 99) and first not in (18, 19, 20):  # "fourteen ninety nine": a price
         return False
     # "Fifteen seventeen people" is a guess, "twenty twenty six" a year.

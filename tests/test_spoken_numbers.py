@@ -7,6 +7,8 @@ from talkies.text import normalize_text
 
 WRITTEN = """
 The server is on port eighty eighty. -> The server is on port 8080.
+The API gives a five oh two after a while. -> The API gives a 502 after a while.
+We need Node eighteen or later. -> We need Node 18 or later.
 Use port three thousand for the web app. -> Use port 3000 for the web app.
 It listens on port fifty four thirty two. -> It listens on port 5432.
 Upgrade to Python three point twelve. -> Upgrade to Python 3.12.
@@ -156,6 +158,9 @@ It uses two threads and one lock.
 We went from one to ten thousand users.
 There are two hundred and fifty tests.
 Sixty four is a power of two.
+Ask Claude forty different ways.
+We split it sixty forty.
+The line eleven or twelve people stood in.
 """
 
 
