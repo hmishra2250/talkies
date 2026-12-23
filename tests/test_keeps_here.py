@@ -175,6 +175,30 @@ def test_private_reaches_a_meeting_as_it_is_being_saved(talkies, monkeypatch, wh
     assert json.loads(row["metadata_json"])["private"] is True
 
 
+def test_private_as_it_is_saved_stops_its_write_up(talkies, monkeypatch) -> None:  # noqa: F811
+    """Its row is there and has just been handed to a cloud program, and the window still names
+    the recording by its start."""
+
+    assert talkies.handle({"command": "record_meeting"})["ok"]
+    named = {"started_at": talkies.active.started_at.isoformat()}
+    filed, seen = talkies._file_meeting, []
+
+    def after_saving(transcript_id) -> None:
+        filed(transcript_id)
+        stopped: list[int] = []
+        release = talkies._send_gate([transcript_id], lambda: None)(lambda: stopped.append(1))
+        answer = talkies.handle({"command": "set_private", "private": True, **named})
+        seen.append((answer["ok"], len(stopped)))  # by the time it is answered
+        release()
+
+    monkeypatch.setattr(talkies, "_file_meeting", after_saving)
+    talkies.transcriber.go.set()
+    talkies.begin(STOP)
+    assert eventually(lambda: talkies.idle, 60)
+    assert seen == [(True, 1)]
+    assert json.loads(talkies.store.recent(1)[0]["metadata_json"])["private"] is True
+
+
 def test_private_is_not_taken_off_a_meeting_until_it_is_saved(talkies) -> None:  # noqa: F811
     talkies.handle({"command": "record_meeting"})
     named = {"started_at": talkies.active.started_at.isoformat()}

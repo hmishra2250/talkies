@@ -5593,9 +5593,12 @@ class TalkiesService:
                     else:
                         self._write_sidecar(target)
                 self._mark_chat_private(target.chat_thread, private)
-                # A chat's turn already handed to a CLI is stopped before this answers.
-                for cancel in list(self._live_sending) if private else ():
-                    cancel()
+                # What is already handed to a CLI is stopped before this answers: a chat's turn,
+                # or a write-up begun from its row in History, if it has just been given one.
+                if private:
+                    saved = self._sending.pop(target.transcript_id or 0, set())
+                    for cancel in {*self._live_sending, *saved}:
+                        cancel()
             return {"ok": True, "private": private}
         row = self.store.get(transcript_id)
         if not row or row["mode"] not in {"meeting", "note"}:
