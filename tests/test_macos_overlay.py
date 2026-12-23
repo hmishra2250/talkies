@@ -204,6 +204,32 @@ def test_the_control_puts_its_action_on_the_queue(state: dict) -> None:
     assert controller.button.acceptsFirstMouse_(None)
 
 
+@pytest.mark.parametrize(
+    ("kind", "side", "name"),
+    [("handsfree", "pause", "Pause"), ("paused", "resume", "Resume")],
+)
+def test_pause_has_a_button_of_its_own_before_stop(kind, side, name) -> None:
+    actions: queue.Queue[str] = queue.Queue()
+    controller = mo.OverlayController(actions, appearance="dark", reduce_motion=True)
+    state = {"kind": kind, "message": "Meeting", "detail": "3:06", "side": side}
+    width = _render(controller, state)
+
+    pause, stop = controller.side_view.frame(), controller.stop_view.frame()
+    assert not controller.side_view.isHidden() and width <= mo.PILL_MAX_WIDTH
+    assert pause.origin.x + pause.size.width < stop.origin.x
+    assert controller.side_button.accessibilityLabel() == name
+    # Each is pressed by itself.
+    controller.side_button.performClick_(None)
+    controller.button.performClick_(None)
+    assert [actions.get_nowait(), actions.get_nowait()] == [side, "stop"]
+    middle = (mo.MARGIN + pause.origin.x + 9, mo.MARGIN + mo.HEIGHT / 2)
+    assert controller.root.hitTest_(middle) is controller.side_button
+
+    # And gone with the next state.
+    _render(controller, SPEC_STATES["pasted"][0])
+    assert controller.side_view.isHidden() and controller.side_button.isHidden()
+
+
 def test_legacy_cancel_selector_still_cancels() -> None:
     actions: queue.Queue[str] = queue.Queue()
     target = mo._CancelTarget.alloc().initWithQueue_(actions)
