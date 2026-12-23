@@ -76,6 +76,12 @@ function settingsPage() {
   const calendar = calendarGroup(settings);
   if (calendar) groups.push(calendar);
   groups.push([
+    "Setup",
+    [
+      `<div class="fr"><span><b>Go through setup again</b><span class="s">The speech model, ${mac() ? "permissions" : "what your desktop allows"}, microphone, talk key and what to keep. Nothing changes until you change it.</span></span><button type="button" class="btn" data-action="setup-open">Open</button></div>`,
+    ],
+  ]);
+  groups.push([
     "Pill",
     [
       `<div class="fr"><span><b>Position</b><span class="s">Drag the pill to move it. Reset, or double-click the pill, puts it back in its own place.</span></span><button type="button" class="btn" data-action="pill-reset">Reset</button></div>`,

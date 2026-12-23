@@ -1,0 +1,677 @@
+"""Setting up, what to keep, and Home, in the window's page (js/setup.js, js/keep.js, js/home.js).
+
+Run in node as test_web_app.py's tests are. The harness moves the page's timers but not its Date,
+so a test in which seconds pass sets the time the page last looked instead.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+from test_web_app import NODE, run_page
+
+pytestmark = pytest.mark.skipif(NODE is None, reason="node runs the window's script")
+
+# A service that has just been installed, and what the page sends it.
+SETUP = """
+let setup = { ok: true, state: "", steps: [], platform: "macos",
+  access: [{ key: "input_monitoring", state: "needed" }, { key: "accessibility", state: "needed" },
+           { key: "microphone", state: "granted" }],
+  talk_key: { on: true, works: false, needs_restart: false } };
+let live = { ok: true, key_down: false, key_presses: 0, recording: "", busy: false, latest: 0 };
+let service = { state: "idle", model_ready: true, model: "parakeet-tdt-0.6b-v3" };
+let count = 0;
+let kept = { preset: "custom", days: 30, voices: true,
+  audio: { dictation: 14, note: 0, meeting: 0 } };
+const items = {};
+H.routes["/api/health"] = () => ({ ok: true, service, build: "b1" });
+H.routes["/api/stats"] = () => ({ ok: true, stats: { count, by_status: {} } });
+H.routes["/api/insights"] = () => ({ ok: true, insights: { words: 12, daily: [],
+  first_day: count ? "2026-01-01" : null } });
+H.routes["/api/settings"] = () =>
+  ({ ok: true, settings: { replacements: [], snippets: [], retention: kept } });
+H.routes["/api/hotkey"] = () => ({ ok: true, hotkey: { binding: "Fn", note_key: "n" } });
+H.routes["/api/setup"] = ({ method, body }) => {
+  if (method === "GET") return { ...setup, steps: [...setup.steps] };
+  if (body.state) setup.state = body.state;
+  if (body.step) setup.steps.push(body.step);
+  return { ok: true };
+};
+H.routes["/api/setup/live"] = ({ body }) =>
+  ({ ...live, ...(body.meter ? { meter: { state: "listening", level: 0.4, heard: true } } : {}) });
+const click = (dataset) =>
+  onClick({ target: { closest: (sel) => (sel === "[data-action]" ? { dataset } : null) } });
+const all = (el = nodes.page) => el.innerHTML + [...el.children.values()].map(all).join("");
+const part = (name) => region(name)?.innerHTML ?? null;
+const step = (name) => click({ action: "setup-step", step: name });
+const isDone = (key) => part(`tick-${key}`).includes("tick done");
+const done = () => setupSteps().map(([key]) => key).filter(isDone);
+const asked = () => H.sent("/api/setup/live").map((r) => r.body);
+const field = () => nodes.page.querySelector('[data-input="setup-try"]');
+const open = async () => { S.insights.clear(); await refreshAll(); await H.advance(0); };
+"""
+
+
+def test_a_new_talkies_opens_on_setup_and_one_in_use_does_not(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        SETUP
+        + """
+await open();
+const fresh = { setup: Boolean(region("setup")), step: S.step, marked: setup.state };
+// Closed half way and opened again, by now with a dictation in History: the same place.
+count = 1;
+setup.steps = ["microphone", "key"];
+S.step = "";
+S.setup = undefined;
+await open();
+const again = { setup: Boolean(region("setup")), done: done() };
+setup.state = "";
+S.setup = undefined;
+await open();
+const inUse = { setup: Boolean(region("setup")), home: part("home-top"), marked: setup.state };
+return { fresh, again, inUse };
+""",
+    )
+    assert result["fresh"] == {"setup": True, "step": "access", "marked": "started"}
+    assert result["again"] == {"setup": True, "done": ["model", "microphone", "key"]}
+    assert result["inUse"]["setup"] is False and "and talk" in result["inUse"]["home"]
+    assert result["inUse"]["marked"] == ""
+
+
+def test_setup_can_be_skipped_and_opened_again(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        SETUP
+        + """
+await open();
+await click({ action: "setup-leave" });
+await H.advance(3000);
+const skipped = { setup: Boolean(region("setup")), state: setup.state, live: asked().length };
+go("settings");
+await H.advance(0);
+await click({ action: "setup-open" });
+await H.advance(0);
+const reopened = { page: S.page, setup: Boolean(region("setup")),
+  leave: all().includes("Close setup") };
+go("history");
+await H.advance(0);
+go("home");
+await H.advance(0);
+return { skipped, reopened, after: Boolean(region("setup")) };
+""",
+    )
+    assert result["skipped"] == {"setup": False, "state": "done", "live": 0}
+    assert result["reopened"] == {"page": "home", "setup": True, "leave": True}
+    assert result["after"] is False
+
+
+def test_any_step_can_be_done_first_and_continue_goes_to_one_still_to_do(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        SETUP
+        + """
+setup.steps = ["microphone"];
+await open();
+await step("keep");
+const keep = { step: S.step, on: part("step-on") };
+await click({ action: "setup-next" });
+const after = S.step;
+await click({ action: "setup-next" });
+return { keep, after, then: S.step };
+""",
+    )
+    assert result["keep"]["step"] == "keep" and "Do this later" in result["keep"]["on"]
+    # Past the end it starts again at what was left, and never at what is done.
+    assert result["after"] == "try" and result["then"] == "access"
+
+
+def test_the_microphone_is_listened_to_only_while_its_step_is_open(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        SETUP
+        + """
+await open();
+await H.advance(500);
+const elsewhere = asked().length;
+await step("microphone");
+await H.advance(300);
+const open_ = asked();
+const heard = { state: part("step-state"), done: setup.steps.includes("microphone") };
+document.hidden = true;
+await H.advance(300);
+const hidden = asked().slice(open_.length);
+document.hidden = false;
+await H.advance(100);
+const before = asked().length;
+go("history");
+await H.advance(1000);
+return { elsewhere, open: open_, heard, hidden, left: asked().slice(before) };
+""",
+    )
+    assert result["elsewhere"] == 0
+    assert result["open"] and all(body == {"meter": True} for body in result["open"])
+    assert "Talkies hears you." in result["heard"]["state"] and result["heard"]["done"]
+    # Let go of at once, once, when the window is hidden or the page is left.
+    assert result["hidden"] == [{}] and result["left"] == [{}]
+
+
+def test_macos_is_not_made_to_ask_for_the_microphone_unprompted(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        SETUP
+        + """
+setup.access[2].state = "unasked";
+await open();
+await step("microphone");
+await H.advance(500);
+const before = { asked: asked().filter((b) => b.meter).length, offered: part("step-state") };
+await click({ action: "setup-mic" });
+await H.advance(300);
+return { before, after: asked().some((b) => b.meter) };
+""",
+    )
+    assert result["before"]["asked"] == 0
+    assert "Allow the microphone" in result["before"]["offered"]
+    assert result["after"] is True
+
+
+def test_the_talk_key_lights_its_keycap_and_ticks_the_step(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        SETUP
+        + """
+live.key_presses = 4; // pressed before, in other apps
+await open();
+await step("key");
+await H.advance(200);
+const before = { press: part("press"), done: done().includes("key") };
+live = { ...live, key_down: true, key_presses: 5 };
+await H.advance(200);
+const down = part("press");
+live = { ...live, key_down: false };
+await H.advance(200);
+return { before, down, after: { press: part("press"), state: part("step-state") },
+  done: setup.steps, sent: asked()[0] };
+""",
+    )
+    assert "lit" not in result["before"]["press"] and result["before"]["done"] is False
+    assert "lit" in result["down"] and "lit" not in result["after"]["press"]
+    assert "Talkies hears" in result["after"]["state"]
+    assert result["done"] == ["key"] and result["sent"] == {"key": True}
+
+
+def test_a_permission_ticks_itself_and_a_restart_is_asked_for_only_when_needed(
+    tmp_path: Path,
+) -> None:
+    result = run_page(
+        tmp_path,
+        SETUP
+        + """
+const look = async () => { S.setupAt = 0; await H.advance(600); };
+await open();
+const first = { status: part("status-access"), main: part("step-main") };
+setup.access[0].state = setup.access[1].state = "allowed";
+setup.talk_key.needs_restart = true;
+await look();
+const stuck = { status: part("status-access"), main: part("step-main"), done: done() };
+setup.talk_key = { on: true, works: true, needs_restart: false };
+await look();
+return { first, stuck, fine: { main: part("step-main"), done: done() } };
+""",
+    )
+    assert "2 of 3 still needed" in result["first"]["status"]
+    assert "Privacy_ListenEvent" in result["first"]["main"]
+    assert "sometimes only tells an app when it starts" in result["first"]["main"]
+    assert "won’t let Talkies hear keys until it starts again" in result["stuck"]["main"]
+    assert "needs a restart" in result["stuck"]["status"]
+    assert "access" not in result["stuck"]["done"]
+    assert "Restart" not in result["fine"]["main"] and "access" in result["fine"]["done"]
+
+
+def test_on_wayland_the_step_says_what_to_run_and_x11_has_no_such_step(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        SETUP
+        + """
+setup.access = [
+  { key: "keyboards", state: "needed", log_in_again: false,
+    command: "sudo usermod -aG input $USER" },
+  { key: "paste", state: "needed", asking: false }];
+await open();
+const needed = part("step-main");
+setup.access[0].log_in_again = true;
+S.setupAt = 0;
+await H.advance(600);
+const joined = part("step-main");
+setup.access = [];
+S.setupAt = 0;
+await H.advance(600);
+return { needed, joined, x11: setupSteps().map(([key]) => key), step: S.step };
+""",
+        search="?skin=gnome",
+    )
+    assert "sudo usermod -aG input $USER" in result["needed"] and "Ask now" in result["needed"]
+    assert "usermod" not in result["joined"] and "Log out and back in" in result["joined"]
+    assert "access" not in result["x11"]
+
+
+def test_the_download_is_shown_and_said_once(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        SETUP
+        + """
+service = { state: "idle", model_ready: false, model_needed: "parakeet-tdt-0.6b-v3",
+  model_size: 2508532829, model_download: null };
+await open();
+const missing = { status: part("status-model"), main: part("step-main") };
+const said = [];
+for (const percent of [10, 11, 12]) {
+  service = { ...service, model_download: { state: "downloading", percent, done: percent * 25e6,
+    total: 2508532829, model: "parakeet-tdt-0.6b-v3" } };
+  await loadHealth();
+  said.push(region("setup-say").textContent);
+}
+const going = { main: part("step-main"), on: part("step-on"), said };
+service = { ...service, model_download: { state: "failed", error: "The connection was lost" } };
+await loadHealth();
+return { missing, going, failed: part("step-main"), status: part("status-model") };
+""",
+    )
+    assert "2.5 GB to download" in result["missing"]["status"]
+    assert "Download Parakeet v3" in result["missing"]["main"]
+    assert 'aria-valuenow="12"' in result["going"]["main"]
+    assert "300 MB of 2.5 GB" in result["going"]["main"]
+    assert "Continue" in result["going"]["on"]  # nothing more to do here
+    assert set(result["going"]["said"]) == {"Downloading the speech model"}  # not every percent
+    assert "The connection was lost" in result["failed"] and "Try again" in result["failed"]
+    assert "The download stopped" in result["status"]
+
+
+REHEARSAL = """
+let heard = { status: "pasted", raw_text: "um let's move lunch", text: "Let's move lunch." };
+H.routes["/api/transcripts/7"] = () => ({ ok: true, item: { id: 7, metadata: {}, ...heard } });
+const dictate = async () => {
+  live = { ...live, recording: "dictation" };
+  await H.advance(400);
+  const listening = part("step-state");
+  live = { ...live, recording: "", busy: true };
+  await H.advance(400);
+  const writing = part("step-state");
+  live = { ...live, busy: false, latest: 7 };
+  await H.advance(400);
+  return { listening, writing };
+};
+await open();
+await step("try");
+await H.advance(400);
+"""
+
+
+def test_the_first_dictation_lands_in_the_page(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        SETUP
+        + REHEARSAL
+        + """
+const line = field().placeholder;
+const said = await dictate();
+field().value = "Let's move lunch."; // pasted, as into any app
+await H.advance(1000);
+const landed = { state: part("step-state"), main: part("step-main"), steps: [...setup.steps] };
+await click({ action: "setup-again" });
+return { line, said, landed, next: { value: field().value, line: field().placeholder } };
+""",
+    )
+    assert "lunch" in result["line"]
+    assert "Listening" in result["said"]["listening"] and "Writing" in result["said"]["writing"]
+    assert (
+        "You said:" in result["landed"]["state"]
+        and "couldn’t paste" not in result["landed"]["state"]
+    )
+    assert "Now try it in another app" in result["landed"]["main"]
+    assert result["landed"]["steps"] == ["try"]
+    assert result["next"]["value"] == "" and result["next"]["line"] != result["line"]
+
+
+def test_words_that_could_not_be_pasted_are_put_in_and_that_is_said(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        SETUP
+        + REHEARSAL
+        + """
+await dictate();
+await H.advance(1000);
+return { value: field().value, state: part("step-state") };
+""",
+    )
+    assert result["value"] == "Let's move lunch."
+    assert "couldn’t paste" in result["state"] and "See what’s missing" in result["state"]
+
+
+@pytest.mark.parametrize(
+    ("heard", "expected"),
+    [
+        ({"status": "pasted", "text": "", "raw_text": ""}, "heard no words"),
+        (
+            {"status": "failed", "text": "", "metadata": {"recovery": {"reason": "no_output"}}},
+            "heard no words",
+        ),
+        ({"status": "failed", "text": "", "metadata": {}}, "The recording is in History"),
+    ],
+)
+def test_a_dictation_that_did_not_work_says_what_to_do(
+    tmp_path: Path, heard: dict, expected: str
+) -> None:
+    result = run_page(
+        tmp_path,
+        SETUP
+        + REHEARSAL
+        + f"""
+heard = {json.dumps(heard)};
+await dictate();
+await H.advance(1000);
+return {{ state: part("step-state"), steps: setup.steps, value: field().value }};
+""",
+    )
+    assert expected in result["state"]
+    assert result["steps"] == [] and result["value"] == ""
+
+
+def test_a_press_too_short_to_save_anything_says_so(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        SETUP
+        + REHEARSAL
+        + """
+live = { ...live, recording: "dictation" };
+await H.advance(400);
+live = { ...live, recording: "" };
+await H.advance(200);
+S.trial.idleAt = 1; // long ago
+await H.advance(200);
+return part("step-state");
+""",
+    )
+    assert "heard no words" in result
+
+
+def test_a_dictation_into_another_app_is_ticked_off_and_leaves_the_field(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        SETUP
+        + REHEARSAL
+        + """
+document.hasFocus = () => false;
+heard = { status: "pasted", text: "See you at three.", app_name: "Slack" };
+await dictate();
+await H.advance(1000);
+return { main: part("step-main"), value: field().value, steps: setup.steps };
+""",
+    )
+    assert "It worked in Slack" in result["main"]
+    assert result["value"] == "" and result["steps"] == ["try", "elsewhere"]
+
+
+# --- what to keep --------------------------------------------------------------------------------
+
+KEEP = """
+let doomed = 3;
+H.routes["/api/retention"] = ({ body }) => {
+  if (doomed && !body.confirmed) return { ok: true, saved: false, deletes: doomed };
+  kept = { ...kept, preset: body.preset, days: body.days };
+  return { ok: true, saved: true, deletes: doomed };
+};
+const choose = async (value, input = "keep") => {
+  onChange({ target: { dataset: { input }, value } });
+  await H.advance(0);
+};
+const sent = () => H.sent("/api/retention").map((r) => r.body);
+"""
+
+
+def test_a_choice_that_deletes_audio_waits_for_a_click(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        SETUP
+        + KEEP
+        + """
+await open();
+await step("keep");
+const first = part("step-main");
+await choose("audio_days");
+const asking = part("step-main");
+await click({ action: "keep-cancel" });
+const cancelled = { main: part("step-main"), status: part("status-keep") };
+await choose("7", "keep-days");
+await click({ action: "keep-confirm" });
+await H.advance(0);
+const chosen = { after: part("step-main"), status: part("status-keep") };
+kept = { ...kept, preset: "custom" }; // one of its settings, changed by itself
+await loadSettings();
+updatePage();
+return { first, asking, cancelled, sent: sent(), ...chosen, own: part("status-keep"),
+  done: done().includes("keep") };
+""",
+    )
+    # What it is until somebody chooses, and what no choice covers.
+    assert "all text, dictation audio for 2 weeks" in result["first"]
+    assert "Copies that have left Talkies aren’t covered" in result["first"]
+    assert "deletes the audio of 3 recordings" in result["asking"]
+    assert "1 month" in result["asking"]
+    assert "deletes the audio" not in result["cancelled"]["main"]
+    assert "Not chosen yet" in result["cancelled"]["status"]
+    assert result["sent"] == [
+        {"preset": "audio_days", "days": 30},
+        {"preset": "audio_days", "days": 7},
+        {"preset": "audio_days", "days": 7, "confirmed": True},
+    ]
+    assert "deletes the audio" not in result["after"]
+    assert "audio for 1 week" in result["status"] and result["done"]
+    assert "Your own choice" in result["own"]
+
+
+def test_what_to_keep_is_asked_before_the_first_meeting_only(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        SETUP
+        + KEEP
+        + """
+doomed = 0;
+let meetings = [];
+H.routes["/api/history"] = () => ({ ok: true, items: meetings });
+await refreshAll();
+go("meetings");
+await H.advance(0);
+const before = part("mtg-keep");
+await choose("text_only");
+const chosen = part("mtg-keep");
+kept = { ...kept, preset: "custom" };
+meetings = [{ id: 1, mode: "meeting", status: "saved", text: "hello", words: 1, metadata: {},
+  created_at: new Date().toISOString() }];
+await loadSettings();
+await loadMeetings();
+updatePage();
+return { before, chosen, after: part("mtg-keep") };
+""",
+    )
+    assert "Before your first meeting" in result["before"]
+    assert 'value="text_only" data-input="keep"' in result["chosen"]  # still there to change
+    assert "from before you chose this" in result["chosen"]
+    assert result["after"] == ""
+
+
+# --- Home ----------------------------------------------------------------------------------------
+
+HOME = """
+setup = { ...setup, state: "done", access: [] };
+count = 5;
+const from = { meeting_id: 9, title: "Beta check-in", created_at: new Date().toISOString() };
+let recall = { ok: true, written: 1, open_actions: 2, latest: { ...from, written: true },
+  decisions: [{ text: "Ship <on> Friday", ...from }],
+  actions: [{ text: "Ana: send the draft", done: false, ...from }] };
+H.routes["/api/home"] = () => recall;
+H.routes["/api/history"] = () => ({ ok: true, items: [] });
+"""
+
+
+def test_home_leads_with_what_to_start_then_what_meetings_left(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        SETUP
+        + HOME
+        + """
+await open();
+const order = [...nodes.page.innerHTML.matchAll(/data-region="(home-[a-z]+)"/g)].map((m) => m[1]);
+return { order, top: part("home-top"), acts: part("home-acts"), ask: part("home-ask"),
+  memory: part("home-memory"), recent: part("home-recent"), words: part("home-words"),
+  asked: H.requests.some((r) => r.query === "mode=dictation&limit=3") };
+""",
+    )
+    assert result["order"] == [
+        "home-top",
+        "home-fix",
+        "home-acts",
+        "home-ask",
+        "home-memory",
+        "home-recent",
+        "home-words",
+    ]
+    assert '<kbd class="cap">fn</kbd>' in result["top"]
+    assert (
+        'data-action="mtg-start"' in result["acts"] and 'data-action="note-start"' in result["acts"]
+    )
+    assert "Ask your meetings a question" in result["ask"]
+    assert "Ship &lt;on&gt; Friday" in result["memory"]
+    assert result["memory"].count('data-action="open-item" data-id="9"') == 2
+    assert "1 of 2" in result["memory"] and "Beta check-in, today" in result["memory"]
+    assert "What you dictate is kept here" in result["recent"]
+    assert (
+        "12 words this week" in result["words"] and 'data-page-link="insights"' in result["words"]
+    )
+    assert result["asked"]  # a private meeting could be among the last rows of any kind
+
+
+def test_an_action_item_is_ticked_in_its_meeting_and_goes_back_if_that_fails(
+    tmp_path: Path,
+) -> None:
+    result = run_page(
+        tmp_path,
+        SETUP
+        + HOME
+        + """
+await open();
+const tick = async (checked) => {
+  onChange({ target: { dataset: { input: "home-tick", index: "0" }, checked } });
+  await H.advance(0);
+  return part("home-memory").includes('class="mem done"');
+};
+const ticked = await tick(true);
+const undone = await tick(false);
+H.routes["/api/home/action"] = () => ({ ok: false, error: "Its write-up has changed since" });
+const refused = await tick(true);
+return { ticked, undone, refused, toast: nodes.toast.textContent,
+  sent: H.sent("/api/home/action").map((r) => r.body) };
+""",
+    )
+    assert (result["ticked"], result["undone"], result["refused"]) == (True, False, False)
+    assert "write-up has changed" in result["toast"]
+    assert result["sent"] == [
+        {"meeting_id": 9, "text": "Ana: send the draft", "done": done}
+        for done in (True, False, True)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("recall", "expected"),
+    [
+        ({"written": 0, "latest": None}, "Record a meeting, and what was decided"),
+        (
+            {"written": 0, "latest": {"meeting_id": 4, "title": "Kick-off", "written": False}},
+            "Write up Kick-off",
+        ),
+        ({"written": 2, "latest": {"meeting_id": 4, "title": "Kick-off", "written": True}}, ""),
+    ],
+)
+def test_with_nothing_to_remember_home_teaches_one_thing(
+    tmp_path: Path, recall: dict, expected: str
+) -> None:
+    result = run_page(
+        tmp_path,
+        SETUP
+        + HOME
+        + f"""
+recall = {{ ok: true, decisions: [], actions: [], open_actions: 0, ...{json.dumps(recall)} }};
+await open();
+return {{ memory: part("home-memory"), ask: part("home-ask") }};
+""",
+    )
+    assert expected in result["memory"] and bool(result["memory"]) is bool(expected)
+    assert bool(result["ask"]) is bool(recall["latest"])  # nothing to ask without a meeting
+
+
+@pytest.mark.parametrize("cloud", [False, True])
+def test_a_question_on_home_is_answered_here_and_a_cloud_model_waits(
+    tmp_path: Path, cloud: bool
+) -> None:
+    result = run_page(
+        tmp_path,
+        SETUP
+        + HOME
+        + f"""
+H.routes["/api/notes-model"] = () =>
+  ({{ ok: true, model: {{ model: "m", server: "s", cloud: {json.dumps(cloud)} }}, templates: [] }});
+H.routes["/api/meetings/ask"] = () => ({{ ok: true, answer: "Friday", sources: [] }});
+await open();
+onInput({{ target: {{ dataset: {{ input: "ask-meetings" }}, value: "When do we ship?" }} }});
+const closest = (sel) => (sel.includes("home-ask") ? {{}} : null);
+onSubmit({{ preventDefault() {{}}, target: {{ closest }} }});
+await H.advance(0);
+return {{ page: S.page, question: S.askMtg.question, asked: H.sent("/api/meetings/ask").length }};
+""",
+    )
+    assert result == {
+        "page": "meetings",
+        "question": "When do we ship?",
+        "asked": 0 if cloud else 2,  # which meetings, then the answer
+    }
+
+
+def test_home_repaints_only_what_changed(tmp_path: Path) -> None:
+    # A poll must not take the focus, or make a screen reader start again.
+    result = run_page(
+        tmp_path,
+        SETUP
+        + HOME
+        + """
+await open();
+const el = region("home-memory");
+let writes = 0;
+const plain = Object.getOwnPropertyDescriptor(H.El.prototype, "innerHTML");
+Object.defineProperty(el, "innerHTML", { get() { return plain.get.call(el); },
+  set(html) { writes += 1; plain.set.call(el, html); } });
+await loadHealth();
+updatePage();
+const same = writes;
+S.recall.actions[0].done = true;
+updatePage();
+return { same, changed: writes, kept: region("home-memory") === el };
+""",
+    )
+    assert result == {"same": 0, "changed": 1, "kept": True}
+
+
+def test_with_the_talk_key_off_home_says_how_to_dictate_instead(tmp_path: Path) -> None:
+    scenario = (
+        SETUP
+        + HOME
+        + """
+setup.talk_key = { on: false, works: false };
+await open();
+return part("home-top");
+"""
+    )
+    assert "Dictate from the menu bar" in run_page(tmp_path, scenario)
+    assert '<kbd class="cap">Super</kbd>' in run_page(tmp_path, scenario, search="?skin=gnome")
