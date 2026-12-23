@@ -243,7 +243,7 @@ def test_pause_has_a_button_of_its_own_before_stop(kind, side, name) -> None:
     width = _render(controller, state)
 
     pause, stop = controller.side_view.frame(), controller.stop_view.frame()
-    assert not controller.side_view.isHidden() and width <= mo.PILL_MAX_WIDTH
+    assert not controller.side_view.isHidden() and width <= ov.PILL_MAX_WIDTH
     assert pause.origin.x + pause.size.width < stop.origin.x
     assert controller.side_button.accessibilityLabel() == name
     # Each is pressed by itself.
