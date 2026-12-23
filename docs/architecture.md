@@ -23,18 +23,35 @@ pill reads "Listening", and the start sound plays, only when a sample that isn't
 `edges.py` watches the file for that, and for the end of the last word once the key is let go. No
 microphone is opened before a recording asks for it.
 
-What happens once the key is let go is in `finishing.py`, one stage after another: stop the recorder,
-transcribe, clean, rewrite, save, paste, say so. `finish()` lists them in order, with every way a
-recording can end early. A `CleanupProfile` (`cleanup.py`) holds every choice about the words, and
+What happens once the key is let go is in `finishing.py`, one stage after another: stop the recorder
+(`stop_capture()`), then transcribe, clean, rewrite, save, paste, say so. `finish()` lists the rest in
+order, with every way a recording can end early. A `CleanupProfile` (`cleanup.py`) holds every choice about the words, and
 `choose_route()` alone decides where the text goes. `recording.py` has the state one recording
 carries; `daemon.py` starts and watches it, and keeps the recorder, models, history and injector the
 stages use.
 
+Two locks in `daemon.py` let the next recording begin before the last one is pasted:
+
+- `_capture_lock` is held while the recorder starts or stops, and for every change of `active`. The
+  requests that start or end a recording need only this one.
+- `_operation_lock` is held while a recording is finished, and by nearly every other request
+  (settings, retry, undo, edits), which is refused with "Talkies is busy" when it is taken.
+
+When both are needed the operation lock comes first: whoever holds the capture lock may try the
+operation lock, never wait for it. `turns.py` has the one worker that finishes recordings, in the
+order they were spoken. `_finishing` lists those recorded and not yet pasted and saved. What a
+recording needs from Settings, and its speech model, are taken when the key is let go; a model is
+replaced or closed only when nothing is recorded or in that list. The pill belongs to the recording
+under way, so everything else that wants to say something goes through `_say()`. `handle()` answers
+the end of a recording once it is done; `begin()` is for callers that must not wait for that: the
+keys, the time limit, call detection, the pill's Cancel, and the socket, whose loop has the next
+request to read.
+
 Model loading uses faster-whisper in offline mode after download. After
 `transcription.model_idle_timeout_seconds` seconds of idle time the model's memory is given back
-(`release_idle_model()`): a new, unloaded transcriber takes its place under the operation lock, and
-the old one is closed after it, so a key pressed meanwhile starts recording at once. The daemon never
-replaces or restarts its own process for this: it is the one listening for the talk key.
+(`release_idle_model()`): a new, unloaded transcriber takes its place under both locks, and the old
+one is closed after it, so a key pressed meanwhile starts recording at once. The daemon never replaces
+or restarts its own process for this: it is the one listening for the talk key.
 
 Where MLX runs the model (Apple silicon), closing it returns nearly all of its memory. Elsewhere it
 runs in a child process (`engine_process.py`), which ends with it: CUDA keeps half of its memory for
@@ -81,7 +98,7 @@ login item dev.talkies.login (/usr/bin/open -g -a Talkies.app)
   adopted, never duplicated; one left by a crashed app instance (recorded in `app-daemon.pid`) is
   stopped first.
 - **Status.** A background thread polls `status` every 0.5 s with a 1.5 s timeout; a timeout means
-  "busy" (the single-threaded socket loop is transcribing), a refused connection means "gone". Menu
+  "busy" (the single-threaded socket loop is at work on another request), a refused connection means "gone". Menu
   actions (start/stop/cancel) are sent on worker threads, so a seconds-long transcription never
   blocks the main thread. An `NSTimer` on the main thread redraws the SF Symbol icon (`mic`,
   `mic.fill`, `waveform`, `mic.slash`).
@@ -178,7 +195,9 @@ login item dev.talkies.login (/usr/bin/open -g -a Talkies.app)
   before it takes the clipboard); on Wayland every type; on macOS the change count. An unknown
   state (nothing, an image, a failed read) counts as someone else's. A snapshot that can't read
   a text type, or whose owner times out, stops the paste.
-- A single operation lock prevents overlapping stop/transcribe requests.
+- One recording is transcribed and pasted at a time, in the order spoken, while the next may already
+  be recording. On X11 and Wayland a paste waits until a modifier used as the talk key is up:
+  `xdotool --clearmodifiers` would let go of it for the recording it holds.
 - The dashboard binds only to localhost and rejects non-local hosts; write requests require
   same-origin localhost access.
 
