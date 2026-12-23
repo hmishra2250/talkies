@@ -1063,8 +1063,8 @@ stay English ("our sales force", "the co-pilot"), while "Sales Force" becomes Sa
 close to one of yours ("Jithub", "Kriya") is fixed only when it is written as a name
 mid-sentence, is not a word itself ("the Motion app" is not Notion) and is not part of a longer
 name ("Natalie Portman" is not Postman). On a benchmark of 48 synthesized clips, with 15 names and
-terms as the dictionary, this took Parakeet v2's word errors from 6.8% to 5.8%; over the author's
-2,453 dictations in Wispr Flow it changed 11, each read and found right. If Parakeet is not
+terms as the dictionary, this took Parakeet v2's word errors from 6.8% to 5.8%; over 2,453
+real dictations in Wispr Flow it changed 11, each read and found right. If Parakeet is not
 installed or not downloaded, Talkies uses Whisper `small.en`. To use Whisper anyway, set
 `transcription.model = "whisper:small.en"`.
 
