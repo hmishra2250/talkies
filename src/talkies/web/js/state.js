@@ -81,6 +81,13 @@ const S = {
   // the transform being changed; txState says how detecting its shortcut went.
   tx: { name: "", text: "", key: "", editing: "" },
   txState: "",
+  // Modes (/api/modes): the mode being changed, what is typed in it and not yet saved, whether
+  // its switches show, and what the last change to it said.
+  modes: null,
+  modeOpen: "",
+  modeDraft: {},
+  modeSwitches: false,
+  modeState: "",
   deleting: null, // the discarded item whose Delete permanently waits for its confirm
   optDraft: {}, // Settings' text fields (the notes model's address, ...) as typed, before saving
 };
@@ -166,6 +173,10 @@ async function load(page, { fresh = false } = {}) {
       await Promise.all([loadLive(), !S.meetings || fresh ? loadMeetings() : null]);
     } else if (page === "dictionary") {
       if (fresh) await loadSettings();
+    } else if (page === "modes") {
+      await Promise.all([loadModes(), loadSettings()]); // the apps dictated into, and who edits
+    } else if (page === "shortcuts") {
+      await loadModes();
     } else if (page === "settings") {
       // Listed afresh each time Settings opens: a microphone plugged in since shows up, and a
       // setting changed elsewhere (the menu bar, another window, the CLI) shows as it is now.

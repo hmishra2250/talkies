@@ -405,7 +405,7 @@ def outcome(question: Question) -> dict[str, Any]:
 def answer_profile(profile: CleanupProfile) -> CleanupProfile:
     """An answer is cleaned as a dictation is, but every word of it is the answer: "press enter"
     and "delete that" are no commands here, and no app's style or instruction applies, as it
-    goes to none."""
+    goes to none. Nor does its mode's own: an agent gets the user's words, not a model's."""
 
     return replace(
         profile,
@@ -414,4 +414,5 @@ def answer_profile(profile: CleanupProfile) -> CleanupProfile:
         polish=False,
         styles=None,
         transforms={},
+        rewrite=None,
     )

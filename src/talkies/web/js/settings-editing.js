@@ -295,10 +295,8 @@ async function saveTransform(name, instruction, key) {
   updatePage();
 }
 
-async function captureTransformKey(button) {
-  button.disabled = true;
-  S.txState = "Press the shortcut you want to use";
-  paintTxState();
+// The keys pressed next, as a binding, or why there are none.
+async function capturedKeys() {
   try {
     const response = await sendJson("/api/hotkey/capture", "POST", {});
     let capture = response.capture || response;
@@ -306,16 +304,23 @@ async function captureTransformKey(button) {
       await sleep(700);
       capture = (await getJson("/api/hotkey/capture")).capture || {};
     }
-    if (capture.binding) {
-      S.tx.key = capture.binding;
-      S.txState = `Detected ${describeBinding(capture.binding)}. ${S.tx.editing ? "Save" : "Add"} to use it.`;
-      const input = nodes.page.querySelector('[data-input="tx-key"]');
-      if (input) input.value = capture.binding;
-    } else {
-      S.txState = capture.error || "No key press detected. Try again.";
-    }
+    return capture.binding ? { binding: capture.binding, error: "" } : { binding: "", error: capture.error || "No key press detected. Try again." };
   } catch (error) {
-    S.txState = `Can’t detect keys: ${error.message}`;
+    return { binding: "", error: `Can’t detect keys: ${error.message}` };
+  }
+}
+
+async function captureTransformKey(button) {
+  button.disabled = true;
+  S.txState = "Press the shortcut you want to use";
+  paintTxState();
+  const { binding, error } = await capturedKeys();
+  S.txState = error;
+  if (binding) {
+    S.tx.key = binding;
+    S.txState = `Detected ${describeBinding(binding)}. ${S.tx.editing ? "Save" : "Add"} to use it.`;
+    const input = nodes.page.querySelector('[data-input="tx-key"]');
+    if (input) input.value = binding;
   }
   button.disabled = false;
   paintTxState();

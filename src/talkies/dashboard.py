@@ -886,6 +886,23 @@ class _DashboardContext:
             raise DashboardError(HTTPStatus.BAD_REQUEST, str(response.get("error")))
         return self.settings()
 
+    def change_mode(self, payload: dict[str, object]) -> dict[str, object]:
+        """Add, change, rename or (no fields) remove a mode; the modes as they then are."""
+
+        fields = payload.get("fields")
+        request: dict[str, object] = {
+            "command": "remove_mode" if fields is None else "set_mode",
+            "name": str(payload.get("name") or ""),
+        }
+        if fields is not None:
+            request.update(
+                fields=fields,
+                previous=str(payload.get("previous") or ""),
+                adding=bool(payload.get("adding")),
+            )
+        self.service_call(request)
+        return self.command({"command": "modes"})
+
     def transform(self, transcript_id: int, action: str) -> dict[str, object]:
         """Put a rewritten dictation back as said, or rewrite it again; the row as it is now."""
 
@@ -1088,6 +1105,14 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
             if parsed.path == "/api/named-transforms":
                 settings = self.server.context.update_named_transform(self._read_json())
                 self._send_json({"ok": True, "settings": settings})
+                return
+            if parsed.path == "/api/modes":
+                self._send_json(self.server.context.change_mode(self._read_json()))
+                return
+            if parsed.path == "/api/modes/next":
+                name = str(self._read_json().get("name") or "")
+                self.server.context.service_call({"command": "pick_mode", "name": name})
+                self._send_json(self.server.context.command({"command": "modes"}))
                 return
             if parsed.path in MEETING_COMMANDS:
                 payload = self._read_json(
@@ -1298,6 +1323,9 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
         context = self.server.context
         if path == "/api/notes-model":
             self._send_json(self.server.context.command({"command": "notes_model"}))
+            return
+        if path == "/api/modes":
+            self._send_json(context.command({"command": "modes"}))
             return
         if path == "/api/templates":
             self._send_json(context.templates())

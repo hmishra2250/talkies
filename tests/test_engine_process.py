@@ -44,12 +44,17 @@ class Engine:
     def transcribe_samples(self, samples):
         return [(0.0, len(samples) / 16000, f"{samples.dtype} {float(samples.sum()):.1f}")]
 
+class Told(Engine):  # a Whisper for many languages
+    def in_language(self, language): return transcriber.InLanguage(self, language)
+    def transcribe(self, path, *, language=None): return f"heard in {language}", {}
+    def transcribe_samples(self, samples, *, language=None): return [(0.0, 1.0, f"{language}")]
+
 class Timed(Engine):
     def transcribe_words(self, samples, *, careful=False):
         return [(0.0, 1.0, "careful" if careful else "quick", [0.25]), (1.0, 2.0, "b", None)]
 
 transcriber.make_transcriber = lambda config, **how: (
-    Engine if config.initial_prompt == "whisper" else Timed)(config)
+    {"whisper": Engine, "told": Told}.get(config.initial_prompt, Timed))(config)
 raise SystemExit(engine_process.main())
 """
 
@@ -273,6 +278,25 @@ def test_only_mlx_stays_in_the_services_own_process(monkeypatch) -> None:
     assert isinstance(engine_process.make_transcriber(config), EngineProcess)
     monkeypatch.setattr("talkies.parakeet.use_mlx", lambda: True)
     assert isinstance(engine_process.make_transcriber(config), transcriber.Transcriber)
+
+
+def test_a_modes_language_reaches_the_model_in_the_child(engine) -> None:
+    made = engine("told")
+    german = transcriber.in_language(made, "de")
+    samples = np.zeros(1600, dtype=np.float32)
+    assert german.transcribe(Path("one.wav"))[0] == "heard in de"
+    assert german.transcribe_samples(samples) == [(0.0, 1.0, "de")]
+    # For that recording only: the next is in Settings' language, from the same child.
+    assert made.transcribe(Path("two.wav"))[0] == "heard in None"
+    assert made.transcribe_samples(samples) == [(0.0, 1.0, "None")]
+    assert transcriber.in_language(made, "") is made
+
+
+def test_a_model_that_hears_the_language_itself_is_not_told_one(engine) -> None:
+    german = transcriber.in_language(engine(), "de")  # as Parakeet v3
+    assert german.transcribe(Path("one.wav"))[0] == "heard one.wav"
+    assert german.transcribe_samples(np.zeros(1600, dtype=np.float32))[0][2] == "float32 0.0"
+    assert german.transcribe_words(np.zeros(1600, dtype=np.float32))[0][2] == "quick"
 
 
 def test_it_offers_whatever_the_engines_it_stands_for_offer() -> None:

@@ -6,8 +6,8 @@ service (daemon.py) keeps the machinery they use: the recorder, the models, the 
 injector.
 
 Two places decide what a new way of dictating changes. ``CleanupProfile`` (cleanup.py) holds
-every choice about the words, so a recording can be cleaned with others than Settings'; the
-stages never look those up themselves. ``choose_route`` alone says where the text goes.
+every choice about the words, a dictation's as its mode has them (modes.py); the stages never
+look those up themselves. ``choose_route`` alone says where the text goes.
 
 Order matters here. The text is saved before it is pasted, so a paste that fails loses nothing.
 The recording is let go (``service._finishing``) once its typed notes are read, and its sidecar
@@ -26,7 +26,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from . import edits, nano, questions
+from . import edits, modes, nano, questions
 from .audio import AudioError
 from .cleanup import CleanupProfile
 from .injector import AccessibilityRequired, InjectionError
@@ -159,8 +159,8 @@ def finish(
     capture = stop_capture(run)
     if isinstance(capture, dict):
         return capture  # no audio at all, which History says
-    heard = recognise(run, capture)
-    profile = CleanupProfile.from_config(service.config, run.mode)
+    heard = recognise(run, capture).noting(**modes.kept(active.chosen))
+    profile = modes.of_recording(active.chosen, service.config, run.mode)
     if active.question is not None:
         profile = questions.answer_profile(profile)
     words = normalise(run, heard, profile)
@@ -497,8 +497,9 @@ def _nothing_pasted(
 
 
 def rewrite_for_app(run: Finish, words: Words, profile: CleanupProfile) -> Rewrite | None:
-    """The user's instruction for this app (or the transform held, or Polished), applied by the
-    edit provider before the text is saved and pasted; as spoken if that fails (transforms.py)."""
+    """The transform held, else the mode's own instruction, the user's for this app or Polished,
+    applied by the edit provider before the text is saved and pasted; as spoken if that fails
+    (transforms.py)."""
 
     if run.mode != "dictation" or not words.text or run.cancelled:
         return None
@@ -814,7 +815,7 @@ def app_label(name: str | None) -> str:
 def _rewrite_label(record: dict[str, Any], app: str) -> str:
     """What the done pill says of a dictation the edit provider rewrote."""
 
-    if record.get("kind") == "transform":
+    if record.get("kind") in {"transform", "mode"}:
         return str(record.get("name") or "Transformed")
     if record.get("kind") == "polish":
         return "Polished"

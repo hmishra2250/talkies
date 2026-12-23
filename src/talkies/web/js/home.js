@@ -61,6 +61,7 @@ function updatePage() {
   else if (page === "insights") nodes.page.innerHTML = insightsPage();
   else if (page === "notes") nodes.page.innerHTML = notesPage();
   else if (page === "settings") nodes.page.innerHTML = settingsPage();
+  else if (page === "modes") nodes.page.innerHTML = modesPage();
   else if (page === "history") updateHistory();
   else if (page === "dictionary") {
     updateDictionary();

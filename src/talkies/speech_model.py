@@ -458,6 +458,15 @@ def model_speaks(model: str, language: str | None) -> bool:
     return code == "en" if _english_only_whisper(_whisper_name(model)) else True
 
 
+def takes_language(model: str) -> bool:
+    """Whether ``model`` is told which language is spoken: a Whisper for many languages.
+    Parakeet v3 and Qwen3-ASR hear it for themselves, and the others know one."""
+
+    if parakeet.is_parakeet(model) or qwen.is_qwen(model) or nano.is_nano(model):
+        return False
+    return not _english_only_whisper(_whisper_name(model))
+
+
 def downloaded_multilingual_whisper() -> str | None:
     """The best Whisper model for many languages that is downloaded, if one is."""
 
