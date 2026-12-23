@@ -678,8 +678,9 @@ class Transcriber:
 
         import numpy as np
 
-        # With the detector on, silence never reaches the model. On a CPU the model's own first
-        # run is no slower than the next, and would only make loading longer.
+        # With the detector on, no silence is transcribed (with the language on automatic, the
+        # encoder still runs once, to say which it is). On a CPU the model's own first run is no
+        # slower than the next, and would only make loading longer.
         runs = [False] if device == "cuda" else []
         for detector in [*runs, *([True] if self.config.vad_filter else [])]:
             segments, _info = model.transcribe(

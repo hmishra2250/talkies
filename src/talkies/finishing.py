@@ -295,7 +295,7 @@ def recognise(run: Finish, capture: Capture) -> Words:
 
     service, active = run.service, run.active
     engine = active.transcriber or service.transcriber
-    if active.mode in {"dictation", "command"} and heard.nothing_said(capture.path):
+    if active.mode == "dictation" and heard.nothing_said(capture.path):
         # Never shown to the model, which would make a word of it ("Yeah.") now and then.
         service._stop_words(active, wait=True)
         if active.live is not None:
@@ -309,14 +309,25 @@ def recognise(run: Finish, capture: Capture) -> Words:
     # way (a fraction of a second; it ran on while the recorder stopped) ends first.
     service._stop_words(active, wait=True)
     engine_stats = None  # what the experimental Nano did for this dictation (counts, times)
+    live = active.live
+    tries = getattr(live, "tries", None) or second_try.Tries(engine)
+    if run.cancelled:
+        tries.give_up()  # nobody waits for the text
     try:
         live_result = service._finish_live(active)
         if live_result is not None and live_result[0]:
             raw_text, metadata = live_result
+        elif (
+            tries.unheard
+            and live_result is not None
+            and (live.chunks, live.silent_chunks) == (1, 0)
+        ):
+            # The file is that one piece: given to the model as it is, it gives nothing again.
+            raw_text, metadata = "", {**live_result[1], "speech_without_words": True}
         else:
             raw_text, metadata = engine.transcribe(capture.path)
-            if active.mode in {"dictation", "command"} and not raw_text.strip():
-                again = second_try.whole_file(engine, capture.path)
+            if active.mode == "dictation" and not raw_text.strip():
+                again = tries.whole_file(capture.path)
                 if again is not None:
                     raw_text, metadata = again[0], {**metadata, **again[1]}
         notice = active.model_notice or getattr(engine, "notice", None)

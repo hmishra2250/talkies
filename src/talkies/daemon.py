@@ -163,7 +163,7 @@ from .recording import (
 )
 from .recording_health import inspect_audio
 from .seams import joined
-from .second_try import with_another_try
+from .second_try import Tries
 from .service_modes import KEY_PREFIX, ServiceModes
 from .store import (
     EMPTY_WAV_BYTES,
@@ -1510,7 +1510,7 @@ class TalkiesService:
             # A meeting's words keep their times, so lines can be split where the speaker changes.
             words = getattr(engine, "transcribe_words", None)
             meeting = mode == "meeting" and words is not None
-            if mode in {"dictation", "command"}:
+            if mode == "dictation":
                 live = self._live_dictation(destination, engine)
             else:
                 live = LiveTranscript(
@@ -1747,14 +1747,16 @@ class TalkiesService:
     def _live_dictation(self, path: Path, engine: Any) -> LiveTranscript:
         """What transcribes a dictation as it is spoken, and how its text is made up at the end."""
 
-        hear = with_another_try(self._pace.timed(engine), engine)
+        hear, tries = self._pace.timed(engine), Tries(engine)
         if self.config.behavior.dictation_text == "pieces" or not whole.suits(engine):
-            return LiveTranscript(path, hear)
+            return LiveTranscript(path, hear, tries=tries)
         expected = functools.partial(self._pace.expected, engine)
         way = self.config.behavior.dictation_text
         if way == "whole" or way not in whole.choices():  # "pauses" on a Mac, set by hand
-            return whole.WholeTranscript(path, hear, expected)
-        return whole.ReadyAtPauses(path, hear, expected, ready=lambda: bool(engine.loaded))
+            return whole.WholeTranscript(path, hear, expected, tries=tries)
+        return whole.ReadyAtPauses(
+            path, hear, expected, ready=lambda: bool(engine.loaded), tries=tries
+        )
 
     def _finish_live(self, active: ActiveRecording) -> tuple[str, dict[str, Any]] | None:
         """The live transcript, finished; None when there was none or it failed."""
@@ -1769,13 +1771,17 @@ class TalkiesService:
             LOG.warning("Live transcription failed (%s); transcribing the whole file", live.error)
             return None
         engine = active.transcriber or self.transcriber
+        way = getattr(live, "way", "pieces")
+        # Seconds of speech that have no words in the text: a hole in it (or all of it).
+        unheard = getattr(getattr(live, "tries", None), "unheard", 0.0) if way != "whole" else 0.0
         metadata = {
             "language": self.config.transcription.language,
             "duration": (datetime.now().astimezone() - active.started_at).total_seconds(),
             "model": self._name_of(engine),
             "backend": engine.backend,
             "live": True,
-            **({"way": live.way} if isinstance(live, whole.WholeTranscript) else {}),
+            **({"way": way} if isinstance(live, whole.WholeTranscript) else {}),
+            **({"seconds_without_words": round(unheard, 1)} if unheard else {}),
             **(
                 {"channels": "separate" if live.by_channel else "mixed"}
                 if active.mode == "meeting"

@@ -169,6 +169,7 @@ def test_live_transcription_of_a_meeting_uses_the_meeting_model(
             by_channel=False,
             preview=None,
             poll_seconds=2.0,
+            tries=None,
         ) -> None:
             transcribe([])  # whose it is shows in who hears it (a dictation's is wrapped)
             started.append(heard.pop())

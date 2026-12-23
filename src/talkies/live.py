@@ -29,7 +29,10 @@ import time
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from .second_try import Tries
 
 LOG = logging.getLogger(__name__)
 
@@ -576,8 +579,10 @@ class LiveTranscript:
         speech: Callable[[Any, int], list[tuple[float, float]]] | None = None,
         by_channel: bool = False,
         preview: SegmentTranscriber | None = None,
+        tries: Tries | None = None,
     ) -> None:
         self.path = path
+        self.tries = tries  # other ways to hear a chunk with speech that came back without words
         # A stereo recording (a meeting) has each side transcribed by itself (see OWN_RATIO);
         # otherwise the channels are mixed and each line labelled by the side heard louder.
         self.by_channel = by_channel
@@ -605,6 +610,7 @@ class LiveTranscript:
         self.error: str | None = None
         self.seams: list[int] = []  # the segments a chunk after the first begins with
         self.chunks = 0
+        self.silent_chunks = 0  # not transcribed, and not counted in ``chunks``
         self.holes = 0  # stretches of speech without words transcribed again
         self._preview_attempted = float("-inf")
         self._preview_audio_end = 0.0
@@ -798,11 +804,14 @@ class LiveTranscript:
             loudest = max(loudest, float((window**2).mean(axis=0).max()))
         return loudest**0.5 < SILENCE_RMS
 
-    def _heard(self, mono: Any) -> list[tuple[Any, ...]]:
+    def _heard(self, mono: Any, *, again: bool = True) -> list[tuple[Any, ...]]:
         """What the transcriber hears in ``mono``, with the stretches it left without words
-        transcribed again (when it can)."""
+        transcribed again (when it can). ``again``: another way is tried when it hears nothing."""
 
         results = list(self._transcribe(mono))
+        if again and self.tries is not None and not any(str(r[2]).strip() for r in results):
+            found = self.tries.again(self._transcribe, mono)
+            results = found[1] if found else results
         if self._fill is not None:
             try:
                 added = self._fill_holes(mono, results)
@@ -859,6 +868,7 @@ class LiveTranscript:
 
     def _transcribe_chunk(self, chunk: Any, start: float) -> None:
         if self._silent(chunk):
+            self.silent_chunks += 1
             with self._lock:
                 self._preview = []
             return
@@ -873,11 +883,11 @@ class LiveTranscript:
             self._segments.extend(found)
             self._preview = []
 
-    def _mixed(self, chunk: Any, start: float) -> list[Segment]:
+    def _mixed(self, chunk: Any, start: float, *, again: bool = True) -> list[Segment]:
         """The chunk's channels mixed and transcribed, each line labelled by the side heard
         louder while it was said (split where that changes)."""
 
-        results = self._heard(chunk.mean(axis=1))
+        results = self._heard(chunk.mean(axis=1), again=again)
         found = []
         for seg_start, seg_end, text, *more in results:
             text = text.strip()
@@ -1115,6 +1125,8 @@ class LiveTranscript:
 
     def cancel(self) -> None:
         self._stop.set()
+        if self.tries is not None:
+            self.tries.give_up()
         with self._lock:
             self._preview = []
         if self._thread is not None:
