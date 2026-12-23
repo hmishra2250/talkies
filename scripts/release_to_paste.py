@@ -285,6 +285,17 @@ def window_role() -> None:
     root.mainloop()
 
 
+def as_a_service(env: dict[str, str]) -> list[str]:
+    """The start of a command that runs the daemon as systemd runs talkies.service: in a control
+    group of its own beside the user's apps, which decides its share of a busy computer. Beside
+    this script's other processes it would have to share with each of them."""
+
+    if not shutil.which("systemd-run"):
+        return []
+    scope = ["systemd-run", "--user", "--scope", "--quiet", "--collect", "--slice=app.slice"]
+    return [*scope, "env", "-i", *(f"{name}={value}" for name, value in env.items())]
+
+
 # ---- a private desktop ------------------------------------------------------------------------
 
 
@@ -439,9 +450,10 @@ class Desktop:
         env = {**self.env, **({"TALKIES_RECYCLED": "1"} if recycled else {})}
         log = (self.home / "daemon.log").open("ab")
         start = log.tell()
+        command = [self.python, __file__, "--role", "service", "--trace", str(self.trace)]
         self.daemon = subprocess.Popen(
-            [self.python, __file__, "--role", "service", "--trace", str(self.trace)],
-            env=env,
+            [*as_a_service(env), *command],
+            env=None if shutil.which("systemd-run") else env,
             stdout=log,
             stderr=log,
             cwd=self.home,
@@ -729,6 +741,7 @@ def main() -> int:
     needed = [options.xvfb, "xdotool", "xclip", "xprop", "xinput", "pulseaudio", "paplay", "pacat"]
     if missing := [name for name in needed if not shutil.which(name)]:
         raise SystemExit("Install first: " + ", ".join(missing))
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))  # so the private desktops end too
     report = run(options)
     if options.out:
         options.out.write_text(json.dumps(report, indent=1) + "\n", encoding="utf-8")

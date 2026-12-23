@@ -54,6 +54,7 @@ from . import (
 from . import brief as briefs
 from . import chat as meeting_chat
 from . import ocr as screen_ocr
+from .ahead import AheadTranscript
 from .audio import (
     AUTOMATIC_MICROPHONE,
     DEFAULT_MICROPHONE,
@@ -1443,14 +1444,20 @@ class TalkiesService:
             # A meeting's words keep their times, so lines can be split where the speaker changes.
             words = getattr(engine, "transcribe_words", None)
             meeting = mode == "meeting" and words is not None
-            live = LiveTranscript(
-                destination,
-                words if meeting else transcribe_samples,
-                fill_holes=_careful(engine) if meeting else None,
-                by_channel=mode == "meeting" and self._channels_apart(),
-                preview=transcribe_samples if mode == "meeting" else None,
-                poll_seconds=PREVIEW_POLL_SECONDS if mode == "meeting" else POLL_SECONDS,
-            )
+            if mode in {"dictation", "command"}:
+                # Someone waits for these words: the last ones are ready before the key is up.
+                live = AheadTranscript(
+                    destination, transcribe_samples, ready=lambda: bool(engine.loaded)
+                )
+            else:
+                live = LiveTranscript(
+                    destination,
+                    words if meeting else transcribe_samples,
+                    fill_holes=_careful(engine) if meeting else None,
+                    by_channel=mode == "meeting" and self._channels_apart(),
+                    preview=transcribe_samples if mode == "meeting" else None,
+                    poll_seconds=PREVIEW_POLL_SECONDS if mode == "meeting" else POLL_SECONDS,
+                )
             live.start()
         speakers, known = None, None
         if mode == "meeting" and live is not None and self._live_speakers_on():
