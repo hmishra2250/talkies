@@ -366,11 +366,14 @@ class FileJobs:
             if self._closed:
                 raise _Cancelled
             active = service.active
+            # Words already spoken come first: a recording being ended, or waiting for its turn.
+            spoken = service._ending or service._finishing
             if active is not None and active.mode in ("meeting", "note"):
-                if active.pauses.since is not None or time.monotonic() >= rest_until:
+                rested = active.pauses.since is not None or time.monotonic() >= rest_until
+                if not spoken and rested:
                     break
-            elif active is None and not service._operation_lock.locked():
-                break  # (held from a dictation's key going up until its words are pasted)
+            elif active is None and not spoken and not service._operation_lock.locked():
+                break
             time.sleep(TURN_SECONDS)
         return time.monotonic() - began
 
@@ -425,7 +428,9 @@ class _Transcript(LiveTranscript):
         """The model meetings are transcribed with, asked for each piece: Settings may change
         it meanwhile, and a file shouldn't keep the old one in memory for an hour."""
 
-        return self.jobs.service._meeting_engine()
+        service = self.jobs.service
+        with service._capture_lock:  # it may let go of one that a meeting is starting with
+            return service._meeting_engine()
 
     def run(self) -> None:
         engine, _notice = self.engine()

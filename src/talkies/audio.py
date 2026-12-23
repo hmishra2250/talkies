@@ -22,6 +22,9 @@ from .platform import IS_MACOS
 
 LOG = logging.getLogger(__name__)
 
+# How long a stop waits for ffmpeg when it hasn't got its microphone open yet.
+UNOPENED_SECONDS = 0.5
+STOP_SECONDS = 10.0  # and when it has: it writes what is left and closes the file
 # Virtual loopback drivers that can carry speaker audio into a recording on macOS.
 MAC_LOOPBACK_DEVICES = ("BlackHole", "Loopback Audio", "Soundflower")
 _AVFOUNDATION_AUDIO_RE = re.compile(r"\[AVFoundation[^\]]*\] \[(\d+)\] (.+)$")
@@ -220,6 +223,14 @@ def automatic_microphone(devices: list[dict]) -> tuple[dict | None, str]:
     return None, "no microphone was found, so the system default is used"
 
 
+def builtin_microphone(devices: list[dict]) -> dict | None:
+    """The computer's own microphone among ``devices``: the one that is always there, and opens
+    at once, when a headset's is slow to."""
+
+    ranked = rank_microphones(devices)
+    return next((device for device in ranked if device["kind"] == "builtin"), None)
+
+
 def mac_audio_transports(run: callable = subprocess.run) -> dict[str, str]:
     """macOS: each audio input's transport ("builtin", "usb", "bluetooth", "virtual", ...) by
     name, from system_profiler; {} when it can't say (about 0.1 s)."""
@@ -354,6 +365,11 @@ SYSTEM_AUDIO_PIPE = "pipe:0"
 _FAILED_INPUT_RE = re.compile(r"\[in#(\d+)/[^\]]*\] Error during demuxing: (.*)$")
 
 
+# How much sound PulseAudio hands ffmpeg at a time for a dictation: 20 ms of its 48 kHz stereo.
+# With PulseAudio's own choice the text arrived 58 ms later (the median, measured on Linux).
+_FRAGMENT_BYTES = 3840
+
+
 def _input_args(device: str, macos: bool) -> list[str]:
     if device == AUTOMATIC_MICROPHONE:
         device = DEFAULT_MICROPHONE  # the daemon resolves Automatic; anything else gets this
@@ -385,6 +401,8 @@ def recording_command(
         "-loglevel",
         "error",
         "-y",
+        # A meeting's two inputs stay as they were: small pieces are only measured with one.
+        *([] if macos or include_system_audio else ["-fragment_size", str(_FRAGMENT_BYTES)]),
         *_input_args(config.microphone, macos),
     ]
     channels = config.channels
@@ -615,6 +633,51 @@ class AudioRecorder:
             systap.stop(tap)
 
     @_in_turn
+    def abandon(self) -> None:
+        """Drop the recording under way at once: its microphone is still being opened, and
+        another is wanted. Its file is left, with nothing in it worth keeping."""
+
+        process, watch = self.process, self._watch
+        if process is None:
+            return
+        if watch is not None:
+            watch.stopping.set()
+        process.kill()
+        process.wait()
+        self._stop_tap()
+        self.process = None
+        self.destination = None
+        self.monitor = None
+        self._watch = None
+        if watch is not None:
+            watch.finish()
+
+    @staticmethod
+    def _wait_for_end(process: subprocess.Popen[bytes], destination: Path) -> None:
+        """Until the interrupted ffmpeg has ended, which it is made to if it takes too long. The
+        wait itself has no time limit: with one, Popen only looks every so often, and somebody
+        waits for this at the end of every dictation."""
+
+        ended = threading.Event()
+
+        def insist() -> None:
+            # ffmpeg heeds nothing while it waits for a device to open, and then there is no
+            # recording to finish either.
+            if ended.wait(STOP_SECONDS if _has_audio(destination) else UNOPENED_SECONDS):
+                return
+            if _has_audio(destination):
+                process.terminate()
+                if ended.wait(2):
+                    return
+            process.kill()
+
+        threading.Thread(target=insist, name="talkies-ffmpeg-stop", daemon=True).start()
+        try:
+            process.wait()
+        finally:
+            ended.set()
+
+    @_in_turn
     def stop(self) -> Path:
         if self.destination is None or (self.process is None and not self.paused):
             raise AudioError("No recording is in progress")
@@ -630,27 +693,26 @@ class AudioRecorder:
     def _end(self) -> str:
         """End the capture under way, and what listens for it. What went wrong, if anything."""
 
-        process = self.process
+        process, destination = self.process, self.destination
         tap, watch = self.system_tap, self._watch
         if tap is not None and tap.poll() is not None:  # it ended before the stop
             self._note_ending("call", "The system audio helper stopped")
         if watch is not None:
             watch.stopping.set()  # what ffmpeg says from here is about stopping
         process.send_signal(signal.SIGINT)
-        try:
-            process.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            process.terminate()
-            try:
-                process.wait(timeout=2)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait()
+        self._wait_for_end(process, destination)
         self._stop_tap()
         self.process = None
         self.monitor = None
         self._watch = None
         return "\n".join(watch.finish()).strip() if watch is not None else ""
+
+
+def _has_audio(path: Path) -> bool:
+    try:
+        return path.stat().st_size > 4096  # any WAV header, with room to spare
+    except OSError:
+        return False
 
 
 class _ErrorWatch:

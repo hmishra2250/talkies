@@ -347,7 +347,7 @@ function styleGroup(settings) {
   rows.push(
     ...own.map(
       (app) =>
-        `<div class="fr"><span><b>${esc(app)}</b><span class="s">This app’s own style</span></span><span class="acts" style="margin:0"><select class="pop" data-input="style" data-app="${esc(app)}" aria-label="Style in ${esc(app)}">${choices(styles[app])}</select><button type="button" class="icon-btn" data-action="style-remove" data-app="${esc(app)}" aria-label="Remove ${esc(app)}’s own style" title="Remove">${svg("x")}</button></span></div>`,
+        `<div class="fr own-style"><span><b>${esc(app)}</b><span class="s">This app’s own style</span></span><span class="acts"><select class="pop" data-input="style" data-app="${esc(app)}" aria-label="Style in ${esc(app)}">${choices(styles[app])}</select><button type="button" class="icon-btn" data-action="style-remove" data-app="${esc(app)}" aria-label="Remove ${esc(app)}’s own style" title="Remove">${svg("x")}</button></span></div>`,
     ),
   );
   const taken = new Set(own.map((app) => app.toLowerCase()));
@@ -355,7 +355,7 @@ function styleGroup(settings) {
   if (apps.length) {
     const chosen = apps.includes(S.ownStyle.app) ? S.ownStyle.app : apps[0];
     const options = apps.map((app) => `<option value="${esc(app)}"${app === chosen ? " selected" : ""}>${esc(app)}</option>`).join("");
-    rows.push(`<form class="addform" data-form="style">
+    rows.push(`<form class="addform styleform" data-form="style">
       <label>For dictations into<select class="pop" name="app" data-input="style-app">${options}</select></label>
       <label>Style<select class="pop" name="style" data-input="style-new">${choices(S.ownStyle.style)}</select></label>
       <button type="submit" class="btn pri">Add</button>

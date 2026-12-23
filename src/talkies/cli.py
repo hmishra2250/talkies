@@ -501,8 +501,8 @@ def _doctor_report(config: Any, checks: dict[str, bool]) -> int:
             subject = "Talkies" if _app_bundle() else os.path.realpath(sys.executable)
             print(
                 f"  Allow {subject} under System Settings → "
-                "Privacy & Security → Accessibility and Input Monitoring, then run "
-                "`talkies restart`."
+                "Privacy & Security → Accessibility and Input Monitoring. It takes effect "
+                "within a few seconds."
             )
     return 0 if all(checks.values()) else 1
 

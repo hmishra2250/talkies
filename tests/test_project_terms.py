@@ -5,7 +5,14 @@ from pathlib import Path
 
 import pytest
 
-from talkies.project_terms import Name, Project, apply_project_terms, everyday_word
+from talkies.project_terms import (
+    Name,
+    Project,
+    WrittenBefore,
+    apply_project_terms,
+    apply_written_before,
+    everyday_word,
+)
 from talkies.text import normalize_text
 
 FILES = (
@@ -380,3 +387,69 @@ def test_everyday_words_that_older_word_lists_lack(monkeypatch) -> None:
     monkeypatch.setattr(text, "_COMMON", {"the"})
     monkeypatch.setattr(text, "_LISTED_NAMES", set())
     assert [word for word in ("toolkit", "email", "backend") if not everyday_word(word)] == []
+
+
+class TestTranscribedAgain:
+    """The names of the first time, from what History noted; the project isn't there any more."""
+
+    PAIRS = (
+        ("auth provider.tsx", "AuthProvider.tsx"),
+        ("order total", "order_total"),
+        ("at file user profile", "@src/components/UserProfile.tsx"),
+    )
+
+    def again(self, text: str, before: str = "", **options) -> str:
+        return apply_written_before(text, WrittenBefore(self.PAIRS, before), **options)
+
+    def test_the_same_words_get_the_same_names(self) -> None:
+        changed: list[tuple[str, str]] = []
+        text = self.again("Open Auth provider.tsx. The order total is wrong.", changed=changed)
+        assert text == "Open AuthProvider.tsx. The order_total is wrong."
+        assert changed == [
+            ("Auth provider.tsx", "AuthProvider.tsx"),
+            ("order total", "order_total"),
+        ]
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "Open other provider.tsx, it was misheard.",
+            "The border total and the order totals.",
+            "Look in src/auth provider.tsx and order total.py here.",
+        ],
+    )
+    def test_other_words_and_parts_of_paths_stay(self, text: str) -> None:
+        assert self.again(text) == text
+
+    def test_what_the_user_turned_off_stays_as_said(self) -> None:
+        text = "open auth provider.tsx for the order total"
+        assert self.again(text, leave=["Order total"]) == (
+            "open AuthProvider.tsx for the order total"
+        )
+        assert self.again(text, keep=["order total"]) == "open AuthProvider.tsx for the order total"
+
+    def test_files_are_mentioned_only_while_that_is_on(self) -> None:
+        said = "look at file user profile"
+        assert self.again(said) == said
+        assert self.again(said, mentions=True) == "look at @src/components/UserProfile.tsx"
+
+    def test_words_that_were_left_as_said_are_left_again(self) -> None:
+        """ "The order total" was a sum in one place and the function in the other."""
+
+        before = "The order total is off, so fix order_total here."
+        said = "The order total is off so fix order total here."
+        assert self.again(said, before) == "The order total is off so fix order_total here."
+        # Said once more than then: which is which can't be told.
+        more = said + " And the order total."
+        assert self.again(more, before) == more
+        # The user has put the words back in History.
+        assert self.again("Fix order total.", "Fix order total.") == "Fix order total."
+
+    def test_two_names_for_the_same_words_are_not_guessed_between(self) -> None:
+        pairs = (("user profile", "UserProfile"), ("user profile", "user_profile"))
+        assert apply_written_before("the user profile", WrittenBefore(pairs)) == "the user profile"
+
+    def test_after_the_code_and_the_marks_as_the_first_time(self) -> None:
+        said = "open auth provider dot tsx comma please"
+        before = WrittenBefore(self.PAIRS)
+        assert normalize_text(said, code=True, before=before) == "open AuthProvider.tsx, please"
