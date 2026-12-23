@@ -111,10 +111,51 @@ function histRow(item, { selectable = false, link = false } = {}) {
   const html = diff && diff.pairs.length ? diff.html : esc(text);
   const app = `${appName(item)}${failed && item.audio_path ? " · recording saved" : ""}${failed && item.metadata?.recovery?.reason === "no_output" ? ` · ${recoverySignal(item)}` : ""}${item.status === "cancelled" ? ", discarded" : ""}${shadowDiffers(item) ? " · shadow differs" : ""}${item.mode === "command" && item.metadata?.guard ? " · not pasted" : ""}`;
   const when = !selectable && dayLabel(item.created_at) !== "Today" ? shortWhen(item.created_at) : timeLabel(item.created_at);
+  const words = item.mode === "meeting" ? meetingWords(item, html) : `<span class="say">${html}</span><span class="app-n">${esc(app)}</span>`;
   const attrs = selectable
     ? `data-action="select" data-id="${item.id}" role="option" aria-selected="${S.multi.size ? S.multi.has(item.id) : item.id === S.sel}"`
     : `data-action="open-item" data-id="${item.id}"`;
-  return `<button type="button" class="row${failed || item.status === "cancelled" ? " dim" : ""}" ${attrs}><span><span class="say">${html}</span><span class="app-n">${esc(app)}</span></span><span class="tm">${esc(when)}</span></button>`;
+  return `<button type="button" class="row${failed || item.status === "cancelled" ? " dim" : ""}" ${attrs}><span>${words}</span><span class="tm">${esc(when)}</span></button>`;
+}
+
+/* A meeting in a list, alike in History, on Home and under Past meetings. Its title comes first,
+   as that is what one looks for, then how long it was and who took part, then how its notes or
+   its words begin. One without a title begins with its words (``said``, already HTML). */
+function meetingWords(item, said) {
+  const failed = item.status === "failed";
+  const meta = item.metadata || {};
+  const title = String(meta.title || meta.calendar?.title || "").trim();
+  const facts = [
+    title ? "" : meetingTitle(item),
+    title && failed ? recoveryTitle(item) : "",
+    failed && item.audio_path ? "recording saved" : "",
+    failed && meta.recovery?.reason === "no_output" ? recoverySignal(item) : "",
+    item.status === "cancelled" ? "discarded" : "",
+    item.duration_seconds ? fmtSeconds(item.duration_seconds) : "",
+    tookPart(meta.voices),
+    item.folder ? `in ${item.folder}` : "",
+    meta.private ? "private" : "",
+    meta.summary ? "notes written" : "",
+  ].filter(Boolean).join(", ");
+  const begins = title && !failed ? esc(notesBegin(meta.summary)) || said : "";
+  return `<span class="say">${title ? esc(title) : said}</span><span class="app-n">${esc(facts)}</span>${begins ? `<span class="begins">${begins}</span>` : ""}`;
+}
+
+// "with Priya, Ana and 2 more": only once somebody has a name.
+function tookPart(voices) {
+  const people = Object.values(voices || {});
+  const names = [...new Set(people.map((one) => String(one?.name || "").trim()).filter(Boolean))];
+  if (!names.length) return "";
+  const shown = names.slice(0, 3);
+  const more = names.length - shown.length + people.filter((one) => !one?.name).length;
+  const said = more ? [...shown, `${fmt(more)} more`] : shown;
+  return `with ${said.length > 1 ? `${said.slice(0, -1).join(", ")} and ${said.at(-1)}` : said[0]}`;
+}
+
+// The first line of a write-up that isn't a heading, without its marks.
+function notesBegin(summary) {
+  const line = String(summary || "").split("\n").map((one) => one.trim()).find((one) => one && !/^(#|\*\*[^*]+\*\*:?$|---)/.test(one));
+  return compact(String(line || "").replace(/^([-*]|\d+\.)\s+(\[[ x]\]\s+)?/i, "").replace(/\*\*|__|`/g, ""));
 }
 
 function recoveryTitle(item) {
