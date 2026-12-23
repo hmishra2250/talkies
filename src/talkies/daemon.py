@@ -27,7 +27,6 @@ from types import FrameType
 from typing import Any
 
 from . import (
-    ahead,
     ask,
     calendars,
     cleanup,
@@ -1444,20 +1443,14 @@ class TalkiesService:
             # A meeting's words keep their times, so lines can be split where the speaker changes.
             words = getattr(engine, "transcribe_words", None)
             meeting = mode == "meeting" and words is not None
-            if mode in {"dictation", "command"} and ahead.suits(engine):
-                # Someone waits for these words: the last ones are ready before the key is up.
-                live = ahead.AheadTranscript(
-                    destination, transcribe_samples, ready=lambda: bool(engine.loaded)
-                )
-            else:
-                live = LiveTranscript(
-                    destination,
-                    words if meeting else transcribe_samples,
-                    fill_holes=_careful(engine) if meeting else None,
-                    by_channel=mode == "meeting" and self._channels_apart(),
-                    preview=transcribe_samples if mode == "meeting" else None,
-                    poll_seconds=PREVIEW_POLL_SECONDS if mode == "meeting" else POLL_SECONDS,
-                )
+            live = LiveTranscript(
+                destination,
+                words if meeting else transcribe_samples,
+                fill_holes=_careful(engine) if meeting else None,
+                by_channel=mode == "meeting" and self._channels_apart(),
+                preview=transcribe_samples if mode == "meeting" else None,
+                poll_seconds=PREVIEW_POLL_SECONDS if mode == "meeting" else POLL_SECONDS,
+            )
             live.start()
         speakers, known = None, None
         if mode == "meeting" and live is not None and self._live_speakers_on():

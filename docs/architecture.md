@@ -188,11 +188,6 @@ login item dev.talkies.login (/usr/bin/open -g -a Talkies.app)
 - Dictations, notes and meetings are transcribed in pause-aligned chunks while they record, so
   a stop only waits for the last chunk; a recording whose live transcription failed is
   transcribed whole at the end.
-- With Whisper and Parakeet, a dictation's last chunk is also transcribed at each pause
-  (`ahead.py`), and that result used if everything recorded after it is as quiet as the pause.
-  A key let go sooner than 0.2 s after the last word gains nothing, and if a pass is running at
-  that moment the last chunk waits for it to end first. Passes take at most a third of the
-  model's time, which costs some battery while speaking.
 - `scripts/release_to_paste.py` measures from the key's release to the text in a field, on
   Linux/X11, with the real daemon on a private screen, clipboard and microphone; its docstring
   says what a real key press adds. There is no such measurement for macOS, which has one screen

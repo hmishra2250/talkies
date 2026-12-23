@@ -26,9 +26,7 @@ The full reference behind the [README](../README.md). Each section stands on its
 Hold the talk key, speak, and let go: the text is pasted where the cursor is. Dictation is
 transcribed in pause-aligned chunks while you speak, so a long dictation is ready about a second
 after you stop (measured with recorded audio played in, not end to end from a real key release to
-the paste). With Whisper and Parakeet, the words since the last chunk are also transcribed when
-you pause: if you let go of the key without saying anything more, they are ready. If you do say
-more, however little, that audio is transcribed again whole. With Parakeet, a recording transcribed whole (a file, or **Transcribe again**) is
+the paste). With Parakeet, a recording transcribed whole (a file, or **Transcribe again**) is
 transcribed in full, quiet and whispered speech too: audio over 25 s goes in pieces cut where you
 pause. Whisper still skips what its voice detector doesn't hear as speech, which can be quiet or
 whispered speech (see `transcription.vad_filter`). With `behavior.live_words` (Settings, "Shows
