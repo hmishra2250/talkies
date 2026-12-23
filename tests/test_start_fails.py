@@ -83,6 +83,12 @@ def _nothing_is_left(talkies) -> bool:
     return talkies.recorder.process is None and talkies.active is None and not talkies._finishing
 
 
+def _listening() -> set[threading.Thread]:
+    """What follows a recording: also those of the tests before, which may not have ended."""
+
+    return {thread for thread in threading.enumerate() if thread.name in THREADS}
+
+
 def _raising_at(nth: int):
     """A trace that raises as the ``nth`` line of what follows the recorder's start is reached.
     Not at a ``with``, which is reached again as its lock is given back."""
@@ -107,7 +113,7 @@ def test_wherever_a_start_fails_the_microphone_is_let_go(talkies, tmp_path, mode
 
     talkies.transcriber.transcribe_samples = lambda _samples: []
     talkies.modes.picked = picked = list(talkies.modes.all().values())[-1].name
-    before = sys.gettrace()
+    before, others = sys.gettrace(), _listening()
     lines = len(inspect.getsource(TalkiesService._go_on).splitlines())
     for nth in range(1, lines):
         talkies.shown.clear()
@@ -126,7 +132,7 @@ def test_wherever_a_start_fails_the_microphone_is_let_go(talkies, tmp_path, mode
     assert answer["ok"] and nth > 30 and talkies.recorder.begun == nth
     assert talkies.active.mode == mode
     talkies.handle({"command": "cancel"})
-    assert eventually(lambda: not THREADS & {thread.name for thread in threading.enumerate()})
+    assert eventually(lambda: _listening() <= others)
 
 
 @pytest.mark.parametrize(
