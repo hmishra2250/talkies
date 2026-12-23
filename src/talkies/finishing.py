@@ -26,7 +26,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from . import edits, heard, nano, questions
+from . import edits, heard, nano, questions, second_try
 from .audio import AudioError
 from .cleanup import CleanupProfile
 from .injector import AccessibilityRequired, InjectionError
@@ -178,6 +178,8 @@ def finish(
         what = "Cleanup returned no text" if active.raw_words else "No speech recognized"
         if words.metadata.get("nothing_heard"):
             what = NOTHING_HEARD
+        elif words.metadata.get("speech_without_words"):
+            what = "Speech was heard, but no words came back"
         if active.warning == MIC_SILENT:
             what += ". Check the microphone input"
         return keep_for_retry(run, words, what)
@@ -312,6 +314,10 @@ def recognise(run: Finish, capture: Capture) -> Words:
             raw_text, metadata = live_result
         else:
             raw_text, metadata = engine.transcribe(capture.path)
+            if active.mode in {"dictation", "command"} and not raw_text.strip():
+                again = second_try.whole_file(engine, capture.path)
+                if again is not None:
+                    raw_text, metadata = again[0], {**metadata, **again[1]}
         notice = active.model_notice or getattr(engine, "notice", None)
         if notice:
             metadata = {**metadata, "model_notice": notice}

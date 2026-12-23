@@ -170,8 +170,11 @@ def test_live_transcription_of_a_meeting_uses_the_meeting_model(
             preview=None,
             poll_seconds=2.0,
         ) -> None:
-            started.append(transcribe.__self__)
-            previews.append((preview.__self__ if preview else None, poll_seconds))
+            transcribe([])  # whose it is shows in who hears it (a dictation's is wrapped)
+            started.append(heard.pop())
+            if preview:
+                preview([])
+            previews.append((heard.pop() if preview else None, poll_seconds))
 
         def start(self) -> None:
             pass
@@ -179,7 +182,13 @@ def test_live_transcription_of_a_meeting_uses_the_meeting_model(
         def cancel(self) -> None:
             pass
 
-    Engine.transcribe_samples = Engine.transcribe_words = lambda self, samples: []
+    heard: list = []
+
+    def hears(self, _samples, **_options) -> list:
+        heard.append(self)
+        return [(0.0, 1.0, "words")]
+
+    Engine.transcribe_samples = Engine.transcribe_words = hears
     try:
         monkeypatch.setattr(daemon, "LiveTranscript", Live)
         instance.handle({"command": "start", "mode": "meeting"})

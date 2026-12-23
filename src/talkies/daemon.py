@@ -157,6 +157,7 @@ from .recording import (
 )
 from .recording_health import inspect_audio
 from .seams import joined
+from .second_try import with_another_try
 from .store import (
     EMPTY_WAV_BYTES,
     TranscriptStore,
@@ -1444,9 +1445,12 @@ class TalkiesService:
             # A meeting's words keep their times, so lines can be split where the speaker changes.
             words = getattr(engine, "transcribe_words", None)
             meeting = mode == "meeting" and words is not None
+            hear = words if meeting else transcribe_samples
+            if mode in {"dictation", "command"}:
+                hear = with_another_try(transcribe_samples, engine)
             live = LiveTranscript(
                 destination,
-                words if meeting else transcribe_samples,
+                hear,
                 fill_holes=_careful(engine) if meeting else None,
                 by_channel=mode == "meeting" and self._channels_apart(),
                 preview=transcribe_samples if mode == "meeting" else None,
