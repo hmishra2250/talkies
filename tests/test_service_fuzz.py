@@ -10,11 +10,14 @@ What must hold, whatever happens:
 - no two threads can wait for each other's locks: whatever is waited for with a lock held is never
   held, by anyone, while waiting for that lock.
 
-The threads are real, so a seed repeats what is asked, not how the threads meet.
+The threads are real, so a seed repeats what is asked, not how the threads meet. For more seeds:
+TALKIES_FUZZ_SEEDS=60. Only ever under pytest: conftest.py keeps the service away from this
+computer's speakers, windows and microphones.
 """
 
 from __future__ import annotations
 
+import os
 import random
 import re
 import threading
@@ -26,9 +29,11 @@ from mac_keyboard import eventually
 from test_hearing import sound
 from test_service import FakeTranscriber, service
 
+from talkies import daemon, media
 from talkies.capture import WavWriter
 
 REQUESTS = 60
+SEEDS = int(os.environ.get("TALKIES_FUZZ_SEEDS", "12"))
 KEY = {"source": "hotkey"}
 
 
@@ -135,6 +140,8 @@ class Model(FakeTranscriber):
 
 class World:
     def __init__(self, tmp_path: Path, monkeypatch, seed: int) -> None:
+        guarded = not (daemon.IS_MACOS or media.IS_MACOS)
+        assert guarded, "outside pytest this plays sounds and reads which app is in front"
         self.random = random.Random(seed)
         self.takes: dict[Path, int] = {}  # each recording's file, and its number
         self.spoken: set[int] = set()  # those with sound in them
@@ -201,7 +208,11 @@ class World:
 
     def change_setting(self) -> None:
         self.talkies.handle(
-            {"command": "set_option", "key": "sound_cues", "value": self.random.random() < 0.5}
+            {
+                "command": "set_option",
+                "key": "restore_clipboard",
+                "value": self.random.random() < 0.5,
+            }
         )
 
     def retry(self) -> None:
@@ -256,7 +267,7 @@ def test_a_circle_is_seen() -> None:
     assert in_circles({("a", "b"), ("b", "c"), ("c", "a"), ("c", "d")}) == ["a", "b", "c"]
 
 
-@pytest.mark.parametrize("seed", range(12))
+@pytest.mark.parametrize("seed", range(SEEDS))
 def test_whatever_is_asked(tmp_path, monkeypatch, seed) -> None:
     world = World(tmp_path, monkeypatch, seed)
     try:
