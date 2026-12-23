@@ -2,7 +2,8 @@
 
 Everything runs in made-up time and in lockstep (no sleeping, no races), so a failure repeats from
 its seed. The keyboard and the tap are mac_keyboard's; the service is a stand-in that refuses some
-starts, is slow over some stops and has recordings begun and ended without the keys.
+starts, takes a moment to end some recordings and has recordings begun and ended without the keys.
+The service itself, with its slow transcriptions, is in test_service_fuzz.py.
 
 What must hold, whatever the hands do:
 - nothing the keys began goes on recording with no key held, unless it is hands-free;
@@ -54,7 +55,7 @@ class Service:
         self.world = world
         self.recording: SimpleNamespace | None = None
         self.refuses = False
-        self.slow = 0.0  # how long a stop takes (it transcribes)
+        self.slow = 0.0  # how long a stop takes: the last word, and closing the microphone
         self.busy_until = 0.0
         self.history: list[float] = []  # seconds of each recording saved
         self.recorded = 0.0  # seconds recorded in all
@@ -185,7 +186,7 @@ class World:
 
     def change_of_heart(self) -> None:
         self.service.refuses = not self.service.refuses
-        self.service.slow = self.random.choice([0.0, 0.0, 0.3, 1.5])
+        self.service.slow = self.random.choice([0.0, 0.0, 0.15, 0.4])
 
     def do_something(self) -> None:
         acts = {
@@ -221,10 +222,6 @@ class World:
         if BACK in self.mac.buttons:
             self.mac.button(BACK, False)
         self.wait(SETTLED)
-        # A press made while the service transcribes waits for it, and can come out empty. That
-        # is the service's to mend, not the listener's: here it has caught up.
-        while self.now < self.service.busy_until or not self.listener._actions.empty():
-            self.wait(STEP)
 
     def hold_and_check(self) -> None:
         """From wherever the hands left things: a plain press must record or be refused aloud."""
