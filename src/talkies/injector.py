@@ -23,6 +23,7 @@ SETTLE_SECONDS = 0.04
 # Long enough for the app to take the paste before Return arrives (chat boxes would otherwise
 # send what was there before).
 SUBMIT_DELAY_SECONDS = 0.15
+AIMS = 5  # windows that may come forward one after another before a paste gives up
 # Where the field's text can be read, Return waits to see the words in it instead: this long at
 # most, looking this often, and a moment more for the app to act on them.
 ARRIVAL_SECONDS = 1.5
@@ -106,6 +107,10 @@ class CopiedMeanwhile(InjectionError):
 
     def __init__(self) -> None:
         super().__init__(COPIED_MEANWHILE)
+
+
+class _Aside(Exception):
+    """Another window came forward just before the paste key: aim again (inject, X11)."""
 
 
 class PartlyPasted(InjectionError):
@@ -888,9 +893,13 @@ class TextInjector:
         if current != start.target:
             return place.MOVED if current else place.UNKNOWN
         now = self.capture_place(start.target)
+        verdict = self.same_place(start, now)
+        if verdict == place.UNKNOWN and self.same_place(start, start) == place.SAME:
+            # It could be read when the dictation started: a busy app is asked once more.
+            verdict = self.same_place(start, self.capture_place(start.target))
         if self.capture_target() != start.target:
             return place.MOVED  # moved while the field was read
-        return self.same_place(start, now)
+        return verdict
 
     def same_place(self, start: Destination, now: Destination) -> str:
         """place.compare, with the platform's own way of telling two controls apart."""
@@ -1012,6 +1021,9 @@ class TextInjector:
                 press()
             except InjectionError as exc:
                 if not index:
+                    if part != text:
+                        with contextlib.suppress(InjectionError):
+                            put(text)  # all of it, where it is left for the user
                     raise
                 if isinstance(exc, CopiedMeanwhile):
                     raise PartlyPasted(PARTLY_COPIED) from exc
@@ -1024,6 +1036,13 @@ class TextInjector:
 
         if start is not None and (verdict := self.whereabouts(start)) != place.SAME:
             raise NotWhereStarted(verdict)
+
+    def _went_there(self, start: Destination | None) -> None:
+        """Right after the paste key with "Only paste where I started": InjectionError when
+        another app is in front already, as either may have had the key."""
+
+        if start is not None and self.capture_target() != start.target:
+            raise InjectionError(PASTE_UNCERTAIN)
 
     def _still_there(self, destination: Destination | None) -> None:
         """Just before the paste key of an edit of a selection: FocusChanged (the result left on
@@ -1151,7 +1170,6 @@ class TextInjector:
                         raise InjectionError("Could not identify the target window")
                 self.pasted_into = target
                 into = self.capture_place(target) if submit and not moved else None
-                shortcut = active_window_paste_shortcut(target)
                 if same_target:
                     # The last look before the key: the window, then the field and range.
                     try:
@@ -1165,28 +1183,52 @@ class TextInjector:
                 arrived = self._arrival(target, text) if submit and not moved else None
 
                 def press() -> None:
-                    nonlocal clipboard_changed, sent
+                    nonlocal clipboard_changed, sent, keep
                     self._only_there(only_in)
                     if _x11_state() != placed:  # copied meanwhile: Ctrl+V would paste that
                         clipboard_changed = False
                         raise CopiedMeanwhile
+                    # Reading the field and the clipboard took a moment: the window once more,
+                    # with nothing between this and the key.
+                    if active_window_id() != target:
+                        if only_in is not None:
+                            raise NotWhereStarted(place.MOVED)
+                        # Aimed again only while nothing is pasted: never the text twice.
+                        raise FocusChanged(FOCUS_CHANGED) if sent else _Aside
                     sent = True
                     result = _run(["xdotool", "key", "--clearmodifiers", shortcut])
                     if result.returncode != 0:
                         message = result.stderr.strip() or "Could not paste into the active window"
                         raise InjectionError(message)
+                    if active_window_id() != target:
+                        keep = True  # either window may have had the key: said, not guessed
+                        raise InjectionError(PASTE_UNCERTAIN)
 
-                try:
-                    self._send(
-                        text,
-                        [text] if shortcut == "ctrl+v" else self._parts(text, target),
-                        put=put,
-                        still=lambda: active_window_id() == target,
-                        press=press,
-                    )
-                except PartlyPasted:
+                for _ in range(AIMS):
+                    shortcut = active_window_paste_shortcut(target)
+                    if placed is not None and placed["text"] != _lines(text):
+                        put(text)  # a first piece, for the terminal that was in front before
+                    try:
+                        self._send(
+                            text,
+                            [text] if shortcut == "ctrl+v" else self._parts(text, target),
+                            put=put,
+                            still=lambda at=target: active_window_id() == at,
+                            press=press,
+                        )
+                        break
+                    except PartlyPasted:
+                        keep = True
+                        raise
+                    except _Aside:
+                        if same_target:
+                            clipboard_changed = False  # the text stays there to paste
+                            raise FocusChanged(FOCUS_CHANGED) from None
+                        moved = True
+                        target = self.pasted_into = active_window_id() or target
+                else:
                     keep = True
-                    raise
+                    raise InjectionError(FOCUS_CHANGED)
                 if same_target:
                     try:
                         self._landed(destination)
@@ -1609,6 +1651,7 @@ class TextInjector:
                 self._only_there(only_in)
                 sent = True
                 _wayland_press("ctrl+shift+v" if terminal else "ctrl+v")
+                self._went_there(only_in)
 
             try:
                 self._send(
@@ -1793,6 +1836,7 @@ class TextInjector:
                     raise CopiedMeanwhile
                 sent = True
                 macos.send_paste()
+                self._went_there(only_in)
 
             try:
                 self._send(

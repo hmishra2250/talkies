@@ -15,7 +15,7 @@ from test_service import EmptyRecorder, FakeInjector, SilentTranscriber, _write_
 from talkies import finishing
 from talkies.cleanup import CLEANUP_SWITCHES, LEVEL_SWITCHES, CleanupProfile
 from talkies.config import Config
-from talkies.injector import InjectionError
+from talkies.injector import PASTE_UNCERTAIN, InjectionError
 from talkies.store import recording_sidecar
 
 
@@ -616,3 +616,18 @@ def test_only_a_dictation_with_words_goes_anywhere(
     instance.config.behavior.paste = False
     route = finishing.choose_route(run, replace(words, submit=False))
     assert route == (finishing.Route("42", paste=False) if goes else None)
+
+
+def test_a_paste_that_may_have_gone_elsewhere_isnt_called_pasted(tmp_path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    pills: list[dict] = []
+    monkeypatch.setattr("talkies.daemon.publish", pills.append)
+
+    def moved(*_args, **_kwargs):
+        raise InjectionError(PASTE_UNCERTAIN)
+
+    monkeypatch.setattr(instance.injector, "inject", moved)
+    instance.handle({"command": "start", "mode": "dictation"})
+    done = instance.handle({"command": "stop"})
+    assert done["status"] == "failed" and pills[-1]["message"] == "Check it was pasted"
+    assert instance._last_paste is None

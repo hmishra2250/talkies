@@ -29,7 +29,13 @@ from typing import TYPE_CHECKING, Any
 from . import edits, landing, nano, questions, voice_route
 from .audio import AudioError
 from .cleanup import CleanupProfile
-from .injector import AccessibilityRequired, Destination, InjectionError, NotWhereStarted
+from .injector import (
+    PASTE_UNCERTAIN,
+    AccessibilityRequired,
+    Destination,
+    InjectionError,
+    NotWhereStarted,
+)
 from .recording import (
     MIC_SILENT,
     SILENCE_CHECK_SECONDS,
@@ -718,7 +724,11 @@ def deliver(run: Finish, words: Words, transcript_id: int) -> Delivery:
         )
         service.store.set_status(transcript_id, "failed")
         LOG.warning("Injection failed: %s", delivery.error)
-        run.notify("Couldn’t paste", f"Saved in History. {delivery.error}", urgency="critical")
+        run.notify(
+            "Check it was pasted" if delivery.error == PASTE_UNCERTAIN else "Couldn’t paste",
+            f"Saved in History. {delivery.error}",
+            urgency="critical",
+        )
     run.timing["paste"] = (
         time.perf_counter()
         - run.clock
@@ -841,6 +851,10 @@ def announce(
     elif delivery.held:
         notify("Not pasted", "Say where on the pill, or find it in History", urgency="low")
         publish(landing.held_pill(delivery.held))
+    elif delivery.error == PASTE_UNCERTAIN:
+        publish(
+            {"kind": "error", "message": "Check it was pasted", "detail": "You moved just then"}
+        )
     elif delivery.error:
         publish({"kind": "error", "message": "Couldn’t paste", "detail": "Saved in history"})
     elif delivery.route is not None and delivery.route.question is not None:

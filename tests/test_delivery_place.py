@@ -249,6 +249,82 @@ def test_a_copy_made_between_pieces_survives(monkeypatch) -> None:
     assert desk.x11.text() == b"copied just now"
 
 
+CLASSES = {"10": "gedit", "20": "xterm"}
+
+
+def _moving(monkeypatch, start: str, step: int):
+    """An X11 desktop with an editor (10) and a terminal (20) where the keyboard goes from one
+    to the other just before the ``step``th command Talkies runs: (window, keys, text) pasted."""
+
+    desk = _x11(monkeypatch)
+    desk.x11.window, other = start, {"10": "20", "20": "10"}[start]
+    pasted: list[tuple[str, str, str]] = []
+    real, ran = injector._run, [0]
+
+    def run(command, *, input_text=None):
+        ran[0] += 1
+        if ran[0] == step:
+            desk.x11.window = other
+        if command[0] == "xprop":
+            name = CLASSES[command[2]]
+            return result(f'WM_CLASS(STRING) = "{name}", "{name}"\n')
+        if command[:2] == ["xdotool", "key"] and command[-1].endswith("+v"):
+            pasted.append((desk.x11.window, command[-1], (desk.x11.text() or b"").decode()))
+        return real(command, input_text=input_text)
+
+    monkeypatch.setattr(injector, "_run", run)
+    return desk, pasted, ran
+
+
+@pytest.mark.parametrize("strict", [False, True])
+@pytest.mark.parametrize("start", ["10", "20"])
+@pytest.mark.parametrize("text", ["First line\nsecond line", LONG], ids=["short", "long"])
+def test_moving_at_any_moment_of_a_paste(monkeypatch, strict, start, text) -> None:
+    outcomes, step, ran = set(), 0, [1]
+    while step <= ran[0]:  # until the move would come after everything Talkies did
+        step += 1
+        with monkeypatch.context() as patch:
+            desk, pasted, ran = _moving(patch, start, step)
+            paster = injector.TextInjector(restore_delay_ms=0, readable_terminals=True)
+            # The field itself is told apart in the tests above: here only the window counts.
+            patch.setattr(
+                injector.TextInjector,
+                "whereabouts",
+                lambda _self, begun, desk=desk: (
+                    place.SAME if desk.x11.window == begun.target else place.MOVED
+                ),
+            )
+            only_in = Destination(start) if strict else None
+            try:
+                paster.inject(text, target_window_id=start, only_in=only_in)
+                outcome = "pasted"
+            except injector.InjectionError as exc:
+                outcome = type(exc).__name__
+            outcomes.add(outcome)
+            windows = {window for window, _keys, _text in pasted}
+            together = "".join(part for *_rest, part in pasted)
+            told = text if windows == {"10"} else text.replace("\n", " ")
+            for window, keys, part in pasted:
+                right = "ctrl+v" if CLASSES[window] == "gedit" else "ctrl+shift+v"
+                # The one moment nothing can see: a move between the last look and the key.
+                # It is never called pasted, nor asked about as if nothing had gone.
+                assert keys == right or outcome in ("InjectionError", "PartlyPasted"), step
+                assert keys == "ctrl+v" or "\n" not in part
+            if outcome == "pasted":
+                assert len(windows) == 1 and together == told, (step, pasted)
+                assert desk.x11.text() == b"older copy"
+            else:
+                assert len(together) <= len(text)  # never any of it twice
+                kept = b"older copy" if outcome == "NotWhereStarted" else text.encode()
+                assert desk.x11.text() == kept, (step, outcome)
+            if strict and outcome in ("pasted", "NotWhereStarted"):
+                assert windows <= {start}
+            if outcome == "NotWhereStarted":
+                assert pasted == []
+    assert "pasted" in outcomes and "InjectionError" in outcomes
+    assert ("NotWhereStarted" in outcomes) is strict
+
+
 def test_a_long_dictation_reaches_a_mac_terminal_in_readable_pieces(monkeypatch) -> None:
     mac = _mac(monkeypatch, app="Ghostty")
     injector.TextInjector(readable_terminals=True).inject(LONG, target_window_id="42")
