@@ -237,7 +237,7 @@ async function panelAsk(question, agreed = false) {
 const hasAnswer = () => P.sheet === "answer" && S.askMtg.phase === "done" && Boolean(S.askMtg.result?.answer);
 
 function answerHtml() {
-  const { phase, result, error, question } = S.askMtg;
+  const { phase, result, error } = S.askMtg; // the question stands in the field
   const name = result?.model?.model || S.notesModel?.model || "the model";
   const note = (text, kind = "") => `<p class="note${kind}">${text}</p>`;
   const count = result?.sources?.length || 0;
@@ -248,7 +248,7 @@ function answerHtml() {
     done: () => (result.no_match ? note(esc(result.message)) : askDone(result, name)),
     error: () => note(esc(error), " err"),
   }[phase];
-  return `<h2>${esc(question)}</h2>${body ? body() : ""}`;
+  return body ? body() : "";
 }
 
 /* ---------- drawn around the list ---------- */

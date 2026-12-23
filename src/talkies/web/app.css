@@ -1777,7 +1777,7 @@ html[data-skin="gnome"] .pp-line kbd { color: var(--ink1); }
 /* A recording shown whole, or an answer: over the list, between the field and the keys. */
 .pp-sheet { position: absolute; inset: 52px 0 45px; padding: 16px 24px 24px; overflow-y: auto; background: var(--solid); border-top: 1px solid var(--hair); }
 .pp-sheet:focus-visible { outline: none; }
-.pp-sheet h2 { margin: 0 0 8px; font-size: 16px; line-height: 22px; font-weight: var(--ui-strong); }
+.pp-sheet > .note:first-child { margin-top: 0; }
 .pp-sheet h3 { margin: 20px 0 4px; font-size: 12.5px; line-height: 18px; font-weight: 400; color: var(--ink2); }
 .pp-facts { margin: 0 0 12px; font-size: 12.5px; line-height: 18px; color: var(--ink2); font-variant-numeric: tabular-nums; }
 .pp-words { max-width: 62ch; font-size: 16px; line-height: 25px; white-space: pre-wrap; overflow-wrap: anywhere; text-wrap: pretty; }
