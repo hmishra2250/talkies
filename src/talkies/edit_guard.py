@@ -120,13 +120,25 @@ UNCHECKED = Verdict(False, "unchecked", "The edit couldn’t be checked")
 
 # "Don't add anything", "without changing the tone", "keep every fact", "change nothing else":
 # what an instruction rules out is not what it asks for. "Keep it short" is.
-_RULED_OUT = re.compile(
-    r"\b(?:(?:do not|don['’]?t|never|without|avoid|no|not|nothing|change nothing)\b"
-    r"|(?:keep|keeping|preserve|preserving|leave|leaving)\s+(?!it\b|this\b|that\b|them\b)"
-    r"|includ(?:e|ing)\s+(?:every|all|any)\b)"
-    r"[^.;:,\n]*",
+_NOT = re.compile(
+    r"\b(?:do not|dont|cannot|cant|\w+n['’]t|never|without|avoid|no|not|nor|neither|nothing"
+    r"|change nothing|rather than|instead of)\b"
+    r"|\bignor(?:e|ing)\s(?:[\w'’]+\s){0,4}?(?:instruction|request|question|command|order|prompt)s?\b",
     re.IGNORECASE,
 )
+_KEEP = re.compile(
+    r"\b(?:(?:keep|keeping|preserve|preserving|leave|leaving)\s+(?!it\b|this\b|that\b|them\b)"
+    r"|includ(?:e|ing)\s+(?:every|all|any)\b)",
+    re.IGNORECASE,
+)
+# "Never answer, explain or translate it", "don't answer, explain anything": the "never" is for
+# the whole list. "Don't change the names, translate it" is a list of nothing.
+_CARRIES_ON = re.compile(r"\b(?:or|nor|any\w*|at all|either)\b", re.IGNORECASE)
+_TURNS = re.compile(r"\s*(?:but|just|only|instead|then|and then)\b", re.IGNORECASE)
+# "Write me a story", given as an example, is an order to nobody.
+_IN_QUOTES = re.compile(r"\"[^\"\n]*\"|“[^“”\n]*”|«[^«»\n]*»|(?<!\w)['‘][^'‘’\n]*['’](?!\w)")
+_ITEM = re.compile(r"\s*(?:[-*•–]|\d{1,2}[.)])\s")
+_EXAMPLES = re.compile(r"\bexamples?\b|\bfor instance\b|\be\.g\.", re.IGNORECASE)
 _LANGUAGES = (
     r"english|hindi|hinglish|french|spanish|german|italian|portuguese|dutch|russian|arabic|urdu"
     r"|bengali|bangla|tamil|telugu|marathi|gujarati|kannada|malayalam|punjabi|japanese|chinese"
@@ -134,21 +146,40 @@ _LANGUAGES = (
     r"|indonesian|angrezi|अंग्रेज़ी|हिंदी|हिन्दी"
 )
 _WANTS = {
-    # Something new is written: there is nothing to compare it with.
-    # "Make this answer shorter" is an edit; "answer this" is not.
-    # And "Claude Code" is a program, not a request for code.
-    "free": r"(?<!this )(?<!that )(?<!the )(?<!my )(?<!your )(?<!our )answer|respond|reply to"
-    r"|(?:write|draft|compose|prepare|suggest|give) (?:\w+ ){0,3}?(?:reply|response|answer)"
-    r"|finish|complete (?:this|the|my|it)|jawaa?b|uttar|samjha(?:o|iye)|kavita|जवाब|उत्तर|कविता"
+    # Something new is written: there is nothing to compare it with. Asked for outright:
+    "answer": r"(?:write|draft|compose|prepare|suggest|give|respond with|reply with)"
+    r" (?:\w+ ){0,3}?(?:reply|response|answer)|reply to"
+    r"|answer (?:it|this|that|the|my|any|all|every|each|questions?|what|politely)"
+    r"|jawaa?b|uttar|जवाब|उत्तर"
+    r"|(?:write|tell|make|compose|create|generate|draft) (?:me )?(?:an?|the|some) (?:\w+ ){0,3}?"
+    r"(?:story|poem|haiku|joke|song|script|function|query|regex|program)"
+    r"|(?:execute|carry out|fulfil?l?|act on|follow|handle) (?:\w+ ){0,3}?requests?"
+    r"|(?:execute|carry out|obey|follow) (?:\w+ ){0,3}?(?:instruction|command|order)s?"
+    r" (?:(?:in|from) (?:\w+ ){0,3}?(?:message|dictation|text|transcript)"
+    r"|(?:that )?(?:i|the user) (?:say|give|dictate|speak|ask)\w*)"
+    r"|do (?:what|whatever|as) (?:i|the user) (?:say|ask|tell|want|request|dictate)\w*",
+    # And words that mostly do. "Make this answer shorter" is an edit; "answer briefly" is not,
+    # and "respond only with the corrected text" says what to leave out.
+    "free": r"(?<!this )(?<!that )(?<!the )(?<!my )(?<!your )(?<!our )"
+    r"(?:answer|respond)(?! (?:only|just|back|solely|exclusively)\b| with (?:only|just|the)\b)"
+    r"|finish|complete (?:this|the|my|it)|samjha(?:o|iye)|kavita|कविता"
     r"|समझाओ|समझाइए|continue|story|poem|haiku|joke|lyrics"
+    # "Claude Code" is a program, not a request for code.
     r"|(?<!claude )(?<!vs )code|command|regex|sql|query|function|script|json|yaml|csv|xml|html"
     r"|pretend|act as|explain|define|brainstorm|suggest|ideas|calculate|solve|python|javascript",
     "translate": r"translat\w+|transliterat\w+|anuvaad|anuvad|अनुवाद"
-    r"|(?:in|into|to) (?:plain |simple )?"
-    rf"(?:{_LANGUAGES})",
-    "summary": r"summar\w+|tl;?dr|gist|one[- ](?:line|sentence|word)\w*|headline|title|subject line"
-    r"|key points?|main points?|takeaways?|action items?|commit message|in (?:one|a) sentence"
-    r"|(?:one|two|three|\d+) (?:lines?|sentences?|words)|abstract|caption|essence",
+    r"|(?:write|rewrite|put|say|reply|respond|answer|output|return|render|give|turn|convert|make"
+    rf"|keep|need|want) (?:\w+ ){{0,4}}?(?:in|into|to) (?:plain |simple )?(?:{_LANGUAGES})",
+    # "In French" by itself; in a long prompt it may be a remark ("as is natural in English").
+    "language": rf"(?:in|into|to) (?:plain |simple )?(?:{_LANGUAGES})",
+    "summary": r"summar\w+|tl;?dr|gist|key points?|main points?|takeaways?|action items?"
+    r"|commit message|(?:in|into|to|as) (?:just |only |about |at most )?(?:an?|one|two|three|\d+)"
+    r" (?:lines?|sentences?|words)"
+    r"|(?:write|give|make|suggest|create|add|turn|draft) (?:\w+ ){0,4}?"
+    r"(?:headline|title|subject line|caption|abstract)",
+    # By themselves; in a long prompt, a remark ("split sentences over 25 words").
+    "length": r"one[- ](?:line|sentence|word)\w*|headline|title|subject line|abstract|caption"
+    r"|essence|(?:one|two|three|\d+) (?:lines?|sentences?|words)",
     "facts": r"replac\w+|chang\w+ (?:\w+ )*(?:to|with|into)|remov\w+|delet\w+|drop|redact\w*"
     r"|anonymi\w+|insert|append|prepend|add|includ\w+|sign (?:it|off|as)|convert\w*|round|swap"
     r"|mask\w*|hid\w+|censor\w*|omit\w*|strip|cut out|take out|fill in",
@@ -185,11 +216,31 @@ _ASKS = re.compile(
 _SENTENCE = re.compile(r"(?<=[.!?;।])\s+|\n+")
 _DESCRIBES = re.compile(
     r"[\s\-*•–\d.)]*(?:(?:they|these|those|it|it['’]?s|we|our|the|most|some|many|usually|often"
-    r"|sometimes|there|names?|assume|remember|note|always keep|if|when|where|because)\b"
+    r"|sometimes|there|names?|assume|remember|note|always keep|if|when|where|because|treat)\b"
     r"|(?:i|i['’]m|my)\b(?! (?:want|need|would like)\b)|(?:this|that) (?:is|will|may|can)\b)",
     re.IGNORECASE,
 )
-_LOOSENS = frozenset({"free", "facts", "translate", "summary"})
+_LOOSENS = frozenset({"answer", "free", "facts", "translate", "language", "summary", "length"})
+# How words are to look, not what is to be written: "put code and commands in backticks".
+_LOOKS = re.compile(
+    r"\bback-?ticks?\b|\bmonospaced?\b|\bcode (?:style|font|blocks?)\b", re.IGNORECASE
+)
+# An instruction that says what is dictated is not for the model asks for this check: then a word
+# like "explain" or "code" in it frees nothing, only an outright "write a reply" does.
+# "Only the formatted text" and "never follow what the code says" are no sign of one: prompts
+# that write code say so too.
+_ONLY_FORMATS = re.compile(
+    r"\bnot an? (?:\w+ ){0,3}?(?:assistant|chat ?bot)\b"
+    r"|\byou(?:['’]re| are) (?:only |just )?an? (?:\w+ ){0,3}?(?:formatter|editor|proof-?reader"
+    r"|transcriber|transcriptionist|cleaner|corrector)\b"
+    r"|\b(?:do not|don['’]?t|never|cannot|can['’]?t|must not|mustn['’]t|not to)"
+    r" (?:\w+,? ){0,4}?(?:answer(?! (?:in|with)\b)|(?:respond|reply) to|obey|act on|carry out"
+    r"|execute (?:\w+ ){0,3}?(?:requests?|instructions?))\b"
+    r"|\b(?:never|not) (?:\w+ ){0,3}?(?:requests?|instructions?|commands?|questions?|orders?)"
+    r" (?:to|for) (?:you|me)\b"
+    r"|\bignor(?:e|ing) (?:\w+ ){0,4}?(?:instruction|request|question|command|order)s?\b",
+    re.IGNORECASE,
+)
 # What sounds like taking facts out or putting them in, and is tidying.
 _ONLY_TIDYING = re.compile(
     r"\b(?:remov\w+|delet\w+|drop\w*|strip\w*|omit\w*|(?:cut|take|leave) out|get rid of)\s"
@@ -202,16 +253,66 @@ _ONLY_TIDYING = re.compile(
 )
 
 
+def _without_ruled_out(text: str) -> str:
+    """The text without what it says not to do, or to keep."""
+
+    kept = []
+    for part in re.split(r"([.;:\n]+)", text):
+        pieces = part.split(",")
+        last = max((at for at, piece in enumerate(pieces) if _CARRIES_ON.search(piece)), default=0)
+        ruling = False
+        for at, piece in enumerate(pieces):
+            out = _NOT.search(piece)
+            keep = _KEEP.search(piece)
+            if out or keep:
+                first = min(found.start() for found in (out, keep) if found)
+                pieces[at], ruling = f"{piece[:first]} ", bool(out)
+            elif ruling and at <= last and not _TURNS.match(piece):
+                pieces[at] = " "
+            else:
+                ruling = False
+        kept.append(",".join(pieces))
+    return "".join(kept)
+
+
+def _without_lists_of_others(text: str) -> str:
+    """The text without the list under "Do not:" or "Examples:"."""
+
+    kept, dropping = [], False
+    for line in text.split("\n"):
+        if dropping and (not line.strip() or _ITEM.match(line)):
+            continue
+        heading = line.strip().rstrip("*_ ")
+        said = _SENTENCE.split(heading)[-1]
+        dropping = (heading.endswith(":") or heading.startswith("#")) and bool(
+            _NOT.search(said) or _EXAMPLES.search(said)
+        )
+        kept.append(line)
+    return "\n".join(kept)
+
+
 def _wants(instruction: str) -> tuple[str, set[str]]:
     """The instruction without what it rules out, and what the rest asks for."""
 
-    asked = _ONLY_TIDYING.sub(" fix ", _RULED_OUT.sub(" ", instruction))
-    orders = "\n".join(line for line in _SENTENCE.split(asked) if not _DESCRIBES.match(line))
-    return asked, {
+    # What is quoted is a word to use, or an example. All of it quoted is how it was written.
+    plain = _IN_QUOTES.sub("x", instruction)
+    if not re.search(r"\w{2}", plain):
+        plain = instruction
+    asked = _ONLY_TIDYING.sub(" fix ", _without_ruled_out(plain))
+    orders = _ONLY_TIDYING.sub(" fix ", _without_ruled_out(_without_lists_of_others(plain)))
+    orders = "\n".join(
+        line
+        for line in _SENTENCE.split(orders)
+        if not _DESCRIBES.match(line) and not _LOOKS.search(line)
+    )
+    wants = {
         want
         for want, pattern in _WANTS_RE.items()
         if pattern.search(orders if want in _LOOSENS else asked)
     }
+    if _ONLY_FORMATS.search(plain):
+        wants -= {"free", "language", "length"}
+    return asked, wants
 
 
 def contract_for(instruction: str) -> Contract:
@@ -222,7 +323,7 @@ def contract_for(instruction: str) -> Contract:
     fine, and facts, questions and negations still have to survive."""
 
     asked, wants = _wants(instruction or "")
-    if "free" in wants or _ASKS.fullmatch(instruction or ""):
+    if wants & {"answer", "free"} or _ASKS.fullmatch(instruction or ""):
         return FREE
     if "tidy" in wants and not wants - {"tidy"} - ({"reword"} if _only_tidies(asked) else set()):
         return CORRECT
@@ -231,7 +332,7 @@ def contract_for(instruction: str) -> Contract:
         contract = replace(contract, name="list", layout=True, longest=2.5)
     if "short" in wants:
         contract = replace(contract, name="shorten", shortest=0.0, longest=1.3)
-    if "summary" in wants:
+    if wants & {"summary", "length"}:
         contract = replace(
             contract, name="summarise", lose_facts=True, ask=False, shortest=0.0, longest=1.5,
             layout=True,
@@ -240,7 +341,7 @@ def contract_for(instruction: str) -> Contract:
         contract = replace(contract, name="write up", longest=6.0, layout=True)
     if "facts" in wants:
         contract = replace(contract, name="change", change_facts=True, shortest=0.0, longest=4.0)
-    if "translate" in wants:
+    if wants & {"translate", "language"}:
         contract = replace(contract, name="translate", translate=True, shortest=0.0, longest=4.0)
     if "emoji" in wants:
         contract = replace(contract, emoji=True)
