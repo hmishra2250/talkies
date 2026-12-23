@@ -1626,7 +1626,7 @@ html[data-skin] .set-key kbd { min-width: 18px; height: 18px; padding: 0 4px; fo
 
 /* A row that has more to say: its "i" sits on the title's line, and is easy to hit. */
 .fr.has-i > span:first-child > b { display: inline; }
-.more-i { position: relative; display: inline-grid; place-items: center; width: 24px; height: 24px; margin: -6px -3px -6px -1px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--ink3); vertical-align: -7px; }
+.more-i { position: relative; display: inline-grid; place-items: center; width: 24px; height: 24px; margin: -6px -3px -6px -1px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--ink3); vertical-align: -5px; }
 .more-i::after { content: ""; position: absolute; inset: -2px; }
 .more-i svg { width: 14px; height: 14px; }
 .more-i:hover, .more-i[aria-expanded="true"] { color: var(--accInk); }
@@ -2479,3 +2479,4 @@ html[data-skin="gnome"] .due-set :is(.chip, .field, .btn) { height: 32px; font-s
 html[data-skin="gnome"] .due-set .chip { border-radius: 16px; }
 html[data-skin="gnome"] .due-in { font-size: 13px; }
 @media (prefers-reduced-motion: reduce) { .due-set { animation: none; } }
+@media (prefers-color-scheme: dark) { html[data-skin="gnome"] .ic i { color: var(--ink1); } }

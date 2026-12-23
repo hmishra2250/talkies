@@ -214,7 +214,7 @@ function editGroup(settings) {
     })
     .join("");
   const rows = [
-    settingRow("edit_provider", "Edit text with", "Whatever here changes your words is done by this", `<select class="pop" data-input="edit-provider" aria-label="Edit text with">${options}</select>`, {
+    settingRow("edit_provider", "Edit text with", "The model behind every rewrite on this page, and Polished cleanup", `<select class="pop" data-input="edit-provider" aria-label="Edit text with">${options}</select>`, {
       more: "It does four things. Command Mode: select text in any app and say what to do with it. Transforms: the same, for an instruction you saved. Rewrite by app: what you dictate into an app is reworded first. Polished: a cleanup level. Ollama and LM Studio are free apps that run a model on your own computer.",
     }),
   ];

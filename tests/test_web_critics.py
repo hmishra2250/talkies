@@ -195,3 +195,18 @@ return { open, shut: writeUpRow(1) };
     )
     assert "Gives Anthropic the whole transcript" in result["open"]
     assert "ChatGPT" not in result["shut"] and "Never send anything” is on" in result["shut"]
+
+
+def test_a_pane_of_settings_has_an_address_of_its_own(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        """
+window.location.hash = "#settings/keys";
+route();
+const keys = [S.page, S.set.pane];
+window.location.hash = "#settings/nothing";
+route();
+return { keys, unknown: [S.page, S.set.pane] };
+""",
+    )
+    assert result == {"keys": ["settings", "keys"], "unknown": ["settings", "keys"]}

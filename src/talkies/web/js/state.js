@@ -150,7 +150,8 @@ function go(page) {
 }
 
 function route() {
-  const key = window.location.hash.slice(1);
+  const [key, pane] = window.location.hash.slice(1).split("/"); // settings/keys: one of its panes
+  if (key === "settings" && pane) openPane(pane);
   // "live", the live panel's page, has no place in the sidebar; nor has "left", which opens
   // from Settings and Home and goes back to whichever it was, nor "todos", "day" and "year", which Home opens.
   const from = S.page;
