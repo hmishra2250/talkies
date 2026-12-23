@@ -9,6 +9,7 @@ from pathlib import Path
 from threading import Lock
 from typing import Any
 
+from . import outbound
 from .config import TranscriptionConfig
 from .text import collapse_repeats, is_hallucination
 
@@ -44,13 +45,14 @@ def whisper_path(name: str, *, offline: bool = True) -> str:
     if os.path.isdir(name):
         return name
     revision = WHISPER_REVISIONS.get(whisper_repo(name))
-    if revision:
-        try:
-            return download_model(name, local_files_only=offline, revision=revision)
-        except Exception:
-            if not offline:
-                raise
-    return download_model(name, local_files_only=offline)
+    with outbound.download(f"the speech model Whisper {name}", offline=offline):
+        if revision:
+            try:
+                return download_model(name, local_files_only=offline, revision=revision)
+            except Exception:
+                if not offline:
+                    raise
+        return download_model(name, local_files_only=offline)
 
 
 def whisper_stand_in(config: TranscriptionConfig) -> str:
@@ -285,10 +287,28 @@ def whisper_installed(name: str) -> bool:
     repo = _MODELS.get(name)
     if not repo:
         return False
+
+    def here(revision: str | None) -> bool:
+        # The tokenizer too: without it faster-whisper would fetch one as it loads, even
+        # offline (see whisper_tokenizer).
+        return all(
+            isinstance(try_to_load_from_cache(repo, name, revision=revision), str)
+            for name in ("model.bin", "tokenizer.json")
+        )
+
     revision = WHISPER_REVISIONS.get(repo)
-    if revision and isinstance(try_to_load_from_cache(repo, "model.bin", revision=revision), str):
-        return True
-    return isinstance(try_to_load_from_cache(repo, "model.bin"), str)
+    return bool(revision and here(revision)) or here(None)
+
+
+def whisper_tokenizer(folder: str, *, offline: bool) -> None:
+    """Refuse, offline, a Whisper folder without its tokenizer: faster-whisper would fetch one
+    from the Hugging Face Hub as it loads, whatever ``local_files_only`` says."""
+
+    if offline and os.path.isdir(folder) and not os.path.isfile(f"{folder}/tokenizer.json"):
+        raise TranscriptionError(
+            f"The Whisper model in {folder} has no tokenizer.json. Download it again, or add the "
+            "file: Talkies doesn’t go online to transcribe"
+        )
 
 
 def snapshot_revision(path: str | Path | None) -> str | None:
@@ -618,15 +638,19 @@ class Transcriber:
                 ) from exc
             device, compute_type = self.preferred_backend()
             # The folder, found (or fetched, when not offline) at the pinned commit.
-            source = whisper_path(self.config.model, offline=self.config.offline)
+            source, offline = outbound.or_here(
+                lambda offline: whisper_path(self.config.model, offline=offline),
+                self.config.offline,
+            )
             self._source = source
+            whisper_tokenizer(source, offline=offline)
             try:
                 self._model = WhisperModel(
                     source,
                     device=device,
                     compute_type=compute_type,
                     cpu_threads=cpu_threads(self.config.cpu_threads),
-                    local_files_only=self.config.offline,
+                    local_files_only=offline,
                 )
                 self._device, self._compute_type = device, compute_type
             except Exception:
@@ -638,7 +662,7 @@ class Transcriber:
                     device="cpu",
                     compute_type="int8",
                     cpu_threads=cpu_threads(self.config.cpu_threads),
-                    local_files_only=self.config.offline,
+                    local_files_only=offline,
                 )
                 self._device, self._compute_type = "cpu", "int8"
 

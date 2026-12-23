@@ -56,6 +56,7 @@ async function saveRewrite(app, instruction) {
 
 // What the Settings page's last line says leaves the computer: nothing, unless a CLI was chosen.
 function privacyNote(settings) {
+  if (settings.switches?.never_send) return `Never send anything is on: nothing leaves ${where()}, whatever is chosen above.`;
   const sent = [];
   const cloud = editor(settings);
   if (cloud) sent.push(`the text you ask to edit goes to ${esc(cloud.company || cloud.name)}`);
@@ -145,7 +146,7 @@ function shadowGroup(settings) {
   }
   const counts = settings.shadow;
   if (counts && (saved || counts.compared)) {
-    rows.push(`<div class="fr"><span><span class="s">This week: ${fmt(counts.compared || 0)} compared, ${fmt(counts.different || 0)} different</span></span></div>`);
+    rows.push(`<div class="fr"><span><span class="s">This week: ${fmt(counts.compared || 0)} compared, ${fmt(counts.different || 0)} different${counts.held ? `, ${fmt(counts.held)} the check would hold back` : ""}</span></span></div>`);
   }
   const never = "Private dictations and meetings never have one.";
   const note = !saved
@@ -219,6 +220,7 @@ function editGroup(settings) {
   } else {
     const chosen = choices.find((choice) => choice.id === settings.edit_provider && choice.consent);
     if (chosen) rows.push(`<div class="fr"><span><span class="s">${esc(chosen.consent)}</span></span></div>`, ...optionRows(settings.options || {}, ["edit_provider_model"]));
+    rows.push(...switchRows(settings.switches || {}, "editing"));
   }
   const note =
     (settings.edit_provider || "local") === "local"

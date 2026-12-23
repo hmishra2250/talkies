@@ -255,6 +255,13 @@ async function onClick(event) {
     case "option":
       await setOption(target);
       break;
+    case "left-who":
+      await showTrips(target.dataset.who);
+      break;
+    case "left-more":
+      await loadTrips({ append: true });
+      updatePage();
+      break;
     case "calendar-option":
       await setCalendar(target.dataset.key, target.getAttribute("aria-checked") !== "true");
       break;
@@ -465,8 +472,9 @@ async function onClick(event) {
       if (item) await transformItem(item, "undo_edit");
       break;
     case "xform-undo":
+    case "xform-use":
     case "xform-retry":
-      if (item) await transformItem(item, action === "xform-undo" ? "undo" : "retry");
+      if (item) await transformItem(item, action.slice("xform-".length));
       break;
     case "capture":
       await startCapture(target);
@@ -531,6 +539,10 @@ function onInput(event) {
 function onChange(event) {
   if (event.target.dataset.input === "hist-filter") {
     setHistFilter(event.target.value);
+    return;
+  }
+  if (event.target.dataset.input === "left-who") {
+    showTrips(event.target.value);
     return;
   }
   if (event.target.dataset.input === "background") {

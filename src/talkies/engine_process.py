@@ -42,7 +42,7 @@ from pathlib import Path
 from threading import Lock
 from typing import Any, BinaryIO
 
-from . import parakeet, speech_model, transcriber
+from . import outbound, parakeet, speech_model, transcriber
 from .config import TranscriptionConfig
 from .platform import python_command
 from .transcriber import ModelUnavailableError, TranscriptionError
@@ -313,10 +313,17 @@ def serve(requests: BinaryIO, replies: BinaryIO) -> None:
     if not line:
         return
     asked = json.loads(line)
+    config = TranscriptionConfig(**asked["config"])
     engine = None
     try:
+        # What hears everything said has no network, but to fetch a model that isn't here yet
+        # when the user lets it (transcription.offline off). The one that loads, which may stand
+        # in for the one wanted.
+        loads = transcriber.resolve_model(config, strict=asked["strict"])
+        if config.offline or speech_model.on_disk(loads):
+            outbound.stay_here()
         engine = transcriber.make_transcriber(
-            TranscriptionConfig(**asked["config"]),
+            config,
             fallback=asked["fallback"],
             strict=asked["strict"],
         )
@@ -371,6 +378,7 @@ def _answer(
 
 def main() -> int:
     logging.basicConfig(level=logging.INFO, format=LOG_FORMAT)
+    outbound.guard()  # until serve knows whether the model is here
     # Ctrl-C in a terminal reaches the whole group; the service ends this by closing its input.
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     # Answers go to the original output; anything a library prints goes to the log.

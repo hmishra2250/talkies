@@ -192,8 +192,9 @@ to Anthropic or OpenAI. The pill shows the rewrite working, with a Cancel button
 doesn't answer within `behavior.transform_timeout_seconds` (4 s, local) or
 `behavior.cloud_edit_timeout_seconds` (30 s, Claude Code or Codex), the answer is empty, the
 dictation is longer than 6,000 characters, or you press Cancel, the dictation is pasted as
-spoken and the pill says why. History shows what you said, with **Use what you said** and
-**Rewrite again**.
+spoken and the pill says why; so it is when the rewrite [doesn't hold
+up](#kept-your-words) against what you said. History shows what you said, with **Use what you
+said** and **Rewrite again**.
 
 ### Linux hotkey
 
@@ -234,7 +235,7 @@ Settings › Cleanup sets how much Talkies tidies a dictation, in one choice:
 | **None** | The words as transcribed. Spoken punctuation, "new line", snippets, your dictionary and style by app still apply |
 | **Light** | Leaves out "um" and "uh", spells your dictionary words your way, and spells names as they appear on screen |
 | **Standard** (default) | Light, and also leaves out verbal tics, keeps the words you correct to ("scratch that"), and writes spoken lists as lists |
-| **Polished** | Standard, then the model under [Edit text with](#who-edits-text) smooths each dictation: grammar, punctuation, false starts. If it fails, takes too long or you press Cancel, the Standard text is pasted |
+| **Polished** | Standard, then the model under [Edit text with](#who-edits-text) smooths each dictation: grammar, punctuation, false starts. It can only tidy: an edit that [answers you or changes a fact](#kept-your-words) isn't pasted. If it fails, takes too long or you press Cancel, the Standard text is pasted |
 | **Custom** | Shows the six switches behind the levels, to set each yourself |
 
 None, Light and Standard set those switches (`behavior.remove_fillers`, `remove_verbal_tics`,
@@ -387,6 +388,41 @@ Rewrite by app and the Polished cleanup level (`behavior.edit_provider`):
 If the chosen CLI is later uninstalled, the pill says so: dictations are pasted as spoken, and a
 selection is left as it was. Talkies never switches to another provider by itself.
 
+### Kept your words
+
+A model asked to tidy "what time does the bank open" may answer it. So the dictation is sent to
+the model marked as text to edit, and what comes back is checked against what you said before it
+is pasted (`src/talkies/edit_guard.py`: word lists and rules on this computer, no model). When it
+doesn't hold up, your own words are pasted, the pill says **Kept your words** and why ("The edit
+lost “42”"), and History shows the model's version with the words it added underlined and those
+it lost struck through, with **Use this version** and **Rewrite again**.
+
+- **Kept:** names, numbers, dates, amounts and their units, links, paths, identifiers, and words
+  such as "not", "only" and "before", in the order you said them. The same fact may be written
+  another way: "twenty five" as 25, "config dot yaml" as `config.yaml`.
+- **Stopped:** answers to a question you dictated, an instruction carried out instead of written
+  down, "Sure, here's…", refusals, notes, code fences, a change of language, and words you didn't
+  say beyond a very few.
+- **Allowed:** what you corrected yourself. "Tuesday, no, Wednesday" may become "Wednesday", never
+  "Tuesday".
+
+Polished and "fix the grammar" may only tidy. For your own instructions the check reads what they
+ask for: "make it formal" may use other words, "summarise" may leave things out, "translate" may
+change every word, and "write a reply" may write what it likes; none but the last may bring in a
+new number or name. Only a sentence that asks for such a change counts, not one that describes
+("these are usually replies to a colleague"). A name or number in the instruction itself may be
+used, so an example written into it can end up in your text unnoticed.
+
+In Command Mode and transforms of a selection, the selection is left as it is and the model's
+version is in History. Selected program code, and an instruction with nothing selected, are only
+checked for a refusal.
+
+It is a safety net, not a proof. On 120 invented edits it had not been built on (December 2026,
+English, Hindi, Hinglish and developer talk), it held back 6 of the 60 good ones and let through 9
+of the 60 harmful ones: mostly who did what, and mistakes in translations and rewrites, where most
+words are new anyway. Read what matters before you send it. Turn it off with **Checks each edit
+before it's pasted** (Settings › AI editing, `behavior.check_edits`).
+
 ## Shadow cleanup
 
 Settings › Shadow cleanup compares a second editor with the cleanup you use, on what you really
@@ -394,7 +430,8 @@ dictate, without changing anything you paste. Once a dictation is pasted, the sh
 cleans it up again in the background (from what was heard and what was pasted), and History
 shows its version under yours as "Shadow (model)", with the differing words marked and a Copy
 button, or "same as pasted". The History list marks dictations whose shadow differs, and
-Settings counts this week's: compared, and different. Private dictations, meetings and voice
+Settings counts this week's: compared, different, and those Talkies' own
+[check](#kept-your-words) would have held back. Private dictations, meetings and voice
 notes never have one.
 
 - **Talkies cleanup editor** (`"editor"`, experimental): a `.gguf` file (`behavior.shadow_model`)
@@ -408,7 +445,8 @@ One dictation is asked at a time; if more arrive than it keeps up with, at most 
 oldest beyond that is skipped. An answer cut off at its length limit, or more than three times
 the draft's length, is kept as "truncated", never as a version. `talkies shadow export [--since
 7d] [--out FILE]` writes each shadowed dictation (never a private one) as a JSON line, readable
-by you alone: `id`, `created_at`, `app`, `raw_text`, `pasted`, `shadow`, `provider`, `model`.
+by you alone: `id`, `created_at`, `app`, `raw_text`, `pasted`, `shadow`, `provider`, `model`, `guard`
+(why the check would have held it back, or empty).
 
 Measured on an Apple-silicon Mac (December 2026), from start to answer, for a one-sentence edit
 of invented text, through Talkies' own paths (transform of a selection, Command Mode, Polished):
@@ -951,6 +989,51 @@ a local server only; they have not been tried against Notion itself. If a later 
 Notion has a page with only the first part; the pane says so, and Retry makes a new page, so
 delete the partial one first.
 
+## What left this computer
+
+**Settings › Privacy › See the record** lists every time Talkies sent, handed over or let an
+assistant read your words, newest first: where it went, through what, why, how many words, which
+meeting or dictation (press it to open it), when, and how it ended. For most people it says
+**Nothing**, and since when it has been counting. The menu above the list shows one place at a
+time. The record never holds the words themselves.
+
+| On the list | When |
+| --- | --- |
+| Anthropic or OpenAI, through Claude Code or Codex | A write-up, an answer about your meetings, an edit, a rewrite or the shadow cleanup, if you chose one of them |
+| Slack, Notion, or a webhook's address | You pressed Send, or turned on auto-send |
+| Claude, ChatGPT or the app in front | You put a meeting into it: **Ask**, or pasting the meeting's context |
+| Claude Code, Codex, Cursor and others | An assistant read something through Talkies' MCP server, was given a prompt from it (the week's calls, say), or was told what you answered by voice. Reading the same thing again within 15 minutes is one line, counted |
+| Downloads and links, under their own heading | Models from Hugging Face, what Qwen3-ASR or Nano needs from PyPI, a calendar's address, a call link you opened with Join. Nothing of yours is sent for these; the other end sees your internet address |
+
+**Never send anything** (off as Talkies comes; `behavior.never_send`) stops every one of those,
+downloads too, from the moment you turn it on: a write-up or a rewrite being answered by Claude
+Code or Codex is stopped as well. Where something was stopped, Talkies says so, and the list has
+it as stopped. Dictation needs no network and works as before; a dictation that would have been
+rewritten by Claude Code or Codex is pasted as spoken. A `config.toml` that can't be read counts
+as the switch being on.
+
+Talkies writes the line before it sends. **If it can't write it, it doesn't send**, and says why
+(a full disk, usually); dictating goes on. The line stands whatever happens next: when a dictation
+was sent to be rewritten and then couldn't be saved, it is still listed, with "The dictation
+itself couldn't be saved" where the link to it would be. If the record itself is damaged, Talkies sets it aside
+beside the new one, and the page says that it starts from then.
+
+What the record can't see:
+
+- What an assistant does next. One that reads a transcript through MCP, or an app you put a
+  meeting into, can send it on.
+- What you dictate into an app, paste or copy yourself, and what another program does with
+  files Talkies saves (a notes folder that syncs).
+- Other programs on this computer that read Talkies' own files or run its terminal commands (a
+  coding agent that runs `talkies history` in its shell, say, rather than asking through MCP).
+- Anything before the date it gives.
+
+The service, the command line, the MCP server and the speech models' own processes also refuse any
+connection past this computer that has no line in the record, including one a Python library
+makes (a library's compiled code is out of their sight). Models are asked for without your Hugging Face
+sign-in (set `HF_HUB_DISABLE_IMPLICIT_TOKEN=0` if a model of yours is private), and Claude Code's
+and Codex's own usage reports and update checks are off when Talkies runs them.
+
 ## macOS
 
 On a Mac, Talkies is a menu bar app, **Talkies.app**. The same Python core runs underneath; the
@@ -1141,7 +1224,9 @@ happens when a call starts, and how voices are told apart), **Meeting notes** (t
 model's server and name, or the subscription's model) and **Advanced**: clipboard restore and
 its delay, whether AI assistants may rename speakers and add notes (MCP) or ask you a question
 by voice, when the speech model's memory is released, how Talkies records and how the speech
-model runs. Everything is saved to `~/.config/talkies/config.toml`, so there is nothing to edit by hand.
+model runs. **Privacy** has **Never send anything** and
+[the record of what left](#what-left-this-computer). Everything is saved to
+`~/.config/talkies/config.toml`, so there is nothing to edit by hand.
 
 **Advanced** applies its recording and speech model settings between recordings, never during
 one:
@@ -1220,7 +1305,9 @@ Useful defaults:
 | `behavior.transform_timeout_seconds` | `4.0` | How long a local model may take to rewrite a dictation (Rewrite by app, Polished) before it is pasted as spoken |
 | `behavior.edit_provider` | `"local"` | Who edits text (Command Mode, transforms, Rewrite by app, Polished): `"local"`, `"claude-cli"` or `"codex-cli"`; the CLIs send that text to Anthropic or OpenAI. See [Who edits text](#who-edits-text) |
 | `behavior.edit_provider_model` | `""` | The Claude Code or Codex model for editing; empty uses the CLI's default |
+| `behavior.check_edits` | `true` | Paste your own words when a model's edit answers you, does what you said, or loses or changes a fact. See [Kept your words](#kept-your-words) |
 | `behavior.cloud_edit_timeout_seconds` | `30.0` | How long Claude Code or Codex may take to rewrite a dictation before it is pasted as spoken |
+| `behavior.never_send` | `false` | Nothing leaves this computer, whatever else is chosen: see [What left this computer](#what-left-this-computer) |
 | `behavior.shadow_provider` | `""` | Shadow cleanup: off (`""`), `"editor"`, `"local"`, `"claude"` or `"codex"`. See [Shadow cleanup](#shadow-cleanup) |
 | `behavior.shadow_model` | `""` | The editor's `.gguf` file, or the local server's or CLI's model; empty uses the provider's default |
 | `behavior.shadow_llama_server` | `""` | Where `llama-server` is, when it isn't on PATH or in Homebrew's folder (config.toml only) |
@@ -1271,6 +1358,7 @@ Whisper `small.en`. Set `transcription.model = "whisper:small.en"` to use Whispe
 | Send-to destinations (addresses and keys, 0600) | `~/.config/talkies/destinations.json` |
 | History database | `~/.local/state/talkies/history.sqlite3` |
 | What was imported, for Remove | `~/.local/state/talkies/imports.json` |
+| The record of what left this computer (0600, without the words) | `~/.local/state/talkies/left.sqlite3` |
 | Dictation, note and meeting audio | `~/.local/share/talkies/` |
 | Voice notes (Markdown) | `~/.local/share/talkies/notes/` |
 | Meeting transcripts (Markdown) | `~/.local/share/talkies/meetings/` |

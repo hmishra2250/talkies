@@ -17,6 +17,7 @@ from talkies import cli, modes, speech_model
 from talkies.config import config_dir, load_config
 from talkies.dashboard import start_dashboard
 from talkies.service_modes import ServiceModes
+from talkies.writeup import command_prompt
 
 SAID = "Um, so we ship on Tuesday, no, Wednesday."
 CLEAN = "So we ship on Wednesday."
@@ -192,17 +193,26 @@ def test_an_instruction_too_long_is_not_used_and_says_so(talkies, monkeypatch, c
         ServiceModes(talkies)
     assert "Mode Long: Its rewrite is 5,099 characters" in caplog.text
     assert "Keep every name" not in caplog.text
-    asked = _model(monkeypatch, "Rewritten")
+    asked = _model(monkeypatch, "We ship on Wednesday.")
     done = _dictate(talkies, "Slack", dictation_mode="Long")
-    assert asked == [] and done["text"] and done["text"] != "Rewritten"
+    assert asked == [] and done["text"] and done["text"] != "We ship on Wednesday."
     assert talkies.states[-1]["detail"] == modes.TOO_LONG
     [shown] = [m for m in talkies.handle({"command": "modes"})["modes"] if m["name"] == "Long"]
     assert "until you shorten it" in shown["trouble"] and shown["model"] == ""
     assert shown["instruction"] == long.strip()
     # Shortened, it is used.
     _set(talkies, "Long", instruction="Keep\nevery name.")
-    assert _dictate(talkies, "Slack", dictation_mode="Long")["text"] == "Rewritten"
-    assert asked[-1].startswith("Instruction: Keep\nevery name.\n\nText:\n")
+    assert _dictate(talkies, "Slack", dictation_mode="Long")["text"] == "We ship on Wednesday."
+    assert asked[-1].startswith("Instruction: Keep\nevery name.\n\n<dictation>\n")
+
+
+def test_a_modes_rewrite_that_is_no_edit_is_held_back(talkies, monkeypatch) -> None:
+    _set(talkies, "Tidy", level="light", instruction="Fix the grammar")
+    _model(monkeypatch, "We ship on Friday the 14th.")
+    done = _dictate(talkies, dictation_mode="Tidy")
+    assert "Wednesday" in done["text"] and "14" not in done["text"]
+    record = json.loads(talkies.store.get(done["transcript_id"])["metadata_json"])["transform"]
+    assert record["proposed"] == "We ship on Friday the 14th." and record["guard"]
 
 
 def test_history_keeps_an_instruction_once(talkies, monkeypatch) -> None:
@@ -231,7 +241,7 @@ def test_a_transform_held_rewrites_what_the_mode_cleaned(talkies, monkeypatch) -
     assert talkies.states[-1]["message"] == "Spanish · Client email"
     done = talkies.handle({"command": "stop"})
     assert done["text"] == "Hola"
-    assert asked == [f"Instruction: Translate to Spanish\n\nText:\n{EXACTLY}"]
+    assert asked == [command_prompt("Translate to Spanish", EXACTLY, tag="dictation")]
     assert _kept(talkies, done)["name"] == "Client email"
 
 

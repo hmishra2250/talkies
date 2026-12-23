@@ -214,6 +214,9 @@ class BehaviorConfig:
     # user in Settings. The model is the CLI's name for one; empty for its default.
     edit_provider: str = "local"
     edit_provider_model: str = ""
+    # An edit that answers, does what was said, or loses or changes a fact is not pasted: the
+    # words as spoken are, and History keeps the model's version (edit_guard.py).
+    check_edits: bool = True
     # How long a subscription CLI may take over a dictation's rewrite or polish before it is
     # pasted as spoken (they take 2 to 10 seconds; the local model has the timeout above).
     cloud_edit_timeout_seconds: float = 30.0
@@ -243,6 +246,10 @@ class BehaviorConfig:
     # Let coding agents using that server ask one question at a time, shown on the pill and
     # answered by holding the talk key (questions.py). Off: the tool isn't there.
     mcp_ask_by_voice: bool = False
+    # Nothing leaves this computer, whatever else is chosen: no cloud assistant, no send, no
+    # reading through MCP, no calendar address, no download, no link opened. Every process reads
+    # it from config.toml as something is about to leave (outbound.never).
+    never_send: bool = False
 
 
 # behavior.shadow_provider's values (shadow.py): off, then who writes the shadow version.
@@ -271,6 +278,7 @@ SWITCHES = (
     "backtrack",
     "press_enter_command",
     "spoken_edits",
+    "check_edits",
     "spoken_lists",
     "spoken_commands",
     "spell_vocabulary",
@@ -292,6 +300,7 @@ SWITCHES = (
     "offline",
     "mcp_allow_changes",
     "mcp_ask_by_voice",
+    "never_send",
 )
 # One of a few values. speaker_separation's are diarize.METHODS (config doesn't import it);
 # recorder's are audio.RECORDERS and "auto". Which of the recorders, devices and compute types
@@ -556,12 +565,19 @@ transform_timeout_seconds = 4
 # Who edits text (Command Mode, transforms, Rewrite by app, the Polished level): "local" (the
 # model above), or "claude-cli" / "codex-cli", which send that text to Anthropic or OpenAI.
 edit_provider = "local"
+# Check each edit a model makes before it is pasted: one that answers you, does what you said, or
+# loses or changes a name, a number or a "not" is held back, and your words are pasted instead.
+check_edits = true
 # Shadow cleanup: a second cleanup of each pasted dictation, kept beside it in History to compare
 # (never pasted). "" is off; "editor" (a .gguf file in shadow_model, run by llama-server on this
 # computer), "local" (the model above), or "claude" / "codex", which send each dictation to
 # Anthropic or OpenAI. Private dictations and meetings never have one.
 shadow_provider = ""
 shadow_model = ""
+# Nothing leaves this computer while this is true, whatever else is chosen here: no Claude Code
+# or Codex, no send to Slack, Notion or a webhook, no assistant reading through MCP, no calendar
+# address, no download. What has left is listed in the window under "What left this computer".
+never_send = false
 # How much dictations are cleaned up: "none", "light", "standard", "polished" or "custom".
 # A level sets the six cleanup switches above (they apply only with "custom"); empty follows
 # the switches.

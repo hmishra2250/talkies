@@ -7,6 +7,7 @@ import argparse
 import shutil
 import socket
 import tempfile
+import threading
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -44,8 +45,8 @@ ASKS = [line for line, asked in READS.items() if asked]
 CHANGES = [
     "transform Formal",
     "mode Exact",
-    "mode --clear",
     "mode Exact --default",
+    "mode --clear",
     "speakers --name them-2=Priya",
     "speakers --again",
     "speakers --forget Priya",
@@ -96,8 +97,15 @@ def started(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[str]:
     monkeypatch.setattr(cli, "_launch", lambda _command: calls.append("terminal") or True)
     monkeypatch.setattr(move.superwhisper, "_chosen_folder", lambda: None)  # it asks macOS
     monkeypatch.setattr(cli.time, "sleep", lambda _seconds: None)
-    monkeypatch.setattr(cli.subprocess, "run", lambda *_a, **_k: calls.append("program"))
-    monkeypatch.setattr(cli.subprocess, "Popen", lambda *_a, **_k: calls.append("program"))
+    # These two are every module's: a thread that an earlier test's service left isn't counted.
+    here = threading.get_ident()
+
+    def program(*_a: object, **_k: object) -> None:
+        if threading.get_ident() == here:
+            calls.append("program")
+
+    monkeypatch.setattr(cli.subprocess, "run", program)
+    monkeypatch.setattr(cli.subprocess, "Popen", program)
     return calls
 
 
