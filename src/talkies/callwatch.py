@@ -297,6 +297,30 @@ class CallWatch:
 
         if call is not None:
             active.call["began"] = {"app": call.app, "room": joining.room_of(call)}
+            if self._was_private(active, call):
+                active.private = True
+
+    def _was_private(self, active: Any, call: Any) -> bool:
+        """Whether ``call`` may be a private one, back again. An assistant could read it from its
+        first word, so it isn't left until the two are joined, or the user says they are one."""
+
+        past = [
+            self._past(one.call["ended"], 0, {})
+            for one in list(self.service._finishing)  # not saved yet
+            if one.mode == "meeting" and one.private and one.call.get("ended")
+        ]
+        if self.last is not None:
+            row = self.service.store.get(self.last.transcript_id)
+            if row is not None and _private(row):
+                past.append(self.last)
+        room = joining.room_of(call)
+        return any(
+            joining.same_call(
+                last, call.app, room, "", (active.started_at - last.ended).total_seconds()
+            )
+            is not False
+            for last in past
+        )
 
     def facts(self, active: Any, metadata: dict[str, Any]) -> dict[str, Any]:
         """What the saved meeting keeps of its call: when it ended and on what evidence, and the
@@ -323,6 +347,18 @@ class CallWatch:
             out["call_ended"] = {key: ended[key] for key in ("at", "evidence", "seconds")}
         return out
 
+    @staticmethod
+    def _past(ended: dict[str, Any], number: int, metadata: dict[str, Any]) -> joining.PastCall:
+        return joining.PastCall(
+            transcript_id=number,
+            app=ended["app"],
+            ended=datetime.fromisoformat(ended["at"]),
+            room=ended["room"],
+            event=joining.event_key(metadata.get("calendar")),
+            evidence=ended["evidence"],
+            window_open=ended["window"],
+        )
+
     def saved(self, active: Any, transcript_id: int, metadata: dict[str, Any], ok: bool) -> None:
         """The meeting is in History."""
 
@@ -333,16 +369,9 @@ class CallWatch:
             self.joins.append((int(follows["id"]), transcript_id))
         if not ok or not ended:
             return
-        self.last = joining.PastCall(
-            # Joined onto the one before, this one is that one from then on.
-            transcript_id=int(follows["id"]) if follows.get("same") else transcript_id,
-            app=ended["app"],
-            ended=datetime.fromisoformat(ended["at"]),
-            room=ended["room"],
-            event=joining.event_key(metadata.get("calendar")),
-            evidence=ended["evidence"],
-            window_open=ended["window"],
-        )
+        # Joined onto the one before, this one is that one from then on.
+        kept = int(follows["id"]) if follows.get("same") else transcript_id
+        self.last = self._past(ended, kept, metadata)
         if self.log.ask_always(ended["app"]):
             self._ask_at = (ended["app"], self.clock() + ASK_ALWAYS_AFTER)
 

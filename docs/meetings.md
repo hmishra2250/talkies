@@ -572,6 +572,7 @@ the user is told which file still has the earlier version.
 ### 7. Private meetings (done)
 
 `talkies private on|off [ID]`, or the Private switch in the window, during a meeting or after.
+A call that comes back after a private one, and may be the same, is private from its first word.
 A private meeting is never handed to an assistant: Ask, paste or copy for an assistant,
 write-ups with Claude, ChatGPT, Claude Code or Codex, Ask about your meetings, its chat with
 Claude Code or Codex, and MCP all leave it out, and say why. A write-up, or a chat, on this

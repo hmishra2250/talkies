@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import pytest
 from test_service import FakeRecorder, service
 
-from talkies import callwatch, mic
+from talkies import callwatch, joining, mic
 from talkies.audio import AudioError, FfmpegMissing
 from talkies.call_signs import CallSigns, View
 from talkies.meetings import MeetingWatcher, MicUser
@@ -559,6 +559,59 @@ def test_a_call_back_before_its_first_part_is_saved_is_one_meeting(tmp_path, mon
     desk.hang_up()
     second, first = desk.meetings()
     assert desk.calls.joins == [(first["id"], second["id"])]
+
+
+def _private(desk: Desk) -> bool:
+    """Whether what is recorded now is kept from assistants."""
+
+    assert desk.service.active
+    return desk.service.active.private
+
+
+@pytest.mark.parametrize("user", [MEET, ZOOM])
+def test_a_private_call_that_comes_back_is_private_from_its_first_word(
+    tmp_path, monkeypatch, user
+) -> None:
+    """Its second part was not: assistants could read it as it was spoken, and, where only the
+    user can say that the two are one call, from then on."""
+
+    desk = Desk(tmp_path, monkeypatch, mode="zoom_meet")
+    _join_only_when_told(monkeypatch)
+    desk.call(user, 30)
+    assert not _private(desk) and desk.service.set_private(True)["ok"]
+    desk.hang_up()
+    desk.call(user, 30)
+    assert _private(desk)
+    desk.hang_up()
+    assert [json.loads(row["metadata_json"])["private"] for row in desk.meetings()] == [True] * 2
+
+
+def test_a_private_call_back_before_its_first_part_is_saved_is_private(
+    tmp_path, monkeypatch
+) -> None:
+    desk = Desk(tmp_path, monkeypatch, mode="zoom_meet")
+    desk.call(MEET, 30)
+    desk.service.set_private(True)
+    with desk.service._operation_lock:  # the first part can't be saved while it is held
+        desk.hang_up(busy=True)
+        desk.users = [MEET]
+        desk.run(6, busy=True)
+        assert _private(desk)
+    desk.hang_up()
+
+
+def test_another_call_after_a_private_one_is_not_private(tmp_path, monkeypatch) -> None:
+    desk = Desk(tmp_path, monkeypatch, mode="zoom_meet")
+    desk.call(MEET, 30)
+    desk.service.set_private(True)
+    desk.hang_up()
+    desk.call(ZOOM, 30)  # in another app
+    assert not _private(desk)
+    desk.hang_up()
+    desk.run(joining.SAME_WITHIN + 10)
+    desk.call(MEET, 30)  # long after
+    assert not _private(desk)
+    desk.hang_up()
 
 
 @pytest.mark.parametrize("mode", ["note", "command"])
