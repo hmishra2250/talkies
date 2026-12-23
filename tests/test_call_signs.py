@@ -236,16 +236,69 @@ def test_a_mac_browser_playing_unheard_does_not_keep_the_call_going(monkeypatch,
     assert len(desk.events) == 1
 
 
-@pytest.mark.parametrize("macos", [True, False])
-def test_a_browser_call_heard_from_a_tab_in_the_back_goes_on(monkeypatch, macos) -> None:
-    """Muted, and reading another tab for longer than a title is trusted. Once its page is in
-    front and says the call is over, it is, whatever else plays."""
+def _tab(macos: bool) -> MicUser:
+    return MicUser(11, "com.google.Chrome" if macos else "chrome", ("Meet - abc-defg-hij",))
 
-    tab = MicUser(11, "com.google.Chrome" if macos else "chrome", ("Meet - abc-defg-hij",))
-    desk = in_call(monkeypatch, tab, macos=macos)
-    desk.users, desk.view = [], View(page=None, playing=True)
-    desk.run(2 * call_signs.UNSEEN_SECONDS)
+
+@pytest.mark.parametrize("macos", [True, False])
+def test_a_video_after_a_closed_call_tab_is_not_recorded_to_its_end(monkeypatch, macos) -> None:
+    """A browser's sound can be another tab's. One that let go of the microphone has most
+    probably left the call: browsers keep it while a page is muted."""
+
+    desk = in_call(monkeypatch, _tab(macos), macos=macos)
+    closed = desk.now
+    desk.users, desk.view = [], View(page=None, playing=True)  # and the video is heard
+    desk.run(call_signs.UNSEEN_SECONDS - 30)
+    assert len(desk.events) == 1  # it may be the call, muted by a page that let go
+    desk.run(3600)
+    seconds, why = desk.ended_after(closed)
+    # The limit, and then the microphone's own wait, which a headset changing needs.
+    assert why == "microphone" and seconds <= call_signs.UNSEEN_SECONDS + 17
+
+
+@pytest.mark.parametrize("macos", [True, False])
+def test_a_hidden_call_tab_with_the_microphone_held_goes_on_however_long(
+    monkeypatch, macos
+) -> None:
+    desk = in_call(monkeypatch, _tab(macos), macos=macos)
+    desk.view = View(page=None, playing=True)
+    desk.run(3 * 3600)
     assert len(desk.events) == 1
+    # Then it lets go, no title having shown the call for hours: over, whatever plays.
+    left, desk.users = desk.now, []
+    desk.run(60)
+    assert 0 < desk.ended_after(left)[0] <= 17
+
+
+@pytest.mark.parametrize("macos", [True, False])
+def test_a_title_that_shows_the_call_starts_the_limit_again(monkeypatch, macos) -> None:
+    """Asked of the computer's own looks: the window's title, whoever has the microphone."""
+
+    titles = ["Meet - abc-defg-hij"]
+    desk = in_call(monkeypatch, _tab(macos), macos=macos)
+    monkeypatch.setattr(desk.signs, "_view_of", None)
+    monkeypatch.setattr(call_signs, "_alive", lambda _pid: True)
+    monkeypatch.setattr(meetings, "_ax_window_titles", lambda _pid: tuple(titles))
+    monkeypatch.setattr(meetings, "_ax_meet_state", lambda _pid: None)
+    monkeypatch.setattr(meetings, "_macos_plays", lambda _pids: True)
+    monkeypatch.setattr(meetings, "_linux_window_titles", lambda _pids: tuple(titles))
+    monkeypatch.setattr(meetings, "_linux_playing", lambda _pid: {5: "Playback"})
+    desk.users = []
+    desk.run(2 * call_signs.UNSEEN_SECONDS)
+    assert len(desk.events) == 1  # in front, and heard
+    hidden, titles[:] = desk.now, ["A video"]
+    desk.run(call_signs.UNSEEN_SECONDS - 30)
+    assert len(desk.events) == 1
+    desk.run(60)
+    seconds, _why = desk.ended_after(hidden)
+    assert call_signs.UNSEEN_SECONDS <= seconds <= call_signs.UNSEEN_SECONDS + 20
+
+
+@pytest.mark.parametrize("macos", [True, False])
+def test_the_page_saying_the_call_is_over_ends_it_whatever_plays(monkeypatch, macos) -> None:
+    desk = in_call(monkeypatch, _tab(macos), macos=macos)
+    desk.users, desk.view = [], View(page=None, playing=True)
+    desk.run(60)
     left, desk.view = desk.now, View(page="ended", playing=True)
     desk.run(10)
     seconds, why = desk.ended_after(left)

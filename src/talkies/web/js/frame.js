@@ -94,7 +94,7 @@ function pageSubtitle() {
   }
   if (S.page === "notes") return S.notes?.length ? `${fmt(S.notes.length)} ${plural(S.notes.length, "note")}` : "";
   if (S.page === "meetings") {
-    if (S.live?.active) return "Recording";
+    if (S.live?.active) return S.live.paused ? "Paused" : "Recording";
     return S.meetings?.length ? `${fmt(S.meetings.length)} ${plural(S.meetings.length, "meeting")}` : "";
   }
   return "";
@@ -257,6 +257,11 @@ function renderStatus() {
     const long = service.mode === "note" || service.mode === "meeting";
     title = service.mode === "note" ? "Recording a voice note" : service.mode === "meeting" ? "Recording a meeting" : "Listening";
     detail = long ? "Stop to save it" : "Let go to paste";
+    if (service.paused) {
+      state = "busy"; // a grey dot, in the native windows too: the microphone is off
+      title = service.mode === "note" ? "Voice note paused" : "Meeting paused";
+      detail = "Nothing is being recorded";
+    }
   } else if (service.busy) {
     state = "busy";
     title = "Transcribing";

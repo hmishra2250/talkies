@@ -45,6 +45,10 @@
 - **Mac and Linux, one app.** A menu bar app with its own window on macOS; a background service
   with a GTK window (or your browser) on Ubuntu and Debian with GNOME, on Xorg or Wayland. The
   same pages on both.
+- **Made for talking to coding agents.** In a project you allow, "auth provider dot tsx" is written
+  `AuthProvider.tsx`, as that project spells it. "Port eighty eighty" is port 8080. The Exact mode
+  writes "dash dash dry run" as `--dry-run` and leaves out nothing but "um" and "uh". An assistant
+  such as Claude Code can read your meetings through [MCP](docs/mcp.md), if you connect it.
 - **More than dictation.** Voice notes, meetings with who-said-what, questions answered from your
   past meetings, write-ups, a personal dictionary, and per-app styles.
 
@@ -267,6 +271,10 @@ Short versions here; the full reference is [docs/guide.md](docs/guide.md).
   that"** or **"make that a list"** to edit the dictation you just pasted
   ([all of them](docs/guide.md#spoken-edits)).
 - **"First, milk. Second, eggs."** or **"bullet point …"** becomes a list.
+- **Names from your projects.** Dictating into a terminal or editor that works in a git repository,
+  Talkies asks once whether it may use the names of that project's files, branches and packages,
+  and then spells them its way. They stay on this computer
+  ([how it works](docs/guide.md#names-from-your-projects)).
 - "Um" and "uh" are left out; so are "you know", "I mean" and filler "like" in dictations and
   notes.
 - A dictation stops after 10 minutes (`behavior.max_dictation_minutes`), with a countdown.
@@ -284,6 +292,9 @@ More: [Dictation reference](docs/guide.md#dictation).
   your speakers play are recorded (on macOS 14.2+ with a small built-in helper; otherwise a
   loopback device such as BlackHole). When Zoom, Teams, Meet in a browser or another call app
   starts using the microphone, Talkies offers to record it.
+- **Pause** and go on with the button beside Stop, in the menu bar or tray, or with `talkies pause`
+  and `talkies resume`. Paused, the microphone and the call's sound are closed, not muted, and the
+  transcript says how long you were away.
 - **Live transcript** on the Meetings page, with a **My notes** box saved with the meeting.
 - **Who said what.** Lines are "You" or "Them" by the louder channel while recording. The people
   on the call are told apart by voice on this computer and shown as Speaker 1, Speaker 2…: after
@@ -313,7 +324,7 @@ More: [docs/meetings.md](docs/meetings.md) and the [Meetings guide](docs/guide.m
 **fn+N** (Mac), **Ctrl+Super+N** (GNOME), the Voice notes page, or `talkies note` start a note; the
 same again saves it. Notes are transcribed live, never pasted, and saved as Markdown in
 `~/.local/share/talkies/notes/` with their audio. Snippets and the dictionary apply. Notes can be
-written up and made private like meetings.
+written up, paused and made private like meetings.
 
 </details>
 
@@ -382,12 +393,24 @@ Notion itself.**
 
 - **Style by app** (Settings › Style by app, or `[styles]`): messages (Slack, WhatsApp, Messages,
   Discord, Teams) are casual by default, without a final full stop; email, code and everything
-  else are written as said. Styles: "as-said", "formal", "casual", "lowercase".
+  else are written as said. Styles: "as-said", "formal", "casual", "lowercase". An app can have
+  its own.
 - **Rewrite by app** (Settings › Rewrite by app, or `[transforms]`): save an instruction for an
   app, such as "Turn this into a short, friendly Slack message", and the model under **Edit text
   with** rewrites each dictation into that app before it is pasted. If it fails, takes too long
   (4 seconds for a local model, 30 for Claude Code or Codex), or you press Cancel on the pill,
   the dictation is pasted as spoken. History keeps what you said.
+
+</details>
+
+<details>
+<summary><b>Modes</b>: a way to dictate for each kind of work</summary>
+
+Three come ready: **Everyday** (what you chose in Settings), **Exact** (your words as said, but for
+"um" and "uh": for commands and prompts) and **Polished** (a model smooths it). Give a mode apps or a shortcut, or
+pick it for one dictation on the Modes page or with `talkies mode Exact`. Copy one to make your own,
+with its own cleanup, shortcut and, if you like, a rewrite by a model. More:
+[Modes](docs/guide.md#modes).
 
 </details>
 
@@ -404,10 +427,10 @@ Notion itself.**
   Three come ready: Fix grammar, Make it formal, Make it shorter. The rewrite replaces the
   selection only in the field and place you selected it; if you moved elsewhere meanwhile, it is
   left on the clipboard.
-- **Edit text with** (Settings › AI editing): who does Command Mode, transforms, Rewrite by app
-  and Polished. A model on your computer (Ollama or LM Studio) by default, or Claude Code or
-  Codex on the plan you already pay for. Choosing one shows exactly what it sends and waits for
-  you to confirm. Measured on a Mac for a short edit: Claude Code about 2.5–3 seconds, Codex
+- **Edit text with** (Settings › AI editing): who does Command Mode, transforms, a mode's rewrite,
+  Rewrite by app and Polished. A model on your computer (Ollama or LM Studio) by default, or Claude
+  Code or Codex on the plan you already pay for. Choosing one shows exactly what it sends and waits
+  for you to confirm. Measured on a Mac for a short edit: Claude Code about 2.5–3 seconds, Codex
   about 7 seconds. The pill shows the edit working, with a Cancel button.
 
 </details>
@@ -466,7 +489,7 @@ Every command: [CLI reference](docs/guide.md#cli-reference).
 | Transcripts, history, notes, write-ups | **Ask Claude / ChatGPT:** opens the assistant with the meeting; nothing is sent until you press Return |
 | Voiceprints of the people you name | **Claude Code or Codex for meeting notes** (Settings): **Write up** sends the meeting's transcript, **Ask about your meetings** sends the matching excerpts, and a meeting's **chat** sends its transcript, your notes and your questions, through that CLI to Anthropic or OpenAI. Talkies asks you to confirm when you choose it, and again before the first chat with each CLI. Claude Code (in `~/.claude/projects`) and Codex (in `~/.codex/sessions` and its session list) keep each chat in their own history on this computer until you clear it |
 | What Talkies reads on screen for spelling names, and the field it re-reads to learn from your fixes (used once, never stored) | **MCP:** what an assistant reads through it becomes part of that conversation, and so does what you say when one asks you a question by voice (off by default) |
-| Command Mode, transforms, Rewrite by app and Polished, with a local model (on `localhost`) | **Claude Code or Codex for editing text** (Settings › AI editing): the text you ask it to edit (the selection and your spoken instruction in Command Mode, the selection or dictation for a transform, dictations into apps you set a rewrite for, and every dictation at the Polished level), with its instruction, goes through that CLI to Anthropic or OpenAI, as does what you said when you press Rewrite again in History. No audio, meetings or other history. Off by default; Talkies asks you to confirm |
+| Command Mode, transforms, a mode's rewrite, Rewrite by app and Polished, with a local model (on `localhost`) | **Claude Code or Codex for editing text** (Settings › AI editing): the text you ask it to edit (the selection and your spoken instruction in Command Mode, the selection or dictation for a transform, dictations into apps you set a rewrite for, dictations in a mode with a rewrite, and every dictation at the Polished level), with its instruction, goes through that CLI to Anthropic or OpenAI, as does what you said when you press Rewrite again in History. No audio, meetings or other history. Off by default; Talkies asks you to confirm |
 | The record of what left this computer: where to, when and how many words, never the words | **Claude or Codex for the shadow cleanup** (Settings › Shadow cleanup, off by default): the text of every dictation that isn't private, after it is pasted, to Anthropic or OpenAI. Talkies asks you to confirm |
 | Your templates and folders | **Send to** a webhook, Slack or Notion: only what you choose, when you press Send, or after each write-up for a destination you set to do that (off by default) |
 | Your calendar's events, read through Calendar (macOS) or GNOME Calendar (Linux) when you turn it on | **Calendar address** (Settings › Calendar, off by default): Talkies fetches the iCal address you enter; nothing is sent |
@@ -605,9 +628,8 @@ Known limits:
   key-up, so they act as toggles. See [docs/wayland.md](docs/wayland.md).
 - **Meetings:** the microphone and output chosen when a meeting starts are the ones recorded.
   "You" and "Them" come from the louder channel while live; the labels people on the call get
-  during it are replaced by a more careful pass after it. A reply of a word or two over someone else stays in their
-  line. FaceTime calls are only
-  offered, never recorded by themselves.
+  during it are replaced by a more careful pass after it. A reply of a word or two over someone
+  else stays in their line. FaceTime calls are only offered, never recorded by themselves.
 - **Calendar:** macOS reads Calendar's accounts through EventKit; Linux reads GNOME Calendar's
   through Evolution Data Server; both can use an iCal address or `.ics` file instead. The
   iCalendar reader covers common recurring rules and time zones, not all of them

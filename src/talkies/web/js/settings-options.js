@@ -10,6 +10,9 @@ const SWITCHES = [
   ["spoken_edits", "Edits your last dictation when you say so", "Say only “change … to …”, “replace … with …”, “delete that”, “undo that”, “delete the last word” or “sentence”, “capitalize that” or “make that a list”, within 2 minutes, in the same app", "dictate"],
   ["spoken_lists", "Writes spoken lists as lists", "“First… second…” and “bullet point”", "dictate"],
   ["spoken_commands", "Writes spoken punctuation as marks", "“Comma”, “full stop”, “question mark” and “new line”", "dictate"],
+  ["spoken_code", "Writes code you say as code", "“Snake case user id” is user_id, “dash dash force” is --force, “src slash index dot ts” is src/index.ts", "dictate"],
+  ["spoken_numbers", "Writes developers’ numbers as digits", "“Port eighty eighty” is port 8080, “Python three point twelve” is Python 3.12. “Twenty people” stays", "dictate"],
+  ["file_mentions", "Writes files as @ mentions", "“At file auth provider” is @src/AuthProvider.tsx, which coding agents open. For the folders allowed in Dictionary", "dictate"],
   ["spell_vocabulary", "Spells your dictionary words your way", "Even when they’re misheard a little", "dictate"],
   ["context_awareness", "Spells names as they appear on screen", "Reads the window you’re dictating into; nothing is stored", "dictate"],
   ["screen_ocr", "Reads the screen when an app shows no text", "For names in apps Accessibility can’t read. Needs Screen Recording; the picture is read on this Mac and never kept", "dictate"],
@@ -76,6 +79,7 @@ const OPTIONS = {
   max_dictation_minutes: ["Stops a dictation after", "A stuck key can’t record for ever", [[5, "5 minutes"], [10, "10 minutes"], [20, "20 minutes"], [30, "30 minutes"], [60, "1 hour"], [0, "No limit"]]],
   other_sound: ["Other sound while you dictate", "Put back as it was after. Voice notes too, never meetings", [["leave", "Leave it"], ["lower", "Turn it down"], ["mute", "Mute it"], ["pause", "Pause music, mute the rest"]]],
   note_key: ["Voice note key", "Held with the talk key, records a voice note", [["", "None"], ..."abcdefghijklmnopqrstuvwxyz".split("").map((k) => [k, k.toUpperCase()])]],
+  talk_button: ["Talk with a mouse button", "Held as the talk key is; both work", [["off", "None"], ["back", "Back button"], ["forward", "Forward button"]]],
   dictation_audio_retention_days: ["Keeps dictation audio for", "Older audio is deleted; the text stays", RETENTION_DAYS],
   note_audio_retention_days: ["Keeps voice note audio for", "Older audio is deleted; the text stays", RETENTION_DAYS],
   meeting_audio_retention_days: ["Keeps meeting audio for", "Older audio is deleted; the transcript, your notes and the write-up stay", RETENTION_DAYS],
@@ -123,6 +127,7 @@ function optionRows(options, keys, offered = {}) {
     .map((key) => {
       let [label, detail, choices] = OPTIONS[key];
       if (mac() && MAC_OPTION_DETAILS[key]) detail = MAC_OPTION_DETAILS[key];
+      if (key === "talk_button" && S.hotkey?.talk_button_reaches_apps) detail += ". The app in front gets the click too: a browser also goes back or forward";
       if (here(key) && Array.isArray(choices)) choices = choices.filter(([v]) => here(key).includes(v));
       const value = options[key];
       const warning = mac() ? MAC_OPTION_WARNINGS[key]?.[value] : "";

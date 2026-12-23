@@ -1072,6 +1072,31 @@ return { shown: privateHtml.includes("This meeting is private"),
     }
 
 
+def test_a_discarded_meeting_is_offered_only_a_write_up_on_this_computer(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + """
+const shown = (cloud, extra) => {
+  S.notesModel = cloud
+    ? { provider: "claude-cli", server: "Claude Code", model: "Claude", cloud: true,
+        destination: "Anthropic" }
+    : { provider: "local", server: "Ollama", model: "llama3.2", cloud: false };
+  const html = detailCard(meeting(1, extra));
+  return { here: html.includes('data-with="local"'), claude: html.includes('data-with="claude"'),
+    shared: html.includes("Can be shared with AI assistants") };
+};
+return { cloud: shown(true, { status: "cancelled" }), local: shown(false, { status: "cancelled" }),
+  saved: shown(true, {}) };
+""",
+    )
+    assert result == {
+        "cloud": {"here": False, "claude": False, "shared": False},
+        "local": {"here": True, "claude": False, "shared": False},
+        "saved": {"here": True, "claude": True, "shared": True},
+    }
+
+
 # Settings' Language, Speech model and Microphone pickers, as /api/speech describes them.
 SPEECH = """
 let speech = {

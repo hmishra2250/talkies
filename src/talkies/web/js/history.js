@@ -197,9 +197,12 @@ function detailCard(item) {
   const diff = item.raw_text && !item.metadata?.source && !rewritten(item) && !item.metadata?.spoken_edit ? wordDiff(item.raw_text, item.text) : null;
   const body = diff && diff.pairs.length ? diff.html : esc(item.text);
   let note = "";
-  if (diff && diff.pairs.length) {
-    const [wrote, heard] = diff.pairs[0];
-    const more = diff.pairs.length > 1 ? `, and ${diff.pairs.length - 1} more` : "";
+  // The names of the project are listed by themselves (projectNote), with a way to refuse each.
+  const names = projectWords(item);
+  const words = diff ? diff.pairs.filter(([wrote]) => !names.some((pair) => wrote.includes(pair[1]))) : [];
+  if (words.length) {
+    const [wrote, heard] = words[0];
+    const more = words.length > 1 ? `, and ${words.length - 1} more` : "";
     note = `<p class="why">${item.edited ? "You changed it to" : "Talkies wrote"} <b>${esc(wrote)}</b> where it heard “${esc(heard)}”${more}${item.edited ? "." : ", from your dictionary."}</p>`;
   }
   const seconds = item.duration_seconds;
@@ -207,7 +210,9 @@ function detailCard(item) {
   const model = item.metadata?.model || S.service?.model || S.settings?.model || "–";
   const long = item.mode === "meeting" || item.mode === "note";
   // Written up from a transcript corrected since: said here as in the Markdown note.
-  const rewrite = S.notesModel && !(S.notesModel.cloud && item.metadata?.private)
+  // A private or discarded one is written up on this computer or not at all.
+  const kept = Boolean(item.metadata?.private) || item.status === "cancelled";
+  const rewrite = S.notesModel && !(S.notesModel.cloud && kept)
     ? ` · <button type="button" class="link" data-action="write-up" data-with="local" data-id="${item.id}"${S.writing.includes(item.id) ? " disabled" : ""}>Rewrite</button>`
     : "";
   const stale = item.summary_stale ? `<p class="why stale">Summary written before the transcript was corrected${rewrite}</p>` : "";
@@ -218,7 +223,7 @@ function detailCard(item) {
   note += modeNote(item);
   if (item.metadata?.spoken_edit) note += spokenEditNote(item, busy);
   if (item.mode === "command" && item.metadata?.instruction) {
-    note = `<p class="why">You said <b>“${esc(item.metadata.instruction)}”</b>${item.metadata.selection_chars ? ` to ${fmt(item.metadata.selection_chars)} selected characters` : ""}, and ${esc(item.metadata.model || "the local model")} wrote this.${item.metadata.guard ? ` It wasn’t pasted: ${heldReason(item.metadata.guard)}.` : ""}</p>`;
+    note = `<p class="why">You said <b>“${esc(item.metadata.instruction)}”</b>${item.metadata.selection_chars ? ` to ${fmt(item.metadata.selection_chars)} selected characters` : ""}, and ${esc(item.metadata.model || "the local model")} wrote this.${item.metadata.guard ? ` It wasn’t pasted: ${heldReason(item.metadata.guard)}.` : uncheckedNote({ guessed: item.metadata.guessed, name: item.metadata.transform_name })}</p>`;
   }
   // A meeting as said, line by line and by speaker, until the user edits its text.
   const segments = item.mode === "meeting" && !item.edited ? item.metadata?.segments || [] : [];
@@ -233,9 +238,9 @@ function detailCard(item) {
       ? '<button type="button" role="menuitem" data-action="restore">Restore</button><button type="button" role="menuitem" class="del" data-action="delete-ask">Delete permanently…</button>'
       : '<button type="button" role="menuitem" class="del" data-action="discard">Discard</button>',
   ].join("");
-  return `<div class="det">${head}${fileNote(item)}${summary}${long && summary ? '<div class="sect">Transcript</div>' : ""}${text}${inputsEnded(item)}${audioMissing(item)}${discarded}${callParts(item)}${note}${shadowCard(item)}${learnedCard(item)}
-    ${long ? `<div class="acts" style="margin:0 0 4px">${privateSwitch(Boolean(item.metadata?.private), item.id)}<span class="note" style="margin:0">${item.metadata?.private ? "Kept away from AI assistants" : "Can be shared with AI assistants"}</span></div>` : ""}
-    ${long && (!item.metadata?.private || localNotes()) ? writeUpRow(item.id, { privateOnly: Boolean(item.metadata?.private) }) : ""}
+  return `<div class="det">${head}${fileNote(item)}${summary}${long && summary ? '<div class="sect">Transcript</div>' : ""}${text}${segments.length ? "" : pausesNote(item)}${inputsEnded(item)}${audioMissing(item)}${discarded}${callParts(item)}${note}${projectNote(item)}${shadowCard(item)}${learnedCard(item)}
+    ${long ? `<div class="acts" style="margin:0 0 4px">${privateSwitch(Boolean(item.metadata?.private), item.id)}<span class="note" style="margin:0">${kept ? "Kept away from AI assistants" : "Can be shared with AI assistants"}</span></div>` : ""}
+    ${long && (!kept || localNotes()) ? writeUpRow(item.id, { privateOnly: kept }) : ""}
     ${long ? sendRow(item) : ""}
     ${long && !["failed", "cancelled"].includes(item.status) && item.text ? chatPanel({ transcript_id: item.id }) : ""}
     ${long ? '<div style="height:16px"></div>' : ""}${player(item)}${compareCard(item)}
@@ -300,7 +305,7 @@ function rewriteNote(item, busy) {
     what = `${t.kind === "polish" ? "Polished" : t.name ? `Rewritten by ${esc(t.name)}` : `Rewritten for ${app}`}, then put back as you said it.`;
   } else {
     const how = t.kind === "polish" ? "polished this" : t.name ? `applied ${esc(t.name)} to this` : `rewrote this for ${app}`;
-    what = `${esc(t.model || "The local model")} ${how}. You said “${esc(t.original)}”.`;
+    what = `${esc(t.model || "The local model")} ${how}. You said “${esc(t.original)}”.${uncheckedNote(t)}`;
     buttons = `<button type="button" class="btn" data-action="xform-undo"${busy ? " disabled" : ""}>Use what you said</button>${again}`;
   }
   return `<p class="why">${what}</p><div class="acts" style="margin:0 0 12px">${buttons}</div>`;

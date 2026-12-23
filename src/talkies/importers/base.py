@@ -33,7 +33,6 @@ from urllib.parse import quote
 
 from ..config import state_dir
 from ..text import CATEGORIES, STYLES
-from ..transforms import MAX_INSTRUCTION_CHARS, MAX_NAME_CHARS
 
 # The daemon's own limits for an entry added by hand (update_replacement, update_snippet).
 MAX_PHRASE = 100
@@ -76,6 +75,13 @@ def clean(value: object) -> str:
     if not isinstance(value, str):
         return ""
     return _CONTROL.sub("", value.replace("\r\n", "\n").replace("\r", "\n")).strip()
+
+
+def prose(value: object) -> str:
+    """Text of several lines that a model will follow: ``clean``, with nothing in it that shows
+    the user something else than what it says."""
+
+    return _DIRECTION.sub("", clean(value))
 
 
 def one_line(value: object) -> str:
@@ -451,7 +457,7 @@ class Settings:
     replacements: dict[str, str] = field(default_factory=dict)
     snippets: dict[str, str] = field(default_factory=dict)
     styles: dict[str, str] = field(default_factory=dict)  # app name -> style
-    transforms: dict[str, str] = field(default_factory=dict)  # name -> instruction
+    modes: list[Any] = field(default_factory=list)  # to_modes.Draft, one for each
     _heard: set[str] = field(default_factory=set)
     _triggers: set[str] = field(default_factory=set)
 
@@ -524,20 +530,6 @@ class Settings:
         # An app called just "code" or "email" would change that whole kind of app.
         if name and len(name) <= MAX_APP_NAME and name not in CATEGORIES and style in STYLES:
             self.styles.setdefault(name, style)
-
-    def transform(self, name: object, instruction: object) -> str:
-        """A prompt, as a transform that does nothing until the user runs it by name. Why it
-        can't be one, or ""."""
-
-        called, text = short(name, MAX_NAME_CHARS), one_line(instruction)
-        if not called or not text:
-            return "which is empty"
-        if len(text) > MAX_INSTRUCTION_CHARS:
-            return f"which is longer than {MAX_INSTRUCTION_CHARS} characters"
-        if called.casefold() in {existing.casefold() for existing in self.transforms}:
-            return "as another mode has the same name"
-        self.transforms[called] = text
-        return ""
 
 
 @dataclass(slots=True)

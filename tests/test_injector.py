@@ -128,6 +128,23 @@ def test_linux_submit_presses_return_after_the_paste_and_before_restoring(monkey
         "on my way", target_window_id="10", submit=True
     )
     assert events == ["clipboard:on my way", "ctrl+v", "Return", "clipboard:previous"]
+    # The talk key may be down for the next dictation: before the clipboard is taken and right
+    # before each key, that is waited for.
+    events.clear()
+    waiting = injector.TextInjector(restore_delay_ms=0)
+    waiting.wait_for_keys = lambda: events.append("up")
+    waiting.inject("on my way", target_window_id="10", submit=True)
+    assert [event for event in events if not event.startswith("clipboard:p")] == [
+        "up",
+        "clipboard:on my way",
+        "up",
+        "ctrl+v",
+        "up",
+        "Return",
+    ]
+    events.clear()
+    waiting.inject("only copied", paste=False)
+    assert events == ["clipboard:only copied"]
 
 
 @pytest.mark.parametrize(("selected", "expected"), [("picked text", "picked text"), (None, None)])

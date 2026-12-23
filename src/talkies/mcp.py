@@ -41,7 +41,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import IO, Any
 
-from . import notefile, outbound, outcomes, questions
+from . import notefile, outbound, outcomes, pauses, questions
 from .companion import MAX_CONTEXT_CHARS, PRESETS
 from .config import load_config, state_dir
 from .fold import fold_find
@@ -881,6 +881,8 @@ class Server:
         header[0] += f" ({_duration(elapsed)} so far)."
         if ended:
             header.insert(0, ended + " This is the meeting being recorded now, from the start.")
+        if response.get("paused"):
+            header.append("It is paused: nothing is being recorded now.")
         if pending >= 1:
             header.append(f"{round(pending)} s of audio not transcribed yet.")
         if since is not None:
@@ -930,6 +932,7 @@ class Server:
             "mode": mode,
             "started_at": started_at,
             "elapsed": elapsed,
+            "paused": bool(response.get("paused")),
             "pending_seconds": pending,
             "minutes": minutes,
             "since": since is not None,
@@ -1054,6 +1057,7 @@ class Server:
                     and "@" not in str(person.get("name"))
                 ],
             }
+        segments = pauses.marked(segments, metadata.get("pauses"))
         labelled = format_segments(segments, voices) if segments else ""
         stale = bool(summary) and notefile.summary_is_stale(row)
         item = {"notice": STRUCTURED_NOTICE, **item}

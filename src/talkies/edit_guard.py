@@ -16,7 +16,7 @@ Thursday" take nothing back, and both days must stay.
 
 How much else may change is a Contract. Polished and "fix the grammar" get TIDY: the speaker's
 own words, in their order. A saved instruction that asks for a real change gets a looser one,
-read from its words (contract_for): "make it formal" may use new words, "summarise" may leave
+read from its words (edit_contract): "make it formal" may use new words, "summarise" may leave
 facts out, "translate" may change every word, and "reply to this" may write what it likes. None
 of them may invent a number or a name.
 
@@ -37,6 +37,7 @@ from functools import cached_property
 from itertools import pairwise
 from typing import Any
 
+from .edit_contract import FREE, TIDY, Contract, contract_for
 from .edit_facts import (
     AMOUNTS,
     CARE,
@@ -77,30 +78,6 @@ QUOTED = 22
 
 
 @dataclass(frozen=True, slots=True)
-class Contract:
-    """What an edit may change."""
-
-    name: str
-    own_words: bool = False  # only the speaker's words, in their order
-    spelling: bool = False  # a new word may be a said one spelt right
-    lose_facts: bool = False  # a summary may leave facts out, never add them
-    change_facts: bool = False  # the instruction itself changes facts ("replace X with Y")
-    translate: bool = False  # another language: only figures, links and names compare
-    layout: bool = False  # lists, headings, bold
-    emoji: bool = False
-    ask: bool = True  # a question stays one, an order stays one
-    free: bool = False  # it writes something new: only a refusal is stopped
-    shortest: float = 0.0  # the least and the most words, as a share of those said
-    longest: float = 2.2
-
-
-TIDY = Contract("tidy", own_words=True, shortest=0.5, longest=1.3)
-CORRECT = replace(TIDY, name="correct", spelling=True)
-REWORD = Contract("reword", shortest=0.3)
-FREE = Contract("free", free=True, layout=True, emoji=True, ask=False)
-
-
-@dataclass(frozen=True, slots=True)
 class Verdict:
     """Whether the edit may be used; if not, why, in a few words for the pill and History."""
 
@@ -115,143 +92,6 @@ class Verdict:
 GOOD = Verdict()
 # The check itself failed: an edit nobody checked is held back like one that is wrong.
 UNCHECKED = Verdict(False, "unchecked", "The edit couldn’t be checked")
-
-# ---- which contract ---------------------------------------------------------------------------
-
-# "Don't add anything", "without changing the tone", "keep every fact", "change nothing else":
-# what an instruction rules out is not what it asks for. "Keep it short" is.
-_RULED_OUT = re.compile(
-    r"\b(?:(?:do not|don['’]?t|never|without|avoid|no|not|nothing|change nothing)\b"
-    r"|(?:keep|keeping|preserve|preserving|leave|leaving)\s+(?!it\b|this\b|that\b|them\b)"
-    r"|includ(?:e|ing)\s+(?:every|all|any)\b)"
-    r"[^.;:,\n]*",
-    re.IGNORECASE,
-)
-_LANGUAGES = (
-    r"english|hindi|hinglish|french|spanish|german|italian|portuguese|dutch|russian|arabic|urdu"
-    r"|bengali|bangla|tamil|telugu|marathi|gujarati|kannada|malayalam|punjabi|japanese|chinese"
-    r"|mandarin|korean|turkish|polish(?=\s*(?:$|[.,]))|swedish|greek|hebrew|thai|vietnamese"
-    r"|indonesian|angrezi|अंग्रेज़ी|हिंदी|हिन्दी"
-)
-_WANTS = {
-    # Something new is written: there is nothing to compare it with.
-    # "Make this answer shorter" is an edit; "answer this" is not.
-    # And "Claude Code" is a program, not a request for code.
-    "free": r"(?<!this )(?<!that )(?<!the )(?<!my )(?<!your )(?<!our )answer|respond|reply to"
-    r"|(?:write|draft|compose|prepare|suggest|give) (?:\w+ ){0,3}?(?:reply|response|answer)"
-    r"|finish|complete (?:this|the|my|it)|jawaa?b|uttar|samjha(?:o|iye)|kavita|जवाब|उत्तर|कविता"
-    r"|समझाओ|समझाइए|continue|story|poem|haiku|joke|lyrics"
-    r"|(?<!claude )(?<!vs )code|command|regex|sql|query|function|script|json|yaml|csv|xml|html"
-    r"|pretend|act as|explain|define|brainstorm|suggest|ideas|calculate|solve|python|javascript",
-    "translate": r"translat\w+|transliterat\w+|anuvaad|anuvad|अनुवाद"
-    r"|(?:in|into|to) (?:plain |simple )?"
-    rf"(?:{_LANGUAGES})",
-    "summary": r"summar\w+|tl;?dr|gist|one[- ](?:line|sentence|word)\w*|headline|title|subject line"
-    r"|key points?|main points?|takeaways?|action items?|commit message|in (?:one|a) sentence"
-    r"|(?:one|two|three|\d+) (?:lines?|sentences?|words)|abstract|caption|essence",
-    "facts": r"replac\w+|chang\w+ (?:\w+ )*(?:to|with|into)|remov\w+|delet\w+|drop|redact\w*"
-    r"|anonymi\w+|insert|append|prepend|add|includ\w+|sign (?:it|off|as)|convert\w*|round|swap"
-    r"|mask\w*|hid\w+|censor\w*|omit\w*|strip|cut out|take out|fill in",
-    "short": r"short\w*|concise\w*|brief\w*|trim\w*|tight\w*|condens\w+|succinct\w*|crisp\w*"
-    r"|fewer|less wordy|punchy|cut (?:it )?down|compact",
-    "long": r"expand\w*|elaborat\w+|longer|more detail\w*|flesh|lengthen|detailed|e?mail|letter"
-    r"|memo|article|blog|prompts?",
-    "layout": r"lists?|bullets?|bulleted|checklist|steps|numbered|table|outline|to-?dos?|markdown"
-    r"|headings?|sections?|format(?:ted)?|minutes|notes|ticket|issue|bold|spec|agenda",
-    "emoji": r"emojis?|friendl\w+|fun|playful|slack|tweet|casual\w*|cheerful|warm\w*|whatsapp"
-    r"|instagram|post|excited|enthusiastic",
-    "tidy": r"fix\w*|correct\w*|grammar|spelling|typos?|punctuat\w+|capitali[sz]\w+|proofread\w*"
-    r"|clean\w*|tid(?:y|ied|ying)|copy ?edit\w*",
-    "reword": r"rewrit\w+|rephras\w+|reword\w*|formal\w*|tone|polite\w*|professional\w*|simpl\w+"
-    r"|clear\w*|clarity|improve\w*|better|smooth\w*|natural\w*|style|sound\w*|confident\w*"
-    r"|direct|kind\w*|turn|make|write|message|text|convert",
-}
-_WANTS_RE = {
-    want: re.compile(rf"(?<!\w)(?:{words})(?!\w)", re.IGNORECASE) for want, words in _WANTS.items()
-}
-
-# "What does this mean?", "Is this correct?": the instruction is a question about the text. "Can
-# you make it shorter?" asks for an edit, and so does "How about a shorter one?".
-_ASKS = re.compile(
-    r"\s*(?:what|who|whom|whose|why|when|where|which|how|is|are|was|were|does|did|should"
-    r"|do (?:i|we|you|they|these|those))\b(?! (?:about|if)\b)[^.?!\n]*\?*\s*",
-    re.IGNORECASE,
-)
-
-
-# A mode's own instruction runs to many lines, and most of them describe or forbid: "They are
-# usually a reply to a colleague", "Include every name". Only a sentence that orders something can
-# loosen what is checked. "I want a reply to this" does.
-_SENTENCE = re.compile(r"(?<=[.!?;।])\s+|\n+")
-_DESCRIBES = re.compile(
-    r"[\s\-*•–\d.)]*(?:(?:they|these|those|it|it['’]?s|we|our|the|most|some|many|usually|often"
-    r"|sometimes|there|names?|assume|remember|note|always keep|if|when|where|because)\b"
-    r"|(?:i|i['’]m|my)\b(?! (?:want|need|would like)\b)|(?:this|that) (?:is|will|may|can)\b)",
-    re.IGNORECASE,
-)
-_LOOSENS = frozenset({"free", "facts", "translate", "summary"})
-# What sounds like taking facts out or putting them in, and is tidying.
-_ONLY_TIDYING = re.compile(
-    r"\b(?:remov\w+|delet\w+|drop\w*|strip\w*|omit\w*|(?:cut|take|leave) out|get rid of)\s"
-    r"(?:[\w'’]+,?\s){0,4}?(?:filler\w*|u+[mh]+s?|hesitation\w*|repe(?:at|tit)\w*|false starts?"
-    r"|stutter\w*|stammer\w*|duplicat\w*|redundan\w*|unnecessary words"
-    r"|extra (?:spac\w+|words|punctuation|commas))\b"
-    r"|\b(?:add\w*|insert\w*)\s(?:[\w'’]+,?\s){0,4}?(?:punctuation|commas?|full stops?|periods?"
-    r"|capitals?|capitali[sz]ation|question marks?|paragraphs?|line breaks?|paragraph breaks?)\b",
-    re.IGNORECASE,
-)
-
-
-def _wants(instruction: str) -> tuple[str, set[str]]:
-    """The instruction without what it rules out, and what the rest asks for."""
-
-    asked = _ONLY_TIDYING.sub(" fix ", _RULED_OUT.sub(" ", instruction))
-    orders = "\n".join(line for line in _SENTENCE.split(asked) if not _DESCRIBES.match(line))
-    return asked, {
-        want
-        for want, pattern in _WANTS_RE.items()
-        if pattern.search(orders if want in _LOOSENS else asked)
-    }
-
-
-def contract_for(instruction: str) -> Contract:
-    """The contract an instruction asks for: TIDY's rules, relaxed only where its words ask.
-
-    An instruction that only corrects ("Fix spelling and grammar. Change nothing else.") keeps
-    the speaker's words. One that isn't understood is treated as a rewording: new words are
-    fine, and facts, questions and negations still have to survive."""
-
-    asked, wants = _wants(instruction or "")
-    if "free" in wants or _ASKS.fullmatch(instruction or ""):
-        return FREE
-    if "tidy" in wants and not wants - {"tidy"} - ({"reword"} if _only_tidies(asked) else set()):
-        return CORRECT
-    contract = REWORD
-    if "layout" in wants:
-        contract = replace(contract, name="list", layout=True, longest=2.5)
-    if "short" in wants:
-        contract = replace(contract, name="shorten", shortest=0.0, longest=1.3)
-    if "summary" in wants:
-        contract = replace(
-            contract, name="summarise", lose_facts=True, ask=False, shortest=0.0, longest=1.5,
-            layout=True,
-        )  # fmt: skip
-    if "long" in wants:
-        contract = replace(contract, name="write up", longest=6.0, layout=True)
-    if "facts" in wants:
-        contract = replace(contract, name="change", change_facts=True, shortest=0.0, longest=4.0)
-    if "translate" in wants:
-        contract = replace(contract, name="translate", translate=True, shortest=0.0, longest=4.0)
-    if "emoji" in wants:
-        contract = replace(contract, emoji=True)
-    return contract
-
-
-def _only_tidies(asked: str) -> bool:
-    """Whether "make" and "text" are all that "reword" matched ("fix this text")."""
-
-    return not _WANTS_RE["reword"].search(re.sub(r"(?i)\b(?:text|message|make|sure)\b", " ", asked))
-
 
 # ---- a model talking --------------------------------------------------------------------------
 

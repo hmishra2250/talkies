@@ -48,6 +48,14 @@ const S = {
   appLearned: [],
   appLearnedRevision: null, // the service's learned_revision the list was loaded at
   appLearnedLoading: false,
+  // The folders whose projects' names dictation may use, and the one to ask about
+  // (/api/project-names), with the service's projects_revision they were loaded at.
+  projects: null,
+  projectsRevision: null,
+  projectsLoading: false,
+  // The names that History shows in several spellings (/api/misspelled), and the list as drawn.
+  misspelled: null,
+  misspelledLoading: false,
   models: null, // { current, installed } speech models, loaded when first comparing
   compare: null, // { id, model, busy, text, seconds, error }
   busy: new Set(),
@@ -66,6 +74,7 @@ const S = {
   askMtg: { question: "", phase: "", result: null, error: "" },
   askWith: "claude",
   // A meeting's chat: the one on screen (chatPanel), its thread, and what is being asked.
+  pausing: false, // Pause or Resume was pressed and hasn't answered yet
   chat: { key: "", target: null, loaded: false, thread: null, busy: false, model: null, consent: "", history_note: "", unavailable: "", private: false, draft: "", since: 0, pendingConsent: null, confirmClear: false, error: "" },
   chatTarget: null, // { transcript_id } or { started_at }: the meeting whose chat the page shows
   notesModel: undefined, // the model that writes up meetings: null when none is running
@@ -87,8 +96,10 @@ const S = {
   updateSig: "",
   updateAsked: null, // when the menu last asked to check: Settings scrolls to the answer
   updateScroll: 0, // until when it does (Date.now), while the groups above still load
+  group: "", // the group of Settings a link asked for, until Settings has loaded
   speech: null, // Settings' language, speech model and microphone choices (/api/speech)
   speechPending: null, // { key, value }: a choice that needs a download, waiting for a click
+  ownStyle: { app: "", style: "" }, // Style by app: the app and style chosen in its form
   // Rewrite by app: the app chosen and the instruction typed, kept across redraws of Settings;
   // editing names the app whose saved instruction is being changed.
   xform: { app: "", text: "", editing: "" },
@@ -145,6 +156,8 @@ function route() {
   mountPage();
   renderHeader();
   renderBanner(); // a call being on is said on every page but the Meetings page
+  if (S.page === "settings") showGroup();
+  else S.group = "";
   load(S.page);
 }
 
@@ -204,7 +217,7 @@ async function load(page, { fresh = false } = {}) {
     } else if (page === "left") {
       await Promise.all([loadTrips(), S.settings ? null : loadSettings()]);
     } else if (page === "dictionary") {
-      if (fresh) await loadSettings();
+      await Promise.all([fresh ? loadSettings() : null, loadMisspelled()]);
     } else if (page === "modes") {
       await Promise.all([loadModes(), loadSettings()]); // the apps dictated into, and who edits
     } else if (page === "shortcuts") {
@@ -220,6 +233,10 @@ async function load(page, { fresh = false } = {}) {
   if (S.page === page) {
     updatePage();
     renderHeader();
-    if (page === "settings") showUpdates();
+    if (page === "settings") {
+      showUpdates();
+      showGroup(); // again, as the groups above it may have grown
+      S.group = "";
+    }
   }
 }

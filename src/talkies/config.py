@@ -1,13 +1,15 @@
 from __future__ import annotations
 
 import contextlib
+import functools
 import json
 import os
 import re
 import stat
 import tempfile
+import threading
 import tomllib
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -147,6 +149,15 @@ class BehaviorConfig:
     # per meeting each, and never recorded without a click.
     meeting_reminder: bool = True
     spoken_commands: bool = True
+    # "Camel case user id", "dash dash dry run" and "src slash index dot ts" are written as code
+    # (spoken_code.py). Off by default in the user's own cleanup; the Exact cleanup has it on.
+    spoken_code: bool = False
+    # "Port eighty eighty" is port 8080, "Python three point twelve" 3.12: numbers the recogniser
+    # left in words, only where they are surely read as digits (spoken_numbers.py).
+    spoken_numbers: bool = True
+    # "At file auth provider" is written as @src/AuthProvider.tsx, which coding agents read as the
+    # file itself. Only for projects whose names may be read.
+    file_mentions: bool = False
     # Drop hesitation sounds (um, uh, er, hmm) from transcripts.
     remove_fillers: bool = True
     # "Scratch that", "never mind" and "2, actually 3" take back what was just said (not in
@@ -216,6 +227,9 @@ class BehaviorConfig:
     # On a Mac, this key pressed with the hold key held records a voice note (Fn+N), and again
     # saves it. Empty turns the chord off. Linux has a desktop shortcut instead (Ctrl+Super+N).
     note_key: str = "n"
+    # A mouse's side button that talks as the hold key does, beside it: "back", "forward" or
+    # "off" (hotkeys.TALK_BUTTONS). The app in front doesn't get the click, except on Wayland.
+    talk_button: str = "off"
     # How long a rewrite by app (see Config.transforms) may take, finding the local model
     # included, before the dictation is pasted as spoken instead.
     transform_timeout_seconds: float = 4.0
@@ -299,6 +313,9 @@ SWITCHES = (
     "check_edits",
     "spoken_lists",
     "spoken_commands",
+    "spoken_code",
+    "spoken_numbers",
+    "file_mentions",
     "spell_vocabulary",
     "context_awareness",
     "learn_from_edits",
@@ -334,6 +351,7 @@ CHOICES: dict[str, tuple[str | int, ...]] = {
     "channels": (1, 2),
     "device": ("auto", "cpu", "cuda"),
     "compute_type": ("auto", "int8", "int8_float16", "float16", "float32"),
+    "talk_button": ("off", "back", "forward"),
 }
 # A number: (section, int or float, lowest, highest).
 NUMBERS: dict[str, tuple[str, type, float, float]] = {
@@ -368,13 +386,22 @@ MODE_SWITCHES = (
     *CLEANUP_SWITCHES,
     "hesitations",
     "spoken_commands",
+    "spoken_code",
+    "spoken_numbers",
+    "project_names",
+    "file_mentions",
     "spoken_edits",
     "press_enter_command",
     "snippets",
     "styles",
 )
-# one of a few values (its level: as Settings has the cleanup, as spoken, or one of the levels),
-MODE_CHOICES: dict[str, tuple[str, ...]] = {"level": ("settings", "exact", *LEVELS)}
+# one of a few values (its level: as Settings has the cleanup, as spoken, or one of the levels;
+# what its rewrite writes: an edit of what was said, or something new, and without it Talkies
+# goes by the instruction),
+MODE_CHOICES: dict[str, tuple[str, ...]] = {
+    "level": ("settings", "exact", *LEVELS),
+    "writes": ("edit", "new"),
+}
 # text, at most this long (an instruction may have several lines, the others one),
 MODE_TEXTS: dict[str, int] = {"instruction": 4_000, "language": 10, "key": 60}
 # and lists: the apps it applies in, by name and by kind (text.CATEGORIES, but for "other").
@@ -446,6 +473,13 @@ class Config:
     # How dictations read per kind of app (messages, email, code, other) or per app by name:
     # "as-said", "formal", "casual" (no final full stop) or "lowercase".
     styles: dict[str, str] = field(default_factory=lambda: dict(_DEFAULT_STYLES))
+    # Folder -> which names of the projects in it dictation is spelled with: "names" (files,
+    # folders, branches, packages), "code" (those inside the source files too) or "never".
+    # A folder that isn't here is asked about once, and not read (project_words.py).
+    project_folders: dict[str, str] = field(default_factory=dict)
+    # What was said -> the project's name Talkies wrote for it, for the ones the user said not
+    # to: these words are left as they are said.
+    project_words_off: dict[str, str] = field(default_factory=dict)
     # App name -> an instruction a local model applies to every dictation into that app before
     # it is pasted ("Slack" -> "Turn this into a short, friendly Slack message"). None by
     # default; see transforms.py.
@@ -551,6 +585,9 @@ press_enter_command = true
 # Say only "change Tuesday to Wednesday", "delete that" or "make that a list" to edit the
 # dictation you just pasted (within 2 minutes, in the same app).
 spoken_edits = false
+spoken_code = false
+spoken_numbers = true
+file_mentions = false
 # Spoken lists ("First, ... Second, ...", "bullet point ...") are written as lists.
 spoken_lists = true
 # Leave out "you know", "I mean", filler "like" and words said twice (not in meetings).
@@ -591,6 +628,8 @@ hold_key = "{DEFAULT_HOLD_KEY}"
 hold_hotkey = true
 # On a Mac, the hold key and this key record a voice note, and again save it ("" for none).
 note_key = "n"
+# A mouse's side button that talks as the hold key does: "back", "forward" or "off".
+talk_button = "off"
 # Seconds a rewrite by app (below) may take before the dictation is pasted as spoken.
 transform_timeout_seconds = 4
 # Who edits text (Command Mode, transforms, Rewrite by app, the Polished level): "local" (the
@@ -627,6 +666,7 @@ default_mode = "Everyday"
 # one line each, such as:
 # "Client email" = {{ level = "polished", apps = ["Mail"], key = "Control+Alt+e" }}
 # "Exact" = {{ kinds = ["code"] }}
+# "Ask" = {{ instruction = "Answer my question in two sentences.", writes = "new" }}
 [modes]
 
 [window]
@@ -755,6 +795,8 @@ def load_config(path: Path | None = None) -> Config:
         behavior=behavior_config,
         replacements={str(k): str(v) for k, v in replacements.items()},
         snippets={str(k): str(v) for k, v in snippets.items()},
+        project_folders={str(k): str(v) for k, v in _section(raw, "project_folders").items()},
+        project_words_off={str(k): str(v) for k, v in _section(raw, "project_words_off").items()},
         styles=styles,
         transforms=transforms,
         named_transforms=named,
@@ -886,6 +928,19 @@ def read_dashboard_token() -> str | None:
     return token if re.fullmatch(r"[A-Za-z0-9_-]{32,128}", token) else None
 
 
+# Every save reads the whole file and writes it back: two at once would undo one another.
+_SAVING = threading.RLock()
+
+
+def _one_at_a_time(save: Callable[..., None]) -> Callable[..., None]:
+    @functools.wraps(save)
+    def saved(*args: Any, **how: Any) -> None:
+        with _SAVING:
+            save(*args, **how)
+
+    return saved
+
+
 def _atomic_write_toml(path: Path, content: str) -> None:
     """Validate TOML, then replace the file atomically, keeping its permissions."""
     tomllib.loads(content)
@@ -909,6 +964,16 @@ def save_snippets(snippets: dict[str, str], path: Path | None = None) -> None:
     _save_table("snippets", snippets, path)
 
 
+def save_project_folders(folders: dict[str, str], path: Path | None = None) -> None:
+    """The folders whose projects' names may be read, or never."""
+
+    _save_table("project_folders", folders, path)
+
+
+def save_project_words_off(words: dict[str, str], path: Path | None = None) -> None:
+    _save_table("project_words_off", words, path)
+
+
 def save_styles(styles: dict[str, str], path: Path | None = None) -> None:
     """How dictations read in each kind of app, and in apps by name."""
 
@@ -919,6 +984,7 @@ def save_transforms(transforms: dict[str, str], path: Path | None = None) -> Non
     _save_table("transforms", transforms, path)
 
 
+@_one_at_a_time
 def save_named_transforms(
     transforms: dict[str, str], keys: dict[str, str], path: Path | None = None
 ) -> None:
@@ -934,6 +1000,7 @@ def save_named_transforms(
     _atomic_write_toml(path, updated)
 
 
+@_one_at_a_time
 def save_modes(modes: dict[str, dict[str, Any]], path: Path | None = None) -> None:
     """The [modes] table, one line per mode. A mode written by hand as a table of its own
     ([modes."Client email"]) becomes a line like the others."""
@@ -976,6 +1043,7 @@ def _plain(text: str) -> str:
     )
 
 
+@_one_at_a_time
 def _save_table(name: str, values: dict[str, str], path: Path | None = None) -> None:
     """Rewrite one [name] table of string pairs, leaving the rest of the file as it was."""
 
@@ -1022,6 +1090,7 @@ def _with_table(original: str, name: str, values: dict[str, Any]) -> str:
     return original.rstrip() + f"\n\n[{name}]\n" + lines
 
 
+@_one_at_a_time
 def save_setting(
     section_name: str, key: str, value: str | bool | int | float, path: Path | None = None
 ) -> None:

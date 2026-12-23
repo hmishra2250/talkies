@@ -171,7 +171,7 @@ class CallWatch:
 
         service = self.service
         call = service.meeting_watcher.current
-        free = service.active is None and service._finishing is None
+        free = service.active is None and not service._finishing
         if call is not None and free and not self._handled:
             if self._owed is not None:
                 (match,), self._owed = self._owed, None

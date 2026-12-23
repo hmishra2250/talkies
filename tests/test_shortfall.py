@@ -55,6 +55,20 @@ def test_a_recorder_that_drops_a_tenth_is_found_out(clock) -> None:
     assert short == {"recorded_seconds": 60.0, "missing_seconds": 6.6, "missing_percent": 11.0}
 
 
+def test_a_recording_begun_again_with_another_microphone_counts_from_there(clock) -> None:
+    clock.start()
+    clock.go(0.1, written=0.1)  # the silence of a headset that didn't open
+    clock.go(4.0, written=4.1)
+    clock.path.write_bytes(b"")  # the file begins again
+    clock.restart()
+    clock.go(2.0)
+    assert clock._part.seen is None
+    clock.go(0.1, written=0.1)
+    clock.go(10.0, written=10.1)
+    clock.stop()
+    assert clock.seconds == pytest.approx(10.1, abs=0.01)
+
+
 def test_time_paused_does_not_count(clock) -> None:
     clock.start()
     clock.go(0.1, written=0.1)

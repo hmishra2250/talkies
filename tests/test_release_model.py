@@ -5,6 +5,7 @@ import logging
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from test_service import FakeTranscriber, service
@@ -110,7 +111,7 @@ def test_a_press_just_before_keeps_the_model(instance, monkeypatch) -> None:
 def test_nothing_is_let_go_under_work(instance, busy: str) -> None:
     old = instance.transcriber
     if busy == "saving":
-        instance._finishing = object()
+        instance._finishing.append(SimpleNamespace(transcriber=None))
     elif busy == "write-up":
         instance._writing_up.add(7)
     elif busy == "voices":
