@@ -90,14 +90,15 @@ def test_what_is_changed_or_taken_back_is_no_longer_found_nor_kept(store: Transc
     assert _kept(store) == []
 
 
-def test_only_the_users_own_window_and_terminal_look_there(
+def test_a_private_meeting_is_found_so_by_the_user_alone(
     store: TranscriptStore, monkeypatch, capsys
 ) -> None:
     item = _save(store, title="Harbour board", private=True)
     assert _ids(store, "harbour") == [item]
     assert _ids(store, "harbour", include_private=False) == []
     assert store.search(query="harbour") == []
-    assert mcp.ReadOnlyStore(store.database).search(query="harbour", about=True) == []
+    assistants = mcp.ReadOnlyStore(store.database)
+    assert assistants.search(query="harbour", about=True, include_private=False) == []
     monkeypatch.setattr(cli, "TranscriptStore", lambda: store)
     assert cli.main(["history", "--search", "harbour"]) == 0
     assert "Good morning." in capsys.readouterr().out

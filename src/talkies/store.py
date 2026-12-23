@@ -466,15 +466,18 @@ class TranscriptStore:
             )
 
     # The parts of a row _about reads, by SQLite: reading metadata_json here would take far longer.
+    # As bytes, since Python refuses to read, or to be given, a text with half an emoji (_readable).
     _ABOUT_PARTS = """mode,
-        CASE WHEN json_valid(metadata_json) THEN coalesce(
+        CASE WHEN json_valid(metadata_json) THEN CAST(coalesce(
             nullif(trim(json_extract(metadata_json, '$.title')), ''),
-            json_extract(metadata_json, '$.calendar.title')) END,
-        CASE WHEN json_valid(metadata_json) THEN (
+            json_extract(metadata_json, '$.calendar.title')) AS BLOB) END,
+        CASE WHEN json_valid(metadata_json) THEN CAST((
             SELECT group_concat(json_extract(value, '$.name'), char(10))
-            FROM json_each(metadata_json, '$.voices') WHERE type = 'object') END,
-        CASE WHEN json_valid(metadata_json) THEN json_extract(metadata_json, '$.summary') END,
-        CASE WHEN json_valid(metadata_json) THEN json_extract(metadata_json, '$.notes') END"""
+            FROM json_each(metadata_json, '$.voices') WHERE type = 'object') AS BLOB) END,
+        CASE WHEN json_valid(metadata_json) THEN
+            CAST(json_extract(metadata_json, '$.summary') AS BLOB) END,
+        CASE WHEN json_valid(metadata_json) THEN
+            CAST(json_extract(metadata_json, '$.notes') AS BLOB) END"""
     _NOT_ABOUT = (
         "mode IN ('meeting', 'note') AND id NOT IN (SELECT transcript_id FROM search_about)"
     )
@@ -494,9 +497,14 @@ class TranscriptStore:
         with self._connect() as connection:
             return self._fill_about(connection) and self.about_left
 
+    def _has_search_about(self, connection: sqlite3.Connection) -> bool:
+        """Whether the history has that table yet (one opened read-only may be older)."""
+
+        there = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'search_about'"
+        return connection.execute(there).fetchone() is not None
+
     def _fill_about(self, connection: sqlite3.Connection) -> bool:
         waiting = f"SELECT id FROM transcripts WHERE {self._NOT_ABOUT} ORDER BY id DESC"
-        as_before, connection.text_factory = connection.text_factory, _readable
         kept = self._fill(
             connection,
             # Which ones first: put in order with their parts, those of all would be read.
@@ -506,7 +514,6 @@ class TranscriptStore:
             lambda row: _about(*row[1:]),
             batches=1,
         )
-        connection.text_factory = as_before
         self.about_left = connection.execute(f"{waiting} LIMIT 1").fetchone() is not None
         return kept
 
@@ -685,9 +692,9 @@ class TranscriptStore:
         lists both, so a discarded item can be restored.
 
         ``about``: look through titles, the names of voices, write-ups and the user's own notes
-        too, for the user's own window and terminal. A store that only reads never does."""
+        too. A store that only reads folds those not kept yet as it reads them; any other finds
+        these once they are kept (fill_about)."""
 
-        about = about and not self.read_only
         clauses: list[str] = [self._NOT_EMPTY]
         parameters: list[object] = []
         if recovery == "empty":
@@ -720,12 +727,18 @@ class TranscriptStore:
                 said = "instr({folded}, ?) > 0"
                 parameters.append(needle)
                 if about:
-                    said = (
-                        f"({said} OR id IN "
-                        "(SELECT transcript_id FROM search_about WHERE instr(words, ?) > 0))"
+                    said += (
+                        " OR id IN "
+                        "(SELECT transcript_id FROM search_about WHERE instr(words, ?) > 0)"
                     )
                     parameters.append(needle)
-                clauses.append(said)
+                    if self.read_only:
+                        said += (
+                            f" OR ({self._NOT_ABOUT}"
+                            f" AND instr(talkies_about({self._ABOUT_PARTS}), ?) > 0)"
+                        )
+                        parameters.append(needle)
+                clauses.append(f"({said})")
             else:
                 # Nothing but accents (folded to nothing) finds nothing, not everything.
                 clauses.append("0")
@@ -754,7 +767,12 @@ class TranscriptStore:
             if query:
                 self._fold_unfolded(connection)
                 connection.create_function("talkies_fold", 2, _folded, deterministic=True)
-                if about:
+                if about and self.read_only:
+                    connection.create_function("talkies_about", 5, _about, deterministic=True)
+                    if not self._has_search_about(connection):
+                        none = "FROM (SELECT 0 AS transcript_id, '' AS words LIMIT 0)"
+                        clauses = [clause.replace("FROM search_about", none) for clause in clauses]
+                elif about:
                     self._fill_about(connection)
                 # A row not folded yet (read-only, or changed a moment ago) is folded as read.
                 folded = (
@@ -2071,13 +2089,14 @@ def _folded(text: object, raw_text: object) -> str:
     return folded + SEARCH_SEPARATOR + fold(str(raw_text)) if raw_text else folded
 
 
-def _about(mode: object, title: object, names: object, summary: object, notes: object) -> str:
+def _about(mode: str, *parts: bytes | None) -> str:
     """What a search finds a meeting or note by beside its words, folded: the parts the window
-    shows (found.py), each line apart so that no match spans two."""
+    shows (found.py; read by _ABOUT_PARTS), each line apart so that no match spans two."""
 
+    title, names, summary, notes = (_readable(part or b"") for part in parts)
     lines = [*plain_lines(summary), *plain_lines(notes)]
     if mode == "meeting":
-        shown = [str(title or ""), *str(names or "").splitlines()]
+        shown = [title, *names.splitlines()]
         lines = [" ".join(line.split()) for line in shown] + lines
     return SEARCH_SEPARATOR.join(fold(line) for line in lines)
 
