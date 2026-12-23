@@ -138,19 +138,34 @@ _TURNS = re.compile(r"\s*(?:but|just|only|instead|then|and then)\b", re.IGNORECA
 # "Write me a story", given as an example, is an order to nobody.
 _IN_QUOTES = re.compile(r"\"[^\"\n]*\"|“[^“”\n]*”|«[^«»\n]*»|(?<!\w)['‘][^'‘’\n]*['’](?!\w)")
 _ITEM = re.compile(r"\s*(?:[-*•–]|\d{1,2}[.)])\s")
-_EXAMPLES = re.compile(r"\bexamples?\b|\bfor instance\b|\be\.g\.", re.IGNORECASE)
+_EXAMPLES = re.compile(
+    r"(?:\b|_)(?:examples?|samples?)(?:\b|_)|\bfor instance\b|\be\.g\.", re.IGNORECASE
+)
+_ARROW = re.compile(r"->|=>|→|⇒")
+# "Input: ..." and "Output: ...", where a prompt has both.
+_LABEL = re.compile(
+    r"[\s\-*•_>#\d.)]*(?:(?P<said>input|in|before|raw|said|spoken|dictated|dictation|transcript|user"
+    r"|i say|you hear)|(?P<typed>output|out|after|clean(?:ed)?|typed|written|result|assistant"
+    r"|you (?:write|type|return)))(?: ?\d{1,2})?[*_]{0,2}\s?:",
+    re.IGNORECASE,
+)
+_TAG = re.compile(r"<([a-z][\w-]{0,40})[^<>\n]{0,80}>", re.IGNORECASE)
+_ANY_TAG = re.compile(r"</?[a-z][\w-]{0,40}[^<>\n]{0,80}>", re.IGNORECASE)
+_FORBIDS = re.compile(r"forbid|prohibit|avoid|disallow|don.?t|do_not|never", re.IGNORECASE)
 _LANGUAGES = (
     r"english|hindi|hinglish|french|spanish|german|italian|portuguese|dutch|russian|arabic|urdu"
     r"|bengali|bangla|tamil|telugu|marathi|gujarati|kannada|malayalam|punjabi|japanese|chinese"
     r"|mandarin|korean|turkish|polish(?=\s*(?:$|[.,]))|swedish|greek|hebrew|thai|vietnamese"
     r"|indonesian|angrezi|अंग्रेज़ी|हिंदी|हिन्दी"
 )
+_JAWAB = r"(?:jawaa?b|uttar|जवाब|उत्तर)(?!(?: \S+)? (?:mat|na|nahi\w*|मत|ना|न|नहीं)(?!\w))"
 _WANTS = {
     # Something new is written: there is nothing to compare it with. Asked for outright:
+    # ("Give your answer as plain text" is about the edit, and "jawab mat do" rules it out.)
     "answer": r"(?:write|draft|compose|prepare|suggest|give|respond with|reply with)"
-    r" (?:\w+ ){0,3}?(?:reply|response|answer)|reply to"
+    r"(?! (?:\w+ )?your\b) (?:\w+ ){0,3}?(?:reply|response|answer)|reply to(?! me\b)"
     r"|answer (?:it|this|that|the|my|any|all|every|each|questions?|what|politely)"
-    r"|jawaa?b|uttar|जवाब|उत्तर"
+    rf"|{_JAWAB}"
     r"|(?:write|tell|make|compose|create|generate|draft) (?:me )?(?:an?|the|some) (?:\w+ ){0,3}?"
     r"(?:story|poem|haiku|joke|song|script|function|query|regex|program)"
     r"|(?:execute|carry out|fulfil?l?|act on|follow|handle) (?:\w+ ){0,3}?requests?"
@@ -241,6 +256,85 @@ _ONLY_FORMATS = re.compile(
     r"|\bignor(?:e|ing) (?:\w+ ){0,4}?(?:instruction|request|question|command|order)s?\b",
     re.IGNORECASE,
 )
+# So does one that speaks of punctuation, fillers or a transcript: in "Act as a typist", a list of
+# "code fences, headings" or the example of a haiku, no word is an order.
+_ABOUT_TIDYING = re.compile(
+    r"\b(?:punctuat\w+|fillers?|filler words|capitals|capital letters?|capitali[sz]\w+"
+    r"|false starts?|typos?|proof-?read\w*|transcri(?:pt|be|ption)\w*|typists?|dictations?|dictated"
+    r"|verbatim|word for word|as (?:it (?:was|is) |i |they |he |she )?(?:said|spoken|dictated)"
+    r"|(?:clean|tid(?:y|ie))\w*(?: up)? (?:the|my|this|it|what)"
+    r"|(?:fix|correct|repair|check)\w* (?:\w+ ){0,3}?(?:grammar|spelling|text|words|mistakes"
+    r"|errors))\b",
+    re.IGNORECASE,
+)
+# There an order begins with its verb: "Translate it", "tidy it and write a reply", "I ask, you
+# tell me the answer".
+_MAKES = (
+    r"(?:write|draft|compose|prepare|create|generate|produce|give|return|output|provide|suggest"
+    r"|tell|send|make|build|i (?:want|need|would like))"
+)
+_SAYS = (
+    r"(?:write|rewrite|put|say|reply|respond|answer|output|return|render|give|turn|convert|make"
+    r"|send|i (?:want|need|would like))"
+)
+_NEW = (
+    r"(?:story|poem|haiku|joke|song|scripts?|functions?|quer(?:y|ies)|regex|programs?|sql|code"
+    r"|commands?|snippets?|formulas?|recipes?)(?!\w)(?! (?:names?|terms?|words?|identifiers?"
+    r"|symbols?|comments?|as|exactly|like|the way|in (?:back|mono|lower|upper|capital|camel"
+    r"|snake)\w*)\b)"
+)
+_ORDERS = {
+    "answer": r"(?:write|draft|compose|prepare|suggest|tell|give|i (?:want|need|would like))"
+    r"(?! (?:\w+ )?your\b) (?:\w+ ){0,5}?(?:reply|response|answer)|(?:reply|respond) to(?! me\b)"
+    r"|answer (?:it|this|that|the|my|any|all|every|each|questions?|what|politely)|explain \w"
+    rf"|{_JAWAB}|{_MAKES} (?:\w+ ){{0,5}}?{_NEW}"
+    rf"|(?:turn|convert|make) (?:\w+ ){{0,6}}?into (?:\w+ ){{0,3}}?(?:json|yaml|csv|reply|{_NEW})"
+    r"|(?:execute|carry out|fulfil?l?|act on|handle) (?:\w+ ){0,3}?requests?"
+    r"|(?:execute|carry out|obey|follow) (?!(?:\w+ ){0,2}?(?:format|punctuat|layout|edit|spoken"
+    r"|voice)\w*)(?:\w+ ){0,3}?(?:instruction|command|order)s?"
+    r" (?:(?:in|from) (?:\w+ ){0,3}?(?:message|dictation|text|transcript)"
+    r"|(?:that )?(?:i|the user) (?:say|give|dictate|speak|ask)\w*)"
+    r"|do (?:what|whatever|as) (?:i|the user) (?:say|ask|tell|want|request|dictate)\w*",
+    "translate": r"(?:translate|transliterate)|anuvaad|anuvad|अनुवाद"
+    rf"|{_SAYS} (?:(?!(?:{_LANGUAGES})\b)\w+ ){{0,5}}?(?:in|into|to) (?:plain |simple )?"
+    rf"(?:{_LANGUAGES})|{_MAKES} (?:\w+ ){{0,5}}?translation",
+    # "Key points: three to seven bullets" is a part of what is to be written.
+    "summary": r"summari[sz]e|condense|boil|sum (?:\w+ )?up"
+    r"|(?:gist|key points?|main points?|takeaways?|action items?|tl;?dr)(?=\W{0,4}(?::|$))"
+    rf"|(?:{_MAKES}|extract|pull out|list|turn|reduce) (?:\w+ ){{0,5}}?(?:summary|gist|key points?"
+    r"|main points?|takeaways?|action items?|tl;?dr|commit message)"
+    r"|(?:write|give|suggest|create|add|turn|draft) (?:\w+ ){0,6}?"
+    r"(?:headline|title|subject line|caption|abstract)"
+    r"|(?:cut|shorten|reduce|trim|write|give|make|turn|rewrite) (?:\w+ ){0,5}?(?:in|into|to|as)"
+    r" (?:just |only |about |at most |under )?(?:an?|one|two|three|\d+)"
+    r" (?:lines?|sentences?|words)",
+    "facts": r"replace|change (?:\w+ ){0,8}?(?:to|with|into)|remove|delete|drop|redact|anonymi[sz]e"
+    r"|insert|append|prepend|add|sign (?:it|off|as)|convert|swap|mask|hide|censor|omit|strip"
+    r"|(?:cut|take|leave) out|fill in",
+}
+_BEGINS = r"(?:^|[,:;(){}—–]|\b(?:and|then|but|so)\b)\W{0,3}"
+_ADVERBS = (
+    r"(?:(?:please|then|also|finally|now|next|always|just|simply|instead|first)\b\W{1,3}){0,3}"
+)
+_YOU = (
+    r"(?:you|i (?:want|need|would like) you to|your (?:job|task|role) is to)\s"
+    r"(?:(?:must|should|will|then|always|just|simply|need to|have to|are to)\s){0,2}"
+)
+# The words between a verb and what it asks for: "a short, one-line title".
+_ORDERS = {want: words.replace(r"(?:\w+ )", r"(?:[\w'’-]+,? )") for want, words in _ORDERS.items()}
+_ORDERS_RE = {
+    want: (
+        re.compile(rf"{_BEGINS}{_ADVERBS}(?:{_YOU})?(?:{words})(?!\w)", re.IGNORECASE),
+        re.compile(rf"{_BEGINS}{_ADVERBS}{_YOU}(?:{words})(?!\w)", re.IGNORECASE),
+    )
+    for want, words in _ORDERS.items()
+}
+# "If the text is in Hindi, translate it": an order, unless what comes first is a request.
+_CONDITION = re.compile(
+    r"\W*(?:if|when|where)\b(?![^\n]*\b(?:ask|say|said|request|tell|told|question|instruct|order"
+    r"|command|sound|look|seem|want)\w*)[^,\n]*,[^,\n]*$",
+    re.IGNORECASE,
+)
 # What sounds like taking facts out or putting them in, and is tidying.
 _ONLY_TIDYING = re.compile(
     r"\b(?:remov\w+|delet\w+|drop\w*|strip\w*|omit\w*|(?:cut|take|leave) out|get rid of)\s"
@@ -248,7 +342,10 @@ _ONLY_TIDYING = re.compile(
     r"|stutter\w*|stammer\w*|duplicat\w*|redundan\w*|unnecessary words"
     r"|extra (?:spac\w+|words|punctuation|commas))\b"
     r"|\b(?:add\w*|insert\w*)\s(?:[\w'’]+,?\s){0,4}?(?:punctuation|commas?|full stops?|periods?"
-    r"|capitals?|capitali[sz]ation|question marks?|paragraphs?|line breaks?|paragraph breaks?)\b",
+    r"|capitals?|capitali[sz]ation|question marks?|paragraphs?|line breaks?|paragraph breaks?"
+    r"|accents?|apostrophes?|hyphens?|spac(?:es?|ing)|(?:blank|empty) lines?|quotation marks?)\b"
+    r"|\b(?:convert|chang|replac)\w*\s(?:[\w'’]+,?\s){0,2}?(?:spoken|numbers?|dates?|times"
+    r"|punctuation|symbols?)\b",
     re.IGNORECASE,
 )
 
@@ -275,20 +372,55 @@ def _without_ruled_out(text: str) -> str:
     return "".join(kept)
 
 
-def _without_lists_of_others(text: str) -> str:
-    """The text without the list under "Do not:" or "Examples:"."""
+def _without_examples(text: str) -> str:
+    """The text without its examples, and without the list under "Do not:"."""
 
-    kept, dropping = [], False
-    for line in text.split("\n"):
-        if dropping and (not line.strip() or _ITEM.match(line)):
+    lines = text.split("\n")
+    pairs = {label for line in lines if (found := _LABEL.match(line)) for label in found.groupdict()
+             if found[label]}  # fmt: skip
+    kept: list[str] = []
+    until = ""  # what ends the part being left out: "list", "pair", "#", or a closing tag
+    for line in lines:
+        bare = line.strip()
+        if until.startswith("</"):
+            until = "" if until in bare.lower() else until
             continue
-        heading = line.strip().rstrip("*_ ")
-        said = _SENTENCE.split(heading)[-1]
-        dropping = (heading.endswith(":") or heading.startswith("#")) and bool(
-            _NOT.search(said) or _EXAMPLES.search(said)
-        )
-        kept.append(line)
+        if until == "#" and not bare.startswith("#"):
+            continue
+        if until == "list" and (not bare or _ITEM.match(line)):
+            continue
+        if until == "pair" and bare and not _LABEL.match(line):
+            continue
+        until = ""
+        if bare.startswith("|") or _ARROW.search(line):
+            continue
+        if len(pairs) == 2 and (label := _LABEL.match(line)):
+            until = "pair" if not line[label.end() :].strip(" *_`") else ""
+            continue
+        if tag := _TAG.match(bare):
+            name = tag[1].lower()
+            if _EXAMPLES.search(name) or _FORBIDS.search(name):
+                until = "" if f"</{name}" in bare.lower() else f"</{name}"
+                continue
+        said = _SENTENCE.split(bare.rstrip("*_ "))[-1]
+        heads = bare.startswith("#") or said.endswith(":")
+        if heads and (_NOT.search(said) or _EXAMPLES.search(said)):
+            until = "#" if bare.startswith("#") else "list"
+        kept.append(_ANY_TAG.sub("\n", line))
     return "\n".join(kept)
+
+
+def _ordered(sentence: str) -> set[str]:
+    """What a sentence tells the model to do, by an order that begins with its verb."""
+
+    if sentence.rstrip().endswith("?") or _LOOKS.search(sentence):
+        return set()
+    describes = _DESCRIBES.match(sentence) and not _CONDITION.match(sentence)
+    return {
+        want
+        for want, (order, to_you) in _ORDERS_RE.items()
+        if (to_you if describes else order).search(sentence)
+    }
 
 
 def _wants(instruction: str) -> tuple[str, set[str]]:
@@ -299,19 +431,21 @@ def _wants(instruction: str) -> tuple[str, set[str]]:
     if not re.search(r"\w{2}", plain):
         plain = instruction
     asked = _ONLY_TIDYING.sub(" fix ", _without_ruled_out(plain))
-    orders = _ONLY_TIDYING.sub(" fix ", _without_ruled_out(_without_lists_of_others(plain)))
-    orders = "\n".join(
-        line
-        for line in _SENTENCE.split(orders)
-        if not _DESCRIBES.match(line) and not _LOOKS.search(line)
-    )
+    rest = _ONLY_TIDYING.sub(" fix ", _without_ruled_out(_without_examples(plain)))
+    sentences = _SENTENCE.split(rest)
     wants = {
         want
         for want, pattern in _WANTS_RE.items()
-        if pattern.search(orders if want in _LOOSENS else asked)
+        if want not in _LOOSENS and pattern.search(asked)
     }
-    if _ONLY_FORMATS.search(plain):
-        wants -= {"free", "language", "length"}
+    for sentence in sentences:
+        wants |= _ordered(sentence)
+    if not (_ONLY_FORMATS.search(plain) or _ABOUT_TIDYING.search(asked)):
+        # Nothing says it is about tidying: then a word like "poem" or "SQL" will do.
+        orders = "\n".join(
+            line for line in sentences if not _DESCRIBES.match(line) and not _LOOKS.search(line)
+        )
+        wants |= {want for want in _LOOSENS if _WANTS_RE[want].search(orders)}
     return asked, wants
 
 

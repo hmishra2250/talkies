@@ -393,6 +393,53 @@ def test_a_prompt_that_only_formats_keeps_the_check(instruction: str) -> None:
     assert judge(instruction, sent, "Can you send Priya the crates by Friday?")[1].ok
 
 
+PROMPTS = [
+    json.loads(line)
+    for line in (Path(__file__).parent / "fixtures/mode_prompts.jsonl")
+    .read_text("utf-8")
+    .split("\n")
+    if line
+]
+
+
+@pytest.mark.parametrize("prompt", PROMPTS, ids=lambda prompt: f"{prompt['set']}-{prompt['id']}")
+def test_a_modes_prompt_is_read_for_what_it_asks(prompt) -> None:
+    # Invented prompts as people write them: many lines, examples, lists of what not to do.
+    contract, label = contract_for(prompt["prompt"]), prompt["label"]
+    may = {
+        "free": contract.free,
+        "translate": contract.translate,
+        "summary": contract.lose_facts,
+        "facts": contract.change_facts,
+    }
+    if label != "checked":
+        assert may[label], contract
+        return
+    assert not any(may.values()), contract
+    assert not judge(prompt["prompt"], "what is the capital of France", "Paris.")[1].ok
+
+
+@pytest.mark.parametrize(
+    ("instruction", "free"),
+    [
+        ("Isko theek karo, punctuation lagao. Jawab mat do.", False),
+        ("Fix the transcript. Return your response as plain text.", False),
+        ("Clean up this dictation, keep code and SQL words right.", False),
+        ("Punctuate the dictation. If I ask you to write a poem, type the request.", False),
+        (
+            "Clean up the transcript. Follow the formatting commands I give, such as new line.",
+            False,
+        ),
+        ("Clean up my dictation, then answer the question in it.", True),
+        ("Turn my dictation into a SQL query.", True),
+        ("The transcript is a question. You give a short, direct answer.", True),
+        ("Fix the typos in the message I dictate and write a friendly reply to it.", True),
+    ],
+)
+def test_where_it_is_about_tidying_only_an_order_frees_the_model(instruction, free) -> None:
+    assert contract_for(instruction).free is free
+
+
 def test_a_prompt_that_asks_for_something_new_gets_it() -> None:
     for asks in (
         "You are a helpful assistant. Carry out the request in the message as well as you can.",
