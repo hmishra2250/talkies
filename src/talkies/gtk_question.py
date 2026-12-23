@@ -11,12 +11,16 @@ from typing import Any
 from . import linux_pill as lp
 from .question_card import (
     DECLINE,
+    KEY_GAP,
+    KEY_RADIUS,
+    OPTION_REACH,
     QUESTION_PX,
     QUIET_PX,
     CardContent,
     CardLayout,
     lay_out,
     on_button,
+    on_option,
     pixel_sizes,
 )
 
@@ -33,6 +37,7 @@ class CardType:
         self.fonts = {}
         for role, face, pixels in (
             ("question", "label", QUESTION_PX),
+            ("option", "quiet", QUESTION_PX),
             ("quiet", "quiet", QUIET_PX),
         ):
             font = type_.fonts[face].copy()
@@ -68,9 +73,16 @@ class CardType:
 
 
 def paint_card(
-    cr: Any, layout: CardLayout, type_: CardType, *, composited: bool = True, hover: bool = False
+    cr: Any,
+    layout: CardLayout,
+    type_: CardType,
+    *,
+    composited: bool = True,
+    hover: bool = False,
+    over: int = 0,
 ) -> None:
-    """Draw the card into ``cr``, whose origin is the window's (the card is its margin in)."""
+    """Draw the card into ``cr``, whose origin is the window's (the card is its margin in).
+    ``over``: the option under the pointer."""
 
     import cairo
 
@@ -115,6 +127,23 @@ def paint_card(
     for number, line in enumerate(layout.lines):
         y = layout.question_y + number * type_.sizes.question_line
         type_.draw(cr, line, "question", layout.x, y, lp.INK)
+    sizes = type_.sizes
+    for row in layout.options:
+        cr.new_path()
+        if row.number == over:
+            cr.set_source_rgba(*lp.CONTROL)
+            left, reach = layout.x - OPTION_REACH, 2 * OPTION_REACH
+            _rounded(cr, left, row.y, width - 2 * layout.x + reach, sizes.option_height, 8)
+            cr.fill()
+        key, middle = sizes.key_size, row.y + sizes.option_height / 2
+        cr.set_source_rgba(*lp.CONTROL)
+        _rounded(cr, layout.x, middle - key / 2, key, key, KEY_RADIUS)
+        cr.fill()
+        number = str(row.number)
+        number_x = layout.x + (key - type_.measure(number, "quiet")) / 2
+        type_.draw(cr, number, "quiet", number_x, middle - sizes.quiet_line / 2, lp.INK)
+        words_x, words_y = layout.x + key + KEY_GAP, middle - sizes.question_line / 2
+        type_.draw(cr, row.text, "option", words_x, words_y, lp.INK)
     type_.draw(cr, layout.hint, "quiet", layout.x, layout.hint_y, lp.QUIET)
     x, y, button_width, button_height = layout.button
     cr.new_path()  # text leaves a current point that an arc would draw a line from
@@ -148,6 +177,7 @@ class QuestionCard:
         self.layout: CardLayout | None = None
         self.action = ""
         self.hover = False
+        self.option = 0  # the one under the pointer
         window = make_window()
         window.connect("draw", self._draw)
         window.connect("button-release-event", self._release)
@@ -162,6 +192,7 @@ class QuestionCard:
     def show(self, content: CardContent) -> None:
         layout = self.type.lay_out(content)
         self.layout, self.action, self.hover = layout, content.action, False
+        self.option = 0
         margin, window = self.margin, self.window
         size = (layout.width + 2 * margin, layout.height + 2 * margin)
         window.set_size_request(*size)
@@ -182,23 +213,33 @@ class QuestionCard:
 
     def _draw(self, _widget: Any, cr: Any) -> bool:
         if self.layout is not None:
-            paint_card(cr, self.layout, self.type, composited=self.composited, hover=self.hover)
+            looks = {"composited": self.composited, "hover": self.hover, "over": self.option}
+            paint_card(cr, self.layout, self.type, **looks)
         return True
 
     def _over(self, event: Any) -> bool:
         layout, margin = self.layout, self.margin
         return layout is not None and on_button(layout, event.x - margin, event.y - margin)
 
+    def _option(self, event: Any) -> Any:
+        layout, margin = self.layout, self.margin
+        if layout is None:
+            return None
+        return on_option(layout, self.type.sizes, event.x - margin, event.y - margin)
+
     def _motion(self, _widget: Any, event: Any) -> bool:
-        over = self._over(event)
-        if over != self.hover:
-            self.hover = over
+        over, row = self._over(event), self._option(event)
+        option = row.number if row is not None else 0
+        if (over, option) != (self.hover, self.option):
+            self.hover, self.option = over, option
             self.window.queue_draw()
         return False
 
     def _release(self, _widget: Any, event: Any) -> bool:
         if event.button == 1 and self._over(event):
             self.send(self.action)
+        elif event.button == 1 and (row := self._option(event)) is not None:
+            self.send(row.action)
         return True
 
 

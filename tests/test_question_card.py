@@ -13,6 +13,7 @@ from talkies.question_card import (
     card_content,
     lay_out,
     on_button,
+    on_option,
     pixel_sizes,
     wrap,
 )
@@ -78,6 +79,44 @@ def test_everything_on_the_card_is_inside_it(words) -> None:
     assert on_button(laid, x + 1, y + 1) and not on_button(laid, laid.x, laid.title_y)
 
 
+OPTIONS = ("Rename it", "Keep both columns", "Ask Priya")
+
+
+def test_options_are_lines_of_their_own_with_a_number() -> None:
+    state = overlay._normalise_state({**STATE, "options": list(OPTIONS)})
+    shown = card_content(state)
+    assert shown.options == OPTIONS and "2: Keep both columns." in shown.spoken
+    laid, sizes = laid_out(shown), pixel_sizes(18, 20)
+    assert [(row.number, row.text, row.action) for row in laid.options] == [
+        (1, "Rename it", "answer_1"),
+        (2, "Keep both columns", "answer_2"),
+        (3, "Ask Priya", "answer_3"),
+    ]
+    assert laid.options[0].y >= laid.question_y + len(laid.lines) * sizes.question_line
+    assert laid.options[-1].y + sizes.option_height <= laid.button[1]
+    for row in laid.options:  # all of a line can be clicked, and no line is another's
+        for x in (laid.x, laid.width - laid.x - 1):
+            assert on_option(laid, sizes, x, row.y + 1) is row
+        assert not on_button(laid, laid.x, row.y + 1)
+    assert on_option(laid, sizes, 1, laid.options[0].y + 1) is None
+    assert on_option(laid, sizes, laid.x, laid.title_y) is None
+    assert laid_out(content()).options == ()
+
+
+def test_the_card_sends_the_commands_the_service_knows() -> None:
+    from talkies import question_card, questions
+
+    assert set(question_card.OPTION_ACTIONS) == set(questions.CHOOSE)
+
+
+def test_the_longest_options_there_can_be_stay_on_the_card() -> None:
+    long = CardContent("Codex asks", "Which?", STATE["hint"], "decline_question", ("w" * 40,) * 4)
+    laid, sizes = laid_out(long), pixel_sizes(18, 20)
+    assert laid.width <= sizes.max_width
+    for row in laid.options:
+        assert row.text and laid.x + sizes.key_size + 8 + measure(row.text) <= laid.width - laid.x
+
+
 def test_the_pill_says_what_kind_of_state_it_shows(monkeypatch) -> None:
     handle = overlay.OverlayHandle(queue.Queue(), queue.Queue(), None, None, lambda _action: None)
     now = [50.0]
@@ -123,6 +162,26 @@ def test_the_mac_card_draws_every_line_in_its_window(look) -> None:
     assert card.button.accessibilityLabel() == "Decline to answer"
     card.button.performClick_(None)
     assert actions.get_nowait() == "decline_question"
+
+
+@pytest.mark.skipif(not IS_MACOS, reason="AppKit")
+def test_the_mac_card_chooses_an_option_by_a_click_on_its_line() -> None:
+    from talkies.macos_question import QuestionCard
+
+    actions: queue.Queue = queue.Queue()
+    card = QuestionCard(actions, appearance="light", reduce_transparency=True)
+    for offered in (OPTIONS, OPTIONS[:2], (), OPTIONS):
+        laid = card.render(CardContent("Codex asks", "Which?", "", "decline_question", offered))
+        shown = [option for option in card.options if not option.button.isHidden()]
+        assert [str(option.words.stringValue()) for option in shown] == list(offered)
+        for number, option in enumerate(shown, 1):
+            assert str(option.button.accessibilityLabel()) == f"{number}, {offered[number - 1]}"
+            frame = option.words.frame()
+            assert option.words.fittingSize().width <= frame.size.width + 0.5
+            assert frame.origin.x + frame.size.width <= laid.width
+            option.button.performClick_(None)
+            assert actions.get_nowait() == f"answer_{number}"
+    assert actions.empty()
 
 
 @pytest.mark.skipif(not IS_MACOS, reason="AppKit")

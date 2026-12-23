@@ -137,6 +137,8 @@ MAY_START = {
     ("macos.py", "open"): "System Settings",
     ("macos.py", "osascript"): "a notification, on this Mac",
     ("macos_window.py", "open"): "Talkies' own window",
+    ("terminals.py", "osascript"): "picks the tab of the agent that waits, in Terminal or iTerm2 "
+    "on this Mac: the scripts are fixed, and are given only the name of a terminal device",
     ("mcp_install.py", "claude"): "`claude mcp add` and `remove`, which the user typed a command "
     "for: they change Claude Code's own settings and carry no words",
     ("project_names.py", "git"): "lists a repository's files and branches with no protocol "

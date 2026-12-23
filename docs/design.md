@@ -172,6 +172,12 @@ under the pointer.
   They go when the recording ends, as nothing can be left out after that.
 - **Stepping back** (⌃⌘ held, V tapped again): a card 420 wide in the pill's place, always the same
   size: two lines of what was said, "Slack, 18:46 · 2 of 9" under them, and how to paste or leave.
+- **At an agent** (⌃⌘J): the folder's name in the label's weight and why it waits, quieter, for 5 s.
+  Words only, at most 460 wide. The number beside the menu bar icon is the one count Talkies shows:
+  it is there only while an agent waits, in the menu bar's own font and colour.
+- **A question's options**: up to four lines under the question, each its number in an 18 px key cap
+  and its words in the quiet weight, so that the question is read first. The whole line is the
+  button.
 - **Contract**: unchanged. `run_overlay(state_queue, action_queue)`, states from
   `overlay._normalise_state` (status, message, detail, show_cancel, auto_hide_ms), and `"cancel"`
   on the action queue. The Cancel button accepts the first mouse click, so it works without

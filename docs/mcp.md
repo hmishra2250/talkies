@@ -29,7 +29,7 @@ prompts that put the meeting into the chat with a request such as "catch me up" 
 | `list_folders` | Your folders, with how many items are in each and any title rule. |
 | `rename_speaker` `{speaker, name, id?}` | Only when changes are on. Names a speaker, given as the transcript labels them ("Speaker 2", "Them", a name) or by voice id (`them-2`). |
 | `add_note` `{text, id?}` | Only when changes are on. Adds text at the end of a meeting's typed notes. |
-| `ask_user_by_voice` `{question}` | Only when asking is on. Shows the user one question of up to 200 characters and returns what they say. |
+| `ask_user_by_voice` `{question, options?}` | Only when asking is on. Shows the user one question of up to 200 characters and returns what they say. `options` are two to four short answers to choose from (up to 40 characters each), shown as 1 to 4. |
 
 Without `id`, `rename_speaker` and `add_note` change the meeting being recorded now; with `id`,
 a saved one.
@@ -197,9 +197,13 @@ how it goes for you. For the assistant:
   or didn't answer in time; they are recording a meeting or voice note; or another assistant's
   question is waiting. `structuredContent` has `status`, `answer` and
   `reason`.
+- With `options`, the user presses a digit, clicks, or says the number or the option's words. The
+  answer is then that option's text, and `option` its number. They can always say something else
+  instead: that comes back as they said it, without `option`. A plain "yes" is only ever a "yes".
 - It waits up to 110 seconds in Claude Code and 50 in other clients, and a few more while an answer
   is being spoken. If the user is still speaking then, the result says so: ask exactly the same
-  question again to get the answer. Cancelling the call takes the question off the screen.
+  question, with the same options, again to get the answer. Cancelling the call takes the question
+  off the screen.
 - An answer is transcribed speech, and answers that question only. It is not approval to run
   anything.
 - Talkies must be running. It is not started for a question.
@@ -297,7 +301,8 @@ args = ["mcp"]
 ### Be told when a coding agent waits
 
 `talkies agent-waiting` can show a notification when Claude Code, Codex or Cursor has stopped and
-needs you. You add it as a hook yourself: see [agent-loop.md](agent-loop.md).
+needs you, and lets Talkies count the agents that wait and take you to them. You add it as a hook
+yourself: see [agent-loop.md](agent-loop.md).
 
 > **Keep permission checks on.** Don't run a session that reads meeting transcripts with
 > permission checks bypassed (`claude --dangerously-skip-permissions`, or

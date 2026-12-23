@@ -8,11 +8,17 @@ It says which agent, which folder and why, and nothing of what the agent wrote o
 a notification can sit on a locked screen or in a shared one. It never answers for the user, and
 it stays out of the agent's way: it prints nothing (an agent may read a hook's output as an
 answer) and always succeeds (a failing hook can be reported as an error in the session).
+
+A running Talkies is told too (agents.py), which counts the agents that wait and can go to them.
+It is given this process, by which it finds the agent and its terminal itself; the tmux server's
+socket; and, from Claude Code, where the session is kept. A hook set up before that does all
+this as it is.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -59,6 +65,29 @@ def _folder(path: Any) -> str:
     return Path(path).name[:80] if isinstance(path, str) else ""
 
 
+TELL_SECONDS = 2.0  # Talkies answers at once, and an agent may wait for its hook
+
+
+def _tell(message: dict[str, Any]) -> None:
+    """Tell the Talkies that is running, if one is: none is started for this."""
+
+    from . import client
+
+    client.request(message, timeout=TELL_SECONDS)
+
+
+def waiting_message(event: dict[str, Any], agent: str, why: str, folder: str) -> dict[str, Any]:
+    """What Talkies is told: nothing of what the agent wrote or wants to run."""
+
+    session = event.get("transcript_path")
+    return {
+        "command": "agent_waits",
+        **{"agent": agent, "why": why, "folder": folder, "pid": os.getpid()},
+        "tmux": os.environ.get("TMUX", ""),
+        "session": session if isinstance(session, str) else "",
+    }
+
+
 def _show(summary: str, body: str) -> None:
     from .platform import IS_MACOS
 
@@ -77,15 +106,25 @@ def run(
     *,
     stdin: TextIO | None = None,
     show: Callable[[str, str], None] = _show,
+    tell: Callable[[dict[str, Any]], None] = _tell,
 ) -> int:
     """Codex's ``notify`` passes the JSON as an argument (``given``); hooks pass it on stdin."""
 
     try:
         event = json.loads(given if given is not None else (stdin or sys.stdin).read(MAX_INPUT))
         waiting = reason(event) if isinstance(event, dict) else None
-        if waiting:
-            agent, why, folder = waiting
-            show(f"{agent} {why}", folder)
     except Exception as exc:  # noqa: BLE001 - never the agent's problem
         print(f"talkies agent-waiting: {exc}", file=sys.stderr)
+        return 0
+    if not waiting:
+        return 0
+    agent, why, folder = waiting
+    for step in (
+        lambda: tell(waiting_message(event, agent, why, folder)),
+        lambda: show(f"{agent} {why}", folder),
+    ):
+        try:
+            step()
+        except Exception as exc:  # noqa: BLE001 - as above, and the other is still done
+            print(f"talkies agent-waiting: {exc}", file=sys.stderr)
     return 0

@@ -43,6 +43,7 @@ DEFAULT_MAC_LOCK_KEY = "space"
 DEFAULT_MAC_CANCEL_KEY = "Escape"
 DEFAULT_MAC_NOTE_KEY = "n"
 DEFAULT_MAC_PAUSE_KEY = "p"  # with Control and Command
+DEFAULT_MAC_AGENT_KEY = "j"  # the same
 
 # macOS virtual keycodes (Carbon kVK_*) mapped to X11-style names, so bindings keep the same
 # vocabulary and validation on both platforms. Unlisted keys are reported as keycode:N.
@@ -205,6 +206,13 @@ _GENERIC_FLAGS = {
 assert set(_GENERIC_FLAGS) == set(GENERIC_MODIFIERS)
 
 
+NEXT_AGENT = "next_agent"  # agents.NEXT
+# 1 to 4 by where they are, on the row and on the number pad: a French keyboard types "&" with
+# the key that says 1.
+_DIGITS = {18: 1, 19: 2, 20: 3, 21: 4, 83: 1, 84: 2, 85: 3, 86: 4}
+TYPING_SECONDS = 2.0  # a digit this soon after another key belongs to what is being typed
+
+
 def mac_knows_key(name: str) -> bool:
     """Whether the event tap can name (and so swallow) this key."""
     return _key_keycode(name) is not None
@@ -299,6 +307,7 @@ class MacHotkeyListener(HotkeyListener):
         cancel_key: str | None = DEFAULT_MAC_CANCEL_KEY,
         note_key: str | None = DEFAULT_MAC_NOTE_KEY,
         pause_key: str | None = DEFAULT_MAC_PAUSE_KEY,
+        agent_key: str | None = DEFAULT_MAC_AGENT_KEY,
         shortcuts: dict[str, str] | None = None,
         talk_button: str | None = None,
         correct_key: str | None = None,
@@ -342,6 +351,8 @@ class MacHotkeyListener(HotkeyListener):
         self._note_keycode = note_keycode
         self._chord = Chord()  # the paste-last shortcut, held: stepping back (stepback.py)
         self._pause_letter = pause_key  # with Control and Command, while something can be paused
+        self._agent_letter = agent_key  # the same, while a coding agent waits
+        self._typed_at = float("-inf")  # when a key that is no modifier last went down
         self._shortcuts = dict(MAC_COMMAND_SHORTCUTS if shortcuts is None else shortcuts)
         # Transforms' shortcuts: keycode -> the modifier flags it is one with (swallowed, so
         # the app in front never sees them).
@@ -412,6 +423,11 @@ class MacHotkeyListener(HotkeyListener):
         """The letter that pauses, or goes on, with Control and Command; None: none."""
 
         self._pause_letter = key
+
+    def set_agent_key(self, key: str | None) -> None:
+        """The letter that goes to a waiting agent, with Control and Command; None: none."""
+
+        self._agent_letter = key
 
     def _deaf(self, when: float) -> list[HotkeyAction]:
         # An earlier dictation shown for as long as the keys are down: nobody will hear them go up.
@@ -513,6 +529,20 @@ class MacHotkeyListener(HotkeyListener):
                     # A coding agent's question on the pill: Esc declines it, and only it.
                     self._swallowed[keycode] = False
                     self._events.put("decline_question")
+                    return True
+                option = _DIGITS.get(keycode, 0)
+                if (
+                    option
+                    and not autorepeat
+                    and not flags & _SHORTCUT_FLAGS
+                    and not self.recording
+                    and option <= self.offers()
+                    # In the middle of typing, a digit is part of that.
+                    and time.monotonic() - self._typed_at >= TYPING_SECONDS
+                ):
+                    # One of the answers a coding agent's question offers.
+                    self._swallowed[keycode] = False
+                    self._events.put(f"answer_{option}")
                     return True
                 if (
                     not autorepeat
@@ -637,12 +667,14 @@ class MacHotkeyListener(HotkeyListener):
                 self._queue(KEY_RELEASE, keycode)
 
     def _queue(self, kind: str, keycode: int) -> None:
-        name = mac_key_name(keycode)
+        name, when = mac_key_name(keycode), self._moment()
         if kind == KEY_PRESS:
             self._down_tokens.update((name, f"keycode:{keycode}"))
+            if keycode not in _MODIFIER_GENERIC_FLAGS:
+                self._typed_at = when
         else:
             self._down_tokens.difference_update((name, f"keycode:{keycode}"))
-        self._events.put(KeyEvent(kind, name, self._moment(), keycode))
+        self._events.put(KeyEvent(kind, name, when, keycode))
 
     def _moment(self) -> float:
         """When the key moved that is being read, or now for what no event told."""
@@ -777,6 +809,8 @@ class MacHotkeyListener(HotkeyListener):
         letter = keylayout.current.letter(keycode) or ""
         if letter and letter == self._pause_letter:
             return "toggle_pause" if self.pausable() else None
+        if letter and letter == self._agent_letter:
+            return NEXT_AGENT if self.agents_wait() else None
         return self._shortcuts.get(letter)
 
     def _as_copy(self, keycode: int, flags: int) -> int:

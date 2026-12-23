@@ -182,7 +182,7 @@ def test_every_state_fits_and_keeps_its_parts_inside() -> None:
             continue
         laid = layout(state)
         widest = {
-            **dict.fromkeys(("held", "fixed", "choose", "reading"), lp.HELD_MAX_WIDTH),
+            **dict.fromkeys(("held", "fixed", "choose", "reading", "agent"), lp.HELD_MAX_WIDTH),
             "fixing": lp.WORDS_MAX_WIDTH,
         }.get(state["kind"], lp.MAX_WIDTH)
         assert lp.MIN_WIDTH <= laid.width <= widest

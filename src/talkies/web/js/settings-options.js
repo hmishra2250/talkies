@@ -115,6 +115,7 @@ const OPTIONS = {
   pause_key: ["Pause key", "With Control and Command, pauses a hands-free dictation, a voice note or a meeting, and goes on with it", [["", "None"], ..."abdefghijknopqrstuwxyz".split("").map((k) => [k, `⌃⌘${k.toUpperCase()}`])]],
   // Without the letters that Talkies or macOS has with these keys (panel.py TAKEN).
   panel_key: ["Find what you said, from any app", "Pressed with ⌃⌘, opens a small panel over the app you’re in", [["", "None"], ..."abeghijknoprstuwxyz".split("").map((k) => [k, `⌃⌘${k.toUpperCase()}`])]],
+  agent_key: ["Key to the agent that waits", "With Control and Command, goes to the coding agent waiting longest, then the next", [["", "None"], ..."abdefghijknopqrstuwxyz".split("").map((k) => [k, `⌃⌘${k.toUpperCase()}`])], "Your agent tells Talkies through a hook you add to it once: “Hear that it waits” in the guide to coding agents (docs/agent-loop.md). While none waits, the key is left to the app you’re in."],
   talk_button: ["Talk with a mouse button", "Held as the talk key is; both work", [["off", "None"], ["back", "Back button"], ["forward", "Forward button"]]],
   correct_key: ["Correct the last dictation", "Held with the talk key: say the right word, and only that is changed", [["shift", "Shift"], ["control", "Control"], ["alt", "Alt"], ["super", "Super"], ["off", "Off"]]],
   read_key: ["Shortcut", "Reads the text you selected, or your last dictation. Press it again to stop", ""],

@@ -355,6 +355,7 @@ def quiet() -> None:
 
     from talkies import (
         answerers,
+        apps,
         capture,
         daemon,
         first_run,
@@ -370,6 +371,7 @@ def quiet() -> None:
         ocr,
         readback,
         takeout,
+        terminals,
         while_talking,
     )
     from talkies.audio import AudioError
@@ -419,6 +421,11 @@ def quiet() -> None:
 
     macos_pasteboard._general = no_clipboard
     while_talking.start = lambda *_args: None
+
+    # No window of this computer comes forward, and no terminal is asked for its tabs.
+    apps._mac_forward = lambda _target: None
+    terminals.Terminals.reach = lambda *_args: terminals.Reached(terminals.NO_WINDOW)
+    terminals.Terminals.put_back = lambda *_args: None
 
     # Nothing of this computer is opened, muted, restarted or asked for its permission.
     begin = subprocess.Popen.__init__

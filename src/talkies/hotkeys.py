@@ -856,6 +856,10 @@ class HotkeyListener:
         self._told = ""
         # Whether a coding agent's question is up, which Esc declines on the Mac (questions.py).
         self.question_up: Callable[[], bool] = lambda: False
+        # How many options it has to choose from: that many digits are its answers (Mac).
+        self.offers: Callable[[], int] = lambda: 0
+        # Whether a coding agent waits, so that the key that goes there is Talkies' (Mac).
+        self.agents_wait: Callable[[], bool] = lambda: False
         # Whether a dictation waits on the pill to be pasted, which Esc leaves in History (Mac).
         self.held_up: Callable[[], bool] = lambda: False
         # Whether what is being recorded can be paused, so that the pause key is Talkies' (Mac);

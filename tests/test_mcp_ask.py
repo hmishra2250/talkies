@@ -114,6 +114,42 @@ def test_the_answer_is_the_tools_result() -> None:
     assert all(request["id"] == 4 for request in daemon.requests[1:])
 
 
+def _ask_with(made: mcp.Server, options: Any) -> dict[str, Any]:
+    arguments = {"question": QUESTION, "options": options}
+    return made.call_tool({"name": mcp.ASK, "arguments": arguments})
+
+
+def test_options_go_with_the_question_and_the_one_chosen_comes_back() -> None:
+    chosen = state("answered", answer="Keep both", option=2, pressed=True)
+    daemon = Daemon(chosen)
+    result = _ask_with(server(daemon, "cursor-vscode"), ["Rename it", " Keep  both "])
+    assert daemon.requests[0]["options"] == ["Rename it", "Keep both"]
+    assert said(result).startswith("The user chose: Keep both")
+    assert "Option 2 of yours" in said(result) and "not approval" in said(result)
+    assert result["structuredContent"]["option"] == 2
+    spoken = Daemon(state("answered", answer="Keep both", option=2))
+    text = said(_ask_with(server(spoken), ["Rename it", "Keep both"]))
+    assert text.startswith("The user answered by voice: Keep both") and "misheard" in text
+    own = Daemon(state("answered", answer="Neither"))
+    assert "Option" not in said(_ask_with(server(own), ["Rename it", "Keep both"]))
+
+
+@pytest.mark.parametrize("options", ["Keep both", ["One"], ["a"] * 2, ["a", 7], list("abcde")])
+def test_options_that_make_no_choice_are_said_to_the_agent(options) -> None:
+    daemon = Daemon()
+    result = _ask_with(server(daemon), options)
+    assert result["isError"] is True and daemon.requests == []
+
+
+def test_the_tool_says_how_options_work_and_that_they_never_approve() -> None:
+    (tool,) = mcp.ASK_TOOLS
+    offered = tool["inputSchema"]["properties"]["options"]
+    assert (offered["minItems"], offered["maxItems"]) == (2, questions.MAX_OPTIONS)
+    assert "options" in tool["description"] and "digit" in tool["description"]
+    assert "Not for approval" in offered["description"]
+    assert tool["inputSchema"]["required"] == ["question"]
+
+
 def test_a_client_given_text_alone_gets_the_answer_in_it() -> None:
     result = ask(server(Daemon(state("answered", answer="Port 8080")), "claude-code"))
     assert "Port 8080" in said(result) and "structuredContent" not in result

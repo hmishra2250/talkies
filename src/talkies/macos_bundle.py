@@ -51,7 +51,10 @@ def default_app_path() -> Path:
 # The relocatable app (scripts/package-macos.sh): its own Python and helper tools inside it.
 BUNDLED_PYTHON_DIR = "Contents/Resources/python"
 HELPERS_DIR = "Contents/Helpers"
-APPLE_EVENTS_USAGE = "Talkies mutes and restores the Mac's sound output while you dictate."
+APPLE_EVENTS_USAGE = (
+    "Talkies picks the terminal tab of a coding agent that waits for you, when you ask to go "
+    "there, and mutes and restores the Mac's sound output while you dictate."
+)
 AUDIO_CAPTURE_USAGE = (
     "Talkies records the other side of a meeting from what this Mac plays, when you start a "
     "meeting recording."
@@ -128,6 +131,7 @@ def info_plist(
         "NSHighResolutionCapable": True,
         "NSMicrophoneUsageDescription": MICROPHONE_USAGE,
         "NSAudioCaptureUsageDescription": AUDIO_CAPTURE_USAGE,
+        "NSAppleEventsUsageDescription": APPLE_EVENTS_USAGE,
         # macOS 14+ asks for full access; the older key is for macOS 13.
         "NSCalendarsFullAccessUsageDescription": CALENDARS_USAGE,
         "NSCalendarsUsageDescription": CALENDARS_USAGE,
@@ -418,7 +422,6 @@ def assemble_bundled_app(
     source = launcher_source(python, in_bundle=True)
     plist = info_plist(version=version, python=python)
     plist["LSMinimumSystemVersion"] = min_macos
-    plist["NSAppleEventsUsageDescription"] = APPLE_EVENTS_USAGE
     if build:
         plist["TalkiesBuild"] = build
     if build_number:

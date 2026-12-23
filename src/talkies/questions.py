@@ -12,9 +12,15 @@ Talkies knows somebody still wants the answer. When they stop (the agent was clo
 was stopped) the question goes away by itself, so the talk key is never left pointing at an
 agent that has gone.
 
+A question may offer up to four options to choose from. The card numbers them, and one is chosen
+by its digit, by a click, or by saying its number or its words. Anything else that is said is the
+answer as it was said: Talkies never takes "yes" for one of the options.
+
     waiting ──talk key──▶ answering ──words──▶ answered
        │                      └──cancelled, nothing heard, taken back──▶ no answer
        └──declined, out of time, the agent went, a meeting began──▶ no answer
+
+       └──a digit, or a click on an option──▶ answered
 
 Four places use it: ``TalkiesService.start`` takes the question the new dictation answers,
 ``finishing.deliver`` hands the words over, ``TalkiesService.stop`` ends a question whose
@@ -24,6 +30,7 @@ recording had none, and the pill and Esc decline.
 from __future__ import annotations
 
 import logging
+import re
 import threading
 import time
 from collections.abc import Callable
@@ -31,6 +38,7 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 from . import outbound
+from .fold import fold
 from .platform import IS_MACOS
 
 if TYPE_CHECKING:
@@ -46,6 +54,8 @@ NAME_CHARS = 40  # of the agent's name, and its folder's
 READ_SECONDS = 1.0
 LOST_SECONDS = 6.0  # not asked after for this long: nobody is waiting any more
 KEPT_SECONDS = 600.0  # an answer that came after its agent had to stop waiting
+MAX_OPTIONS = 4
+OPTION_CHARS = 40  # one line of the card
 
 WAITING, ANSWERING, ANSWERED, NO_ANSWER = "waiting", "answering", "answered", "no_answer"
 
@@ -63,7 +73,8 @@ WITHDRAWN = "withdrawn"  # the agent stopped waiting
 # progress of a write-up going on by itself.
 _GIVES_WAY = frozenset({"", "work", "live", "handsfree"})
 
-COMMANDS = frozenset({"ask_by_voice", "voice_answer", "decline_question"})
+CHOOSE = {f"answer_{number}": number for number in range(1, MAX_OPTIONS + 1)}
+COMMANDS = frozenset({"ask_by_voice", "voice_answer", "decline_question", *CHOOSE})
 ASK_OFF = (
     "The user hasn't let assistants ask questions by voice. They can turn on Settings › "
     "Connections › “Lets AI assistants ask you a question by voice”."
@@ -80,7 +91,10 @@ class Question:
     asked_after: float  # when its asker last did (monotonic)
     state: str = WAITING
     reason: str = ""  # one of the reasons above, when there is no answer
+    options: tuple[str, ...] = ()
     answer: str = ""
+    option: int = 0  # the one chosen, from 1; 0: they answered in their own words
+    spoken: bool = True  # else it was chosen by its key, or by a click
     words_missing: bool = False  # of the answer, maybe: the microphone went as it was spoken
     shown_at: float | None = None  # when the pill last put it up
     left: bool = False  # its asker ran out of time and comes back for the answer
@@ -97,6 +111,8 @@ class Question:
             "state": self.state,
             "reason": self.reason or None,
             "answer": self.answer if self.state == ANSWERED else None,
+            **({"option": self.option} if self.option and self.state == ANSWERED else {}),
+            **({} if self.spoken else {"pressed": True}),
             **({"words_missing": True} if self.words_missing else {}),
         }
 
@@ -134,6 +150,8 @@ class Questions:
 
         if command == "decline_question":
             return {"ok": self.decline()}
+        if command in CHOOSE:
+            return {"ok": self.choose(CHOOSE[command])}
         if self._service.config.behavior.mcp_ask_by_voice is not True:
             # Turned off while a question was up, too. A quoted "false" is not true.
             self._end_current(WITHDRAWN)
@@ -142,11 +160,16 @@ class Questions:
             text = " ".join(str(request.get("question") or "").split())
             if not text or len(text) > QUESTION_CHARS:
                 return {"ok": False, "error": f"A question is 1 to {QUESTION_CHARS} characters"}
+            try:
+                offered = options(request.get("options"))
+            except ValueError as exc:
+                return {"ok": False, "error": str(exc)}
             return self.ask(
                 text,
                 _short(request.get("agent")) or "An assistant",
                 str(request.get("asker") or ""),
                 place=_short(request.get("place")),
+                offered=offered,
             )
         try:
             number = int(request.get("id") or 0)
@@ -158,7 +181,15 @@ class Questions:
             withdraw=request.get("withdraw") is True,
         )
 
-    def ask(self, text: str, agent: str, asker: str, *, place: str = "") -> dict[str, Any]:
+    def ask(
+        self,
+        text: str,
+        agent: str,
+        asker: str,
+        *,
+        place: str = "",
+        offered: tuple[str, ...] = (),
+    ) -> dict[str, Any]:
         """Put a question to the user. The same one again from the same agent is the one it asked
         before, so an answer given just after it ran out of time isn't lost."""
 
@@ -166,7 +197,8 @@ class Questions:
             now = self._clock()
             self.tick()
             for question in (self._current, *self._ended.values()):
-                if question and (question.text, question.asker) == (text, asker):
+                same = question and (question.text, question.asker) == (text, asker)
+                if question and same and question.options == offered:
                     question.left, question.asked_after = False, now
                     return self._told(question)
             if self._current is not None:
@@ -176,7 +208,7 @@ class Questions:
             if not self._service.model_ready():
                 return self._refused(NO_MODEL)
             self._numbers += 1
-            self._current = Question(self._numbers, text, agent, place, asker, now)
+            self._current = Question(self._numbers, text, agent, place, asker, now, options=offered)
             LOG.info("Question %d asked by %s (%d characters)", self._numbers, agent, len(text))
             self._show()
             return self._current.as_dict()
@@ -258,6 +290,26 @@ class Questions:
         kind = self._on_pill()
         return kind == "question" or (not kind and not self._pill_running())
 
+    def offers(self) -> int:
+        """How many options the question on the card has to choose from now: as many digits are
+        answers to it, for as long. Takes no lock, as ``up``."""
+
+        question = self._current
+        return len(question.options) if question is not None and self.up() else 0
+
+    def choose(self, number: int) -> bool:
+        """An option by its key, or by a click on it; whether there was one to choose."""
+
+        with self._lock:
+            question = self._current
+            if question is None or not 1 <= number <= self.offers():
+                return False
+            question.option, question.spoken = number, False
+            question.state = ANSWERING
+            self.answer(question, question.options[number - 1])
+            self._publish(outcome(question))
+            return question.state == ANSWERED
+
     def take(self) -> Question | None:
         """The question a dictation starting now answers, if any."""
 
@@ -289,6 +341,9 @@ class Questions:
                 given = False  # turned off since it was asked: the words stay in History
                 self._end(question, WITHDRAWN)
             if given:
+                question.option = question.option or option_said(words, question.options)
+                if question.option:
+                    words = question.options[question.option - 1]
                 question.answer, question.words_missing = words, words_missing
                 self._end(question, "")
         return {
@@ -353,20 +408,78 @@ class Questions:
             return  # it is up, or a result is that hides by itself in a moment
         if not running and question.shown_at is not None:
             return
-        self._publish(card(question, self._how()))
+        self._publish(card(question, self._how(len(question.options))))
         if not running:
             self._notify(asks(question), question.text, urgency="normal")
         question.shown_at = self._clock()
 
-    def _how(self) -> str:
+    def _how(self, offered: int) -> str:
         return how_to_answer(
             self._service.config.behavior.hold_key,
+            offered=offered,
             listening=self._service.hotkeys is not None,
         )
 
 
 def _short(name: Any) -> str:
     return " ".join(str(name or "").split())[:NAME_CHARS]
+
+
+def options(given: Any) -> tuple[str, ...]:
+    """The options an agent offers, as the card shows them; ValueError when it can't."""
+
+    if given is None or given == []:
+        return ()
+    if not isinstance(given, list) or not all(isinstance(one, str) for one in given):
+        raise ValueError("options is a list of texts")
+    found = tuple(" ".join(one.split()) for one in given)
+    if not 2 <= len(found) <= MAX_OPTIONS:
+        raise ValueError(f"A question offers 2 to {MAX_OPTIONS} options, or none")
+    if not all(1 <= len(one) <= OPTION_CHARS for one in found):
+        raise ValueError(f"An option is 1 to {OPTION_CHARS} characters")
+    if len({_bare(one) for one in found}) < len(found):
+        raise ValueError("Two options are the same")
+    return found
+
+
+_PLACES = {
+    **{"1": 1, "one": 1, "2": 2, "two": 2, "to": 2, "too": 2},  # "two", as it can be heard
+    **{"3": 3, "three": 3, "4": 4, "four": 4},
+}
+_ORDER = {
+    **{"first": 1, "1st": 1, "second": 2, "2nd": 2},
+    **{"third": 3, "3rd": 3, "fourth": 4, "4th": 4},
+}
+_COUNTS = re.compile(
+    r"\d|\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|twenty|fifty|hundred)\b"
+)
+
+
+def _bare(words: str) -> str:
+    """Words as they are compared: no capitals, and no punctuation around a word. "C++" and "C#"
+    stay two things, as do two Hindi words that differ in a vowel sign."""
+
+    apart = re.sub(r"(?<=\w)-(?=\w)", " ", fold(words))
+    return " ".join(filter(None, (word.strip(".,!?;:…।\"'“”‘’()") for word in apart.split())))
+
+
+def option_said(words: str, offered: tuple[str, ...]) -> int:
+    """The option ``words`` choose, from 1, when they are its own words or its number and nothing
+    more; 0 for anything else, which the agent gets as it was said. Where the options are
+    numbers themselves ("3", "5", "10"), "three" is never the third."""
+
+    said = _bare(words)
+    bare = [_bare(option) for option in offered]
+    if said in bare:
+        return bare.index(said) + 1
+    number = 0
+    if found := re.fullmatch(r"(?:the )?(\w+)(?: (?:one|option))?", said):
+        number = _ORDER.get(found[1], 0)
+    if not number and (found := re.fullmatch(r"option (\w+)", said)):
+        number = _PLACES.get(found[1], 0)
+    if not number and not any(_COUNTS.search(option) for option in bare):
+        number = _PLACES.get(said.removeprefix("number "), 0)
+    return number if number <= len(offered) else 0
 
 
 def asks(question: Question) -> str:
@@ -382,22 +495,29 @@ def card(question: Question, how: str) -> dict[str, Any]:
         "detail": asks(question),
         "hint": how,
         "action": "decline_question",
+        **({"options": list(question.options)} if question.options else {}),
     }
 
 
-def how_to_answer(hold_key: str | None, *, listening: bool, mac: bool = IS_MACOS) -> str:
-    """The line under a question. Linux never takes Esc from the app in front, so there it is
-    the Decline button alone."""
+def how_to_answer(
+    hold_key: str | None, *, listening: bool, offered: int = 0, mac: bool = IS_MACOS
+) -> str:
+    """The line under a question. Linux never takes Esc or a digit from the app in front, so
+    there it is the Decline button alone, and a click for an option."""
 
     if not listening:
-        return "Start a dictation to answer"
+        return "Click one to answer" if offered else "Start a dictation to answer"
     if mac:
         from .macos_app import key_label
 
-        return f"Hold {key_label(hold_key)} to answer, Esc to decline"
+        key = key_label(hold_key)
+        if offered:
+            return f"1 to {offered}, or hold {key} to say it, Esc to decline"
+        return f"Hold {key} to answer, Esc to decline"
     from .linux_tray import linux_key_label
 
-    return f"Hold {linux_key_label(hold_key)} to answer"
+    key = linux_key_label(hold_key)
+    return f"Click one, or hold {key} to say it" if offered else f"Hold {key} to answer"
 
 
 def outcome(question: Question) -> dict[str, Any]:
@@ -405,11 +525,12 @@ def outcome(question: Question) -> dict[str, Any]:
 
     if question.state == ANSWERED:
         missing = {"detail": "Words may be missing"} if question.words_missing else {}
-        return {"kind": "done", "message": f"Answered {question.agent}", **missing}
+        what = f"“{question.answer}”" if question.option else question.agent
+        return {"kind": "done", "message": f"Answered {what}", **missing}
     return {
         "kind": "quiet",
         "message": f"{question.agent} stopped waiting",
-        "detail": "Saved in history",
+        **({"detail": "Saved in history"} if question.spoken else {}),
     }
 
 

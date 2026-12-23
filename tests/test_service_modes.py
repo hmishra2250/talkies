@@ -546,6 +546,26 @@ def test_a_shortcut_taken_in_config_toml_is_left_out(talkies) -> None:
     assert given == [{"Spanish": "F8", "mode:B": "F9"}]
 
 
+def test_a_shortcut_from_before_the_agents_key_keeps_working(talkies, monkeypatch) -> None:
+    monkeypatch.setattr("talkies.daemon.IS_MACOS", True)
+    monkeypatch.setattr("talkies.macos.mac_knows_key", lambda _key: True)
+    given = _keys(talkies)
+    talkies.config.behavior.read_key = ""  # Read aloud has a shortcut of its own here
+    talkies.config.named_transforms = {"Spanish": "Translate to Spanish"}
+    talkies.config.transform_keys = {"Spanish": "Control+Super+j"}
+    talkies._apply_transform_keys()
+    assert given[-1] == {"Spanish": "Control+Super+j"} and talkies.agent_letter() == ""
+    talkies.config.transform_keys = {}
+    talkies.config.modes = {"Exact": {"key": "Control+Super+j"}}
+    talkies._apply_transform_keys()
+    assert given[-1] == {"mode:Exact": "Control+Super+j"} and talkies.agent_letter() == ""
+    # Once it is free it is Talkies' own, and a new shortcut can't take it unnoticed.
+    talkies.config.modes = {}
+    assert talkies.agent_letter() == "j"
+    refused = _set(talkies, "Mine", key="Control+Super+j")
+    assert not refused["ok"] and "Go to the agent that waits" in refused["error"]
+
+
 def test_a_modes_shortcut_held_dictates_and_tapped_picks(monkeypatch) -> None:
     from talkies import daemon
     from talkies.config import Config

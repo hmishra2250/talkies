@@ -75,6 +75,18 @@ class Processes(Protocol):
 
     def children(self, pid: int) -> Iterable[Process]: ...
 
+    def one(self, pid: int) -> Process | None:
+        """A running program; None when it has ended."""
+        ...
+
+    def started(self, pid: int) -> float:
+        """When it began, which tells it from a later one given its number; 0.0 if not known."""
+        ...
+
+    def command(self, pid: int) -> tuple[str, list[str]]:
+        """The file it was started from, and its arguments; ("", []) when they can't be read."""
+        ...
+
     def servers(self, name: str) -> Iterable[int]:
         """The user's processes whose name begins so."""
         ...
@@ -391,17 +403,31 @@ class LinuxProcesses(_Tmux):
         for entry in os.listdir(self.proc):
             if not entry.isdigit():
                 continue
-            try:
-                line = (self.proc / entry / "stat").read_text(encoding="utf-8", errors="replace")
-            except OSError:
-                continue
-            # The name stands in brackets and may have spaces and brackets of its own.
-            start, _, rest = line.partition("(")
-            name, _, rest = rest.rpartition(")")
-            fields = rest.split()
-            parent, group, device, front = (int(fields[at]) for at in (1, 2, 4, 5))
-            found.append(Process(int(start), parent, name, _pts(device), 0 < front == group))
+            if process := self.one(int(entry)):
+                found.append(process)
         return found
+
+    def _stat(self, pid: int) -> tuple[str, list[str]]:
+        """A program's name, and what the system says of it after that."""
+
+        try:
+            line = (self.proc / str(pid) / "stat").read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return "", []
+        # The name stands in brackets and may have spaces and brackets of its own.
+        name, _, rest = line.partition("(")[2].rpartition(")")
+        return name, rest.split()
+
+    def one(self, pid: int) -> Process | None:
+        name, fields = self._stat(pid)
+        if not fields or fields[0] == "Z":  # ended, and its parent hasn't noticed yet
+            return None
+        parent, group, device, front = (int(fields[at]) for at in (1, 2, 4, 5))
+        return Process(pid, parent, name, _pts(device), 0 < front == group)
+
+    def started(self, pid: int) -> float:
+        _name, fields = self._stat(pid)
+        return float(fields[19]) if len(fields) > 19 else 0.0
 
     def directory(self, pid: int) -> Path | None:
         with contextlib.suppress(OSError):
@@ -470,10 +496,10 @@ class MacProcesses(_Tmux):
         )
 
     def children(self, pid: int) -> Iterable[Process]:
-        return [child for one in self._list("proc_listchildpids", pid) if (child := self._one(one))]
+        return [child for one in self._list("proc_listchildpids", pid) if (child := self.one(one))]
 
     def servers(self, name: str) -> Iterable[int]:
-        found = filter(None, map(self._one, self._list("proc_listallpids")))
+        found = filter(None, map(self.one, self._list("proc_listallpids")))
         return [process.pid for process in found if process.name.startswith(name)]
 
     def _list(self, function: str, *arguments: int) -> list[int]:
@@ -482,7 +508,12 @@ class MacProcesses(_Tmux):
         count = ask(*arguments, pids, ctypes.sizeof(pids))
         return [pid for pid in pids[: max(count, 0)] if pid > 0]
 
-    def _one(self, pid: int) -> Process | None:
+    def started(self, pid: int) -> float:
+        full = _FullInfo()
+        known = self._info(pid, _FULL, full)
+        return full.started[0] + full.started[1] / 1e6 if known else 0.0
+
+    def one(self, pid: int) -> Process | None:
         full, short = _FullInfo(), _ShortInfo()
         if self._info(pid, _FULL, full):
             name = (full.name or full.short_name).decode("utf-8", "replace")

@@ -44,7 +44,11 @@ TAKEN = {
     "d": "looks up a word",
 }
 KEY_NAME = "Find what you said"
-LETTERS = {"panel_key": "opens the panel of what you said", "pause_key": "pauses a recording"}
+LETTERS = {
+    "panel_key": "opens the panel of what you said",
+    "pause_key": "pauses a recording",
+    "agent_key": "goes to the agent that waits",
+}
 
 PASSWORD = "What’s typed there is hidden, as a password is"
 MOVED = "The keyboard had moved"

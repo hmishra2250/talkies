@@ -268,6 +268,9 @@ class BehaviorConfig:
     # On a Mac, this key pressed with Control and Command opens the panel of what was said last over
     # any app (panel.py). Empty turns it off.
     panel_key: str = "k"
+    # On a Mac, Control and Command with this key go to the coding agent that has waited longest,
+    # while one waits (agents.py). Empty for none.
+    agent_key: str = "j"
     # A mouse's side button that talks as the hold key does, beside it: "back", "forward" or
     # "off" (hotkeys.TALK_BUTTONS). The app in front doesn't get the click, except on Wayland.
     talk_button: str = "off"
@@ -446,6 +449,7 @@ TEXTS: dict[str, int] = {
     "read_key": 60,
     "read_voice": 200,
     "panel_key": 1,
+    "agent_key": 1,
     "initial_prompt": 1000,
     "default_mode": 40,
 }
@@ -733,6 +737,8 @@ note_key = "n"
 pause_key = "p"
 # On a Mac, Control, Command and this key open the panel of what you said last ("" for none).
 panel_key = "k"
+# On a Mac, Control + Command + this key goes to the coding agent waiting longest ("" for none).
+agent_key = "j"
 # A mouse's side button that talks as the hold key does: "back", "forward" or "off".
 talk_button = "off"
 # With this key held too, the hold key corrects the last dictation: say the right word, and only

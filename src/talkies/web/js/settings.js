@@ -79,7 +79,7 @@ const PANE_GROUPS = {
   },
   rewriting: (c) => [editGroup(c.settings), styleGroup(c.settings), rewriteGroup(c.settings), transformsGroup(c.settings)],
   keys: (c) => [
-    ["", [...talkKeyRows(c.service), ...c.sw("keys"), ...c.opt("correct_key", ...(mac() ? ["note_key", "panel_key", "pause_key", "talk_button"] : ["talk_button"]))]],
+    ["", [...talkKeyRows(c.service), ...c.sw("keys"), ...c.opt("correct_key", ...(mac() ? ["note_key", "panel_key", "pause_key", "agent_key", "talk_button"] : ["talk_button"]))]],
     readAloudGroup(c.options),
   ],
   meetings: (c) => [

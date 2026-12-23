@@ -114,7 +114,7 @@ def test_an_answer_is_pasted_without_the_marks_of_its_sources(desk) -> None:
 
 def test_the_key_leaves_alone_what_has_its_keys_already(desk) -> None:
     assert desk.panel.key == "k"
-    assert desk.panel.checked_key("J") == "j" and desk.panel.checked_key("") == ""
+    assert desk.panel.checked_key("B") == "b" and desk.panel.checked_key("") == ""
     for taken in panel.TAKEN:
         with pytest.raises(ValueError, match="already"):
             desk.panel.checked_key(taken)
@@ -122,6 +122,8 @@ def test_the_key_leaves_alone_what_has_its_keys_already(desk) -> None:
         desk.panel.checked_key("!")
     with pytest.raises(ValueError, match="⌃⌘P already pauses a recording"):
         desk.panel.checked_key("p")
+    with pytest.raises(ValueError, match="⌃⌘J already goes to the agent"):
+        desk.panel.checked_key("j")
     # A transform had these keys before there was a panel: they stay its own.
     desk.config.transform_keys["polish"] = "Control+Super+k"
     assert desk.panel.key == ""

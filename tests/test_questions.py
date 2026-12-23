@@ -553,3 +553,101 @@ def test_turned_off_while_the_answer_is_transcribed_the_agent_gets_no_words(
     row, metadata = last_row(talkies)
     assert row["text"].startswith("Keep both")  # the user's own, in History
     assert metadata["answered_question"]["given"] is False
+
+
+# ---- options to choose from ------------------------------------------------------------------
+
+OPTIONS = ["Rename it", "Keep both columns", "Ask Priya"]
+
+
+def test_the_card_numbers_the_options_and_a_digit_chooses_one(talkies, pill) -> None:
+    asked = ask(talkies, options=OPTIONS)
+    assert pill.states[-1]["options"] == OPTIONS
+    how = questions.how_to_answer("Fn", listening=True, offered=3, mac=True)
+    assert how == "1 to 3, or hold fn to say it, Esc to decline"
+    assert "Click one" in questions.how_to_answer("Control_R", listening=True, offered=3, mac=False)
+    assert talkies.questions.offers() == 0  # just shown: that digit was meant for something else
+    assert talkies.handle({"command": "answer_2"}) == {"ok": False}
+    pill.now += 2
+    assert talkies.questions.offers() == 3
+    assert talkies.handle({"command": "answer_4"}) == {"ok": False}
+    assert talkies.handle({"command": "answer_2"}) == {"ok": True}
+    assert pill.states[-1]["message"] == "Answered “Keep both columns”"
+    assert talkies.questions.offers() == 0
+    heard = after(talkies, asked)
+    assert (heard["state"], heard["answer"], heard["option"]) == ("answered", OPTIONS[1], 2)
+    assert heard["pressed"] is True
+    assert talkies.active is None and talkies.store.recent(limit=1) == []  # nothing was said
+
+
+def test_a_question_without_options_has_no_digits(talkies, pill) -> None:
+    read(talkies, pill)
+    assert talkies.questions.offers() == 0 and "options" not in pill.states[-1]
+    assert talkies.handle({"command": "answer_1"}) == {"ok": False}
+    assert talkies.questions.waiting
+
+
+@pytest.mark.parametrize(
+    ("said", "answer", "option"),
+    [
+        ("Keep both columns.", "Keep both columns", 2),
+        ("Two.", "Keep both columns", 2),
+        ("yes", "yes", None),  # to whichever: only what was said
+        ("Keep both columns, but rename the old one", None, None),
+    ],
+)
+def test_an_option_can_be_said(talkies, pill, said, answer, option) -> None:
+    asked = read(talkies, pill, options=OPTIONS)
+    done = dictate(talkies, said)
+    heard = after(talkies, asked)
+    assert heard["answer"] == (answer or said) and heard.get("option") == option
+    assert "pressed" not in heard
+    assert last_row(talkies)[0]["text"] == said  # History has the words as they were said
+    assert done["ok"]
+
+
+@pytest.mark.parametrize(
+    ("said", "offered", "option"),
+    [
+        *((said, OPTIONS, 1) for said in ("1", "one", "The first one", "option one", "Number 1.")),
+        *((said, OPTIONS, 3) for said in ("three", "third", "the third option", "ASK PRIYA!")),
+        *((said, OPTIONS, 0) for said in ("four", "option 4", "", "...", "no", "one or two")),
+        *((said, OPTIONS, 0) for said in ("rename", "the first one, but later", "both")),
+        # Options that are numbers: "three" is what it says, and not the third.
+        *(("three", offered, 0) for offered in (["5", "10", "15"], ["Ten retries", "Two", "None"])),
+        *(("3", ["3", "5", "10"], 1), ("option three", ["3", "5", "10"], 3)),
+        *(("ten", ["Three", "Five", "Ten"], 3), ("the second", ["3", "5"], 2)),
+        *(("c++", ["C#", "C++"], 2), ("c", ["C#", "C++"], 0)),
+        *(("हाँ", ["हों", "हाँ"], 2), ("का", ["की", "के"], 0)),
+        ("opt in", ["Opt-in", "Opt-out"], 1),
+    ],
+)
+def test_which_option_words_choose(said, offered, option) -> None:
+    assert questions.option_said(said, tuple(offered)) == option
+
+
+@pytest.mark.parametrize(
+    "offered",
+    [
+        *("Keep both", ["Only one"], ["a", "b", "c", "d", "e"], ["a", ""], ["a", 7], {"a": "b"}),
+        *(["Same", "same."], ["a", "x" * (questions.OPTION_CHARS + 1)]),
+    ],
+)
+def test_options_that_make_no_choice_are_refused(talkies, pill, offered) -> None:
+    refused = ask(talkies, options=offered)
+    assert refused["ok"] is False and refused["error"] and pill.states == []
+
+
+def test_other_options_make_another_question(talkies, pill) -> None:
+    asked = ask(talkies, options=OPTIONS)
+    assert ask(talkies, options=OPTIONS)["id"] == asked["id"]
+    assert ask(talkies, options=OPTIONS[:2])["reason"] == "busy"
+
+
+def test_a_digit_after_asking_was_turned_off_gives_nothing(talkies, pill) -> None:
+    asked = read(talkies, pill, options=OPTIONS)
+    talkies.config.behavior.mcp_ask_by_voice = False
+    assert talkies.handle({"command": "answer_1"}) == {"ok": False}
+    talkies.config.behavior.mcp_ask_by_voice = True
+    heard = after(talkies, asked)
+    assert heard["state"] == "no_answer" and heard["answer"] is None and "option" not in heard

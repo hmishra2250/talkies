@@ -2,6 +2,7 @@
 
 import io
 import json
+import os
 from typing import Any
 
 import pytest
@@ -24,11 +25,47 @@ def shown(event: Any, *, argument: bool = False) -> list[tuple[str, str]]:
     def show(summary: str, body: str) -> None:
         calls.append((summary, body))
 
+    how = {"show": show, "tell": lambda _message: None}
     if argument:
-        assert agent_waiting.run(text, show=show) == 0
+        assert agent_waiting.run(text, **how) == 0
     else:
-        assert agent_waiting.run(stdin=io.StringIO(text), show=show) == 0
+        assert agent_waiting.run(stdin=io.StringIO(text), **how) == 0
     return calls
+
+
+def test_a_running_talkies_is_told_who_waits_and_nothing_the_agent_said(monkeypatch) -> None:
+    told: list[dict] = []
+    monkeypatch.setenv("TMUX", "/private/tmp/tmux-501/default,4242,0")
+    event = {**CLAUDE, "transcript_path": "/Users/you/.claude/projects/x/abc.jsonl"}
+    text = json.dumps(event)
+    assert agent_waiting.run(text, show=lambda *_words: None, tell=told.append) == 0
+    assert told == [
+        {
+            "command": "agent_waits",
+            "agent": "Claude Code",
+            "why": "needs your permission",
+            "folder": "importer",
+            "pid": os.getpid(),
+            "tmux": "/private/tmp/tmux-501/default,4242,0",
+            "session": "/Users/you/.claude/projects/x/abc.jsonl",
+        }
+    ]
+
+
+def test_without_a_running_talkies_the_notification_still_comes(capsys) -> None:
+    said: list[tuple[str, str]] = []
+
+    def show(*words: str) -> None:
+        said.append(words)
+
+    assert agent_waiting.run(json.dumps(CLAUDE), show=show) == 0  # nothing listens in a test
+
+    def broken(_message: dict) -> None:
+        raise OSError("no")
+
+    assert agent_waiting.run(json.dumps(CLAUDE), show=show, tell=broken) == 0
+    assert said == [("Claude Code needs your permission", "importer")] * 2
+    assert capsys.readouterr().out == ""
 
 
 def test_claude_code_says_why_it_waits() -> None:

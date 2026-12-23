@@ -517,7 +517,8 @@ def _read_actions(handle: OverlayHandle) -> None:
 #                 question: a coding agent's, drawn as a card in its place (question_card.py);
 #                 recall: an earlier dictation, stepped back to, on another (stepback.py; Mac only);
 #                 fixing | fixed | choose: correcting the last dictation (second_pill.py);
-#                 reading: something read aloud, a player in its place (reader_card.py)
+#                 reading: something read aloud, a player in its place (reader_card.py);
+#                 agent: the coding agent the user has been taken to, and why it waits (agents.py)
 #   status        the older coarse state (recording | transcribing | ready | cancelled | hidden);
 #                 "hidden" hides the overlay whatever the kind
 #   message       the bold label ("Listening", "42 words", "Didn't catch that")
@@ -532,6 +533,7 @@ def _read_actions(handle: OverlayHandle) -> None:
 #   started_at    epoch seconds when the recording began (live kinds), else 0.0
 #   key           the shortcut that does what the button does (paused only, where there is one)
 #   hint          how to answer (question only); its message is the question, its detail who asks
+#   options       what it can be answered with, up to four, numbered (question only, where given)
 KINDS = (
     "live",
     "handsfree",
@@ -546,6 +548,7 @@ KINDS = (
     "recall",
     *second_pill.KINDS,
     reader_card.KIND,
+    "agent",
 )
 ACTIONS = (
     "",
@@ -590,6 +593,7 @@ _KIND_STATUSES = {
     "recall": "ready",
     **second_pill.STATUSES,
     reader_card.KIND: "ready",
+    "agent": "ready",
 }
 _KIND_MESSAGES = {
     "live": "Listening",
@@ -605,6 +609,7 @@ _KIND_MESSAGES = {
     "recall": "An earlier dictation",
     **second_pill.MESSAGES,
     reader_card.KIND: "Reading aloud",
+    "agent": "An agent waits",
 }
 _KIND_ACTIONS = {
     "live": "cancel",
@@ -679,6 +684,11 @@ def _normalise_state(state: OverlayState) -> dict[str, Any]:
         "auto_hide_ms": max(0, int(auto_hide)),
         "started_at": started_at if kind in LIVE_KINDS else 0.0,
         **({"hint": str(state.get("hint") or "")} if kind == "question" else {}),
+        **(
+            {"options": [str(option) for option in state["options"]]}
+            if kind == "question" and state.get("options")
+            else {}
+        ),
         **({"key": str(state["key"])} if kind == "paused" and state.get("key") else {}),
         **second_pill.kept(state, kind),
         **reader_card.kept(state, kind),
@@ -852,7 +862,7 @@ def pill_content(
             shape = "check"
     elif kind == "paused":
         shape = "resting"
-    elif held:
+    elif held or kind == "agent":
         shape = "held"  # words only, and why: cut to fit, where a detail would be dropped
     elif kind == "error" or message.casefold() in _PILL_MISSES:
         shape = "error"
@@ -876,7 +886,13 @@ def pill_content(
         control_name=_PILL_CONTROL_NAMES.get(action, ""),
         # The words so far change every second or so: VoiceOver hears "Listening", once.
         spoken=(
-            f"Not pasted. {detail}. {message}" if held else _PILL_SPOKEN[kind] if words else text
+            f"Not pasted. {detail}. {message}"
+            if held
+            else f"{message}. {detail}"
+            if kind == "agent"
+            else _PILL_SPOKEN[kind]
+            if words
+            else text
         )
         or _PILL_SPOKEN.get(kind, ""),
         auto_hide_ms=state["auto_hide_ms"],
@@ -884,7 +900,7 @@ def pill_content(
         second=state["second_action"],
         second_text=_PILL_SECOND_TEXT.get(state["second_action"], ""),
         max_width=PILL_HELD_MAX_WIDTH
-        if held or state["second_action"]
+        if held or kind == "agent" or state["second_action"]
         else PILL_WORDS_MAX_WIDTH
         if words
         else PILL_MAX_WIDTH,

@@ -602,6 +602,60 @@ def test_the_pause_key_follows_the_setting() -> None:
     assert listener._on_event(macos._KEY_DOWN, 38, CONTROL_COMMAND, False) is False
 
 
+J_KEY = 38
+
+
+def test_control_command_j_is_talkies_only_while_an_agent_waits() -> None:
+    actions: list[str] = []
+    listener = macos.MacHotkeyListener(actions.append)
+    # Nobody waits: Xcode's Jump to Definition, for one, has the key.
+    assert listener._on_event(macos._KEY_DOWN, J_KEY, CONTROL_COMMAND, False) is False
+    listener._on_event(macos._KEY_UP, J_KEY, 0, False)
+    listener.agents_wait = lambda: True
+    assert listener._on_event(macos._KEY_DOWN, J_KEY, CONTROL_COMMAND, False) is True
+    assert listener._on_event(macos._KEY_DOWN, J_KEY, CONTROL_COMMAND, True) is True
+    assert listener._on_event(macos._KEY_UP, J_KEY, 0, False) is True
+    assert listener._on_event(macos._KEY_DOWN, J_KEY, 0x100000, False) is False  # ⌘J
+    drain_all(listener)
+    assert actions == ["next_agent"]
+    listener._on_event(macos._KEY_UP, J_KEY, 0, False)
+    listener.set_agent_key("g")
+    assert listener._on_event(macos._KEY_DOWN, J_KEY, CONTROL_COMMAND, False) is False
+    assert listener._on_event(macos._KEY_DOWN, 5, CONTROL_COMMAND, False) is True
+    listener._on_event(macos._KEY_UP, 5, 0, False)
+    listener.set_agent_key(None)
+    assert listener._on_event(macos._KEY_DOWN, 5, CONTROL_COMMAND, False) is False
+
+
+def test_a_digit_answers_a_question_that_offers_as_many(monkeypatch) -> None:
+    actions: list[str] = []
+    listener = macos.MacHotkeyListener(actions.append)
+    now, offers = [100.0], [3]
+    monkeypatch.setattr(macos.time, "monotonic", lambda: now[0])
+    listener.offers = lambda: offers[0]
+
+    def press(keycode: int, flags: int = 0, *, repeat: bool = False) -> bool:
+        taken = listener._on_event(macos._KEY_DOWN, keycode, flags, repeat)
+        assert listener._on_event(macos._KEY_UP, keycode, flags, False) is taken
+        now[0] += 5
+        drain_all(listener)
+        return taken
+
+    two, four, pad_three = 19, 21, 85
+    assert press(two) and press(pad_three)
+    assert actions == ["answer_2", "answer_3"]
+    assert not press(four)  # there is no fourth
+    assert not press(two, 0x100000) and not press(two, repeat=True)  # ⌘2, and one held before
+    # In the middle of typing "x = 2" a digit is the app's.
+    press(7)
+    now[0] -= 4
+    assert not press(two)
+    assert press(two)
+    offers[0] = 0
+    assert not press(two)
+    assert actions == ["answer_2", "answer_3", "answer_2"]
+
+
 def test_escape_is_the_apps_while_a_recording_is_paused(monkeypatch) -> None:
     actions: list[str] = []
     listener = macos.MacHotkeyListener(actions.append)
