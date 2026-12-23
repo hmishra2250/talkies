@@ -10,16 +10,20 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from mac_keyboard import eventually
+from test_hearing import BUILT_IN, HEADSET
 from test_live import tone
+from test_overlapping import Engine
 from test_service import LiveTranscriber, Sense, _all_speech, service
 
-from talkies import pauses
+from talkies import edges, pauses
 from talkies.audio import AudioError, AudioRecorder
 from talkies.capture import wav_header
 from talkies.config import AudioConfig
 from talkies.live import LiveTranscript, Segment, copy_text, format_segments
 from talkies.meetings import MeetingWatcher
 from talkies.pauses import Pauses
+from talkies.store import _wav_seconds
 from talkies.wavparts import JOIN_SECONDS
 
 RATE = 16000
@@ -169,11 +173,15 @@ class PartRecorder(AudioRecorder):
         super().__init__(AudioConfig(microphone="desk"))
         self.opened: list[str] = []
         self.fails: Exception | None = None
+        self.mute = False
 
     def _begin(self, destination: Path, sink=None) -> None:
         if self.fails:
             raise self.fails
         self.opened.append(self.config.microphone)
+        if self.mute:  # opened, and no sound yet: a headset takes seconds
+            self.process, self.destination = object(), destination
+            return
         loud, quiet = tone(2), tone(2, level=0.02)
         channels = 2 if self._call_too else 1
         sides = (loud, quiet) if sink is None else (quiet, loud)
@@ -201,6 +209,7 @@ def recording(tmp_path, monkeypatch):
     told: list = []
     monkeypatch.setattr("talkies.daemon.publish", shown.append)
     monkeypatch.setattr("talkies.live.find_speech", _all_speech)
+    monkeypatch.setattr("talkies.hearing.input_devices", lambda: [HEADSET, BUILT_IN])
     instance = service(tmp_path, monkeypatch)
     monkeypatch.setattr("talkies.daemon.notify", lambda *args, **_: told.append(args))
     instance.config.audio.microphone = "desk"
@@ -388,8 +397,71 @@ def test_a_pause_does_not_wait_for_history(recording) -> None:
     """A recording being transcribed again holds the operation lock for as long as it takes."""
 
     with recording._operation_lock:
-        assert recording.handle({"command": "stop"})["error"] == "Talkies is busy"
+        assert recording.handle({"command": "undo"})["error"] == "Talkies is busy"
         assert recording.handle({"command": "pause"})["paused"]
+
+
+@pytest.fixture
+def note(recording):
+    """The same with a voice note, whose first sound has come."""
+
+    recording.handle({"command": "stop"})
+    assert eventually(lambda: recording.idle, 60)
+    recording.cues = []
+    recording.speakers.play = recording.cues.append
+    recording.config.behavior.sound_cues = True
+    assert recording.handle({"command": "start", "mode": "note"})["ok"]
+    assert recording.cues == ["start"] and recording.shown[-1]["kind"] == "handsfree"
+    return recording
+
+
+def _sound(instance) -> None:
+    with instance.active.path.open("ab") as wav:
+        wav.write(_pcm(tone(0.5)))
+
+
+def test_it_says_it_records_again_once_there_is_sound_again(note) -> None:
+    """A headset takes seconds to open after a pause too, and what is said meanwhile is lost."""
+
+    note.handle({"command": "pause"})
+    note.recorder.mute = True
+    assert note.handle({"command": "resume"})["paused"] is False
+    assert note.shown[-1]["kind"] == "work" and "Opening" in note.shown[-1]["message"]
+    _sound(note)
+    assert eventually(lambda: note.shown[-1]["kind"] == "handsfree", 60)
+    assert note.cues == ["start"]  # it was told that it began, once
+
+
+def test_no_other_microphone_begins_the_file_again_after_a_pause(note, monkeypatch) -> None:
+    monkeypatch.setattr(edges, "SLOW_SECONDS", 0.0)
+    kept = note.active.path.read_bytes()[44:]
+    note.handle({"command": "pause"})
+    note.recorder.mute = True
+    note.handle({"command": "resume"})
+    answer = note.handle({"command": "use_builtin_mic"})
+    assert not answer["ok"]
+    monkeypatch.setattr(note, "_microphone_gone", lambda _microphone=None: True)
+    note.recorder.endings.append({"input": "microphone", "at": "", "error": "unplugged"})
+    assert eventually(lambda: note.shown[-1]["kind"] == "error", 60)
+    assert not any(pill.get("action") for pill in note.shown)  # no button that would lose it
+    assert note.active.path.read_bytes()[44:].startswith(kept)
+    assert note.handle({"command": "stop"})["ok"]
+
+
+def test_paused_before_the_microphone_opened_it_stays_paused(recording) -> None:
+    recording.handle({"command": "stop"})
+    assert eventually(lambda: recording.idle, 60)
+    recording.recorder.mute = True
+    recording.handle({"command": "start", "mode": "note"})
+    assert recording.shown[-1]["kind"] == "work"
+    recording.handle({"command": "pause"})
+    assert recording.shown[-1]["kind"] == "paused"
+    assert not recording.handle({"command": "use_builtin_mic"})["ok"]
+    recording.active.hearing._opening._thread.join(60)  # nothing is waited for any more
+    assert recording.shown[-1]["kind"] == "paused"
+    recording.recorder.mute = False
+    recording.handle({"command": "resume"})
+    assert recording.shown[-1]["kind"] == "handsfree"
 
 
 def test_stopped_while_paused_it_is_saved_as_recorded(recording) -> None:
@@ -474,7 +546,7 @@ def test_a_meeting_whose_call_ends_while_paused_is_saved(recording) -> None:
     sense.on = False
     recording.check_meetings()  # gone: noticed
     recording.check_meetings()
-    assert recording.active is None
+    assert recording.active is None and eventually(lambda: recording.idle, 60)
     row = recording.store.search(limit=1)[0]
     assert row["status"] == "saved" and row["duration_seconds"] < 60
     assert len(json.loads(row["metadata_json"])["pauses"]) == 1
@@ -516,3 +588,71 @@ def test_transcribing_again_keeps_the_pause(recording) -> None:
     row = recording.store.get(key)
     assert json.loads(row["metadata_json"])["pauses"] == before
     assert "[Recording paused for 5 minutes]" in Path(row["note_path"]).read_text()
+
+
+# ---- while the recording before is still being finished ------------------------------------------
+
+
+@pytest.fixture
+def waiting(tmp_path, monkeypatch):
+    """A meeting being recorded, and the dictation before it still being transcribed."""
+
+    monkeypatch.setattr("talkies.live.find_speech", _all_speech)
+    instance = service(tmp_path, monkeypatch)
+    instance.shown = []
+    monkeypatch.setattr("talkies.daemon.publish", instance.shown.append)
+    monkeypatch.setattr("talkies.daemon.notify", lambda *_args, **_how: None)
+    instance.config.behavior.live_transcription = False
+    instance.recorder, instance.transcriber = PartRecorder(), Engine()
+    instance.handle({"command": "start", "mode": "dictation"})
+    instance.begin({"command": "stop"})
+    assert eventually(lambda: instance.transcriber.heard, 60)
+    assert instance.handle({"command": "record_meeting"})["ok"]
+    yield instance
+    instance.transcriber.go.set()
+    if instance.active:
+        instance.begin({"command": "stop"})
+    assert eventually(lambda: instance.idle, 60)
+
+
+def test_a_meeting_is_paused_and_goes_on_while_the_dictation_before_is_finished(waiting) -> None:
+    meeting = waiting.active
+    assert waiting.handle({"command": "pause"})["paused"] and waiting._finishing
+    assert waiting.handle({"command": "resume"})["paused"] is False and waiting._finishing
+    assert waiting.handle({"command": "pause"})["paused"] and waiting._finishing
+    assert waiting.shown[-1]["kind"] == "paused"
+    waiting.transcriber.go.set()
+    assert eventually(lambda: not waiting._finishing, 60)
+    row = waiting.store.recent(1)[0]
+    assert (row["mode"], row["status"]) == ("dictation", "pasted")
+    # The pill goes on showing the meeting, which is paused; the paste changed nothing.
+    assert waiting.shown[-1]["kind"] == "paused"
+    assert waiting.active is meeting and waiting.recorder.paused
+    assert waiting.handle({"command": "resume"})["paused"] is False
+    assert waiting.shown[-1]["kind"] == "handsfree"
+
+
+def test_a_failure_of_the_one_before_leaves_the_pill_paused(waiting, monkeypatch) -> None:
+    monkeypatch.setattr("talkies.daemon.PILL_BACK_SECONDS", 0.01)
+    waiting.transcriber.fails = {1}
+    waiting.handle({"command": "pause"})
+    waiting.transcriber.go.set()
+    assert eventually(lambda: any(pill["kind"] == "error" for pill in waiting.shown), 60)
+    assert eventually(lambda: waiting.shown[-1]["kind"] == "paused", 60)
+    assert waiting.recorder.paused
+
+
+def test_a_meeting_stopped_while_paused_is_saved_whole_after_the_one_before(waiting) -> None:
+    waiting.handle({"command": "pause"})
+    waiting.handle({"command": "resume"})
+    waiting.handle({"command": "pause"})
+    waiting.begin({"command": "stop"})
+    assert waiting.active is None and len(waiting._finishing) == 2
+    waiting.transcriber.go.set()
+    assert eventually(lambda: waiting.idle, 60)
+    meeting, dictation = waiting.store.recent(2)
+    assert (dictation["mode"], meeting["mode"]) == ("dictation", "meeting")
+    assert meeting["status"] == "saved" and meeting["text"]
+    assert len(json.loads(meeting["metadata_json"])["pauses"]) == 2
+    # Both parts, two seconds each, and the silence after each of them.
+    assert _wav_seconds(Path(meeting["audio_path"])) == pytest.approx(4 + 2 * JOIN_SECONDS)

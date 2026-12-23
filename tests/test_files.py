@@ -199,9 +199,17 @@ def test_a_meeting_gets_half_of_the_time(talkies) -> None:
     talkies.active = SimpleNamespace(mode="meeting", pauses=Pauses())
     try:
         item = files.Job("a", "a.mp3", 1, Path("a"))
-        assert talkies.files.turn(item, 0.3) == pytest.approx(0.3, abs=0.15)
+        turns = talkies.model_turns
+        turns._rest_until = time.monotonic() + 0.3  # the last piece took that long
+        with talkies.files.turn(item) as waited:
+            assert waited >= 0.25
+            began = time.monotonic()
+            time.sleep(0.02)
+        assert turns._rest_until >= began + 0.04  # as long again as this piece took
+        turns._rest_until = time.monotonic() + 3600
         Pauses.since = 1.0  # paused: nothing to transcribe meanwhile
-        assert talkies.files.turn(item, 5.0) < 0.2
+        with talkies.files.turn(item) as waited:
+            assert waited < 60
     finally:
         talkies.active = None
 

@@ -163,8 +163,8 @@ def _field(line: Any, name: str) -> Any:
 # ---- the service's part ----------------------------------------------------------------------
 #
 # Neither waits for the service's operation lock: a History entry being transcribed again holds
-# it for as long as that takes, and a pause asked for now means now. The recorder's own lock
-# keeps a pause and a stop at the same moment apart.
+# it for as long as that takes, and a pause asked for now means now. Both hold its capture lock,
+# as a start and a stop do, so one follows the other.
 
 
 def pause(service: Any, publish: Callable[[dict[str, Any]], None]) -> dict[str, Any]:
@@ -180,6 +180,8 @@ def pause(service: Any, publish: Callable[[dict[str, Any]], None]) -> dict[str, 
                 active.live.end_part(at)  # the last words are written now, not at Resume
             # Nothing listens, so nothing is silent or unheard.
             active.warning, active.remote_silent = None, False
+            if active.hearing is not None:
+                active.hearing.pause(kept=at > 0)
             service._write_sidecar(active)
             publish(service._recording_state())
     return service.status()
@@ -196,7 +198,7 @@ def resume(
     with _in_turn(active):
         if active.pauses.since is not None:
             try:
-                _capture_again(service, active, notify)
+                microphone = _capture_again(service, active, notify)
             except Exception as exc:
                 LOG.warning("Couldn't resume id=%s: %s", active.capture_id, exc)
                 # Said wherever it was asked from: the user believes it is recording again.
@@ -208,7 +210,10 @@ def resume(
             away = active.pauses.gaps[-1]["seconds"]
             LOG.info("Capture resumed id=%s away_s=%.1f", active.capture_id, away)
             service._write_sidecar(active)
-            publish(service._recording_state())
+            if active.hearing is not None:
+                active.hearing.resume(microphone)  # the pill says so once there is sound again
+            else:
+                publish(service._recording_state())
     return service.status()
 
 
@@ -251,9 +256,9 @@ def _in_turn(active: Any) -> Iterator[None]:
         yield
 
 
-def _capture_again(service: Any, active: Any, notify: Callable[..., None]) -> None:
+def _capture_again(service: Any, active: Any, notify: Callable[..., None]) -> str:
     """Open the microphone a recording started now would open, at the rate the file has; the
-    system's own when that one was unplugged meanwhile, as at the start."""
+    system's own when that one was unplugged meanwhile, as at the start. Which it was."""
 
     from .audio import DEFAULT_MICROPHONE, AudioError  # not for whoever only reads transcripts
 
@@ -277,12 +282,14 @@ def _capture_again(service: Any, active: Any, notify: Callable[..., None]) -> No
     microphone = service._recording_microphone()
     try:
         on(microphone)
+        return microphone
     except AudioError:
         if not service._microphone_gone(microphone):
             raise
         on(DEFAULT_MICROPHONE)
         LOG.warning("%s isn't connected; recording with the system default", microphone)
         notify("Using the system default microphone", f"{microphone} isn’t connected")
+        return DEFAULT_MICROPHONE
 
 
 def remind(active: Any, now: float, notify: Callable[..., None]) -> None:

@@ -774,6 +774,8 @@ def test_the_daemon_turns_shortcut_actions_into_requests(tmp_path: Path, monkeyp
             handled.set()
             return {"ok": True}
 
+        begin = handle
+
     made: list = []
 
     class Listener:
@@ -930,7 +932,7 @@ def test_a_refused_hold_leaves_the_running_recording_alone(tmp_path: Path, monke
     class Service:
         config = Config()
 
-        def handle(self, request):
+        def begin(self, request):
             return {"ok": False, "error": "A meeting is recording"}
 
     made: list = []
@@ -959,7 +961,7 @@ def test_a_refused_hold_leaves_the_running_recording_alone(tmp_path: Path, monke
     assert released == []
     # Start and release (or Esc) queued together: the refused start still sends nothing more.
     sent: list[dict] = []
-    instance.service.handle = lambda request: (sent.append(request), {"ok": False})[1]
+    instance.service.begin = lambda request: (sent.append(request), {"ok": False})[1]
     for batch in (["transform_start:Fix grammar", "transform_stop:Fix grammar"],
                   ["transform_start:Fix grammar", "transform_cancel:Fix grammar"]):  # fmt: skip
         sent.clear()
@@ -981,6 +983,8 @@ def test_pill_buttons_other_than_cancel_run_off_the_pills_thread(monkeypatch) ->
             if request["command"] == "stop":
                 done.set()
             return {"ok": True}
+
+        begin = handle
 
     instance = daemon.Daemon.__new__(daemon.Daemon)
     instance.service = Service()
@@ -1239,6 +1243,7 @@ def test_the_key_listener_says_why_when_xinput_stops(tmp_path: Path, caplog) -> 
     script.chmod(0o755)
     listener = hotkeys.XInputHotkeyListener(lambda _a: None, hold_key="Alt_R",
                                             xinput_command=(str(script),))  # fmt: skip
+    listener.trouble = lambda _words: listener.stop()  # else it would try again
     with caplog.at_level("WARNING"):
         listener.run_forever()
     said = " ".join(record.getMessage() for record in caplog.records)

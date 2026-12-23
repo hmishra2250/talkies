@@ -211,7 +211,9 @@ function detailCard(item) {
   const model = item.metadata?.model || S.service?.model || S.settings?.model || "–";
   const long = item.mode === "meeting" || item.mode === "note";
   // Written up from a transcript corrected since: said here as in the Markdown note.
-  const rewrite = S.notesModel && !(S.notesModel.cloud && item.metadata?.private)
+  // A private or discarded one is written up on this computer or not at all.
+  const kept = Boolean(item.metadata?.private) || item.status === "cancelled";
+  const rewrite = S.notesModel && !(S.notesModel.cloud && kept)
     ? ` · <button type="button" class="link" data-action="write-up" data-with="local" data-id="${item.id}"${S.writing.includes(item.id) ? " disabled" : ""}>Rewrite</button>`
     : "";
   const stale = item.summary_stale ? `<p class="why stale">Summary written before the transcript was corrected${rewrite}</p>` : "";
@@ -239,8 +241,8 @@ function detailCard(item) {
       : '<button type="button" role="menuitem" class="del" data-action="discard">Discard</button>',
   ].join("");
   return `<div class="det">${head}${fileNote(item)}${summary}${long && summary ? '<div class="sect">Transcript</div>' : ""}${text}${segments.length ? "" : pausesNote(item)}${inputsEnded(item)}${audioMissing(item)}${discarded}${callParts(item)}${note}${projectNote(item)}${shadowCard(item)}${learnedCard(item)}
-    ${long ? `<div class="acts" style="margin:0 0 4px">${privateSwitch(Boolean(item.metadata?.private), item.id)}<span class="note" style="margin:0">${item.metadata?.private ? "Kept away from AI assistants" : "Can be shared with AI assistants"}</span></div>` : ""}
-    ${long && (!item.metadata?.private || localNotes()) ? writeUpRow(item.id, { privateOnly: Boolean(item.metadata?.private) }) : ""}
+    ${long ? `<div class="acts" style="margin:0 0 4px">${privateSwitch(Boolean(item.metadata?.private), item.id)}<span class="note" style="margin:0">${kept ? "Kept away from AI assistants" : "Can be shared with AI assistants"}</span></div>` : ""}
+    ${long && (!kept || localNotes()) ? writeUpRow(item.id, { privateOnly: kept }) : ""}
     ${long ? sendRow(item) : ""}
     ${long && !["failed", "cancelled"].includes(item.status) && item.text ? chatPanel({ transcript_id: item.id }) : ""}
     ${long ? '<div style="height:16px"></div>' : ""}${player(item)}${againRow(item, busy)}${compareCard(item)}

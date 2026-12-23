@@ -157,6 +157,7 @@ ACTIONS = (
     "open_permissions",
     "record_meeting",
     "join_meeting",
+    "use_builtin_mic",
     "pause",
     "resume",
     "always_record",

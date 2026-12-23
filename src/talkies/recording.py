@@ -43,11 +43,17 @@ class ActiveRecording:
     remote_silent: bool = False  # sustained digital silence after call playback
     call_lost_noticed: bool = False  # the "not hearing the call" notification was shown
     endings_noticed: int = 0  # how many of the recorder's ended inputs were told about
+    hearing: Any = None  # its wait for the microphone's first sound (hearing.Hearing)
     failure_stage: str = "capture_error"
     wall_seconds: float | None = None
     raw_words: int | None = None
     progress_minute: int = 0
     history_saved: bool = False  # never register a second row after a late error
+    transcript_id: int | None = None  # its row in History, once there is one
+    let_go: bool = False  # its typed notes have been read: it is being saved and takes no more
+    overlapped: bool = False  # recorded while another was being finished, or the other way round
+    # The recorder's inputs that ended before it was stopped (capture.Capture.endings).
+    endings: list[dict[str, Any]] = field(default_factory=list)
     recorded: float | None = None  # seconds recorded, measured when the recording stopped
     # How long it has been capturing, to compare with the audio's length (shortfall.py).
     clock: CaptureClock | None = None

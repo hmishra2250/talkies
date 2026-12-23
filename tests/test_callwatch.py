@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 import wave
 from pathlib import Path
 from types import SimpleNamespace
@@ -60,19 +61,31 @@ class Desk:
         )
         self.service.meeting_watcher = MeetingWatcher.with_signs(signs, clock=lambda: self.now)
 
-    def run(self, seconds: float) -> None:
+    def run(self, seconds: float, *, busy: bool = False) -> None:
+        """Look for calls for this long. ``busy``: something else keeps Talkies from saving."""
+
         until = self.now + seconds
         while self.now < until:
             self.service.check_meetings()
+            if not busy:
+                self.settle()
             self.now += self.service.meeting_watcher.interval
+
+    def settle(self) -> None:
+        """Until what was recorded is saved, which is another thread's work."""
+
+        until = time.monotonic() + 60
+        while self.service._finishing and time.monotonic() < until:
+            time.sleep(0.005)
+        assert not self.service._finishing
 
     def call(self, user: MicUser = ZOOM, seconds: float = 10) -> None:
         self.users = [user]
         self.run(seconds)
 
-    def hang_up(self, seconds: float = 6) -> None:
+    def hang_up(self, seconds: float = 6, *, busy: bool = False) -> None:
         self.users = []
-        self.run(seconds)
+        self.run(seconds, busy=busy)
 
     def ask(self, command: str, **request) -> dict:
         return self.service.handle({"command": command, **request})
@@ -137,24 +150,38 @@ def test_quitting_the_app_ends_the_recording_while_a_write_up_runs(desk) -> None
     assert desk.service.active is None and len(desk.meetings()) == 1
 
 
-def test_a_stop_that_found_talkies_busy_is_done_even_with_detection_off(desk) -> None:
-    """The call ended while an earlier recording was transcribed again, say. With detection
-    turned off meanwhile the stop was forgotten, and the recording went on without a call."""
+def test_a_call_that_ends_while_talkies_is_busy_ends_its_recording_at_once(desk) -> None:
+    """While an earlier recording is transcribed again, say. It is saved when it is its turn."""
 
     desk.call()
     desk.ask("record_meeting")
     with desk.service._operation_lock:
+        desk.hang_up(busy=True)
+        assert desk.service.active is None and desk.meetings() == []
+    desk.settle()
+    assert len(desk.meetings()) == 1
+
+
+def test_a_stop_that_went_wrong_is_done_even_with_detection_off(desk, monkeypatch) -> None:
+    """With detection turned off meanwhile the stop was forgotten, and the recording went on
+    without a call."""
+
+    desk.call()
+    desk.ask("record_meeting")
+    with monkeypatch.context() as patch:
+        patch.setattr(desk.service, "begin", lambda _request: {"ok": False, "error": "no"})
         desk.hang_up()
-        assert desk.service.active is not None
-        desk.service.config.behavior.meeting_detection = "off"
+    assert desk.service.active is not None
+    desk.service.config.behavior.meeting_detection = "off"
     desk.run(3)
     assert desk.service.active is None and len(desk.meetings()) == 1
 
 
-def test_a_stop_that_waited_does_not_end_the_next_recording(desk) -> None:
+def test_a_stop_that_waited_does_not_end_the_next_recording(desk, monkeypatch) -> None:
     desk.call()
     desk.ask("record_meeting")
-    with desk.service._operation_lock:
+    with monkeypatch.context() as patch:
+        patch.setattr(desk.service, "begin", lambda _request: {"ok": False, "error": "no"})
         desk.hang_up()
     desk.ask("stop")  # the user was quicker, and records something else at once
     desk.ask("record_meeting")
