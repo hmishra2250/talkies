@@ -12,8 +12,10 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 import shutil
+import struct
 import subprocess
 import sys
 import time
@@ -221,13 +223,34 @@ def fill(store, recordings: Path, *, big: int = 0) -> None:
             store.move_to_folder([ident], folders[call["folder"]])
 
 
+class InventedMicrophone:
+    """What setup's microphone step listens to here: somebody talking, made of numbers."""
+
+    def __init__(self, *_args: object) -> None:
+        self._begun = self._given = time.monotonic()
+
+    def read(self) -> bytes:
+        time.sleep(0.05)
+        now = time.monotonic()
+        samples = int((now - self._given) * 16000)
+        self._given = now
+        said = now - self._begun
+        loud = abs(math.sin(said * 5.1) * math.sin(said * 1.3)) * 0.4 + 0.004
+        return struct.pack("<hh", int(loud * 32767), -int(loud * 32767)) * (samples // 2)
+
+    def close(self) -> None:
+        pass
+
+
 def quiet() -> None:
     """Take out of the service what could touch this computer."""
 
     import socket
 
     from talkies import (
+        capture,
         daemon,
+        first_run,
         hearing,
         injector,
         mac_keys,
@@ -235,10 +258,20 @@ def quiet() -> None:
         macos_notify,
         macos_pasteboard,
         media,
+        mic,
         ocr,
     )
+    from talkies.audio import AudioError
     from talkies.first_run import FirstRun
 
+    # No microphone is ever opened, whatever asks for one: an empty list of them isn't enough, as
+    # the system's own is opened by no name at all.
+    def no_microphone(*_args, **_kwargs):
+        raise AudioError("The demo has no microphone")
+
+    capture.DeviceSource.__init__ = no_microphone
+    mic.start = no_microphone
+    first_run.open_microphone = InventedMicrophone
     daemon.input_devices = lambda: []
     hearing.input_devices = lambda: []
     macos_notify.IS_MACOS = False
