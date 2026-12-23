@@ -2562,6 +2562,9 @@ html[data-skin="gnome"] .sh-foot kbd { height: 18px; font-size: 11px; }
 .row.it.nt .tm { text-align: right; }
 .row.it.nt .len { display: block; }
 
+/* Several chosen: their card starts where an item's does. */
+.page[data-layout="split"] .reading > .det { margin-top: 0; height: 100%; }
+
 .further { margin: 12px 0 0; }
 .further .link { display: inline-flex; align-items: center; gap: 4px; min-height: 24px; }
 .further svg { width: 12px; height: 12px; transition: transform var(--t-press) var(--ease); }
@@ -2572,6 +2575,10 @@ html[data-skin="gnome"] .sh-foot kbd { height: 18px; font-size: 11px; }
 .wu-two { display: inline-flex; gap: 6px; }
 
 /* A shape nobody can write yet, and what it needs once it is pressed. */
-.nsh .seg button.cant { color: var(--ink3); }
-@media (prefers-color-scheme: dark) { .nsh .seg button.cant { color: color-mix(in srgb, var(--ink2) 75%, var(--ink3)); } }
+html[data-skin] .nsh .seg button.cant { font-weight: 400; color: var(--ink3); }
+/* In the dark that is under 4.5 to 1 here, most of all on GNOME's lighter row. */
+@media (prefers-color-scheme: dark) {
+  html[data-skin] .nsh .seg button.cant { color: color-mix(in srgb, var(--ink2) 45%, var(--ink3)); }
+  html[data-skin="gnome"] .nsh .seg button.cant { color: color-mix(in srgb, var(--ink2) 70%, var(--ink3)); }
+}
 .nsh-need { margin: 12px 0 0; }

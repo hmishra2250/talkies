@@ -203,3 +203,23 @@ return { short, opened, next, long: pane().innerHTML };
     assert 'data-action="write-up"' in result["opened"] and "Chat about it<" in result["opened"]
     assert 'data-action="further"' not in result["long"]
     assert 'data-action="write-up"' in result["long"] and "Chat about it<" in result["long"]
+
+
+def test_with_more_to_load_the_page_doesnt_claim_to_know_how_many(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        NOTES
+        + """
+H.routes["/api/history"] = (r) => ({ ok: true, items: items.slice(1), has_more: true,
+  next_before_id: 2 });
+await open("notes");
+const some = [pageSubtitle(), list().innerHTML.includes(">Discarded<")];
+S.hist.query = "page";
+await loadHistory({ reset: true });
+return { some, searched: pageSubtitle(), limit: H.requests.find((r) => r.path === "/api/history"
+  && r.query.includes("mode=note")).query };
+""",
+    )
+    assert result["some"] == ["3+ notes", True]
+    assert result["searched"] == "3+ notes"  # all there are, not what was found
+    assert "limit=100" in result["limit"]

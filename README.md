@@ -328,7 +328,9 @@ More: [docs/meetings.md](docs/meetings.md) and the [Meetings guide](docs/guide.m
 **fn+N** (Mac), **Ctrl+Super+N** (GNOME), the Voice notes page, or `talkies note` start a note; the
 same again saves it. Notes are transcribed live, never pasted, and saved as Markdown in
 `~/.local/share/talkies/notes/` with their audio. Snippets and the dictionary apply. Notes can be
-written up, paused and made private like meetings.
+written up, paused and made private like meetings. The page lists them by title, with the one you
+choose beside the list: its words and sound, **As said**, **Tidy**, **List**, **Message** or
+**Prompt for an agent** (1 to 5; the last two need a model), and History's keys.
 
 </details>
 
