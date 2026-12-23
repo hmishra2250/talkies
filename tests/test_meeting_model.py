@@ -5,6 +5,7 @@ dictation's. Every model here is a fake."""
 
 from __future__ import annotations
 
+import threading
 import tomllib
 from pathlib import Path
 from types import SimpleNamespace
@@ -259,6 +260,36 @@ def test_transcribe_again_uses_the_meeting_model_for_a_meeting_only(
     assert "Whisper small.en" not in text  # the line replaced, not added again
     instance.handle({"command": "retry_transcript", "transcript_id": note["transcript_id"]})
     assert _model(instance, {"transcript_id": note["transcript_id"]}) == "small.en"
+
+
+def test_a_meeting_begun_while_another_is_transcribed_again_leaves_its_model(
+    tmp_path: Path, monkeypatch
+) -> None:
+    instance, _notices = _service(tmp_path, monkeypatch)
+    _set(instance, "meeting_model", V3)
+    meeting = _record(instance, "meeting")
+    engine = instance._meeting[1]._engine
+    transcribe = engine.transcribe
+    closed: list[bool] = []
+
+    def start() -> None:  # as the window or a detected call does, on a thread of its own
+        assert instance.handle({"command": "record_meeting"})["ok"]
+
+    def meanwhile(path: Path):
+        _have(monkeypatch, "small.en")  # its files were deleted: the next meeting can't use it
+        starting = threading.Thread(target=start)
+        starting.start()
+        starting.join(10)
+        closed.append(engine.closed)
+        return transcribe(path)
+
+    engine.transcribe = meanwhile
+    instance.handle({"command": "retry_transcript", "transcript_id": meeting["transcript_id"]})
+    assert closed == [False]
+    assert instance.active.transcriber is instance.transcriber
+    instance.handle({"command": "stop"})
+    instance.switch_to_downloaded_model(now=0.0)
+    assert engine.closed
 
 
 def test_a_language_the_meeting_model_doesnt_know_puts_meetings_back_on_dictations(

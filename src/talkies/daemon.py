@@ -968,7 +968,7 @@ class TalkiesService:
     def _meeting_engine(self) -> tuple[Any, str | None]:
         """The transcriber a meeting uses (one starting now, or one transcribed again), and why
         it isn't the model chosen for meetings when it can't be (dictation's is used instead).
-        Called under the operation lock (start, Transcribe again, Settings).
+        Called under the capture lock (start) or the operation lock (Transcribe again, Settings).
 
         Empty (Same as dictation), or a choice that comes to the model dictation has loaded with
         the same settings, is dictation's own transcriber: one model in memory, not two. Another
@@ -1006,9 +1006,9 @@ class TalkiesService:
             return self._meeting[1], self._meeting[1].notice
 
     def _drop_meeting(self, *, now: bool = True) -> None:
-        """Let go of the transcriber made for meetings. ``now`` (under the operation lock): it
-        is closed at once unless the meeting recording or being saved uses it; else, or from
-        another thread, once nothing transcribes."""
+        """Let go of the transcriber made for meetings. ``now``: it is closed at once unless the
+        meeting recording or being saved uses it, or a request on another thread may (Transcribe
+        again); else once nothing transcribes."""
 
         with self._meeting_lock:
             meeting, self._meeting = self._meeting, None
@@ -1020,7 +1020,8 @@ class TalkiesService:
             for recording in (self.active, *self._finishing)
             if recording is not None
         }
-        if now and id(engine) not in pinned:
+        elsewhere = self._operation_lock.locked() and self._operator != threading.get_ident()
+        if now and id(engine) not in pinned and not elsewhere:
             try:
                 engine.close()
             except Exception:  # noqa: BLE001 - only letting go of it
@@ -1615,7 +1616,7 @@ class TalkiesService:
             model_notice=notice,
             overlapped=bool(self._finishing),
         )
-        for before in self._finishing:
+        for before in list(self._finishing):  # one may end meanwhile
             before.overlapped = True
         with self._pill_lock:  # from here on the pill is this recording's (_say)
             self.active = recording

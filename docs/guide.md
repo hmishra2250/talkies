@@ -52,7 +52,8 @@ You don't have to wait for the text: press the key again while the last words ar
 transcribed, and Talkies records. The texts are finished one after another and pasted in the
 order you spoke them, each into the app in front when it is ready. While you speak the pill shows
 your recording; if an earlier one fails, it says so for a moment, and the audio is in History.
-Settings, Undo and **Transcribe again** wait for the last one: until then Talkies says it is busy.
+Everything else (Command Mode, transforms, Undo, **Transcribe again**, a change in Settings) has to
+wait until the last one is done: until then Talkies says it is busy.
 
 On Linux, a text that is ready while you hold the talk key is pasted when you let go, if that key
 is a modifier such as Right Ctrl: pasting presses Ctrl+V, which the held key would change.
