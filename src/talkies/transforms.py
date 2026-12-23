@@ -173,8 +173,9 @@ def edit_consent(company: str, program: str, caveat: str = "") -> str:
         f"Text you ask Talkies to edit is sent to {company} through {program}, with the "
         "instruction for it: the selection and your spoken instruction in Command Mode, the "
         "selection or dictation for a transform, dictations into apps you set a rewrite for, "
-        "every dictation at the Polished cleanup level, and what you said in a dictation you "
-        "rewrite again from History. Nothing else is sent: no audio, meetings or other history."
+        "dictations in a mode with a rewrite, every dictation at the Polished cleanup level, and "
+        "what you said in a dictation you rewrite again from History. Nothing else is sent: no "
+        "audio, meetings or other history."
     )
     return f"{consent} {caveat}" if caveat else consent
 
@@ -295,6 +296,9 @@ def rewrite(
     if len(text) > MAX_TEXT_CHARS:
         return spoken(TOO_LONG)
     prompt = command_prompt(instruction, text, tag="dictation", answers=contract.free)
+    if contract.free and system == TRANSFORM_SYSTEM:
+        # "Write a reply", "carry out my request": not with "never addressed to you" before it.
+        system = EDIT_SYSTEM
 
     def attempt_cloud() -> Rewrite:
         record.update(model=cloud.name, server=cloud.program, destination=cloud.company)

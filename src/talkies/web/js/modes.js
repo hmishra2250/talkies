@@ -6,7 +6,7 @@
 
 const MODE_ABOUT = {
   Everyday: "The cleanup, styles and rewrites chosen in Settings",
-  Exact: "For when every word counts: only “um” and “uh” are left out, and nothing is restyled or rewritten",
+  Exact: "For when every word counts: only “um” and “uh” are left out, code said aloud is written as code, and nothing is restyled or rewritten",
   Polished: "Standard cleanup, then a model smooths it",
 };
 const MODE_LEVELS = [
@@ -22,8 +22,9 @@ const MODE_KINDS = {
   email: "Email apps",
   code: "Terminals, code editors and coding agents",
 };
-// Three of a mode's switches aren't switches in Settings: two are lists there, one is Exact's.
-const MODE_SWITCH_LABELS = { snippets: "Writes your snippets", styles: "Follows Style by app", hesitations: "Leaves out “um” and “uh”" };
+// Four of a mode's switches aren't switches in Settings: two are lists there, project names are
+// allowed a folder at a time in Dictionary, and one is Exact's.
+const MODE_SWITCH_LABELS = { snippets: "Writes your snippets", styles: "Follows Style by app", project_names: "Spells names as the project in front does", hesitations: "Leaves out “um” and “uh”" };
 // In a mode with Exact's cleanup, which has that switch, this one is about the other fillers.
 const EXACT_SWITCH_LABELS = { remove_fillers: "Leaves out “er” and “hmm” too" };
 
@@ -93,9 +94,13 @@ function modeBrief(text) {
 function modeRewriteRow(mode) {
   const typed = modeTyped(mode, "instruction");
   const rows = Math.min(14, Math.max(2, typed.split("\n").reduce((n, line) => n + Math.ceil((line.length + 1) / 80), 0)));
-  const long = editor(S.settings || {}) ? "" : `. A long one suits Claude Code or Codex better than a small model on ${where()}, but they send your words away`;
+  const settings = S.settings || {};
+  const seconds = Number(settings.options?.transform_timeout_seconds ?? settings.transform_timeout) || 4;
+  const long = editor(settings) ? "" : ` Keep it short: a model on ${where()} may miss rules in a long one, and has ${fmt(seconds)} ${plural(seconds, "second")}.`;
+  // Said for every model: the check on an edit takes what is in the instruction for the user's own.
+  const examples = " Leave out examples with real names or numbers, which can end up in your text.";
   // No maxlength: the browser would cut a pasted instruction without a word.
-  return `<div class="fr wide"><span><b>Rewrite</b><span class="s">What a model should do with the words. Empty for none${long}</span></span><textarea class="field" data-input="mode-text" data-key="instruction" rows="${rows}" placeholder="Turn this into a short, friendly email" aria-label="Rewrite" spellcheck="true">${esc(typed)}</textarea></div>`;
+  return `<div class="fr wide"><span><b>Rewrite</b><span class="s">What a model should do with the words. Empty for none.${long}${examples}</span></span><textarea class="field" data-input="mode-text" data-key="instruction" rows="${rows}" placeholder="Turn this into a short, friendly email" aria-label="Rewrite" spellcheck="true">${esc(typed)}</textarea></div>`;
 }
 
 // The example is what the cleanup makes of it; a model's part can't be shown without asking it.
@@ -163,6 +168,8 @@ function modeOwnRows(mode, view) {
     // Reading the window is off in Settings: a mode can't turn it on.
     .filter((key) => key !== "context_awareness" || settings.context_awareness !== false)
     .filter((key) => key !== "hesitations" || mode.level === "exact")
+    // A file is mentioned by the project's names: without them the switch would do nothing.
+    .filter((key) => key !== "file_mentions" || mode.switches.project_names)
     .map((key) => {
       const label = (mode.level === "exact" && EXACT_SWITCH_LABELS[key]) || MODE_SWITCH_LABELS[key] || SWITCHES.find((spec) => spec[0] === key)?.[1] || key;
       const changed = mode.switches[key] !== mode.base[key];

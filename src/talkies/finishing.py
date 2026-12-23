@@ -22,7 +22,6 @@ import logging
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
-from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -31,6 +30,7 @@ from .audio import AudioError
 from .cleanup import CleanupProfile
 from .edit_guard import KEPT
 from .injector import AccessibilityRequired, InjectionError
+from .project_words import ProjectWords
 from .recording import (
     MIC_SILENT,
     SILENCE_CHECK_SECONDS,
@@ -204,7 +204,8 @@ def stop_capture(run: Finish, *, at_once: bool = False) -> Capture | Response:
     leaves nothing."""
 
     service, active = run.service, run.active
-    if not (at_once or run.cancelled or run.mode == "meeting"):
+    paused = active.pauses.since is not None
+    if not (at_once or run.cancelled or paused or run.mode == "meeting"):
         waited = hearing.last_word(service, active)
         if waited:
             run.timing["last_word"] = waited
@@ -216,7 +217,7 @@ def stop_capture(run: Finish, *, at_once: bool = False) -> Capture | Response:
         service.speakers.play("stop")
     # Speaking time: the recording up to now, before the transcription (and whatever
     # follows it) takes its time.
-    recorded = (datetime.now().astimezone() - active.started_at).total_seconds()
+    recorded = active.pauses.finish(active.started_at)
     active.recorded = recorded
     active.wall_seconds = round(recorded, 3)
     if active.clock is not None:
@@ -355,13 +356,21 @@ def recognise(run: Finish, capture: Capture) -> Words:
 def normalise(run: Finish, words: Words, profile: CleanupProfile) -> Words:
     """Fillers, corrections, punctuation, spelling and the app's style, as the profile says."""
 
+    changed: list[tuple[str, str]] = []
+    front = ProjectWords.front(run.active.project) if profile.project_names else None
     text = run.service._normalised(
         words.raw,
         profile,
         app_name=run.active.app_name,
         context=run.service._context_terms(run.active) if profile.context_awareness else None,
+        front=front,
+        changed=changed,
     )
-    return replace(words, text=text)
+    words = replace(words, text=text)
+    # History marks these, and offers to leave them as said from then on. None are noted too, so
+    # that how often a project's names help can be counted (store.project_word_counts).
+    named = [pair for pair in dict.fromkeys(changed) if pair[1] in text]
+    return words.noting(project_words=named) if front and front.project else words
 
 
 def edit_by_voice(
@@ -428,6 +437,8 @@ def add_details(run: Finish, capture: Capture, words: Words) -> Words:
         metadata = {**metadata, "voice_hints": hints}
     if capture.endings:
         metadata = {**metadata, "inputs_ended": capture.endings}
+    if active.pauses.gaps:
+        metadata = {**metadata, "pauses": active.pauses.gaps}
     if capture.missing:
         metadata = {**metadata, "audio_missing": capture.missing}
     if active.call:  # a meeting's: how the call ended, and the one it may be the rest of

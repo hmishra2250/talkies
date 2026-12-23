@@ -15,6 +15,7 @@ CLI. Private meetings are never sent.
 | Meeting recording: microphone + speaker output, no bot; stereo, microphone left | `audio.py` |
 | Speaker side on macOS 14.2+ from a Core Audio process tap; BlackHole as fallback; the sink monitor on Linux | `systap.py`, `native/systap.swift` |
 | Live transcription in pause-aligned chunks, "You"/"Them" by the louder channel | `live.py` |
+| Pause and resume, with the microphone closed meanwhile | `pauses.py`, `wavparts.py` |
 | Fast stop: only the untranscribed tail is processed when a meeting ends | `daemon.py` |
 | Who said what: the people on the call told apart by voice after the meeting, on this machine | `diarize.py` |
 | Meeting note in Markdown: write-up, the user's notes, labelled transcript | `store.write_note`, `notefile.py`, `writeup.py` |
@@ -59,6 +60,26 @@ gathered it cuts at the quietest 100 ms in the last 4 s (never more than 25 s pe
 silent chunks, and transcribes the rest with the already-loaded model. Each segment gets a
 speaker from the louder channel (ratio 1.6). At stop only the tail is transcribed; the joined
 segments become the saved text. Voice notes use the same path in mono, without labels.
+
+### Pausing
+
+Pause ends the capture altogether: on a Mac the microphone's helper and the call's are ended,
+on Linux ffmpeg is, and nothing reads the microphone until Resume (`pauses.py`, `wavparts.py`).
+Resume starts a new capture that appends to the same WAV, after one second of silence written at
+the pause so that no words are joined across it. That second is left out when a stop looks for
+missing sound (`shortfall.py`), and the clock it goes by stands still. Every time in Talkies is a
+place in that file, so the player, live transcription and the voices all go on without knowing
+about the pause: the live transcript finishes the chunk before it straight away, and never puts
+speech from both sides of a pause in one chunk.
+
+Two other ways were rejected. Recording silence would keep the microphone open, which is what
+people pause to avoid, and would write 230 MB an hour for a stereo 16 kHz file. A file for each
+part would keep every byte apart, but each reader (player, retry, voices, recovery) would have
+to join them.
+
+Each pause is kept in the recording's metadata as `pauses`: its place in the audio, how long it
+was, and when it began and ended. The `[Recording paused for 5 minutes]` line in transcripts,
+notes and what assistants read is made from that when shown, so it is never part of the words.
 
 ### Reading a meeting as it happens
 
@@ -391,7 +412,10 @@ call must hold the microphone for 6 s to count. It ends on the surest sign there
 plays nothing any more, after 2 s; only the microphone let go, after 15 s. An app that lets go
 of the microphone on mute stays in the call while the others are still heard: as long as the
 app plays and the recording's call side had sound in the last 12 s, no missing window ends it (a
-title can go while a screen is shared). Too late costs some silence, too early costs words. While
+title can go while a screen is shared). Too late costs some silence, too early costs words. In a
+browser the sound can be another tab's, so once it has let go of the microphone, which browsers
+keep while a page is muted, sound carries the call for at most 5 minutes after its title or page
+last showed it. While
 the call's app still records from the microphone the
 call goes on, so switching a browser from the Meet tab to the inbox doesn't end it; another
 call app taking over ends the first call and starts a new one. Detected meetings are saved

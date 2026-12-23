@@ -18,7 +18,8 @@ import sys
 import threading
 import time
 import traceback
-from collections.abc import Callable, Collection
+from collections import Counter
+from collections.abc import Callable, Collection, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta
@@ -53,6 +54,7 @@ from . import (
     nano,
     notefile,
     outbound,
+    pauses,
     questions,
     shadow,
     shortfall,
@@ -114,6 +116,7 @@ from .config import (
     write_dashboard_token,
 )
 from .dashboard import DashboardHandle, start_dashboard
+from .dictionary_offers import DictionaryOffers
 from .edit_guard import KEPT, UNCHECKED, Verdict, contract_for, judge
 from .engine_process import make_transcriber
 from .finishing import app_label, words_label
@@ -151,9 +154,11 @@ from .llm import (
 from .llm.cli import find_cli
 from .media import Speakers
 from .meetings import ASK_FIRST, MeetingEvent, MeetingSignal, MeetingWatcher
+from .misspelled import Dictated
 from .overlay import (
     LEVEL_KIND,
     PARTIAL_KIND,
+    clock_text,
     mic_level,
     overlay_running,
     partial_tail,
@@ -164,6 +169,8 @@ from .overlay import (
     stop_overlay,
 )
 from .platform import IS_MACOS
+from .project_folder import FrontProject
+from .project_words import ProjectWords
 from .recording import (
     MIC_SILENT,
     SILENCE_CHECK_SECONDS,
@@ -274,6 +281,7 @@ KEPT_ON_RETRY = (
     "private",
     "dictation_mode",  # what it is cleaned as, this time and the next (modes.of_row)
     "chat_thread",  # the meeting's chat goes on with the new transcript
+    "pauses",
     "file",  # the file it was made from (files.py)
     # A new transcription has no names for the voices: the ones given stay (and go back on
     # the lines, when the new transcript is labelled by speaker too).
@@ -552,7 +560,11 @@ def _transcribe_again(
                 found = wav_data_offset(handle.read(4096))
             if found is not None and found[2] == 16000:  # what transcribe_samples takes
                 live = LiveTranscript(
-                    path, words or samples, fill_holes=_careful(transcriber), by_channel=by_channel
+                    path,
+                    words or samples,
+                    fill_holes=_careful(transcriber),
+                    by_channel=by_channel,
+                    parts=[float(gap["at"]) for gap in previous.get("pauses") or []],
                 )
                 segments = live.finish()  # the whole file as one piece: no step() first
                 if segments:
@@ -660,18 +672,20 @@ LEARNED_KEPT = 20
 
 def watch_field(
     target: str | None, pasted: str, on_region: Callable[[str], None], stop: threading.Event
-) -> None:
+) -> str:
     """Watch the field a dictation was pasted into (field_watch.watch): through Accessibility on a
-    Mac, through AT-SPI in the Linux helper (linux_context.watch_edits)."""
+    Mac, through AT-SPI in the Linux helper (linux_context.watch_edits). Says how it ended."""
 
     if IS_MACOS:
         field = context.field(target)
-        if field is not None:
-            field_watch.watch(field, pasted, on_region, stop)
-        return
+        return (
+            field_watch.UNREADABLE
+            if field is None
+            else field_watch.watch(field, pasted, on_region, stop)
+        )
     from .linux_context import watch_edits
 
-    watch_edits(pasted, on_region, stop, window=target)
+    return watch_edits(pasted, on_region, stop, window=target)
 
 
 CALL_LOST = "Not hearing the call"
@@ -958,6 +972,17 @@ class TalkiesService:
         self._edit_watch = threading.Event()  # set: the current watch looks once more and ends
         self._watch_token = 0  # changed when learning is turned off: watches running are void
         self._learned_revision = 0  # changes with every change to the suggestions
+        # The names of the project in front, for the folders the user allows (project_words.py).
+        self.project_words = ProjectWords(lambda: self.config, self._ask_about_projects)
+        # Names that History shows in several spellings, to add to the dictionary in one go.
+        self.dictionary_offers = DictionaryOffers(
+            lambda: [Dictated(**row) for row in self.store.own_words()],
+            lambda: self.store.words_mark(),
+            lambda: self.config,
+            self.add_replacements,
+            self._tell_of_misspelled,
+            lambda: not self.idle,
+        )
         # Shadow cleanup (shadow.py): a second editor's version of each pasted dictation, written
         # in the background and kept beside it. Off unless behavior.shadow_provider is set.
         self.shadow = shadow.ShadowCleanup(self.store, lambda: self.config.behavior)
@@ -1451,6 +1476,11 @@ class TalkiesService:
             "mode": active.mode if active else None,
             "hands_free": bool(active and active.hands_free),
             "started_at": active.started_at.isoformat() if active else None,
+            # A meeting or note can be paused. Its clock shows the time since it started less the
+            # seconds away, and stands at the seconds recorded while it is paused.
+            "paused": bool(active and active.pauses.since),
+            "away": round(active.pauses.away(), 1) if active else 0.0,
+            "recorded": round(active.pauses.recorded(active.started_at), 1) if active else None,
             "model": self._model_name,
             "model_loaded": self.transcriber.loaded,
             # The speech model: downloaded or not, what the download would fetch and weigh,
@@ -1488,6 +1518,9 @@ class TalkiesService:
             # Dictionary entries suggested by fixes made in other apps, waiting for an answer.
             "learned": len(self._learned),
             "learned_revision": self._learned_revision,
+            # The same for the folders to ask about, and those answered (project_words.py).
+            "projects_revision": self.project_words.revision,
+            "misspelled_revision": self.dictionary_offers.revision,
             # Telling voices apart after a meeting: a quit now would lose it (an update waits).
             "separating": sorted(self._separating),
             # Shadow cleanup's worker: dictations waiting, and how many were dropped unasked.
@@ -1690,6 +1723,8 @@ class TalkiesService:
         with self._pill_lock:  # from here on the pill is this recording's (_say)
             self.active = recording
         self.modes.used(chosen)
+        if mode == "dictation":  # found while the user speaks
+            self.active.project = self.project_words.capture(self.active.app_name, target_window_id)
         LOG.info(
             "Capture started id=%s mode=%s hands_free=%s recorder=%s",
             self.active.capture_id,
@@ -1769,6 +1804,8 @@ class TalkiesService:
             return {"ok": False, "error": "Nothing is being recorded"}
         if active.hearing.opened:
             return {"ok": False, "error": "The microphone has opened"}
+        if active.pauses.since is not None:
+            return {"ok": False, "error": "The recording is paused"}
         return active.hearing.use_builtin()
 
     def _recording_microphone(self) -> str:
@@ -1896,7 +1933,7 @@ class TalkiesService:
         engine = active.transcriber or self.transcriber
         metadata = {
             "language": self.config.transcription.language,
-            "duration": (datetime.now().astimezone() - active.started_at).total_seconds(),
+            "duration": active.pauses.recorded(active.started_at),
             "model": self._name_of(engine),
             "backend": engine.backend,
             "live": True,
@@ -2014,6 +2051,7 @@ class TalkiesService:
                     known=known or {},
                 )
         segments = [{key: value for key, value in s.items() if key != "words"} for s in cleaned]
+        segments = pauses.marked(segments, active.pauses.gaps, whole=everything)
         shown_voices = {
             key: {k: v for k, v in value.items() if k != "embedding"}
             for key, value in (voices or {}).items()
@@ -2023,7 +2061,8 @@ class TalkiesService:
             "active": True,
             "mode": active.mode,
             "started_at": active.started_at.isoformat(),
-            "elapsed": (datetime.now().astimezone() - active.started_at).total_seconds(),
+            "elapsed": active.pauses.recorded(active.started_at),
+            **({"paused": active.pauses.since.isoformat()} if active.pauses.since else {}),
             "segments": segments,
             **(
                 {
@@ -2621,6 +2660,9 @@ class TalkiesService:
     def _recording_state(self) -> dict[str, Any]:
         active = self.active
         assert active is not None
+        if active.pauses.since is not None:
+            clock = clock_text(active.pauses.recorded(active.started_at))
+            return {"kind": "paused", "message": "Paused", "detail": clock, "side": "resume"}
         if active.hearing is not None and active.hearing.waiting:
             return active.hearing.pill(active.warning)
         kind = "handsfree" if active.hands_free else "live"
@@ -2641,7 +2683,10 @@ class TalkiesService:
             )
             or ("Hands-free" if active.hands_free else "Listening")
         )
-        return {"kind": kind, "message": message, "started_at": active.started_at.timestamp()}
+        # The pill's clock counts from here: the time recorded, without the pauses.
+        started_at = active.started_at.timestamp() + active.pauses.away()
+        side = "pause" if active.mode in pauses.PAUSABLE else ""
+        return {"kind": kind, "message": message, "started_at": started_at, "side": side}
 
     def _start_level_meter(self, active: ActiveRecording) -> None:
         """Send the pill the microphone's level about 12 times a second while ``active``
@@ -2654,10 +2699,11 @@ class TalkiesService:
 
         def run() -> None:
             while self.active is active:
-                peak, _written = tail_level(
-                    active.path, LEVEL_WINDOW_SECONDS, sample_rate=rate, channels=channels
-                )
-                publish({"kind": LEVEL_KIND, "level": round(mic_level(peak), 3)})
+                if active.pauses.since is None:
+                    peak, _written = tail_level(
+                        active.path, LEVEL_WINDOW_SECONDS, sample_rate=rate, channels=channels
+                    )
+                    publish({"kind": LEVEL_KIND, "level": round(mic_level(peak), 3)})
                 time.sleep(LEVEL_INTERVAL_SECONDS)
 
         threading.Thread(target=run, name="talkies-level", daemon=True).start()
@@ -2719,7 +2765,11 @@ class TalkiesService:
         active = self.active
         if active is None:
             return
-        elapsed = (now if now is not None else time.time()) - active.started_at.timestamp()
+        current = now if now is not None else time.time()
+        if active.pauses.since is not None:  # nothing is captured, so there is nothing to check
+            pauses.remind(active, current, notify)
+            return
+        elapsed = current - active.started_at.timestamp() - active.pauses.away()
         limit = self.config.behavior.max_dictation_minutes * 60
         if active.mode == "dictation" and limit > 0 and elapsed >= limit:
             minutes = self.config.behavior.max_dictation_minutes
@@ -2869,6 +2919,7 @@ class TalkiesService:
         active.chosen = active.transcriber = None  # a note has no mode, nor a mode's language
         self.questions.release(active.question)  # a note answers nobody: it is asked again
         active.question = None
+        active.project = None
         active.warning = None  # "Stopping in 10 s" was the dictation's limit
         self._write_sidecar(active)
         publish(self._recording_state())
@@ -3150,6 +3201,7 @@ class TalkiesService:
             **({"calendar": active.calendar} if active.calendar else {}),
             **({"chat_thread": active.chat_thread} if active.chat_thread else {}),
             **({"inputs_ended": active.endings} if active.endings else {}),
+            **({"pauses": active.pauses.gaps} if active.pauses.gaps else {}),
         }
         # Preserve the WAV and its sidecar until the transaction has committed.
         key = self.store.save(
@@ -4109,9 +4161,12 @@ class TalkiesService:
         *,
         app_name: str | None,
         context: list[str] | None = None,
+        front: FrontProject | None = None,
+        changed: list[tuple[str, str]] | None = None,
     ) -> str:
         """What was recognised, cleaned as ``profile`` says; its snippets come later, once a
-        closing "press enter" is off."""
+        closing "press enter" is off. The names written as the project in ``front`` spells them
+        are added to ``changed``."""
 
         return normalize_text(
             raw_text,
@@ -4119,9 +4174,12 @@ class TalkiesService:
             spoken_commands=profile.spoken_commands,
             fillers=profile.remove_fillers,
             hesitations=profile.hesitations,
+            language=profile.language,
             backtrack=profile.backtrack,
             lists=profile.spoken_lists,
             tics=profile.remove_verbal_tics,
+            code=profile.spoken_code,
+            numbers=profile.spoken_numbers,
             # The user's words, spelled their way (Parakeet takes no vocabulary prompt).
             vocabulary=vocabulary_terms(
                 self.config.transcription.initial_prompt, profile.replacements
@@ -4130,6 +4188,11 @@ class TalkiesService:
             else None,
             context=context,
             style=style_for(app_name, profile.styles) if profile.styles is not None else None,
+            project=front.project if front else None,
+            directory=front.directory if front else None,
+            mentions=profile.file_mentions,
+            leave=self.config.project_words_off,
+            changed=changed,
         )
 
     @staticmethod
@@ -4146,7 +4209,8 @@ class TalkiesService:
     ) -> Path:
         """The Markdown file of a note or meeting: its lines by speaker where it has them."""
 
-        labelled = format_segments(metadata.get("segments") or [], voices)
+        lines = pauses.marked(metadata.get("segments") or [], metadata.get("pauses"))
+        labelled = format_segments(lines, voices)
         return write_note(
             mode,
             labelled or text,
@@ -4198,7 +4262,7 @@ class TalkiesService:
                 note_path = self._write_transcript_note(
                     mode,
                     text,
-                    metadata,
+                    {**metadata, "pauses": kept.get("pauses")},
                     path,
                     started_at,
                     voices=kept.get("voices"),
@@ -4271,6 +4335,7 @@ class TalkiesService:
                 private=recording.private,
                 notes=recording.notes,
                 chat_thread=recording.chat_thread,
+                pauses=recording.pauses.gaps,
             )
         except OSError as exc:  # recovered without one, it is kept private
             LOG.warning("Couldn't note what the recording was set to: %s", exc)
@@ -4533,8 +4598,8 @@ class TalkiesService:
             voices[voice]["name"] = name or None
         # The user's word settles it: no longer "recognised by voice" or a suggestion.
         for key in (same or voice,):
-            for field in ("named_by", "match", "suggestion"):
-                voices[key].pop(field, None)
+            for guess in ("named_by", "match", "suggestion"):
+                voices[key].pop(guess, None)
         # A name given changes what is left to suggest for the others.
         hints = self._voice_hints(
             {**metadata, "voices": voices, "segments": segments}, exclude=transcript_id
@@ -5201,14 +5266,16 @@ class TalkiesService:
     def _shown_segments(
         self, row: dict[str, Any], metadata: dict[str, Any]
     ) -> list[dict[str, Any]]:
-        """A saved transcript's timed lines as they are read or handed over. None once the user
-        has edited the text: then it is as they left it, not as first heard."""
+        """A saved transcript's timed lines as they are read or handed over, with where the
+        recording was paused. None once the user has edited the text: then it is as they left
+        it, not as first heard."""
 
         if row.get("edited_at"):
             return []
-        return self._kept_segments(
+        segments = self._kept_segments(
             str(row["mode"]), str(row.get("raw_text") or ""), metadata.get("segments") or []
         )
+        return pauses.marked(segments, metadata.get("pauses"))
 
     def _row_context(self, row: dict[str, Any], **options: Any) -> MeetingContext:
         metadata = json.loads(str(row.get("metadata_json") or "{}"))
@@ -5268,7 +5335,10 @@ class TalkiesService:
             if recording.private:
                 raise ValueError(PRIVATE_REFUSAL)
             context = build_context(
-                self._clean_segments(recording.live.segments()) if recording.live else [],
+                pauses.marked(
+                    self._clean_segments(recording.live.segments()) if recording.live else [],
+                    recording.pauses.gaps,
+                ),
                 started_at=recording.started_at,
                 mode=recording.mode,
                 live=recording is self.active,
@@ -6056,6 +6126,7 @@ class TalkiesService:
 
         if isinstance(target, ActiveRecording):
             segments = self._clean_segments(target.live.segments()) if target.live else []
+            segments = pauses.marked(segments, target.pauses.gaps)
             voices = None
             if target.speakers is not None:
                 known = target.known_voices if self.config.behavior.remember_voices else None
@@ -6592,6 +6663,7 @@ class TalkiesService:
         previous watch looks once more and ends."""
 
         self._edit_watch.set()
+        self.dictionary_offers.after_dictation()
         if not self.config.behavior.learn_from_edits or not pasted.strip():
             return
         stop = threading.Event()
@@ -6605,7 +6677,9 @@ class TalkiesService:
 
         def work() -> None:
             try:
-                watch_field(target, pasted, found, stop)
+                ended = watch_field(target, pasted, found, stop)
+                # So that learning nothing can be told from seeing nothing. Never the words.
+                LOG.info("Watched for a fix: %s", ended)
             except Exception as exc:  # noqa: BLE001 - learning is optional
                 # Said in the log (the kind of failure, never the field's text): a watch that
                 # fails every time otherwise looks like one that found nothing.
@@ -6620,14 +6694,24 @@ class TalkiesService:
         Settings' Dictionary and History, and said in a notification."""
 
         replacements = dict(self.config.replacements)
+        skipped: Counter[str] = Counter()
         pairs = learn_corrections(
             pasted,
             region,
             replacements,
             vocabulary_terms(self.config.transcription.initial_prompt, replacements),
+            skipped=skipped,
         )
         added = []
         with self._learned_lock:
+            # A fix changed again meanwhile: only how it is now is offered.
+            fixes = {(pair["heard"], pair["written"]) for pair in pairs}
+            self._learned = [
+                item
+                for item in self._learned
+                if item["transcript_id"] != transcript_id
+                or (item["heard"], item["written"]) in fixes
+            ]
             known = {(item["heard"], item["written"]) for item in self._learned}
             for pair in pairs:
                 if (pair["heard"], pair["written"]) in known:
@@ -6638,8 +6722,12 @@ class TalkiesService:
             del self._learned[:-LEARNED_KEPT]
             if added:
                 self._learned_revision += 1
-        # Counts only: what was written in the app is never logged.
-        LOG.info("Fixed in the app: %d new suggestion(s)", len(added))
+        # Counts and reasons only: what was written in the app is never logged.
+        LOG.info(
+            "Fixed in the app: %d new suggestion(s)%s",
+            len(added),
+            "".join(f"; not offered: {why} ({n})" for why, n in sorted(skipped.items())),
+        )
         if added:
             # Never the words themselves: a notification can be logged, and is seen by others.
             where = f" in {app}" if app else ""
@@ -6649,6 +6737,24 @@ class TalkiesService:
                 "next time.",
             )
         return added
+
+    @staticmethod
+    def _ask_about_projects() -> None:
+        """Once for each folder with projects dictated about, which only its path is known of."""
+
+        # Not which folder: a notification can be logged, and is seen by others.
+        notify(
+            "Spell names as your project does?",
+            "Talkies can write AuthProvider.tsx when you say it. Talkies › Dictionary asks which "
+            "folder’s file names it may use.",
+        )
+
+    @staticmethod
+    def _tell_of_misspelled() -> None:
+        notify(
+            "Talkies keeps misspelling some words",
+            "Talkies › Dictionary lists them, to add the right spelling in one go.",
+        )
 
     def learned(self) -> dict[str, Any]:
         with self._learned_lock:
@@ -6687,6 +6793,28 @@ class TalkiesService:
                 ]
                 self._learned_revision += 1
         return {"ok": True, "replacements": values}
+
+    def add_replacements(self, entries: Mapping[str, str]) -> None:
+        """Several words added to the dictionary at once, saved once: all of them or none."""
+
+        values = dict(self.config.replacements)
+        for phrase, replacement in entries.items():
+            phrase, replacement = phrase.strip(), replacement.strip()
+            if not phrase or len(phrase) > 100 or "\n" in phrase:
+                raise ValueError("Phrase must be 1–100 characters on one line")
+            if not replacement or len(replacement) > 200:
+                raise ValueError("Replacement must be 1–200 characters")
+            for existing in [kept for kept in values if kept.casefold() == phrase.casefold()]:
+                values.pop(existing)
+            values[phrase] = replacement
+        save_replacements(values)
+        self.config.replacements = values
+        added = {phrase.strip().casefold() for phrase in entries}
+        with self._learned_lock:  # suggested from an edit too, and now added
+            self._learned = [
+                item for item in self._learned if item["heard"].casefold() not in added
+            ]
+            self._learned_revision += 1
 
     def _vocabulary(self) -> list[str] | None:
         """The user's words, spelled their way (Parakeet takes no vocabulary prompt)."""
@@ -7374,6 +7502,15 @@ class TalkiesService:
                 return self.copy_live(request)
             except ValueError as exc:
                 return {"ok": False, "error": str(exc)}
+        if command in {"pause", "resume"}:
+            # Outside the operation lock too: a pause means now, whatever else is under way.
+            try:
+                with self._capture_lock:
+                    if command == "pause":
+                        return pauses.pause(self, publish)
+                    return pauses.resume(self, publish, notify)
+            except (ValueError, RuntimeError, OSError) as exc:
+                return {"ok": False, "error": str(exc)}
         if command == "download_model":
             # Outside the operation lock: it only starts the download's thread.
             return self.download_model(meetings=request.get("for") == "meetings")
@@ -7700,6 +7837,10 @@ class TalkiesService:
                     int(request["transcript_id"]),
                     str(what) if what in {"notes", "shadow"} else "text",
                 )
+            if command == "project_names":
+                return self.project_words.command(request)
+            if command == "misspelled":
+                return self.dictionary_offers.command(request)
             if command == "learned":
                 return self.learned()
             if command == "dismiss_learned":

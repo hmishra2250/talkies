@@ -315,6 +315,33 @@ def test_what_was_lost_is_known_after_the_stop_and_only_of_that_recording(helper
 # ---- without the helper -------------------------------------------------------------------------
 
 
+def test_a_pause_ends_the_helper_and_resuming_starts_another_on_the_same_file(
+    helper, tmp_path
+) -> None:
+    recorder = helper(_counting())
+    path = tmp_path / "voice.wav"
+    recorder.start(path)
+    first = recorder.process.sources[0].process
+    _held(path, 0.3)
+    before = recorder.pause()
+    assert first.poll() is not None  # nothing listens
+    size = path.stat().st_size
+    time.sleep(0.2)
+    assert path.stat().st_size == size
+    recorder.resume()
+    second = recorder.process.sources[0].process
+    assert second.pid != first.pid
+    _until(lambda: path.stat().st_size > size + 9600)
+    samples = _samples(recorder.stop())[:, 0].astype(int)
+    assert second.poll() is not None
+    part = round(before * 16000)
+    assert np.array_equal(samples[:part], np.arange(part) % 32767 + 1)
+    assert not samples[part : part + 16000].any()  # the silence that joins them
+    rest = samples[part + 16000 :]
+    assert len(rest) > 4000 and np.array_equal(rest, np.arange(len(rest)) % 32767 + 1)
+    assert len(recorder.heard) == 2 and recorder.lost_seconds == 0
+
+
 def test_without_a_helper_pyav_records_and_one_is_built(tmp_path, monkeypatch) -> None:
     built = []
     Device.opened.clear()
@@ -389,6 +416,32 @@ def test_both_sides_of_a_call_show_the_same_moment_at_the_same_place(
     # Silence on the side that began later, until it did.
     later = samples[:, 0 if apart > 0 else 1]
     assert np.flatnonzero(later)[0] == pytest.approx(abs(apart), abs=2)
+
+
+def test_a_paused_call_has_no_helper_running_and_its_sides_line_up_again_after(
+    helper, tmp_path: Path, monkeypatch
+) -> None:
+    recorder = _meeting(tmp_path, monkeypatch, helper, _counting(0.3), _counting())
+    path = tmp_path / "call.wav"
+    recorder.start(path, include_system_audio=True)
+    first = [recorder.process.sources[0].process, recorder.system_tap]
+    _held(path, 0.6, channels=2)
+    before = round(recorder.pause() * 16000)
+    assert [process.poll() is not None for process in first] == [True, True]
+    recorder.resume()
+    second = [recorder.process.sources[0].process, recorder.system_tap]
+    assert not {process.pid for process in second} & {process.pid for process in first}
+    _until(lambda: recorder.heard[1].began and systap.began(recorder.system_tap))
+    apart = (recorder.heard[1].began - systap.began(recorder.system_tap)) * 16000
+    _held(path, before / 16000 + 1 + abs(apart) / 16000 + 0.5, channels=2)
+    samples = _samples(recorder.stop()).astype(int)
+    assert [process.poll() is not None for process in second] == [True, True]
+    assert not samples[before : before + 16000].any()
+    part = samples[before + 16000 :]
+    both = part[(part[:, 0] > 0) & (part[:, 1] > 0)]
+    assert len(both) > 4000
+    differ = (both[:, 1] - both[:, 0] - round(apart) + 100) % 32767 - 100
+    assert abs(differ).max() <= 2
 
 
 def test_a_slow_reader_does_not_move_the_sides_apart(helper, tmp_path, monkeypatch) -> None:

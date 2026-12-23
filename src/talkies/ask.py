@@ -257,12 +257,15 @@ def fit(question: str, found: Found, window_chars: int) -> Request:
 
 # The answer -------------------------------------------------------------------------------------
 
-_REF = r"[LM]\s?\d+"
-_SEPARATOR = r"\s*(?:,|;|&|and|to|-|–|—)?\s*"
+# Written so that a list can be read in one way only: with two (a number cut in half, a space on
+# either side of a missing comma) one left without its bracket takes minutes to give up on, and
+# nothing else in Talkies runs meanwhile.
+_NUMBER = r"\d+(?!\d)"
+_SEPARATOR = r"(?:\s*(?:,|;|&|and|to|-|–|—)\s*|\s+|)"
 # "[L4]", "[L4, L9]", "[L4-6]", "(L4)", "【L4】"; a meeting on its own only in square brackets.
 _CITATION = re.compile(
-    rf"\[\s*{_REF}(?:{_SEPARATOR}[LM]?\s?\d+)*\s*\]"
-    rf"|[(【]\s*L\s?\d+(?:{_SEPARATOR}L?\s?\d+)*\s*[)】]",
+    rf"\[\s*[LM]\s?{_NUMBER}(?:{_SEPARATOR}(?:[LM]\s?)?{_NUMBER})*\s*\]"
+    rf"|[(【]\s*L\s?{_NUMBER}(?:{_SEPARATOR}(?:L\s?)?{_NUMBER})*\s*[)】]",
     re.IGNORECASE,
 )
 _CITED_TIME = re.compile(r"\[(\d{1,2}(?::\d{2}){1,2})\]")
@@ -452,9 +455,9 @@ def ask_meetings(
     answer["loose"] = found.loose
     if preview:
         return {**answer, "answer": None, "preview": True}
-    # Made private (or deleted) since it was searched: nothing is sent.
+    # Made private, deleted or corrected since it was searched: nothing is sent.
     ids = list(meetings.values())
-    if len(store.askable(ids)) != len(ids):
+    if [row["text"] for row in store.askable(ids)] != [found.rows[one]["text"] for one in ids]:
         raise ValueError(CHANGED)
     prompt = request.prompt()
     if provider.cloud:

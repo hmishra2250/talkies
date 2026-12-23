@@ -100,14 +100,14 @@ SPOKEN = [
 ]
 
 
-# What Exact leaves out of them: "um" and "uh", and nothing else (exact.py).
+# What Exact leaves out of them: "um" and "uh", and nothing else (cleanup.EXACT). Not the German
+# "um", which is a word there.
 LEFT_OUT = {
     "Um, so the the build is green, you know, and we can ship it.": (
         "So the the build is green, you know, and we can ship it."
     ),
     "git status, uh, then git push": "git status, then git push",
     "yeah yeah we should, um, we should go": "yeah yeah we should, we should go",
-    "Um, das ist, äh, ganz gut.": "Das ist, äh, ganz gut.",
     "uh": "",
 }
 
@@ -120,6 +120,7 @@ def _cleaned(text: str, profile: CleanupProfile, app: str | None = None) -> str:
         spoken_commands=profile.spoken_commands,
         fillers=profile.remove_fillers,
         hesitations=profile.hesitations,
+        language=profile.language,
         backtrack=profile.backtrack,
         lists=profile.spoken_lists,
         tics=profile.remove_verbal_tics,
@@ -142,6 +143,14 @@ def test_exact_leaves_every_word_but_um_and_uh(said: str, app: str | None) -> No
     assert (profile.snippets, profile.transforms, profile.styles) == ({}, {}, None)
     assert not (profile.polish or profile.spoken_edits or profile.rewrite)
     assert not profile.context_awareness  # nor is the window read
+
+
+def test_a_word_of_the_modes_language_is_no_hesitation() -> None:
+    config = _config()  # English, as Settings has it
+    said = "um momento"
+    assert _cleaned(said, modes.BUILT_IN[EVERYDAY].profile(config)) == "Momento"
+    for level in ("settings", "exact"):
+        assert _cleaned(said, Mode("Recados", level=level, language="pt").profile(config)) == said
 
 
 def test_exact_keeps_the_users_dictionary_and_their_choice_about_marks() -> None:

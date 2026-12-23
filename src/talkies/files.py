@@ -220,12 +220,19 @@ class FileJobs:
             self._fail(job, problem)
             raise FileError(problem) from exc
         with self._lock:
+            # Cancelled after the last block's check: while it is being sent, the copy is left
+            # to be cleaned up here, and from here on it isn't.
+            cancelled = job.cancelled.is_set()
             job.sending = False
-            job.state = "waiting"
-            if self._thread is None:
-                self._thread = threading.Thread(target=self._work, name="talkies-files")
-                self._thread.daemon = True
-                self._thread.start()
+            if not cancelled:
+                job.state = "waiting"
+                if self._thread is None:
+                    self._thread = threading.Thread(target=self._work, name="talkies-files")
+                    self._thread.daemon = True
+                    self._thread.start()
+        if cancelled:
+            self._forget(job)
+            raise FileError("Cancelled")
         return {"ok": True, "file": job.public()}
 
     def cancel(self, key: str) -> dict[str, Any]:
@@ -362,7 +369,8 @@ class FileJobs:
             # Words already spoken come first: a recording being ended, or waiting for its turn.
             spoken = service._ending or service._finishing
             if active is not None and active.mode in ("meeting", "note"):
-                if not spoken and time.monotonic() >= rest_until:
+                rested = active.pauses.since is not None or time.monotonic() >= rest_until
+                if not spoken and rested:
                     break
             elif active is None and not spoken and not service._operation_lock.locked():
                 break

@@ -149,7 +149,7 @@ FRAME_INTERVAL = 1 / 30
 APPEAR_S = 0.09  # press 90 ms: visible within 100 ms of the key
 HIDE_S = 0.22  # pane 220 ms
 
-# action -> accessible name, for the one control a state can have
+# What the pill's buttons can send.
 ACTIONS = (
     "cancel",
     "stop",
@@ -158,6 +158,8 @@ ACTIONS = (
     "record_meeting",
     "join_meeting",
     "use_builtin_mic",
+    "pause",
+    "resume",
     "always_record",
 )
 
@@ -265,6 +267,25 @@ def _ease_out() -> Any:
     return Quartz.CAMediaTimingFunction.functionWithControlPoints____(0.2, 0.8, 0.2, 1.0)
 
 
+def _side_path(side: str) -> Any:
+    """The pause button's two bars, or the resume button's triangle, in the button's square."""
+
+    path = Quartz.CGPathCreateMutable()
+    middle = STOP / 2
+    if side == "pause":
+        width, height, gap = 2.0, 7.0, 2.0
+        for x in (middle - gap / 2 - width, middle + gap / 2):
+            Quartz.CGPathAddRect(path, None, ((x, middle - height / 2), (width, height)))
+        return path
+    width, height = 6.5, 7.5
+    left = middle - width / 2 + 0.75  # a triangle looks centred a little to the right
+    Quartz.CGPathMoveToPoint(path, None, left, middle - height / 2)
+    Quartz.CGPathAddLineToPoint(path, None, left + width, middle)
+    Quartz.CGPathAddLineToPoint(path, None, left, middle + height / 2)
+    Quartz.CGPathCloseSubpath(path)
+    return path
+
+
 # ---- views ----------------------------------------------------------------------------------
 
 
@@ -314,7 +335,7 @@ class _RootView(NSView):
     def hitTest_(self, point):  # noqa: N802
         hit = objc.super(_RootView, self).hitTest_(point)
         controller = self.controller
-        if hit is None or controller is None or hit is controller.button:
+        if hit is None or controller is None or hit in (controller.button, controller.side_button):
             return hit
         return self  # the labels and symbols don't swallow the press that starts a drag
 
@@ -585,6 +606,12 @@ class OverlayController:
         self.stop_square.setFrame_(((offset, offset), (STOP_SQUARE, STOP_SQUARE)))
         self.stop_square.setCornerRadius_(1.5)
         self.stop_view.layer().addSublayer_(self.stop_square)
+        # Pause, or resume, before the stop button and drawn as it is.
+        self.side_view = _layer_view(NSMakeRect(0, (HEIGHT - STOP) / 2, STOP, STOP))
+        self.side_view.layer().setCornerRadius_(STOP / 2)
+        self.side_mark = Quartz.CAShapeLayer.layer()
+        self.side_mark.setFrame_(((0, 0), (STOP, STOP)))
+        self.side_view.layer().addSublayer_(self.side_mark)
         self.chip = _layer_view(NSMakeRect(0, (HEIGHT - CHIP_H) / 2, CHIP_H, CHIP_H))
         self.chip.layer().setCornerRadius_(CHIP_H / 2)
         self.chip_label = _label(self.font)
@@ -598,6 +625,7 @@ class OverlayController:
             self.error_dot,
             self.label,
             self.quiet,
+            self.side_view,
             self.stop_view,
             self.chip,
         )
@@ -607,15 +635,33 @@ class OverlayController:
 
         # The hit area sits on the root view: 28 pt is taller than the 26 pt capsule.
         self.target = _ActionTarget.alloc().initWithQueue_(action_queue)
+        self.side_target = _ActionTarget.alloc().initWithQueue_(action_queue)
+        self.button = self._hit_area(self.target)
+        self.side_button = self._hit_area(self.side_target)
+
+    def _hit_area(self, target: Any) -> Any:
         button = _ActionButton.alloc().initWithFrame_(NSMakeRect(0, 0, HIT, HIT))
         button.setBordered_(False)
         button.setTitle_("")
         button.setTransparent_(True)
-        button.setTarget_(self.target)
+        button.setTarget_(target)
         button.setAction_("act:")
         button.setHidden_(True)
-        self.button = button
         self.root.addSubview_(button)
+        return button
+
+    def _place_hit_area(self, button: Any, frame: tuple[float, float] | None) -> None:
+        """Put a button's hit area over the control drawn at (x, width), or take it away."""
+
+        if frame is None:
+            button.setHidden_(True)
+            return
+        x, width = frame
+        hit_w = max(HIT, width + 8)
+        button.setFrame_(
+            NSMakeRect(MARGIN + x + width / 2 - hit_w / 2, MARGIN + (HEIGHT - HIT) / 2, hit_w, HIT)
+        )
+        button.setHidden_(False)
 
     # ---- appearance -------------------------------------------------------------------------
 
@@ -663,6 +709,8 @@ class OverlayController:
             dot.setBackgroundColor_(_cg(tokens["ink"], DOT_ALPHA))
         self.stop_view.layer().setBackgroundColor_(_cg(CONTROL_FILL))
         self.stop_square.setBackgroundColor_(ink)
+        self.side_view.layer().setBackgroundColor_(_cg(CONTROL_FILL))
+        self.side_mark.setFillColor_(ink)
         self.chip.layer().setBackgroundColor_(_cg(CONTROL_FILL))
         Quartz.CATransaction.commit()
         self.bars.set_colour(_cg(tokens["bars"]))
@@ -759,6 +807,13 @@ class OverlayController:
         self.target.pending = content.action
         self.button.setToolTip_(content.control_name or None)
         self.button.setAccessibilityLabel_(content.control_name or None)
+        self.side_target.pending = content.side
+        self.side_button.setToolTip_(content.side_name or None)
+        self.side_button.setAccessibilityLabel_(content.side_name or None)
+        if content.side:
+            _no_actions()
+            self.side_mark.setPath_(_side_path(content.side))
+            Quartz.CATransaction.commit()
         self.relayout()
         return self.width
 
@@ -790,6 +845,8 @@ class OverlayController:
         quiet = self.quiet.stringValue()
         if quiet and (detail or content.clock or content.control == "hint"):
             parts.append((self.quiet, _text_width(self.quiet)))
+        if content.side:
+            parts.append((self.side_view, STOP))
         if content.control == "stop":
             parts.append((self.stop_view, STOP))
         elif content.control == "chip":
@@ -824,7 +881,7 @@ class OverlayController:
             view.setHidden_(id(view) not in shown)
         text_h = float(self.label.fittingSize().height)
         text_y = round((HEIGHT - text_h) / 2 * 2) / 2
-        control_frame = None
+        control_frame = side_frame = None
         for (view, width), x in zip(parts, row.xs, strict=True):
             if view is self.label or view is self.quiet:
                 view.setFrame_(NSMakeRect(x - TEXT_INSET, text_y, width + 2 * TEXT_INSET, text_h))
@@ -833,6 +890,9 @@ class OverlayController:
             elif view is self.stop_view:
                 view.setFrame_(NSMakeRect(x, (HEIGHT - STOP) / 2, STOP, STOP))
                 control_frame = (x, STOP)
+            elif view is self.side_view:
+                view.setFrame_(NSMakeRect(x, (HEIGHT - STOP) / 2, STOP, STOP))
+                side_frame = (x, STOP)
             elif view is self.chip:
                 view.setFrame_(NSMakeRect(x, (HEIGHT - CHIP_H) / 2, width, CHIP_H))
                 chip_h = float(self.chip_label.fittingSize().height)
@@ -848,17 +908,8 @@ class OverlayController:
             else:
                 frame = view.frame()
                 view.setFrameOrigin_((x, frame.origin.y))
-        if control_frame is None:
-            self.button.setHidden_(True)
-        else:
-            x, width = control_frame
-            hit_w = max(HIT, width + 8)
-            self.button.setFrame_(
-                NSMakeRect(
-                    MARGIN + x + width / 2 - hit_w / 2, MARGIN + (HEIGHT - HIT) / 2, hit_w, HIT
-                )
-            )
-            self.button.setHidden_(False)
+        self._place_hit_area(self.button, control_frame)
+        self._place_hit_area(self.side_button, side_frame)
 
         capsule = NSMakeRect(MARGIN, MARGIN, self.width, HEIGHT)
         self.root.setFrameSize_((self.width + 2 * MARGIN, HEIGHT + 2 * MARGIN))

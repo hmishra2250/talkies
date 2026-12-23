@@ -178,7 +178,9 @@ def test_a_meeting_whose_voices_are_told_apart_keeps_its_audio_until_then(
 
 def test_the_log_follows_a_dictation_without_its_words(tmp_path, monkeypatch, caplog) -> None:
     instance = service(tmp_path, monkeypatch)
-    instance.config.behavior.context_awareness = False  # read in time or not, it logs a line
+    # Each logs a line of its own, sooner or later.
+    instance.config.behavior.context_awareness = False
+    instance.config.behavior.learn_from_edits = False
     with caplog.at_level(logging.INFO, logger="talkies.daemon"):
         _start(instance)
         caplog.clear()

@@ -61,11 +61,16 @@ class Hearing:
         self._name = ""  # the microphone's, once it is slow
         self._instead: dict[str, Any] | None = None  # the one offered in its place
         self._failed = False  # it won't open
+        # After a pause: the file to go on listening to, which has a part of the recording in it
+        # and so mustn't begin again; whether the start was told; the inputs that had ended.
+        self._kept: edges.GrowingWav | None = None
+        self._told = False
+        self._ended_before = 0
         self._opening = self._watch(began)
 
     def _watch(self, began: float) -> edges.Opening:
         return edges.Opening(
-            growing_wav(self._active),
+            self._kept or growing_wav(self._active),
             heard=self._heard,
             slow=self._slow,
             ended=self._ended,
@@ -76,7 +81,7 @@ class Hearing:
     def opened(self) -> bool:
         """Whether anything has been heard, looking once more if not."""
 
-        return self._opening.sounding()
+        return self._kept is not None or self._opening.sounding()
 
     @property
     def waiting(self) -> bool:
@@ -91,6 +96,26 @@ class Hearing:
         """The recording ends: nothing more is said or played from here."""
 
         self._opening.stop()
+
+    def pause(self, *, kept: bool) -> None:
+        """Nothing is captured for a while (pauses.py), so no sound is waited for. ``kept``: some
+        was recorded. Called once the recorder has let go."""
+
+        self._opening.stop()
+        self._told = self._told or self._opening.told
+        self._ended_before = len(self._service._input_endings())
+        if kept:
+            self._kept = growing_wav(self._active)
+            self._kept.new(last=0.01)  # all of it counts as read
+
+    def resume(self, microphone: str) -> None:
+        """Capturing goes on, and the wait for sound begins again: a headset may take seconds."""
+
+        self._microphone, self._name = microphone, ""
+        self._instead, self._failed = None, False
+        self._asked = self._began = self._ready = time.monotonic()
+        self._opening = self._watch(self._began)
+        self.begin()
 
     def pill(self, warning: str | None = None) -> dict[str, Any]:
         action = "use_builtin_mic" if self._instead else ""
@@ -117,6 +142,9 @@ class Hearing:
             max(0.0, now - self._ready),
         )
         behavior = service.config.behavior
+        if self._told:  # going on after a pause
+            self._publish(service._recording_state())
+            return
         if active.mode != "meeting":
             # In order on one thread: the cue is heard before the speakers go quiet.
             if behavior.sound_cues:
@@ -136,8 +164,10 @@ class Hearing:
         except Exception:  # noqa: BLE001 - without a list it is "the microphone"
             LOG.debug("Listing the microphones failed", exc_info=True)
             return
-        # Not for a meeting: its recorder also has the call, which mustn't be cut.
-        other = builtin_microphone(devices) if self._active.mode != "meeting" else None
+        # Not for a meeting: its recorder also has the call, which mustn't be cut. Nor with a part
+        # recorded already: the file begins again with another microphone.
+        change = self._active.mode != "meeting" and self._kept is None
+        other = builtin_microphone(devices) if change else None
 
         def say() -> None:
             self._name = _label(devices, self._microphone)
@@ -152,7 +182,7 @@ class Hearing:
         """Whether the microphone has failed before anything was heard, which can show only once
         the recording has started. A meeting still has its call to listen to."""
 
-        endings = self._service._input_endings()
+        endings = self._service._input_endings()[self._ended_before :]
         failed = any(ending.get("input") == "microphone" for ending in endings)
         if not failed or self._active.mode == "meeting":
             return False
@@ -169,11 +199,13 @@ class Hearing:
         refused = getattr(service.recorder, "refusal", None)  # no other would be allowed either
         gone = not refused and service._microphone_gone(self._microphone)
         with service._capture_lock:
-            if service.active is not active or self._opening is not opening or self.opened:
+            if service.active is not active or self._opening is not opening:
+                return
+            if active.pauses.since is not None or opening.sounding():
                 return
             LOG.warning("The microphone didn't open id=%s", active.capture_id)
             self._failed = True
-            if gone:
+            if gone and self._kept is None:
                 missing = self._microphone
                 try:
                     self._begin_again(

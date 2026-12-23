@@ -21,7 +21,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
-from . import cleanup, exports, files, gnome_window, notefile, outbound, shadow
+from . import cleanup, exports, files, gnome_window, notefile, outbound, pauses, shadow
 from .calendars import masked
 from .config import option_values, switch_values
 from .llm import notes_providers
@@ -67,6 +67,9 @@ VALID_MODES = {"dictation", "note", "meeting"}
 MEETING_COMMANDS = {
     "/api/meeting/start": "record_meeting",
     "/api/meeting/stop": "stop",
+    # The meeting or voice note being recorded: capture nothing, and go on again.
+    "/api/meeting/pause": "pause",
+    "/api/meeting/resume": "resume",
     # A call that dropped and came back: join this meeting onto the one just before it.
     "/api/meeting/join": "join_parts",
     "/api/meeting/notes": "meeting_notes",
@@ -381,6 +384,14 @@ class _DashboardContext:
         if request.get("action") in {"apply", "undo"}:
             response = {**response, "settings": self.settings()}
         return response
+
+    def project_names(self, request: dict[str, Any]) -> dict[str, Any]:
+        """The service's answer about project names, with how often they were of use."""
+
+        answer = self.service_call({**request, "command": "project_names"})
+        if answer.get("ok") and hasattr(self.store, "project_word_counts"):
+            answer = {**answer, "used": self.store.project_word_counts()}
+        return answer
 
     def files(self) -> files.FileJobs:
         """The audio and video files added in the window."""
@@ -1255,6 +1266,28 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                     )
                 )
                 return
+            if parsed.path == "/api/project-names":
+                # An answer about a folder, a word left as said, or the names read so far deleted.
+                payload = self._read_json()
+                request = {
+                    key: payload[key]
+                    for key in ("do", "folder", "rule", "heard", "written")
+                    if payload.get(key) is not None
+                }
+                self._send_json(self.server.context.project_names(request))
+                return
+            if parsed.path == "/api/misspelled":
+                # A name of the list answered: added with the forms ticked, or turned down.
+                payload = self._read_json()
+                request = {
+                    key: payload[key]
+                    for key in ("do", "offered", "name", "forms")
+                    if key in payload
+                }
+                context = self.server.context
+                answer = context.service_call({**request, "command": "misspelled"})
+                self._send_json({**answer, "settings": context.settings()})
+                return
             if parsed.path == "/api/learned/dismiss":
                 # A suggestion from a fix made in another app, answered: added, or not now.
                 payload = self._read_json()
@@ -1489,6 +1522,14 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
             # Settings' Calendar group: the source, and whether it can be read now.
             self._send_json(context.service_call({"command": "calendar_status"}))
             return
+        if path == "/api/project-names":
+            # The folders whose projects' names may be read, and the one to ask about.
+            self._send_json(context.project_names({}))
+            return
+        if path == "/api/misspelled":
+            # The names History shows in several spellings; asking is what starts a look for them.
+            self._send_json(context.service_call({"command": "misspelled"}))
+            return
         if path == "/api/update":
             # What the last check found: this asks the service, never GitHub.
             self._send_json(context.service_call({"command": "update_status"}))
@@ -1675,17 +1716,19 @@ def _bounded_int(value: str, *, default: int, lower: int, upper: int) -> int:
 
 
 def _for_window(metadata: dict[str, object]) -> dict[str, object]:
-    """Metadata without what the window never shows: word times and voiceprints."""
+    """Metadata without what the window never shows (word times and voiceprints), its lines
+    marked where the recording was paused."""
 
     segments, voices = metadata.get("segments"), metadata.get("voices")
     if not isinstance(segments, list) and not isinstance(voices, dict):
         return metadata
     out = dict(metadata)
     if isinstance(segments, list):
-        out["segments"] = [
+        lines = [
             {k: v for k, v in s.items() if k != "words"} if isinstance(s, dict) else s
             for s in segments
         ]
+        out["segments"] = pauses.marked(lines, metadata.get("pauses"))
     if isinstance(voices, dict):
         out["voices"] = {
             key: {k: v for k, v in value.items() if k != "embedding"}

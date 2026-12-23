@@ -3610,43 +3610,52 @@ def test_a_failure_after_the_voices_are_found_says_so(tmp_path, monkeypatch) -> 
 # ---- capture integrity ---------------------------------------------------------------------------
 
 
-class SlowTranscriber(FakeTranscriber):
-    def transcribe(self, _path: Path):
-        time.sleep(0.3)
-        return super().transcribe(_path)
-
-
 @pytest.mark.parametrize("mode", ["dictation", "meeting"])
 def test_speaking_time_is_the_recording_not_the_transcription(
     tmp_path: Path, monkeypatch, mode
 ) -> None:
     from datetime import timedelta
 
+    asked: list[float] = []
+
+    class Slow(FakeTranscriber):
+        def transcribe(self, path: Path):
+            asked.append(time.monotonic())
+            time.sleep(0.3)
+            return super().transcribe(path)
+
     instance = service(tmp_path, monkeypatch)
-    instance.transcriber = SlowTranscriber()
+    instance.transcriber = Slow()
+    began = time.monotonic()
     instance.handle({"command": "start", "mode": mode})
     instance.active.started_at -= timedelta(seconds=1)  # a one-second recording
     finished = instance.handle({"command": "stop"})
     seconds = instance.store.get(finished["transcript_id"])["duration_seconds"]
-    assert 1.0 <= seconds < 1.2  # not 1.3 s: the 300 ms of transcription is no speaking time
+    # Over before the model was asked, however long a busy computer took to get there: the 300 ms
+    # of transcription is no speaking time.
+    assert 1.0 <= seconds <= 1.0 + asked[0] - began + 0.05
 
 
 def test_a_failed_transcription_stores_the_recording_length(tmp_path: Path, monkeypatch) -> None:
     from datetime import timedelta
 
+    asked: list[float] = []
+
     class SlowFailing(FakeTranscriber):
         def transcribe(self, _path: Path):
+            asked.append(time.monotonic())
             time.sleep(0.3)
             raise RuntimeError("model failed")
 
     instance = service(tmp_path, monkeypatch)
     instance.transcriber = SlowFailing()
+    began = time.monotonic()
     instance.handle({"command": "start", "mode": "note"})
     instance.active.started_at -= timedelta(seconds=1)
     with pytest.raises(RuntimeError):
         instance.stop()
     [failed] = instance.store.search(status="failed")
-    assert 1.0 <= failed["duration_seconds"] < 1.2
+    assert 1.0 <= failed["duration_seconds"] <= 1.0 + asked[0] - began + 0.05
 
 
 @pytest.mark.parametrize("mode", ["meeting", "note"])
