@@ -77,6 +77,7 @@ const minutes = (n) => (n >= 60 && n % 60 === 0 ? `${n / 60} ${plural(n / 60, "h
 // field's placeholder]. A number's choices are [value, name]; one set by hand is added to them.
 const OPTIONS = {
   typing_wpm: ["Your typing speed", "Time saved compares each dictation with typing it at this speed", [[20, "20 wpm"], [30, "30 wpm"], [40, "40 wpm, about average"], [50, "50 wpm"], [60, "60 wpm"], [80, "80 wpm"], [100, "100 wpm"]]],
+  dictation_text: ["How dictations are transcribed", "A dictation over 12 seconds is otherwise joined from parts, and words are more often misheard where two meet. In one go only when that should add under 0.3 seconds", [["pieces", "Joined from parts transcribed as you speak"], ["whole", "Transcribed again in one go when you let go"], ["pauses", "In one go at each pause, ready when you let go; uses more battery"]]],
   // Drawn by the Modes page, with the modes there are.
   default_mode: ["Default mode", "For every dictation nothing else chose a mode for", ""],
   max_dictation_minutes: ["Stops a dictation after", "A stuck key can’t record for ever", [[5, "5 minutes"], [10, "10 minutes"], [20, "20 minutes"], [30, "30 minutes"], [60, "1 hour"], [0, "No limit"]]],

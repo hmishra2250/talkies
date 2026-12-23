@@ -651,7 +651,10 @@ PILL_WORDS_MAX_WIDTH = 320  # listening with the words so far: about eight words
 _PILL_DEFAULT_TEXT = {"live": "Listening", "handsfree": "Hands-free", "work": "Transcribing"}
 _PILL_SPOKEN = {"live": "Listening", "handsfree": "Listening hands-free", "work": "Working"}
 # Plain misses read as errors in the spec ("Didn't catch that": a coral dot and plain words).
-_PILL_MISSES = ("didn’t catch that", "didn't catch that", "microphone is silent")
+_PILL_MISSES = (
+    *("didn’t catch that", "didn't catch that", "didn’t hear anything"),
+    "microphone is silent",
+)
 _PILL_CONTROL_TEXT = {
     "undo_paste": "⌘Z",
     "open_permissions": "Open",

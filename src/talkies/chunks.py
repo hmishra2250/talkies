@@ -18,8 +18,11 @@ from __future__ import annotations
 
 import math
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
+
+Chances = Callable[[Any], Any]  # as speech_chances
 
 SAMPLE_RATE = 16000
 MAX_SECONDS = 25.0
@@ -28,6 +31,7 @@ OVERLAP_SECONDS = 1.0  # a cut outside a pause: each piece runs this far past it
 PAUSE_SECONDS = 0.3  # the audio around a cut that is judged quiet or not
 PAUSE_RATIO = 0.2  # a pause is at most this share of the piece's median level
 STEP_SECONDS = 0.05  # cuts are tried this far apart
+FRAME = 512  # samples that Silero takes at a time, at 16 kHz
 # A piece no louder than this in every quarter second is silence, and isn't transcribed (the
 # level live.py skips silent chunks at).
 SILENCE_RMS = 0.004
@@ -67,11 +71,18 @@ class Piece:
         )
 
 
-def plan(samples: Any, max_seconds: float = MAX_SECONDS, *, overlap: bool = True) -> list[Piece]:
+def plan(
+    samples: Any,
+    max_seconds: float = MAX_SECONDS,
+    *,
+    overlap: bool = True,
+    chances: Chances | None = None,
+) -> list[Piece]:
     """The pieces ``samples`` (mono, 16 kHz) is transcribed in: together they hold all of it.
 
     Audio up to ``max_seconds`` is one piece, as it always was. Without ``overlap`` (a
     recognizer that can't say when its words start) pieces only meet, wherever they are cut.
+    ``chances``: what to ask instead of ``speech_chances`` here (EngineProcess.speech_chances).
     """
 
     total = len(samples)
@@ -81,7 +92,7 @@ def plan(samples: Any, max_seconds: float = MAX_SECONDS, *, overlap: bool = True
     pieces = []
     start, keep_from = 0, 0.0
     while total - start > limit:
-        cut, pause = _cut(samples, start, max_seconds, overlap)
+        cut, pause = _cut(samples, start, max_seconds, overlap, chances)
         run_on = 0 if pause or not overlap else int(OVERLAP_SECONDS * SAMPLE_RATE)
         pieces.append(Piece(start, min(total, cut + run_on), keep_from, cut / SAMPLE_RATE))
         start, keep_from = max(0, cut - run_on), cut / SAMPLE_RATE
@@ -89,7 +100,9 @@ def plan(samples: Any, max_seconds: float = MAX_SECONDS, *, overlap: bool = True
     return pieces
 
 
-def _cut(samples: Any, start: int, max_seconds: float, overlap: bool) -> tuple[int, bool]:
+def _cut(
+    samples: Any, start: int, max_seconds: float, overlap: bool, chances: Chances | None = None
+) -> tuple[int, bool]:
     """Where the piece starting at ``start`` ends, and whether that is in a pause.
 
     A pause is looked for up to the 25 s limit; a cut outside one (when no pause can be found)
@@ -105,7 +118,7 @@ def _cut(samples: Any, start: int, max_seconds: float, overlap: bool) -> tuple[i
     energy = np.concatenate(([0.0], np.cumsum(region**2)))
     centres = np.arange(half, len(region) - half + 1, step)
     rms = np.sqrt((energy[centres + half] - energy[centres - half]) / (2 * half))
-    speech = _speech_near(region, centres, half)
+    speech = _speech_near(region, centres, half, chances)
     cost = rms * (1.0 + 2.0 * speech)
     level = _median_level(samples[start:limit], 2 * half)
     pauses = (rms <= PAUSE_RATIO * level) & (speech < 0.5)
@@ -130,22 +143,29 @@ def _median_level(samples: Any, window: int) -> float:
     return float(np.median(np.sqrt((blocks**2).mean(axis=1))))
 
 
-def _speech_near(region: Any, centres: Any, half: int) -> Any:
+def speech_chances(samples: Any) -> Any:
+    """Silero's speech probability for each FRAME samples (mono, 16 kHz), the last ones filled up
+    with silence."""
+
+    import numpy as np
+    from faster_whisper.vad import get_vad_model
+
+    padded = np.pad(np.asarray(samples, dtype=np.float32), (0, -len(samples) % FRAME))
+    return np.asarray(get_vad_model()(padded), dtype=np.float64).reshape(-1)
+
+
+def _speech_near(region: Any, centres: Any, half: int, chances: Chances | None = None) -> Any:
     """Silero's speech probability around each of ``centres`` in ``region`` (zeros when the
     voice detector can't run: the cut is then chosen by loudness alone)."""
 
     import numpy as np
 
-    frame = 512  # what Silero takes at 16 kHz
     try:
-        from faster_whisper.vad import get_vad_model
-
-        padded = np.pad(region.astype(np.float32), (0, -len(region) % frame))
-        probability = np.asarray(get_vad_model()(padded), dtype=np.float64).reshape(-1)
+        probability = (chances or speech_chances)(region)
     except Exception:  # noqa: BLE001 - no voice detector: loudness alone
         return np.zeros(len(centres))
-    first = np.clip((centres - half) // frame, 0, len(probability) - 1)
-    last = np.clip((centres + half) // frame, 0, len(probability) - 1)
+    first = np.clip((centres - half) // FRAME, 0, len(probability) - 1)
+    last = np.clip((centres + half) // FRAME, 0, len(probability) - 1)
     total = np.concatenate(([0.0], np.cumsum(probability)))
     return (total[last + 1] - total[first]) / (last - first + 1)
 

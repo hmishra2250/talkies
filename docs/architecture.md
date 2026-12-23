@@ -252,6 +252,16 @@ login item dev.talkies.login (/usr/bin/open -g -a Talkies.app)
 - Dictations, notes and meetings are transcribed in pause-aligned chunks while they record, so
   a stop only waits for the last chunk; a recording whose live transcription failed is
   transcribed whole at the end.
+- With `behavior.dictation_text = "whole"` or `"pauses"` (off by default: `whole.py`), a
+  dictation is transcribed as one recording, not joined from 12 second chunks: at the stop, when
+  that is expected to add under 0.3 s judging by the last few passes on this computer, and with
+  `"pauses"` at each pause while it is spoken. A pass under way when the key comes up has to end
+  before anything else is transcribed, so a key let go in mid-sentence can wait a little longer.
+- `scripts/release_to_paste.py` measures from the key's release to the text in a field, on
+  Linux/X11, with the real daemon on a private screen, clipboard and microphone, and how much
+  of the audio the recording kept. It refuses to measure on battery or a hot processor. Its
+  docstring says what a real key press adds. There is no such measurement for macOS, which has
+  one screen and one clipboard, the user's own.
 - The meeting recorder uses the default input/output devices selected when recording starts.
 - The daemon handles one recording stop/transcribe operation at a time.
 

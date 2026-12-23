@@ -25,7 +25,18 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from . import edits, hearing, modes, nano, outbound, questions, shortfall, unheard
+from . import (
+    edits,
+    heard,
+    hearing,
+    modes,
+    nano,
+    outbound,
+    questions,
+    second_try,
+    shortfall,
+    unheard,
+)
 from .audio import AudioError
 from .cleanup import CleanupProfile
 from .edit_guard import KEPT
@@ -47,6 +58,9 @@ if TYPE_CHECKING:
 
 # The service's own log: a recording's lines read on from "Capture started" there.
 LOG = logging.getLogger("talkies.daemon")
+NOTHING_HEARD = "Didn’t hear anything"  # the talk key touched: clicks and the room, no speech
+WORDS_MISSING = "Words may be missing"  # short: beside Undo there is room for little more
+NOT_SENT = "Not sent: press Return"  # "press enter" was said, and the user is to look first
 
 Response = dict[str, Any]  # what stop() answers the CLI, the window and the pill with
 
@@ -161,27 +175,36 @@ def finish(run: Finish, capture: Capture) -> Response:
     cancelled, profile = run.cancelled, run.profile
     if run.queued:
         run.timing["queued"] = run.since_last()  # its turn has come
-    heard = recognise(run, capture).noting(**modes.kept(run.active.chosen))
-    words = normalise(run, heard, profile)
+    recognised = recognise(run, capture).noting(**modes.kept(run.active.chosen))
+    words = normalise(run, recognised, profile)
     edited = edit_by_voice(run, capture, words, profile)
     if isinstance(edited, dict):
         return edited  # it changed the dictation before, or was kept because it couldn't safely
     words = expand(run, edited, profile)
     words = add_details(run, capture, words)
+    if words.submit and words.text.strip() and words.metadata.get("words_missing"):
+        # Never sent with some of it missing: the user reads it and presses Return themselves.
+        words = replace(words, submit=False).noting(submitted=False, send_held=True)
     if not words.text.strip() and not cancelled:
         if words.submit:  # only "press enter"
-            if unheard.missing(capture.path, words.raw):
-                return keep_for_retry(run, words, "Return not pressed: some speech gave no words")
+            if part_unheard(run, capture, words):
+                why = "Return not pressed: some speech gave no words"
+                return keep_for_retry(run, words, why, pill="Return not pressed")
             return press_return_only(run, capture, words)
         if _withdrawn(run, words, profile):  # "... never mind"
-            if unheard.missing(capture.path, words.raw):
+            if part_unheard(run, capture, words):
                 return keep_for_retry(run, words, "Only part of what was said gave words")
             return take_back(run, capture, words)
         what = "Cleanup returned no text" if run.active.raw_words else "No speech recognized"
         if run.active.hearing is not None and not run.active.hearing.opened:
             what = hearing.NOT_OPEN
-        elif run.active.warning == MIC_SILENT:
-            what += ". Check the microphone input"
+        else:
+            if words.metadata.get("nothing_heard"):
+                what = NOTHING_HEARD
+            elif words.metadata.get("speech_without_words"):
+                what = "Speech was heard, but no words came back"
+            if run.active.warning == MIC_SILENT:
+                what += ". Check the microphone input"
         return keep_for_retry(run, words, what)
     rewrite = rewrite_for_app(run, words, profile)
     if rewrite is not None:
@@ -320,18 +343,41 @@ def recognise(run: Finish, capture: Capture) -> Words:
 
     service, active = run.service, run.active
     engine = active.transcriber
+    run.publish({"kind": "work", "message": "Transcribing"})  # a model still loading is waited for
+    if active.mode == "dictation" and heard.nothing_said(capture.path, engine):
+        # Never shown to the model, which would make a word of it ("Yeah.") now and then.
+        service._stop_words(active, wait=True)
+        if active.live is not None:
+            active.live.cancel()
+        LOG.info("Nothing said id=%s: no sound in it lasts", active.capture_id)
+        run.timing["transcribe"] = run.since_last()
+        return Words("", {"nothing_heard": True})
     run.notify("Transcribing locally…", service._name_of(engine), urgency="low")
-    run.publish({"kind": "work", "message": "Transcribing"})
     # The words so far never share the model with the final transcription: one under
     # way (a fraction of a second; it ran on while the recorder stopped) ends first.
     service._stop_words(active, wait=True)
     engine_stats = None  # what the experimental Nano did for this dictation (counts, times)
+    live = active.live
+    tries = getattr(live, "tries", None) or second_try.Tries(engine)
+    if run.cancelled:
+        tries.give_up()  # nobody waits for the text
     try:
         live_result = service._finish_live(active)
         if live_result is not None and live_result[0]:
             raw_text, metadata = live_result
+        elif (
+            tries.unheard
+            and live_result is not None
+            and (live.chunks, live.silent_chunks) == (1, 0)
+        ):
+            # The file is that one piece: given to the model as it is, it gives nothing again.
+            raw_text, metadata = "", {**live_result[1], "speech_without_words": True}
         else:
             raw_text, metadata = engine.transcribe(capture.path)
+            if active.mode == "dictation" and not raw_text.strip():
+                again = tries.whole_file(capture.path)
+                if again is not None:
+                    raw_text, metadata = again[0], {**metadata, **again[1]}
         notice = active.model_notice or getattr(engine, "notice", None)
         if notice:
             metadata = {**metadata, "model_notice": notice}
@@ -466,12 +512,28 @@ def _withdrawn(run: Finish, words: Words, profile: CleanupProfile) -> bool:
     )
 
 
-def keep_for_retry(run: Finish, words: Words, message: str) -> Response:
+def part_unheard(run: Finish, capture: Capture, words: Words) -> bool:
+    """Whether speech without words came with the command heard, which is then not done: the
+    recording holds more than the command, and doing it would throw that away."""
+
+    known = bool(words.metadata.get("words_missing"))  # from the pieces, as it was spoken
+    return known or unheard.missing(capture.path, words.raw, run.active.transcriber)
+
+
+def keep_for_retry(run: Finish, words: Words, message: str, *, pill: str | None = None) -> Response:
     """An empty recognition (or rewrite) is a failure, even with retention off: the audio stays
-    in History, to transcribe again."""
+    in History, to transcribe again. ``pill``: what it says, if not that this couldn't be
+    transcribed."""
 
     run.active.failure_stage = "no_output"
-    return run.service._save_failed_recording(run.active, message, raw_text=words.raw)
+    return run.service._save_failed_recording(
+        run.active,
+        message,
+        raw_text=words.raw,
+        pill=pill,
+        # The key touched, not a recording that went wrong: the pill says so and no more.
+        quietly=NOTHING_HEARD if message.startswith(NOTHING_HEARD) else None,
+    )
 
 
 def press_return_only(run: Finish, capture: Capture, words: Words) -> Response:
@@ -714,6 +776,13 @@ def record_timing(run: Finish, capture: Capture, words: Words, saved: Saved) -> 
 
     timing = {key: round(value, 3) for key, value in run.timing.items()}
     timing["total"] = round(time.perf_counter() - run.clock, 3)
+    parts = ", ".join(f"{key} {value:.2f} s" for key, value in timing.items() if key != "total")
+    quiet = None
+    if run.mode == "dictation":  # "last_word": recorded after the release, for a word under way
+        quiet = heard.quiet_at_end(capture.path, run.timing.get("last_word", 0.0))
+    if quiet is not None:
+        timing["quiet"] = quiet  # before the key came up: no part of the wait
+        parts += f"; let go {quiet:.2f} s after the last word"
     # The experimental Nano's numbers for this dictation go beside its timing (counts
     # and times only, never words): see nano.Stats.
     nano_stats = {"nano": words.engine_stats} if words.engine_stats else {}
@@ -723,7 +792,7 @@ def record_timing(run: Finish, capture: Capture, words: Words, saved: Saved) -> 
         run.mode.capitalize(),
         capture.recorded,
         timing["total"],
-        ", ".join(f"{key} {value:.2f} s" for key, value in timing.items() if key != "total"),
+        parts,
     )
     if words.engine_stats:
         LOG.info("Nano (experimental): %s", nano.stats_line(words.engine_stats))
@@ -802,6 +871,20 @@ def _announce_dictation(
         # Said as an edit, but the text before can't be checked: pasted as said.
         fallback = f"Not edited: {refused[:1].lower()}{refused[1:]}"
     undo = {"action": "undo_paste"} if route.paste else {}
+    if words.metadata.get("words_missing"):
+        # Before a rewrite that didn't happen: History says that too, and there the words are all
+        # there. It also offers to transcribe the recording again. That a message wasn't sent
+        # comes before both; History says that it was held for the words.
+        done = "pasted" if route.paste else "copied"
+        held = route.paste and words.metadata.get("send_held")  # copied, there is nothing to send
+        run.notify(WORDS_MISSING, f"{count} {done}{', not sent' if held else ''}", urgency="low")
+        message = count if route.paste else "Copied"
+        detail = NOT_SENT if held else WORDS_MISSING
+        if run.service.active is not None:
+            undo = {}  # that has to wait until the recording under way is done
+        # For a moment also while the next one records, as a failure is: nothing else says it then.
+        run.service._say_now({"kind": "done", "message": message, "detail": detail, **undo})
+        return
     if fallback:
         # The rewrite didn't happen: the pill says the text went in as spoken, and why.
         verb = "Pasted as spoken" if route.paste else "Copied as spoken"
@@ -815,7 +898,7 @@ def _announce_dictation(
     if not route.paste:
         detail = "Copied"
     elif words.metadata.get("send_held"):
-        detail = "Not sent: press Return"
+        detail = NOT_SENT
     elif rewrite:
         detail = _rewrite_label(rewrite.metadata, app)
     else:

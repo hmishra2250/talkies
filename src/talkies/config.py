@@ -218,6 +218,11 @@ class BehaviorConfig:
     # The pill shows the words heard so far while you dictate (the pasted text is still the
     # final transcription). Off until it is verified on the real pill on both platforms.
     live_words: bool = False
+    # Where a dictation over 12 seconds gets its text (whole.py): "pieces", transcribed as they
+    # were spoken and joined; "whole", the recording transcribed again in one go once the key is
+    # up, when that is expected to add under 0.3 s; "pauses", the whole so far at each pause, so
+    # that it is ready when the key comes up. "pieces" until the wait has been measured.
+    dictation_text: str = "pieces"
     # A dictation stops (and is transcribed) after this many minutes: a stuck or missed key
     # release can't record forever. 0 for no limit. Notes and meetings have none.
     max_dictation_minutes: int = 10
@@ -348,6 +353,7 @@ OTHER_SOUND = ("leave", "lower", "mute", "pause")
 CHOICES: dict[str, tuple[str | int, ...]] = {
     "meeting_detection": ("notify", "calendar", "auto", "zoom_meet", "off"),
     "speaker_separation": ("auto", "nemotron", "classic"),
+    "dictation_text": ("pieces", "whole", "pauses"),
     "other_sound": OTHER_SOUND,
     "recorder": ("auto", "ffmpeg", "pyav"),
     "sample_rate": (16000, 22050, 32000, 44100, 48000),
@@ -624,6 +630,11 @@ other_sound = "leave"
 sound_cues = false
 # Show the words heard so far in the pill while you dictate.
 live_words = false
+# A dictation over 12 seconds: "pieces" joins what was transcribed as you spoke; "whole"
+# transcribes it again in one go once you let go, if that adds under 0.3 seconds; "pauses"
+# transcribes all of it at each pause too, so that it is ready when you let go, and uses more
+# battery (Linux only; on a Mac it is "whole"). The whole makes fewer mistakes.
+dictation_text = "pieces"
 # Dictations stop and are transcribed after this many minutes (0: no limit).
 max_dictation_minutes = 10
 # Insights' time saved compares each dictation with typing it at this many words a minute.
