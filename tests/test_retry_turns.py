@@ -144,8 +144,6 @@ def test_the_talk_key_pressed_during_a_retry_records_at_once(
     assert talkies.store.get(key)["text"] == text
 
 
-@pytest.mark.parametrize("meanwhile", ["", "note"])
-@pytest.mark.parametrize("spoken", ["waits its turn", "is being ended"])
 def test_a_retry_asked_over_the_socket_does_not_keep_out_the_stop(talkies, tmp_path: Path) -> None:
     """One thread answers the socket. The retry waits for the dictation to end, and on Wayland the
     `talkies toggle` that ends it comes in there too."""
@@ -226,6 +224,8 @@ def test_each_model_takes_one_piece_at_a_time(monkeypatch, name) -> None:
     assert first.is_set() and together == []
 
 
+@pytest.mark.parametrize("meanwhile", ["", "note"])
+@pytest.mark.parametrize("spoken", ["waits its turn", "is being ended"])
 def test_no_piece_is_asked_for_while_words_already_spoken_wait(
     talkies, tmp_path: Path, waiting, spoken: str, meanwhile: str
 ) -> None:
