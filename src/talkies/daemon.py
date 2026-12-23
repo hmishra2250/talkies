@@ -40,6 +40,7 @@ from . import (
     macos_notify,
     macos_pasteboard,
     macos_window,
+    mic,
     name_cues,
     nano,
     notefile,
@@ -7325,6 +7326,7 @@ class Daemon:
             threading.Thread(
                 target=systap.available, name="talkies-systap-build", daemon=True
             ).start()
+            threading.Thread(target=mic.available, name="talkies-mic-build", daemon=True).start()
             if self.service.config.behavior.screen_ocr:  # rebuilt after an update changed it
                 threading.Thread(
                     target=screen_ocr.available, name="talkies-ocr-build", daemon=True
