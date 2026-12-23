@@ -615,8 +615,11 @@ every measurement are in [meetings.md](meetings.md).
   those two services automatically. Detection takes a few seconds and a meeting can start
   before Talkies recognizes it. Use **Record Meeting** if the recording indicator does
   not appear. An automatic recording stops when Talkies detects the call has ended.
-  Choose **Record all detected calls** (`"auto"`) for all services or **Do nothing** (`"off"`)
-  to disable detection.
+  Choose **Record all calls, ask for FaceTime** (`"auto"`) for all services or **Do nothing**
+  (`"off"`) to disable detection.
+  On a Mac, FaceTime calls and iPhone calls taken on the Mac are noticed too, both named
+  FaceTime. As these are often personal, Talkies offers to record them and never starts by
+  itself, unless you chose the calendar and the call is in it.
   With the calendar on, **Record it if it’s in my calendar**
   (`"calendar"`) records the calls your calendar has a meeting for, the same way, and only
   offers the rest (a personal WhatsApp call, say); without the calendar it offers every call.
@@ -806,8 +809,6 @@ every measurement are in [meetings.md](meetings.md).
   words go back to the agent that asked and are not pasted. Talkies never starts listening by
   itself, and an answer never approves a permission prompt. See [mcp.md](mcp.md) and
   [agent-loop.md](agent-loop.md).
-
-FaceTime calls aren't detected yet; record them from the menu bar.
 
 ## Folders
 
@@ -1071,9 +1072,10 @@ Two things need you once:
   Ctrl+Super+Space starts and stops a dictation.
 
 Talkies finds the app in front through accessibility (AT-SPI) for per-app styles and terminal
-pastes. Apps that don't register there get Ctrl+V and the "other" style. Wayland support is
-new: [wayland.md](wayland.md) has the design, what was tested, and a checklist for a first
-Wayland login.
+pastes. Apps that don't register there get Ctrl+V and the "other" style. With a layout that has
+no Latin letters on (Russian, Greek), the V of Ctrl+V is the key your next layout has it on.
+Wayland support is new: [wayland.md](wayland.md) has the design, what was tested, and a checklist
+for a first Wayland login.
 
 ### The window
 
@@ -1149,7 +1151,7 @@ Useful defaults:
 | `behavior.live_words` | `false` | The pill shows the words heard so far while you dictate; never logged or saved |
 | `behavior.typing_wpm` | `40` | Your typing speed in words a minute (10 to 200; Settings or Insights). Insights' time saved is, for each dictation with a measured length, the time to type its words at this speed less the time it took to say, never below zero. Voice notes and meetings are not counted |
 | `behavior.max_dictation_minutes` | `10` | A dictation stops and is transcribed after this long, with a countdown in its last 30 s, so a stuck key can't record forever (`0`: no limit; notes and meetings have none) |
-| `behavior.meeting_detection` | `"notify"` | When a call starts, `"zoom_meet"` records Zoom and Google Meet and offers the rest, `"notify"` offers to record it, `"auto"` records it, `"calendar"` records the calls the calendar has a meeting for and offers the rest (as `"notify"` without the calendar), `"off"` |
+| `behavior.meeting_detection` | `"notify"` | When a call starts, `"zoom_meet"` records Zoom and Google Meet and offers the rest, `"notify"` offers to record it, `"auto"` records it (and offers FaceTime), `"calendar"` records the calls the calendar has a meeting for and offers the rest (as `"notify"` without the calendar), `"off"` |
 | `behavior.stop_with_call` | `true` | A meeting recording that is running when its detected call ends stops and is saved then, however it was started |
 | `behavior.live_transcription` | `true` | Transcribes meetings and voice notes while they record |
 | `behavior.separate_speakers` | `true` | Tells apart the people on a call after a meeting |

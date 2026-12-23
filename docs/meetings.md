@@ -377,7 +377,8 @@ The user's core wish: paste the live context into ChatGPT or Claude mid-call.
 
 `[behavior] meeting_detection`: `"notify"` (default) shows "Zoom call · Record this meeting?"
 with a Record button on the pill and names the call in the menu bar; `"auto"` records the call
-and saves it once the app lets go of the microphone; `"off"`. The daemon checks every 3 s; a
+and saves it once the app lets go of the microphone (FaceTime calls, often personal, are only
+offered); `"off"`. The daemon checks every 3 s; a
 call must hold the microphone for 6 s to count and be gone for 15 s to end, so mute toggles
 and device switches don't end it. While the call's app still records from the microphone the
 call goes on, so switching a browser from the Meet tab to the inbox doesn't end it; another
@@ -419,8 +420,11 @@ already has; CGWindowList titles need Screen Recording on macOS 26.
 - macOS 14+: Core Audio lists which processes use the microphone
   (`kAudioHardwarePropertyProcessObjectList`, `kAudioProcessPropertyIsRunningInput`,
   `kAudioProcessPropertyPID`). Call apps by bundle id (Zoom, Teams, Slack, Webex, Discord and
-  others; FaceTime is listed but probably not seen, see Later) and browsers with a call's tab
-  title (Meet, Teams on the web).
+  others) and browsers with a call's tab title (Meet, Teams on the web). FaceTime, and an
+  iPhone call taken on the Mac, sound through the system process
+  `/usr/libexec/avconferenced`, outside any app, so that is matched by its path. It has been
+  seen in Core Audio's list of clients under that path; the detection has not been tried on a
+  real call yet.
 - Linux: `pactl -f json list source-outputs`, Talkies' own ffmpeg excluded by parent pid.
   The speaker side is the monitor of the sink the call plays to (its `sink-inputs` stream,
   matched by process id, else by binary), else the default sink's. The sink is chosen when
@@ -737,8 +741,7 @@ address from a real calendar service.
 
 A floating companion panel answered by a local model; speaker names from the call app (voices
 are already remembered across meetings, see 1b, and invitees are offered, see 9); export to
-Obsidian, Notion and Markdown folders; FaceTime detection (its audio runs in `avconferenced`,
-which has no bundle id).
+Obsidian, Notion and Markdown folders.
 
 ## Not doing
 

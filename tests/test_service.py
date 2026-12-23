@@ -3910,6 +3910,21 @@ def test_zoom_meet_limits_automatic_recording_to_selected_apps(
         assert states[-1]["action"] == "record_meeting"
 
 
+def test_auto_offers_a_facetime_call_and_records_the_others(tmp_path: Path, monkeypatch) -> None:
+    from talkies.meetings import MeetingSignal
+
+    states = []
+    monkeypatch.setattr("talkies.daemon.publish", states.append)
+    instance, sense = _detecting(tmp_path, monkeypatch, "auto")
+    sense.signal = MeetingSignal("FaceTime", "com.apple.avconferenced", 780)
+    instance.check_meetings()
+    assert instance.active is None  # a call from family is not recorded unasked
+    assert states[-1]["message"] == "FaceTime call"
+    assert states[-1]["action"] == "record_meeting"
+    instance.start("meeting")
+    assert instance.active.mode == "meeting"  # asked for: recorded like any other
+
+
 def test_switching_to_zoom_meet_drops_a_pending_unrelated_call(tmp_path, monkeypatch):
     from talkies.meetings import MeetingSignal
 
