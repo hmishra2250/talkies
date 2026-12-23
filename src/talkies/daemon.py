@@ -3145,16 +3145,18 @@ class TalkiesService:
         keyboard that takes text, or something else was copied before the app looked, and was
         pasted instead (the text isn't ``on_clipboard`` then). (X11 can tell.)"""
 
-        last = self._last_paste
+        last, saved = self._last_paste, "Saved in History. "
         if last is not None and last.at >= sent:
             # Undo now, or a spoken edit, would change something else.
             self._last_paste = self._typed = None
-            if last.transcript_id is not None:
-                finishing.note_on_row(self.store.set_delivery, last.transcript_id, "failed")
+            last.unasked = True
+            finishing.note_on_row(self.store.set_delivery, last.transcript_id, "failed")
+            if last.transcript_id is None:
+                saved = ""
         detail = "The words are on the clipboard"
         if not on_clipboard:
             detail = "Something else was copied just then"
-        notify("Couldn’t paste", f"Saved in History. {detail}", urgency="critical")
+        notify("Couldn’t paste", f"{saved}{detail}", urgency="critical")
         self._say({"kind": "error", "message": "Couldn’t paste", "detail": detail})
 
     def paste_held(self, *, back: bool = False) -> dict[str, Any]:
@@ -3187,8 +3189,10 @@ class TalkiesService:
             LOG.warning("Injection failed: %s", exc)
             finishing.note_on_row(self.store.set_delivery, held.transcript_id, "failed")
             self._say_now({"kind": "error", "message": "Couldn’t paste", "detail": held.is_kept})
-            kept = held.is_kept.replace("history", "History")
-            notify("Couldn’t paste", f"{kept}. {exc}", urgency="critical")
+            what = f"Saved in History. {exc}"
+            if held.transcript_id is None:  # the error's own words say it is in there
+                what = "It isn’t in History either" + (". Left on the clipboard" * held.copied)
+            notify("Couldn’t paste", what, urgency="critical")
             return {"ok": False, "error": str(exc), "status": "failed"}
         finishing.note_on_row(self.store.set_delivery, held.transcript_id, "pasted")
         finishing.remember_paste(self, held.text, held.transcript_id)

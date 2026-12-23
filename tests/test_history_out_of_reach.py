@@ -4,6 +4,7 @@ and one message says that it isn't in History and why."""
 
 from __future__ import annotations
 
+import dataclasses
 import errno
 import json
 import sqlite3
@@ -16,10 +17,22 @@ from test_landing import SAID, _desk, _status
 
 from talkies import finishing
 from talkies.dashboard import _DashboardContext
-from talkies.injector import COPIED_MEANWHILE, CopiedMeanwhile, InjectionError, NewerBeganThere
+from talkies.injector import (
+    COPIED_MEANWHILE,
+    PARTLY_COPIED,
+    PARTLY_PASTED,
+    PASTE_UNCERTAIN,
+    AccessibilityRequired,
+    CopiedMeanwhile,
+    InjectionError,
+    NewerBeganThere,
+    PartlyPasted,
+)
 
 FULL = sqlite3.OperationalError("database or disk is full")
 MOVED = ("77", "one", "body")
+THEIRS = "what the user copied"
+THERE = "the words, as the injector left them"
 
 
 class Lock:
@@ -208,7 +221,7 @@ def test_one_held_for_the_pill_is_on_the_clipboard_too(out, monkeypatch) -> None
     assert not instance.handle({"command": "paste_here"})["ok"]  # once
     _dictate(instance, move=("42", "two", "body"))
     instance.handle({"command": "leave_held"})
-    assert pills[-1]["detail"] == "It’s on the clipboard"
+    assert pills[-1]["detail"] == "Left on the clipboard"
 
 
 def test_one_held_and_saved_after_can_be_discarded_in_history(out, monkeypatch) -> None:
@@ -237,8 +250,74 @@ def test_the_message_promises_only_what_is_there(out, monkeypatch) -> None:
     monkeypatch.setattr(Path, "unlink", lambda path, unlink=Path.unlink, **_how: unlink(path, True))
     done, path = _dictate(instance, lambda: paths.append(instance._finishing[0].path))
     assert not path.exists() and done["audio_path"] is None
-    assert _unsaved(notices) == ["Not in History: Not pasted. The disk is full"]
-    assert pills[-1]["detail"] == "Not pasted. The disk is full"
+    said = "Not pasted, nor copied: No clipboard. The disk is full"
+    assert _unsaved(notices) == [f"Not in History: {said}"]
+    assert pills[-1]["detail"] == "Not pasted, nor copied"
+
+
+def test_a_held_one_that_couldnt_be_copied_doesnt_say_so(out, monkeypatch) -> None:
+    instance, desk, pills, notices = out
+    instance.config.behavior.paste_where = "ask"
+    _failing(monkeypatch, instance, FULL)
+    inject = desk.inject
+
+    def no_clipboard(text, *, paste=True, **how):
+        if not paste:
+            raise InjectionError("No clipboard")
+        return inject(text, paste=paste, **how)
+
+    monkeypatch.setattr(desk, "inject", no_clipboard)
+    _dictate(instance, move=MOVED)
+    asks = "Not pasted, nor copied: say where on the pill. The disk is full. The sound is kept"
+    assert _unsaved(notices) == [f"Not in History: {asks}"]
+    desk.fail = InjectionError("No keys")
+    assert not instance.handle({"command": "paste_here"})["ok"]
+    assert (pills[-1]["message"], pills[-1]["detail"]) == ("Couldn’t paste", "Not in History")
+    assert notices[-1] == ("Couldn’t paste", "It isn’t in History either")
+
+
+@pytest.mark.parametrize("later", [True, False], ids=["then it is saved", "it never is"])
+def test_no_app_took_it_as_it_was_being_saved_again(out, monkeypatch, later) -> None:
+    """X11 tells a moment after the paste, which is during a long second try."""
+
+    instance, _desk_, _pills, notices = out
+    tries, save = [], instance.store.save
+
+    def trying(**row):
+        tries.append(row)
+        if len(tries) == 2:
+            instance._paste_unasked(instance._last_paste.at, True)
+            if later:
+                return save(**row)
+        raise FULL
+
+    monkeypatch.setattr(instance.store, "save", trying)
+    done, _path = _dictate(instance)
+    assert ("Couldn’t paste", "The words are on the clipboard") in notices
+    if later:
+        assert _status(instance, done["transcript_id"]) == "failed" and not _unsaved(notices)
+    else:
+        why = "Not pasted: no app took it. The disk is full. The sound is kept"
+        assert _unsaved(notices) == [f"Not in History: {why}"]
+
+
+def test_a_paste_without_a_row_never_gets_another_dictations(out, monkeypatch) -> None:
+    """One pasted unsaved while the next was being said, which was then copied, not pasted."""
+
+    instance, desk, _pills, _notices = out
+    _once_failing(monkeypatch, instance)
+    unsaved = finishing.remember_paste(instance, "Before.", None)
+    inject = desk.inject
+
+    def newer(text, *, paste=True, **how):
+        instance._last_paste = unsaved
+        if paste:
+            raise NewerBeganThere()
+        return inject(text, paste=False, **how)
+
+    monkeypatch.setattr(desk, "inject", newer)
+    done, _path = _dictate(instance)
+    assert done["transcript_id"] is not None and unsaved.transcript_id is None
 
 
 def test_a_first_try_that_wrote_the_row_makes_no_second(out, monkeypatch) -> None:
@@ -280,26 +359,28 @@ def test_the_next_dictation_starts_and_stops_during_the_second_try(out, monkeypa
 
 
 def test_nothing_else_asks_a_locked_history_before_the_paste(out, monkeypatch) -> None:
-    """Whatever did would wait for it as long as the others do, and the words with it."""
+    """Whatever did would wait for it as long as the others do, and the words with it: from the
+    talk key on, whatever is switched on."""
 
     instance, desk, _pills, _notices = out
     monkeypatch.setattr(finishing, "SAVE_WAIT_SECONDS", 0.02)
-    asked, locks = [], []
+    behavior = instance.config.behavior
+    ours = {"screen_ocr", "sound_cues"}  # of this computer: neither is for a test
+    for switch in {field.name for field in dataclasses.fields(behavior)} - ours:
+        if getattr(behavior, switch) is False:
+            setattr(behavior, switch, True)
+    asked: list = []
     connect, inject = instance.store._connect, desk.inject
     monkeypatch.setattr(instance.store, "_connect", lambda: (asked.append(1), connect())[1])
 
     def paste(text, **how):
         asked.append("pasted")
-        locks[0].free()
+        lock.free()
         return inject(text, **how)
 
     monkeypatch.setattr(desk, "inject", paste)
-
-    def meanwhile() -> None:
-        locks.append(Lock(instance, "EXCLUSIVE"))  # not even read
-        asked.clear()
-
-    done, _path = _dictate(instance, meanwhile)
+    lock = Lock(instance, "EXCLUSIVE")  # not even read
+    done, _path = _dictate(instance)
     assert asked[:2] == [1, "pasted"] and _status(instance, done["transcript_id"]) == "pasted"
 
 
@@ -326,22 +407,41 @@ def test_a_spoken_edit_after_it_leaves_the_dictation_before_alone(
 @pytest.mark.parametrize(
     ("exc", "copied", "said"),
     [
-        (NewerBeganThere(), SAID, "Not pasted. The disk is full. The words are on the clipboard"),
+        (NewerBeganThere(), SAID, "Not pasted: you had begun another dictation"),
+        (InjectionError("The screen is locked"), SAID, "Not pasted: The screen is locked"),
+        (CopiedMeanwhile(), THEIRS, "Not pasted: something else was copied just then"),
         (
-            InjectionError("Locked"),
-            SAID,
-            "Not pasted. The disk is full. The words are on the clipboard",
+            PartlyPasted(PARTLY_COPIED),
+            THEIRS,
+            "Only the first part was pasted: something else was copied just then",
         ),
         (
-            CopiedMeanwhile(),
-            "",
-            "Not pasted either: something else was copied just then. The disk is full",
+            PartlyPasted(PARTLY_PASTED),
+            THERE,
+            "Only the first part was pasted: you moved just then",
+        ),
+        (InjectionError(PASTE_UNCERTAIN), THERE, "Check it was pasted: you moved just then"),
+        (
+            AccessibilityRequired("Pasting needs Accessibility permission for Talkies"),
+            THERE,
+            "Not pasted: that needs the Accessibility permission",
         ),
     ],
-    ids=["a newer dictation's app", "no paste possible", "the user copied something"],
+    ids=[
+        "a newer dictation's app",
+        "a locked screen",
+        "the user copied something",
+        "or did between two parts",
+        "moved between two parts",
+        "moved with the key",
+        "no permission",
+    ],
 )
 def test_one_that_cant_be_pasted_either(out, monkeypatch, exc, copied, said) -> None:
-    instance, desk, _pills, notices = out
+    """Whether it is on the clipboard is what is said, and what the user copied stays."""
+
+    instance, desk, pills, notices = out
+    desk.clipboard = copied if copied in {THEIRS, THERE} else ""
     _failing(monkeypatch, instance, FULL)
     inject = desk.inject
 
@@ -353,7 +453,12 @@ def test_one_that_cant_be_pasted_either(out, monkeypatch, exc, copied, said) -> 
     monkeypatch.setattr(desk, "inject", refused)
     done, path = _dictate(instance)
     assert desk.text == {} and desk.clipboard == copied and path.is_file()
-    assert _unsaved(notices) == [f"Not in History: {said}. The sound is kept"]
+    where = "" if copied == THEIRS else ". The words are on the clipboard"
+    assert _unsaved(notices) == [
+        f"Not in History: {said}. The disk is full{where}. The sound is kept"
+    ]
+    allow = isinstance(exc, AccessibilityRequired)
+    assert pills[-1].get("action") == ("open_permissions" if allow else None)
     assert [title for title, _text in notices if title.startswith(("Couldn", "Copied"))] == []
     assert done["transcript_id"] is None
 
@@ -372,8 +477,10 @@ def test_a_history_that_locks_after_the_paste_stops_nothing(out, monkeypatch) ->
 
     instance, desk, pills, notices = out
     instance.config.behavior.keep_dictation_audio = False
+    asked = []
 
-    def locked(*_args, **_how):
+    def locked(*args, **_how):
+        asked.append(args)
         raise sqlite3.OperationalError("database is locked")
 
     monkeypatch.setattr(instance.store, "set_delivery", locked)
@@ -382,6 +489,7 @@ def test_a_history_that_locks_after_the_paste_stops_nothing(out, monkeypatch) ->
     assert done["ok"] and done["status"] == "pasted" and desk.text == {desk.at: SAID}
     assert pills[-1]["kind"] == "done" and "Something went wrong" not in dict(notices)
     assert not path.exists()
+    assert len(asked) == 1  # each would wait for the lock anew, and the next dictation with it
 
 
 def test_a_cancelled_one_and_a_note_are_as_before(out, monkeypatch) -> None:
