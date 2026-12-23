@@ -294,6 +294,7 @@ KEPT_ON_RETRY = (
 PRIVATE_SEND_REFUSAL = (
     "This is private, so Talkies doesn't send it anywhere. Turn Private off to send it."
 )
+NOTES_STAY_HERE = "Not sent: Claude Code and Codex were turned off for meeting notes"
 PRIVATE_REFUSAL = (
     "This meeting is private: Talkies doesn't hand it to AI assistants. "
     "Turn Private off to share it."
@@ -5668,17 +5669,36 @@ class TalkiesService:
             }
             return sorted(programs)
 
+    def _notes_may_leave(self) -> Callable[[], None]:
+        """To be called as a model is chosen for a write-up, an answer or a chat. What it returns
+        raises once the user has chosen one on this computer in place of a cloud one: asked under
+        the privacy lock just before anything is sent (the gates), as _set_notes_provider stops
+        what is being sent under it."""
+
+        cloud = self.config.behavior.notes_provider in CLI_PROVIDERS
+
+        def check() -> None:
+            if cloud and self.config.behavior.notes_provider not in CLI_PROVIDERS:
+                raise ValueError(NOTES_STAY_HERE)
+
+        return check
+
     def _send_gate(
-        self, meeting_ids: Collection[int], refusal: str = PRIVATE_REFUSAL
+        self,
+        meeting_ids: Collection[int],
+        may_leave: Callable[[], None],
+        refusal: str = PRIVATE_REFUSAL,
     ) -> Callable[[Callable[[], None]], Callable[[], None]]:
         """The gate a cloud CLI passes just before the prompt is written to it (run_cli): the
         meetings are checked under the privacy lock, and the run's ``cancel`` kept until it
-        ends (the callable returned), so making one private stops it."""
+        ends (the callable returned), so making one private stops it. So does no longer using a
+        cloud model for notes (``may_leave``: _notes_may_leave)."""
 
         ids = list(meeting_ids)
 
         def gate(cancel: Callable[[], None]) -> Callable[[], None]:
             with self._privacy_lock:
+                may_leave()
                 for meeting_id in ids:
                     current = self.store.get(meeting_id)
                     if current is None or is_private(current):
@@ -5750,6 +5770,7 @@ class TalkiesService:
                 raise RuntimeError("Already writing up this meeting")
             self._writing_up.add(meeting_id)
         try:
+            may_leave = self._notes_may_leave()
             provider = self._notes_provider()
             if provider is None:
                 if self.config.behavior.notes_provider in CLI_PROVIDERS:
@@ -5801,7 +5822,7 @@ class TalkiesService:
             if not provider.cloud:
                 return provider.complete(SYSTEM_PROMPT, prompt, timeout=WRITE_UP_TIMEOUT)
             gate = outbound.about(
-                self._send_gate([meeting_id]), "write_up", items=[outbound.item(row)]
+                self._send_gate([meeting_id], may_leave), "write_up", items=[outbound.item(row)]
             )
             try:
                 return provider.complete(SYSTEM_PROMPT, prompt, timeout=WRITE_UP_TIMEOUT, gate=gate)
@@ -5809,6 +5830,7 @@ class TalkiesService:
                 current = self.store.get(meeting_id)
                 if current is not None and is_private(current):
                     raise ValueError(PRIVATE_REFUSAL) from None  # cancelled: made private
+                may_leave()  # or stopped by that change
                 raise
 
         def run() -> None:
@@ -6110,6 +6132,7 @@ class TalkiesService:
         before the model: which lines were found, and to whom they would be sent."""
 
         chosen = self.config.behavior.notes_provider in CLI_PROVIDERS
+        may_leave = self._notes_may_leave()
         return ask.ask_meetings(
             self.store,
             question,
@@ -6123,15 +6146,17 @@ class TalkiesService:
                 "meetings, or choose Claude Code or Codex in Settings"
             ),
             timeout=ASK_TIMEOUT,
-            gate=self._ask_gate,
+            gate=lambda ids, refusal: self._ask_gate(ids, may_leave, refusal),
         )
 
-    def _ask_gate(self, meeting_ids: list[int], refusal: str) -> outbound.About:
+    def _ask_gate(
+        self, meeting_ids: list[int], may_leave: Callable[[], None], refusal: str
+    ) -> outbound.About:
         """_send_gate, with what is sent and of which meetings for the record of what left."""
 
         rows = [self.store.get(meeting_id) for meeting_id in meeting_ids]
         return outbound.about(
-            self._send_gate(meeting_ids, refusal),
+            self._send_gate(meeting_ids, may_leave, refusal),
             "ask",
             items=[outbound.item(row) for row in rows if row is not None],
         )
@@ -6312,6 +6337,7 @@ class TalkiesService:
         shown, asked = meeting_chat.question_text(str(question or ""), preset or None)
         target = self._chat_target(transcript_id, started_at)
         private = self._chat_private(target)
+        may_leave = self._notes_may_leave()
         provider, why = self._chat_provider(private)
         if provider is None:
             raise ValueError(why)
@@ -6344,7 +6370,7 @@ class TalkiesService:
             self.chats.save(thread)
             clock = time.monotonic()
             try:
-                reply = self._chat_reply(thread, target, provider, asked)
+                reply = self._chat_reply(thread, target, provider, asked, may_leave)
                 if thread_id in self._chat_stopped:
                     raise ProviderError("Stopped")
             except Exception as exc:
@@ -6380,6 +6406,7 @@ class TalkiesService:
         target: ActiveRecording | dict[str, Any],
         provider: Provider,
         asked: str,
+        may_leave: Callable[[], None],
     ) -> str:
         """The answer to ``asked``, from the session ``thread`` holds with ``provider`` (resumed
         with what is new), or a new one. Updates what the thread says was sent."""
@@ -6430,7 +6457,9 @@ class TalkiesService:
                 folder=folder,
                 timeout=CHAT_TIMEOUT,
                 gate=outbound.about(
-                    self._chat_gate(target, thread.id), "chat", items=[_left_item(target)]
+                    self._chat_gate(target, thread.id, may_leave),
+                    "chat",
+                    items=[_left_item(target)],
                 ),
                 started=started,
             )
@@ -6451,6 +6480,7 @@ class TalkiesService:
         except ProviderError:
             if self._chat_private(target, thread.id):
                 raise ValueError(PRIVATE_REFUSAL) from None  # stopped: made private
+            may_leave()  # or stopped by that change
             raise
         started(session)
         thread.provider, thread.session_id = provider.id, session
@@ -6493,7 +6523,10 @@ class TalkiesService:
         return str(box.get("reply") or "")
 
     def _chat_gate(
-        self, target: ActiveRecording | dict[str, Any], thread_id: str
+        self,
+        target: ActiveRecording | dict[str, Any],
+        thread_id: str,
+        may_leave: Callable[[], None],
     ) -> Callable[[Callable[[], None]], Callable[[], None]]:
         """As _send_gate, for a chat: the meeting is checked (still not private) as the CLI is
         handed the prompt, and the run's kill kept, for Private and for Cancel, until it ends."""
@@ -6501,6 +6534,7 @@ class TalkiesService:
         def gate(kill: Callable[[], None]) -> Callable[[], None]:
             meeting_id = None if isinstance(target, ActiveRecording) else int(target["id"])
             with self._privacy_lock:
+                may_leave()
                 if thread_id in self._chat_stopped:
                     raise ValueError("Stopped")
                 if thread_id in self._private_chats:  # made private (live, or once saved)
@@ -7207,6 +7241,12 @@ class TalkiesService:
             raise ValueError(f"{CLI_PROVIDERS[str(value)][1]} isn't installed on this computer")
         save_setting("behavior", "notes_provider", str(value))
         self.config.behavior.notes_provider = str(value)
+        if value not in CLI_PROVIDERS:
+            # What a CLI is reading is stopped, and what waits for its turn isn't sent (the gates).
+            with self._privacy_lock:
+                saved = [cancel for sends in self._sending.values() for cancel in sends]
+                for cancel in {*self._live_sending, *saved}:
+                    cancel()
         return {"ok": True, "key": "notes_provider", "value": value}
 
     def _set_edit_provider(self, value: object) -> dict[str, Any]:

@@ -57,8 +57,9 @@ order you spoke them, each into the app in front when it is ready. While you spe
 your recording; if an earlier one fails, it says so for a moment, and the audio is in History.
 Everything else (Command Mode, transforms, Undo, **Transcribe again**, a change in Settings) has to
 wait until the last one is done: until then Talkies says it is busy. A change that only keeps more
-on your computer never waits: **Never send anything** on, or editing no longer by Claude Code or
-Codex. It counts for the words being finished too, if they haven't left yet.
+on your computer never waits: **Never send anything** on, or editing and meeting notes no longer by
+Claude Code or Codex. It counts for the words being finished too, if they haven't left yet; what is
+being sent is stopped.
 
 On Linux, a text that is ready while you hold the talk key is pasted when you let go, if that key
 is a modifier such as Right Ctrl: pasting presses Ctrl+V, which the held key would change.

@@ -3189,6 +3189,31 @@ def test_making_a_meeting_private_cancels_a_send_under_way(tmp_path: Path, monke
     assert "summary" not in json.loads(instance.store.get(meeting_id)["metadata_json"])
 
 
+@pytest.mark.parametrize("when", ["on_start", "while_sending"])
+def test_notes_no_longer_in_the_cloud_stops_a_write_up_there(
+    tmp_path: Path, monkeypatch, when: str
+) -> None:
+    states: list[dict[str, object]] = []
+    monkeypatch.setattr("talkies.daemon.publish", states.append)
+    instance = _live_meeting(tmp_path, monkeypatch)
+    meeting_id = instance.handle({"command": "stop"})["transcript_id"]
+    seen: list[tuple[bool, bool]] = []
+
+    def stay_here() -> None:
+        change = {"command": "set_option", "key": "notes_provider", "value": "local"}
+        seen.append((instance.handle(change)["ok"], provider.cancelled))
+
+    provider = FakeCloudProvider(**{when: stay_here})
+    monkeypatch.setattr("talkies.daemon.cli_provider", lambda *_a, **_k: provider)
+    instance.config.behavior.notes_provider = "claude-cli"
+    assert instance.handle({"command": "write_up"})["ok"]
+    _wait_written(instance)
+    assert seen == [(True, when == "while_sending")]  # stopped by the time it is answered
+    assert when == "while_sending" or provider.prompts == []
+    assert "summary" not in json.loads(instance.store.get(meeting_id)["metadata_json"])
+    assert states[-1]["kind"] == "error" and "turned off for meeting notes" in str(states[-1])
+
+
 def test_a_long_meeting_fits_a_cloud_window_in_one_go(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
     monkeypatch.setattr("talkies.llm.LocalProvider.window_chars", 60)
