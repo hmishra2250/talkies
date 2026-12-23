@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import re
@@ -7,7 +8,7 @@ import sqlite3
 import wave
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from . import notefile
 from .config import data_dir, state_dir
@@ -43,6 +44,32 @@ def has_recording(value: object) -> bool:
         return path.is_file() and path.stat().st_size > EMPTY_WAV_BYTES and _wav_seconds(path) != 0
     except (OSError, ValueError):
         return False
+
+
+class ImportedRow(NamedTuple):
+    id: int
+    source: str
+    mode: str
+    worked_on: bool
+
+
+def as_imported(text: str, metadata: dict[str, Any]) -> str:
+    """A mark of what an import saved in a row, kept with it. The whole of it, not a list of the
+    changes a user can make: one added to Talkies later must not count as no change."""
+
+    said = {key: value for key, value in metadata.items() if value and key != "imported_as"}
+    whole = json.dumps([text, said], sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(whole.encode("utf-8", "replace")).hexdigest()
+
+
+def _worked_on(row: sqlite3.Row) -> bool:
+    """Whether an imported row is no longer as it was imported: corrected, titled, in a folder,
+    given notes or a write-up, made private, or anything else that changes what it holds."""
+
+    if "folder_id" in row.keys() and row["folder_id"] is not None:  # noqa: SIM118
+        return True
+    metadata = json.loads(row["metadata_json"])
+    return as_imported(row["text"], metadata) != metadata.get("imported_as")
 
 
 class TranscriptStore:
@@ -706,28 +733,46 @@ class TranscriptStore:
         "AND json_extract(metadata_json, '$.imported') IS NOT NULL"
     )
 
-    def imported_rows(self, source: str) -> set[int]:
-        """The History rows an import from ``source`` added."""
+    def imported_rows(self, source: str | None = None) -> list[ImportedRow]:
+        """The History rows that imports added (from ``source``, or any), each with whether the
+        user has worked on it since."""
 
+        where = self._IMPORTED if source else self._IMPORTED.replace("= ?", "IS NOT NULL")
         with self._connect() as connection:
+            connection.row_factory = sqlite3.Row
             rows = connection.execute(
-                f"SELECT id FROM transcripts WHERE {self._IMPORTED}", (source,)
-            ).fetchall()
-        return {row[0] for row in rows}
+                f"SELECT * FROM transcripts WHERE {where}", (source,) if source else ()
+            )
+            return [
+                ImportedRow(
+                    row["id"],
+                    str(json.loads(row["metadata_json"])["source"]),
+                    row["mode"],
+                    _worked_on(row),
+                )
+                for row in rows
+            ]
 
-    def delete_imported(self, source: str) -> list[dict[str, object]]:
-        """Delete the rows an import from ``source`` added, with their voice samples, in one
-        transaction; the rows as they were, for their files to be removed."""
+    def delete_imported(
+        self, source: str, ids: set[int], *, worked_on: bool = False
+    ) -> list[dict[str, object]]:
+        """Delete those of ``ids`` that an import from ``source`` added, with their voice
+        samples, in one transaction; the rows as they were, for their files to be removed. One
+        the user has worked on, even a moment ago, stays unless ``worked_on``."""
 
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             connection.row_factory = sqlite3.Row
-            rows = connection.execute(
-                f"SELECT * FROM transcripts WHERE {self._IMPORTED}", (source,)
-            ).fetchall()
-            ids = [(row["id"],) for row in rows]
-            connection.executemany("DELETE FROM voice_samples WHERE transcript_id = ?", ids)
-            connection.executemany("DELETE FROM transcripts WHERE id = ?", ids)
+            rows = [
+                row
+                for row in connection.execute(
+                    f"SELECT * FROM transcripts WHERE {self._IMPORTED}", (source,)
+                )
+                if row["id"] in ids and (worked_on or not _worked_on(row))
+            ]
+            gone = [(row["id"],) for row in rows]
+            connection.executemany("DELETE FROM voice_samples WHERE transcript_id = ?", gone)
+            connection.executemany("DELETE FROM transcripts WHERE id = ?", gone)
         return [dict(row) for row in rows]
 
     def update_text(

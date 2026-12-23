@@ -360,7 +360,9 @@ class _DashboardContext:
         """Move from another app: preview, apply or undo. Where the app keeps its data is
         Talkies' to know: a page never names a folder to read."""
 
-        request = {key: payload[key] for key in ("action", "app", "kinds") if key in payload}
+        request = {
+            key: payload[key] for key in ("action", "app", "kinds", "worked_on") if key in payload
+        }
         response = self.service_call({"command": "import", **request})
         if request.get("action") in {"apply", "undo"}:
             response = {**response, "settings": self.settings()}

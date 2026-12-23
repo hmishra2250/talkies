@@ -391,7 +391,7 @@ each, and lists what stays behind. Nothing changes until you press **Import**.
 talkies import                        # the apps found here
 talkies import superwhisper           # what it has, and what would stay behind
 talkies import superwhisper --apply   # bring it over (--only words,meetings; --also audio)
-talkies import superwhisper --undo    # take out everything that import added
+talkies import superwhisper --undo    # take it out again, except what you've worked on since
 ```
 
 | App | What comes over | Written against |
@@ -409,8 +409,10 @@ as nothing, or the import says what it couldn't read; look at the examples befor
 
 - **Your own entries win.** A phrase, snippet or style you already have stays as it is. Importing
   again adds only what is new, and what you've removed since stays removed.
-- **Remove** (`--undo`) takes out exactly what was imported, with anything added to those
-  transcripts since. A dictionary entry you've changed since stays.
+- **Remove** (`--undo`) takes out what was imported and is still as it came. A dictionary entry
+  you've changed since stays, and so does a transcript you've worked on: corrected, titled, put in
+  a folder, given notes, written up, made private, or changed in any other way. Talkies says how
+  many stay, and deleting those is a separate choice (`--undo --worked-on`) that can't be undone.
 - **Prompts are off by default** and come over only as [transforms](#transforms) you run by name.
   Scripts, API keys and switching by website never come over.
 - **Recordings are off by default**: they can take many gigabytes. They follow Settings,

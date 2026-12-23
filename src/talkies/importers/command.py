@@ -33,7 +33,14 @@ def add_parsers(subparsers: Any) -> None:
     act.add_argument(
         "--undo",
         action="store_true",
-        help="take out everything imported from this app (“file”: from dictionary files)",
+        help="take out what was imported from this app (“file”: from dictionary files), except "
+        "what you’ve changed or worked on since",
+    )
+    parser.add_argument(
+        "--worked-on",
+        action="store_true",
+        help="with --undo: also delete the transcripts you’ve since corrected, titled, filed, "
+        "added notes to, written up or marked private",
     )
     kinds = ", ".join(move.KINDS)
     parser.add_argument("--only", metavar="KINDS", help=f"just these, with commas: {kinds}")
@@ -67,13 +74,16 @@ def run(
     try:
         if args.command == "export-dictionary":
             return _export(args, load_config())
+        if args.worked_on and not args.undo:
+            raise ImportProblem("--worked-on goes with --undo")
         if not args.app:
             if args.apply or args.undo:
                 raise ImportProblem("Say which app: talkies import APP")
-            return _list()
+            return _list(open_store())
         key, folder = _which(args)
         if args.undo:
-            return _undone(_ask({"action": "undo", "app": key}, ask, load_config, open_store))
+            request = {"action": "undo", "app": key, "worked_on": args.worked_on}
+            return _undone(_ask(request, ask, load_config, open_store))
         found = move.preview(key, load_config(), open_store(), folder)
         kinds = _kinds(args, found)
         if not args.apply:
@@ -131,13 +141,13 @@ def _ask(
     return response
 
 
-def _list() -> int:
-    apps = move.found()
+def _list(store: Any) -> int:
+    apps = move.found(store)
     here = [app for app in apps if app["found"]]
     for app in here:
         print(f"  {app['key']:<14}{app['name']}{_before(app)}")
     for app in apps:
-        if not app["found"] and app["imported"]:
+        if not app["found"] and (app["imported"] or app["worked_on"]):
             print(f"  {app['key']:<14}{app['name']}{_before(app)}")
     if here:
         print("\nSee what one has with `talkies import APP`. Nothing has been opened yet.")
@@ -176,7 +186,7 @@ def _preview(found: dict[str, Any], kinds: list[str], args: argparse.Namespace) 
 def _applied(done: dict[str, Any], args: argparse.Namespace) -> int:
     print(f"Imported from {done['name']}: {_counts(done['added'])}.")
     name = done["app"]
-    print(f"Take it all out again with `talkies import {name} --undo`.")
+    print(f"Take it out again with `talkies import {name} --undo`.")
     return 0
 
 
@@ -196,6 +206,11 @@ def _undone(done: dict[str, Any]) -> int:
     )
     if done["kept"]:
         print(f"Kept {done['kept']:,} you have changed or use since.")
+    if done["worked_on"]:
+        print(
+            f"Still in History: {_counts(done['worked_on'])} you’ve worked on since. To delete "
+            f"what you’ve worked on too: talkies import {done['app']} --undo --worked-on"
+        )
     if done["older"]:
         print(f"{done['older']:,} from an earlier `talkies import-{done['app']}` stay in History.")
     return 0

@@ -4858,11 +4858,13 @@ class TalkiesService:
             "message": f"Deleted permanently.{chat}" if kept else "Deleted permanently",
         }
 
-    def _remove_imported(self, source: str) -> int:
+    def _remove_imported(self, source: str, worked_on: bool = False) -> int:
         """Delete what an import from ``source`` added to History (importers.undo), as
-        delete_permanently deletes one item: not while Talkies is working on any of it."""
+        delete_permanently deletes one item: not while Talkies is working on any of it. What the
+        user has worked on since stays, unless ``worked_on``."""
 
-        ids = self.store.imported_rows(source)
+        rows = self.store.imported_rows(source)
+        ids = {row.id for row in rows if worked_on or not row.worked_on}
         with self._writing_lock:
             if ids & (self._writing_up | self._separating | self._retrying):
                 raise ValueError(
@@ -4874,7 +4876,7 @@ class TalkiesService:
                 for transcript_id in ids & set(self._sending):
                     for cancel in self._sending.pop(transcript_id, set()):
                         cancel()
-                deleted = self.store.delete_imported(source)
+                deleted = self.store.delete_imported(source, ids, worked_on=worked_on)
         finally:
             with self._writing_lock:
                 self._deleting -= ids

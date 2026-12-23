@@ -124,6 +124,52 @@ return { first, withAudio, alone, applied, sure, undone,
     }
 
 
+def test_what_the_user_has_worked_on_is_deleted_only_as_a_choice_of_its_own(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MOVE
+        + """
+imported = { at: "2026-05-01T10:00:00+00:00", counts: {} };
+let worked = { dictations: 1, meetings: 3 };
+const first = H.routes["/api/import"];
+H.routes["/api/import"] = (request) => {
+  const response = first(request);
+  if (request.method === "GET") response.apps[0].worked_on = worked;
+  if (request.body?.worked_on) worked = {};
+  if (response.removed) response.worked_on = worked;
+  return response;
+};
+await click({ action: "move-look" });
+await click({ action: "move-undo", app: "superwhisper" });
+const warned = page().includes("stays in History: 1 dictation and 3 meetings.");
+const plain = !page().includes('data-worked="1"');
+await click({ action: "move-undo-yes", app: "superwhisper" });
+await H.advance(0);
+const said = page().includes("Still in History: 1 dictation and 3 meetings you’ve worked on.");
+const offered = page().includes("Delete those…") && !page().includes("Remove…");
+await click({ action: "move-undo", app: "superwhisper" });
+const asks = page().includes("Delete 1 dictation and 3 meetings you’ve worked on?")
+  && page().includes("can’t be undone") && page().includes('data-worked="1"');
+const before = asked.filter((one) => one.action === "undo");
+await click({ action: "move-undo-yes", app: "superwhisper", worked: "1" });
+await H.advance(0);
+return { warned, plain, said, offered, asks, before,
+  after: asked.filter((one) => one.action === "undo").slice(1),
+  gone: !page().includes("Delete those…") && page().includes("Deleted what you’d worked on") };
+""",
+    )
+    assert result == {
+        "warned": True,
+        "plain": True,
+        "said": True,
+        "offered": True,
+        "asks": True,
+        "before": [{"action": "undo", "app": "superwhisper"}],
+        "after": [{"action": "undo", "app": "superwhisper", "worked_on": True}],
+        "gone": True,
+    }
+
+
 def test_an_app_that_cannot_be_read_says_why(tmp_path: Path) -> None:
     result = run_page(
         tmp_path,
