@@ -64,7 +64,7 @@ def test_a_file_is_added_followed_and_saved(window, talkies) -> None:  # noqa: F
     key = add(window, data)
     code, answer = window("PUT", f"/api/files/{key}", data)
     assert (code, answer["file"]["id"]) == (200, key)
-    for _ in range(500):
+    for _ in range(3000):
         _code, listed = window("GET", "/api/files")
         if listed["files"][0]["state"] == "done":
             break

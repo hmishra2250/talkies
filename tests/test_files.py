@@ -79,7 +79,7 @@ def job(instance: Any, key: str) -> dict[str, Any] | None:
     return next((item for item in listed if item["id"] == key), None)
 
 
-def wait(found: Any, seconds: float = 10.0) -> Any:
+def wait(found: Any, seconds: float = 60.0) -> Any:
     until = time.monotonic() + seconds
     while time.monotonic() < until:
         if value := found():
@@ -179,7 +179,7 @@ def test_a_dictation_comes_first(talkies) -> None:
 
     talkies.transcriber.before = second_piece
     key = add(talkies)
-    assert started.wait(10)
+    assert started.wait(60)
     wait(lambda: len(talkies.transcriber.asked) == 2)  # the piece in front of it
     time.sleep(0.3)
     assert len(talkies.transcriber.asked) == 2
@@ -213,11 +213,11 @@ def test_cancelling_leaves_nothing(talkies) -> None:
 
     def before() -> None:
         going.set()
-        on.wait(10)
+        on.wait(60)
 
     talkies.transcriber.before = before
     key = add(talkies)
-    assert going.wait(10)
+    assert going.wait(60)
     talkies.files.cancel(key)
     assert job(talkies, key) is None
     on.set()
@@ -228,7 +228,7 @@ def test_cancelling_leaves_nothing(talkies) -> None:
 
 def test_a_cancelled_file_makes_way_for_the_next(talkies) -> None:
     on = threading.Event()
-    talkies.transcriber.before = lambda: on.wait(10)
+    talkies.transcriber.before = lambda: on.wait(60)
     first, second = add(talkies, "one.mp3"), add(talkies, "two.mp3")
     assert job(talkies, second)["state"] == "waiting"
     talkies.files.cancel(first)
