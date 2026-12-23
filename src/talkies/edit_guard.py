@@ -112,6 +112,8 @@ class Verdict:
 
 
 GOOD = Verdict()
+# The check itself failed: an edit nobody checked is held back like one that is wrong.
+UNCHECKED = Verdict(False, "unchecked", "The edit couldn’t be checked")
 
 # ---- which contract ---------------------------------------------------------------------------
 
