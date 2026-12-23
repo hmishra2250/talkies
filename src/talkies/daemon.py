@@ -1408,7 +1408,7 @@ class TalkiesService:
             "separating": sorted(self._separating),
             # Shadow cleanup's worker: dictations waiting, and how many were dropped unasked.
             "shadow": self.shadow.snapshot(),
-            **({"permissions": _mac_permissions()} if IS_MACOS else {}),
+            **({"permissions": self._permissions()} if IS_MACOS else {}),
             # Screen reading when an app shows no text (macOS): whether Talkies may record the
             # screen, asked only once it is turned on.
             **(
@@ -7003,6 +7003,15 @@ class TalkiesService:
         self.config.snippets = values
         return {"ok": True, "snippets": values}
 
+    def _permissions(self) -> dict[str, bool]:
+        """macOS's permissions, for the menu and Settings. A talk key that is heard is proof of
+        Input Monitoring; macOS's own answer stays "no" until Talkies restarts."""
+
+        granted = _mac_permissions()
+        if "input_monitoring" in granted and self.hotkeys and self.hotkeys.running:
+            granted["input_monitoring"] = True
+        return granted
+
     def hotkey_info(self) -> dict[str, Any]:
         listener = self.hotkeys
         recommendation = listener.recommendation() if listener else None
@@ -7023,8 +7032,7 @@ class TalkiesService:
                 "recommendation_reason": (
                     _mac_hotkey_reason(self.config.behavior.hold_key)
                     if running
-                    else error
-                    or f"Allow Input Monitoring for {_permission_subject()}, then restart Talkies."
+                    else error or f"Allow Input Monitoring for {_permission_subject()}."
                 ),
             }
         info = {
@@ -7213,6 +7221,13 @@ class TalkiesService:
             return self.status()
         if command == "open_permissions":
             return open_permissions()
+        if command == "permission_state":
+            # Asked again and again by a page that watches the user allow things.
+            if not IS_MACOS:
+                return {"ok": True, "permissions": {}}
+            from .macos import permission_state
+
+            return {"ok": True, "permissions": permission_state(self.hotkeys)}
         if command == "reset_pill":
             # Settings' Reset: the pill forgets where it was dragged to (a pill that is up moves).
             reset_pill_position()
@@ -7730,6 +7745,7 @@ class Daemon:
             self.service.hotkeys = None
         self.hotkeys = self._create_hotkey_listener()
         if self.hotkeys:
+            self.hotkeys.trouble = _tell_key_trouble
             self.service.hotkeys = self.hotkeys
             # Transforms' shortcuts, on whichever listener this is (Mac tap, X11, evdev).
             self.service._apply_transform_keys()
@@ -7996,6 +8012,10 @@ def _screen_recording() -> str:
     answer = screen_ocr.permission()
     _SCREEN_CACHE = (now, answer)
     return answer
+
+
+def _tell_key_trouble(trouble: str) -> None:
+    notify("The talk key isn’t heard", trouble, urgency="critical")
 
 
 def _mac_permissions() -> dict[str, bool]:

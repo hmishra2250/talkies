@@ -1,0 +1,288 @@
+"""The talk key on a Mac when macOS gets in the way: a tap switched off, a permission given while
+Talkies runs, leave to control only chosen apps. A made-up keyboard and tap (mac_keyboard)."""
+
+from __future__ import annotations
+
+import time
+
+import pytest
+from mac_keyboard import (
+    BUTTON_DOWN,
+    BUTTON_UP,
+    ESCAPE,
+    FLAGS_CHANGED,
+    FN,
+    KEY_DOWN,
+    OPTION_R,
+    SPACE,
+    FakeMac,
+    eventually,
+)
+
+from talkies import macos
+
+pytestmark = pytest.mark.macos
+
+
+@pytest.fixture
+def mac(monkeypatch) -> FakeMac:
+    monkeypatch.setattr(macos.MacHotkeyListener, "LOOK_SECONDS", 0.02, raising=False)
+    monkeypatch.setattr(macos.MacHotkeyListener, "RETRY_SECONDS", 0.05, raising=False)
+    return FakeMac().install(monkeypatch)
+
+
+@pytest.fixture
+def listen(mac):
+    """Start a listener and return it with the commands it gives."""
+
+    started = []
+
+    def start(**options):
+        said: list[str] = []
+        listener = macos.MacHotkeyListener(said.append, **options)
+        listener.start()
+        started.append(listener)
+        assert eventually(lambda: mac.made)
+        time.sleep(0.03)
+        return listener, said
+
+    yield start
+    for listener in started:
+        listener.stop()
+
+
+# ---- a release the tap never heard -----------------------------------------------------------
+
+
+@pytest.mark.parametrize("tells", [True, False])
+@pytest.mark.parametrize("key, name", [(OPTION_R, "Alt_R"), (FN, "Fn")])
+def test_a_key_let_go_while_the_tap_is_off_ends_the_recording(mac, listen, key, name, tells):
+    _listener, said = listen(hold_key=name)
+    mac.press(key)
+    assert eventually(lambda: said == ["start"])
+    time.sleep(0.06)  # held long enough to be seen held
+    with mac.lock:
+        mac.tap_off(tells=tells)
+        mac.release(key)  # nobody hears this
+    assert eventually(lambda: said == ["start", "stop"])
+    mac.press(key)  # and the next press is a new dictation, not a repeat
+    assert eventually(lambda: said == ["start", "stop", "start"])
+
+
+def test_a_key_still_held_when_the_tap_comes_back_goes_on_recording(mac, listen):
+    _listener, said = listen()
+    mac.press(FN)
+    assert eventually(lambda: said == ["start"])
+    time.sleep(0.06)
+    mac.tap_off()
+    time.sleep(0.1)
+    assert said == ["start"]
+    mac.release(FN)
+    assert eventually(lambda: said == ["start", "stop"])
+
+
+def test_a_release_no_tap_was_told_of_is_noticed_too(mac, listen):
+    _listener, said = listen(hold_key="Alt_R")
+    mac.press(OPTION_R)
+    assert eventually(lambda: said == ["start"])
+    time.sleep(0.06)
+    mac.down.discard(OPTION_R)  # let go behind a password field: no event at all
+    assert eventually(lambda: said == ["start", "stop"])
+
+
+def test_when_macos_cannot_say_the_recording_goes_on_hands_free(mac, listen):
+    mac.shows_fn = False
+    listener, said = listen()
+    mac.press(FN)
+    assert eventually(lambda: said == ["start"])
+    time.sleep(0.06)
+    assert said == ["start"]  # "up" from a Mac that never shows fn down means nothing
+    with mac.lock:
+        mac.tap_off()
+        mac.release(FN)
+    assert eventually(lambda: said == ["start", "hands_free"])
+    assert listener.recording
+    mac.press(FN)
+    assert eventually(lambda: said == ["start", "hands_free", "stop"])
+
+
+def test_a_key_held_all_along_still_ends_the_recording_when_let_go(mac, listen):
+    mac.shows_fn = False
+    _listener, said = listen()
+    mac.press(FN)
+    assert eventually(lambda: said == ["start"])
+    mac.tap_off()
+    assert eventually(lambda: said == ["start", "hands_free"])
+    mac.release(FN)
+    assert eventually(lambda: said == ["start", "hands_free", "stop"])
+
+
+def test_a_hands_free_recording_is_not_ended_by_a_tap_switched_off(mac, listen):
+    _listener, said = listen()
+    mac.press(FN)
+    mac.press(SPACE)
+    mac.release(SPACE)
+    mac.release(FN)
+    assert eventually(lambda: said == ["start"] or said == ["start", "hands_free"])
+    before = list(said)
+    mac.tap_off()
+    time.sleep(0.1)
+    assert said == before
+
+
+def test_a_tap_that_will_not_come_back_on_is_made_again(mac, listen):
+    listener, said = listen()
+    mac.stays_off = True
+    mac.tap_off(tells=False)
+    assert eventually(lambda: len(mac.taps) == 2 and listener.running)
+    mac.press(FN)
+    assert eventually(lambda: said == ["start"])
+
+
+# ---- permissions given and taken while Talkies runs ------------------------------------------
+
+
+def test_a_permission_given_while_talkies_runs_turns_the_talk_key_on(mac, listen):
+    mac.accessibility = mac.input_monitoring = False
+    listener, said = listen()
+    assert eventually(lambda: listener.tap_error is not None)
+    assert not listener.running and "Input Monitoring" in listener.tap_error
+    mac.input_monitoring = True
+    assert eventually(lambda: listener.running)
+    assert listener.tap_error is None and listener.tap_listen_only
+    mac.press(FN)
+    assert eventually(lambda: said == ["start"])
+
+
+def test_accessibility_given_later_keeps_space_from_the_app(mac, listen):
+    mac.accessibility = False
+    listener, said = listen()
+    assert eventually(lambda: listener.running) and listener.tap_listen_only
+    mac.accessibility = True
+    assert eventually(lambda: listener.running and not listener.tap_listen_only)
+    mac.press(FN)
+    mac.press(SPACE)
+    assert eventually(lambda: "start" in said)
+    assert (KEY_DOWN, SPACE) not in mac.to_app
+
+
+def test_a_tap_is_not_made_again_while_the_key_is_held(mac, listen):
+    mac.accessibility = False
+    listener, said = listen()
+    mac.press(FN)
+    assert eventually(lambda: said == ["start"])
+    mac.accessibility = True
+    time.sleep(0.15)
+    assert said == ["start"] and listener.tap_listen_only
+    mac.release(FN)
+    assert eventually(lambda: said == ["start", "stop"])
+    assert eventually(lambda: not listener.tap_listen_only)
+
+
+def test_accessibility_taken_away_leaves_the_talk_key_listening(mac, listen):
+    listener, said = listen()
+    mac.accessibility = False
+    assert eventually(lambda: listener.running and listener.tap_listen_only)
+    mac.press(FN)
+    assert eventually(lambda: said == ["start"])
+
+
+# ---- a tap that hears nothing (macOS 27.3, Choose Apps: reported by others, not tested) ------
+
+
+def test_a_tap_that_hears_nothing_is_not_called_working(mac, listen):
+    mac.deaf_levels = {("HID", "Default"), ("Session", "Default"), ("Session", "ListenOnly")}
+    listener, _said = listen()
+    told: list[str] = []
+    listener.trouble = told.append
+    assert listener.running
+    for _ in range(9):
+        mac.press(OPTION_R)
+        mac.release(OPTION_R)
+        time.sleep(0.05)
+    assert eventually(lambda: not listener.running)
+    assert "every app" in listener.tap_error
+    assert eventually(lambda: told == [listener.tap_error])  # said once, not at every key
+
+
+def test_a_tap_that_hears_nothing_gives_way_to_one_that_listens(mac, listen):
+    mac.deaf_levels = {("HID", "Default"), ("Session", "Default")}
+    listener, said = listen()
+    for _ in range(8):
+        mac.press(OPTION_R)
+        mac.release(OPTION_R)
+        time.sleep(0.03)
+    assert eventually(lambda: listener.running and listener.tap_listen_only)
+    assert listener.tap_error is None
+    mac.press(FN)
+    assert eventually(lambda: said == ["start"])
+    mac.release(FN)
+    time.sleep(0.2)  # and it isn't given up again for one known to be deaf
+    assert listener.tap_listen_only
+
+
+@pytest.mark.parametrize("away", ["CGSSessionScreenIsLocked", "kCGSSessionSecureInputPID"])
+def test_keys_typed_at_the_lock_screen_are_not_missed_ones(mac, listen, away):
+    mac.deaf_levels = {("HID", "Default"), ("Session", "Default"), ("Session", "ListenOnly")}
+    mac.session[away] = 321
+    listener, _said = listen()
+    for _ in range(5):
+        mac.press(OPTION_R)
+        mac.release(OPTION_R)
+        time.sleep(0.03)
+    assert listener.running
+
+
+# ---- the mouse's side button -----------------------------------------------------------------
+
+
+def test_the_side_button_talks_and_the_app_never_sees_it(mac, listen):
+    _listener, said = listen(talk_button="back")
+    mac.button(3, True)
+    assert eventually(lambda: said == ["start"])
+    mac.button(3, False)
+    assert eventually(lambda: said == ["start", "stop"])
+    mac.button(4, True)
+    mac.button(4, False)
+    assert eventually(lambda: mac.to_app == [(BUTTON_DOWN, 4), (BUTTON_UP, 4)])
+
+
+def test_mouse_buttons_are_not_asked_for_unless_one_talks(mac, listen):
+    listener, said = listen()
+    mouse = 1 << BUTTON_DOWN | 1 << BUTTON_UP
+    assert not mac.live()[0].mask & mouse
+    listener.set_talk_button("forward")
+    assert eventually(lambda: mac.live() and mac.live()[0].mask & mouse)
+    mac.button(4, True)
+    assert eventually(lambda: said == ["start"])
+
+
+def test_space_and_escape_work_with_the_side_button_as_with_the_key(mac, listen):
+    _listener, said = listen(talk_button="back")
+    mac.button(3, True)
+    assert eventually(lambda: said == ["start"])
+    mac.press(SPACE)
+    mac.release(SPACE)
+    mac.button(3, False)
+    assert eventually(lambda: said == ["start", "hands_free"])
+    mac.press(ESCAPE)
+    assert eventually(lambda: said == ["start", "hands_free", "cancel"])
+    assert mac.to_app == []
+
+
+def test_a_side_button_let_go_while_the_tap_is_off_ends_the_recording(mac, listen):
+    _listener, said = listen(talk_button="back")
+    mac.button(3, True)
+    assert eventually(lambda: said == ["start"])
+    time.sleep(0.06)
+    with mac.lock:
+        mac.tap_off()
+        mac.button(3, False)
+    assert eventually(lambda: said == ["start", "stop"])
+
+
+def test_the_listener_rests_between_keys(mac, listen):
+    listener, _said = listen()
+    assert listener._until_tick() >= 0.5
+    mac.press(FN)
+    assert eventually(lambda: (FLAGS_CHANGED, FN) not in mac.to_app and listener.recording)

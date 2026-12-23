@@ -876,12 +876,19 @@ macOS asks for three permissions, each naming **Talkies**, and a fourth if you u
 | **Calendars** (optional) | naming meetings from Calendar | when you turn on Settings › Calendar with Calendar as the source |
 
 The menu bar menu lists each permission with a check mark; choose a missing one to open the right
-pane of System Settings → Privacy & Security. After granting Input Monitoring or Accessibility,
-run `talkies restart` (or quit and reopen Talkies). `talkies doctor` reports what the running app
-has. **System Audio Recording** is asked for the first time a meeting records what your speakers
-play; Talkies checks for it when a meeting starts and says so if it is missing. **Screen
+pane of System Settings → Privacy & Security. The talk key starts working a
+couple of seconds after you allow it, with no restart. `talkies doctor` reports what the running
+app has. **System Audio Recording** is asked for the first time a meeting records what your
+speakers play; Talkies checks for it when a meeting starts and says so if it is missing. **Screen
 Recording** is asked only if you turn on **Reads the screen when an app shows no text** (see
 [Screen context](#screen-context)).
+
+From macOS 27.3 the Accessibility permission for apps such as Talkies is under **System & App
+Protection Override**. macOS shows no prompt there: click **+** and pick Talkies, then the choice
+that overrides system protections. With **Choose Apps** instead, macOS hides the talk key from
+Talkies and drops its Command+V, so Talkies treats it as not allowed: your words stay on the
+clipboard and in History, and it says so. This follows what Apple and other apps' developers
+describe; Talkies has not been tried on 27.3.
 
 ### Keys
 
