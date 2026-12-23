@@ -35,13 +35,18 @@ second; what is pasted is still the final transcription.
 
 A recording of under 1.5 seconds in which no sound lasts as long as a word, and the voice detector
 hears no speech either (the talk key touched and let go), is not transcribed: nothing is pasted,
-and the pill says **Didn’t hear anything**. It stays in History, where **Transcribe again** takes
-it to the speech model all the same.
+and the pill says **Didn’t hear anything**. It stays in History, where **Retry transcription**
+takes it to the speech model all the same.
 
 Now and then Parakeet returns no words at all for ordinary speech. Where the voice detector hears
 speech in a dictation, Talkies then gives it the audio again a little differently, for up to about
 five seconds in all. If no words come back either way, the pill says so and the recording is kept
 in History.
+
+When only part of a dictation gave no words, the rest is pasted, and the pill says **Words may be
+missing** if that part had a second of speech or more. History says how much it was. If the
+recording was kept (Settings, "Keeps dictation audio"), **Transcribe again** there goes over all of
+it, and the text changes only when more words come back.
 
 If the microphone delivers silence (muted, or the wrong input device) for 2.5 seconds, the pill
 says "Microphone is silent" and a notification says where to look; it clears as soon as sound

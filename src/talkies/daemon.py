@@ -3728,6 +3728,12 @@ class TalkiesService:
             raise NoTranscriptError(
                 "No speech recognized. The recording and previous text are unchanged."
             )
+        previous = json.loads(str(item.get("metadata_json") or "{}"))
+        found, before = len(raw_text.split()), len(str(item.get("raw_text") or "").split())
+        if model is None and previous.get("seconds_without_words") and found <= before:
+            # Asked for the words that were missing: a text with no more of them isn't better.
+            publish({"kind": "quiet", "message": "No more words", "detail": "Text unchanged"})
+            raise NoTranscriptError("No more words were found. The text is unchanged.")
         return self._save_retranscription(item, path, raw_text, text, metadata)
 
     def _clean_retranscription(self, item: dict[str, Any], raw_text: str) -> str:

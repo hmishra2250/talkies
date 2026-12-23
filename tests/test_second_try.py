@@ -94,7 +94,9 @@ def test_audio_without_speech_is_not_pressed_for_words() -> None:
 # ---- through the service ---------------------------------------------------------------------
 
 
-def _dictate(tmp_path, monkeypatch, engine, sound, live: bool = True, polled: bool = False):
+def _dictate(
+    tmp_path, monkeypatch, engine, sound, live: bool = True, polled: bool = False, configure=None
+):
     """A dictation of ``sound``. ``polled``: its first piece is taken while it is recorded."""
 
     class Records(FakeRecorder):
@@ -106,6 +108,8 @@ def _dictate(tmp_path, monkeypatch, engine, sound, live: bool = True, polled: bo
     instance = service(tmp_path, monkeypatch)
     monkeypatch.setattr("talkies.daemon.publish", states.append)
     instance.config.behavior.live_transcription = live
+    if configure is not None:
+        configure(instance)
     instance.recorder, instance.transcriber = Records(), engine
     instance.handle({"command": "start", "mode": "dictation"})
     if polled:
@@ -252,9 +256,75 @@ def test_a_hole_in_the_text_is_noted(tmp_path, monkeypatch) -> None:
     engine.text = PLENTY
     sound = np.concatenate((tone(11.6), silence(0.4), tone(2)))
 
-    instance, finished, _states = _dictate(tmp_path, monkeypatch, engine, sound, polled=True)
-    metadata = json.loads(instance.store.get(finished["transcript_id"])["metadata_json"])
-    assert metadata["seconds_without_words"] == pytest.approx(2.0, abs=0.5)
+    instance, finished, states = _dictate(tmp_path, monkeypatch, engine, sound, polled=True)
+    row = instance.store.get(finished["transcript_id"])
+    assert json.loads(row["metadata_json"])["seconds_without_words"] == pytest.approx(2.0, abs=0.5)
+    # What was heard is pasted, and the pill says that it may not be all.
+    assert finished["status"] == "pasted" and Path(row["audio_path"]).exists()
+    assert states[-1] == {
+        "kind": "done",
+        "message": f"{len(PLENTY.split())} words",
+        "detail": "Words may be missing",
+        "action": "undo_paste",
+    }
+
+
+def _with_a_hole(tmp_path, monkeypatch, seconds: float = 2.0, configure=None):
+    """The service after a dictation ``seconds`` of whose speech gave no words."""
+
+    engine = Skips(lambda given: given > 9)
+    engine.text = PLENTY
+    sound = np.concatenate((tone(11.6), silence(0.4), tone(seconds)))
+    return engine, *_dictate(tmp_path, monkeypatch, engine, sound, polled=True, configure=configure)
+
+
+def test_a_cough_without_words_is_not_said_on_the_pill(tmp_path, monkeypatch) -> None:
+    _engine, instance, finished, states = _with_a_hole(tmp_path, monkeypatch, 0.4)
+    assert states[-1]["detail"] != "Words may be missing"
+    row = instance.store.get(finished["transcript_id"])
+    assert 0 < json.loads(row["metadata_json"])["seconds_without_words"] < 1
+
+
+def test_copied_words_that_may_not_be_all_say_so_too(tmp_path, monkeypatch) -> None:
+    def copies(instance) -> None:
+        instance.config.behavior.paste = False
+
+    _engine, _instance, _finished, states = _with_a_hole(tmp_path, monkeypatch, configure=copies)
+    assert states[-1] == {"kind": "done", "message": "Copied", "detail": "Words may be missing"}
+
+
+def test_the_recording_is_not_kept_against_the_setting(tmp_path, monkeypatch) -> None:
+    """Text came back: only a recording without any is kept with the audio switched off."""
+
+    def off(instance) -> None:
+        instance.config.behavior.keep_dictation_audio = False
+
+    _engine, instance, finished, states = _with_a_hole(tmp_path, monkeypatch, configure=off)
+    assert states[-1]["detail"] == "Words may be missing"
+    assert instance.store.get(finished["transcript_id"])["audio_path"] is None
+    assert finished["audio_path"] is None
+
+
+def test_transcribing_again_changes_the_text_only_for_more_words(tmp_path, monkeypatch) -> None:
+    engine, instance, finished, states = _with_a_hole(tmp_path, monkeypatch)
+    transcript_id = finished["transcript_id"]
+    retry = {"command": "retry_transcript", "transcript_id": transcript_id}
+
+    engine.transcribe = lambda _path: ("fewer words", {"model": "p"})
+    answer = instance.handle(retry)
+    assert (
+        not answer["ok"] and answer["error"] == "No more words were found. The text is unchanged."
+    )
+    assert states[-1]["message"] == "No more words"
+    row = instance.store.get(transcript_id)
+    assert row["text"] == finished["text"] and row["status"] == "pasted"
+    assert json.loads(row["metadata_json"])["seconds_without_words"]
+
+    engine.transcribe = lambda _path: (f"{PLENTY} and the rest of it", {"model": "p"})
+    assert instance.handle(retry)["ok"]
+    row = instance.store.get(transcript_id)
+    assert row["text"].endswith("the rest of it")
+    assert "seconds_without_words" not in json.loads(row["metadata_json"])
 
 
 def test_a_whole_recording_without_words_is_not_tried_again(tmp_path) -> None:

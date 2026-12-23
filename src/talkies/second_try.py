@@ -39,6 +39,9 @@ THIN = 2.2
 # Seconds all the tries for one recording may take together. None is begun after that; one under
 # way can't be stopped, so the wait can be longer by one pass over a piece.
 LIMIT = 5.0
+# Seconds of speech without words from which the pill says that words may be missing. Under this it
+# is as likely a cough or a breath, and only History says it. Chosen, not measured.
+WORTH_SAYING = 1.0
 
 Results = list[tuple[Any, ...]]
 

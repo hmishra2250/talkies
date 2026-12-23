@@ -48,6 +48,7 @@ if TYPE_CHECKING:
 # The service's own log: a recording's lines read on from "Capture started" there.
 LOG = logging.getLogger("talkies.daemon")
 NOTHING_HEARD = "Didn’t hear anything"  # the talk key touched: clicks and the room, no speech
+WORDS_MISSING = "Words may be missing"  # short: beside Undo there is room for little more
 
 Response = dict[str, Any]  # what stop() answers the CLI, the window and the pill with
 
@@ -800,6 +801,14 @@ def _announce_dictation(
         # Said as an edit, but the text before can't be checked: pasted as said.
         fallback = f"Not edited: {refused[:1].lower()}{refused[1:]}"
     undo = {"action": "undo_paste"} if route.paste else {}
+    unheard = words.metadata.get("seconds_without_words", 0.0)
+    if unheard >= second_try.WORTH_SAYING and not words.metadata.get("send_held"):
+        # Before a rewrite that didn't happen: History says that too, and there the words are all
+        # there. It also offers to transcribe the recording again.
+        run.notify(WORDS_MISSING, f"{count} {'pasted' if route.paste else 'copied'}", urgency="low")
+        message = count if route.paste else "Copied"
+        run.publish({"kind": "done", "message": message, "detail": WORDS_MISSING, **undo})
+        return
     if fallback:
         # The rewrite didn't happen: the pill says the text went in as spoken, and why.
         verb = "Pasted as spoken" if route.paste else "Copied as spoken"
