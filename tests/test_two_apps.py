@@ -3,6 +3,7 @@ They are left on the clipboard and in History, and the pill says so."""
 
 from __future__ import annotations
 
+import contextlib
 import json
 import types
 from datetime import datetime
@@ -295,6 +296,42 @@ def test_on_wayland_the_words_are_pasted_whoever_holds_them(monkeypatch, owned) 
     monkeypatch.setattr(wayland, "last_owned", lambda: owned)
     injector.TextInjector().inject("hello", not_into=_during_the_wait(lambda: None))
     assert fake.pressed == ["ctrl+v"]
+
+
+@pytest.mark.parametrize("here", [False, True])  # the newer one is for the app in front
+@pytest.mark.parametrize("system", ["x11", "wayland"])
+def test_the_paste_waits_for_a_talk_key_pressed_during_the_wait(monkeypatch, system, here) -> None:
+    """On Linux a held key joins the paste's, and xdotool lets go of it: the newer one's key."""
+
+    down, at_the_paste, target = [False], [], "10"
+    if system == "x11":
+        _moving(monkeypatch, "10", 0)
+        run = injector._run
+
+        def noting(command, **how):
+            if command[:2] == ["xdotool", "key"]:
+                at_the_paste.append(down[0])
+            return run(command, **how)
+
+        monkeypatch.setattr(injector, "_run", noting)
+    else:
+        target = "wayland:7:gnome-text-editor"
+        FakeWayland([target]).install(monkeypatch)
+        monkeypatch.setattr(wayland, "press", lambda _combo: at_the_paste.append(down[0]))
+    paster = injector.TextInjector(restore_delay_ms=0)
+    begun = [False]
+
+    def key_up() -> None:  # returns once it is, and by then that dictation has begun
+        begun[0], down[0] = begun[0] or down[0], False
+
+    def not_into(_target) -> bool:
+        down[0] = not begun[0]
+        return here and begun[0]
+
+    paster.wait_for_keys = key_up
+    with pytest.raises(NewerBeganThere) if here else contextlib.nullcontext():
+        paster.inject("hello", target_window_id=target, not_into=not_into)
+    assert at_the_paste == ([] if here else [False])
 
 
 # ---- macOS that won't deliver the keys ---------------------------------------------------------
