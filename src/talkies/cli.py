@@ -1996,6 +1996,7 @@ def _history(args: argparse.Namespace) -> int:
         query=args.search or "",
         mode=args.mode or "",
         folder=folder,
+        about=True,
     )
     for item in rows:
         preview = str(item["text"]).replace("\n", " ")[:100]

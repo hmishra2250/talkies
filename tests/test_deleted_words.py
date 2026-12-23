@@ -137,6 +137,29 @@ def test_a_voices_name_taken_back_is_gone_from_the_files(store: TranscriptStore)
     assert "mark12x0y" not in _marks(store) and "mark12x1y" in _marks(store)
 
 
+def test_what_a_meeting_is_searched_by_goes_with_it(store: TranscriptStore) -> None:
+    """Its title, names, write-up and notes have a folded copy of their own (search_about)."""
+
+    def folded() -> set[str]:  # only that copy has these in small letters
+        return {found.decode() for found in re.findall(rb"mark\d+x[2356]y", _files(store))}
+
+    rows = [_save(store, item) for item in range(1, 6)]
+    for item, row in enumerate(rows, start=1):
+        voices = {"them-0": {"name": f"Mark{item}x5y"}}
+        store.update_metadata(row, {"voices": voices, "summary": _words(item, 6, 700)})
+    while store.fill_about():
+        pass
+    every = {f"mark{item}x{part}y" for item in range(1, 6) for part in (2, 3, 5, 6)}
+    assert folded() == every
+    _delete(store, rows[1])
+    assert not _of(_marks(store), 2)
+    changes = {"title": "Weekly", "notes": "", "voices": {}, "summary": "Nothing of it."}
+    store.update_metadata(rows[3], changes)
+    assert _of(_marks(store), 4) == {"mark4x0y", "mark4x1y", "mark4x4y"}
+    assert store.clear_remains(lambda: False) == ""  # the copies of the others stay
+    assert folded() == {mark for mark in every if mark[4] in "135"}
+
+
 def test_a_folders_name_and_rule_go_with_it(store: TranscriptStore) -> None:
     folders = [store.create_folder(f"Mark{n}x0y", f"mark{n}x1y") for n in range(1, 6)]
     store.update_folder(int(folders[1]["id"]), name="Mark9x0y", rule="")

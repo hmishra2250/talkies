@@ -18,6 +18,7 @@ JOBS = (
     "release_alternate_if_idle",
     "shadow.stop_if_idle",
     "meaning.tick",
+    "ready_search_if_idle",
     "remains.tick",
     "updates.check_if_due",
     "switch_to_downloaded_model",

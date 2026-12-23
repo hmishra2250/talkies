@@ -158,16 +158,17 @@ async function onClick(event) {
       S.send = null;
       S.sel = Number(target.dataset.id);
       S.at = null;
+      showFound(S.hist.items.find((item) => item.id === S.sel));
       S.anchor = S.sel;
       S.editing = false;
       S.reading = narrow();
       S.backTo = "";
       stopAudio();
-      updateHistory();
       if (S.reading) {
         nodes.scroller.scrollTop = 0;
         renderHeader();
       }
+      updateHistory(); // last, as it may scroll to where a search found the words
       break;
     case "hist-more":
       await loadHistory({ append: true });
