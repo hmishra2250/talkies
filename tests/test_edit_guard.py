@@ -214,3 +214,28 @@ def test_a_long_dictation_is_checked_in_milliseconds() -> None:
     started = time.process_time()
     check(said, said.replace(",", ""))
     assert time.process_time() - started < 1.0
+
+
+@pytest.mark.parametrize(
+    "loop",
+    ["no, ", "sure ", "sorry I can't, ", "a-", "a@", "a.", "twenty and ", " ", "\n", "- ", "नहीं "],
+)
+def test_a_model_stuck_in_a_loop_cannot_hold_anything_up(loop: str) -> None:
+    # A slow regular expression keeps every other thread of the service waiting, so this is its
+    # own CPU time for text that small models do write, and for a dictation just as odd.
+    text = (loop * 6000)[:6000]
+    started = time.process_time()
+    assert not check("see you at noon", f"{text}x").ok
+    check(f"{text}x", f"{text}y")
+    check(f"{text}x", "see you at noon")
+    assert time.process_time() - started < 3.0
+
+
+def test_a_long_link_is_still_compared_letter_for_letter() -> None:
+    link = "https://example.com/a?token=" + "k3y" * 200
+    assert check(f"open {link} now", f"Open {link} now.").ok
+    assert not check(f"open {link} now", f"Open {link[:-1]}z now.").ok
+
+
+def test_spaces_and_blank_lines_say_nothing() -> None:
+    assert check("pay 40   by \t Monday\n\n\n\nthanks", "Pay 40 by Monday.\n\nThanks.").ok

@@ -234,7 +234,7 @@ _ONLY_REFUSES = re.compile(
     re.IGNORECASE,
 )
 _OPENING = re.compile(
-    r"\s*[\"'*_#>\s]*(?:"
+    r"[\"'*_#>\s]*(?:"
     r"(?:sure|certainly|absolutely|of course|definitely|got it|understood|no problem|okay|ok"
     r"|alright|great question|good question|happy to help|zaroor|bilkul|ज़रूर|जरूर|बिल्कुल)\s*[!,.:;—–-]"
     r"|(?:here(?:'s| is| are)|below (?:is|are)|this is)\s+(?:(?:the|a|an|your|my|some|one|is)\s+)*"
@@ -275,7 +275,7 @@ _PLACEHOLDER = re.compile(r"\[(?:[A-Z][^\]\n]{1,38}|your [^\]\n]{1,34}|insert [^
 _FENCE = re.compile(r"```|~~~")
 _HEADING = re.compile(r"^\s{0,3}#{1,6}\s+\S", re.MULTILINE)
 _BOLD = re.compile(r"\*\*[^*\n]+\*\*|__[^_\n]+__|(?<![\w*])\*[^*\s][^*\n]*\*(?![\w*])")
-_BULLET = re.compile(r"^\s*(?:[-*•–]|\d{1,2}[.)])\s+\S", re.MULTILINE)
+_BULLET = re.compile(r"^[ \t]*(?:[-*•–]|\d{1,2}[.)])\s+\S", re.MULTILINE)
 _EMOJI = re.compile("[\U0001f300-\U0001faff\u2600-\u27bf\u2b50\u2b55\u2705\u274c]")
 _SCRIPTS = (
     ("Hindi", re.compile("[\u0900-\u097f]")),
@@ -598,6 +598,10 @@ def is_code(text: str) -> bool:
     return sum(bool(_CODE_LINE.search(line)) for line in lines) > 0.4 * len(lines)
 
 
+# How many times the contract's longest edit, in characters, is not worth reading.
+_FAR_TOO_LONG = 4
+
+
 def judge(instruction: str, text: str, answer: str) -> tuple[str, Verdict]:
     """An edit the user asked for of text they selected (Command Mode, a transform): the answer
     without the model's own marks, and whether it may replace the selection. With nothing
@@ -621,6 +625,9 @@ def check(
         return Verdict(False, "empty", TOO_LITTLE)
     if edit.strip() == said.strip():
         return GOOD
+    if not contract.free and len(edit) > _FAR_TOO_LONG * contract.longest * len(said) + 600:
+        # A model stuck in a loop, or thinking aloud: its length says so without reading it.
+        return Verdict(False, "length", TOO_MUCH)
     both = _Comparison(said, edit, heard, instruction)
     steps = (_talking, _structure) if contract.free else _STEPS
     for step in steps:
@@ -904,10 +911,10 @@ def _names(both: _Comparison, contract: Contract) -> Verdict | None:
 def _joined(both: _Comparison, fact: Fact) -> bool:
     """Whether it is half of a word said whole ("Wi-Fi" for "wifi")."""
 
-    keys = [token.key for token in both.edit.tokens]
-    pairs = (keys[max(0, fact.at - 1) : fact.at + 1], keys[fact.at : fact.at + 2])
+    tokens = both.edit.tokens
+    pairs = (tokens[max(0, fact.at - 1) : fact.at + 1], tokens[fact.at : fact.at + 2])
     return any(
-        "".join(map(_squash, pair)) in reading.keys
+        "".join(_squash(token.key) for token in pair) in reading.keys
         for pair in pairs if len(pair) == 2
         for reading in both.known
     )  # fmt: skip

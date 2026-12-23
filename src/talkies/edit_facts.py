@@ -443,7 +443,7 @@ PEOPLE = {
 _LEAD = (
     r"(?:(?:hey|hi|hello|so|okay|ok|and|but|um|uh|well|also|then|now|please|right|yeah|yes|no|oh"
     r"|actually|wait|sorry|just|quick question|arre|accha|haan|bhai|yaar)\b[\s,]*"
-    r"(?:[A-Z]\w+,\s*)?)*"
+    r"(?:[A-Z]\w+,\s*)?){0,5}"
 )
 _BE = (
     r"(?:is|are|was|were|am|do|does|did|can|could|will|would|should|shall|has|have|had|isn't"
@@ -584,11 +584,30 @@ def _literal(text: str) -> tuple[set[str], list[str]]:
     return {"".join(pieces)}, [_plain(piece) for piece in pieces]
 
 
+# More than anyone says in one breath, or than a link needs; and the tokens of one number.
+_LONGEST_RUN = 400
+_LONGEST_NUMBER = 40
+
+
+def _tame(text: str) -> str:
+    """The text with long runs cut: of spaces and blank lines, which say nothing, and of
+    characters without a space ("a-a-a-…", a pasted key). The patterns here look ahead within a
+    run, so a model stuck in a loop could otherwise hold up everything else Talkies does."""
+
+    if "  " in text or "\t" in text:
+        text = re.sub(r"[^\S\n]{2,}|\t", " ", text)
+    if "\n\n\n" in text or "\n \n" in text:
+        text = re.sub(r"\n(?:[^\S\n]?\n)+", "\n\n", text)
+    if len(text) > _LONGEST_RUN and max(map(len, text.split()), default=0) > _LONGEST_RUN:
+        text = re.sub(rf"\S{{{_LONGEST_RUN}}}", r"\g<0> ", text)
+    return text
+
+
 class Reading:
     """One text, read once: its tokens, and what it states."""
 
     def __init__(self, text: str) -> None:
-        self.text = unicodedata.normalize("NFC", text or "").translate(_DIGITS)
+        self.text = _tame(unicodedata.normalize("NFC", text or "").translate(_DIGITS))
         self.starts: list[int] = []  # where each token begins in the text
         self.tokens = self._tokens()
         self.numbers, self.number_at = self._numbers()
@@ -695,7 +714,7 @@ class Reading:
                 groups.append((_plain(total + (current or 0)), also))
             total, current, last, decimals, also = Decimal(0), None, "", None, set()
 
-        while at < len(self.tokens):
+        while at < min(len(self.tokens), start + _LONGEST_NUMBER):
             token = self.tokens[at]
             key, following = token.key, self._key(at + 1)
             if token.kind == "num":
