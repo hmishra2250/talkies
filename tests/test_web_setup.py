@@ -7,10 +7,13 @@ so a test in which seconds pass sets the time the page last looked instead.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
 from test_web_app import NODE, run_page
+
+import talkies
 
 pytestmark = pytest.mark.skipif(NODE is None, reason="node runs the window's script")
 
@@ -340,6 +343,19 @@ return { needed, joined, x11: setupSteps().map(([key]) => key), step: S.step };
     assert "access" not in result["x11"]
 
 
+def test_no_two_of_the_windows_scripts_name_a_function_alike() -> None:
+    """They share one scope: the later script's would quietly stand in for the other's."""
+
+    web = Path(talkies.__file__).parent / "web"
+    places: dict[str, list[str]] = {}
+    for script in re.findall(r'<script src="([^"]+)"', (web / "index.html").read_text("utf-8")):
+        text = (web / script).read_text("utf-8")
+        for name in re.findall(r"^(?:async )?function\*? (\w+)", text, re.M):
+            places.setdefault(name, []).append(script)
+    assert len(places) > 100
+    assert {name: found for name, found in places.items() if len(found) > 1} == {}
+
+
 def test_the_download_is_shown_and_said_once(tmp_path: Path) -> None:
     result = run_page(
         tmp_path,
@@ -365,7 +381,7 @@ return { missing, going, failed: part("step-main"), status: part("status-model")
     assert "2.5 GB to download" in result["missing"]["status"]
     assert "Download Parakeet v3" in result["missing"]["main"]
     assert 'aria-valuenow="12"' in result["going"]["main"]
-    assert "300 MB of 2.5 GB" in result["going"]["main"]
+    assert '<span class="s">300 MB of 2.5 GB</span>' in result["going"]["main"]
     assert "Continue" in result["going"]["on"]  # nothing more to do here
     assert set(result["going"]["said"]) == {"Downloading the speech model"}  # not every percent
     assert "The connection was lost" in result["failed"] and "Try again" in result["failed"]

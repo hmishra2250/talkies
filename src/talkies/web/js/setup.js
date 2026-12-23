@@ -218,7 +218,7 @@ function modelState(service) {
 
 // How long is left, from how fast it has come since this page began to watch: said in minutes,
 // and only once there is enough to go on.
-function timeLeft(model) {
+function downloadLeft(model) {
   const now = Date.now();
   if (!S.fetched || S.fetched.done > model.done) S.fetched = { at: now, done: model.done };
   const seconds = (now - S.fetched.at) / 1000;
@@ -239,7 +239,7 @@ function viewModel() {
   } else if (model.state === "downloading" || model.state === "loading") {
     const whole = model.state === "loading";
     const percent = whole ? 100 : model.percent;
-    const left = whole ? "" : timeLeft(model);
+    const left = whole ? "" : downloadLeft(model);
     const detail = whole ? "Downloaded. Getting it ready." : `${sizeLabel(model.done) || "Starting"}${model.total ? ` of ${sizeLabel(model.total)}` : ""}${left ? `, ${left}` : ""}`;
     html = `${why}<div class="fetch"><span class="fetch-n">${percent}%</span><span class="meter" role="progressbar" aria-label="Speech model download" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}"><i style="width:${percent}%"></i></span><span class="s">${esc(detail)}</span></div>
       <p class="p dim">The other steps don’t need it. Carry on, and it keeps downloading.</p>`;
@@ -291,7 +291,7 @@ function viewAccess() {
       if (item.key === "keyboards") {
         if (item.state === "allowed") return row("Hearing the talk key", "Talkies reads your keyboards through the input group", allowed);
         if (item.log_in_again) return row("Hearing the talk key", "You’re in the input group now. Log out and back in, and Talkies can hear the key.", '<span class="v">Log in again</span>');
-        return `${row("Hearing the talk key", "On Wayland, only members of the input group can. Run this in a terminal, then log out and back in:", "<span></span>")}<div class="cmd"><code>${esc(item.command)}</code><button type="button" class="btn" data-action="setup-copy" data-text="${esc(item.command)}" data-focus="copy">Copy</button></div>`;
+        return `${row("Hearing the talk key", "On Wayland, only members of the input group can. Run this in a terminal, then log out and back in:", "<span></span>")}<div class="to-run"><code>${esc(item.command)}</code><button type="button" class="btn" data-action="setup-copy" data-text="${esc(item.command)}" data-focus="copy">Copy</button></div>`;
       }
       if (item.state === "allowed") return row("Pasting into other apps", "Allowed once, for as long as you keep it", allowed);
       const why = item.error ? `<span class="err">${esc(item.error)}</span>` : "Your desktop asks once. Choose Allow in its dialog";
