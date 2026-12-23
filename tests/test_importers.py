@@ -504,6 +504,46 @@ def test_a_transcript_deleted_since_does_not_come_back(
     }
 
 
+def test_an_import_that_fails_can_be_run_again_or_undone(
+    tmp_path: Path, store: TranscriptStore, monkeypatch
+) -> None:
+    root, _ = folder_of(tmp_path, "superwhisper")
+    config = load_config()
+    kinds = ["words", "dictations", "meetings"]
+
+    def fail(*_args) -> None:
+        raise OSError("disk full")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(move, "save_replacements", fail)
+        with pytest.raises(OSError, match="disk full"):
+            importers.carry("superwhisper", kinds, config, store, root)
+    assert config.replacements == {} and store.recent(9) == []
+    with pytest.raises(ImportProblem, match="Nothing from"):
+        importers.undo("superwhisper", config, store)
+
+    with monkeypatch.context() as patch:  # the words are in, and the snippet is not
+        patch.setattr(move, "save_snippets", fail)
+        with pytest.raises(OSError, match="disk full"):
+            importers.carry("superwhisper", ["words", "snippets"], config, store, root)
+    assert shown(importers.preview("superwhisper", config, store, root), "snippets")["new"] == 1
+    assert importers.undo("superwhisper", config, store)["removed"]["settings"] == 2
+
+    save_many = store.save_many
+    with monkeypatch.context() as patch:  # the words are in, and one transcript of three
+        patch.setattr(store, "save_many", lambda items: save_many(items[:1]) and fail())
+        with pytest.raises(OSError, match="disk full"):
+            importers.carry("superwhisper", kinds, config, store, root)
+    assert len(store.recent(9)) == 1
+
+    # Run again, it brings what was missed, and only that.
+    done = importers.carry("superwhisper", kinds, config, store, root)
+    assert done["added"]["dictations"] + done["added"]["meetings"] == 2
+    assert done["added"]["words"] == 0 and len(store.recent(9)) == 3
+    assert importers.undo("superwhisper", config, store)["removed"] == {"history": 3, "settings": 2}
+    assert load_config().replacements == {}
+
+
 def test_undo_leaves_another_apps_import_and_an_earlier_import_wispr(
     tmp_path: Path, store: TranscriptStore
 ) -> None:

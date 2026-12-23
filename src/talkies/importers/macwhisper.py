@@ -28,6 +28,7 @@ from .base import (
     item,
     number,
     open_copy,
+    record_id,
     rows,
     seconds,
     support_folder,
@@ -101,7 +102,7 @@ def _dictations(connection: sqlite3.Connection, left: Left) -> Iterator[Item]:
         said = clean(row["transcribedText"])
         made = item(
             left,
-            id=row["id"],
+            id=f"dictation-{key}" if (key := record_id(row["id"])) else "",  # not a session's
             mode="dictation",
             created_at=_date(row[date]),
             text=clean(row["processedText"]) or said,

@@ -169,17 +169,23 @@ def _read(app: App, folder: Path | None, config: Any, store: Any) -> _Plan:
     return plan
 
 
-def _sort_settings(plan: _Plan, settings: Settings, entry: dict[str, Any], config: Any) -> None:
-    """New entries from ones already here. The user's own entry for the same thing stays as it
-    is, and one an earlier import added that they have removed since stays removed."""
+def _here(config: Any) -> dict[str, dict[str, str]]:
+    """The settings each kind goes into, as they are now."""
 
-    here = {
+    return {
         "words": config.replacements,
         "replacements": config.replacements,
         "snippets": config.snippets,
         "styles": config.styles,
         "transforms": config.named_transforms,
     }
+
+
+def _sort_settings(plan: _Plan, settings: Settings, entry: dict[str, Any], config: Any) -> None:
+    """New entries from ones already here. The user's own entry for the same thing stays as it
+    is, and one an earlier import added that they have removed since stays removed."""
+
+    here = _here(config)
     for kind in SETTINGS:
         taken = {name.casefold() for name in here[kind]}
         taken |= {name.casefold() for name in _added(entry, kind)}
@@ -305,17 +311,33 @@ def carry(
         counts = dict.fromkeys(KINDS, 0)
         new = {kind: plan.new[kind] for kind in SETTINGS if kind in chosen and plan.new[kind]}
         now = datetime.now().astimezone().isoformat(timespec="seconds")
+        before = _read_ledger()
+        entry = dict(before.get(app.key, {"at": now}))
         if new or items:
-            # Written down before anything is added: an import cut short can still be undone.
-            ledger = _read_ledger()
-            entry = ledger.setdefault(app.key, {"at": now})
-            for kind, entries in new.items():
-                entry[kind] = _added(entry, kind) | entries
-            entry["ids"] = sorted(_added_ids(entry) | {item.id for item in items})
-            _write_ledger(ledger)
-        _add_settings(new, config)
+            # Written down first, so an import cut short can still be undone. What then fails
+            # is struck out: what was never added must not count as already here.
+            earlier = {kind: _added(entry, kind) for kind in new}
+            entry |= {kind: earlier[kind] | entries for kind, entries in new.items()}
+            _write_ledger(before | {app.key: entry})
+            try:
+                _add_settings(new, config)
+            except BaseException:
+                here = _here(config)
+                landed = {
+                    kind: {n: v for n, v in entries.items() if here[kind].get(n) == v}
+                    for kind, entries in new.items()
+                }
+                entry |= {kind: earlier[kind] | landed[kind] for kind in new}
+                kept = app.key in before or any(landed.values())
+                _write_ledger(before | {app.key: entry} if kept else before)
+                raise
         counts |= {kind: len(entries) for kind, entries in new.items()}
-        counts["audio"] = _add_history(app, items, audio, now, store)
+        if items:
+            # A row says itself where it came from, so its id is written down only once it is
+            # saved: that is for when the user deletes it, so that it doesn't come back.
+            counts["audio"] = _add_history(app, items, audio, now, store)
+            entry["ids"] = sorted(_added_ids(entry) | {item.id for item in items})
+            _write_ledger(before | {app.key: entry})
         for kind, mode in MODES.items():
             counts[kind] = sum(item.mode == mode for item in items)
     return {"app": app.key, "name": app.name, "added": counts}
