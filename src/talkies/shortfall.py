@@ -15,7 +15,8 @@ stopped growing by the stop. One that delivers exact zeros leaves those at the e
 a quiet room is never that quiet. One muted by its switch is, and looks the same: what was said to
 it is missing just as well, and only its user knows whether that was anything, so it is said to be
 missing maybe. But a microphone that suppresses noise also makes zeros of every pause. There are
-some between the words then, and those at the end are its user's silence.
+some between the words then, and those at the end are its user's silence. A phrase may be too short
+to have any, so a microphone once found to make them is remembered until Talkies restarts.
 """
 
 from __future__ import annotations
@@ -43,6 +44,7 @@ ZEROS_SECONDS = 1.0
 OPENING_SECONDS = 1.0  # what a microphone may take to open again after a pause
 _GATE_SECONDS = 0.1  # of zeros between two words: this microphone makes them of silence
 _GATE_LOOK_SECONDS = 60.0  # how far back such a pause is looked for
+_GATE_GLANCE_SECONDS = 10.0  # and in a recording that doesn't end in zeros: the words wait for it
 _HEADER_BYTES = 128  # no recorder's WAV header is longer
 
 
@@ -215,9 +217,10 @@ def missing(
     }
 
 
-def zeros_at_end(path: Path, since: float = 0.0, until: float | None = None) -> float:
-    """The seconds of exact zeros a recording ends in, when sound had come and they are a fault
-    (see above), else 0.0. ``since`` and ``until``: of one part of it, between two pauses."""
+def zeros_at_end(path: Path, since: float = 0.0, until: float | None = None) -> tuple[float, bool]:
+    """(the seconds of exact zeros a recording ends in, when sound had come; whether there are some
+    between the words too, so that its microphone makes them of silence and they are no fault).
+    ``since`` and ``until``: of one part of it, between two pauses."""
 
     import numpy as np
 
@@ -225,7 +228,7 @@ def zeros_at_end(path: Path, since: float = 0.0, until: float | None = None) -> 
         with path.open("rb") as handle:
             found = wav_data_offset(handle.read(4096))
             if found is None:
-                return 0.0
+                return 0.0, False
             offset, channels, rate = found
             frame = 2 * channels
             whole = (handle.seek(0, 2) - offset) // frame
@@ -244,15 +247,32 @@ def zeros_at_end(path: Path, since: float = 0.0, until: float | None = None) -> 
                 begin = max(first, end - 10 * rate)
                 loud = np.flatnonzero(samples(begin, end).any(axis=1))
                 end, sound = (begin + int(loud[-1]) + 1, True) if len(loud) else (begin, None)
-            if (whole - end) / rate < ZEROS_SECONDS or (sound is None and not first):
-                return 0.0
-            look = samples(max(first, end - round(_GATE_LOOK_SECONDS * rate)), end)
+            zeros = (whole - end) / rate
+            if zeros < ZEROS_SECONDS or (sound is None and not first):
+                zeros = 0.0
+            back = _GATE_LOOK_SECONDS if zeros else _GATE_GLANCE_SECONDS
+            look = samples(max(first, end - round(back * rate)), end)
     except (OSError, ValueError):
-        return 0.0
+        return 0.0, False
     between = np.diff(np.flatnonzero(look.any(axis=1)))
-    if len(between) and between.max() > _GATE_SECONDS * rate:
+    return zeros, bool(len(between) and between.max() > _GATE_SECONDS * rate)
+
+
+def _failed_silently(service: Any, active: Any, lost: float) -> float:
+    """The seconds of a recording for which its microphone sent only zeros and had failed, or was
+    muted; 0.0 for one that makes them of silence."""
+
+    if active.mode == "meeting":  # whose silent side is told of as it records
         return 0.0
-    return (whole - end) / rate
+    zeros, begin, makes_them = 0.0, 0.0, False
+    for end in [*(gap["at"] for gap in active.pauses.gaps if gap["at"]), None]:
+        ending, between = zeros_at_end(active.path, begin, end)
+        zeros, makes_them = zeros + ending, makes_them or between
+        begin = (end or 0.0) + JOIN_SECONDS
+    microphone = getattr(getattr(service.recorder, "config", None), "microphone", "")
+    if makes_them and not lost:  # the recorder writes zeros for what it lost, too
+        service.gating_microphones.add(microphone)
+    return 0.0 if makes_them or microphone in service.gating_microphones else zeros
 
 
 def words(short: dict[str, float], *, ffmpeg_on_mac: bool) -> tuple[str, str]:
@@ -284,12 +304,7 @@ def check(
     if active.clock is None:
         return None
     lost = getattr(service.recorder, "lost_seconds", 0.0)
-    zeros = 0.0
-    if active.mode != "meeting":  # whose silent side is told of as it records
-        begin = 0.0
-        for end in [*(gap["at"] for gap in active.pauses.gaps if gap["at"]), None]:
-            zeros += zeros_at_end(active.path, begin, end)
-            begin = (end or 0.0) + JOIN_SECONDS
+    zeros = _failed_silently(service, active, lost)
     if audio is not None:
         audio -= active.pauses.joins + zeros  # silence between two parts would hide as much loss
     no_room = active.disk_filled or getattr(service.recorder, "was_full", False)

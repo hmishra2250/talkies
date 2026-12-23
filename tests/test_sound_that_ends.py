@@ -377,6 +377,14 @@ def test_a_microphone_that_makes_zeros_of_silence_is_well(talkies) -> None:
     assert done["ok"] and "audio_missing" not in kept(talkies, done)
     assert said(talkies)[0] == "3 words" and "missing" not in str(talkies.pills)
 
+    # "Yes" has no pause to know it by, but Talkies has heard this microphone before.
+    done = record(talkies, seconds=0.2, gated=True, **fails("dead", 1.5))
+    assert done["ok"] and "audio_missing" not in kept(talkies, done)
+    assert "missing" not in str(talkies.pills)
+    talkies.config.audio.microphone = "Another one"
+    record(talkies, seconds=0.2, **fails("dead", 1.5))
+    assert said(talkies) == ("3 words", "Words may be missing")
+
 
 @pytest.mark.parametrize(
     ("sound", "since", "missing"),
@@ -398,7 +406,8 @@ def test_which_zeros_are_missing_sound(tmp_path, sound, since, missing) -> None:
     path = tmp_path / "a.wav"
     pcm = b"".join(np.full(round(s * 16000), loud, "<i2").tobytes() for loud, s in sound)
     path.write_bytes(capture.wav_header(16000, 1) + pcm)
-    assert zeros_at_end(path, since) == pytest.approx(missing, abs=0.01)
+    zeros, between = zeros_at_end(path, since)
+    assert (0.0 if between else zeros) == pytest.approx(missing, abs=0.01)
 
 
 @pytest.mark.parametrize("how", ["stuck", "dead"])
