@@ -17,6 +17,7 @@ from test_web_app import NODE, SPEECH, run_page
 
 from talkies import daemon, notefile
 from talkies.config import DEFAULT_CONFIG, TranscriptionConfig, load_config, save_setting
+from talkies.live import speech_finder
 
 SMALL = "whisper:small.en"
 
@@ -97,6 +98,36 @@ def test_the_meeting_model_round_trips_and_is_empty_by_default(tmp_path: Path) -
     old = tmp_path / "old.toml"
     old.write_text('[transcription]\nmodel = "whisper:small.en"\n')
     assert load_config(old).transcription.meeting_model == ""
+
+
+def test_speech_is_looked_for_by_the_model_that_has_the_meeting(monkeypatch) -> None:
+    """In its own process. What a meeting was given at its start follows a model that fails."""
+
+    monkeypatch.setattr("talkies.live.find_speech", lambda *_: pytest.fail("loaded here"))
+    monkeypatch.setattr("talkies.chunks.speech_chances", lambda _: pytest.fail("loaded here"))
+
+    class Asked:
+        def __init__(self, name: str) -> None:
+            self.config, self.fails = SimpleNamespace(model=name), False
+
+        def load(self) -> None:
+            if self.fails:
+                raise RuntimeError("no runtime")
+
+        def close(self) -> None: ...
+
+        def speech(self, _samples, _rate):
+            return self.config.model
+
+        def speech_chances(self, _samples):
+            return self.config.model
+
+    own, dictation = Asked(V3), Asked("small.en")
+    engine = daemon.MeetingEngine(own, lambda: dictation)
+    speech, chances = speech_finder(engine), engine.speech_chances
+    assert speech([], 16000) == chances([]) == V3
+    own.fails = True
+    assert speech([], 16000) == chances([]) == "small.en"
 
 
 def test_settings_saves_the_choice_to_config_toml(tmp_path: Path, monkeypatch) -> None:

@@ -32,6 +32,7 @@ from . import (
     ask,
     calendars,
     callwatch,
+    chunks,
     cleanup,
     context,
     destinations,
@@ -830,6 +831,16 @@ class MeetingEngine:
         current = self.current
         words = getattr(current, "transcribe_words", None)
         return words(samples, careful=careful) if words else current.transcribe_samples(samples)
+
+    def speech(self, samples: Any, rate: int) -> list[tuple[float, float]]:
+        """Where there is speech, from the process of whichever model has the meeting now."""
+
+        self.load()
+        return speech_finder(self.current)(samples, rate)
+
+    def speech_chances(self, samples: Any) -> Any:
+        self.load()
+        return (getattr(self.current, "speech_chances", None) or chunks.speech_chances)(samples)
 
     def close(self) -> threading.Thread | None:
         """Lets go of the model made for meetings, never dictation's. As the engine's own close:
