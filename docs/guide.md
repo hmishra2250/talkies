@@ -1484,7 +1484,8 @@ Dictations, voice notes and meetings can each be in one folder.
 - **Filter** History with the filter menu: a folder, or "Not in a folder". Search works within
   the filter, and ignores case and accents: "elodie" finds Élodie, "strasse" finds Straße, as
   `talkies history --search` and the MCP server's `search_transcripts` do.
-  While you search, each row shows the words around the match, and opening one brings you to it.
+  It looks through what was said, and a meeting's title, the names of its people, its notes and
+  your own. Each row then shows the words around the match, and opening one brings you to it.
 - **Rules.** Give a folder a rule ("meetings whose title contains *Acme*"), and meetings whose
   title contains it go into that folder when they are saved or renamed. Matching ignores case. A
   meeting already in a folder isn't moved; if several rules match, the first folder by name wins.

@@ -330,7 +330,12 @@ class _DashboardContext:
                 raise DashboardError(HTTPStatus.BAD_REQUEST, "Not a date: before_at") from None
             filters["before_at"] = before_at
         rows = self.store.search(
-            limit=limit + 1, query=query, status=status, before_id=before_id, **filters
+            limit=limit + 1,
+            query=query,
+            status=status,
+            before_id=before_id,
+            about=True,
+            **filters,
         )
         has_more = len(rows) > limit
         rows = rows[:limit]
