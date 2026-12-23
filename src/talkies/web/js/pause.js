@@ -25,17 +25,26 @@ function pauseLength(seconds) {
   return [h ? `${h} ${plural(h, "hour")}` : "", m ? `${m} ${plural(m, "minute")}` : ""].filter(Boolean).join(" ");
 }
 
-// Between the lines of a transcript, where the recording was paused.
-function pauseGap(seconds) {
-  return `<p class="ln-gap"><span>Paused for ${esc(pauseLength(seconds))}</span></p>`;
+// Between the lines of a transcript, where the recording was paused or the call dropped.
+function pauseGap(line) {
+  const what = line.after_pause_why === "call" ? "The call dropped" : "Paused";
+  return `<p class="ln-gap"><span>${what} for ${esc(pauseLength(line.after_pause))}</span></p>`;
 }
 
 // A recording shown as one text has no lines for its pauses to stand between.
 function pausesNote(item) {
-  const gaps = item.metadata?.pauses;
-  if (!Array.isArray(gaps) || !gaps.length) return "";
-  const away = pauseLength(gaps.reduce((sum, gap) => sum + (Number(gap?.seconds) || 0), 0));
-  return `<p class="why">Paused ${gaps.length === 1 ? "once" : `${gaps.length} times`} while recording, for ${esc(away)}${gaps.length === 1 ? "" : " in all"}. Nothing was captured then.</p>`;
+  const all = item.metadata?.pauses;
+  if (!Array.isArray(all) || !all.length) return "";
+  const said = (gaps, start, end) => {
+    if (!gaps.length) return "";
+    const away = pauseLength(gaps.reduce((sum, gap) => sum + (Number(gap?.seconds) || 0), 0));
+    const one = gaps.length === 1;
+    return `${start} ${one ? "once" : `${gaps.length} times`}${end}, for ${esc(away)}${one ? "" : " in all"}.`;
+  };
+  const dropped = all.filter((gap) => gap?.why === "call");
+  const paused = all.filter((gap) => gap?.why !== "call");
+  const lines = [said(paused, "Paused", " while recording"), said(dropped, "The call dropped", "")];
+  return `<p class="why">${lines.filter(Boolean).join(" ")} Nothing was captured then.</p>`;
 }
 
 async function pauseCommand(command) {

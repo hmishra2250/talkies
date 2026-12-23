@@ -31,7 +31,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-from .pauses import spoken_length
+from .pauses import gap_line
 
 LOG = logging.getLogger(__name__)
 
@@ -282,8 +282,8 @@ def format_segments(
     last_end = 0.0
     for raw in segments:
         segment = raw.as_dict() if isinstance(raw, Segment) else raw
-        if away := segment.get("after_pause"):  # pauses.marked
-            lines.append(f"[Recording paused for {spoken_length(float(away))}]")
+        if gap := gap_line(segment):  # pauses.marked
+            lines.append(gap)
             last_label = object()
         label = speaker_label(segment, voices)
         start, end = float(segment["start"]), float(segment["end"])

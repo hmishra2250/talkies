@@ -81,6 +81,18 @@ def test_a_pause_shows_between_the_lines_it_falls_between() -> None:
     assert copy_text(marked, span=(7.2, 9.2)) == "You: After."
 
 
+def test_a_call_that_dropped_is_not_called_a_pause() -> None:
+    lines = [_line(0, "Before."), _line(7.2, "After.")]
+    dropped = {"at": 5.0, "seconds": 40.0, "why": "call"}
+    marked = pauses.marked(lines, [dropped])
+    assert marked[1]["after_pause_why"] == "call"
+    assert "[The call dropped for 40 seconds]" in format_segments(marked)
+    # With a pause the user asked for in the same place, it is one pause.
+    both = pauses.marked(lines, [dropped, {"at": 6.0, "seconds": 20.0}])
+    assert "after_pause_why" not in both[1]
+    assert "[Recording paused for 1 minute]" in format_segments(both)
+
+
 def test_a_pause_with_nothing_said_after_it_or_before_it() -> None:
     lines = [_line(0, "Before."), _line(9, "After.")]
     assert pauses.marked(lines, [{"at": 20.0, "seconds": 5}]) == lines  # stopped while paused

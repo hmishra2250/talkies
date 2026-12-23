@@ -31,7 +31,9 @@ class Pauses:
     """One recording's pauses: those over (``gaps``, as History keeps them) and the one under
     way, if there is one."""
 
-    # {"at": seconds into the recording, "seconds": how long, "from": ISO time, "to": ISO time}
+    # {"at": seconds into the recording, "seconds": how long, "from": ISO time, "to": ISO time}.
+    # A call that dropped and came back leaves the same, with "why": "call" (History joins the
+    # two parts).
     gaps: list[dict[str, Any]] = field(default_factory=list)
     since: datetime | None = None  # when the pause under way began
     at: float = 0.0  # and how much had been recorded by then
@@ -92,6 +94,15 @@ def spoken_length(seconds: float) -> str:
     return " ".join(parts)
 
 
+def gap_line(segment: dict[str, Any]) -> str:
+    """What stands above a line ``marked`` with a gap before it, or "" for any other."""
+
+    if not (away := segment.get("after_pause")):
+        return ""
+    what = "The call dropped" if segment.get("after_pause_why") == "call" else "Recording paused"
+    return f"[{what} for {spoken_length(float(away))}]"
+
+
 def marked(
     segments: list[dict[str, Any]],
     gaps: Any,
@@ -99,7 +110,8 @@ def marked(
     whole: list[Any] | None = None,
 ) -> list[dict[str, Any]]:
     """``segments`` with ``after_pause`` (the seconds away) on the first line after each pause,
-    which is where a transcript shows it (live.format_segments, the window's lines).
+    which is where a transcript shows it (live.format_segments, the window's lines), and
+    ``after_pause_why`` "call" when it was only the call that dropped.
 
     ``whole`` is the transcript ``segments`` are a part of (the lines since an assistant last
     looked): a pause is shown only with the line that really came first after it.
@@ -110,6 +122,7 @@ def marked(
     lines = segments if whole is None else whole
     starts = [float(_field(line, "start")) for line in lines]
     away: dict[float, float] = {}  # a line's start -> the pauses just before it
+    paused: set[float] = set()  # those of them the user asked for
     for gap in gaps:
         if not isinstance(gap, dict) or not gap.get("at"):
             continue  # paused before anything was recorded: no line comes before it
@@ -119,10 +132,16 @@ def marked(
         first = min((start for start in starts if start >= at), default=None)
         if first is not None:
             away[first] = away.get(first, 0.0) + float(gap.get("seconds") or 0.0)
+            if gap.get("why") != "call":
+                paused.add(first)
     out = []
     for segment in segments:
-        seconds = away.pop(float(segment["start"]), None)
-        out.append(segment if seconds is None else {**segment, "after_pause": seconds})
+        start = float(segment["start"])
+        seconds = away.pop(start, None)
+        if seconds is not None:
+            why = {} if start in paused else {"after_pause_why": "call"}
+            segment = {**segment, "after_pause": seconds, **why}
+        out.append(segment)
     return out
 
 

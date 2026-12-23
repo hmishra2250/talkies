@@ -41,7 +41,7 @@ function transcriptLines(segments, voices, { copy = false } = {}) {
       const button = copy
         ? `<button type="button" class="ln-copy" data-action="lp-copy-line" data-start="${turn.start}" data-end="${turn.end}" title="Copy this line" aria-label="Copy this line">${svg("copy")}</button>`
         : "";
-      const gap = turn.after_pause ? pauseGap(turn.after_pause) : "";
+      const gap = turn.after_pause ? pauseGap(turn) : "";
       return `${gap}<div class="ln${turn.speaker ? ` ${turn.speaker}` : ""}${tint}"${copy ? ' tabindex="-1"' : ""}><span class="who">${esc(turn.who)}<small>${fmtDur(turn.start)}</small>${button}</span><p>${esc(turn.text)}</p></div>`;
     })
     .join("");

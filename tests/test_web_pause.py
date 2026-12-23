@@ -116,6 +116,9 @@ const segments = [{ start: 0, end: 2, text: "One.", speaker: "you" },
   { start: 7, end: 9, text: "Two.", speaker: "you", after_pause: 90 }];
 return { note: detailCard(item("note", { pauses: gaps })),
   meeting: detailCard(item("meeting", { pauses: gaps, segments })),
+  dropped: detailCard(item("meeting", { pauses: gaps,
+    segments: [segments[0], { ...segments[1], after_pause_why: "call" }] })),
+  both: pausesNote(item("meeting", { pauses: [...gaps, { at: 12, seconds: 40, why: "call" }] })),
   whole: detailCard(item("note", {})),
   lengths: [0.2, 42, 59.7, 301, 3600, 7500].map(pauseLength) };
 """,
@@ -124,5 +127,7 @@ return { note: detailCard(item("note", { pauses: gaps })),
     # A meeting's lines show where.
     assert "Paused for 2 minutes" in result["meeting"]
     assert "while recording" not in result["meeting"]
+    assert "The call dropped for 2 minutes" in result["dropped"]
+    assert "for 2 minutes in all. The call dropped once, for 40 seconds. Nothing" in result["both"]
     assert "Paused" not in result["whole"]
     assert result["lengths"] == [spoken_length(s) for s in (0.2, 42, 59.7, 301, 3600, 7500)]
