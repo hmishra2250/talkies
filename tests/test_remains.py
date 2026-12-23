@@ -257,7 +257,10 @@ def test_killed_part_way_it_harms_nothing(old: Path, moment: str) -> None:
                 break
         clearing.send_signal(signal.SIGKILL)
         clearing.wait()
-    print("caught while", moment, "with a journal of", _size(journal))
+    if clearing.returncode != -signal.SIGKILL or (
+        moment.startswith("copying") and not _size(journal)
+    ):
+        pytest.skip("it was over before it could be killed")
     store = TranscriptStore(old)  # SQLite puts back what the journal holds
     assert _rows(old) == before
     _save(store, 92)
