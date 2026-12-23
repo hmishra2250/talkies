@@ -206,13 +206,15 @@ place from the pill is never sent. On Wayland an app can't be brought to the fro
 here** alone.
 
 If you begin another dictation while the first is still being transcribed, the first one's words
-still go where you chose, with two exceptions. They are then left on the clipboard and in History,
+still go where you chose, with three exceptions. They are then left on the clipboard and in History,
 and the pill says "Copied, not pasted":
 
 - When the app in front is a second one, in which you have begun the other dictation. The first
   one's words never go in there, whichever of the three you chose.
 - When Talkies would have asked. The pill is showing the new dictation, so it can't. Nor does
   **Go back and paste** go back to the first app while you dictate in another.
+- When it named another app ("Type in Slack, ..."): that app isn't brought to the front
+  under the dictation you are speaking.
 
 When the words can't be pasted, Talkies says so instead of calling them pasted, and they are in
 History:

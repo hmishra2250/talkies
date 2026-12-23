@@ -822,6 +822,15 @@ class TextInjector:
         if restoring is not None and restoring is not threading.current_thread():
             restoring.join()
 
+    def _none_newer(self, not_into: Callable[[str | None], bool], target: str | None) -> None:
+        """Raise when a newer dictation began in ``target``. Asking waits for one just starting,
+        whose key is then down: that is waited for too, and what began meanwhile asked about."""
+
+        for _ in range(2):
+            if not_into(target):
+                raise NewerBeganThere
+            self.wait_for_keys()
+
     def _put_back(
         self,
         restore: Callable[[], None],
@@ -1334,8 +1343,8 @@ class TextInjector:
                     nonlocal clipboard_changed, sent, keep
                     self.wait_for_keys()  # pressed again meanwhile
                     self._only_there(only_in)
-                    if not_into and not sent and not_into(target):
-                        raise NewerBeganThere
+                    if not_into and not sent:
+                        self._none_newer(not_into, target)
                     if _x11_state() != placed:  # copied meanwhile: Ctrl+V would paste that
                         clipboard_changed = False
                         raise CopiedMeanwhile
@@ -1821,10 +1830,8 @@ class TextInjector:
                 nonlocal sent
                 self._only_there(only_in)
                 if not_into and not sent:
-                    if not_into(current):
-                        raise NewerBeganThere
-                    # That waits for a recording just starting, up to seconds: the clipboard and
-                    # the app once more.
+                    self._none_newer(not_into, current)
+                    # That can take seconds: the clipboard and the app once more.
                     now = _wayland_saved(every=False)
                     if wayland.last_owned() is False and not _holds_only(now, placed):
                         raise CopiedMeanwhile  # a clipboard manager's copy of the words is fine

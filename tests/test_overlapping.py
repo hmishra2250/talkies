@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 from mac_keyboard import eventually
 from test_hearing import sound
+from test_key_queue import Keys, _settle
 from test_service import FakeRecorder, FakeTranscriber, service
 
 from talkies import finishing, hearing
@@ -619,6 +620,43 @@ def test_stopping_twice_is_no_fault(talkies, command) -> None:
     assert eventually(lambda: talkies.idle)
     assert talkies.pasted == ["old words 1"]
     assert "Something went wrong" not in [notice[0] for notice in talkies.notices]
+
+
+def test_a_second_click_on_stop_leaves_the_key_pressed_since_alone(talkies, monkeypatch) -> None:
+    """The keys were told that their recording had ended, and it went on after they were let go."""
+
+    keys = Keys(lambda command: talkies.begin({"command": command, "mode": "dictation", **KEY}))
+    talkies.hotkeys = keys
+    stop, stopping, clicked = talkies.recorder.stop, threading.Event(), threading.Event()
+
+    def slowly() -> Path:
+        stopping.set()
+        clicked.wait(5)
+        return stop()
+
+    monkeypatch.setattr(talkies.recorder, "stop", slowly)
+    click = {"command": "stop", "source": "client"}
+    talkies.handle(START)
+    clicks = [threading.Thread(target=talkies.handle, args=(click,)) for _ in range(2)]
+    keys.start()
+    try:
+        clicks[0].start()
+        assert stopping.wait(5)
+        clicks[1].start()
+        time.sleep(0.05)
+        keys.press("Fn", 0.0)
+        keys.tick(0.3)  # held: the next dictation, once the microphone is free
+        time.sleep(0.05)
+        clicked.set()
+        assert eventually(lambda: talkies.active is not None)
+        keys.release("Fn", 2.0)
+        _settle(keys)  # it has begun by now, and been told to end
+        assert eventually(lambda: talkies.active is None, 2)
+    finally:
+        keys.stop()
+        talkies.transcriber.go.set()
+        for one in clicks:
+            one.join(10)
 
 
 def test_one_who_waits_is_answered_even_if_telling_the_user_fails(talkies, monkeypatch) -> None:

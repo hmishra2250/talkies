@@ -3,6 +3,7 @@ They are left on the clipboard and in History, and the pill says so."""
 
 from __future__ import annotations
 
+import contextlib
 import json
 import types
 from datetime import datetime
@@ -16,7 +17,7 @@ from test_overlapping import START, STOP, dictate, eventually
 from test_overlapping import talkies as talkies
 from test_wayland import FakeWayland
 
-from talkies import injector, landing, place, wayland
+from talkies import apps, injector, landing, place, wayland
 from talkies.injector import NewerBeganThere
 from talkies.recording import ActiveRecording
 
@@ -124,6 +125,62 @@ def test_words_that_would_be_asked_about_are_copied_while_the_pill_is_taken(
     assert eventually(lambda: desk.clipboard == "old words 1")
     assert eventually(lambda: ASIDE in talkies.pills)
     assert desk.text == {} and talkies._held is None
+
+
+@pytest.mark.parametrize("ended", [False, True])  # the newer one, before the first is ready
+@pytest.mark.parametrize("at", [HERE, THERE])  # where the newer one is for
+def test_an_app_it_names_does_not_come_forward_under_the_next_one(
+    talkies,
+    desk,  # noqa: F811
+    monkeypatch,
+    at,
+    ended,
+) -> None:
+    """ "Type in Slack, ...", and at once the next dictation: that one went to Slack too."""
+
+    def forward(target, _front) -> bool:
+        desk.at = (target, "one", "body")
+        return True
+
+    monkeypatch.setattr(apps, "available", lambda: True)
+    monkeypatch.setattr(apps, "running", lambda: {"Slack": THIRD[0], "Mail": HERE[0]})
+    monkeypatch.setattr(apps, "bring_forward", forward)
+    talkies.config.behavior.voice_routing = True
+    say = talkies.transcriber.transcribe
+
+    def heard(path):
+        text, about = say(path)
+        return text.replace("old words 1", "Type in Slack, old words 1"), about
+
+    monkeypatch.setattr(talkies.transcriber, "transcribe", heard)
+    dictate(talkies)
+    desk.at = at
+    talkies.handle(START)
+    if ended:
+        talkies.begin(STOP)
+    talkies.transcriber.go.set()
+    assert ended or eventually(lambda: not talkies._finishing)
+    if not ended:
+        talkies.begin(STOP)
+    assert eventually(lambda: talkies.idle)
+    assert desk.text == {at: "old words 2"} and desk.clipboard.casefold() == "old words 1"
+    assert ASIDE in talkies.pills
+
+
+def test_an_app_it_names_that_is_in_front_gets_its_words(talkies, desk, monkeypatch) -> None:  # noqa: F811
+    monkeypatch.setattr(apps, "available", lambda: True)
+    monkeypatch.setattr(apps, "running", lambda: {"Slack": THERE[0], "Mail": HERE[0]})
+    talkies.config.behavior.voice_routing = True
+    say = talkies.transcriber.transcribe
+    monkeypatch.setattr(
+        talkies.transcriber, "transcribe", lambda path: (f"Type in Slack, {say(path)[0]}", {})
+    )
+    dictate(talkies)
+    desk.at = THERE
+    talkies.handle(START)
+    talkies.transcriber.go.set()
+    assert eventually(lambda: THERE in desk.text)
+    assert desk.text[THERE].casefold() == "old words 1"
 
 
 def test_a_clipboard_that_cant_be_written_is_said_too(talkies, desk, monkeypatch) -> None:  # noqa: F811
@@ -295,6 +352,42 @@ def test_on_wayland_the_words_are_pasted_whoever_holds_them(monkeypatch, owned) 
     monkeypatch.setattr(wayland, "last_owned", lambda: owned)
     injector.TextInjector().inject("hello", not_into=_during_the_wait(lambda: None))
     assert fake.pressed == ["ctrl+v"]
+
+
+@pytest.mark.parametrize("here", [False, True])  # the newer one is for the app in front
+@pytest.mark.parametrize("system", ["x11", "wayland"])
+def test_the_paste_waits_for_a_talk_key_pressed_during_the_wait(monkeypatch, system, here) -> None:
+    """On Linux a held key joins the paste's, and xdotool lets go of it: the newer one's key."""
+
+    down, at_the_paste, target = [False], [], "10"
+    if system == "x11":
+        _moving(monkeypatch, "10", 0)
+        run = injector._run
+
+        def noting(command, **how):
+            if command[:2] == ["xdotool", "key"]:
+                at_the_paste.append(down[0])
+            return run(command, **how)
+
+        monkeypatch.setattr(injector, "_run", noting)
+    else:
+        target = "wayland:7:gnome-text-editor"
+        FakeWayland([target]).install(monkeypatch)
+        monkeypatch.setattr(wayland, "press", lambda _combo: at_the_paste.append(down[0]))
+    paster = injector.TextInjector(restore_delay_ms=0)
+    begun = [False]
+
+    def key_up() -> None:  # returns once it is, and by then that dictation has begun
+        begun[0], down[0] = begun[0] or down[0], False
+
+    def not_into(_target) -> bool:
+        down[0] = not begun[0]
+        return here and begun[0]
+
+    paster.wait_for_keys = key_up
+    with pytest.raises(NewerBeganThere) if here else contextlib.nullcontext():
+        paster.inject("hello", target_window_id=target, not_into=not_into)
+    assert at_the_paste == ([] if here else [False])
 
 
 # ---- macOS that won't deliver the keys ---------------------------------------------------------
