@@ -120,6 +120,8 @@ MAY_START = {
     ("macos.py", "open"): "System Settings",
     ("macos.py", "osascript"): "a notification, on this Mac",
     ("macos_window.py", "open"): "Talkies' own window",
+    ("mcp_install.py", "claude"): "`claude mcp add` and `remove`, which the user typed a command "
+    "for: they change Claude Code's own settings and carry no words",
     ("media.py", "osascript"): "mutes the speakers",
     ("qwen.py", "uv"): "found here; run inside outbound.download (_install)",
 }

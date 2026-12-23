@@ -179,9 +179,11 @@ login item dev.talkies.login (/usr/bin/open -g -a Talkies.app)
   is sent (a rewrite falls back to the words as spoken; loading a model falls back to the copy on
   disk). An audit hook in the service, the CLI, the MCP server and the helpers that see audio
   refuses connections past this computer that no open line covers (Python's own sockets; compiled
-  code can't be watched this way), and `tests/test_outbound_only.py` fails when a module gains a way out that
-  doesn't go through it. The record is its own file, not a table in History, so that neither a
-  lock on it nor damage to it can hold up saving a dictation.
+  code can't be watched this way), and `tests/test_outbound_only.py` fails when a module gains a
+  way out that doesn't go through it. A line names its recording by when it started, before there
+  is a row in History, so it stands when the save fails (`outbound.saved`, `outbound.lost`). The
+  record is its own file, not a table in History, so that neither a lock on it nor damage to it
+  can hold up saving a dictation.
 - A single operation lock prevents overlapping stop/transcribe requests.
 - The dashboard binds only to localhost and rejects non-local hosts; write requests require
   same-origin localhost access.

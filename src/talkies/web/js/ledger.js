@@ -205,7 +205,7 @@ function leftPage() {
     <ul class="note limits">
       <li>What an assistant does next. One that reads a transcript through MCP, or an app you put a meeting into, can send it on; Talkies records that it was given, and no more.</li>
       <li>What you dictate into an app, paste or copy yourself, and files Talkies saves in a folder that another program syncs.</li>
-      <li>Other programs on ${where()} that read Talkies’ own files.</li>
+      <li>Other programs on ${where()} that read Talkies’ own files or run its terminal commands.</li>
       <li>Anything before ${esc(since)}.</li>
     </ul>
     <p class="note">The record says where, when, why and how many words, never the words. It stays on ${where()}. If Talkies can’t write a line here first, it doesn’t send.</p></div>`;

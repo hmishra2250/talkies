@@ -907,7 +907,7 @@ time. The record never holds the words themselves.
 | Anthropic or OpenAI, through Claude Code or Codex | A write-up, an answer about your meetings, an edit, a rewrite or the shadow cleanup, if you chose one of them |
 | Slack, Notion, or a webhook's address | You pressed Send, or turned on auto-send |
 | Claude, ChatGPT or the app in front | You put a meeting into it: **Ask**, or pasting the meeting's context |
-| Claude Code, Codex, Cursor and others | An assistant read something through Talkies' MCP server. Reading the same thing again within 15 minutes is one line, counted |
+| Claude Code, Codex, Cursor and others | An assistant read something through Talkies' MCP server, or was given a prompt from it (the week's calls, say). Reading the same thing again within 15 minutes is one line, counted |
 | Downloads and links, under their own heading | Models from Hugging Face, what Qwen3-ASR or Nano needs from PyPI, a calendar's address, a call link you opened with Join. Nothing of yours is sent for these; the other end sees your internet address |
 
 **Never send anything** (off as Talkies comes; `behavior.never_send`) stops every one of those,
@@ -918,7 +918,9 @@ rewritten by Claude Code or Codex is pasted as spoken. A `config.toml` that can'
 as the switch being on.
 
 Talkies writes the line before it sends. **If it can't write it, it doesn't send**, and says why
-(a full disk, usually); dictating goes on. If the record itself is damaged, Talkies sets it aside
+(a full disk, usually); dictating goes on. The line stands whatever happens next: when a dictation
+was sent to be rewritten and then couldn't be saved, it is still listed, with "The dictation
+itself couldn't be saved" where the link to it would be. If the record itself is damaged, Talkies sets it aside
 beside the new one, and the page says that it starts from then.
 
 What the record can't see:
@@ -927,7 +929,8 @@ What the record can't see:
   meeting into, can send it on.
 - What you dictate into an app, paste or copy yourself, and what another program does with
   files Talkies saves (a notes folder that syncs).
-- Other programs on this computer that read Talkies' own files.
+- Other programs on this computer that read Talkies' own files or run its terminal commands (a
+  coding agent that runs `talkies history` in its shell, say, rather than asking through MCP).
 - Anything before the date it gives.
 
 The service, the command line, the MCP server and the speech models' own processes also refuse any
