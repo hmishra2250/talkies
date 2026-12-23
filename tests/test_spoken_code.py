@@ -1,0 +1,218 @@
+"""Code said aloud, in a terminal or an editor. ``CODE`` is (said, written); ``PROSE`` must come
+through untouched. Both were written before the module; every sentence is invented."""
+
+import time
+
+import pytest
+
+from talkies.spoken_code import spoken_code
+from talkies.text import normalize_text
+
+CODE = {
+    # Cased names, and where they end: a pause, a small word, a verb, the next command.
+    "Rename it to camel case user id": "Rename it to userId",
+    "Create a function called Camel Case Format Currency, and export it.": (
+        "Create a function called formatCurrency, and export it."
+    ),
+    "Add .env to .getignore.": "Add .env to .gitignore.",
+    "Rename it to camel case user ID.": "Rename it to userId.",
+    "Camel case user id returns null.": "userId returns null.",
+    "Add a column called snake case created at and index it": (
+        "Add a column called created_at and index it"
+    ),
+    "Call snake case get user by id from the handler": "Call get_user_by_id from the handler",
+    "Name the file kebab case user profile card": "Name the file user-profile-card",
+    "Create a component called pascal case user profile card, then export it.": (
+        "Create a component called UserProfileCard, then export it."
+    ),
+    "Read constant case max retry count at startup": "Read MAX_RETRY_COUNT at startup",
+    "Set screaming snake case api base url in the shell": "Set API_BASE_URL in the shell",
+    "The function camel case fetch open orders is slow": "The function fetchOpenOrders is slow",
+    "Pass camel case on click to the button": "Pass onClick to the button",
+    "Add a flag called camel case is loading": "Add a flag called isLoading",
+    "Replace camel case user id with snake case user id": "Replace userId with user_id",
+    "Rename camel case parse date end case helper": "Rename parseDate helper",
+    "Call camel case get user function twice": "Call getUser function twice",
+    "Use camel-case order total please": "Use orderTotal please",
+    "Rename it to snake case v2 users": "Rename it to v2_users",
+    "Constant case timeout is too low": "TIMEOUT is too low",
+    # Flags.
+    "Run it with dash dash dry run": "Run it with --dry-run",
+    "Run it with dash dash dry run.": "Run it with --dry-run.",
+    "npm install dash dash save dev vitest": "npm install --save-dev vitest",
+    "git commit dash dash amend dash dash no edit": "git commit --amend --no-edit",
+    "Use dash dash output json for the report": "Use --output json for the report",
+    "Start it with dash dash port 3000 and dash dash verbose": (
+        "Start it with --port 3000 and --verbose"
+    ),
+    "Add the dash dash no verify flag": "Add the --no-verify flag",
+    "Pass dash dash format equals json": "Pass --format=json",
+    "git push dash dash force with lease": "git push --force-with-lease",
+    "Run pytest dash q dash x": "Run pytest -q -x",
+    "git commit dash m": "git commit -m",
+    "ls dash la": "ls -la",
+    "Run npm test dash dash dash dash watch": "Run npm test -- --watch",
+    # Files and paths.
+    "Open slash src slash index dot ts": "Open /src/index.ts",
+    "Open src slash index dot ts and fix the import": "Open src/index.ts and fix the import",
+    "Look at index dot tsx.": "Look at index.tsx.",
+    "Look at index dot t s x.": "Look at index.tsx.",
+    "Edit config dot json and package dot json": "Edit config.json and package.json",
+    "Add it to dot env": "Add it to .env",
+    "Put it in the dot env file": "Put it in the .env file",
+    "Dot env is missing the key": ".env is missing the key",
+    "Add it to dot git ignore": "Add it to .gitignore",
+    "Copy dot env dot example to dot env dot local": "Copy .env.example to .env.local",
+    "Run dot slash scripts slash build dot sh": "Run ./scripts/build.sh",
+    "Import it from dot dot slash utils slash dates": "Import it from ../utils/dates",
+    "cd tilde slash work slash api": "cd ~/work/api",
+    "Read slash etc slash hosts": "Read /etc/hosts",
+    "Rebase on origin slash main": "Rebase on origin/main",
+    "Check out feature slash login dash fix": "Check out feature/login-fix",
+    "Delete star dot log": "Delete *.log",
+    "Open src slash pascal case auth provider dot tsx": "Open src/AuthProvider.tsx",
+    "The slash api slash users endpoint is slow": "The /api/users endpoint is slow",
+    "git add dot": "git add .",
+    "cd dot dot": "cd ..",
+    # Members, dunders, versions, addresses.
+    "Log it with console dot log": "Log it with console.log",
+    "Read process dot env dot node underscore env": "Read process.env.node_env",
+    "Set self dot retries to zero": "Set self.retries to zero",
+    "Rename max underscore retries": "Rename max_retries",
+    "Override underscore underscore init underscore underscore": "Override __init__",
+    "Override dunder init": "Override __init__",
+    "Upgrade to version 3 dot 12 dot 1": "Upgrade to version 3.12.1",
+    "Open localhost colon 3000": "Open localhost:3000",
+    "Open http colon slash slash localhost colon 8080 slash health": (
+        "Open http://localhost:8080/health"
+    ),
+    "Use std colon colon vector": "Use std::vector",
+    "It is on example dot com": "It is on example.com",
+    # Symbols.
+    "Wrap backtick user id backtick in quotes": "Wrap `user id` in quotes",
+    "Run backtick npm test backtick first": "Run `npm test` first",
+    "Rename backtick camel case user id backtick everywhere": "Rename `userId` everywhere",
+    "Type open brace name close brace": "Type {name}",
+    "Return open bracket close bracket": "Return []",
+    "Call camel case get user open paren close paren": "Call getUser()",
+    "Check that a double equals b": "Check that a == b",
+    "Use triple equals here": "Use === here",
+    "cat notes dot txt pipe grep todo": "cat notes.txt | grep todo",
+    # The agent's own commands.
+    "Slash compact": "/compact",
+    "Slash clear": "/clear",
+    "Then run slash review": "Then run /review",
+    "Slash review the last commit": "/review the last commit",
+    # The escape.
+    "Write literal dash dash in the title": "Write dash dash in the title",
+}
+
+PROSE = (
+    "The camel case was heavy.",
+    "The camel case broke when it fell off the truck.",
+    "Camel case is easier to read.",
+    "We use camel case for functions and snake case for columns.",
+    "I prefer camel case names.",
+    "Use camel case everywhere.",
+    "Convert it to camel case.",
+    "Convert everything to snake case, please.",
+    "Is it camel case or snake case?",
+    "The snake case study was dull.",
+    "Our style guide wants kebab case file names.",
+    "Kebab case file names look better.",
+    "We use snake case database columns.",
+    "Camel case makes sense here.",
+    "Pascal case wins for components.",
+    "Write it in camel case because the linter wants it.",
+    "Camel case, not snake case.",
+    "In the snake case the zoo lost its appeal.",
+    "Dot the i's and cross the t's.",
+    "Connect the dots.",
+    "The red dot moved across the screen.",
+    "She wore a polka dot dress.",
+    "He arrived on the dot.",
+    "A dot on the map marks the office.",
+    "Compute the dot product of both vectors.",
+    "Use dot notation for the lookup.",
+    "The dot com bubble burst in 2000.",
+    "Each dot is one build.",
+    "Put a dot after the name.",
+    "Dot said she would call back.",
+    "There was a slash in the budget.",
+    "They want to slash prices by half.",
+    "Slash the deadline by two weeks.",
+    "We should slash costs before June.",
+    "Slash public spending and see what happens.",
+    "Use a slash between the words.",
+    "The slash key is stuck.",
+    "A forward slash goes at the end.",
+    "Slash and burn is not a strategy.",
+    "It can read slash write at the same time.",
+    "Make a dash for the door.",
+    "He made a mad dash for the train.",
+    "Add a dash of salt.",
+    "We dash off a note every Friday.",
+    "Put a dash between the two words.",
+    "Dash is a good name for a dog.",
+    "I want to underscore the point.",
+    "The results underscore the need for tests.",
+    "Studies underscore risks we ignored.",
+    "Let me underscore that this is urgent.",
+    "It only underscores the problem.",
+    "Use an underscore in the name.",
+    "The underscore is easy to miss.",
+    "Open the bracket on the wall.",
+    "Brace yourself for the release.",
+    "He opened a brace of beers.",
+    "The tax bracket changed this year.",
+    "Pipe it into the drain.",
+    "The pipe burst last night.",
+    "A pipe head came loose.",
+    "The backtick key is under escape.",
+    "Put a backtick on each side.",
+    "Remove the open brace on line four.",
+    "The function returns a list of users.",
+    "Please run the tests and tell me what fails.",
+    "The star of the show was late.",
+    "Tilde is hard to find on this keyboard.",
+    "The hyphen is optional.",
+    "Use a hyphen between the words.",
+    "Both teams equals twelve people.",
+    "The constant case of the flu wore her down.",
+    "In case the build fails, call me.",
+    "Just in case user ids change, keep both.",
+    "Case closed.",
+    "Look at the time, it is three thirty.",
+    "I dot my notes with stars.",
+    "Origin stories and main characters bore me.",
+)
+
+
+@pytest.mark.parametrize(("said", "written"), CODE.items())
+def test_code_said_aloud_is_written_as_code(said: str, written: str) -> None:
+    assert normalize_text(said, code=True) == written
+
+
+@pytest.mark.parametrize("said", PROSE)
+def test_prose_comes_through_untouched(said: str) -> None:
+    assert spoken_code(said) == said
+    assert normalize_text(said, code=True) == said
+
+
+@pytest.mark.parametrize("said", CODE)
+def test_nothing_is_written_as_code_unless_asked(said: str) -> None:
+    from talkies.spoken_marks import keep_mentions, release
+
+    plain = normalize_text(said, spoken_commands=False)
+    assert plain == release(keep_mentions(plain)) or "literal" in plain
+    assert "_" not in plain and "--" not in plain and "`" not in plain
+
+
+def test_a_long_dictation_costs_little() -> None:
+    said = " ".join([*CODE, *PROSE])
+    spoken_code(said)
+    clock = time.perf_counter()
+    for _ in range(5):
+        spoken_code(said)
+    words = len(said.split())
+    assert (time.perf_counter() - clock) / 5 < 0.00025 * words  # 150 words: under 40 ms, anywhere

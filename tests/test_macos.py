@@ -203,6 +203,26 @@ def test_escape_cancels_and_is_swallowed_only_while_recording() -> None:
     assert listener._on_event(macos._KEY_DOWN, ESCAPE, 0, False) is False
 
 
+def test_escape_declines_a_question_and_only_while_one_is_up() -> None:
+    actions: list[str] = []
+    listener = macos.MacHotkeyListener(actions.append)
+    up = [True]
+    listener.question_up = lambda: up[0]
+    # Esc with a modifier is another shortcut, and one held down since before is the app's.
+    assert listener._on_event(macos._KEY_DOWN, ESCAPE, CONTROL_COMMAND, False) is False
+    listener._on_event(macos._KEY_UP, ESCAPE, CONTROL_COMMAND, False)
+    assert listener._on_event(macos._KEY_DOWN, ESCAPE, 0, True) is False
+    drain_all(listener)
+    assert actions == []
+    assert listener._on_event(macos._KEY_DOWN, ESCAPE, 0, False) is True
+    up[0] = False
+    # The app in front hears nothing of that press, its key-up included.
+    assert listener._on_event(macos._KEY_UP, ESCAPE, 0, False) is True
+    drain_all(listener)
+    assert actions == ["decline_question"]
+    assert listener._on_event(macos._KEY_DOWN, ESCAPE, 0, False) is False
+
+
 def test_lone_fn_is_hidden_from_the_system_when_it_is_the_hold_key() -> None:
     actions: list[str] = []
     listener = macos.MacHotkeyListener(actions.append)

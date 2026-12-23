@@ -162,6 +162,8 @@ def test_tools_list_schema() -> None:
         "get_transcript",
         "search_transcripts",
         "list_folders",
+        "get_decisions",
+        "get_action_items",
     }
     for tool in tools.values():
         assert tool["description"]

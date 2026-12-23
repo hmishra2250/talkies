@@ -292,14 +292,14 @@ def test_recording_start_warms_cold_model_in_background(tmp_path: Path, monkeypa
     assert cold.loaded is True
 
 
-def test_loaded_model_recycles_only_after_idle_timeout(tmp_path: Path, monkeypatch) -> None:
+def test_loaded_model_is_released_only_after_idle_timeout(tmp_path: Path, monkeypatch) -> None:
     instance = service(tmp_path, monkeypatch)
     instance.config.transcription.model_idle_timeout_seconds = 60
     instance._last_model_activity = 100
-    assert instance.should_recycle_model(now=159.9) is False
-    assert instance.should_recycle_model(now=160) is True
+    assert instance.should_release_model(now=159.9) is False
+    assert instance.should_release_model(now=160) is True
     instance.handle({"command": "start", "mode": "dictation"})
-    assert instance.should_recycle_model(now=1000) is False
+    assert instance.should_release_model(now=1000) is False
 
 
 def test_meeting_uses_system_audio_and_writes_note(tmp_path: Path, monkeypatch) -> None:
@@ -380,23 +380,23 @@ def _write_wav(path: Path, seconds: float = 1.0) -> None:
         audio.writeframes(b"\0\0" * int(16000 * seconds))
 
 
-def test_model_is_not_recycled_while_a_long_recording_transcribes(
+def test_model_is_not_released_while_a_long_recording_transcribes(
     tmp_path: Path, monkeypatch
 ) -> None:
     instance = service(tmp_path, monkeypatch)
     instance.config.transcription.model_idle_timeout_seconds = 60
-    recycle_checks: list[bool] = []
+    release_checks: list[bool] = []
 
     class WatchedTranscriber(FakeTranscriber):
         def transcribe(self, path: Path):
             # The recording outlasted the idle timeout before transcription began.
-            recycle_checks.append(instance.should_recycle_model(now=10**9))
+            release_checks.append(instance.should_release_model(now=10**9))
             return super().transcribe(path)
 
     instance.transcriber = WatchedTranscriber()
     instance.handle({"command": "start", "mode": "dictation"})
     finished = instance.handle({"command": "stop"})
-    assert recycle_checks == [False]
+    assert release_checks == [False]
     assert finished["text"] == "hello\nworld"
 
 
@@ -1141,13 +1141,13 @@ def test_notes_reach_a_meeting_that_is_being_saved(tmp_path: Path, monkeypatch) 
     assert instance.handle({"command": "meeting_notes", "text": "later"})["ok"] is False
 
 
-def test_no_restart_while_a_write_up_runs(tmp_path: Path, monkeypatch) -> None:
+def test_no_release_while_a_write_up_runs(tmp_path: Path, monkeypatch) -> None:
     instance = service(tmp_path, monkeypatch)
     instance.config.transcription.model_idle_timeout_seconds = 1
     instance._last_model_activity = 0.0
-    assert instance.should_recycle_model(now=1000.0)
+    assert instance.should_release_model(now=1000.0)
     instance._writing_up.add(7)
-    assert not instance.should_recycle_model(now=1000.0)
+    assert not instance.should_release_model(now=1000.0)
 
 
 def test_an_edited_meeting_is_handed_over_as_edited(tmp_path: Path, monkeypatch) -> None:
@@ -2101,7 +2101,7 @@ def test_someone_in_the_room_is_told_apart_once_the_users_voice_is_known(
     ]
 
 
-def test_no_idle_recycle_while_voices_are_told_apart_and_stale_runs_recover(
+def test_no_idle_release_while_voices_are_told_apart_and_stale_runs_recover(
     tmp_path, monkeypatch
 ) -> None:
     monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
@@ -2110,16 +2110,16 @@ def test_no_idle_recycle_while_voices_are_told_apart_and_stale_runs_recover(
     instance._last_model_activity = 0.0
     release = threading.Event()
     monkeypatch.setattr(instance, "_separate_voices", lambda _tid, _path: release.wait(5))
-    assert instance.should_recycle_model(now=10_000.0)
+    assert instance.should_release_model(now=10_000.0)
     instance._separate_voices_later(1, tmp_path / "a.wav", delete_audio=False)
-    assert not instance.should_recycle_model(now=10_000.0)  # "Tell Apart Again" is running
+    assert not instance.should_release_model(now=10_000.0)  # "Tell Apart Again" is running
     assert instance.status()["separating"] == [1]  # so an update doesn't quit Talkies now
     release.set()
     for _ in range(100):
-        if instance.should_recycle_model(now=10_000.0):
+        if instance.should_release_model(now=10_000.0):
             break
         time.sleep(0.01)
-    assert instance.should_recycle_model(now=10_000.0)
+    assert instance.should_release_model(now=10_000.0)
 
     # A run cut short by a quit: failed, so it can be told apart again. Audio the meeting kept
     # stays, even with meeting audio no longer kept; audio kept only for the voices goes.

@@ -11,6 +11,10 @@ async function onClick(event) {
   const target = event.target.closest("[data-action]");
   if (!target) return;
   const action = target.dataset.action;
+  if (action.startsWith("move-")) {
+    await moveAction(action, target);
+    return;
+  }
   const item = S.hist.items.find((candidate) => candidate.id === S.sel);
   switch (action) {
     case "reconnect":
