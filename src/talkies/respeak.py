@@ -491,7 +491,15 @@ def _fits(new: list[str], old: list[_Token]) -> float:
     kinds = {_kind(new[0])} if len(new) == 1 else set()
     if kinds - {""} and not {_kind(word) for word in written} & kinds:
         return 0.0  # "four" is no other word for "for the"
+    if len(new) > 1 and _brings_a_number(new, written):
+        return 0.0
     return alike(" ".join(new), " ".join(written))
+
+
+def _brings_a_number(new: Sequence[str], old: Sequence[str]) -> bool:
+    """ "Three times", where no number was: it is no other word for "failed twice"."""
+
+    return "number" in map(_kind, new) and "number" not in map(_kind, old)
 
 
 def _by_sound(
@@ -585,7 +593,7 @@ def _another_kind(words: list[str], window: list[_Token]) -> bool:
     """A number is no other word for a name, however alike they sound, nor a day for one."""
 
     if len(words) != 1 or len(window) != 1:
-        return False
+        return _brings_a_number(words, [token.word for token in window])
     one, other = _kind(words[0]), _kind(window[0].word)
     return "number" in (one, other) and one != other
 

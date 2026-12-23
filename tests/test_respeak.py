@@ -7,12 +7,12 @@ from __future__ import annotations
 import time
 
 import pytest
-from respeak_cases import FIRST, FOURTH, SECOND, SPELLINGS, THIRD
+from respeak_cases import FIFTH, FIRST, FOURTH, SECOND, SPELLINGS, THIRD
 
 from talkies import respeak
 from talkies.text import known_word
 
-CASES = [*FIRST, *SECOND, *THIRD, *FOURTH]
+CASES = [*FIRST, *SECOND, *THIRD, *FOURTH, *FIFTH]
 REFUSED = {
     "regex",
     "Oliver",
@@ -20,8 +20,20 @@ REFUSED = {
     "hai",
     "Leigh",
     "nginx",
+    "Carl",
+    "Lyle",
+    "San Diego",
 }  # what was said, where it finds nothing
-ASKED = {"gaya", "Siobhan, S I O B H A N", "lint", "weights", "Adithi"}  # ... or two places
+ASKED = {
+    "gaya",
+    "Siobhan, S I O B H A N",
+    "lint",
+    "weights",
+    "Adithi",
+    "Wednesday",
+    "nineteen",
+    "khatm",
+}  # ... or two places
 
 words_here = pytest.mark.skipif(not known_word("the"), reason="needs the system's word list")
 
@@ -40,7 +52,7 @@ def outcome(found: respeak.Found, text: str) -> str | tuple[str, ...] | None:
 @pytest.mark.parametrize(("kind", "text", "said", "wanted"), CASES, ids=range(len(CASES)))
 def test_the_right_place_or_none(kind, text, said, wanted) -> None:
     got = outcome(respeak.match(said, text, spellings=SPELLINGS, raw=said), text)
-    if said in ASKED and isinstance(got, tuple):
+    if said in ASKED and isinstance(got, tuple) and isinstance(wanted, str):
         assert wanted in got
     elif said in REFUSED and got is None:
         assert wanted is not None

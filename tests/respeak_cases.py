@@ -733,3 +733,73 @@ FOURTH: list[tuple[str, str, str, str | tuple[str, str] | None]] = [
     ("homophone", "It's colour is off.", "its", "Its colour is off."),
     ("homophone", "The car is there's.", "theirs", "The car is theirs."),
 ]
+
+# Longer dictations, written after FOURTH and run as they were: one wrong of 40 ("three times this
+# morning" took "failed" with it; now refused), three refused and three asked about. Five more
+# weren't what was expected but are what the key is for: "red" said for "read" is written so.
+LAUNCH = (
+    "Hi Marcus, thanks for the notes from yesterday. I think we should move the launch to the "
+    "second week of March, because the billing work isn't finished and Elena is away until "
+    "Tuesday. Can you tell the design team and ask Kyle whether the banner still fits?"
+)
+DEPLOY = (
+    "The deploy failed twice this morning. The first time it was the cashed config, the second "
+    "time the health check timed out after thirty seconds. I've raised the limit to ninety and "
+    "restarted the workers."
+)
+
+FIFTH: list[tuple[str, str, str, Expected]] = [
+    ("long", LAUNCH, "Alaina", LAUNCH.replace("Elena", "Alaina")),
+    ("long", LAUNCH, "Carl", LAUNCH.replace("Kyle", "Carl")),
+    ("long", LAUNCH, "Markus", LAUNCH.replace("Marcus", "Markus")),
+    ("long", LAUNCH, "the third week of March", LAUNCH.replace("second week", "third week")),
+    ("long", LAUNCH, "until Thursday", LAUNCH.replace("Tuesday", "Thursday")),
+    ("long", LAUNCH, "Wednesday", LAUNCH.replace("Tuesday", "Wednesday")),
+    ("long", LAUNCH, "May", LAUNCH.replace("March", "May")),
+    ("long", LAUNCH, "lunch", LAUNCH.replace("launch", "lunch")),
+    ("long", LAUNCH, "building", LAUNCH.replace("billing", "building")),
+    ("long", LAUNCH, "Rajesh", None),
+    ("long", LAUNCH, "spreadsheet", None),
+    ("long", LAUNCH, "can you call me back when you get this", None),
+    ("long", LAUNCH, "banter", LAUNCH.replace("banner", "banter")),
+    ("long", LAUNCH, "Lyle", LAUNCH.replace("Kyle", "Lyle")),
+    ("long", DEPLOY, "cached", DEPLOY.replace("cashed", "cached")),
+    ("long", DEPLOY, "after sixty seconds", DEPLOY.replace("thirty", "sixty")),
+    ("long", DEPLOY, "nineteen", DEPLOY.replace("ninety", "nineteen")),
+    ("long", DEPLOY, "three times this morning", None),
+    ("long", DEPLOY, "walkers", DEPLOY.replace("workers", "walkers")),
+    ("long", DEPLOY, "Grafana", None),
+    ("long", DEPLOY, "database", None),
+    (
+        "long",
+        DEPLOY,
+        "the third time",
+        (
+            DEPLOY.replace("The first time", "The third time"),
+            DEPLOY.replace("the second time", "the third time"),
+        ),
+    ),
+    ("long", DEPLOY, "wealth check", DEPLOY.replace("health", "wealth")),
+    ("long", DEPLOY, "lowered the limit", DEPLOY.replace("raised", "lowered")),
+    (
+        "short",
+        "Let me check with Arnav and Pranav.",
+        "Arnab",
+        "Let me check with Arnab and Pranav.",
+    ),
+    ("short", "Put it in the shed queue.", "schedule", None),
+    ("short", "The colonel panicked on boot.", "kernel", "The kernel panicked on boot."),
+    ("short", "Use a sink call here.", "async", "Use async call here."),
+    ("short", "I'll send the invoice to a keel.", "Akhil", "I'll send the invoice to Akhil."),
+    ("short", "Ship it to San Jose.", "San Diego", "Ship it to San Diego."),
+    ("short", "He paid by check.", "cheque", "He paid by cheque."),
+    ("short", "Mera naam Suraj hai.", "Sooraj", "Mera naam Sooraj hai."),
+    ("short", "Kaam khatam ho gaya hai.", "khatm", "Kaam khatm ho gaya hai."),
+    ("short", "Order two pizzas.", "too", "Order too pizzas."),
+    ("short", "We won the bid.", "one", None),
+    ("short", "I read the book.", "red", "I red the book."),
+    ("short", "Good morning everyone.", "evening", "Good evening everyone."),
+    ("short", "See you at the station.", "stationery", "See you at the stationery."),
+    ("short", "The meeting is at 3 pm.", "at 4 pm", "The meeting is at 4 pm."),
+    ("short", "Call me on 98450.", "98540", "Call me on 98540."),
+]
