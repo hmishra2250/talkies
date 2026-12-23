@@ -19,6 +19,7 @@ from . import (
     brief,
     calendars,
     day,
+    did,
     meeting_recall,
     panel,
     retention,
@@ -33,6 +34,8 @@ from .platform import IS_MACOS
 # What the page asks for: path -> daemon command.
 READS = {
     "/api/setup": "setup_status",
+    # What was done with the dictation just made in setup (did.py): ?id=12.
+    "/api/setup/did": "setup_did",
     "/api/home": "home_recall",
     # Every to-do of the same meetings, done ones too: the list Home's few open (todos.js).
     "/api/todos": "home_todos",
@@ -89,6 +92,21 @@ def _setup_mark(service: Any, request: dict[str, Any]) -> dict[str, Any]:
         "ok": True,
         **service.first_run.progress.mark(
             step=str(step) if step else None, state=str(state) if state else None
+        ),
+    }
+
+
+def _setup_did(service: Any, request: dict[str, Any]) -> dict[str, Any]:
+    item = service.store.get(int(request.get("id") or 0))
+    if item is None:
+        raise ValueError("That dictation isn’t in History any more")
+    spoken = service.config.transcription.language or ""
+    return {
+        "ok": True,
+        **did.with_dictation(
+            item,
+            typing_wpm=service.config.behavior.typing_wpm,
+            language="" if spoken == "auto" else spoken,
         ),
     }
 
@@ -352,6 +370,7 @@ COMMANDS: dict[str, Callable[[Any, dict[str, Any]], dict[str, Any]]] = {
     "setup_status": _setup_status,
     "setup_mark": _setup_mark,
     "setup_live": _setup_live,
+    "setup_did": _setup_did,
     "setup_ask_to_paste": _ask_to_paste,
     "restart_service": _restart,
     "set_retention": _set_retention,

@@ -1,6 +1,6 @@
 import pytest
 
-from talkies.text import normalize_text
+from talkies.text import apply_backtrack, normalize_text, remove_verbal_tics
 
 
 def test_normalize_text_handles_spoken_layout_and_replacements() -> None:
@@ -833,3 +833,49 @@ def test_a_longer_phrase_of_the_dictionary_goes_before_the_one_it_begins_with() 
     said = "Open grafanna clout, not the grafanna page."
     expected = "Open Grafana Cloud, not the Grafana page."
     assert normalize_text(said, replacements=replacements) == expected
+
+
+@pytest.mark.parametrize(
+    ("said", "written"),
+    [
+        (
+            "Can we move lunch to one? Actually no, let's say one thirty.",
+            "Can we move lunch to one thirty?",
+        ),
+        ("Move it to 2. No, actually, let’s say 3 pm. Thanks.", "Move it to 3 pm. Thanks."),
+        ("Let's meet on Tuesday. Actually, no. Let's make it Friday.", "Let's meet on Friday."),
+        ("Move lunch to 1, wait no, make it 1:30.", "Move lunch to 1:30."),
+    ],
+)
+def test_a_change_of_mind_in_a_sentence_of_its_own_is_followed(said: str, written: str) -> None:
+    assert apply_backtrack(said) == written
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "Is it one? Actually no, let's say one thirty works for Priya.",  # a sentence of its own
+        "Can we move lunch? Actually no, let's say two.",  # nothing of its kind before it
+        "Can we meet at one? No, let's say two.",  # may be somebody else's answer
+        "Isn't it at one? Actually no, let's say two.",  # the first was denied
+        "We need twenty five. Actually no, let's say thirty.",  # the end of a longer number
+        "Ask Priya? Actually no, let's say Tom.",  # names change more than one word
+        "It takes one. Actually no one said two.",
+    ],
+)
+def test_a_new_sentence_that_corrects_nothing_for_certain_stays(said: str) -> None:
+    assert apply_backtrack(said) == said
+
+
+@pytest.mark.parametrize(
+    ("said", "written"),
+    [
+        ("Can we, like, move lunch?", "Can we move lunch?"),
+        ("Do you, like, need it today?", "Do you need it today?"),
+        ("What we, like, others, want is time.", "What we, like, others, want is time."),
+        ("Can we like the post?", "Can we like the post?"),
+        ("Would you like, say, a tea?", "Would you like, say, a tea?"),
+    ],
+)
+def test_like_between_two_pauses_in_a_question_is_a_filler(said: str, written: str) -> None:
+    assert remove_verbal_tics(said) == written

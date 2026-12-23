@@ -8,7 +8,7 @@
    several times a second: that is what keeps the microphone's level coming, and what makes the
    talk key light its keycap instead of recording. Leaving the step ends both. */
 
-const LIVE_MS = { microphone: 90, key: 90, try: 200 };
+const LIVE_MS = { microphone: 90, key: 90, try: 200, pace: 200 };
 const SETUP_STATUS_MS = 2000;
 const NOTHING_HEARD_MS = 2000;
 const PASTE_WAIT_MS = 700;
@@ -17,13 +17,14 @@ const STILL_THERE = 19; // looks, half a second apart: a service still answering
 const WAVE_BARS = 44;
 
 // Read aloud in the rehearsal. Each shows one thing Talkies does with what it hears.
+const LINES_THAT_TURN = 2; // the first of them, which have a change of mind
 const LINES = [
-  "Um, let’s move lunch to Friday at one.",
-  "Let’s meet on Tuesday, no, Wednesday at four.",
+  "Um, can we, like, move lunch to one? Actually no, let’s say one thirty.",
+  "Um, let’s meet on Tuesday, no, Wednesday at four.",
   "Are we still on for tonight, question mark",
 ];
 
-const NO_TRIAL = { phase: "", latest: null, here: true, item: null, text: "", line: 0, elsewhere: null, byHand: false, idleAt: 0, before: "", presses: null, since: 0 };
+const NO_TRIAL = { phase: "", latest: null, here: true, item: null, did: null, text: "", line: 0, elsewhere: null, byHand: false, idleAt: 0, before: "", presses: null, since: 0 };
 
 // true: setup is on Home. false: the usual Home. null: not known yet.
 function settingUp() {
@@ -52,7 +53,7 @@ function setupSteps() {
   const access = S.setup?.access || [];
   const steps = [["model", "Speech model"]];
   if (access.length) steps.push(["access", mac() ? "Permissions" : "Keyboard and pasting"]);
-  steps.push(["microphone", "Microphone"], ["key", "Talk key"], ["keep", "What to keep"], ["try", "Try it"]);
+  steps.push(["microphone", "Microphone"], ["key", "Talk key"], ["keep", "What to keep"], ["try", "Try it"], ["pace", "Typing and talking"]);
   return steps;
 }
 
@@ -67,7 +68,7 @@ function stepDone(key) {
 const lacking = (item) => ["needed", "limited"].includes(item.state);
 
 function nextStep(after = "") {
-  const keys = setupSteps().map(([key]) => key);
+  const keys = setupSteps().map(([key]) => key).filter((key) => key !== "pace"); // optional: only when opened
   const from = keys.indexOf(after) + 1;
   return [...keys.slice(from), ...keys.slice(0, from)].find((key) => key !== after && !stepDone(key)) || "try";
 }
@@ -77,7 +78,7 @@ function stepStatus(key) {
   const service = S.service || {};
   if (key === "model") {
     const model = modelState(service);
-    if (model.state === "ready") return [`${model.name} is on ${where()}`];
+    if (model.state === "ready") return [`Ready on ${where()}`];
     if (model.state === "downloading") return [`Downloading, ${model.percent}%`];
     if (model.state === "loading") return ["Getting it ready"];
     if (model.state === "failed") return ["The download stopped", "err"];
@@ -102,6 +103,7 @@ function stepStatus(key) {
     if (!now || now.preset === "custom") return [stepDone("keep") ? "Your own choice" : "Not chosen yet"];
     return [now.preset === "everything" ? "Everything" : now.preset === "text_only" ? "Only the text" : `Text, and audio for ${keepSpan(now.days)}`];
   }
+  if (key === "pace") return [stepDone("pace") ? `You type ${typingNow()} words a minute` : "Optional, 40 seconds"];
   return [stepDone("elsewhere") ? "Working in your apps" : stepDone("try") ? "Now try another app" : "Your first dictation"];
 }
 
@@ -114,6 +116,7 @@ function mountSetup() {
   }
   if (!S.step || !setupSteps().some(([key]) => key === S.step)) S.step = nextStep();
   S.trial ||= { ...NO_TRIAL };
+  S.pace ||= { ...NO_PACE };
   drawSetup();
   updateSetup();
   watchSetup();
@@ -144,6 +147,7 @@ const STEP_TITLES = {
   key: "Press your talk key",
   keep: "What should Talkies keep?",
   try: "Read this out loud",
+  pace: "Type this line",
 };
 
 // The open step: a title, the parts that change as regions of their own, and its way on.
@@ -155,6 +159,7 @@ function stepFrame(key) {
     key: '<div data-region="step-lead"></div><div class="press"><span class="press-k" data-region="press"></span><div data-region="step-state"></div></div><div data-region="step-main"></div>',
     keep: '<div data-region="step-main"></div>',
     try: `<div data-region="step-lead"></div><textarea class="rehearse" data-input="setup-try" rows="2" aria-label="Your first dictation lands here" aria-describedby="try-line" spellcheck="false"></textarea><div data-region="step-state"></div><div data-region="step-main"></div>`,
+    pace: paceFrame(),
   };
   return `<h3 id="step-title" data-region="step-title" tabindex="-1">${STEP_TITLES[key]}</h3>${parts[key]}<div class="acts on" data-region="step-on"></div>`;
 }
@@ -179,9 +184,9 @@ function updateSetup() {
 function stepOn() {
   // Aqua once the step has what it needs; until then going on is there, but quieter. A model
   // being downloaded needs nothing more from anyone.
-  const done = stepDone(S.step) || (S.step === "model" && ["downloading", "loading"].includes(modelState(S.service || {}).state));
-  const [action, label] = S.step === "try" ? ["setup-done", "Go to Home"] : ["setup-next", done ? "Continue" : "Do this later"];
-  return `<button type="button" class="btn${done ? " pri" : ""}" data-action="${action}" data-focus="on">${label}</button>`;
+  const done = (S.step === "pace" ? S.pace.spoken > 0 : stepDone(S.step)) || (S.step === "model" && ["downloading", "loading"].includes(modelState(S.service || {}).state));
+  const [action, label] = ["try", "pace"].includes(S.step) ? ["setup-done", "Go to Home"] : ["setup-next", done ? "Continue" : "Do this later"];
+  return `<button type="button" class="btn${done ? " pri" : ""}" data-action="${action}" data-focus="on">${label}</button>${S.step === "try" && done && !stepDone("pace") ? '<button type="button" class="btn" data-action="setup-step" data-step="pace">Compare your typing and talking</button>' : ""}`;
 }
 
 function say(text) {
@@ -196,6 +201,7 @@ const STEP_VIEWS = {
   key: viewKey,
   keep: viewKeep,
   try: viewTry,
+  pace: viewPace,
 };
 
 /* ---------- speech model ---------- */
@@ -252,7 +258,7 @@ function viewModel() {
     const refused = S.modelRefused.replace(/\.$/, ""); // a whole sentence: “Not downloaded: …”
     const problem = refused || (failed ? `Couldn’t download it. ${model.error}` : "");
     html = `${why}${problem ? `<p class="state err">${esc(problem)}.</p>` : ""}
-      <div class="acts"><button type="button" class="btn pri" data-action="model-download" data-focus="download"${S.modelAsked ? " disabled" : ""}>${failed ? "Try again" : `Download ${esc(model.name)}`}</button>${model.size ? `<span class="dim">${esc(model.size)}</span>` : ""}</div>`;
+      <div class="acts"><button type="button" class="btn pri" data-action="model-download" data-focus="download"${S.modelAsked ? " disabled" : ""}>${failed ? "Try again" : "Download"}</button><span class="dim">${esc([model.name, model.size].filter(Boolean).join(", "))}</span></div>`;
     if (S.modelAsked) say(""); // so that the same answer twice is read out twice
     else if (refused) say(refused);
     else if (failed) say(`Couldn’t download the speech model. ${model.error}`);
@@ -263,7 +269,7 @@ function viewModel() {
 /* ---------- permissions ---------- */
 
 const ACCESS = {
-  input_monitoring: ["Input Monitoring", "To hear the talk key while you’re in another app", "Privacy_ListenEvent"],
+  input_monitoring: ["Input Monitoring", "To notice the key you hold to talk, whichever app you’re in", "Privacy_ListenEvent"],
   accessibility: ["Accessibility", "To paste your words at your cursor", "Privacy_Accessibility"],
   microphone: ["Microphone", "To hear you while you hold the key", "Privacy_Microphone"],
 };
@@ -279,7 +285,7 @@ function viewAccess() {
       const [label, detail, pane] = ACCESS[item.key] || [item.key, "", ""];
       if (item.state === "allowed") return row(label, esc(detail), allowed);
       if (item.state === "limited") return row(label, `<span class="err">${esc(item.detail || "Allowed for some apps only")}</span>`, `<a class="btn" href="${PRIVACY}${pane}" data-focus="access-${item.key}" aria-label="Open ${esc(label)} settings">Open Settings</a>`, true);
-      if (item.state === "unasked") return row(label, "macOS asks the first time Talkies listens", '<button type="button" class="btn" data-action="setup-step" data-step="microphone">Test it</button>');
+      if (item.state === "unasked") return row(label, `${esc(detail)}. macOS asks the first time`, '<button type="button" class="btn" data-action="setup-step" data-step="microphone">Test it</button>');
       return row(label, esc(detail), `<a class="btn" href="${PRIVACY}${pane}" data-focus="access-${item.key}" aria-label="Open ${esc(label)} settings">Open Settings</a>`);
     });
     const listening = access.find((item) => item.key === "input_monitoring");
@@ -349,7 +355,7 @@ function viewMicrophone() {
   const meter = S.meter || {};
   // macOS shows its own question when the microphone is first opened: only after a click.
   const waiting = microphone?.state === "unasked" && !S.micAsked;
-  paint("step-lead", `<p class="p">The line moves when Talkies hears you. Nothing is recorded: the sound only moves the line, and only while this step is open.</p>`);
+  paint("step-lead", `<p class="p">${waiting ? "Talkies needs the microphone to hear you while you hold your key. Here, the line only moves" : "The line moves"} when Talkies hears you. Nothing is recorded, and Talkies listens only while this step is open.</p>`);
   let state = "";
   if (waiting) state = '<div class="acts"><button type="button" class="btn pri" data-action="setup-mic" data-focus="mic">Allow the microphone</button><span class="dim">macOS asks once</span></div>';
   else if (microphone?.state === "needed") state = `<div class="aside-row"><p class="err">macOS isn’t letting Talkies use the microphone.</p><a class="btn" href="${PRIVACY}Privacy_Microphone">Open Settings</a></div>`;
@@ -458,7 +464,7 @@ function viewKeep() {
     paint("step-main", '<p class="p">Loading…</p>');
     return;
   }
-  const until = now.preset === "custom" ? `${stepDone("keep") ? "Your own choice now is" : "Until you choose, that’s"} ${esc(keepNow(now))}.` : `You can change this any time in ${pageLabel("settings")}.`;
+  const until = now.preset === "custom" ? `Talkies keeps what you say so that you can find it, copy it or hear it again. ${stepDone("keep") ? "Your own choice" : "Until you choose"}: ${esc(keepNow(now))}.` : `You can change this any time in ${pageLabel("settings")}.`;
   paint("step-main", `<p class="p">${until}</p>${keepChoices()}<p class="p dim">${keepNote(now)}</p>`);
 }
 
@@ -476,7 +482,10 @@ function viewTry() {
     grow(field);
   }
   const lit = Boolean(S.liveSetup?.key_down) || trial.phase === "listening";
-  paint("step-lead", `<p class="p" id="try-line">Hold <span class="keys${lit ? " lit" : ""}">${caps(S.hotkey?.binding || S.service?.hold_key || (mac() ? "Fn" : "Control_R"))}</span> and read the line below, then let go.<span class="sr-only"> The line: ${esc(trialLine())}</span></p>`);
+  const landed = trial.phase === "landed" && trial.item;
+  paint("step-title", landed ? "What Talkies wrote" : STEP_TITLES.try);
+  if (landed) paint("step-lead", '<p class="p" id="try-line">In any app, your words land like this, where your cursor is.</p>');
+  else paint("step-lead", `<p class="p" id="try-line">Hold <span class="keys${lit ? " lit" : ""}">${talkKeyCaps()}</span> and read the line below, then let go.<span class="sr-only"> The line: ${esc(trialLine())}</span></p>`);
   paint("step-state", tryState(trial));
   paint("step-main", stepDone("try") ? tryElsewhere(trial) : "");
 }
@@ -505,12 +514,14 @@ function tryState(trial) {
   if (trial.phase === "landed" && trial.item) {
     const { raw_text: raw = "", text = "" } = trial.item;
     const diff = raw ? wordDiff(compact(raw), compact(text), { removed: true }) : null;
+    const did = didList(trial.did);
     say(`Your words: ${compact(text)}`);
     const heard = diff?.changed
-      ? `<p class="heard">You said: ${diff.html}</p><p class="p dim">Talkies tidies as it writes. What it changed is always in History.</p>`
+      ? `<p class="heard">You said: ${diff.html}</p>${did ? "" : '<p class="p dim">Talkies tidies as it writes. What it changed is always in History.</p>'}`
       : `<p class="heard">That’s what Talkies heard, word for word.</p>`;
+    const kept = mindKept(trial) ? '<p class="p dim">This time your change of mind was written as you said it. Another line may show it.</p>' : "";
     const hand = trial.byHand ? `<p class="p dim">Pasting is turned off in ${pageLabel("settings")}, so your words are on the clipboard. This page put them in the box for you.</p>` : "";
-    return `${heard}${hand}<div class="acts">${again}</div>`;
+    return `${did}${heard}${kept}${hand}<div class="acts">${again}</div>`;
   }
   return "";
 }
@@ -570,6 +581,7 @@ async function trialFinished(id) {
   }
   if (!item) return;
   const words = compact(item.text);
+  if (words) trial.did = await loadDid(id);
   if (!trial.here) {
     trial.phase = trial.item ? "landed" : "";
     if (words && item.status === "failed") {
@@ -673,9 +685,12 @@ function setupWants() {
   }
   // Tried on this page only while it has the focus: a press meant for another app is a dictation.
   if (S.step === "key") return { key: pageHasFocus() };
-  if (S.step === "try") return { words: true };
+  if (S.step === "try" || saidForPace()) return { words: true };
   return null;
 }
+
+// The last step waits for the line to be said, once it was typed.
+const saidForPace = () => S.step === "pace" && S.pace.typed > 0 && !S.pace.spoken;
 
 function watchSetup() {
   if (setupTimer === null && region("setup")) setupTimer = window.setTimeout(setupTick, LIVE_MS[S.step] || 500);
@@ -721,8 +736,9 @@ async function setupLive(live) {
       S.keySeen = true;
       markStep("key");
     }
-  } else if (S.step === "try") {
+  } else if (S.step === "try" || saidForPace()) {
     await followTrial(live);
+    if (S.step === "pace" && S.trial.did) paceSpoken(S.trial); // wherever the words went
   }
   if (region("setup")) updateSetup();
 }
@@ -755,7 +771,11 @@ function openStep(step, { focus = "title" } = {}) {
   S.liveSetup = null;
   if (step === "microphone") Object.assign(S, { meter: null, wave: null, micHeard: false });
   if (step === "key") Object.assign(S, { keyBase: null, keySeen: false, capture: "" });
-  if (step === "try") S.trial = { ...NO_TRIAL, line: S.trial?.line || 0, text: S.trial?.text || "", item: S.trial?.item || null, phase: S.trial?.item ? "landed" : "", elsewhere: S.trial?.elsewhere || null };
+  if (step === "try") S.trial = { ...NO_TRIAL, line: S.trial?.line || 0, text: S.trial?.text || "", item: S.trial?.item || null, did: S.trial?.did || null, phase: S.trial?.item ? "landed" : "", elsewhere: S.trial?.elsewhere || null };
+  if (step === "pace") {
+    S.pace = { ...NO_PACE };
+    S.trial = { ...NO_TRIAL, line: S.trial?.line || 0, elsewhere: S.trial?.elsewhere || null };
+  }
   if (step !== "microphone") stopLive();
   drawSetup();
   updateSetup();
@@ -763,7 +783,7 @@ function openStep(step, { focus = "title" } = {}) {
   setupTimer = null;
   watchSetup();
   // The field, ready to be dictated into; else where the keyboard was, or the new step's title.
-  if (step === "try") nodes.page.querySelector('[data-input="setup-try"]')?.focus();
+  if (["try", "pace"].includes(step)) nodes.page.querySelector(".rehearse")?.focus();
   else if (focus === "title") region("step-title")?.focus();
   else nodes.page.querySelector(`[data-focus="step-${step}"]`)?.focus();
 }
@@ -800,9 +820,17 @@ async function setupAction(action, target) {
     case "setup-next":
       openStep(nextStep(S.step));
       break;
-    case "setup-leave":
+    case "setup-leave": {
+      const undone = !S.setupOpen && setupSteps().some(([key]) => key !== "pace" && !stepDone(key));
+      await endSetup();
+      if (undone) showToast(`Setup is in ${pageLabel("settings")} when you want it`);
+      break;
+    }
     case "setup-done":
       await endSetup();
+      break;
+    case "setup-pace-again":
+      openStep("pace");
       break;
     case "setup-mic":
       S.micAsked = true;

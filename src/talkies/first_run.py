@@ -28,8 +28,9 @@ from .platform import IS_MACOS
 LOG = logging.getLogger(__name__)
 
 # Steps the user goes through that nothing else records: they chose or heard the microphone,
-# pressed the talk key, chose what to keep, dictated into the page, dictated into another app.
-STEPS = ("microphone", "key", "keep", "try", "elsewhere")
+# pressed the talk key, chose what to keep, dictated into the page, dictated into another app,
+# timed their typing; and the tip Home gives once, after the tenth dictation (home.js).
+STEPS = ("microphone", "key", "keep", "try", "elsewhere", "pace", "tip")
 STATES = ("started", "done")
 # The page asks several times a second while a step needs it; this long after the last ask, the
 # talk key records again.

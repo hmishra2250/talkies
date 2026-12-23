@@ -282,6 +282,13 @@ _LIKE_A = re.compile(
     r"|million|billion|couple|few|lot|bit|half|third)\b)",
     re.IGNORECASE,
 )
+# "Can we, like, move lunch": asked for or offered, and paused on both sides. "What we like" has
+# no such word before it.
+_LIKE_ASKED = re.compile(
+    r"\b(?:can|could|shall|should|will|would|may|might|must|do|did|does)\s+"
+    r"(?:I|we|you|they|he|she|it),\s*$",
+    re.IGNORECASE,
+)
 # "Users can follow, like, and share a post": the verb, in a list of them.
 _LIKE_LISTED = re.compile(r",\s+(?:[\w'’-]+,?\s+)?(?:and|or)\b", re.IGNORECASE)
 _YOU_KNOW_KEEP_AFTER = frozenset(
@@ -337,6 +344,8 @@ def _like_goes(text: str, match: re.Match[str], previous: str, following: str) -
             return False  # an example: "a model, like, VLM"
         if person:
             return _OF_A_PERSON.match(text, end) is not None
+        if _LIKE_ASKED.search(lead):
+            return True
         listed = said_of is None and _LIKE_LISTED.match(text, end) is not None
         plural = len(previous) > 3 and previous.endswith("s") and not previous.endswith("ss")
         return not (listed or plural or previous in _LIKE_KEEP_AFTER)
@@ -659,7 +668,48 @@ def _scratch(value: str) -> str:
     return value
 
 
-def _correct(value: str) -> str:
+# "Move lunch to one? Actually no, let's say one thirty.": the correction is a sentence of its own.
+# Said with both "no" and "actually" or "wait", and "let's say" or "make it", up to its end.
+_NO_LETS_SAY = re.compile(
+    r"(?P<end>[.?!]|,)\s+(?P<marks>(?:oh,?\s+)?(?:(?:actually|wait),?\s+no|no,?\s+(?:actually|wait))[,.]?"
+    r"\s+(?:let['’]?s\s+(?:say|make\s+(?:it|that))|make\s+(?:it|that)))\s+"
+    r"(?P<new>(?:[^.,!?;।॥\n]|[.,](?=\w))+)(?P<stop>[.!?]+(?=\s|$)|$)",
+    re.IGNORECASE,
+)
+
+
+def _correct_after(value: str, taken: list[tuple[str, str, str]] | None = None) -> str:
+    """ "Can we move lunch to one? Actually no, let's say one thirty." -> "Can we move lunch to
+    one thirty?": only the last word before it, and only for another of its kind."""
+
+    position = 0
+    while match := _NO_LETS_SAY.search(value, position):
+        position = match.end()
+        before, new_words = value[: match.start()], match.group("new").split()
+        old_words = before.split(" ")
+        kind = _kind(old_words[-1])
+        clock = _CLOCK.search(match.group("new")) is not None
+        if (
+            kind in {None, "name"}
+            or not new_words
+            or len(new_words) > 4
+            or _kind(new_words[0]) != kind
+            or not _goes_on(new_words[1:], str(kind), clock=clock, takes_back=False)
+            or _part_of_longer(old_words[:-1], str(kind), new_words)
+            or _DENIED.search(before)
+        ):
+            continue
+        end = match.group("end") if match.group("end") != "," else match.group("stop")
+        new = " ".join(new_words)
+        if taken is not None:
+            taken.append((old_words[-1], match.group("marks"), new))
+        kept = " ".join([*old_words[:-1], new]) + end
+        value = kept + value[match.end() :]
+        position = len(kept)
+    return value
+
+
+def _correct(value: str, taken: list[tuple[str, str, str]] | None = None) -> str:
     """ "at 2, actually 3" -> "at 3": the restated words replace the ones they correct. Only when
     that is certain: the reader understands a correction left in, and can't see one made wrongly."""
 
@@ -733,6 +783,9 @@ def _correct(value: str) -> str:
             amount = between or takes_back or not marks.endswith(("make it", "make that"))
             if kind == "number" and not amount and not _AMOUNT.search(kept + " "):
                 continue
+            if taken is not None:
+                old = " ".join(old_words[index:])
+                taken.append((old, match.group("marks"), " ".join(new_words)))
             value = (kept + " " if kept else "") + " ".join(new_words) + rest
             position = len(kept)
             break
@@ -752,11 +805,12 @@ def _part_of_longer(before: list[str], kind: str, new_words: list[str]) -> bool:
     return kind in {"number", "name"} and _kind(before[-1]) == kind
 
 
-def apply_backtrack(text: str) -> str:
+def apply_backtrack(text: str, taken: list[tuple[str, str, str]] | None = None) -> str:
     """Take back what the speaker retracted: "scratch that", "never mind", and restated
-    corrections ("Tuesday, no, Wednesday")."""
+    corrections ("Tuesday, no, Wednesday"). Each of the last is added to ``taken`` as (what was
+    said first, the words that took it back, what was said instead)."""
 
-    return _correct(_scratch(text)).strip()
+    return _correct(_correct_after(_scratch(text), taken), taken).strip()
 
 
 # Said at the very end of a dictation: paste, then press Return (Wispr Flow's "press enter").

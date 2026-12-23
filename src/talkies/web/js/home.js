@@ -80,8 +80,10 @@ function mountHome() {
     return;
   }
   leaveSetup();
+  S.tip = ""; // it was seen, and Home is opened afresh
   nodes.page.innerHTML = `<div data-region="home-top"></div>
     <div data-region="home-fix"></div>
+    <div data-region="home-tip"></div>
     <div data-region="home-year"></div>
     <div class="home-two"><div data-region="home-memory"></div><div data-region="home-recent"></div></div>
     <div class="grp starts"><span class="starts-q" data-region="home-ask"></span><span class="starts-b" data-region="home-acts"></span></div>
@@ -103,6 +105,7 @@ function updateHome() {
   }
   paint("home-top", homeTop());
   paint("home-fix", homeFix());
+  paint("home-tip", homeTip());
   paint("home-year", homeYear());
   paint("home-acts", homeActs());
   paintAsk("home-ask", S.recall?.latest ? HOME_ASK : "");
@@ -439,9 +442,29 @@ async function homeAction(action, target) {
     const item = shownItem();
     if (item?.id === Number(target.dataset.id)) await playFrom(item, 0);
   }
+  else if (action === "home-tip") return (S.tip = ""), updateHome(), true;
   else if (action === "home-year") return seeYear(Number(target.dataset.year), target.dataset.see === "1"), true;
   else return false;
   return true;
+}
+
+/* One tip, once: after the tenth dictation, when the key is known and what is left to learn is that
+   the words needn't be ready. Kept as given the moment it is on screen (first_run.py), and gone
+   when this page is next opened. Never to somebody with many more behind them, nor where nothing
+   is tidied. */
+const TIP_AFTER = 10;
+const TIP_UNTIL = 40;
+
+function homeTip() {
+  const said = Number(S.stats?.by_mode?.dictation || 0);
+  const due = said >= TIP_AFTER && said <= TIP_UNTIL && S.setup?.steps && !S.setup.steps.includes("tip");
+  // Something that went wrong comes first: the tip waits until it is seen to.
+  if (due && !document.hidden && !homeFix() && ["standard", "polished"].includes(S.settings?.cleanup_level)) {
+    markStep("tip");
+    S.tip = "shown";
+  }
+  if (S.tip !== "shown") return "";
+  return `<div class="grp todo fix tip"><div class="row"><span class="step"><span>You don’t have to know the sentence before you start. Say it badly; it’s tidied.</span></span><span class="acts"><button type="button" class="btn" data-action="home-tip">Got it</button></span></div></div>`;
 }
 
 /* The year as a picture (year.js), offered while people look back: from December 20 to January 10,

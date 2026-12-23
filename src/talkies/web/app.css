@@ -699,7 +699,7 @@ html .setup-move .link { font-size: inherit; }
   padding: 0;
   display: grid;
   grid-template-columns: minmax(200px, 264px) minmax(0, 1fr);
-  grid-template-rows: repeat(6, auto) 1fr;
+  grid-template-rows: repeat(7, auto) 1fr;
   gap: 2px 24px;
 }
 .setup > li { display: contents; }
@@ -2298,3 +2298,27 @@ html[data-skin="gnome"] .toast:not([data-tone="error"]) { background: linear-gra
 .toast .undo:active { transform: scale(0.97); }
 .toast .undo:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 html[data-skin] .toast .undo kbd { min-width: 0; height: 18px; padding: 0 6px; border-radius: 9px; font-size: 11.5px; letter-spacing: 0.04em; color: inherit; background: none; box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 36%, transparent); }
+
+
+
+/* ---------- setup: what it did with the first dictation, and your own two numbers (did.js) ---------- */
+
+.did { list-style: none; display: grid; gap: 6px; margin: 16px 0 0; padding: 0; }
+.did li { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 10px; align-items: start; font-size: 14px; line-height: 20px; animation: did-in var(--t-pane) var(--ease) backwards; }
+.did li:nth-child(2) { animation-delay: 150ms; }
+.did li:nth-child(3) { animation-delay: 300ms; }
+.did svg { width: 16px; height: 16px; margin-top: 2px; color: var(--ok); stroke-width: 2.4; }
+.did s { color: var(--ink2); }
+.did .to { margin: 0 6px; color: var(--ink2); }
+.did b { font-weight: var(--ui-strong); }
+.did + .heard { color: var(--ink2); }
+@keyframes did-in { from { opacity: 0; } }
+.pace-line { margin: 16px 0 0; font: 500 20px/28px var(--f-disp); letter-spacing: -0.005em; text-wrap: pretty; }
+.rehearse.small { margin-top: 12px; padding: 12px 14px; font: 400 16px/24px var(--f-ui, inherit); letter-spacing: 0; }
+.pane .state + .p { margin-top: 4px; }
+.pace-two { margin: 8px 0 12px; font: 500 26px/36px var(--f-disp); letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
+.pace-two b { font-weight: 650; }
+.pane.det .on { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.tip .row { grid-template-columns: minmax(0, 1fr) auto; }
+.tip .step { max-width: 62ch; line-height: 20px; text-wrap: pretty; }
+@media (prefers-reduced-motion: reduce) { .did li { animation: none; } }

@@ -735,7 +735,7 @@ return { first, open, next, posted: posted.map((request) => request.body) };
     assert modes.ORDER in first and first.count("Use in terminals and code editors") == 1
     assert view["example"] in first and "Can we move the review to Monday?" in first
     assert "Client &lt;b&gt;" in first and "Client <b>" not in first
-    assert "that part isn’t shown here" in first
+    assert "needs a model, and none is running" in first and "Set it up" in first
     assert "What it cleans up" in result["open"] and "Changed for this mode" in result["open"]
     assert "Next dictation" in result["next"]
     back, copied, terminals, picked = result["posted"]
