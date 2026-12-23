@@ -37,3 +37,11 @@ _NAMES = (
     "Xcode, YouTube, Zapier, Zendesk, Zustand"
 )
 TOOL_NAMES = tuple(_NAMES.split(", "))
+
+# These mean something else when said as two words: "open code and look", "click up here", "an open
+# API", "the web flow". "Git hub" and "type script" can hardly be anything but the names.
+_ALSO_SAID = (
+    "ClickUp, CodeSandbox, Homebrew, OpenAPI, OpenCode, OpenHands, Raycast, Rollup, Salesforce, "
+    "Webflow"
+)
+ALSO_SAID = frozenset(_ALSO_SAID.split(", "))

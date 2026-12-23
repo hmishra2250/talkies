@@ -33,7 +33,7 @@ from .text import (
     known_word,
     learn_corrections,
 )
-from .tool_names import TOOL_NAMES
+from .tool_names import ALSO_SAID, TOOL_NAMES
 from .trade_words import TRADE_WORDS
 
 LISTED = 10  # the most offered at once: a list to answer, not to work through
@@ -480,13 +480,6 @@ def _is_ordinary(form: str) -> bool:
     return beside or not any(map(_odd, parts))
 
 
-def _says_what_it_says(form: str) -> bool:
-    """ "Open code", "click up": a tool's name in two words that mean something of their own."""
-
-    parts = form.casefold().replace("-", " ").split()
-    return len(parts) > 1 and all(word in _SMALL or known_word(word) for word in parts)
-
-
 def _offer(name: str, source: str, uses: list[_Use], words: _Words) -> Offer | None:
     """The offer for a name whose spelling is known, if there is enough to go by."""
 
@@ -499,8 +492,8 @@ def _offer(name: str, source: str, uses: list[_Use], words: _Words) -> Offer | N
             if spelling != name and not spelling.islower():
                 forms.append(Form(spelling, count))
     for use in uses:
-        if squashed(use.written) == squashed(name):  # "graph ql" can be nothing but the name
-            ordinary = source == TOOL and _says_what_it_says(use.written)
+        if squashed(use.written) == squashed(name):  # "git hub" can be nothing but the name
+            ordinary = source == TOOL and name in ALSO_SAID
         else:
             ordinary = _is_ordinary(use.written)
         if use.count >= WRONG or not ordinary:

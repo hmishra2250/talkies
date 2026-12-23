@@ -5,7 +5,7 @@ import pytest
 from talkies import misspelled
 from talkies import text as text_module
 from talkies.misspelled import DICTIONARY, FIXED, GUESS, TOOL, Dictated, find
-from talkies.tool_names import TOOL_NAMES
+from talkies.tool_names import ALSO_SAID, TOOL_NAMES
 from talkies.trade_words import TRADE_WORDS
 
 ENGLISH = """
@@ -14,8 +14,8 @@ down every fails fine front end he here in is it later look lunch mash met move 
 parser please post put read ready really release restart right said same send service she slow
 some start still tests that then this to today tonight we week when with word wrote yesterday you
 works working write written written up us use uses was went were what will would your my our man
-claw click hands hub lab graph draw great meet meeting monday morning note notes page plan point
-question run saw
+claw click git hands hub lab rabbit graph draw great meet meeting monday morning note notes
+page plan point question run saw
 """
 
 
@@ -165,11 +165,16 @@ class TestOrdinaryWords:
         assert offer.name == name
         assert [(form.written, form.ordinary) for form in offer.forms] == [(phrase, True)]
 
-    def test_but_not_one_that_can_only_be_the_name(self) -> None:
-        (offer,) = find(
-            said("Then use graph ql again.", "Look at graph ql here.", "Start graph ql today.")
-        )
-        assert (offer.name, offer.repairs) == ("GraphQL", 3)
+    @pytest.mark.parametrize(
+        ("name", "phrase"),
+        [("GitHub", "git hub"), ("CodeRabbit", "code rabbit"), ("GraphQL", "graph ql")],
+    )
+    def test_but_not_one_that_can_only_be_the_name(self, name: str, phrase: str) -> None:
+        """ "Git" and "hub" are words as well, but nobody says them together for anything else."""
+
+        lines = (f"Then use {phrase} again.", f"Look at {phrase} here.", f"Start {phrase} today.")
+        (offer,) = find(said(*lines))
+        assert (offer.name, offer.repairs) == (name, 3)
 
     def test_and_says_nothing_about_a_name_nobody_uses(self) -> None:
         assert find(said(*self.READ_IS)) == []
@@ -256,6 +261,7 @@ def test_words_of_the_trade_are_no_tools() -> None:
 
 def test_the_tools_are_no_ordinary_words() -> None:
     assert len(TOOL_NAMES) == len(set(TOOL_NAMES))
+    assert set(TOOL_NAMES) >= ALSO_SAID
     assert all(name == name.strip() and 0 < len(name.split()) < 4 for name in TOOL_NAMES)
     for word in ("Linear", "Notion", "Slack", "Cursor", "Render", "Vault"):
         assert word not in TOOL_NAMES
