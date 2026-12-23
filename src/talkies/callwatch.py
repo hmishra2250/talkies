@@ -284,38 +284,31 @@ class CallWatch:
     # ---- one call, one meeting ---------------------------------------------------------------
 
     def began(self, active: Any, call: Any) -> None:
-        """A meeting recording begins: whether it may be the last call, back again."""
+        """A meeting recording begins during ``call``. Whether that is the last call, back again,
+        is asked once this one is saved (facts): the last one may still be being transcribed."""
 
-        if call is None or self.last is None:
-            return
-        away = (active.started_at - self.last.ended).total_seconds()
-        if joining.same_call(self.last, call.app, "", "", away) is not False:
-            active.call["follows"] = {
-                "id": self.last.transcript_id,
-                "ended": self.last.ended.isoformat(timespec="seconds"),
-                "began": active.started_at.isoformat(timespec="seconds"),
-                "app": call.app,
-                "room": joining.room_of(call),
-            }
+        if call is not None:
+            active.call["began"] = {"app": call.app, "room": joining.room_of(call)}
 
     def facts(self, active: Any, metadata: dict[str, Any]) -> dict[str, Any]:
         """What the saved meeting keeps of its call: when it ended and on what evidence, and the
         call it may be the rest of, with ``same`` when something says it is."""
 
         out: dict[str, Any] = {}
-        follows = active.call.get("follows")
-        if follows and self.last is not None and follows["id"] == self.last.transcript_id:
-            away = (active.started_at - self.last.ended).total_seconds()
+        began, last = active.call.get("began"), self.last
+        if began and last is not None:
             same = joining.same_call(
-                self.last,
-                follows["app"],
-                follows["room"],
+                last,
+                began["app"],
+                began["room"],
                 joining.event_key(metadata.get("calendar")),
-                away,
+                (active.started_at - last.ended).total_seconds(),
             )
             if same is not False:
                 out["follows"] = {
-                    **{key: follows[key] for key in ("id", "ended", "began")},
+                    "id": last.transcript_id,
+                    "ended": last.ended.isoformat(timespec="seconds"),
+                    "began": active.started_at.isoformat(timespec="seconds"),
                     **({"same": True} if same else {}),
                 }
         if ended := active.call.get("ended"):

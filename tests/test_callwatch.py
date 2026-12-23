@@ -529,3 +529,21 @@ def test_a_join_that_cannot_be_done_leaves_both(tmp_path, monkeypatch) -> None:
     assert len(desk.meetings()) == 2 and desk.calls.joins == []
     follows = json.loads(desk.service.store.get(second["id"])["metadata_json"])["follows"]
     assert "same" not in follows  # not tried again at every start
+
+
+def test_a_call_back_before_its_first_part_is_saved_is_one_meeting(tmp_path, monkeypatch) -> None:
+    """The first part's last words were still being transcribed as the call came back, and the
+    two stayed two meetings."""
+
+    desk = Desk(tmp_path, monkeypatch, mode="zoom_meet")
+    _join_only_when_told(monkeypatch)
+    desk.call(MEET, 30)
+    with desk.service._operation_lock:  # the first part can't be saved while it is held
+        desk.hang_up(busy=True)
+        assert desk.service.active is None and desk.meetings() == []
+        desk.users = [MEET]
+        desk.run(6, busy=True)
+        assert desk.service.active
+    desk.hang_up()
+    second, first = desk.meetings()
+    assert desk.calls.joins == [(first["id"], second["id"])]
