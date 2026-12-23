@@ -225,7 +225,13 @@ class TranscriptStore:
             self._words(connection, batches=1_000_000)
 
     def _connect(self) -> sqlite3.Connection:
-        return sqlite3.connect(self.database)
+        connection = sqlite3.connect(self.database)
+        # What is deleted, or replaced by a correction, is written over in the file. SQLite would
+        # only let go of it: words, names and notes could be read there until something else
+        # needed the room. It holds for one connection, so each has to ask. (The journal holds
+        # them during a change and is deleted as it ends.)
+        connection.execute("PRAGMA secure_delete = ON")
+        return connection
 
     # A row as the window and assistants read it: with the name of its folder. A database not
     # brought up to date yet (opened read-only by the MCP server) has no folders to name.
