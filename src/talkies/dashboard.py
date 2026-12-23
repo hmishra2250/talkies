@@ -19,7 +19,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
-from . import cleanup, gnome_window, notefile, shadow
+from . import cleanup, exports, files, gnome_window, notefile, shadow
 from .calendars import masked
 from .config import option_values, switch_values
 from .llm import notes_providers
@@ -367,6 +367,26 @@ class _DashboardContext:
         if request.get("action") in {"apply", "undo"}:
             response = {**response, "settings": self.settings()}
         return response
+
+    def files(self) -> files.FileJobs:
+        """The audio and video files added in the window."""
+
+        jobs = getattr(self.target, "files", None)
+        if jobs is None:
+            raise DashboardError(HTTPStatus.NOT_IMPLEMENTED, "This needs the Talkies service")
+        return jobs
+
+    def export(self, transcript_id: int, fmt: str) -> dict[str, object]:
+        if not hasattr(self.target, "_shown_segments"):
+            raise DashboardError(HTTPStatus.NOT_IMPLEMENTED, "This needs the Talkies service")
+        row = self.store.get(transcript_id)
+        if row is None:
+            raise DashboardError(HTTPStatus.NOT_FOUND, "Transcript not found")
+        try:
+            text = exports.for_window(self.target, row, fmt)
+        except exports.ExportError as exc:
+            raise DashboardError(HTTPStatus.BAD_REQUEST, str(exc)) from exc
+        return {"ok": True, "name": exports.file_name(row, fmt), "text": text}
 
     def learned(self, before: str, after: str) -> list[dict[str, str]]:
         """Dictionary entries an edit suggests (see text.learn_corrections)."""
@@ -1010,6 +1030,19 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                     request["for"] = "meetings"
                 self._send_json(self.server.context.service_call(request))
                 return
+            if parsed.path in {"/api/files", "/api/files/cancel"}:
+                # History's "Transcribe a file": {"name", "bytes"} announces one, which PUT
+                # /api/files/<id> then sends; {"id"} stops one, or takes it off the list.
+                payload = self._read_json()
+                jobs = self.server.context.files()
+                try:
+                    if parsed.path == "/api/files":
+                        self._send_json(jobs.add(payload.get("name"), payload.get("bytes")))
+                    else:
+                        self._send_json(jobs.cancel(str(payload.get("id", ""))))
+                except files.FileError as exc:
+                    raise DashboardError(HTTPStatus.BAD_REQUEST, str(exc)) from exc
+                return
             if parsed.path == "/api/replacements":
                 payload = self._read_json()
                 phrase = str(payload.get("phrase", ""))
@@ -1213,8 +1246,13 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
 
     def do_PUT(self) -> None:
         try:
+            path = urlparse(self.path).path
+            if path.startswith("/api/files/"):
+                self._require_local_write("application/octet-stream")
+                self._receive_file(path.removeprefix("/api/files/"))
+                return
             self._require_local_write()
-            if urlparse(self.path).path != "/api/hotkey":
+            if path != "/api/hotkey":
                 raise DashboardError(HTTPStatus.NOT_FOUND, "Not found")
             binding = self._read_json().get("binding")
             if not isinstance(binding, str):
@@ -1235,20 +1273,38 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
             self.send_header(name, value)
         super().end_headers()
 
-    def _require_local_write(self) -> None:
+    def _receive_file(self, key: str) -> None:
+        """An audio or video file, announced with POST /api/files, as the request's body: the
+        one request that may be larger than MAX_BODY_BYTES. It must be as long as was announced
+        (files.MAX_BYTES at most), and goes to the disk a block at a time."""
+
+        try:
+            length = int(self.headers.get("Content-Length", ""))
+        except ValueError as exc:
+            raise DashboardError(HTTPStatus.LENGTH_REQUIRED, "How long is the file?") from exc
+        # A window that is closed half way, or stops sending, doesn't keep this open for good.
+        self.connection.settimeout(files.STALL_SECONDS)
+        try:
+            self._send_json(self.server.context.files().receive(key, self.rfile, length))
+        except files.FileError as exc:
+            self.close_connection = True  # the rest of the body is still to come
+            raise DashboardError(HTTPStatus.BAD_REQUEST, str(exc)) from exc
+
+    def _require_local_write(self, content_type: str = "application/json") -> None:
         """A write comes from the dashboard's own page: the key, the page's own origin (a
-        browser always sends it on a write), and a JSON body, which no plain HTML form can
-        send. The last two refuse even a process that has the key but forgot the header."""
+        browser always sends it on a write), and a JSON body (or a file's bytes), which no plain
+        HTML form can send. The last two refuse even a process that has the key but forgot the
+        header."""
 
         host = self._require_local_host()
         self._require_token()
         origin = self.headers.get("Origin")
         if not origin or not _origin_matches_host(origin, host):
             raise DashboardError(HTTPStatus.FORBIDDEN, "Writes require a same-origin request")
-        content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
-        if content_type != "application/json":
+        sent = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+        if sent != content_type:
             raise DashboardError(
-                HTTPStatus.UNSUPPORTED_MEDIA_TYPE, "Writes must be sent as application/json"
+                HTTPStatus.UNSUPPORTED_MEDIA_TYPE, f"Writes must be sent as {content_type}"
             )
 
     def _require_local_host(self) -> str:
@@ -1381,6 +1437,15 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/hotkey/capture":
             self._send_json({"ok": True, "capture": context.hotkey_capture_status()})
+            return
+        if path == "/api/files":
+            self._send_json(context.files().listing())
+            return
+        if path.startswith("/api/transcripts/") and path.endswith("/export"):
+            # As a file to save: {"name", "text"}, not the file itself, as a link the browser
+            # follows by itself couldn't carry the key.
+            key = self._transcript_id(path.removesuffix("/export"))
+            self._send_json(context.export(key, _first(query, "format") or "txt"))
             return
         if path.startswith("/api/transcripts/") and path.endswith("/audio"):
             self._serve_audio(context.audio_path(self._transcript_id(path.removesuffix("/audio"))))
