@@ -497,6 +497,8 @@ def test_each_level_cleans_exactly_as_its_switches_do(tmp_path: Path, monkeypatc
 
     monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
     _no_local_model(monkeypatch)  # no model is asked anything below Polished
+    # What becomes of the text later isn't compared, and watching it starts a program each time.
+    monkeypatch.setattr("talkies.daemon.watch_field", lambda *_args, **_kwargs: None)
     by_switches = service(tmp_path / "switches", monkeypatch)
     if level != "standard":  # Standard: the defaults as they are, untouched
         for key, on in cleanup.LEVEL_SWITCHES[level].items():
