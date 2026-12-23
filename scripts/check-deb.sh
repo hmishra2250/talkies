@@ -59,11 +59,15 @@ said="$(as_user talkies --version)"
 as_user talkies uninstall --dry-run >/dev/null
 as_user /opt/talkies/python/bin/python3 -I - <<'PYTHON'
 import ssl
+from pathlib import Path
 
 import av, ctranslate2, faster_whisper, onnx_asr, onnxruntime, sherpa_onnx  # noqa: E401, F401
 import talkies.daemon  # noqa: F401
 
-assert ssl.create_default_context().get_ca_certs(), "no certificates to check HTTPS against"
+# Ubuntu keeps its certificates in a folder, one file each, that OpenSSL reads when it needs one:
+# get_ca_certs() names none of them. (On a Mac they are one file, and check-dmg.sh asks for that.)
+certificates = Path(ssl.get_default_verify_paths().capath or "/nowhere")
+assert any(certificates.glob("*.0")), "no certificates to check HTTPS against"
 PYTHON
 # The window and the top-bar icon run under the system's Python.
 as_user /usr/bin/python3 -I - <<'PYTHON'

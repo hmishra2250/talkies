@@ -174,6 +174,8 @@ def _deb_depends() -> set[str]:
     script = (SCRIPTS / "package-linux.sh").read_text()
     line = re.search(r"^Depends: (.*)$", script, re.MULTILINE)
     assert line, "package-linux.sh has no Depends line"
+    # Its own Python checks HTTPS against Ubuntu's certificates: downloads and updates need them.
+    assert "ca-certificates" in line.group(1).split(", ")
     names = set()
     for entry in line.group(1).split(","):
         # "a (>= 1) | b": the first choice, without its version.
