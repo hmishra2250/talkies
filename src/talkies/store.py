@@ -40,6 +40,7 @@ MAX_FOLDER_RULE = 100
 # the number of an item deleted for good can be given to a new one.
 TEXT_COLUMNS = ("text", "raw_text", "edited_at", "created_at")
 SPARE_BYTES = 200_000_000  # left free on the disk when the history's file is written anew
+PROGRESS_STEPS = 10_000  # of SQLite's, between looks at whether to break it off
 SEARCH_SEPARATOR = "\x1f"  # between a row's folded text and raw text in search_text
 
 
@@ -290,7 +291,7 @@ class TranscriptStore:
         self._waits = 60.0
         try:
             connection.execute("PRAGMA busy_timeout = 1000")  # someone reads: another day
-            connection.set_progress_handler(stop, 10_000)
+            connection.set_progress_handler(stop, PROGRESS_STEPS)
             connection.execute("VACUUM")
             connection.set_progress_handler(None, 0)
             with connection:
