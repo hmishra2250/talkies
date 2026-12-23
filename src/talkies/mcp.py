@@ -326,8 +326,9 @@ TOOLS: list[dict[str, Any]] = [
                 "lines": {
                     "type": "boolean",
                     "default": False,
-                    "description": "Also return a meeting's lines one by one (structured "
-                    "result), each with its start and end in seconds, to cite exact moments",
+                    "description": "Give a meeting as short lines, a sentence or two each with "
+                    "the time it was said, to cite exact moments (a structured result has their "
+                    "start and end in seconds too)",
                 },
             },
             "required": ["id"],
@@ -1038,6 +1039,8 @@ class Server:
         if with_lines:
             # Empty where no times were kept (or the text was corrected since).
             item["lines"] = _timed_lines(row, {"segments": segments, "voices": voices})
+            # In the text as well: it is all that Claude Code and Codex are given.
+            labelled = "\n".join(map(_line_text, item["lines"])) or labelled
         header = [_summary_line(item)]
         if item["app_name"]:
             header.append(f"App: {item['app_name']}")

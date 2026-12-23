@@ -401,6 +401,26 @@ def test_claude_code_and_codex_get_the_marked_text_alone(store: TranscriptStore)
         assert "structuredContent" in call(store, name, arguments, client="something-else")
 
 
+def test_short_timed_lines_are_in_the_text_they_get(store: TranscriptStore) -> None:
+    said = (
+        "The importer reads one row at a time now, which is slower but safe.",
+        "The old one read the whole file first, and fell over on the large ones.",
+    )
+    meeting = save(store, [(10, "them-1", said[0]), (16, "them-1", said[1])])
+    for client in ("claude-code", "something-else"):
+        asked = {"id": meeting}
+        body, _ = between(text_of(call(store, "get_transcript", asked, client=client)))
+        assert f"[00:10] Priya: {said[0]} {said[1]}" in body
+        body, _ = between(
+            text_of(call(store, "get_transcript", {**asked, "lines": True}, client=client))
+        )
+        assert f"[00:10] Priya: {said[0]}\n[00:16] Priya: {said[1]}" in body
+    # Times that were not kept are not made up.
+    store.update_text(meeting, "Corrected by hand.")
+    body, _ = between(text_of(call(store, "get_transcript", {"id": meeting, "lines": True})))
+    assert "Corrected by hand." in body and "[00:" not in body
+
+
 def test_a_transcript_is_not_sent_twice(store: TranscriptStore) -> None:
     structured = call(store, "get_transcript", {"id": save(store)})["structuredContent"]
     assert "existing job" in structured["transcript"]
