@@ -306,6 +306,22 @@ def busy_with() -> str:
     return "Talkies is busy"
 
 
+def when_it_hangs(then: str) -> str:
+    """What to do about a service that gives NO_ANSWER and may never: how to end it here, what
+    that can cost, and ``then``."""
+
+    if not IS_MACOS:
+        end = "end it with `systemctl --user stop talkies.service`"
+    elif launch_agent_path().exists():  # from before the app: it has no menu to quit it from
+        end = f"end it with `launchctl bootout {launchd_domain()}/{LAUNCH_AGENT_LABEL}`"
+    else:
+        end = "quit Talkies from its menu"
+    return (
+        f"{NO_ANSWER}. If it still doesn't in a few minutes, {end} (what it is working on may be "
+        f"lost), then {then}."
+    )
+
+
 def quit_running_app(*, timeout: float = 15.0) -> str:
     """Quit a Talkies.app that is already running, so the one just built opens in its place.
 
@@ -383,12 +399,8 @@ def install_app(
     login_plist = agents_dir / f"{LOGIN_AGENT_LABEL}.plist" if agents_dir else None
     daemon_plist = agents_dir / f"{LAUNCH_AGENT_LABEL}.plist" if agents_dir else None
     if (daemon_plist or launch_agent_path()).exists() and (why := busy_with()):
-        if why == NO_ANSWER:  # it has no menu to quit it from, and may never answer again
-            raise NotNow(
-                f"{why}. If it still doesn't in a few minutes, end it with `launchctl bootout "
-                f"{launchd_domain()}/{LAUNCH_AGENT_LABEL}` (what it is working on may be lost), "
-                "then run `talkies install` again."
-            )
+        if why == NO_ANSWER:
+            raise NotNow(when_it_hangs("run `talkies install` again"))
         raise NotNow(f"{why}. Run `talkies install` again when it is done, to use this version.")
     write_login_agent(app, login_plist)
     if retire_daemon_launch_agent(run, daemon_plist):

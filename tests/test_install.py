@@ -114,6 +114,8 @@ def test_install_leaves_the_daemon_agent_alone_while_it_records(
     assert "Talkies is recording. Run `talkies install` again" in said.err and said.out == ""
     # One that hangs would be busy for ever, and it has no menu to quit it from.
     monkeypatch.setattr(install, "busy_with", lambda: install.NO_ANSWER)
+    monkeypatch.setattr(install, "IS_MACOS", True)
+    monkeypatch.setattr(install, "launch_agent_path", lambda: old_agent)
     assert cli.main(["install"]) == 1
     assert commands == [] and old_agent.exists()
     said = capsys.readouterr().err

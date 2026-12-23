@@ -172,6 +172,8 @@ def stop(run: Callable[..., Any] = _run, quit_app: Callable[[], str] | None = No
 
     outcome = (quit_app or _quit)()
     if outcome == "busy":
+        if install.busy_with() == install.NO_ANSWER:  # it may never: say how to end it
+            raise NotNow(install.when_it_hangs("run `talkies uninstall` again"))
         raise NotNow("Talkies is recording, or saving something. Stop it first, then try again")
     if outcome == "stuck":
         raise NotNow("Talkies didn't quit. Quit it from its menu first, then try again")
