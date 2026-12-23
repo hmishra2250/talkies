@@ -82,9 +82,28 @@ class TranscriptStore:
     def __init__(self, database: Path | None = None) -> None:
         self.database = database or state_dir() / "history.sqlite3"
         self.database.parent.mkdir(parents=True, exist_ok=True)
+        # Only looked through first: with nothing to change, as at nearly every start, nothing is
+        # written, and Talkies starts on a full disk too.
+        try:
+            self._set_up(look=True)
+        except sqlite3.OperationalError as exc:
+            if _primary(exc) != sqlite3.SQLITE_READONLY:
+                raise
+            self._set_up()
+        # The history kept so far, folded and counted now rather than when first needed.
         with self._connect() as connection:
+            self._fold_unfolded(connection, batches=1_000_000)
+            self._words(connection, batches=1_000_000)
+
+    def _set_up(self, *, look: bool = False) -> None:
+        """The tables, indexes and triggers as this Talkies has them. With ``look`` nothing is
+        written: the first thing that isn't so yet raises SQLITE_READONLY."""
+
+        with self._connect() as connection:
+            if look:
+                connection.execute("PRAGMA query_only = ON")
             # All of it or none of it: a crash part way leaves the database as it was.
-            connection.execute("BEGIN IMMEDIATE")
+            connection.execute("BEGIN" if look else "BEGIN IMMEDIATE")
             connection.execute(
                 """
                 CREATE TABLE IF NOT EXISTS transcripts (
@@ -153,13 +172,13 @@ class TranscriptStore:
                 )
                 """
             )
-            connection.execute("DROP TRIGGER IF EXISTS transcripts_deleted_vectors")
-            connection.execute(
+            _trigger(
+                connection,
                 """CREATE TRIGGER transcripts_deleted_vectors AFTER DELETE ON transcripts
-                   BEGIN DELETE FROM line_vectors WHERE transcript_id = old.id; END"""
+                   BEGIN DELETE FROM line_vectors WHERE transcript_id = old.id; END""",
             )
-            connection.execute("DROP TRIGGER IF EXISTS transcripts_changed_vectors")
-            connection.execute(
+            _trigger(
+                connection,
                 f"""CREATE TRIGGER transcripts_changed_vectors
                     AFTER UPDATE OF text, status, edited_at, metadata_json ON transcripts
                     WHEN EXISTS (SELECT 1 FROM line_vectors WHERE transcript_id = new.id)
@@ -172,7 +191,7 @@ class TranscriptStore:
                                    THEN json_extract(new.metadata_json, '$.segments')
                                         IS NOT json_extract(old.metadata_json, '$.segments')
                                    ELSE 1 END))
-                    BEGIN DELETE FROM line_vectors WHERE transcript_id = new.id; END"""
+                    BEGIN DELETE FROM line_vectors WHERE transcript_id = new.id; END""",
             )
             # Folders the user files dictations, notes and meetings in. ``rule``: meetings whose
             # title contains it (any case) are filed here when saved, if not filed already.
@@ -195,14 +214,14 @@ class TranscriptStore:
             # Text changed (by this Talkies or an older one, which knows nothing of the folded
             # copy or the count): folded and counted again when next needed. Plain SQL, so any
             # SQLite can run it.
-            connection.execute("DROP TRIGGER IF EXISTS transcripts_text_changed")
-            connection.execute(
+            _trigger(
+                connection,
                 """CREATE TRIGGER transcripts_text_changed
                    AFTER UPDATE OF text, raw_text ON transcripts
                    BEGIN
                      UPDATE transcripts SET search_text = NULL, word_count = NULL
                      WHERE id = new.id;
-                   END"""
+                   END""",
             )
             # The rows still to fold or count, found without reading the table. Meetings' words
             # are never counted: no number adds them up.
@@ -222,10 +241,6 @@ class TranscriptStore:
             version = connection.execute("PRAGMA user_version").fetchone()[0]
             if version < SCHEMA_VERSION:
                 connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
-        # The history kept so far, folded and counted now rather than when first needed.
-        with self._connect() as connection:
-            self._fold_unfolded(connection, batches=1_000_000)
-            self._words(connection, batches=1_000_000)
 
     def _connect(self) -> sqlite3.Connection:
         return sqlite3.connect(self.database)
@@ -316,8 +331,8 @@ class TranscriptStore:
     ) -> None:
         """Work out a derived column for the rows ``select`` finds, ``_FILL_BATCH`` at a time,
         each batch read and written in one transaction (a row changed meanwhile is not given a
-        value worked out from its old text). Never on a read-only store; a busy database is left
-        for next time."""
+        value worked out from its old text). Never on a read-only store; a busy database, or one
+        that can't be written to now, is left for next time."""
 
         if self.read_only:
             return
@@ -327,7 +342,7 @@ class TranscriptStore:
             try:
                 connection.execute("BEGIN IMMEDIATE")
             except sqlite3.OperationalError as exc:
-                if _busy(exc):
+                if _busy(exc) or _no_room(exc):
                     return  # another writer: worked out as read this time
                 raise
             try:
@@ -336,7 +351,7 @@ class TranscriptStore:
                 connection.commit()
             except sqlite3.OperationalError as exc:
                 connection.rollback()
-                if _busy(exc):
+                if _busy(exc) or _no_room(exc):
                     return
                 raise
             except BaseException:
@@ -1796,6 +1811,29 @@ class TranscriptStore:
 
 def _busy(error: sqlite3.OperationalError) -> bool:
     return any(word in str(error).lower() for word in ("locked", "busy"))
+
+
+def _primary(error: sqlite3.Error) -> int:
+    return (getattr(error, "sqlite_errorcode", None) or 0) & 0xFF  # without what narrows it down
+
+
+def _no_room(error: sqlite3.OperationalError) -> bool:
+    """The disk is full. With nothing free at all, SQLite can't even open its journal."""
+
+    return _primary(error) in {sqlite3.SQLITE_FULL, sqlite3.SQLITE_CANTOPEN, sqlite3.SQLITE_IOERR}
+
+
+def _trigger(connection: sqlite3.Connection, sql: str) -> None:
+    """The trigger that ``sql`` creates. One that is so already is left alone; another Talkies'
+    is replaced."""
+
+    name = sql.split()[2]
+    there = connection.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?", (name,)
+    ).fetchone()
+    if there != (sql,):
+        connection.execute(f"DROP TRIGGER IF EXISTS {name}")
+        connection.execute(sql)
 
 
 def _word_count(text: object) -> int:

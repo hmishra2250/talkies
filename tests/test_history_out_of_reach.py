@@ -4,10 +4,15 @@ and one message says that it isn't in History and why."""
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import errno
 import json
+import os
+import shutil
 import sqlite3
+import subprocess
+import sys
 import threading
 from pathlib import Path
 
@@ -614,3 +619,114 @@ def test_the_sound_of_one_not_saved_comes_back_whatever_is_kept(out, monkeypatch
     _write_wav(path, seconds=2)
     (row,) = TalkiesService(instance.config).store.search(limit=9)
     assert (row["status"], row["audio_path"]) == ("failed", str(path)) and path.is_file()
+
+
+def _full(connection: sqlite3.Connection) -> sqlite3.Connection:
+    """As on a full disk: the database can't grow by a page."""
+
+    pages = connection.execute("PRAGMA page_count").fetchone()[0]
+    connection.execute(f"PRAGMA max_page_count = {pages}")
+    return connection
+
+
+def _unfolded(store) -> int:
+    with sqlite3.connect(store.database) as connection:
+        return connection.execute(
+            "SELECT COUNT(*) FROM transcripts WHERE search_text IS NULL OR word_count IS NULL"
+        ).fetchone()[0]
+
+
+def _keep(store, text: str) -> None:
+    store.save(mode="dictation", text=text, audio_path=None, note_path=None, metadata={})
+
+
+def test_opening_history_again_writes_nothing(tmp_path) -> None:
+    store = TranscriptStore(tmp_path / "history.sqlite3")
+    _keep(store, SAID)
+    TranscriptStore(store.database)  # which folds and counts it
+    before = store.database.read_bytes()
+    another = sqlite3.connect(store.database, isolation_level=None)
+    another.execute("BEGIN IMMEDIATE")  # nor does it wait to write
+    assert TranscriptStore(store.database).search(query=SAID[:9])
+    another.close()
+    assert store.database.read_bytes() == before
+
+
+def test_a_trigger_an_older_talkies_made_is_replaced(tmp_path) -> None:
+    store = TranscriptStore(tmp_path / "history.sqlite3")
+    name = "transcripts_text_changed"
+
+    def held() -> list:
+        with sqlite3.connect(store.database) as connection:
+            return connection.execute(
+                "SELECT name, sql FROM sqlite_master WHERE type = 'trigger' ORDER BY name"
+            ).fetchall()
+
+    ours = held()
+    assert len(ours) >= 3
+    for older in (f"CREATE TRIGGER {name} AFTER DELETE ON transcripts BEGIN SELECT 1; END", ""):
+        with sqlite3.connect(store.database) as connection:
+            connection.execute(f"DROP TRIGGER {name}")
+            if older:
+                connection.execute(older)
+        assert held() != ours
+        TranscriptStore(store.database)
+        assert held() == ours
+
+
+def test_history_opens_with_no_room_to_fold_what_was_said(tmp_path, monkeypatch) -> None:
+    store = TranscriptStore(tmp_path / "history.sqlite3")
+    _keep(store, "The quarterly plan. " * 2000)
+    connect = TranscriptStore._connect
+    with monkeypatch.context() as patch:
+        patch.setattr(TranscriptStore, "_connect", lambda store: _full(connect(store)))
+        opened = TranscriptStore(store.database)
+        assert len(opened.search(query="quarterly")) == 1 and opened.stats()
+    assert _unfolded(store) == 1
+    TranscriptStore(store.database)
+    assert _unfolded(store) == 0
+
+
+@pytest.fixture
+def small_disk(tmp_path):
+    """A disk of 4 MB, seen by nobody else. Only a Mac lets a user make one."""
+
+    if sys.platform != "darwin":
+        pytest.skip("needs a disk of its own")
+    image, folder = tmp_path / "small.dmg", tmp_path / "small"
+    folder.mkdir()
+    make = ["hdiutil", "create", "-quiet", "-size", "4m", "-fs", "HFS+", str(image)]
+    show = ["hdiutil", "attach", "-quiet", "-nobrowse", "-mountpoint", str(folder), str(image)]
+    try:
+        for command in (make, show):
+            subprocess.run(command, check=True, timeout=60, capture_output=True)
+        yield folder
+    except (OSError, subprocess.SubprocessError) as exc:
+        pytest.skip(f"no disk could be made: {exc}")
+    finally:
+        if os.path.ismount(folder):
+            subprocess.run(
+                ["hdiutil", "detach", "-quiet", "-force", str(folder)], check=False, timeout=60
+            )
+
+
+def test_talkies_starts_on_a_disk_with_nothing_free(tmp_path, monkeypatch, small_disk) -> None:
+    service(tmp_path, monkeypatch)
+    monkeypatch.setenv("XDG_STATE_HOME", str(small_disk / "state"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(small_disk / "data"))
+    _keep(TalkiesService(Config()).store, SAID)
+    left = small_disk / "data" / "talkies" / "recordings" / "2026-12-01_10-00-00-000000-note.wav"
+    _write_wav(left, seconds=1)
+    write_sidecar(left, private=True, notes="- the offer")
+    filler = small_disk / "filler"
+    with filler.open("wb", buffering=0) as rest, contextlib.suppress(OSError):
+        while True:
+            rest.write(b"x" * 4096)
+    assert shutil.disk_usage(small_disk).free < 4096
+
+    started = TalkiesService(Config())
+    assert [row["text"] for row in started.store.search(query=SAID[:9])] == [SAID]
+    assert left.is_file() and recording_sidecar(left).is_file()
+    filler.unlink()
+    rows = TalkiesService(Config()).store.search(limit=5, mode="note")
+    assert len(rows) == 1 and is_private(rows[0])
