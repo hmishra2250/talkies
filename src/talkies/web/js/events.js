@@ -5,6 +5,7 @@
 async function onClick(event) {
   const link = event.target.closest("[data-page-link]");
   if (link) {
+    S.group = link.dataset.group || "";
     go(link.dataset.pageLink);
     return;
   }
@@ -26,6 +27,9 @@ async function onClick(event) {
     case "meeting-model-download":
       await downloadModel({ for: "meetings" });
       await loadSpeech();
+      break;
+    case "update":
+      await updateStep(target.dataset.step);
       break;
     case "pill-reset":
       try {
@@ -53,6 +57,9 @@ async function onClick(event) {
       await setPrivate(target);
       if (S.chat.key) await loadChat(); // who may answer its chat changed
       break;
+    case "join-parts":
+      await joinParts(Number(target.dataset.id), Number(target.dataset.first));
+      break;
     case "mtg-start":
       await meetingCommand("start", {});
       break;
@@ -67,6 +74,12 @@ async function onClick(event) {
       break;
     case "note-stop":
       await noteCommand("stop");
+      break;
+    case "rec-pause":
+      await pauseCommand("pause");
+      break;
+    case "rec-resume":
+      await pauseCommand("resume");
       break;
     case "mtg-stop":
       // Save the last keystrokes before the meeting stops, not 600 ms after.
@@ -115,6 +128,12 @@ async function onClick(event) {
     case "open-item":
       await openItem(Number(target.dataset.id));
       break;
+    case "cite-open":
+      await openCited(target.dataset.ref);
+      break;
+    case "play-at":
+      if (item) await playFrom(item, Number(target.dataset.start));
+      break;
     case "select":
       if ((event.metaKey || event.ctrlKey || event.shiftKey) && !narrow()) {
         selectMany(Number(target.dataset.id), event.shiftKey);
@@ -125,6 +144,7 @@ async function onClick(event) {
       S.titleEdit = null;
       S.send = null;
       S.sel = Number(target.dataset.id);
+      S.at = null;
       S.anchor = S.sel;
       S.editing = false;
       S.reading = narrow();
@@ -223,6 +243,19 @@ async function onClick(event) {
       S.learned = null;
       updateHistory();
       break;
+    case "file-choose":
+      nodes.filePick.click();
+      break;
+    case "file-cancel":
+      await cancelFile(target.dataset.file);
+      break;
+    case "file-open":
+      await openFile(target.dataset.file);
+      break;
+    case "save-as":
+      target.closest("details")?.removeAttribute("open");
+      if (item) await saveAs(item, target.dataset.format);
+      break;
     case "discard":
     case "restore":
       S.deleting = null;
@@ -261,6 +294,14 @@ async function onClick(event) {
     case "left-more":
       await loadTrips({ append: true });
       updatePage();
+      break;
+    case "left-clear":
+    case "left-clear-cancel":
+      S.clearing = action === "left-clear";
+      updatePage();
+      break;
+    case "left-clear-confirm":
+      if (S.clearing) await clearLeft();
       break;
     case "calendar-option":
       await setCalendar(target.dataset.key, target.getAttribute("aria-checked") !== "true");
@@ -321,6 +362,12 @@ async function onClick(event) {
     case "mode-open":
       openMode(target.dataset.name);
       break;
+    case "mode-show":
+      showMode(target.dataset.name);
+      break;
+    case "mode-guess":
+      await changeMode({ name: target.dataset.name, fields: { writes: null } });
+      break;
     case "mode-next":
       await nextMode(target.dataset.name);
       break;
@@ -357,6 +404,24 @@ async function onClick(event) {
       break;
     case "live-voice-accept":
       await nameLiveVoice(target.dataset.voice, target.dataset.name, target.dataset.startedAt);
+      break;
+    case "misspelled-refuse":
+      await answerMisspelled({ do: "refuse", offered: target.dataset.offered }, "");
+      break;
+    case "project-folder":
+      await changeProjects({ do: "folder", folder: target.dataset.folder, rule: target.dataset.rule ?? null }, {
+        names: `Names from ${target.dataset.folder} are used from now on`,
+        never: `Nothing in ${target.dataset.folder} is read`,
+      }[target.dataset.rule]);
+      break;
+    case "project-word":
+      await changeProjects(
+        { do: "leave", heard: target.dataset.heard, written: target.dataset.written ?? null },
+        target.dataset.written ? `“${target.dataset.heard}” is left as you say it from now on` : "",
+      );
+      break;
+    case "project-clear":
+      await changeProjects({ do: "clear" }, "Deleted. They are read again when you next dictate there");
       break;
     case "snip-remove":
       await updateSnippet(target.dataset.trigger, null);
@@ -457,6 +522,9 @@ async function onClick(event) {
       if (S.template === target.dataset.id) S.template = "general";
       break;
     }
+    case "style-remove":
+      await saveAppStyle(target.dataset.app, null, `${target.dataset.app} reads like other apps of its kind`);
+      break;
     case "xform-edit":
       S.xform = { app: target.dataset.app, text: savedInstruction(target.dataset.app), editing: target.dataset.app };
       updatePage();
@@ -582,6 +650,10 @@ function onChange(event) {
     setCleanupLevel(event.target.value);
     return;
   }
+  if (event.target.dataset.input === "project-rule") {
+    changeProjects({ do: "folder", folder: event.target.dataset.folder, rule: event.target.value });
+    return;
+  }
   if (event.target.dataset.input === "calendar-source") {
     setCalendar("calendar_source", event.target.value);
     return;
@@ -638,6 +710,14 @@ function onChange(event) {
   }
   if (event.target.dataset.input === "bulk-folder") {
     chooseFolder(event.target, [...S.multi]);
+    return;
+  }
+  if (event.target.dataset.input === "style-app") {
+    S.ownStyle.app = event.target.value;
+    return;
+  }
+  if (event.target.dataset.input === "style-new") {
+    S.ownStyle.style = event.target.value;
     return;
   }
   if (event.target.dataset.input === "xform-app") {
@@ -728,6 +808,14 @@ async function onSubmit(event) {
     await changeTemplate(body, (made) => (S.tpl.editing ? `Saved ${made.label}` : `Added ${made.label}: choose it when you write up a meeting`));
     return;
   }
+  const ownStyle = event.target.closest('[data-form="style"]');
+  if (ownStyle) {
+    event.preventDefault();
+    const data = new FormData(ownStyle);
+    const app = String(data.get("app") || "");
+    if (app) await saveAppStyle(app, String(data.get("style") || ""), `${app} has its own style`);
+    return;
+  }
   const rewrite = event.target.closest('[data-form="xform"]');
   if (rewrite) {
     event.preventDefault();
@@ -751,6 +839,21 @@ async function onSubmit(event) {
     event.preventDefault();
     const address = String(new FormData(calendarForm).get("address") || "").trim();
     if (address && (await setCalendar("calendar_ics", address))) calendarForm.reset();
+    return;
+  }
+  const misspelled = event.target.closest('[data-form="misspelled"]');
+  if (misspelled) {
+    event.preventDefault();
+    const data = new FormData(misspelled);
+    const name = String(data.get("name") || "").trim();
+    if (name) await answerMisspelled({ do: "add", offered: misspelled.dataset.offered, name, forms: data.getAll("form").map(String) }, `Added ${name} to your dictionary`);
+    return;
+  }
+  const projectForm = event.target.closest('[data-form="project-folder"]');
+  if (projectForm) {
+    event.preventDefault();
+    const folder = String(new FormData(projectForm).get("folder") || "").trim();
+    if (folder && (await changeProjects({ do: "folder", folder, rule: "names" }, `Names from ${folder} are used from now on`))) projectForm.reset();
     return;
   }
   const snip = event.target.closest('[data-form="snip"]');

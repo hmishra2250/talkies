@@ -151,7 +151,7 @@ class View:
     content: PillContent
     layout: lp.Layout
     bars: list[int] = field(default_factory=lambda: list(lp.BAR_STILL))
-    hover: bool = False
+    hover: str = ""  # the action of the button under the pointer
     composited: bool = True
 
     @property
@@ -279,7 +279,10 @@ def paint(cr: Any, view: View, type_: Type) -> None:
     cr.stroke()
 
     glyph = {"pasted": "check", "check": "check", "copied": "clipboard"}.get(content.shape)
-    control = lp.CONTROL_HOVER if view.hover else lp.CONTROL
+
+    def face(action: str) -> lp.Rgba:
+        return lp.CONTROL_HOVER if view.hover == action else lp.CONTROL
+
     for part in layout.parts:
         cr.new_path()  # text leaves a current point that an arc would draw a line from
         if part.name == "mic":
@@ -305,11 +308,30 @@ def paint(cr: Any, view: View, type_: Type) -> None:
         elif part.name == "label":
             type_.draw(cr, layout.label, "label", part.x, lp.INK)
         elif part.name == "quiet":
-            hint = content.control == "hint" and view.hover
+            hint = content.control == "hint" and view.hover == content.action
             colour = lp.INK if hint else lp.QUIET
             type_.draw(cr, layout.quiet, "quiet", part.x, colour, tabular=content.clock)
+        elif part.name == "side":
+            cr.set_source_rgba(*face(content.side))
+            cr.arc(part.x + lp.STOP / 2, mid, lp.STOP / 2, 0, 7)
+            cr.fill()
+            cr.new_path()
+            cr.set_source_rgba(*lp.INK)
+            centre = part.x + lp.STOP / 2
+            if content.side == "pause":
+                bar, tall = lp.PAUSE_BAR
+                for x in (centre - lp.PAUSE_BAR_GAP / 2 - bar, centre + lp.PAUSE_BAR_GAP / 2):
+                    _rounded(cr, x, mid - tall / 2, bar, tall, 1)
+            else:
+                wide, tall = lp.PLAY
+                left = centre - wide / 2 + 1  # a triangle looks centred a little to the right
+                cr.move_to(left, mid - tall / 2)
+                cr.line_to(left + wide, mid)
+                cr.line_to(left, mid + tall / 2)
+                cr.close_path()
+            cr.fill()
         elif part.name == "stop":
-            cr.set_source_rgba(*control)
+            cr.set_source_rgba(*face("stop"))
             cr.arc(part.x + lp.STOP / 2, mid, lp.STOP / 2, 0, 7)
             cr.fill()
             cr.new_path()
@@ -318,7 +340,7 @@ def paint(cr: Any, view: View, type_: Type) -> None:
             _rounded(cr, part.x + (lp.STOP - square) / 2, mid - square / 2, square, square, 2)
             cr.fill()
         elif part.name == "chip":
-            cr.set_source_rgba(*control)
+            cr.set_source_rgba(*face(content.action))
             _capsule(cr, part.x, (height - lp.CHIP_H) / 2, part.width, lp.CHIP_H)
             cr.fill()
             type_.draw(cr, content.control_text, "label", part.x + lp.CHIP_PAD, lp.INK)
@@ -333,7 +355,7 @@ def render_png(
     partial: str = "",
     elapsed: float = 0.0,
     bars: list[int] | None = None,
-    hover: bool = False,
+    hover: str = "",
     composited: bool = True,
     backdrop: lp.Rgba | None = None,
 ) -> lp.Layout:
@@ -391,7 +413,7 @@ class Pill:
         self.heard = {"level": 0.0, "at": 0.0}
         self.placed: dict[str, Any] = {}
         self.drag: dict[str, Any] = {"start": None, "origin": (0, 0), "moved": False}
-        self.pressed_action = ""  # the control's action when it was pressed
+        self.pressed_action = ""  # the action of the button that was pressed
         self.hovering = False
         self.hide_id = 0
         self.frame_id = 0
@@ -484,7 +506,7 @@ class Pill:
             label = layout.part("label")
             self.words["floor"] = label.width if label else 0
         bars = self.motion.still() if content.live else list(lp.BAR_STILL)
-        self.view = View(content, layout, bars, False, self.composited)
+        self.view = View(content, layout, bars, "", self.composited)
         self.clock = layout.quiet if content.clock else ""
         x, y = self.place(layout.width)
         self._apply_geometry(layout.width, x, y)
@@ -625,14 +647,19 @@ class Pill:
 
     # ---- the pointer ---------------------------------------------------------------------------
 
-    def _on_control(self, event: Any) -> bool:
+    def _action_at(self, event: Any) -> str:
+        """What the button under the pointer sends, or "" (none is there)."""
+
         view = self.view
-        hit = view.layout.hit() if view else None
-        if hit is None:
-            return False
-        margin = view.margin
-        x, y = event.x - margin, event.y - margin
-        return hit[0] <= x < hit[0] + hit[2] and hit[1] <= y < hit[1] + hit[3]
+        if view is None:
+            return ""
+        x, y = event.x - view.margin, event.y - view.margin
+        layout, content = view.layout, view.content
+        for part, action in ((layout.side, content.side), (layout.control, content.action)):
+            hit = layout.hit(part) if part is not None else None
+            if hit and hit[0] <= x < hit[0] + hit[2] and hit[1] <= y < hit[1] + hit[3]:
+                return action
+        return ""
 
     def _press(self, _widget: Any, event: Any) -> bool:
         if event.button != 1:
@@ -641,7 +668,7 @@ class Pill:
             # GDK sent the second press first: that gesture is this double-click, not a drag.
             self.drag.update(start=None, moved=False)
             self.pressed_action = ""
-            if not self._on_control(event):
+            if not self._action_at(event):
                 reset_pill_spots()  # double-click: back to its own place
                 self.back_to_default()
             return True
@@ -649,9 +676,7 @@ class Pill:
             return True
         x, y = self.window.get_position()
         self.drag.update(start=(event.x_root, event.y_root), origin=(x, y), moved=False)
-        view = self.view
-        on_control = view is not None and self._on_control(event)
-        self.pressed_action = view.content.action if on_control else ""
+        self.pressed_action = self._action_at(event)
         return True
 
     def _motion(self, _widget: Any, event: Any) -> bool:
@@ -671,7 +696,7 @@ class Pill:
                 self.placed.update(name=name, area=area, cx=x + width / 2, y=y)
                 self.window.move(x - margin, y - margin)
                 return True
-        hover = self._on_control(event)
+        hover = self._action_at(event)
         if self.view is not None and hover != self.view.hover:
             self.view.hover = hover
             gdk_window = self.window.get_window()
@@ -698,8 +723,8 @@ class Pill:
                 spot = pill_spot(self.placed["area"], origin, (width, lp.HEIGHT))
                 save_pill_spot(self.placed["name"], spot)
             return True
-        # Only the control that was pressed, and only if it is still the one shown.
-        if pressed and pressed == self.view.content.action and self._on_control(event):
+        # Only the button that was pressed, and only if it is still the one shown there.
+        if pressed and pressed == self._action_at(event):
             self.send(pressed)
         return True
 
@@ -713,7 +738,7 @@ class Pill:
         view = self.view
         if view is not None:
             if view.hover:
-                view.hover = False
+                view.hover = ""
                 self.window.queue_draw()
             if view.content.auto_hide_ms > 0:
                 self._cancel_hide()

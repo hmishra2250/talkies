@@ -2,8 +2,10 @@
 
 /* ---------- actions ---------- */
 
-async function openItem(id) {
+// ``at``: the line to show it at (a citation's): { start, end, speaker, quote, kind }.
+async function openItem(id, at = null) {
   const shown = S.hist.filter === "all" && !S.hist.query && S.hist.loaded && !S.hist.stale;
+  S.at = at && { ...at, id, fresh: true };
   S.sel = id;
   S.hist.filter = "all";
   S.hist.query = "";
@@ -135,6 +137,28 @@ async function deleteItem(item) {
     showToast(response.message || "Deleted permanently", response.left?.length ? "error" : "ok");
     await loadStats();
   });
+}
+
+// This meeting becomes the end of the one before it, whose title, notes and place it keeps.
+async function joinParts(id, first) {
+  if (S.busy.has(id)) return;
+  S.busy.add(id);
+  updatePage();
+  try {
+    await sendJson("/api/meeting/join", "POST", { transcript_id: id });
+    S.meetings = null;
+    S.insights.clear();
+    showToast("Joined with the part before it");
+    S.busy.delete(id);
+    S.hist.stale = true; // the list still has the two
+    await openItem(first);
+    await loadStats();
+  } catch (error) {
+    showToast(error.message, "error");
+  } finally {
+    S.busy.delete(id);
+    updatePage();
+  }
 }
 
 async function retry(item) {

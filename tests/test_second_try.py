@@ -9,11 +9,12 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+from test_edits import FieldInjector, _say
 from test_heard import recorded
 from test_live import RATE, append, silence, tone, wav_header
 from test_service import FakeRecorder, FakeTranscriber, service
 
-from talkies import second_try, whole
+from talkies import second_try, unheard, whole
 from talkies.live import LiveTranscript
 
 PARAKEET = "parakeet-tdt-0.6b-v3"
@@ -263,7 +264,7 @@ def test_a_hole_in_the_text_is_noted(tmp_path, monkeypatch) -> None:
 
     instance, finished, states = _dictate(tmp_path, monkeypatch, engine, sound, polled=True)
     row = instance.store.get(finished["transcript_id"])
-    assert json.loads(row["metadata_json"])["seconds_without_words"] == pytest.approx(2.0, abs=0.5)
+    assert json.loads(row["metadata_json"])["words_missing"] == pytest.approx(2.0, abs=0.5)
     # What was heard is pasted, and the pill says that it may not be all.
     assert finished["status"] == "pasted" and Path(row["audio_path"]).exists()
     assert states[-1] == {
@@ -287,7 +288,7 @@ def test_a_cough_without_words_is_not_said_on_the_pill(tmp_path, monkeypatch) ->
     _engine, instance, finished, states = _with_a_hole(tmp_path, monkeypatch, 0.4)
     assert states[-1]["detail"] != "Words may be missing"
     metadata = json.loads(instance.store.get(finished["transcript_id"])["metadata_json"])
-    assert 0 < metadata["seconds_without_words"] < 1 and "words_missing" not in metadata
+    assert "words_missing" not in metadata  # nor in History
 
 
 def test_three_coughs_in_a_long_dictation_say_nothing(tmp_path, monkeypatch) -> None:
@@ -306,15 +307,16 @@ def test_three_coughs_in_a_long_dictation_say_nothing(tmp_path, monkeypatch) -> 
     monkeypatch.setattr(second_try, "find_speech", lambda mono, _rate: [(0.0, loud(mono))])
     said = np.concatenate((tone(11.6), silence(0.4)))
     cough = np.concatenate((silence(5), tone(0.6), silence(6.4)))
-    engine = Coughs()
+    engine, tries = Coughs(), []
+    kept = second_try.Tries.noted
+    monkeypatch.setattr(second_try.Tries, "noted", lambda one: tries.append(one) or kept(one))
     instance, finished, states = _dictate(
         tmp_path, monkeypatch, engine, [said, cough, said, cough, said, cough, said], polled=True
     )
     assert sum(seconds > 2 for seconds in engine.given) == 4  # the pieces with speech
     assert finished["text"].count("quite enough words") == 4
     metadata = json.loads(instance.store.get(finished["transcript_id"])["metadata_json"])
-    assert metadata["seconds_without_words"] >= second_try.WORTH_SAYING
-    assert "words_missing" not in metadata
+    assert tries[0].unheard >= second_try.WORTH_SAYING and "words_missing" not in metadata
     assert states[-1]["detail"] != "Words may be missing"
 
 
@@ -358,6 +360,76 @@ def test_transcribing_again_changes_the_text_only_for_more_words(tmp_path, monke
     row = instance.store.get(transcript_id)
     assert row["text"].endswith("the rest of it")
     assert "words_missing" not in json.loads(row["metadata_json"])
+
+
+def test_another_model_chosen_since_may_find_fewer_words(tmp_path, monkeypatch) -> None:
+    """Better ones, it may be: only the model that left the hole is asked for more."""
+
+    _engine, instance, finished, _states = _with_a_hole(tmp_path, monkeypatch)
+    other = Skips(model="another-model")
+    other.transcribe = lambda _path: ("fewer words", {"model": "another-model"})
+    instance.transcriber = other
+    retry = {"command": "retry_transcript", "transcript_id": finished["transcript_id"]}
+    assert instance.handle(retry)["ok"]
+    assert instance.store.get(finished["transcript_id"])["raw_text"] == "fewer words"
+
+
+class Ends(Skips):
+    """Hears ``first`` in the long first piece and ``last`` in the short one after it."""
+
+    def __init__(self, first: str, last: str) -> None:
+        super().__init__()
+        self.first, self.last = first, last
+
+    def transcribe_samples(self, mono):
+        loud = float((np.abs(mono) > 0.1).mean()) * len(mono) / RATE
+        text = self.last if loud < 1.7 else self.first
+        return [(0.1, 1.0, text)] if text else []
+
+
+def _ended(tmp_path, monkeypatch, first: str, last: str):
+    """A dictation of 12 seconds, then a second more, with no audio kept, after another one."""
+
+    def configure(instance) -> None:
+        behavior = instance.config.behavior
+        behavior.press_enter_command = behavior.spoken_edits = behavior.backtrack = True
+        behavior.keep_dictation_audio = False
+        instance.injector = FieldInjector()
+        monkeypatch.setattr("talkies.daemon.window_app_name", lambda _target: "TextEdit")
+        _say(instance, "Lunch at noon")
+
+    monkeypatch.setattr(unheard, "find_speech", lambda _mono, _rate: [])  # the pieces say it
+    sound = np.concatenate((tone(11.6), silence(0.4), tone(1.5)))
+    return _dictate(
+        tmp_path, monkeypatch, Ends(first, last), sound, polled=True, configure=configure
+    )
+
+
+def test_return_is_not_pressed_when_words_may_be_missing(tmp_path, monkeypatch) -> None:
+    instance, finished, states = _ended(tmp_path, monkeypatch, "", f"{PLENTY}. Press enter.")
+    assert finished["status"] == "pasted" and "enough words" in instance.injector.value
+    assert instance.injector.submitted == instance.injector.returns == 0
+    assert states[-1]["detail"] == "Not sent: press Return"
+    assert states[-1]["action"] == "undo_paste"
+    metadata = json.loads(instance.store.get(finished["transcript_id"])["metadata_json"])
+    assert metadata["submitted"] is False and metadata["send_held"] is True
+    assert metadata["words_missing"] > 10
+
+
+def test_return_is_pressed_when_every_piece_gave_words(tmp_path, monkeypatch) -> None:
+    long = " ".join([PLENTY] * 3)
+    instance, _finished, states = _ended(tmp_path, monkeypatch, long, "Press enter.")
+    assert instance.injector.submitted == 1 and states[-1]["detail"] == "→ TextEdit"
+
+
+@pytest.mark.parametrize("command", ["Press enter.", "Delete that.", "Never mind."])
+def test_a_command_after_a_piece_without_words_is_not_done(tmp_path, monkeypatch, command) -> None:
+    instance, finished, states = _ended(tmp_path, monkeypatch, "", command)
+    assert finished["status"] == "failed" and states[-1]["detail"] == "Audio saved"
+    [row, before] = instance.store.recent(5)
+    assert row["raw_text"] == command and Path(row["audio_path"]).exists()
+    assert before["text"] == instance.injector.field == "Lunch at noon"
+    assert instance.injector.returns == instance.injector.submitted == 0
 
 
 def test_a_whole_recording_without_words_is_not_tried_again(tmp_path) -> None:

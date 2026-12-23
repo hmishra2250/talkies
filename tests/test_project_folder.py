@@ -21,7 +21,6 @@ from talkies.project_folder import (
     system_processes,
     working_directory,
 )
-from talkies.project_names import ProjectNames
 from talkies.project_terms import Name, Project
 from talkies.text import normalize_text
 
@@ -250,15 +249,13 @@ class TestCapture:
         monkeypatch.setattr(project_folder, "window_title", lambda *_: "")
         monkeypatch.setattr(project_folder, "working_directory", lambda *_: Path("/work/shop/src"))
 
-    def names(self, project: Project | None) -> ProjectNames:
-        class Names(ProjectNames):
-            def __init__(self) -> None: ...
+    @staticmethod
+    def names(project: Project | None):
+        def find(directory: Path) -> Project | None:
+            assert directory == Path("/work/shop/src")
+            return project
 
-            def get(self, directory):
-                assert directory == Path("/work/shop/src")
-                return project
-
-        return Names()
+        return find
 
     def test_the_project_and_the_folder(self) -> None:
         shop = Project.of(
@@ -279,10 +276,3 @@ class TestCapture:
     def test_a_failure_is_no_project(self, monkeypatch) -> None:
         monkeypatch.setattr(project_folder, "working_directory", lambda *_: 1 / 0)
         assert capture(self.names(None), "Terminal", "100").result(timeout=5) is None
-
-    def test_a_folder_macos_asks_about_is_not_opened(self, monkeypatch) -> None:
-        monkeypatch.setattr(project_folder, "asks_first", lambda _: True)
-        shop = Project.of(Path("/work/shop"), [])
-        assert capture(self.names(shop), "Terminal", "100").result(timeout=5) is None
-        allowed = capture(self.names(shop), "Terminal", "100", guarded=True)
-        assert allowed.result(timeout=5).project is shop

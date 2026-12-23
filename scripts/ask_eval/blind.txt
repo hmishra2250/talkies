@@ -1,0 +1,681 @@
+// The set the model was chosen with (run.py). Its author never saw the search or the other sets.
+
+## b01 | 2026-05-06T10:00 | Zoom | Checkout incident review
+0:04 Priyanka: Morning all, can you hear me? My headset is being weird again.
+0:09 You: Loud and clear. Shall we do the Monday outage first?
+0:15 Priyanka: Yeah. So between ten past two and about three nobody could pay.
+0:24 Tobias: It was the certificate. It ran out on the payment gateway and nobody had it in a calendar.
+0:36 You: Didn't we have an alert for that?
+0:40 Tobias: We did, but it went to Marek's inbox and Marek left in March.
+0:49 Priyanka: Ouch. Okay.
+0:53 Tobias: I've moved it to the shared on-call channel. Also the renewals are automatic now, I set that up with cert-manager 1.14.
+1:07 You: How much did we lose, roughly?
+1:11 Priyanka: Finance said four hundred and twelve orders abandoned, maybe half came back later in the day.
+1:22 You: And the retry thing, was that related or, um, separate?
+1:28 Tobias: Separate. The retry storm is PAY-2207, the client hammers us every second when it gets a 503.
+1:39 Priyanka: Can we not just back off?
+1:42 Tobias: That's the fix, yes. Two days, I'd say. Three if the tests are in a mood.
+1:50 You: I'll write to the merchants today and apologise. Keep it short, no excuses.
+1:58 Priyanka: Lovely. Oh, and who ate my yoghurt?
+
+## b02 | 2026-05-19T13:05 | Teams | -
+0:03 Linda: Is Kwame joining? He's got a patient running over I think.
+0:10 You: He'll be five minutes. Let's start with the phones.
+0:16 Linda: Right, so eight till nine it's just chaos. Forty people in the queue on Monday, one lady gave up after fifty minutes.
+0:30 You: What if we open the online form overnight, so some of them don't ring at all?
+0:38 Linda: I'd love that. But the older patients won't use it, I'm just saying.
+0:46 You: No, sure. It's in addition.
+0:50 Kwame: Sorry, sorry. What did I miss?
+0:54 Linda: Phones. Always phones.
+0:58 Kwame: Can I raise the no-shows? We had thirty-one last month, that's basically two full days of a doctor sitting there.
+1:10 You: Do we text people?
+1:13 Kwame: We text the day before. I'd rather text three days before and again on the morning.
+1:22 Linda: The system can do that, I just need somebody to show me where the setting is.
+1:30 You: I'll sit with you Thursday after lunch.
+1:35 Kwame: And the blood pressure machine in room four is reading high, don't trust it. I've put tape on it.
+1:45 Linda: Is that what the tape is? I took it off!
+1:49 Kwame: Linda.
+1:52 You: Okay, I'll order a replacement, the same one as in room two.
+
+## b03 | 2026-06-03T15:45 | Google Meet | Year 9 trip planning
+0:02 Harriet: Can everyone see the spreadsheet? No? Hang on.
+0:08 You: We can see your email, Harriet.
+0:12 Harriet: Oh god. Right. There.
+0:17 Owen: So the museum in the city or the coast, that's the question.
+0:24 You: The kids voted coast, didn't they?
+0:28 Owen: They did, by miles. But the coach is nine hundred and forty pounds for the coast and six hundred for the museum.
+0:39 Harriet: What are we asking parents for?
+0:43 You: Twenty-two pounds a head, and the hardship fund picks up the ones who can't.
+0:52 Owen: We need one adult to ten, so that's eight of us. I've got six.
+1:01 Harriet: I'll ask Mrs Pell. And my husband owes me a favour.
+1:08 You: He needs a background check though, that takes weeks.
+1:14 Harriet: Damn, true. Not him then.
+1:18 Owen: Two of the boys have EpiPens, Callum and the new lad. Matron wants the list by Friday.
+1:29 You: And phones? Last year was a nightmare.
+1:33 Harriet: Phones stay in the bags till we're back on the coach. I'm not doing last year again.
+1:42 Owen: Agreed. So coast, second of July, and if it pours we go to the lifeboat station instead.
+1:53 You: I'll do the risk assessment tonight.
+
+## b04 | 2026-06-16T08:30 | Teams | Morning production meeting
+0:05 Gavin: Morning. Kettle's on if anyone wants one, oh, you're at home.
+0:12 You: I'm at home. Where are we with the lids?
+0:17 Gavin: Line two was down four hours yesterday. The feed screw cracked.
+0:25 Denise: Is that the one we replaced at Christmas?
+0:29 Gavin: Same one. I think it's the recycled pellets, there's grit in them, there's got to be.
+0:38 You: So go back to virgin material for now?
+0:43 Gavin: I would. It's eleven percent dearer but at least it runs.
+0:50 Denise: Scrap was seven percent last week. It's normally two.
+0:56 You: Seven? Right, yeah, do it.
+1:01 Denise: The dairy are ringing every day, by the way. They want sixty thousand by the twenty-sixth.
+1:11 Gavin: We can do that if I run Saturday. I need three volunteers.
+1:18 You: Time and a half?
+1:20 Gavin: Double, for Saturdays. That's what we said in the spring.
+1:26 You: Did we. Fine, double.
+1:31 Denise: Also the forklift inspection is overdue, it should have been the first of June.
+1:39 You: Who does those?
+1:41 Denise: Harlow Lifting. I'll call them after this.
+
+## b05 | 2026-07-09T11:00 | Zoom | Library refurb design review
+0:03 Ines: Sorry, I'm eating a croissant, ignore me.
+0:08 You: Ignored. So, the reading room ceiling.
+0:13 Ines: The engineer's come back and the beams can't take the skylight. Not without steel.
+0:22 Felix: How much steel?
+0:25 Ines: About thirty thousand pounds' worth of steel.
+0:31 You: Council won't wear that. What about smaller rooflights, like three of them?
+0:39 Ines: Between the beams, yeah, that works. I sketched that in May actually.
+0:47 Felix: I still think we lose the drama.
+0:51 You: We lose some of it. We keep the building, though.
+0:57 Felix: The other thing is the ramp. It's one in ten and it needs to be one in twelve for wheelchairs.
+1:08 Ines: Which pushes it into the bike racks.
+1:12 You: Move the bikes round to the north side then, nobody parks there.
+1:20 Felix: The heritage officer is coming on the twenty-first, she'll want to see samples of the brick.
+1:30 Ines: I've got two. One's a bit pink.
+1:34 You: Don't show her the pink one.
+1:38 Felix: Drawing set is at revision F now, please don't print E again, whoever that was.
+1:47 Ines: It was me.
+
+## b06 | 2026-09-14T18:30 | Zoom | Food bank trustees
+0:06 Maureen: Are we quorate? One, two, four, yes, we're quorate.
+0:14 You: Apologies from Stefan, his train's stuck.
+0:19 Maureen: Noted. Finances, go on then, cheer us up.
+0:25 You: We've got about five months of running costs left. This time last year it was nine.
+0:35 Abdul: That's, hmm, that's not great.
+0:39 You: No. The rent went up and the supermarket donations dropped by a third.
+0:48 Maureen: Did the van pass its MOT?
+0:51 Abdul: It did not. It needs a new exhaust, six hundred quid. I've asked my cousin.
+1:00 Maureen: Of course you have.
+1:03 You: The number of families is up again. Two hundred and eighty a week, and in spring it was one ninety.
+1:13 Abdul: And we've lost four drivers since the summer. Well, Jean died, bless her, and three moved on.
+1:23 Maureen: She was lovely, Jean. We should send something to the daughter.
+1:30 You: I'll get a card round.
+1:34 Abdul: Could we close on Wednesdays? It's the quietest day by far.
+1:41 Maureen: Let's try it for October and see who shouts.
+1:47 You: Okay. I'll put a notice on the door and tell the vicar.
+
+## b07 | 2026-08-11T09:30 | Google Meet | Weekly ops, all sites
+0:04 Carla: Three sites, three minutes each, please, I've got a supplier at ten.
+0:11 Dev: Riverside first. Good weekend, we did two hundred and ten covers Saturday. The extractor fan is screaming again.
+0:22 You: Screaming how?
+0:24 Dev: Like a, like a goat. Customers asked.
+0:29 Carla: Get Pete in. Next, Market Street.
+0:34 Yusuf: Market Street's down two chefs. Liam went to that hotel and Rosa's wrist is in plaster till September.
+0:45 You: Can we lend you someone from Riverside?
+0:49 Dev: You can have Tomasz Tuesdays and Wednesdays. Not Fridays. Please not Fridays.
+0:58 Yusuf: I'll take it.
+1:01 Carla: Hygiene inspection at the Old Mill, we got a four. We lost the point on the fridge temperature log, there were gaps.
+1:13 You: Gaps because nobody checked or nobody wrote it down?
+1:18 Carla: Nobody wrote it down. So I want it on a tablet, not on paper.
+1:26 You: Price of olive oil has gone up forty percent since January, so the bread and oil can't be free any more.
+1:36 Dev: People will moan.
+1:38 You: Let them moan. Three pounds fifty.
+1:43 Carla: Agreed. From the first of September.
+
+## b08 | 2026-10-07T16:00 | Teams | Whitlock v Dunmore prep
+0:05 Rosalind: Right, hearing's on the nineteenth of November, judge is Farrow, who hates long bundles.
+0:15 You: How long is ours?
+0:18 Rosalind: Eleven hundred pages.
+0:21 You: Oh dear.
+0:24 Nikhil: I can get it to four hundred if we drop the survey appendices.
+0:32 Rosalind: Do that. Now, the neighbour. Is he going to turn up?
+0:38 Nikhil: Mr Abbott is wobbling. He says he doesn't want to fall out with anyone on the street.
+0:48 You: Without him we've no one who actually saw the fence being moved.
+0:55 Rosalind: Exactly. I'll go and have tea with him, I'm good at tea.
+1:02 Nikhil: The other side offered eighteen thousand yesterday, to make it go away.
+1:10 You: What does the client think?
+1:13 Rosalind: She'd take twenty-five. She won't take eighteen, it doesn't even cover our costs.
+1:22 Nikhil: Our deadline for the witness statements is the twenty-third.
+1:28 You: Of this month?
+1:30 Nikhil: This month, four p.m. And the court's e-filing was down all last week, so I wouldn't leave it.
+1:40 Rosalind: Then let's say the twenty-first, and sleep at night.
+
+## b09 | 2026-07-22T07:15 | Teams | -
+0:03 Them: Morning, morning. Is this thing on?
+0:08 You: It is. How's the yard?
+0:12 Sandra: Full. We've got four trailers for Leeds and only three drivers.
+0:20 You: Agency?
+0:22 Sandra: Agency want thirty-one an hour now. It was twenty-six in May.
+0:30 Them: Blimey.
+0:32 Vince: I can do the Leeds one myself if somebody covers the desk.
+0:39 You: You've got the hours?
+0:42 Vince: I've got nine left this week. Leeds and back is seven if the A1 behaves.
+0:51 Sandra: The pharmacy pallets have to stay under eight degrees, so they go on the Thermo trailer, not the blue one. The blue one's broken.
+1:04 You: Since when?
+1:06 Sandra: Since Sunday. The compressor is gone. Fitter's coming Thursday with the part.
+1:15 Them: And we had another pallet go missing, the trainers. That's three since June, all off the same bay.
+1:26 You: Which bay?
+1:28 Them: Bay seven. There's no camera on it.
+1:33 You: Right, well, there will be by Monday. I'll get Kieran to put one up.
+1:41 Sandra: Can he do the toilet light as well?
+
+## b10 | 2026-05-28T14:00 | Zoom | Salt Road pre-production
+0:04 Mireille: Hi hi. I have only forty minutes, then I am on a plane.
+0:11 You: Quick then. Locations.
+0:14 Jonah: Lighthouse is confirmed for six days, from the eighth of September. The keeper's cottage is a no, they've got nesting birds.
+0:27 Mireille: Nesting birds. In September?
+0:31 Jonah: That's what the trust said. I think they just don't like us.
+0:37 You: Can we build the cottage inside, on the stage?
+0:42 Jonah: Fourteen grand for the set. We have nine.
+0:48 Mireille: Then I cut the kitchen scene. It was too long anyway.
+0:55 You: Really? Okay. That helps.
+0:59 Jonah: The boy, Theo, he's only allowed four hours a day because he's eleven. So everything with him is mornings.
+1:11 Mireille: And he cannot swim. His mother told me yesterday.
+1:17 You: He falls in the harbour on page thirty!
+1:21 Mireille: Yes. We need a double.
+1:25 Jonah: I'll ring the stunt people. Insurance will want a diver in the water as well.
+1:34 You: Camera, are we on the Alexa or the Venice?
+1:39 Jonah: Venice 2. The rental house does us a deal, and it's better in the dark.
+1:48 Mireille: Good. I love the dark. Goodbye, I go to my plane.
+
+## b11 | 2026-08-26T16:30 | Slack | Postgres upgrade huddle
+0:02 Anneke: Can you lot see my terminal?
+0:06 You: Yep. Bit small.
+0:09 Anneke: Better? Okay. So we're going from Postgres 13 to 16, and the replica on 16.3 is already caught up.
+0:21 Rafi: Which extensions break?
+0:24 Anneke: Only PostGIS, it needs 3.4. Everything else came up clean.
+0:32 You: How long are we offline for?
+0:36 Anneke: I did a rehearsal last night on the copy, nineteen minutes. I'd tell people an hour.
+0:46 Rafi: And if it goes wrong?
+0:49 Anneke: The old primary stays untouched for a week, we just point the app back at it.
+0:58 You: Nice. When do we do it?
+1:02 Anneke: Sunday the sixth, five in the morning. Don't all cheer at once.
+1:09 Rafi: One thing, the nightly report job has max_connections hard-coded at 400, that'll need changing. It's in reports/etl_night.py.
+1:22 You: I didn't know we still ran that.
+1:25 Rafi: Nobody does. I only know because it woke me up.
+1:31 Anneke: Put it on the runbook. Ticket's OPS-918.
+1:37 You: I'll warn customer support, they're always last to hear.
+
+## b12 | 2026-10-21T11:15 | Slack | -
+0:03 You: Hey. Coffee first or the crash first?
+0:08 Leila: Crash. It's only on Android 12, and only if you rotate the phone while the camera is open.
+0:18 You: That's very specific.
+0:21 Leila: Eight percent of users, weirdly. They all scan receipts sideways.
+0:29 Bram: Apple rejected us again too. They say the delete account button is too hard to find.
+0:39 You: It's in settings.
+0:41 Bram: It's in settings, under privacy, under data, under more.
+0:48 You: Okay, that is a bit hidden. Put it on the first settings page.
+0:55 Bram: Half a day. I'll resubmit tonight as build 7.2.1.
+1:02 Leila: Do we hold the Android one for the same date?
+1:07 You: No, ship it. Roll it out to ten percent first and watch for two days.
+1:15 Leila: Cool. And the dark theme, the designer wants to push that to January.
+1:23 You: Is it not finished?
+1:25 Leila: The charts are unreadable in it, black on dark grey. She cried a little.
+1:33 You: January's fine. Tell her it's fine.
+1:37 Bram: My kid has chickenpox by the way so I might vanish at three.
+
+## b13 | 2026-11-04T16:15 | Teams | Parents' evening and cover
+0:05 Fiona: Before we start, whoever parked across the gate, the bins lorry can't get out.
+0:14 You: That's me. Sorry. Carry on, I'll go in a sec.
+0:20 Graham: Parents' evening. We had sixty percent turn up last time, which is, well, it's poor.
+0:31 Fiona: Could we do half of them as video calls?
+0:36 Graham: The maths lot tried that, and they had ninety percent. Nobody has to find a babysitter.
+0:46 You: Let's do that for everyone then, and keep one evening in the hall for those who want it.
+0:55 Fiona: Fine by me. The hall smells of paint anyway.
+1:01 Graham: Chemistry. Mr Novak goes on paternity leave on the first of December, and we have not found a supply teacher.
+1:13 You: Can the physics people hold it for a month?
+1:18 Fiona: Two of them can do years seven and eight. Nobody can do the exam class.
+1:27 Graham: There's a retired chap, Colin Marsh, he did it for us in 2023. He was deaf as a post but the results were great.
+1:39 You: Ring him.
+1:41 Graham: And the boiler in C block, it's twelve degrees in there. They're sitting in coats.
+1:50 Fiona: The part's been ordered since half term. I'll chase.
+
+## b14 | 2026-09-29T12:45 | Zoom | -
+0:04 Shirin: I'm on my lunch so if I chew, I chew.
+0:10 You: Go ahead. Flu clinics?
+0:14 Shirin: First batch came yesterday, nine hundred doses. We need about two thousand.
+0:23 Paul: The rest is promised for the twelfth. Promised in quotes.
+0:30 You: So over sixty-fives first, and the pregnant ladies.
+0:36 Shirin: Yes, and the staff, please. Half of reception was off last winter.
+0:45 Paul: We had a scare with the vaccine fridge at the weekend. A cleaner unplugged it to do the floor.
+0:56 You: Did we lose anything?
+0:59 Paul: Everything in it was binned. About two thousand six hundred pounds' worth of shingles and MMR.
+1:10 Shirin: I put a lock over the socket now. And a very rude sign.
+1:17 You: Does insurance cover that?
+1:20 Paul: There's an excess of a thousand, so, partly.
+1:27 You: Okay. The new doctor, did she sign?
+1:31 Shirin: Dr Haddad, yes. Three days a week from the second of November. She speaks Arabic, which will help a lot.
+1:43 Paul: And the car park people want to put a machine in. Two pounds an hour.
+1:51 You: Absolutely not. People come here ill.
+
+## b15 | 2026-11-12T10:30 | Google Meet | Gala wash-up and lottery bid
+0:05 Bea: Hiya. Just us three?
+0:08 You: Just us. The gala. How bad is it?
+0:13 Bea: We sold a hundred and forty tickets out of two hundred, and the auction made nine thousand.
+0:23 Ollie: After costs we're six thousand up. Last time it was fifteen.
+0:31 You: The hotel was too expensive, wasn't it.
+0:35 Ollie: The hotel was half of everything. I'd use the church hall next year, it's practically free.
+0:45 Bea: No bar licence there, mind.
+0:49 You: We can get a temporary one. Okay. The lottery bid.
+0:55 Ollie: Due on the thirtieth, noon. They want three years of accounts and a safeguarding policy that's less than a year old.
+1:07 Bea: Ours is from 2024.
+1:10 You: I'll rewrite it this week, it needs the online bit anyway.
+1:17 Bea: And they want evidence. Like, does it work, do the kids actually stay on with the instruments.
+1:26 Ollie: Seven in ten are still playing after two years. I've got that from the survey.
+1:35 You: That's brilliant, lead with that.
+1:39 Bea: Also we need a home for the piano by Christmas, the warehouse is being sold.
+1:48 Ollie: Not my flat.
+
+## b16 | 2026-06-25T17:00 | Google Meet | -
+0:06 Tamsin: Hello! You're frozen. No, there you go.
+0:12 You: Hello both. So this is option C, with the kitchen facing the garden.
+0:20 Rupert: I like it more than I thought I would.
+0:25 Tamsin: Where would my mother sleep?
+0:29 You: Ground floor, here, with her own shower. No stairs at all.
+0:36 Tamsin: Oh, that's good. She had the fall in March, so.
+0:42 Rupert: And the big tree?
+0:45 You: The oak is protected, we can't touch it or dig within about nine metres. So the extension bends round it.
+0:57 Rupert: What's the damage? Money wise.
+1:01 You: Two hundred and sixty thousand, plus VAT, and I'd keep ten percent back for surprises.
+1:11 Rupert: Hm. We said two twenty.
+1:15 You: If you keep the old garage instead of rebuilding it, that's thirty thousand off.
+1:23 Tamsin: Keep the garage. It's full of his canoes anyway.
+1:29 You: Planning takes about eight weeks once it's in. The neighbour at number nine may object to the side window.
+1:40 Rupert: He objects to everything. He objected to our cat.
+1:46 You: Frosted glass would shut him up. I'll send drawings on Monday.
+
+## b17 | 2026-11-18T15:30 | Zoom | Edit review
+0:04 Saoirse: I've watched it twice and I cried twice, same place.
+0:11 You: The farmer?
+0:13 Saoirse: The farmer. Don't touch the farmer.
+0:17 Kofi: It's a hundred and eighteen minutes and the broadcaster wants ninety.
+0:25 You: Which means half an hour has to go somewhere.
+0:30 Kofi: The whole wind farm section, for me. It's pretty but it says nothing.
+0:38 Saoirse: Agreed, sadly. The drone shots cost a fortune.
+0:44 You: Music. We can't use the folk song, the family that owns it said no.
+0:52 Saoirse: Oh no. That's the end of the film.
+0:56 Kofi: I can ask Elin to write something close. Not too close.
+1:03 You: She's good and she's cheap, do that.
+1:08 Kofi: Subtitles are a mess, by the way. The Welsh is out by two seconds from the forty minute mark.
+1:18 You: Is that the frame rate?
+1:21 Kofi: Probably. The export was at 25 and the captions were timed at 23.976.
+1:31 Saoirse: The festival cut-off is the fifth of December. We can send them a rough version with a note.
+1:41 You: Let's do that. And sleep in January.
+
+## b18 | 2026-08-04T09:00 | Teams | Partners' catch-up
+0:05 Imogen: Is it only me or is it boiling in there?
+0:10 You: The air con's off until the landlord answers his phone.
+0:17 Imogen: Lovely. Trainees then. We had ninety applications for two places.
+0:25 Desmond: I've read about thirty and I want to lie down.
+0:31 You: Let's interview eight, in the week of the seventeenth.
+0:38 Imogen: Good. The bigger problem is unpaid invoices. A hundred and ninety thousand, and a third of that is one client.
+0:50 Desmond: Brackenridge.
+0:52 You: We stop work for them until they've paid something. I'll make the call, I've known him for years.
+1:02 Desmond: He'll say the cheque's in the post.
+1:06 Imogen: The indemnity insurance renewal, the quote is up by a fifth, because of the Palmer claim.
+1:16 You: Get two more quotes. We've got until the end of September.
+1:23 Desmond: And Sheila retires in October. Thirty-four years on that front desk.
+1:32 Imogen: I want to do a proper dinner, not sandwiches.
+1:37 You: A proper dinner, yes. And a present she'd actually like, she hates clocks.
+1:45 Desmond: Then that's my clock idea gone.
+
+## b19 | 2026-10-13T10:00 | Google Meet | Harbour Lane opening
+0:04 Nadia: So the licence came through! Alcohol until eleven, and midnight on weekends.
+0:13 You: Finally. That took, what, five months?
+0:18 Greg: Builders say the kitchen floor has to come up again, the drain slopes the wrong way.
+0:27 Nadia: The wrong way. How.
+0:30 Greg: I don't know how. It's ten days.
+0:34 You: So we're not opening on the thirtieth.
+0:38 Greg: We're not. Fourteenth of November is safe.
+0:43 Nadia: I've got two hundred people invited for the thirtieth. I'll have to write to all of them.
+0:52 You: Write today, before they book trains. The menu, how was the tasting?
+0:59 Nadia: The lamb was beautiful. The aubergine was like eating a sofa.
+1:07 Greg: Harsh, but yes. Chef's doing it again with miso.
+1:13 You: We need at least four vegan mains, by the way, I promised that to the landlord's daughter.
+1:22 Nadia: Is that in the lease?
+1:24 You: Basically.
+1:26 Greg: Till system, I went for Lightspeed. The one at the other place dies whenever the wifi does.
+1:36 Nadia: Good riddance.
+
+## b20 | 2026-07-03T19:00 | Zoom | -
+0:05 Walter: Is the little light meant to be green?
+0:10 You: Yes Dad, green's good. Is Josie there?
+0:14 Josie: I'm here, I'm in the van.
+0:18 Walter: I want to stop at Christmas. I'm seventy-one, my knees have had it.
+0:27 You: You said that last year.
+0:30 Walter: I mean it this time. Your mother's booked Portugal.
+0:36 Josie: So who runs the workshop? Because I can do the selling but I can't run a lathe.
+0:45 Walter: Ewan. He's been with me for twelve years, he's better than I am.
+0:53 You: Would he want a share of the company?
+0:57 Walter: He's asked. I thought fifteen percent, after two years if he stays.
+1:05 Josie: I'm fine with that. Are you fine with that?
+1:10 You: I think so. We should get it written down properly, not on the back of a catalogue.
+1:19 Josie: The other thing is oak. The sawmill's shutting, the one in Hexley, so we've got to find another by autumn.
+1:30 Walter: There's a fellow in Denmark. Lovely boards. Slow as anything.
+1:37 You: Get a price from him anyway. And the website, the orders from there are bigger than the shop now.
+1:47 Josie: Told you. Two years ago I told you.
+
+## b21 | 2026-05-17T18:00 | Google Meet | सोसाइटी की मासिक बैठक
+0:04 रमेश: नमस्ते जी, सबको आवाज़ आ रही है?
+0:09 You: आ रही है। शर्मा जी का माइक बंद है शायद।
+0:15 सुनीता: पहले पानी की बात कर लेते हैं। तीसरी मंज़िल से ऊपर सुबह नल में कुछ आता ही नहीं।
+0:26 रमेश: मोटर पुरानी हो गई है, प्लंबर कह रहा था बदलनी पड़ेगी। अड़तीस हज़ार का खर्च है।
+0:38 You: इतना? दो और जगह से दाम पूछ लेते हैं।
+0:45 सुनीता: पूछ लीजिए, लेकिन जून से पहले हो जाना चाहिए।
+0:52 रमेश: दूसरी बात, लिफ्ट का सालाना करार इस महीने खत्म हो रहा है।
+1:01 You: वही कंपनी रखेंगे?
+1:04 रमेश: नहीं, पिछली बार बंदा तीन दिन बाद आया था, जब मिश्रा जी की माताजी अंदर फँस गई थीं।
+1:16 सुनीता: हाँ, वो तो हद हो गई थी।
+1:21 You: तो नई कंपनी देखते हैं। मैं दो से बात करूँगा।
+1:28 सुनीता: और जिन सात घरों ने छह महीने से मेंटेनेंस नहीं दिया, उनका क्या?
+1:38 रमेश: पहले नोटिस दे दो, फिर भी न दें तो क्लब हाउस बंद उनके लिए।
+1:48 You: ठीक है, नोटिस मैं बना देता हूँ।
+1:53 सुनीता: और हाँ, छत पर कपड़े सुखाने वाला झगड़ा अगली बार।
+
+## b22 | 2026-10-02T20:30 | Zoom | -
+0:03 गोपाल: अरे भाई, फोन सीधा पकड़ो, छत दिख रही है।
+0:10 You: हाँ चाचा, अब ठीक है? दिवाली की तैयारी पर बात करनी थी।
+0:18 गोपाल: पिछली बार काजू कतली दो दिन पहले ही खत्म हो गई थी, लोग खाली हाथ लौटे।
+0:29 कविता: इस बार चार सौ किलो बनाएँगे। लेकिन काजू का भाव देखा है?
+0:38 You: नौ सौ चालीस हो गया है थोक में।
+0:44 गोपाल: तो डिब्बे का दाम पचास रुपये बढ़ाना पड़ेगा।
+0:51 कविता: ग्राहक मान जाएँगे, बस घी में मिलावट मत करना, उसी पर नाम चलता है।
+1:01 गोपाल: मिलावट! हमारे यहाँ? साठ साल हो गए।
+1:07 You: अच्छा सुनो, दो कारीगर गाँव जा रहे हैं शादी में, बीस तारीख को।
+1:17 गोपाल: अरे, यही टाइम मिला था?
+1:21 कविता: मेरे मायके से महेश आ जाएगा, उसको बर्फी आती है।
+1:29 You: और शहर के दफ़्तरों से जो ऑर्डर आए हैं, एक कंपनी को ग्यारह सौ डिब्बे चाहिए।
+1:40 गोपाल: एडवांस लिए बिना हाथ मत लगाना। पिछले साल वाला अभी तक नहीं दिया।
+1:50 कविता: आधा पैसा पहले। मैं लिखकर भेज दूँगी।
+
+## b23 | 2026-07-15T14:30 | Teams | विद्यालय स्टाफ बैठक
+0:05 मीनाक्षी: सब आ गए? तिवारी सर को भी जोड़ लो।
+0:12 You: जोड़ दिया। शुरू करें?
+0:16 मीनाक्षी: पाँचवीं कक्षा के बच्चे पढ़ते समय अटक रहे हैं, आधे बच्चे एक पूरा वाक्य नहीं पढ़ पाते।
+0:28 तिवारी: घर पर कोई पढ़ाने वाला नहीं है, क्या करें।
+0:34 You: सुबह की प्रार्थना के बाद बीस मिनट सिर्फ कहानी की किताब, कैसा रहेगा?
+0:44 मीनाक्षी: अच्छा है। अगले सोमवार से शुरू करते हैं।
+0:50 तिवारी: मध्याह्न भोजन की शिकायत है। दाल में कंकड़ निकला, एक बच्चे का दाँत हिल गया।
+1:02 You: अरे! रसोई वाली दीदी से किसने बात की?
+1:08 तिवारी: मैंने की। कह रही थीं कि बोरी ही खराब आई थी, राशन वाले की गलती है।
+1:19 मीनाक्षी: तो उसे लिखकर शिकायत दो, और फोटो लगाओ।
+1:26 You: पंद्रह अगस्त का नाटक कौन करा रहा है?
+1:32 मीनाक्षी: रुखसाना मैडम। झाँसी की रानी वाला, घोड़ा भी चाहिए उन्हें।
+1:41 तिवारी: घोड़ा! साइकिल दे दो।
+1:45 You: लड़कियों का शौचालय अभी भी बंद है, वो पहले ठीक हो। तीन लड़कियाँ इसी वजह से नहीं आ रहीं।
+1:57 मीनाक्षी: सही बात। मिस्त्री कल आएगा।
+
+## b24 | 2026-08-20T11:00 | Google Meet | -
+0:04 अनवर: डॉक्टर साहब आ रहे हैं, दो मिनट।
+0:09 You: ठीक है, तब तक आप बताइए, गाँव में क्या हाल है?
+0:15 अनवर: डेंगू के छब्बीस मामले हो गए इस हफ्ते, पिछले हफ्ते नौ थे।
+0:25 पुष्पा: नाले के पास वाली बस्ती से सबसे ज़्यादा हैं। पानी जमा रहता है वहाँ।
+0:35 You: पंचायत ने दवा छिड़कवाई?
+0:39 पुष्पा: एक बार। मशीन खराब है, ऐसा कह रहे हैं।
+0:46 विवेक: माफ़ कीजिए, देर हो गई। जाँच की किट कितनी बची हैं?
+0:54 अनवर: चालीस। चार दिन चलेंगी, बस।
+1:00 विवेक: ज़िला अस्पताल से आज ही दो सौ मँगवाओ, मेरा नाम लिख देना।
+1:09 You: एंबुलेंस का क्या हुआ? परसों फिर रास्ते में खड़ी हो गई थी।
+1:18 अनवर: बैटरी। ड्राइवर धक्का लगाकर लाया, मरीज़ के घरवाले भी उतरे।
+1:28 विवेक: शर्म की बात है। नई बैटरी आज ही लो, बिल मैं पास करूँगा।
+1:38 पुष्पा: और टीकाकरण वाले दिन हमें एक और नर्स चाहिए, अकेले सौ बच्चे नहीं होते।
+1:49 You: रेखा को बुला लेते हैं, वो मान जाएगी।
+
+## b25 | 2026-11-09T09:45 | Zoom | कारखाने की साप्ताहिक बैठक
+0:05 इरफ़ान: सलाम, सब ठीक? मशीन की आवाज़ आ रही होगी पीछे।
+0:12 You: आ रही है, कोई बात नहीं। इस हफ्ते कितने जोड़ी जूते निकले?
+0:20 इरफ़ान: अठारह सौ। लक्ष्य पच्चीस सौ का था।
+0:27 ललिता: बिजली रोज़ तीन घंटे जा रही है, सिलाई वाले बैठे रहते हैं।
+0:36 You: जनरेटर क्यों नहीं चलाते?
+0:40 इरफ़ान: डीज़ल का खर्चा देखो। एक घंटे का चौदह सौ।
+0:48 ललिता: रात की पाली कर लें? रात में लाइट रहती है।
+0:55 You: कारीगरों से पूछ लो, औरतों के लिए गाड़ी का इंतज़ाम भी करना होगा।
+1:05 इरफ़ान: पूछता हूँ। और कानपुर वाला चमड़ा इस बार बहुत सख्त आया है, मोड़ते ही फट जाता है।
+1:17 You: वापस भेज दो पूरा।
+1:20 ललिता: सब नहीं, आधा इस्तेमाल हो गया है।
+1:26 You: अच्छा, तो बचा हुआ लौटाओ और पैसे काटो।
+1:33 इरफ़ान: जर्मनी वाले खरीदार छब्बीस को आ रहे हैं कारखाना देखने।
+1:42 You: तब तक आग बुझाने वाले सिलेंडर भरवा लो, पिछली बार इसी पर टोका था उन्होंने।
+1:53 ललिता: और सलीम के हाथ में चोट लगी है, दस दिन की छुट्टी दे दी है।
+
+## b26 | 2026-06-10T16:00 | Teams | संस्था की समीक्षा बैठक
+0:04 शबनम: मेरी आवाज़ कट रही है क्या?
+0:08 You: थोड़ी सी, पर समझ आ रहा है।
+0:13 शबनम: ठीक। तो सिलाई केंद्र में इस बार बावन महिलाएँ हैं, पिछली बार इकतीस थीं।
+0:24 नितिन: बहुत बढ़िया। मशीनें कितनी हैं?
+0:29 शबनम: बीस, और उनमें से चार खराब। दो-दो औरतें एक मशीन पर बैठती हैं।
+0:39 You: एक बैंक ने पुरानी मशीनें देने का वादा किया था ना?
+0:46 नितिन: किया था, पर चिट्ठी का जवाब नहीं आया। मैं खुद जाऊँगा बुधवार को।
+0:56 शबनम: एक और बात, कई औरतें दोपहर में नहीं आ पातीं क्योंकि छोटे बच्चे साथ होते हैं।
+1:07 You: वहीं एक कमरे में झूलाघर बना दें?
+1:13 शबनम: बन सकता है। एक दीदी रखनी होगी, छह हज़ार महीना।
+1:22 नितिन: विदेशी चंदे वाला खाता अभी भी अटका है, कागज़ दिल्ली में पड़े हैं।
+1:32 You: उसके बिना सितंबर के बाद तनख्वाह मुश्किल है।
+1:39 शबनम: पता है। मैं रात को सोती नहीं इसी चक्कर में।
+1:47 नितिन: मेले में हमारे थैले खूब बिके, तेईस हज़ार के।
+1:56 You: वाह, यही सबसे अच्छी खबर है आज की।
+
+## b27 | 2026-09-02T11:30 | Google Meet | Sprint planning
+0:03 Aditi: Haan, awaaz aa rahi hai sabko?
+0:07 You: Aa rahi hai. Rohit, tu camera band kar le, tera net slow hai.
+0:14 Rohit: Theek hai bhai. Toh login wala kaam, OTP late aa raha hai logon ko, kabhi kabhi do minute lag jaate hain.
+0:26 Aditi: SMS provider ki problem hai. Unka Mumbai wala route down tha kal.
+0:35 You: Toh provider badal dete hain?
+0:39 Rohit: Badal sakte hain, lekin DLT registration phir se karna padega, das din ka chakkar.
+0:49 You: Das din... theek hai, abhi WhatsApp pe code bhejne ka option daal do.
+0:58 Aditi: Done, main le leti hoon. Ticket APP-341 hai.
+1:05 Rohit: Aur ek cheez, search page bahut heavy ho gaya hai, saat second mein khulta hai.
+1:14 You: Saat second! Itna kya load kar rahe hain?
+1:19 Rohit: Saare product ki photo full size mein aa rahi hai. Chhoti karke bhejni chahiye.
+1:28 You: Kar do yaar, yeh toh aaj hi.
+1:32 Aditi: Naya intern Monday se aa raha hai, Kunal. Laptop ready nahi hai uska.
+1:41 You: Main IT ko bolta hoon. Tab tak mera purana wala de do.
+1:48 Rohit: Purana wala? Usme toh battery phool gayi hai!
+
+## b28 | 2026-05-11T08:00 | Teams | -
+0:04 Balwinder: Sat sri akaal ji, good morning.
+0:08 You: Good morning paaji. Nagpur wali gaadi pahunchi?
+0:14 Balwinder: Kahan ji. Border pe khadi hai, e-way bill ki date nikal gayi.
+0:24 Sameer: Maine bola tha raat ko hi renew kar do.
+0:30 You: Chhodo, ab kya karna hai?
+0:34 Sameer: Fine bharna padega, barah hazaar ke aas paas. Main online kar deta hoon.
+0:44 Balwinder: Aur driver bechara bhookha baitha hai, uske paas cash nahi hai.
+0:52 You: Usko do hazaar UPI karo abhi.
+0:57 Sameer: Tyre ka bhi dekhna hai, 4471 ke peeche ke dono ghis gaye hain. Barish se pehle badalna zaroori hai.
+1:09 You: Kitne ka padega?
+1:12 Balwinder: Jodi chauvan hazaar. Retread karwa lo toh bees mein ho jayega.
+1:21 You: Nahi, naye lo. Safety pe kanjoosi nahi.
+1:28 Sameer: Diesel card ka hisaab bhi gadbad hai, April mein ek gaadi ne do baar tanki bharwayi ek hi din.
+1:40 You: Kaunsi gaadi?
+1:43 Sameer: Harpreet wali. Main usse baat karun ya aap?
+1:49 You: Main karunga, aaram se. Purana aadmi hai.
+
+## b29 | 2026-08-30T19:30 | Zoom | Society committee call
+0:05 Neelam: Hello hello, sab log mute pe kyun hain?
+0:10 You: Main hoon Neelam ji. Baaki log aa rahe hain.
+0:16 Farhan: Main bhi hoon. Pehle parking, warna raat ho jayegi.
+0:23 Neelam: Visitor ki gaadi roz mere slot mein hoti hai. Roz!
+0:31 Farhan: Sticker system laga dete hain. Jiske paas sticker nahi, uski gaadi lock.
+0:40 You: Lock karne se ladai hogi. Pehle hafte sirf warning do.
+0:49 Neelam: Theek hai, ek hafta. Uske baad lock.
+0:55 Farhan: Guard wali baat. Raat ko do baje main aaya, dono so rahe the.
+1:05 You: Dono?
+1:07 Farhan: Dono. Gate khula hua. Koi bhi ghus jaata.
+1:14 Neelam: Agency ko bol do, banda badle ya contract khatam.
+1:22 You: Main kal phone karta hoon. Ganpati ka chanda kitna hua?
+1:30 Neelam: Ab tak chhiyasath hazaar. Mandap wala assi maang raha hai.
+1:39 Farhan: Chhota mandap le lo, garden mein waise bhi kutton ka kabza hai.
+1:48 You: Haha. Kutton ke liye bhi meeting karni padegi.
+1:54 Neelam: Nahi, please. Pichhli baar do ghante lage the us par.
+
+## b30 | 2026-10-28T15:00 | Google Meet | -
+0:04 Tanvi: Suno, rating 4.4 se 3.9 ho gayi hai ek mahine mein.
+0:13 You: Kyun? Khaana toh wahi hai.
+0:17 Tanvi: Reviews padhe maine. Sab likh rahe hain biryani thandi pahunchi.
+0:26 Jatin: Packing ka chakkar hai. Naye dabbe patle hain, garmi rukti nahi.
+0:35 You: Kisne change kiye?
+0:38 Jatin: Maine, do rupaye bachane ke liye. Galti ho gayi.
+0:45 You: Koi baat nahi, purane wale wapas mangao.
+0:51 Tanvi: Aur Sunday ko hum teen baar 'closed' dikhe app pe, jabki khula tha.
+1:01 Jatin: Tablet hang ho jaata hai. Naya lena padega.
+1:08 You: Le lo. Commission ki baat hui unse?
+1:14 Tanvi: Haan, woh chhabbis percent se neeche nahi aa rahe. Bees maanga tha maine.
+1:25 You: Toh apna direct order shuru karte hain, Instagram se.
+1:32 Jatin: Delivery kaun karega?
+1:35 You: Do ladke rakh lo shaam ke liye, saat se gyarah.
+1:43 Tanvi: Theek. Aur paneer wala supplier Friday se chhutti pe hai, backup chahiye.
+1:53 Jatin: Mere mohalle mein ek dairy hai, baat karta hoon.
+
+## b31 | 2026-11-23T12:00 | Zoom | Shaadi shoots planning
+0:04 Mehul: Bhai teen shaadi hain ek hi hafte mein, main mar jaunga.
+0:12 You: Nahi marega. Ek ek karke. Udaipur wali pehle.
+0:19 Zoya: Udaipur mein palace walon ne drone mana kar diya. Paas mein airport hai.
+0:29 Mehul: Toh upar se shot kaise lenge?
+0:33 Zoya: Saamne wale hotel ki terrace se, lamba lens lagake.
+0:41 You: Smart. Permission le lena hotel se.
+0:46 Mehul: Pichhli baar card corrupt hua tha, pheron ka aadha footage ud gaya. Is baar har camera mein do card.
+0:58 You: Haan, aur raat ko hi hard disk pe copy. Koi bahana nahi.
+1:06 Zoya: Dulhan ke papa ne abhi tak advance nahi bheja, pachattar hazaar.
+1:15 You: Main aaj message karta hoon, pyaar se.
+1:21 Mehul: Album kab tak dena hai unko?
+1:25 Zoya: Valentine's se pehle bola hai maine. Teaser dus din mein.
+1:34 Mehul: Dus din! Editor toh ek hi hai, aur uski khud ki shaadi hai December mein.
+1:45 You: Kya? Kisne bataya? Chalo, freelancer dhoondhte hain.
+1:52 Zoya: Meri ek dost hai, Ahmedabad mein, achha kaam karti hai.
+
+## b32 | 2026-07-28T21:00 | Google Meet | Dukaan ka hisaab
+0:05 Suresh: Beta, yeh button kahan dabana hai?
+0:10 You: Ho gaya papa, aap dikh rahe ho. Ritu bhi hai.
+0:17 Ritu: GST ka notice aaya hai, papa ne drawer mein rakh diya tha do hafte se.
+0:28 Suresh: Mujhe laga bijli ka bill hai.
+0:33 You: Kya likha hai usme?
+0:36 Ritu: March ki return mein aath lakh ka farak hai. Jawab paanch August tak dena hai.
+0:48 You: CA uncle ko abhi WhatsApp karo photo.
+0:54 Ritu: Kar diya. Godown ki baat bhi karni hai, neeche paani aa gaya tha, sattar than kharab.
+1:06 Suresh: Cotton tha woh. Silk upar tha, bhagwan ka shukar.
+1:13 You: Rack lagwate hain, zameen pe kuch nahi rakhenge ab se.
+1:21 Ritu: Surat wale naya maal udhaar pe de rahe hain, nabbe din ka time.
+1:31 Suresh: Udhaar nahi lena. Tumhare dada ne bhi nahi liya kabhi.
+1:39 You: Papa, nabbe din mein toh bik jayega. Thoda le lete hain, paanch lakh tak.
+1:49 Suresh: Theek hai. Lekin meri zimmedari nahi.
+1:55 Ritu: Aur Chhotu ki salary badhao, woh doosri dukaan dekh raha hai.
+
+# questions
+para | what was the root cause of monday's downtime | b01@0:24
+para | how many patients skipped their appointments? | b02@0:58
+para | which equipment gives wrong numbers | b02@1:35
+para | whats plan b if the weather is bad | b03@1:42
+para | which pupils have serious allergies | b03@1:18
+para | how much extra do people earn for weekend shifts? | b04@1:20, b04@1:26
+para | what's the structural problem with the big roof window | b05@0:13
+para | why doesn't the disabled access meet the rules? | b05@0:57
+para | how long can the food bank survive on its savings | b06@0:25
+para | is demand for food parcels growing | b06@1:03
+para | why is one of the restaurants short of cooks? | b07@0:34
+para | whats the lowest figure our side would settle for | b08@1:13
+para | is somebody stealing our stock | b09@1:15
+para | what are we dropping from the script to save money? | b10@0:48
+para | why can't the child actor film in the afternoon | b10@0:59
+para | what's our escape route if the migration fails | b11@0:49
+para | why did the app store turn us down | b12@0:29
+para | why did online parent meetings get better attendance? | b13@0:36
+para | which classrooms are freezing | b13@1:41
+para | value of the spoiled medicine | b14@0:59
+para | proof that our music lessons have a lasting effect | b15@1:26
+para | where does the elderly parent's bedroom go? | b16@0:29
+para | who refused us the rights to the closing tune | b17@0:44
+para | who owes the firm the most money | b18@0:50, b18@0:38
+para | what pushed back the launch of the new place? | b19@0:18
+para | when does dad plan to retire | b20@0:18
+para | बकाया न चुकाने वालों पर क्या कार्रवाई होगी? | b21@1:38
+para | छुट्टी पर गए कारीगरों का काम कौन संभालेगा | b22@1:21
+para | छात्राओं की गैरहाज़िरी का कारण क्या है? | b23@1:45
+para | बीमारी किस इलाके में फैली है | b24@0:25
+para | उत्पादन लक्ष्य से पीछे क्यों है? | b25@0:27
+para | माँएँ क्लास क्यों छोड़ देती हैं | b26@0:56
+para | फंड न आया तो किसका भुगतान रुकेगा? | b26@1:32
+para | verification message der se kyun pahunchta hai | b27@0:26
+para | truck raaste mein kyun atka hua hai? | b28@0:14
+para | chowkidar apni duty theek se kar rahe hain kya | b29@0:55, b29@1:07
+para | customers naraaz kyun hain | b30@0:17
+para | hawa se shooting ki ijazat kyun nahi mili? | b31@0:19
+para | flood mein kitna stock barbaad hua | b32@0:54
+para | kaunsa karamchari naukri chhod sakta hai | b32@1:55
+cross | why are we dropping the elevator company | b21@1:04
+cross | wholesale price of cashews | b22@0:38
+cross | what's the plan for kids who can't read properly? | b23@0:34
+cross | why did the ambulance break down | b24@1:18
+cross | what did the german buyers complain about last time? | b25@1:42
+cross | what would a creche worker cost per month | b26@1:13
+cross | office wale order mein kitne dabbe chahiye | b22@1:29
+cross | saleem ko kitne din ki chhutti mili | b25@1:53
+cross | why can't we just switch sms provider? | b27@0:39
+cross | how big is the penalty for the stuck truck | b28@0:34
+cross | how long do visitors get warnings before we clamp their cars | b29@0:40, b29@0:49
+cross | why was the biryani arriving cold? | b30@0:26
+cross | how much does the bride's father still owe us | b31@1:06
+cross | how many days credit is the surat supplier giving | b32@1:21
+cross | ड्राइवर को कितने पैसे भेजने हैं? | b28@0:52
+cross | शाम की डिलीवरी के लिए कितने लड़के रखने हैं | b30@1:35
+cross | मरीज़ों को अपॉइंटमेंट की याद कब दिलानी है? | b02@1:13
+cross | डेयरी को कितने ढक्कन कब तक चाहिए | b04@1:01
+cross | केमिस्ट्री पढ़ाने के लिए किस रिटायर्ड टीचर को बुला सकते हैं? | b13@1:27
+cross | फेस्टिवल में फिल्म भेजने की आखिरी तारीख क्या है? | b17@1:31
+cross | नया रेस्टोरेंट अब कब खुलेगा | b19@0:38
+cross | harriet ka husband trip pe kyun nahi aa sakta | b03@1:08
+cross | doosri party ne kitne paise offer kiye? | b08@1:02
+cross | padosi ko khidki se dikkat ho to kya karenge | b16@1:46
+cross | sheila kitne saal se front desk pe hai | b18@1:23
+en | when was the forklift inspection due? | b04@1:31
+en | how much for the new exhaust | b06@0:51
+en | why did we lose a point in the hygiene inspection | b07@1:01
+en | which bay do the pallets go missing from? | b09@1:28, b09@1:15
+en | what percent of users get the android crash | b12@0:21
+en | how many days a week will Dr Haddad work? | b14@1:31
+en | when is the lottery bid due | b15@0:55
+en | how near the oak can we dig | b16@0:45
+en | how many applications did we get for the trainee places? | b18@0:17
+en | what percent would ewan get if he stays | b20@0:57
+hi | लिफ्ट का करार कब खत्म हो रहा है? | b21@0:52
+hi | डिब्बे का दाम कितना बढ़ाना है | b22@0:44
+hi | झाँसी की रानी वाला नाटक कौन करा रहा है? | b23@1:32
+hi | इस हफ्ते डेंगू के कितने मामले आए | b24@0:15
+hi | टीकाकरण वाले दिन कितनी नर्स और चाहिए? | b24@1:38
+hi | जर्मनी वाले खरीदार कब आ रहे हैं | b25@1:33
+hi | मेले में थैले कितने के बिके? | b26@1:47
+hi | सिलाई केंद्र में कितनी महिलाएँ हैं | b26@0:13
+hinglish | naya intern kab se aa raha hai | b27@1:32
+hinglish | naye tyre ki jodi kitne ki hai? | b28@1:12
+hinglish | bina sticker wali gaadi ka kya hoga | b29@0:31
+hinglish | commission kitne percent pe ruka hai | b30@1:14
+hinglish | paneer wala supplier kab se chhutti pe hai? | b30@1:43
+hinglish | editor ki shaadi kab hai | b31@1:34
+hinglish | gst notice ka jawab kab tak dena hai | b32@0:36
+dev | what is PAY-2207 | b01@1:28
+dev | cert-manager version | b01@0:53
+dev | current drawing revision | b05@1:38
+dev | postgis version for the upgrade? | b11@0:24
+dev | where is max_connections hardcoded | b11@1:09
+dev | build 7.2.1 | b12@0:55
+dev | captions 23.976 | b17@1:21
+dev | who has APP-341 | b27@0:58
+none | when is the next fire drill at the school? | -
+none | did the forklift driver renew his licence | -
+none | OPS-1042 status | -
+none | सोसाइटी में बिजली किस दिन बंद रहेगी? | -
+none | गर्मी की छुट्टियाँ कब से शुरू हैं | -
+none | society gym ka timing kya hai | -
+none | truck ka insurance kab expire ho raha hai? | -
+none | what colour are we painting the reading room | -
+none | who donated the prizes for the auction? | -
+none | wifi password for the new restaurant | -
+none | what salary did dr haddad ask for | -
+none | which hotel are we staying at for the leeds trip? | -

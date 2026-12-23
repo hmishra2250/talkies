@@ -304,3 +304,20 @@ def test_chat_agrees_to_the_cli_and_meeting_it_was_shown(monkeypatch, capsys) ->
 def test_chat_refuses_a_meeting_number_of_zero(monkeypatch, capsys) -> None:
     code, sent, out = run(monkeypatch, capsys, ["chat", "--meeting", "0", "--clear"], {})
     assert code == 2 and sent == [] and "--meeting" in out.err
+
+
+def test_pause_and_resume_say_what_is_captured(monkeypatch, capsys) -> None:
+    code, sent, out = run(
+        monkeypatch, capsys, ["pause"], {"ok": True, "paused": True, "recorded": 754.2}
+    )
+    assert code == 0 and sent == [{"command": "pause"}]
+    assert out.out == "Paused at 12:34. Nothing is captured until `talkies resume`.\n"
+    code, sent, out = run(
+        monkeypatch, capsys, ["resume"], {"ok": True, "paused": False, "recorded": 754.2}
+    )
+    assert code == 0 and sent == [{"command": "resume"}]
+    assert out.out == "Recording again, from 12:34.\n"
+    code, _sent, out = run(
+        monkeypatch, capsys, ["pause"], {"ok": False, "error": "Nothing is being recorded"}
+    )
+    assert code == 1 and "Nothing is being recorded" in out.err

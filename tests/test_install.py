@@ -209,7 +209,7 @@ def test_install_builds_the_window_before_talkies_opens_it(monkeypatch, tmp_path
     monkeypatch.setattr(
         "talkies.macos_window.available", lambda retry=False: order.append("window")
     )
-    monkeypatch.setattr("talkies.systap.available", lambda retry=False: order.append("systap"))
+    monkeypatch.setattr("talkies.systap.prepare", lambda retry=False: order.append("systap"))
     monkeypatch.setattr(
         "talkies.macos_notify.available", lambda retry=False: order.append("notifications")
     )

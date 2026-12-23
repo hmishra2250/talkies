@@ -1,0 +1,10 @@
+# Proposes newer versions of the actions the workflows pin, together and once a month.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]

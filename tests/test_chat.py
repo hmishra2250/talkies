@@ -927,7 +927,7 @@ def test_a_live_chat_stops_when_its_saved_meeting_is_made_private(
     assert result["ok"] is False and "private" in str(result["error"])
     # A turn still on its way to the CLI is refused at the gate.
     cli.hang = None
-    gate = instance._chat_gate(recording, str(recording.chat_thread))
+    gate = instance._chat_gate(recording, str(recording.chat_thread), lambda: None)
     with pytest.raises(ValueError, match="private"):
         gate(lambda: None)
 

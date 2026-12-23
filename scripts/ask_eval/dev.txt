@@ -1,0 +1,265 @@
+// The half the search was built against. heldout.txt is the half it was not.
+
+## d01 | 2026-08-04 10:00 | Zoom | Lantern weekly
+0:04 You: Morning all, can everyone hear me?
+0:09 Priya: Yes, loud and clear.
+0:31 Priya: So, status on Lantern. Testing is nearly done and I'm fairly happy with it.
+0:58 You: Great. What's left before customers see it?
+1:22 Priya: Two bugs in the import screen, and the help pages.
+1:49 Tom: I can take the help pages, I'll have a draft by Thursday.
+2:35 Priya: Then the release goes live on Monday the seventeenth.
+3:10 You: That's a week later than we told the board.
+3:24 Priya: I know. The audit log took longer than anyone thought.
+4:40 Tom: Do we need a status page banner for that morning?
+4:52 You: Yes, a small one, nothing alarming.
+6:15 Tom: On pricing, are we keeping the free tier?
+6:31 You: We keep it, but capped at three seats.
+7:20 Priya: And the annual plan is twenty percent off, same as before.
+9:02 You: Fine. Anything else? No? Thanks everyone.
+
+## d02 | 2026-08-18 10:00 | Zoom | Lantern weekly
+0:06 You: Okay, so, Monday happened.
+0:20 Priya: It did, and it mostly went fine.
+0:44 Tom: Signups were four hundred on the first day, which is double the beta.
+1:30 Priya: The bad part was the outage. Logins were down for forty minutes around noon.
+2:05 You: Do we know why?
+2:18 Priya: The certificate on the login service had expired and nobody was watching it.
+3:02 Tom: I've put a reminder in the calendar, but we should automate it.
+3:40 You: Tom, can you own that? Automatic renewal, before the end of the month.
+3:51 Tom: Yes, mine.
+5:12 Priya: Support had about sixty tickets, mostly people who couldn't find the export button.
+6:01 You: So we move the export button to the top bar.
+7:33 Tom: One customer asked for an invoice in euros.
+7:45 You: Not this quarter.
+8:10 Priya: Okay, back to work then.
+
+## d03 | 2026-08-25 15:30 | Google Meet | Hiring sync
+0:03 Neha: Hi, sorry, I was on another call.
+0:15 You: No problem. Where are we with the designer role?
+0:40 Neha: Nine people applied, I'd talk to three of them.
+1:12 Neha: The strongest is the one from the travel company, her portfolio is lovely.
+1:55 You: What is she asking for?
+2:06 Neha: Twenty eight lakhs, and we had set aside twenty five.
+2:50 You: I'd stretch to twenty seven if she can start in October.
+3:22 Neha: I'll ask. She has a two month notice period.
+4:15 You: And the backend opening?
+4:28 Neha: Still nothing good. The agency sent people who had never been on call.
+5:36 You: Let's stop using that agency and ask the team for referrals.
+6:10 Neha: Then the referral bonus should go up. It's fifty thousand now.
+6:25 You: Make it one lakh, paid after three months.
+7:44 Neha: Done. I'll write to everyone tomorrow.
+
+## d04 | 2026-09-02 11:00 | Teams | Rent and facilities
+0:08 Farah: Shall we start with the office?
+0:19 You: Please.
+0:42 Farah: The landlord wants eight percent more from January.
+1:15 You: That's a lot. What do we pay now?
+1:28 Farah: Three lakh forty a month, including parking.
+2:20 You: Did you look at the other building, the one near the station?
+2:41 Farah: I did. It's cheaper, but the lift is always broken and there is no generator.
+3:33 You: Then let's stay, and offer him five percent for a three year lock in.
+4:05 Farah: He may take that. I'll call him on Friday.
+5:20 Farah: The coffee machine is also dying, by the way.
+5:31 You: Buy a new one, anything under forty thousand is fine, you don't need to ask me.
+6:48 Farah: And fire drill on the ninth, everyone has to come down.
+7:15 You: Put it in the calendar please.
+
+## d05 | 2026-09-09 16:00 | Zoom | Platform design review
+0:05 Marcus: Okay, sharing my screen. Can you see the diagram?
+0:22 You: Yes.
+0:41 Marcus: So this is the queue worker. It's in Python now and it can't keep up past two thousand jobs a minute.
+1:20 Lena: What are the options?
+1:33 Marcus: Rewrite it in Go or in Rust. I tried a small version of both.
+2:10 Marcus: The Go one took me two days and does nine thousand a minute.
+2:44 Lena: And Rust?
+2:51 Marcus: Faster, but only you and I can read it, so I would not go there.
+3:30 You: Agreed, let's do it in Go then.
+4:12 Lena: The audio part has to stay in C++ though, the codec library only has C++ headers.
+4:50 Marcus: Right, we call it through a small wrapper.
+5:35 You: What about node.js for the dashboard API?
+5:49 Lena: Node.js 18 is out of support, we have to be on 22 before December.
+6:40 Marcus: And CI takes forty minutes, which is silly. Half of it is the browser tests.
+7:12 Lena: I'll split the CI job in two and cache the browsers.
+8:20 You: Who reviews the PR for the worker?
+8:29 Marcus: Lena, and I want Dev from the QA team to try to break it.
+9:41 You: Let's go over the migration next week.
+
+## d06 | 2026-09-16 16:00 | Zoom | Platform design review
+0:07 Marcus: Quick update on the worker. It's running next to the old one on staging.
+0:35 Lena: Any difference in the output?
+0:44 Marcus: One. The retry-count header was missing, I fixed it in worker-v2.
+1:30 You: What are we doing about the database?
+1:48 Lena: Postgres 14 to 17. I'd do it on a Sunday night, it needs about twenty minutes of downtime.
+2:25 You: Can we not do it without downtime?
+2:40 Lena: We can with logical replication, but it's a week of work to save twenty minutes.
+3:18 You: Then take the twenty minutes. Tell support first.
+4:02 Marcus: The desktop client, by the way. The Windows people want to stay on C#.
+4:21 Lena: On .NET 6? That's end of life.
+4:33 Marcus: They'll move to .NET 8 as part of it.
+5:50 You: TypeScript for the browser extension?
+5:58 Lena: Yes. Plain JS was a mistake, half the bugs were undefined somewhere.
+7:05 Marcus: The access tokens live too long. Thirty days.
+7:16 You: Make it one hour with a refresh token.
+8:30 Lena: I'll write that up in auth-service, there's an open ticket, AUTH-212.
+
+## d07 | 2026-09-23 12:00 | Slack | ML and UX catch-up
+0:06 Ines: Hello! So I wanted to walk you through the study.
+0:28 Ines: We watched eight people use the search page. Six of them never noticed the filters.
+1:05 You: Oh no.
+1:14 Ines: So from the UX side, the filters should be open the first time, then remember what you did.
+2:02 Dev: And from the ML side, the ranking model is a bit better, up two points, but it's slow.
+2:30 You: How slow?
+2:36 Dev: Three hundred milliseconds on the CPU. We could shrink it to eight bits, that gets us to ninety.
+3:25 You: Do that. Do we lose much?
+3:34 Dev: Half a point. Nobody would notice.
+4:48 Ines: One more thing on UX, the red on the error text fails the contrast check.
+5:10 You: Use the darker red from the style guide.
+6:22 Dev: Also our AI budget, the labelling vendor wants to be paid upfront.
+6:40 You: Half now, half when we've checked the labels.
+7:55 Dev: OK, I'll tell them.
+
+## d08 | 2026-10-05 09:30 | Google Meet | -
+0:04 Them: Good morning, thanks for making the time.
+0:16 You: Of course. How has the first month been?
+0:35 Them: Honestly good. My team likes it. The nurses pick it up in an afternoon.
+1:10 Them: What worries us is where the recordings are kept.
+1:24 You: On your own machines. Nothing is uploaded unless you turn that on.
+2:03 Them: Our legal people will want that in writing.
+2:12 You: I'll send you a letter this week.
+3:05 Them: And we would need forty more licences if the second clinic joins.
+3:22 You: At that size I can do nine hundred a seat instead of twelve hundred.
+3:58 Them: Okay. The decision is with our finance head, she is back on the twentieth.
+5:15 Them: One complaint, it doesn't understand the names of medicines.
+5:33 You: You can add those to the dictionary, I'll send you a list to start from.
+6:40 Them: Lovely. Talk soon.
+
+## d09 | 2026-10-12 18:00 | Zoom | साप्ताहिक बैठक
+0:05 You: नमस्ते, सब लोग आ गए?
+0:12 Ritu: हाँ जी, सब हैं।
+0:40 Ritu: पहले बजट की बात कर लेते हैं। इस महीने हमने चार लाख खर्च किए, सीमा पाँच लाख की थी।
+1:25 You: अच्छा है। विज्ञापन पर कितना गया?
+1:38 Ritu: विज्ञापन पर डेढ़ लाख, और बाकी यात्रा और छपाई पर।
+2:30 Ajay: दिल्ली वाला ग्राहक कह रहा है कि उसे माल देर से मिला।
+2:55 You: देरी क्यों हुई?
+3:04 Ajay: गोदाम में ट्रक दो दिन खड़ा रहा, कागज़ पूरे नहीं थे।
+3:50 You: आगे से कागज़ एक दिन पहले तैयार रखो, और ग्राहक को दस प्रतिशत छूट दे दो।
+4:44 Ritu: नई वेबसाइट की लॉन्च की तारीख पंद्रह नवंबर तय हुई है।
+5:20 Ajay: तस्वीरें अभी बाकी हैं, वो मैं शुक्रवार तक दे दूँगा।
+6:35 You: ठीक है, अगली बैठक सोमवार को।
+
+## d10 | 2026-10-19 18:00 | Zoom | साप्ताहिक बैठक
+0:06 Ritu: आज मुझे जल्दी जाना है, तो छोटा रखते हैं।
+0:30 You: ठीक है। वेबसाइट कहाँ तक पहुँची?
+0:44 Ajay: तस्वीरें दे दी हैं, लेकिन भुगतान वाला पन्ना टूट रहा है।
+1:20 Ritu: इसलिए लॉन्च अब तीस नवंबर को होगा, पंद्रह को नहीं।
+2:05 You: किसकी ज़िम्मेदारी है भुगतान वाला पन्ना?
+2:16 Ritu: सुनील की, वो बैंक से बात कर रहा है।
+3:10 Ajay: दो नए लोग चाहिए गोदाम में, त्योहार का समय है।
+3:28 You: रख लो, लेकिन तीन महीने के अनुबंध पर।
+4:40 Ritu: दफ़्तर की छुट्टी दिवाली पर चार दिन की रहेगी।
+5:15 You: सबको लिखकर बता देना।
+
+## d11 | 2026-10-26 17:00 | Google Meet | Festive campaign
+0:05 Karan: Haan bhai, sun pa rahe ho?
+0:14 You: Haan, bolo.
+0:33 Karan: Toh campaign ka plan yeh hai ki hum pehle Instagram pe jaayenge, phir WhatsApp.
+1:10 You: Budget kitna rakha hai?
+1:21 Karan: Total do lakh, usme se aadha influencers ko jaayega.
+2:15 Meera: Influencers ki list maine bana li hai, paanch log hain.
+2:48 You: Unka contract kaun dekh raha hai?
+2:57 Meera: Contract Rohan dekh raha hai, kal tak sign ho jaana chahiye.
+3:40 Karan: Ek dikkat hai, video ka editing abhi tak nahi hua.
+4:05 You: Kab tak ho jaayega?
+4:13 Karan: Budhwar tak, editor beemar tha.
+5:02 Meera: Aur coupon code DIWALI20 rakhenge, bees percent off.
+6:10 You: Theek hai, lekin sirf naye customers ke liye.
+
+## d12 | 2026-11-03 14:00 | Zoom | Vendor payment call
+0:04 Meera: So basically vendor ka payment atka hua hai.
+0:22 You: क्यों, क्या हुआ?
+0:35 Meera: GST number galat tha invoice mein, toh finance ne wapas bhej diya.
+1:15 Karan: मैंने vendor को बोल दिया है, वो नया invoice कल भेजेंगे।
+1:50 You: कितने पैसे बाकी हैं?
+2:02 Meera: Total पैंतीस हज़ार, aur uske upar late fee.
+2:40 You: Late fee hum nahi denge, galti unki thi.
+3:21 Karan: ठीक है, मैं उनसे बात करता हूँ। अगले vendor का contract भी renew करना है, December में.
+4:10 Meera: Printing ka kaam ab Sharma ji ke paas jaayega, unka rate kam hai.
+
+## d13 | 2026-11-10 10:00 | Zoom | Lantern weekly
+0:05 You: Right, what's new?
+0:18 Priya: The mobile app. Apple rejected it, because the delete account button was missing.
+0:55 Tom: I've added it, and sent it back to them last night.
+1:30 You: How long does it usually take?
+1:38 Tom: Two days, if they don't find something else.
+2:25 Priya: Churn went up a bit in October, four percent to five and a half.
+2:58 You: Why are they leaving?
+3:09 Priya: Most said it was too expensive for small teams, a few went to a competitor.
+3:50 You: What if we made a plan for five people or fewer, at fifteen dollars?
+4:12 Priya: I'd try it for one quarter and see.
+5:30 Tom: The reminder for the certificates is automatic now, by the way.
+6:18 You: I'm away from the twentieth to the twenty seventh, Priya is in charge.
+7:40 Priya: Please leave me your notes on the investor update.
+
+## d14 | 2026-11-19 11:00 | Teams | Board preparation
+0:06 Helen: I've read the draft. The numbers are fine, the story isn't.
+0:31 You: Go on.
+0:40 Helen: You open with features. They want to know when you stop losing money.
+1:12 You: On the current plan, that's next June.
+1:35 Helen: Then say that on page one.
+2:20 Helen: How much runway is left?
+2:27 You: Fourteen months, if we hire nobody else.
+3:15 Helen: And if you raise?
+3:24 You: We'd look for three million, in the spring.
+4:30 Helen: I would drop the slide about Germany. You haven't got anyone there yet.
+4:51 You: Agreed, it goes to the appendix.
+6:02 Helen: Send me the next version by Wednesday night, I fly on Thursday.
+
+# questions
+en | What day does the Lantern release go live? | d01@2:35
+en | how many seats on the free tier | d01@6:31
+en | Why was there an outage after the release? | d02@2:18
+en | What did we decide about the export button? | d02@6:01
+en | How much is the referral bonus now? | d03@6:25, d03@6:10
+en | What did the landlord ask for? | d04@0:42
+en | Who is reviewing the worker PR? | d05@8:29
+en | why did apple reject the app | d13@0:18
+en | What did Helen say about the slide on Germany? | d14@4:30
+dev | What did we say about C++? | d05@4:12
+dev | Go or Rust? | d05@1:33, d05@3:30, d05@2:10
+dev | are we writing the worker in go | d05@3:30, d05@2:10
+dev | node.js version | d05@5:49
+dev | what's happening with C# | d06@4:02
+dev | .NET upgrade | d06@4:33, d06@4:21
+dev | Why is CI slow? | d05@6:40
+dev | JS vs TypeScript for the extension | d06@5:58
+dev | AUTH-212 | d06@8:30
+dev | anything from the UX study? | d07@1:14, d07@0:28
+dev | what is wrong with the retry-count header | d06@0:44
+hi | लॉन्च की तारीख क्या है? | d09@4:44, d10@1:20
+hi | ग्राहक को कितनी छूट दी? | d09@3:50
+hi | भुगतान वाला पन्ना कौन ठीक कर रहा है? | d10@2:16, d10@2:05
+hi | दिवाली पर कितने दिन की छुट्टी है? | d10@4:40
+hi | वेंडर का पेमेंट क्यों अटका है? | d12@0:04, d12@0:35
+hinglish | influencers ka contract kaun dekh raha hai? | d11@2:57
+hinglish | video editing kab tak hogi | d11@4:13, d11@3:40
+hinglish | vendor ka payment kyun ruka hai? | d12@0:04, d12@0:35
+hinglish | website ka launch kab hai? | d10@1:20, d09@4:44
+hinglish | late fee kaun dega | d12@2:40
+hinglish | godaam mein kitne log chahiye | d10@3:10
+para | When will we ship? | d01@2:35
+para | what salary does the design candidate want | d03@2:06
+para | How much are we spending on the office each month? | d04@1:28
+para | When do we become profitable? | d14@1:12
+para | How long until we run out of cash? | d14@2:27
+para | why are customers cancelling | d13@3:09
+para | who is covering while I'm on holiday? | d13@6:18
+para | Is patient data stored in the cloud? | d08@1:24
+para | what discount did I offer the clinic | d08@3:22
+para | kitna paisa marketing pe laga | d09@1:38, d11@1:21
+none | What did we decide about the Android widget? | -
+none | When is the company offsite? | -
+none | Who won the Kubernetes argument? | -
+none | how much do we pay for the parking garage downtown | -
+none | क्या हमने नई गाड़ी खरीदी? | -
+none | intern ka stipend kitna hai? | -
+none | What is the dental insurance limit? | -

@@ -94,7 +94,7 @@ function pageSubtitle() {
   }
   if (S.page === "notes") return S.notes?.length ? `${fmt(S.notes.length)} ${plural(S.notes.length, "note")}` : "";
   if (S.page === "meetings") {
-    if (S.live?.active) return "Recording";
+    if (S.live?.active) return S.live.paused ? "Paused" : "Recording";
     return S.meetings?.length ? `${fmt(S.meetings.length)} ${plural(S.meetings.length, "meeting")}` : "";
   }
   return "";
@@ -265,6 +265,11 @@ function renderStatus() {
     const long = service.mode === "note" || service.mode === "meeting";
     title = service.mode === "note" ? "Recording a voice note" : service.mode === "meeting" ? "Recording a meeting" : "Listening";
     detail = long ? "Stop to save it" : "Let go to paste";
+    if (service.paused) {
+      state = "busy"; // a grey dot, in the native windows too: the microphone is off
+      title = service.mode === "note" ? "Voice note paused" : "Meeting paused";
+      detail = "Nothing is being recorded";
+    }
   } else if (service.busy) {
     state = "busy";
     title = "Transcribing";
@@ -297,6 +302,12 @@ function renderBanner() {
   } else if (missing.length) {
     const names = missing.map(([key]) => PERMISSION_LABELS[key]?.[0] || key).join(" and ");
     html = `<span>Talkies needs ${esc(names)} to hear the talk key and paste.</span><a class="btn pri" href="x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility">Open Settings</a>`;
+  } else if (service.call_unrecorded && S.page !== "meetings" && S.page !== "live") {
+    // The offer on the pill hides itself; here it stays for as long as the call does. Those two
+    // pages say it themselves.
+    html = `<span>${esc(service.call_unrecorded.app)} call in progress, not recorded.</span><button type="button" class="btn pri" data-action="mtg-start">Record</button>`;
+  } else if (service.update?.waiting) {
+    html = `<span>An update to Talkies is installed. ${UPDATE_WAITS}.</span>`;
   }
   nodes.banner.hidden = !html;
   nodes.banner.dataset.tone = tone;

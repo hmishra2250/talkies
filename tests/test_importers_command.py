@@ -52,7 +52,8 @@ def test_the_command_lists_shows_imports_and_undoes(home: Path, no_service, caps
     assert cli.main(["import", "superwhisper"]) == 0
     out = capsys.readouterr().out
     assert "kestrel works → Kestrelworks" in out and "Stays behind" in out
-    assert "1 new  (--also transforms)" in out
+    assert "3 new  (--also modes)" in out and "2 new  (--also modes,apps)" in out
+    assert "your words leave this computer" in " ".join(out.split())
     assert "talkies import superwhisper --apply" in out
     assert TranscriptStore().recent(5) == [] and load_config().replacements == {}
     assert no_service == []  # looking asks the service for nothing
@@ -61,7 +62,7 @@ def test_the_command_lists_shows_imports_and_undoes(home: Path, no_service, caps
     assert "2 words, 2 replacements, 1 snippet, 2 styles, 2 dictations, 1 meeting." in (
         capsys.readouterr().out
     )
-    assert "Haiku" not in load_config().named_transforms  # left out unless asked for
+    assert load_config().modes == {}  # left out unless asked for
     assert len(TranscriptStore().recent(9)) == 3
 
     assert cli.main(["import", "superwhisper", "--apply"]) == 0
@@ -82,8 +83,8 @@ def test_kinds_and_a_folder_can_be_named(home: Path, tmp_path: Path, no_service,
     assert cli.main(["import", "superwhisper", *where, "--apply", "--only", "words"]) == 0
     assert no_service[-1]["folder"] == str(tmp_path / "old mac")
     assert no_service[-1]["kinds"] == ["words"]
-    assert cli.main(["import", "superwhisper", *where, "--apply", "--also", "transforms"]) == 0
-    assert "Haiku" in load_config().named_transforms
+    assert cli.main(["import", "superwhisper", *where, "--apply", "--also", "modes"]) == 0
+    assert "Haiku" in load_config().modes
     capsys.readouterr()
     assert cli.main(["import", "superwhisper", *where, "--only", "scripts"]) == 1
     assert "No such kind: scripts" in capsys.readouterr().err
@@ -200,6 +201,26 @@ def test_the_service_refuses_to_remove_what_it_is_working_on(
     monkeypatch.setattr(instance, "_drop_meeting_chat", lambda row: dropped.append(row["id"]) or [])
     assert instance.handle({**request, "action": "undo"})["ok"]
     assert dropped == [meeting["id"]] and instance._deleting == set()
+
+
+def test_the_service_picks_no_mode_brought_over_and_lets_go_of_one_taken_out(
+    home: Path, tmp_path: Path, monkeypatch
+) -> None:
+    instance = service(tmp_path, monkeypatch)
+    profiles.superwhisper(home / "superwhisper")
+    request = {"command": "import", "app": "superwhisper"}
+    done = instance.handle({**request, "action": "apply", "kinds": ["modes"]})
+    assert done["added"]["modes"] == 3 and "Haiku" in instance.config.modes
+    assert instance.modes.picked == "" and instance.config.behavior.default_mode == "Everyday"
+
+    instance.modes.picked = "Voice to text"
+    instance.set_option("default_mode", "Haiku")
+    done = instance.handle({**request, "action": "undo"})
+    assert done["removed"]["settings"] == 3 and done["kept"] == 0
+    assert instance.config.modes == load_config().modes == {}
+    assert instance.modes.picked == ""
+    assert instance.config.behavior.default_mode == "Everyday"
+    assert load_config().behavior.default_mode == "Everyday"
 
 
 def test_the_window_asks_the_same_and_never_names_a_folder(

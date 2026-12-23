@@ -8,6 +8,8 @@ import io
 import json
 import os
 import subprocess
+import sys
+import textwrap
 import threading
 from pathlib import Path
 from types import SimpleNamespace
@@ -122,7 +124,7 @@ class NoWait(threading.Event):
         return self.is_set()
 
 
-def test_the_watch_looks_after_a_few_seconds_and_when_the_focus_leaves() -> None:
+def test_the_watch_reports_a_fix_that_stands_and_when_the_focus_leaves() -> None:
     field = FakeField(f"Hi. {PASTED}")
     field.script = {2: f"Hi. {PASTED.replace('kriya', 'Priya')}"}
     seen: list[str] = []
@@ -139,9 +141,9 @@ def test_the_watch_looks_after_a_few_seconds_and_when_the_focus_leaves() -> None
         return True
 
     field.focused = leave_at_poll_6
-    field_watch.watch(field, PASTED, seen.append, NoWait(), clock=Clock(), first_look=3)
+    field_watch.watch(field, PASTED, seen.append, NoWait(), clock=Clock())
     assert seen == [
-        "ask Priya about the zephyr in build",  # the look a few seconds in
+        "ask Priya about the zephyr in build",  # once it has stood for two looks
         "ask Priya about the Zephyrine build",  # and once more as the focus left
     ]
 
@@ -149,14 +151,17 @@ def test_the_watch_looks_after_a_few_seconds_and_when_the_focus_leaves() -> None
 def test_the_watch_ends_at_its_time_limit_and_reports_nothing_unchanged() -> None:
     field = FakeField(f"Hi. {PASTED}")
     seen: list[str] = []
-    field_watch.watch(field, PASTED, seen.append, NoWait(), clock=Clock(), seconds=10)
-    assert seen == [] and field.polls == 10
+    ended = field_watch.watch(field, PASTED, seen.append, NoWait(), clock=Clock(), seconds=10)
+    assert seen == [] and field.polls == 10 and ended == field_watch.UNCHANGED
 
 
 def test_a_watch_whose_field_lacks_the_dictation_reads_once_and_stops() -> None:
     field = FakeField("a field that doesn't hold it")
-    field_watch.watch(field, PASTED, lambda _region: None, NoWait(), clock=Clock())
-    assert field.reads == 1 and field.polls == 0
+    ended = field_watch.watch(field, PASTED, lambda _region: None, NoWait(), clock=Clock())
+    assert field.reads == 1 and field.polls == 0 and ended == field_watch.NOT_THERE
+    field.value = None  # a password field, or an app that doesn't say
+    ended = field_watch.watch(field, PASTED, lambda _region: None, NoWait(), clock=Clock())
+    assert ended == field_watch.UNREADABLE
 
 
 def test_stopping_the_watch_looks_once_more() -> None:
@@ -172,6 +177,102 @@ def test_stopping_the_watch_looks_once_more() -> None:
     field.focused = focused
     field_watch.watch(field, PASTED, seen.append, stop, clock=Clock())
     assert seen == ["ask Priya about the zephyr in build"]
+
+
+# --- in a terminal ------------------------------------------------------------------------------
+
+SAID = (
+    "look at the worker that reads jobs from radish and tell me why it stops after the first "
+    "failure instead of trying the next job"
+)
+ABOVE = "● Done. The tests pass now.\n\n"
+
+
+def framed(text: str) -> str:
+    """A coding agent's input box, 60 columns wide."""
+
+    lines = textwrap.wrap(text, 54) or [""]
+    body = "".join(f"│ {'>' if i == 0 else ' '} {line:<54} │\n" for i, line in enumerate(lines))
+    return f"╭{'─' * 58}╮\n{body}╰{'─' * 58}╯\n  ? for shortcuts\n"
+
+
+def sent(text: str, answer: str = "✻ Thinking…") -> str:
+    return "> " + "\n  ".join(textwrap.wrap(text, 56)) + f"\n\n{answer}\n\n" + framed("")
+
+
+def watched(said: str, *screens: tuple[int, str]) -> tuple[list[str], str]:
+    """What the watch reports for a screen that looks like this from each second on."""
+
+    class Screen(FakeField):
+        now = 0.0
+
+        def read(self) -> str:
+            return [screen for at, screen in screens if self.now >= at][-1]
+
+    class Seconds(threading.Event):
+        def wait(self, timeout=None) -> bool:
+            field.now += timeout or 0
+            return False
+
+    field, seen = Screen(""), []
+    ended = field_watch.watch(field, said, seen.append, Seconds(), clock=lambda: field.now)
+    return seen, ended
+
+
+@pytest.mark.parametrize("said", [SAID, "restart radish and run the tests"])
+def test_a_fix_in_an_agents_box_is_seen_though_the_message_was_sent(said: str) -> None:
+    fixed = said.replace("radish", "redis")
+    seen, ended = watched(
+        said,
+        (0, ABOVE + framed(said)),
+        (8, ABOVE + framed(said.replace("radish", "r"))),  # being typed
+        (9, ABOVE + framed(fixed)),
+        (11, ABOVE + sent(fixed)),
+        (20, ABOVE + sent(fixed, "● It stops because the error is raised. " * 20)),
+    )
+    assert seen == [fixed] and ended == field_watch.CHANGED
+
+
+def test_a_fix_sent_a_second_later_is_still_seen() -> None:
+    fixed = SAID.replace("radish", "redis")
+    seen, _ = watched(
+        SAID, (0, ABOVE + framed(SAID)), (3, ABOVE + framed(fixed)), (4, framed("") + "$ ")
+    )
+    assert seen == [fixed]
+
+
+@pytest.mark.parametrize(
+    "screens",
+    [
+        [(3, sent(SAID))],
+        [(3, framed(SAID + " and then commit it")), (9, sent(SAID + " and then commit it"))],
+        [(3, framed("")), (6, framed("what is left to do on the importer"))],
+    ],
+    ids=["sent", "more typed", "cleared"],
+)
+def test_a_dictation_left_as_it_was_is_no_fix(screens) -> None:
+    seen, ended = watched(SAID, (0, ABOVE + framed(SAID)), *((t, ABOVE + s) for t, s in screens))
+    assert seen == [] and ended == field_watch.UNCHANGED
+
+
+def test_a_long_scrollback_is_read_from_its_end(monkeypatch) -> None:
+    from talkies import context
+
+    text = "x" * 500_000 + f" {PASTED}"
+    values = {"count": len(text), "secure": False}
+    monkeypatch.setattr(context, "_secure", lambda _: False)
+    monkeypatch.setattr(context, "_get", lambda _, name: values.get(name))
+    monkeypatch.setattr(context, "_piece", lambda _, start, length: text[start : start + length])
+    monkeypatch.setattr(context, "selected_range", lambda _: (len(text), 0))
+    monkeypatch.setitem(
+        sys.modules,
+        "ApplicationServices",
+        SimpleNamespace(kAXNumberOfCharactersAttribute="count", kAXValueAttribute="value"),
+    )
+    field = object.__new__(context.MacField)
+    field._element = object()
+    assert field.read().endswith(PASTED) and len(field.read()) == context.VALUE_LIMIT
+    assert field.cursor() == context.VALUE_LIMIT
 
 
 # --- the service -------------------------------------------------------------------------------
@@ -241,6 +342,20 @@ def test_a_fix_in_the_app_is_offered_and_kept_until_answered(tmp_path: Path, mon
     )
     assert left["suggestions"] == [] and instance.handle({"command": "status"})["learned"] == 0
     assert instance.store.get(transcript_id)["text"] == PASTED
+
+
+def test_only_how_a_fix_was_left_is_offered_and_the_log_says_why_not(
+    tmp_path: Path, monkeypatch, caplog
+) -> None:
+    instance, _watched, _notes = _learning_service(tmp_path, monkeypatch, None)
+    first = PASTED.replace("kriya", "Pryia")
+    instance._learn_from_edit(PASTED, first, 7, "Terminal")
+    instance._learn_from_edit(PASTED, PASTED.replace("kriya", "Priya"), 7, "Terminal")
+    assert [item["written"] for item in instance._learned] == ["Priya"]
+    with caplog.at_level("INFO", logger="talkies"):
+        instance._learn_from_edit(PASTED, PASTED.replace("build", "bird"), 8, "Terminal")
+    (line,) = [r.getMessage() for r in caplog.records if "Fixed in the app" in r.getMessage()]
+    assert line == "Fixed in the app: 0 new suggestion(s); not offered: an everyday word (1)"
 
 
 def test_the_same_fix_twice_is_suggested_once(tmp_path: Path, monkeypatch) -> None:
@@ -340,7 +455,9 @@ def test_linux_watch_hands_the_helper_the_dictation_and_reads_its_regions(monkey
 
     class Process:
         stdin = written
-        stdout = io.StringIO('{"region": "ask Priya about the zephyr in build"}\nnoise\n')
+        stdout = io.StringIO(
+            '{"region": "ask Priya about the zephyr in build"}\nnoise\n{"ended": "changed"}\n'
+        )
 
         def wait(self, timeout=None):
             return 0
@@ -350,7 +467,10 @@ def test_linux_watch_hands_the_helper_the_dictation_and_reads_its_regions(monkey
 
     stop = threading.Event()
     regions: list[str] = []
-    linux_context.watch_edits(PASTED, regions.append, stop, popen=lambda *_a, **_k: Process())
+    ended = linux_context.watch_edits(
+        PASTED, regions.append, stop, popen=lambda *_a, **_k: Process()
+    )
+    assert ended == "changed"
     assert regions == ["ask Priya about the zephyr in build"]
     assert json.loads(written.getvalue().splitlines()[0]) == {"pasted": PASTED, "pid": None}
     assert stop.is_set()
@@ -381,7 +501,8 @@ def test_the_helpers_watch_reports_fixes_as_json_lines(monkeypatch) -> None:
     finally:
         os.close(write_end)
     assert [json.loads(line) for line in out.getvalue().splitlines()] == [
-        {"region": "ask Priya about the zephyr in build"}
+        {"region": "ask Priya about the zephyr in build"},
+        {"ended": "changed"},
     ]
 
 

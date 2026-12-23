@@ -32,6 +32,17 @@ async function sendJson(path, method, body) {
   );
 }
 
+// A file's own bytes, as the browser reads them: never the whole of it in memory.
+async function sendFile(path, file) {
+  return readResponse(
+    await fetch(path, {
+      method: "PUT",
+      headers: keyHeaders({ Accept: "application/json", "Content-Type": "application/octet-stream" }),
+      body: file,
+    }),
+  );
+}
+
 async function readResponse(response) {
   let payload;
   try {

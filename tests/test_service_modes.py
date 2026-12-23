@@ -4,6 +4,7 @@ it, picking one for the next, their shortcuts, and the window's page and the ter
 from __future__ import annotations
 
 import json
+from concurrent.futures import Future
 from pathlib import Path
 from urllib.error import HTTPError
 
@@ -16,6 +17,8 @@ from test_web_app import NODE, run_page
 from talkies import cli, modes, speech_model
 from talkies.config import config_dir, load_config
 from talkies.dashboard import start_dashboard
+from talkies.project_folder import FrontProject
+from talkies.project_terms import Name, Project
 from talkies.service_modes import ServiceModes
 from talkies.writeup import command_prompt
 
@@ -215,6 +218,107 @@ def test_a_modes_rewrite_that_is_no_edit_is_held_back(talkies, monkeypatch) -> N
     assert record["proposed"] == "We ship on Friday the 14th." and record["guard"]
 
 
+ASKS = "Answer my question in two sentences."  # nothing to compare the answer with
+ANSWER = "On Friday the 14th, as Priya said."  # as an edit, it adds a day, a number and a name
+
+
+def _rewrite(instance, done: dict) -> dict:
+    return json.loads(instance.store.get(done["transcript_id"])["metadata_json"])["transform"]
+
+
+def test_what_a_rewrite_writes_is_guessed_until_the_user_says(talkies, monkeypatch) -> None:
+    asked = _model(monkeypatch, ANSWER)
+    _set(talkies, "Ask", instruction=ASKS)
+    done = _dictate(talkies, dictation_mode="Ask")
+    assert done["text"] == ANSWER and _rewrite(talkies, done)["guessed"] == "new"
+    assert "writes" not in _rewrite(talkies, done)
+
+    _set(talkies, "Ask", writes="edit")  # the guess was wrong: checked like any other edit
+    held = _dictate(talkies, dictation_mode="Ask")
+    assert held["text"] == CLEAN and _rewrite(talkies, held)["proposed"] == ANSWER
+    assert _rewrite(talkies, held)["writes"] == "edit" and "guessed" not in _rewrite(talkies, held)
+
+    _set(talkies, "Tidy", instruction="Fix the grammar")
+    assert _dictate(talkies, dictation_mode="Tidy")["text"] == CLEAN
+    _set(talkies, "Tidy", writes="new")
+    new = _dictate(talkies, dictation_mode="Tidy")
+    assert new["text"] == ANSWER and "guessed" not in _rewrite(talkies, new)  # the user knows
+    assert len(asked) == 4
+
+
+def test_without_the_check_nothing_is_called_a_guess(talkies, monkeypatch) -> None:
+    _model(monkeypatch, ANSWER)
+    talkies.config.behavior.check_edits = False
+    _set(talkies, "Ask", instruction=ASKS)
+    assert "guessed" not in _rewrite(talkies, _dictate(talkies, dictation_mode="Ask"))
+
+
+def test_rewrite_again_checks_the_same_way(talkies, monkeypatch) -> None:
+    """With the user's choice as it is now, or as it was once the mode is gone."""
+
+    _model(monkeypatch, ANSWER)
+    _set(talkies, "Tidy", instruction="Fix the grammar", writes="new")
+    _set(talkies, "Ask", instruction=ASKS, writes="edit")
+    new, held = (_dictate(talkies, dictation_mode=name) for name in ("Tidy", "Ask"))
+    for name in ("", "Tidy", "Ask"):
+        if name:
+            talkies.handle({"command": "remove_mode", "name": name})
+        for done, text in ((new, ANSWER), (held, CLEAN)):
+            request = {"command": "transform_transcript", "transcript_id": done["transcript_id"]}
+            assert talkies.handle({**request, "action": "retry"})["ok"]
+            assert talkies.store.get(done["transcript_id"])["text"] == text
+    assert _rewrite(talkies, new)["writes"] == "new"
+    assert _rewrite(talkies, held)["writes"] == "edit" and _rewrite(talkies, held)["guard"]
+
+
+def test_transcribe_again_asks_no_model_whatever_the_mode_writes(talkies, monkeypatch) -> None:
+    asked = _model(monkeypatch, ANSWER)
+    _set(talkies, "Ask", instruction=ASKS, writes="new")
+    done = _dictate(talkies, dictation_mode="Ask")
+    assert _retry(talkies, done) == CLEAN and len(asked) == 1
+    row = json.loads(talkies.store.get(done["transcript_id"])["metadata_json"])
+    assert "transform" not in row and row["dictation_mode"]["name"] == "Ask"
+
+
+def test_a_choice_stays_and_a_guess_is_never_saved(talkies) -> None:
+    def shown() -> tuple[str, str]:
+        view = talkies.handle({"command": "modes"})["modes"]
+        [mode] = [mode for mode in view if mode["name"] == "Ask"]
+        return mode["writes"], mode["guess"]
+
+    _set(talkies, "Ask", instruction=ASKS)
+    assert shown() == ("", "new") and "writes" not in load_config().modes["Ask"]
+    _set(talkies, "Ask", instruction="Fix the grammar")  # the guess follows the instruction
+    assert shown() == ("", "edit") and "writes" not in load_config().modes["Ask"]
+    _set(talkies, "Ask", writes="new")
+    _set(talkies, "Ask", instruction="Fix the spelling")  # a choice doesn't
+    assert shown() == ("new", "edit") and load_config().modes["Ask"]["writes"] == "new"
+    _set(talkies, "Ask", writes=None)  # Guess again
+    assert shown() == ("", "edit") and "writes" not in load_config().modes["Ask"]
+    refused = _set(talkies, "Ask", writes="poems")
+    assert not refused["ok"] and refused["error"] == "writes: one of edit, new"
+    # Without an instruction there is nothing to have chosen it for.
+    _set(talkies, "Ask", writes="new")
+    _set(talkies, "Ask", instruction="")
+    assert shown() == ("", "") and "writes" not in load_config().modes["Ask"]
+
+
+def test_an_old_config_toml_stays_as_it_was(talkies) -> None:
+    line = '"Ask" = { level = "light", instruction = "Answer my question in two sentences." }\n'
+    path = config_dir() / "config.toml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"[modes]\n{line}")
+    talkies.config.modes = load_config(path).modes
+    assert talkies.config.modes == {"Ask": {"level": "light", "instruction": ASKS}}
+    talkies.handle({"command": "modes"})  # the page, which shows the guess
+    _set(talkies, "Other", level="none")
+    assert load_config(path).modes["Ask"] == {"level": "light", "instruction": ASKS}
+    # By hand, a word that is neither is passed over, and said.
+    table = {"instruction": ASKS, "writes": "poems"}
+    assert modes.from_table("Ask", table).writes == ""
+    assert "not poems" in modes.trouble("Ask", table)
+
+
 def test_history_keeps_an_instruction_once(talkies, monkeypatch) -> None:
     _set(talkies, "Client email", level="light", instruction="Write a short email")
     _model(monkeypatch, "Dear client")
@@ -257,6 +361,39 @@ def test_exact_still_presses_return_when_asked_at_the_end(talkies) -> None:
     talkies.config.behavior.press_enter_command = False
     done = _dictate(talkies, dictation_mode="Exact")
     assert done["text"] == "like git status press enter" and talkies.injector.submitted == 1
+
+
+def test_a_mode_sets_how_code_numbers_and_a_projects_names_are_written(
+    talkies, monkeypatch, tmp_path
+) -> None:
+    names = Project.of(tmp_path, [Name("AuthProvider.tsx", "file", "src/AuthProvider.tsx")])
+    found: Future = Future()
+    found.set_result(FrontProject(names, tmp_path))
+    monkeypatch.setattr(talkies.project_words, "capture", lambda *_: found)
+
+    def said(words: str, mode: str) -> str:
+        talkies.transcriber.transcribe = lambda _path: (words, {"model": "fake"})
+        return _dictate(talkies, "Ghostty", dictation_mode=mode)["text"]
+
+    code, port = "Set snake case user id.", "Use port eighty eighty."
+    name, file = "Open auth provider.tsx.", "Look at file auth provider."
+    # As Settings has them to begin with: code and @ mentions off, numbers and names on.
+    assert said(code, "Everyday") == code and said(port, "Everyday") == "Use port 8080."
+    assert said(name, "Everyday") == "Open AuthProvider.tsx."
+    assert "@" not in said(file, "Everyday")
+
+    assert said(code, "Exact") == "Set user_id." and said(port, "Exact") == "Use port 8080."
+    assert said(name, "Exact") == "Open AuthProvider.tsx." and "@" not in said(file, "Exact")
+    talkies.config.behavior.spoken_numbers = False  # a choice made in Settings holds in Exact
+    assert said(port, "Exact") == port
+
+    _set(talkies, "Agent", spoken_code=True, spoken_numbers=True, file_mentions=True)
+    assert said(code, "Agent") == "Set user_id." and said(port, "Agent") == "Use port 8080."
+    assert said(file, "Agent") == "Look at @src/AuthProvider.tsx."
+    _set(talkies, "Plain", level="exact", spoken_code=False, project_names=False)
+    assert said(code, "Plain") == code and said(name, "Plain") == name
+    saved = load_config().modes
+    assert saved["Agent"]["file_mentions"] is True and saved["Plain"]["project_names"] is False
 
 
 def test_exact_asks_no_model(talkies, monkeypatch) -> None:
@@ -393,6 +530,8 @@ def test_a_modes_shortcut_held_dictates_and_tapped_picks(monkeypatch) -> None:
         def handle(self, request):
             requests.append(request)
             return {"ok": True}
+
+        begin = handle
 
     made: list = []
     monkeypatch.setattr(daemon, "IS_MACOS", False)
@@ -579,7 +718,90 @@ return { first, open: nodes.page.innerHTML };
     assert "You write status updates.\n[Tone]\nPlain words only." in result["open"]
     # Pasted text is never cut by the browser: the service refuses it, and says how long it is.
     row = result["open"].split('data-key="instruction"')[1].split("</textarea>")[0]
-    assert "maxlength" not in row and "but they send your words away" in result["open"]
+    assert "maxlength" not in row
+
+
+@pytest.mark.skipif(NODE is None, reason="node runs the window's script")
+def test_the_page_says_what_the_model_does_and_whose_word_it_is(tmp_path, talkies) -> None:
+    _set(talkies, "Ask", instruction=ASKS)
+    _set(talkies, "Sure", instruction=ASKS, writes="edit")
+    _set(talkies, "Plain", level="light")
+    result = run_page(
+        tmp_path,
+        PAGE.replace("VIEW", json.dumps(talkies.handle({"command": "modes"})))
+        + """
+const row = (name) => modeWritesRow(findMode(name));
+const shown = { guess: row("Ask"), chosen: row("Sure"), none: row("Plain"), exact: row("Exact"),
+  polished: row("Polished") };
+S.settings = { switches: { check_edits: false } };
+shown.off = row("Ask");
+await click({ action: "mode-guess", name: "Sure" });
+await click({ action: "mode-copy", name: "Sure" });
+const sent = H.sent("/api/modes").map((request) => request.body);
+const note = uncheckedNote({ kind: "mode", name: "A <b>", guessed: "new" });
+const quiet = uncheckedNote({ kind: "mode", name: "A", writes: "new" });
+const about = ["none", "light", "settings"].map((level) => modeAbout({ name: "B", level }));
+await click({ action: "mode-show", name: "Ask" });
+return { shown, sent, note, quiet, about, open: S.modeOpen };
+""",
+    )
+    shown = result["shown"]
+    assert '<option value="new" selected>Writes something new</option>' in shown["guess"]
+    assert "Guessed from your instruction" in shown["guess"] and "Guess again" not in shown["guess"]
+    assert '<option value="edit" selected>Edits what I say</option>' in shown["chosen"]
+    assert "Chosen by you" in shown["chosen"] and "Guess again" in shown["chosen"]
+    # Nothing to choose without a rewrite of its own, or with no check to choose for.
+    assert [shown[key] for key in ("none", "exact", "polished", "off")] == [""] * 4
+    guess, copied = result["sent"]
+    assert guess == {"name": "Sure", "fields": {"writes": None}}
+    assert copied["fields"]["writes"] == "edit"
+    assert "this mode writes something new" in result["note"] and "A &lt;b&gt;" in result["note"]
+    assert result["quiet"] == "" and result["open"] == "Ask"
+    assert result["about"] == ["No cleanup", "Light cleanup", "The cleanup in Settings"]
+
+
+@pytest.mark.skipif(NODE is None, reason="node runs the window's script")
+def test_a_modes_switches_have_names_and_all_do_something(tmp_path, talkies) -> None:
+    _set(talkies, "Agent", level="exact", file_mentions=True)
+    _set(talkies, "Plain", level="exact", file_mentions=True, project_names=False)
+    result = run_page(
+        tmp_path,
+        PAGE.replace("VIEW", json.dumps(talkies.handle({"command": "modes"})))
+        + """
+const rows = (name) => modeOwnRows(findMode(name), S.modes);
+return { agent: rows("Agent").join(""), plain: rows("Plain").join("") };
+""",
+    )
+    for key in ("spoken_code", "spoken_numbers", "project_names"):
+        for shown in result.values():
+            assert f'data-key="{key}"' in shown
+            assert f'aria-label="{key}"' not in shown  # in words, not as config.toml has it
+    # Files are mentioned by the project's names, so without those there is nothing to switch.
+    assert 'data-key="file_mentions"' in result["agent"]
+    assert 'data-key="file_mentions"' not in result["plain"]
+
+
+@pytest.mark.skipif(NODE is None, reason="node runs the window's script")
+def test_the_page_says_what_to_keep_out_of_an_instruction(tmp_path, talkies) -> None:
+    _set(talkies, "Updates", level="light", instruction="Write a status update")
+    result = run_page(
+        tmp_path,
+        PAGE.replace("VIEW", json.dumps(talkies.handle({"command": "modes"})))
+        + """
+const row = (settings) => {
+  S.settings = settings;
+  return modeRewriteRow(findMode("Updates"));
+};
+return {
+  local: row({ options: { transform_timeout_seconds: 6 } }),
+  cloud: row({ edit_provider: "claude-cli" }),
+};
+""",
+    )
+    assert "may miss rules in a long one, and has 6 seconds." in result["local"]  # as Settings has
+    assert "Keep it short" not in result["cloud"]
+    for shown in result.values():  # the check on an edit lets these through, whoever made it
+        assert "Leave out examples with real names or numbers" in shown
 
 
 @pytest.mark.skipif(NODE is None, reason="node runs the window's script")

@@ -1,6 +1,6 @@
 """Show what an app has, bring it over, and take exactly that out again.
 
-Dictionary entries, snippets, styles and prompts go in config.toml, where nothing says who put
+Dictionary entries, snippets, styles and modes go in config.toml, where nothing says who put
 an entry there, so what an import added is written down in ``imports.json`` beside the history.
 A History row says it itself, in its metadata: ``source`` and ``source_id`` (the app and its own
 id for it) and ``imported``. With both, a second run adds nothing twice, nothing the user has
@@ -32,8 +32,7 @@ from ..config import (
 )
 from ..store import as_imported
 from ..text import style_for
-from ..transforms import MAX_TRANSFORMS
-from . import aqua, dictionary_file, handy, macwhisper, superwhisper, voiceink, wispr
+from . import aqua, dictionary_file, handy, macwhisper, superwhisper, to_modes, voiceink, wispr
 from .base import MAX_HISTORY, App, ImportProblem, Item, Left, Settings, copy_file, short
 
 APPS: dict[str, App] = {
@@ -43,20 +42,22 @@ APPS: dict[str, App] = {
 FILE = dictionary_file.APP
 
 # What can be brought over, in the order shown: its name, one of it, and whether it starts on.
-# A prompt is off: it was written for another model. Audio is off: it can be many gigabytes.
+# Modes are off: a prompt was written for another model, and can send words to one. Audio is off:
+# it can be many gigabytes.
 KINDS: dict[str, tuple[str, str, bool]] = {
     "words": ("Words", "word", True),
     "replacements": ("Replacements", "replacement", True),
     "snippets": ("Snippets", "snippet", True),
     "styles": ("Styles by app", "style", True),
-    "transforms": ("Prompts, as transforms", "prompt", False),
+    "modes": ("Modes", "mode", False),
+    "apps": ("Apps they switch on in", "app", False),
     "dictations": ("Dictations", "dictation", True),
     "notes": ("Transcribed files", "file", True),
     "meetings": ("Meetings", "meeting", True),
     "audio": ("Recordings", "recording", False),
 }
-SETTINGS = ("words", "replacements", "snippets", "styles", "transforms")
-MODES = {"dictations": "dictation", "notes": "note", "meetings": "meeting"}
+SETTINGS = ("words", "replacements", "snippets", "styles")
+PAST = {"dictations": "dictation", "notes": "note", "meetings": "meeting"}
 SAMPLES = 3
 WORD_SAMPLES = 8  # on one line
 SAMPLE_CHARS = 90
@@ -95,6 +96,17 @@ def _added_ids(entry: dict[str, Any]) -> set[str]:
     return {str(one) for one in value} if isinstance(value, list) else set()
 
 
+def _added_modes(entry: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """The modes added, by the app's own id for each: its name here, and its line as it was."""
+
+    value = entry.get("modes")
+    return {
+        str(id): one
+        for id, one in (value.items() if isinstance(value, dict) else ())
+        if isinstance(one, dict) and isinstance(one.get("name"), str)
+    }
+
+
 def _removed(entry: dict[str, Any] | None) -> bool:
     """Whether what the entry was of has been removed, but for transcripts worked on since."""
 
@@ -106,7 +118,7 @@ def _stayed(entry: dict[str, Any] | None) -> dict[str, int]:
 
     counts = entry.get("stayed") if entry else None
     counts = counts if isinstance(counts, dict) else {}
-    return {kind: n for kind in MODES if isinstance(n := counts.get(kind), int) and n > 0}
+    return {kind: n for kind in PAST if isinstance(n := counts.get(kind), int) and n > 0}
 
 
 def _write_stayed(ledger: dict[str, dict[str, Any]], app: App, counts: dict[str, int]) -> None:
@@ -123,6 +135,7 @@ class _Plan:
     left: Left
     new: dict[str, dict[str, str]] = field(default_factory=dict)  # by kind: what isn't here yet
     known: dict[str, int] = field(default_factory=dict)  # by kind: how many are
+    modes: list[to_modes.Ready] = field(default_factory=list)
     items: list[Item] = field(default_factory=list)
     audio: dict[str, int] = field(default_factory=dict)  # by item id: bytes
 
@@ -159,7 +172,7 @@ def _read(app: App, folder: Path | None, config: Any, store: Any) -> _Plan:
         settings = app.settings(place, plan.left)
         _sort_settings(plan, settings, entry, config)
         known = store.imported_ids(app.key) | _added_ids(entry)
-        counted = dict.fromkeys(MODES.values(), 0)
+        counted = dict.fromkeys(PAST.values(), 0)
         seen: set[str] = set()
         for item in app.history(place, plan.left):
             if item.id in seen:
@@ -173,7 +186,7 @@ def _read(app: App, folder: Path | None, config: Any, store: Any) -> _Plan:
                 plan.items.append(item)
                 if size := _audio_bytes(item, config.behavior):
                     plan.audio[item.id] = size
-        plan.known |= {kind: counted[mode] for kind, mode in MODES.items()}
+        plan.known |= {kind: counted[mode] for kind, mode in PAST.items()}
     except PermissionError as exc:
         raise ImportProblem(
             f"Talkies isn’t allowed to read {app.name}’s files. On a Mac, allow it in System "
@@ -197,7 +210,6 @@ def _here(config: Any) -> dict[str, dict[str, str]]:
         "replacements": config.replacements,
         "snippets": config.snippets,
         "styles": config.styles,
-        "transforms": config.named_transforms,
     }
 
 
@@ -213,13 +225,20 @@ def _sort_settings(plan: _Plan, settings: Settings, entry: dict[str, Any], confi
         new = {name: value for name, value in entries.items() if name.casefold() not in taken}
         if kind == "styles":  # what the app gets already is nothing to add
             new = {app: style for app, style in new.items() if style_for(app, here[kind]) != style}
-        if kind == "transforms":
-            room = max(0, MAX_TRANSFORMS - len(here[kind]))
-            more = f"past the {MAX_TRANSFORMS} transforms Talkies keeps"
-            plan.left.count(f"prompt {more}", f"prompts {more}", len(new) - room)
-            new = dict(list(new.items())[:room])
         plan.new[kind] = new
         plan.known[kind] = sum(name.casefold() in taken for name in entries)
+    # Known by the app's id, since the name may have changed on the way. A prompt an earlier
+    # version of this brought over as a transform is here already.
+    added = _added_modes(entry)
+    prompts = {name.casefold() for name in _added(entry, "transforms")}
+    drafts = [
+        draft
+        for draft in settings.modes
+        if draft.id not in added
+        and not (draft.fields.get("instruction") and draft.name.casefold() in prompts)
+    ]
+    plan.known["modes"] = len(settings.modes) - len(drafts)
+    plan.modes = to_modes.fit(drafts, config.modes, plan.app.name, plan.left)
 
 
 def _audio_bytes(item: Item, behavior: Any) -> int:
@@ -277,8 +296,8 @@ def worked_on(key: str, store: Any) -> dict[str, Any]:
 def _worked_on(rows: Iterable[Any]) -> dict[str, int]:
     """How many of these rows the user has worked on since, by kind."""
 
-    counts = dict.fromkeys(MODES, 0)
-    kinds = {mode: kind for kind, mode in MODES.items()}
+    counts = dict.fromkeys(PAST, 0)
+    kinds = {mode: kind for kind, mode in PAST.items()}
     for row in rows:
         if row.worked_on and row.mode in kinds:
             counts[kinds[row.mode]] += 1
@@ -290,6 +309,7 @@ def _summary(ledger: dict[str, dict[str, Any]], app: App) -> dict[str, Any] | No
     if entry is None or _removed(entry):
         return None
     counts = {kind: len(_added(entry, kind)) for kind in SETTINGS}
+    counts["modes"] = len(_added_modes(entry))
     counts["history"] = len(_added_ids(entry))
     return {"at": str(entry.get("at") or ""), "counts": counts}
 
@@ -307,10 +327,22 @@ def preview(key: str, config: Any, store: Any, folder: Path | None = None) -> di
         if kind == "audio":
             shown |= {"new": len(plan.audio), "already": 0, "bytes": sum(plan.audio.values())}
             shown["samples"] = []
-        elif kind in MODES:
-            items = [item for item in plan.items if item.mode == MODES[kind]]
+        elif kind in PAST:
+            items = [item for item in plan.items if item.mode == PAST[kind]]
             shown |= {"new": len(items), "already": plan.known[kind]}
             shown["samples"] = [_sample(item) for item in reversed(items[-SAMPLES:])]
+        elif kind == "modes":
+            prompts = any(mode.fields.get("instruction") for mode in plan.modes)
+            shown |= {"new": len(plan.modes), "already": plan.known[kind]}
+            shown["note"] = to_modes.SENDS if prompts else to_modes.WAITS
+            shown["samples"] = [
+                short(f"{mode.name}: {_mode_sample(mode)}", SAMPLE_CHARS)
+                for mode in plan.modes[:SAMPLES]
+            ]
+        elif kind == "apps":
+            pairs = [f"{app} → {mode.name}" for mode in plan.modes for app in mode.apps]
+            shown |= {"new": len(pairs), "already": 0, "note": to_modes.BY_ITSELF}
+            shown["samples"] = [short(pair, SAMPLE_CHARS) for pair in pairs[:SAMPLES]]
         else:
             entries = plan.new[kind]
             shown |= {"new": len(entries), "already": plan.known[kind]}
@@ -333,6 +365,10 @@ def preview(key: str, config: Any, store: Any, folder: Path | None = None) -> di
     }
 
 
+def _mode_sample(mode: to_modes.Ready) -> str:
+    return mode.fields.get("instruction") or "your words with no cleanup"
+
+
 def _sample(item: Item) -> str:
     day = f"{item.created_at.day} {item.created_at:%b %Y}"
     return f"{day}: {short(item.metadata.get('title') or item.text[:400], SAMPLE_CHARS)}"
@@ -342,37 +378,53 @@ def _sample(item: Item) -> str:
 
 
 def carry(
-    key: str, kinds: Iterable[str], config: Any, store: Any, folder: Path | None = None
+    key: str,
+    kinds: Iterable[str],
+    config: Any,
+    store: Any,
+    folder: Path | None = None,
+    update_mode: Callable[..., Any] | None = None,
 ) -> dict[str, Any]:
-    """Import the chosen kinds: how many of each were added."""
+    """Import the chosen kinds: how many of each were added. ``update_mode`` adds a mode, when
+    not here (ServiceModes.update)."""
 
     app = _app(key)
     chosen = {str(kind) for kind in kinds}
     if unknown := chosen - set(KINDS):
         raise ImportProblem(f"Not something an import has: {', '.join(sorted(unknown))}")
+    if "apps" in chosen and "modes" not in chosen:
+        raise ImportProblem("Apps come with the modes that switch on in them: choose modes too")
     if not chosen - {"audio"}:
         raise ImportProblem("Choose what to import")
     with locked_file(_ledger_path()):
         plan = _read(app, folder, config, store)
-        modes = {mode for kind, mode in MODES.items() if kind in chosen}
-        items = [item for item in plan.items if item.mode in modes]
+        past = {mode for kind, mode in PAST.items() if kind in chosen}
+        items = [item for item in plan.items if item.mode in past]
         audio = {i.id for i in items if i.id in plan.audio} if "audio" in chosen else set()
         if audio:
             _make_room(sum(plan.audio[id] for id in audio))
         counts = dict.fromkeys(KINDS, 0)
         new = {kind: plan.new[kind] for kind in SETTINGS if kind in chosen and plan.new[kind]}
+        made = plan.modes if "modes" in chosen else []
+        if "apps" not in chosen:
+            made = [mode.without_apps() for mode in made]
         now = datetime.now().astimezone().isoformat(timespec="seconds")
         before = _read_ledger()
         again = app.key in before and not _removed(before[app.key])
         entry = dict(before[app.key]) if again else {"at": now}
-        if new or items:
+        if new or made or items:
             # Written down first, so an import cut short can still be undone. What then fails
             # is struck out: what was never added must not count as already here.
             earlier = {kind: _added(entry, kind) for kind in new}
             entry |= {kind: earlier[kind] | entries for kind, entries in new.items()}
+            had = _added_modes(entry)
+            if made:
+                entry["modes"] = had | {m.id: {"name": m.name, "table": m.table} for m in made}
             _write_ledger(before | {app.key: entry})
             try:
                 _add_settings(new, config)
+                for mode in made:
+                    (update_mode or to_modes.updater(config))(mode.name, mode.fields, adding=True)
             except BaseException:
                 here = _here(config)
                 landed = {
@@ -380,17 +432,22 @@ def carry(
                     for kind, entries in new.items()
                 }
                 entry |= {kind: earlier[kind] | landed[kind] for kind in new}
+                if made:
+                    there = [m for m in made if config.modes.get(m.name) == m.table]
+                    landed["modes"] = {m.id: {"name": m.name, "table": m.table} for m in there}
+                    entry["modes"] = had | landed["modes"]
                 kept = again or any(landed.values())
                 _write_ledger(before | {app.key: entry} if kept else before)
                 raise
         counts |= {kind: len(entries) for kind, entries in new.items()}
+        counts |= {"modes": len(made), "apps": sum(len(mode.apps) for mode in made)}
         if items:
             # A row says itself where it came from, so its id is written down only once it is
             # saved: that is for when the user deletes it, so that it doesn't come back.
             counts["audio"] = _add_history(app, items, audio, now, store)
             entry["ids"] = sorted(_added_ids(entry) | {item.id for item in items})
             _write_ledger(before | {app.key: entry})
-        for kind, mode in MODES.items():
+        for kind, mode in PAST.items():
             counts[kind] = sum(item.mode == mode for item in items)
     return {"app": app.key, "name": app.name, "added": counts}
 
@@ -422,10 +479,6 @@ def _add_settings(new: dict[str, dict[str, str]], config: Any) -> None:
         values = config.styles | new["styles"]
         save_styles(values)
         config.styles = values
-    if new.get("transforms"):
-        values = config.named_transforms | new["transforms"]
-        save_named_transforms(values, config.transform_keys)
-        config.named_transforms = values
 
 
 def _add_history(app: App, items: list[Item], audio: set[str], now: str, store: Any) -> int:
@@ -498,12 +551,14 @@ def undo(
     config: Any,
     store: Any,
     remove: Callable[[str, bool], int] | None = None,
+    update_mode: Callable[..., Any] | None = None,
     *,
     worked_on: bool = False,
 ) -> dict[str, Any]:
     """Take out what imports from this app added. An entry the user has changed since is theirs
     now, and stays; so does a transcript they have worked on, unless they choose to delete those
-    too (``worked_on``). ``remove`` deletes the app's rows from History, when not here."""
+    too (``worked_on``). ``remove`` deletes the app's rows from History, and ``update_mode``
+    removes a mode, when not here."""
 
     app = _app(key)
     with locked_file(_ledger_path()):
@@ -518,7 +573,9 @@ def undo(
         # nothing has been taken out.
         gone = remove(app.key, worked_on) if remove else remove_rows(app.key, store, worked_on)
         removed = {"history": gone}
-        removed["settings"], kept = _remove_settings(entry, config)
+        removed["settings"], kept = _remove_settings(
+            entry, config, update_mode or to_modes.updater(config)
+        )
         rows = store.imported_rows(app.key)
         stayed = _worked_on(rows)
         _write_stayed(ledger, app, stayed)
@@ -533,7 +590,9 @@ def undo(
     }
 
 
-def _remove_settings(entry: dict[str, Any], config: Any) -> tuple[int, int]:
+def _remove_settings(
+    entry: dict[str, Any], config: Any, update_mode: Callable[..., Any]
+) -> tuple[int, int]:
     """How many entries were removed, and how many stay because the user changed them."""
 
     removed = kept = 0
@@ -558,10 +617,17 @@ def _remove_settings(entry: dict[str, Any], config: Any) -> tuple[int, int]:
         save_styles(values)
         config.styles = values
     if transforms := _added(entry, "transforms"):
-        # One given a shortcut since is in use.
+        # Prompts came over as these before there were modes. One with a shortcut is in use.
         values = without(config.named_transforms, transforms, config.transform_keys)
         save_named_transforms(values, config.transform_keys)
         config.named_transforms = values
+    for mode in _added_modes(entry).values():
+        # Its whole line is compared, so one given a shortcut or an app since stays as well.
+        if (now := config.modes.get(mode["name"])) == mode.get("table"):
+            update_mode(mode["name"], None)
+            removed += 1
+        elif now is not None:
+            kept += 1
     return removed, kept
 
 
@@ -591,6 +657,7 @@ def handle(
     config: Any,
     store: Any,
     remove: Callable[[str, bool], int] | None = None,
+    update_mode: Callable[..., Any] | None = None,
 ) -> dict[str, Any]:
     """The service's ``import`` command: ``action`` is list, preview, apply, worked_on or undo."""
 
@@ -607,12 +674,11 @@ def handle(
         kinds = request.get("kinds")
         if not isinstance(kinds, list):
             raise ImportProblem("Choose what to import")
-        return {"ok": True, **carry(key, kinds, config, store, folder)}
+        return {"ok": True, **carry(key, kinds, config, store, folder, update_mode)}
     if action == "worked_on":
         return {"ok": True, **worked_on(key, store)}
     if action == "undo":
-        return {
-            "ok": True,
-            **undo(key, config, store, remove, worked_on=request.get("worked_on") is True),
-        }
+        worked = request.get("worked_on") is True
+        done = undo(key, config, store, remove, update_mode, worked_on=worked)
+        return {"ok": True, **done}
     raise ImportProblem(f"Not something an import does: {short(str(action), 40)}")

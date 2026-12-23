@@ -754,3 +754,37 @@ def test_copy_puts_the_shadow_version_on_the_clipboard(tmp_path: Path, monkeypat
         {"command": "paste_transcript", "transcript_id": bare, "what": "shadow"}
     )
     assert not refused["ok"] and "no shadow version" in refused["error"]
+
+
+def test_turned_off_no_dictation_that_waits_goes_to_the_cloud(tmp_path: Path, monkeypatch) -> None:
+    sent, stopped = [], []
+
+    class FakeCLI:
+        name, model = "Claude", "sonnet"
+
+        def complete(self, _system, prompt, *, timeout, gate=None):
+            release = gate(lambda: stopped.append(1))
+            sent.append(prompt)
+            behavior.shadow_provider = ""  # while it runs: Settings, then the worker told
+            worker.only_here()
+            release()
+            return "Send it on Wednesday."
+
+    monkeypatch.setattr("talkies.shadow.cli_provider", lambda *_a, **_k: FakeCLI())
+    store = _store(tmp_path)
+    behavior = SimpleNamespace(shadow_provider="claude", shadow_model="", notes_model_url="")
+    worker = shadow.ShadowCleanup(store, lambda: behavior)
+    jobs = [shadow.Job(_dictation(store), HEARD, PASTED, "claude", "") for _ in range(3)]
+    local = shadow.Job(_dictation(store), HEARD, PASTED, "local", "")
+    worker._jobs.extend([*jobs[1:], local])
+    assert worker.run(jobs[0]) is None  # its answer isn't kept
+    assert len(sent) == 1 and stopped == [1]
+    assert list(worker._jobs) == [local]  # what stays on this computer goes on
+    assert worker.run(jobs[1]) is None and len(sent) == 1  # one the worker had already taken
+    # Turned off between that look and the prompt: the gate looks again.
+    behavior.shadow_provider = "claude"
+    _model, ask = worker._editor_for(jobs[2])
+    behavior.shadow_provider = "local"
+    with pytest.raises(ProviderError):
+        ask("a dictation")
+    assert len(sent) == 1

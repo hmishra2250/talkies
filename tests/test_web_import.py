@@ -18,7 +18,9 @@ H.routes["/api/import"] = ({ method, body }) => {
   if (body.action === "preview") return { ok: true, app: "superwhisper", name: "Superwhisper",
     imported, left: ["Mode “<b>Haiku</b>”: its script"], kinds: [
       { key: "words", name: "Words", on: true, new: 412, already: 3, samples: ["<i>x</i>"] },
-      { key: "transforms", name: "Prompts", on: false, new: 1, already: 0, samples: [] },
+      { key: "modes", name: "Modes", on: false, new: 1, already: 0, samples: [],
+        note: "Nothing is sent until you use one" },
+      { key: "apps", name: "Apps", on: false, new: 2, already: 0, samples: [] },
       { key: "dictations", name: "Dictations", on: true, new: 6204, already: 0, samples: [] },
       { key: "meetings", name: "Meetings", on: true, new: 0, already: 31, samples: [] },
       { key: "audio", name: "Recordings", on: false, new: 40, already: 0, bytes: 2500000000,
@@ -76,7 +78,14 @@ def test_the_chosen_kinds_are_imported_and_can_be_removed(tmp_path: Path) -> Non
 await click({ action: "move-look" });
 await click({ action: "move-preview", app: "superwhisper" });
 const shown = page();
-const first = { words: checked("words"), prompts: checked("transforms"), audio: checked("audio") };
+const first = { words: checked("words"), modes: checked("modes"), audio: checked("audio") };
+// A mode's apps have nothing to go with until modes come over.
+const before = row("apps").includes("disabled");
+await click({ action: "move-kind", key: "modes" });
+await click({ action: "move-kind", key: "apps" });
+const apps = { before, after: checked("apps") };
+await click({ action: "move-kind", key: "modes" });
+apps.without = checked("apps") || !row("apps").includes("disabled");
 await click({ action: "move-kind", key: "audio" });
 const withAudio = checked("audio");
 await click({ action: "move-kind", key: "dictations" });
@@ -92,8 +101,9 @@ const sure = page().includes("Remove what came from Superwhisper?");
 const undone = asked.some((one) => one.action === "undo");
 await click({ action: "move-undo-yes", app: "superwhisper" });
 await H.advance(0);
-return { first, withAudio, alone, applied, sure, undone,
-  counts: ["412 words", "6,204 dictations", "3 more already here", "2.5 GB"]
+return { first, apps, withAudio, alone, applied, sure, undone,
+  counts: ["412 words", "6,204 dictations", "3 more already here", "2.5 GB",
+    "Nothing is sent until you use one"]
     .every((text) => shown.includes(text)),
   nothingNew: shown.includes("0 meetings"),
   escaped: !shown.includes("<i>x</i>") && !shown.includes("<b>Haiku</b>"),
@@ -105,7 +115,8 @@ return { first, withAudio, alone, applied, sure, undone,
 """,
     )
     assert result == {
-        "first": {"words": True, "prompts": False, "audio": False},
+        "first": {"words": True, "modes": False, "audio": False},
+        "apps": {"before": True, "after": True, "without": False},
         "withAudio": True,
         "alone": {"on": False, "disabled": True},
         "applied": {

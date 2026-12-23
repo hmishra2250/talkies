@@ -110,7 +110,7 @@ class Tries:
         self._left = LIMIT
         self._cancelled = threading.Event()
         self.unheard = 0.0  # seconds of speech that no way found words in
-        self.missing = 0.0  # ... of which in pieces with WORTH_SAYING of it or more
+        self.missing = 0.0  # ... of which in pieces with WORTH_SAYING of it: only this is told
 
     def give_up(self) -> None:
         """The recording was cancelled: no more tries, once the pass under way is over."""
@@ -118,11 +118,10 @@ class Tries:
         self._cancelled.set()
 
     def noted(self) -> dict[str, float]:
-        """What the recording's details say of the speech without words. With ``words_missing``
-        the pill and History say so too, and History offers to transcribe it again."""
+        """What the recording's details say of the speech without words, in seconds: with it the
+        pill and History say so, and History offers to transcribe the recording again."""
 
-        said = {"seconds_without_words": self.unheard, "words_missing": self.missing}
-        return {key: round(seconds, 1) for key, seconds in said.items() if seconds}
+        return {"words_missing": round(self.missing, 1)} if self.missing else {}
 
     def again(self, transcribe: SegmentTranscriber, mono: Any) -> tuple[str, Results] | None:
         """Which of WAYS found words in ``mono``, for which ``transcribe`` gave none, and what:

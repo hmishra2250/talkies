@@ -25,7 +25,7 @@ import os
 import re
 import subprocess
 import threading
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from concurrent.futures import Future
 from dataclasses import dataclass
 from functools import cached_property
@@ -33,8 +33,9 @@ from pathlib import Path
 from typing import Protocol
 from urllib.parse import unquote, urlparse
 
+from . import linux_context, wayland
 from .platform import IS_MACOS
-from .project_names import ProjectNames, git_root
+from .project_names import git_root
 from .project_terms import Project
 
 LOG = logging.getLogger(__name__)
@@ -139,18 +140,18 @@ class FrontProject:
 
 
 def capture(
-    names: ProjectNames,
+    find: Callable[[Path], Project | None],
     app: str | None,
-    pid: int | str | None,
-    window: str | None = None,
+    target: str | None,
     *,
-    guarded: bool = False,
+    titles: bool = True,
 ) -> Future[FrontProject | None]:
     """Start finding the project in front as a dictation starts, in the background. The future
     holds None when there is none; a caller that finds it not done yet goes on without.
 
-    ``window`` is the X11 window dictated into. ``guarded`` allows folders that macOS asks the
-    user about (see ``asks_first``).
+    ``find`` gives a folder's names, or None where they may not be read (project_words.py).
+    ``target`` is what injector.capture_target gave. Without ``titles`` the window's title isn't
+    read (the user turned reading the screen off), and the tab typed in last is taken.
     """
 
     future: Future[FrontProject | None] = Future()
@@ -158,9 +159,10 @@ def capture(
     def work() -> None:
         found = None
         try:
-            directory = working_directory(app, pid, window_title(pid, window))
-            if directory is not None and (guarded or not asks_first(directory)):
-                project = names.get(directory)
+            pid, window = _owner(target)
+            directory = working_directory(app, pid, window_title(pid, window) if titles else "")
+            if directory is not None:
+                project = find(directory)
                 found = FrontProject(project, directory) if project else None
         except Exception as exc:  # noqa: BLE001 - the names are optional
             LOG.debug("No project in front: %s", type(exc).__name__)
@@ -168,6 +170,16 @@ def capture(
 
     threading.Thread(target=work, name="talkies-project", daemon=True).start()
     return future
+
+
+def _owner(target: str | None) -> tuple[int | str | None, str | None]:
+    """(process, X11 window) of the app dictated into: a Mac's target is the process itself."""
+
+    if IS_MACOS:
+        return target, None
+    if (pid := wayland.target_pid(target)) or (target or "").startswith("wayland:"):
+        return pid, None
+    return linux_context.window_pid(target), target
 
 
 def window_title(pid: int | str | None, window: str | None = None) -> str:
@@ -207,8 +219,8 @@ def _mac_title(pid: int) -> str:
 
 
 def asks_first(directory: Path, home: Path | None = None) -> bool:
-    """Whether macOS would ask the user before Talkies may read there. Reading a project then
-    puts up a question in the middle of a dictation, so the caller decides."""
+    """Whether macOS asks the user before Talkies may read there. Unless they have allowed it,
+    reading would put that question up in the middle of a dictation."""
 
     if not IS_MACOS:
         return False

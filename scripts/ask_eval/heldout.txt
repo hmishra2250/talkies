@@ -1,0 +1,404 @@
+// Held-out set: written without sight of the search code. Everything here is invented.
+
+## h01 | 2026-08-04T10:30 | Zoom | Loyalty programme kickoff
+0:04 Marta: Can you hear me okay? I switched headsets this morning.
+0:09 You: Yeah, loud and clear. Devon's just getting a coffee I think.
+0:21 Devon: I'm here, I'm here, sorry, the machine was doing its cleaning thing.
+0:40 You: Right, so loyalty programme. Um, I mainly want us to leave with a date and a shape.
+1:32 Marta: So the shape, I've gone back and forth, I had points in the first draft and honestly people in the interviews just didn't get points.
+2:15 Devon: Yeah nobody knows what four hundred points is worth.
+2:48 Marta: Right. So what I'd go with is stamps, like buy nine boxes and the tenth one is free.
+3:30 You: I like that. Stamps it is, let's not reopen the points thing.
+5:12 Devon: Do we need a card, like a physical one, or is it just in the app?
+5:40 Marta: App only. Printing cards for every depot is, no, let's not.
+8:05 You: Okay. Date. I was thinking end of September but that's probably silly.
+8:31 Devon: It is a bit silly, the payments work isn't done until the twentieth.
+9:10 You: Fine, so let's say we launch the loyalty programme on the fourteenth of October.
+10:02 Marta: That gives me time to do the emails, yeah.
+12:44 Devon: Who's paying for the free boxes, by the way? Is that us?
+13:20 You: Marketing. I got Helen to agree to cover the first three months, up to eighteen thousand pounds.
+15:08 Marta: Oh that's generous of her.
+17:30 Devon: One thing, staff accounts, they shouldn't collect stamps, people will game it.
+18:02 You: Agreed, staff are out.
+19:15 Marta: I'll write it up, might be tomorrow, I've got the dentist at three.
+19:33 You: No rush. Thanks both.
+
+## h02 | 2026-08-19T14:00 | Google Meet | Debrief: support lead candidates
+0:06 Owen: Is Leila joining or is it just the three, uh, two of us?
+0:15 You: She's on her way, start without her, she's read the notes.
+0:48 Owen: Okay so support lead. We saw four people, and really it's between Ingrid and Tomas.
+1:51 You: I liked Tomas a lot in the room, he's very, um, very easy to talk to.
+2:40 Owen: He is. My worry is he's never managed anyone, he's been a senior agent for six years.
+4:05 Leila: Hi, sorry, sorry. The other call ran over.
+4:14 You: No worries, we're on Ingrid versus Tomas.
+5:28 Leila: Ingrid for me, easily. She ran a team of eleven through a system migration and nobody quit.
+6:47 You: Yeah. I came in leaning Tomas but, okay, that's hard to argue with.
+8:25 Owen: So do we want to say it out loud then?
+8:33 You: Yes, the offer goes to Ingrid.
+11:12 Leila: What can we pay? She hinted she's on forty-eight now.
+11:50 You: The band tops out at fifty-five, so I'd open at fifty-two and leave a bit of room.
+14:30 Owen: And her notice is, I think, six weeks?
+15:04 Leila: She said she could start on the fifth of October if we get the paperwork out this week.
+18:20 Owen: I'll do the reference calls, I've got both numbers already.
+21:45 You: Should we keep Tomas warm? For the second opening.
+22:18 Leila: The second opening's frozen until January, finance told me on Monday.
+23:02 You: Ah. Right. Well be nice in the rejection then.
+24:26 Owen: I'll write to him myself, he deserves more than the template.
+
+## h03 | 2026-09-02T16:00 | Teams | -
+0:05 Them: Hello, hello, is this the right link? There were two in the invite.
+0:12 You: This is the one, yeah, sorry, the old one was left over from spring.
+0:50 Them: No problem. It's pouring here, so I'm happy to be indoors.
+1:24 You: So the current contract runs out on the thirtieth of November, and I'd love to not do this in the last week again.
+2:05 Them: No, last year was, um, that was not fun for anybody.
+4:10 Them: So we'll need more seats, we opened two more hotels, so it goes from three hundred forty to about four hundred and ten.
+5:02 You: Congratulations, that's great.
+7:36 Them: The thing my boss will ask is what do we get if we sign for longer.
+8:15 You: If you do three years I can take twelve percent off, for one year it stays at list price.
+9:20 Them: Hmm. I was going to say fifteen but, okay, let me take that to her and see.
+13:44 Them: There's one thing that could stop it, honestly, and it's single sign-on. IT won't approve anything new without it.
+14:30 You: Single sign-on is coming, it's in beta now, and I can commit to it being live before December.
+15:18 Them: In writing?
+15:25 You: In writing, yeah, I'll put it in the order form.
+20:02 Them: And the night managers complain that the export to Excel takes forever, like four or five minutes.
+20:40 You: I've heard that one from others too, I'll raise it, I can't promise a date on that.
+25:50 Them: Then invoices, we pay at forty-five days now, group policy, it used to be thirty.
+26:22 You: Forty-five's fine, I'll tell our finance people.
+28:40 Them: Is that your dog?
+28:44 You: That's my neighbour's dog. Every day at half four.
+31:06 Them: Good. Then I talk to her Thursday and write to you after.
+
+## h04 | 2026-09-17T11:00 | Zoom | Q4 budget pass
+0:03 Nadia: Okay I'm sharing, tell me when you see the sheet.
+0:11 You: I see it. It's very small. Can you zoom in a bit?
+0:25 Nadia: Better?
+0:28 You: Better.
+1:15 Helen: Before we go line by line, what's the headline? Are we over or under?
+1:48 Nadia: Over. By about ninety thousand for the quarter if we do nothing.
+3:02 Helen: Ouch. Okay.
+6:20 Nadia: The biggest one that moved is hosting. We're at forty-one thousand a month, it was twenty-nine in spring.
+7:05 You: That's the old snapshots, nobody was deleting them. Rafael's cleaning that up, should drop by a third.
+13:32 Nadia: Then travel. I'd like to take thirty percent out of travel.
+14:10 Helen: Thirty hurts. Could we do twenty and I skip the Berlin trade fair?
+14:55 Nadia: Um, actually yes, the fair alone is nearly twenty-two thousand. Twenty percent and no Berlin, done.
+21:40 You: And the offsite?
+22:05 Helen: I'd rather do the offsite here at the office in December than cancel it. People need it.
+22:38 You: Same. Order in food, keep it cheap.
+29:20 Nadia: New rule from me, sorry. Anything above five thousand has to come through me before you sign it.
+30:04 Helen: Even if it's in the budget?
+30:10 Nadia: Even then, just for this quarter.
+36:45 Nadia: And the auditors are on site from the ninth of November, so please, receipts.
+37:30 You: I have a shoebox. I'm joking. Mostly.
+39:12 Helen: Can I drop? I've got the agency at quarter to.
+39:20 Nadia: Go. I'll send the new version round tonight.
+
+## h05 | 2026-09-23T08:30 | Google Meet | Clinic front desk catch-up
+0:07 Joan: Morning. The phones are mad already so if I vanish, that's why.
+0:16 You: Understood. We'll keep it short.
+0:44 Samira: Can we start with missed appointments, because it's getting silly. Last month it was eighteen percent.
+1:30 Joan: Mondays are the worst. People forget over the weekend.
+2:12 You: The text goes out the evening before, right?
+2:20 Joan: Yeah, at six, and by then they can't move their day around.
+3:05 Samira: So let's send the reminder two days ahead instead, and let them reply to cancel.
+3:48 You: Okay, two days ahead. I'll ask the phone system people to change it.
+5:10 Joan: Flu jabs. The delivery is coming on the twenty-eighth, they confirmed, finally.
+5:52 Samira: Then we do two Saturdays for the flu clinic, the third and the tenth of October, nine till one.
+6:30 Joan: I can do the first one. Not the second, it's my sister's wedding.
+6:41 You: Oh lovely. I'll cover that one.
+8:25 Samira: The fridge in room three is still making that noise, by the way, please nobody put vaccines in it.
+9:02 Joan: The engineer's booked for Friday.
+10:36 You: Repeat prescriptions, we say forty-eight hours on the website and we're not managing it.
+11:20 Samira: No, be honest with people. Put three working days.
+11:58 Joan: Oh thank you. That'll stop half the shouting.
+13:12 You: Anything else? No? Go, go answer the phones.
+
+## h06 | 2026-10-06T10:30 | Zoom | Loyalty check-in
+0:05 Devon: So, um, bad news first or bad news second?
+0:12 You: Oh no. First.
+0:38 Devon: Refunds. If someone returns a box the stamp stays on, and fixing that properly touches the whole ledger.
+1:25 Marta: Can't we just launch and live with it for a bit?
+1:50 Devon: We could, but people would order ten, send back ten, and have a free one.
+2:30 You: Yeah, no. How long do you need?
+3:04 Devon: Three weeks, four to be safe.
+3:41 You: Okay. So the loyalty launch moves, it's not the fourteenth any more, it's the eleventh of November.
+4:20 Marta: The email's already scheduled, I'll pull it. Good thing you said it now.
+6:45 You: And I've been thinking, maybe we don't do it everywhere on day one.
+7:22 Marta: Start with Leeds and York? They've got the chattiest customers.
+7:58 You: Leeds and York first, and then the rest after New Year.
+10:16 Devon: That helps me a lot actually, two depots I can watch by hand.
+12:30 Marta: Did we ever talk about old stamps, like do they just sit there forever?
+12:52 You: We didn't. Um. Six months? A year feels long, but six feels mean.
+13:40 Marta: Go longer, nobody ever complained about too long.
+14:05 You: Fine, stamps expire after twelve months.
+16:21 Devon: I'm off from the nineteenth for a week, Kofi's got my stuff.
+16:48 You: Enjoy it. Somewhere warm?
+16:55 Devon: Wales. So, no.
+
+## h07 | 2026-11-12T07:45 | Teams | -
+0:08 Grant: Sorry about the noise, they're loading behind me.
+0:19 You: It's fine, we can hear you. Bea, you there?
+0:26 Bea: Here. Cold, but here. The heating in the York depot's gone again.
+0:50 You: Did someone call about that?
+0:58 Bea: Landlord's sending a man tomorrow, allegedly.
+1:35 Grant: Right, damaged boxes. We were at three point four percent in October, that's double the summer.
+2:20 You: Is it the courier or is it us?
+2:52 Grant: Bit of both. Mostly the new cardboard, it goes soft when the ice packs sweat.
+3:40 Bea: The old supplier was thicker. It's eleven pence more a box, but we're spending more than that on replacements.
+4:28 You: Then go back to the old supplier. Can we do that before Christmas?
+5:02 Grant: If I order by Friday, yeah, they need two weeks.
+6:17 Bea: Fridays. We can't get everything out by four with what we've got.
+6:50 You: I know you wanted a second van. I'm not buying a van.
+7:05 Bea: Rent one then. Just for the busy bit.
+7:24 You: Okay, a rented one, Fridays only, till the end of January.
+8:15 Grant: And the stamps thing, customers are asking the drivers about it and the drivers don't know anything.
+8:58 You: Oh, that's fair. I'll get Marta to write a one-page sheet for them.
+9:40 Bea: Can I hire two temps for the Christmas packing? Same as last year.
+10:02 You: Two, yes, from the first of December.
+10:35 Grant: Ah, they've dropped something. I've got to go.
+
+## h08 | 2026-08-27T15:00 | Zoom | Ingest worker rewrite
+0:04 Yuki: My camera's dead, just so you know, I'm not hiding.
+0:13 You: Ha, fine. Rafael, do you want to start?
+0:35 Rafael: Yeah so the ingest worker falls over at about two thousand events a second, and I don't think we can tune Python any further.
+1:28 You: We tried the uvloop thing already?
+1:36 Rafael: We did, got maybe ten percent.
+3:50 Yuki: I'd love to do it in Rust, I'll be honest.
+4:22 Rafael: I know you would. But who else here reads Rust? It's you and, um, half of me.
+5:15 You: Yeah. I think we go with Go for the ingest worker. Everyone can review it.
+5:48 Yuki: Okay. I can live with that.
+9:30 Rafael: For the queue, do we keep Kafka? It's a lot of machinery for one topic.
+10:12 Yuki: NATS JetStream would do it. One binary, and we already run it for the presence stuff.
+10:55 You: Let's do that, jet stream, and we turn Kafka off once it's been quiet for a month.
+15:20 Rafael: Database stays Postgres, I'm not touching that. Though we should get off 14 at some point.
+16:05 You: Go to 17 directly, skip 15 and 16. But not as part of this.
+20:40 Yuki: For queries I'd use sqlc rather than an ORM, it just generates the code from the SQL.
+21:18 Rafael: Fine by me, I've had enough of ORMs for one life.
+25:52 You: When can we have something in staging?
+26:20 Yuki: Um, end of September? Say the twenty-fifth. If I'm not pulled onto the mobile thing.
+27:08 You: I'll keep you off the mobile thing.
+27:30 Rafael: Famous last words.
+
+## h09 | 2026-10-15T12:00 | Google Meet | CI and release tooling
+0:05 Mateo: I've got builds running so my fan sounds like a plane, sorry.
+0:17 You: Can't hear it. Okay, CI. Why is it thirty-eight minutes?
+0:42 Mateo: Mostly the C++ engine, it compiles from scratch every single time.
+1:20 Yuki: We never set up ccache on the runners?
+1:31 Mateo: Nope. I tried it on a branch, with ccache it's down to about fourteen.
+2:08 You: Then merge that today, please. That's, wow.
+4:26 Mateo: The other thing is Jenkins itself. The box is, uh, it's older than my kid.
+5:10 Farah: We should just move to GitHub Actions. The web repo's been there since spring and it's fine.
+5:52 You: Yeah. All repos on GitHub Actions by the end of November, and then we switch Jenkins off.
+9:14 Mateo: There's a flaky test, upload_resume_test, it fails like one in six.
+9:50 You: Is it a real bug or just timing?
+10:02 Mateo: Timing, I think. I'd like to quarantine it rather than retry it.
+10:36 Yuki: Quarantine it and open a ticket, otherwise it just stays there forever.
+15:10 You: PR reviews, people are waiting on the second approval for days.
+15:48 Yuki: One approval's enough, except for anything under the billing folder. That stays at two.
+16:25 You: Good, I'll change the branch protection.
+17:01 Farah: Can someone mute? There's a, I think it's a drill.
+17:09 Mateo: That's my street. Sorry. One sec.
+21:07 Mateo: And Node, the runners are still on 20. Can I bump them to 24?
+21:40 Farah: 22 first. The PDF package doesn't build on 24 yet.
+22:05 Mateo: Okay, that one then.
+23:33 You: Lovely. Let me go find lunch.
+
+## h10 | 2026-10-29T17:15 | Slack | -
+0:06 Anneke: Is it only Windows? Because I can't get it on my Mac at all.
+0:18 Mateo: Only Windows, and only on the ARM laptops, as far as I can tell.
+0:52 You: How many people are hitting it?
+1:05 Mateo: Sentry says two hundred and sixty since Monday.
+2:24 Anneke: So I looked at the dump, it's in the C++ side, the renderer frees the glyph cache while the C# side still holds a pointer to it.
+3:18 You: So a use-after-free. Great. On a Thursday.
+4:02 Anneke: The quick fix is we keep a SafeHandle on the C# side, so it can't be freed under us.
+4:45 Mateo: And the proper fix?
+4:53 Anneke: The proper fix is a shared_ptr all the way through, but that's, um, two weeks.
+5:40 You: Ship the quick one as 4.2.1 tomorrow morning, and put the proper one in 4.3.
+6:22 Mateo: QA needs half a day with it. Can they have a build tonight?
+6:48 Anneke: If CI behaves, by eight.
+9:30 Mateo: While we're here, .NET 8 goes out of support on the tenth of November, I had it down as next year.
+10:12 Anneke: We go to .NET 10, it's the long-term one. I've got it building already, only the installer complains.
+11:05 You: And the installer is who?
+11:12 Mateo: Me. It's WiX, I'll look at it next week.
+12:20 Anneke: Could we turn on AddressSanitizer in the nightly? It would've caught this in, like, a minute.
+12:58 You: Yes. Nightly only, it's too slow for every PR.
+14:30 Mateo: Cool. I'll go and tell support it's being fixed.
+
+## h11 | 2026-12-03T10:00 | Google Meet | Web app: what's left this year
+0:07 Farah: Did everyone see the snow? No? Okay, just me then.
+0:20 You: It's eleven degrees here. So, the web app, what's left for this year?
+0:48 Farah: TypeScript strict mode. There's about four hundred errors left, nearly all in one place.
+1:35 Yuki: I'd turn it on for everything else and leave the reports folder out for now.
+2:10 You: Yeah, do that. Strict everywhere except reports.
+5:05 Farah: Then the UX people want the new date picker, and I want to get rid of moment.js at the same time.
+5:46 Yuki: What are you replacing it with? Please not another three hundred kilobytes.
+6:12 Farah: date-fns. We only use like six functions.
+11:40 You: The search ranking, the ML one. Are we turning it on for people?
+12:15 Yuki: It's behind a flag, rank_v2. It's at five percent and clicks are up, um, a little. Not a lot.
+13:02 You: Take the ML one to twenty-five percent next week and leave it there over the holidays.
+18:48 Farah: API question. Are we doing GraphQL or not? Because I keep hearing both.
+19:20 You: Not. I know I said maybe in the summer, but no. REST, with the types generated from the OpenAPI file.
+20:02 Farah: Thank you. That's, honestly, that's a relief.
+26:30 Yuki: End-to-end tests. Cypress is timing out again, I'd rather move to Playwright than fix it.
+27:04 You: Okay but after the freeze. Which is when again?
+27:22 Yuki: Code freeze is from the eighteenth until the fourth of January.
+30:10 Farah: I'm away from the twenty-first, so anything with CSS, ask me before that.
+
+## h12 | 2026-09-08T16:30 | Google Meet | वार्षिकोत्सव की तैयारी
+0:06 Sunita: नमस्ते सर, आवाज़ आ रही है क्या?
+0:12 You: हाँ जी आ रही है, थोड़ी कट रही है पर ठीक है।
+0:40 Rakesh: आज बिजली भी आ जा रही है, तो मैं बीच में गायब हो जाऊँ तो समझ लेना।
+1:15 You: चलिए, वार्षिकोत्सव की बात करते हैं, तारीख सबसे पहले।
+2:58 Sunita: मैं तो पाँच दिसंबर सोच रही थी, पर उस दिन दूसरे स्कूल का खेल दिवस है।
+3:36 You: तो फिर बारह दिसंबर रख लेते हैं, शनिवार है, माता-पिता भी आ पाएँगे।
+5:20 Rakesh: हाँ यह ठीक है। मैदान में करेंगे या अंदर?
+5:55 Sunita: दिसंबर में शाम को बहुत ठंड हो जाती है, छोटे बच्चे बीमार पड़ेंगे।
+6:30 You: हाँ, तो मैदान नहीं, सभागार में ही करते हैं।
+11:48 Rakesh: सभागार में सिर्फ़ चार सौ कुर्सियाँ हैं, सबको तो नहीं बुला सकते।
+12:25 You: ठीक है, हर बच्चे पर दो पास, उससे ज़्यादा नहीं।
+19:10 Sunita: कपड़ों का क्या करें, पिछली बार माता-पिता बहुत नाराज़ हुए थे खर्चे पर।
+19:52 You: इस बार किराए पर लेंगे, और हर बच्चे से तीन सौ पचास रुपये से ज़्यादा नहीं लेंगे।
+20:30 Sunita: यह अच्छा है, पिछली बार तो नौ सौ लग गए थे।
+26:05 Rakesh: मंच और माइक का ज़िम्मा किसका है?
+26:28 Sunita: माइक और रोशनी मैं देख लूँगी, पिछले साल वाले भैया का नंबर है मेरे पास।
+33:40 Rakesh: और नाटक की तैयारी रोज़ आखिरी पीरियड में होगी, अक्टूबर से।
+34:15 You: गणित वाले सर मानेंगे नहीं, पर बात कर लेता हूँ।
+35:02 Rakesh: हा हा, शुभकामनाएँ।
+
+## h13 | 2026-11-03T18:00 | Zoom | -
+0:05 Harish: हेलो, हाँ, अब सुनाई दे रहा है।
+0:14 You: बढ़िया। मीना जी आ गईं?
+0:20 Meena: हाँ मैं यहीं हूँ, चाय बना रही थी।
+0:55 You: दिवाली से पहले तीन चार चीज़ें निपटानी हैं, जल्दी जल्दी कर लेते हैं।
+1:30 Harish: पहला गोदाम। मालिक किराया बढ़ाकर पैंतालीस हज़ार माँग रहा है।
+2:12 Meena: पैंतालीस? यह तो बहुत ज़्यादा है, उस सीलन वाली जगह का।
+2:50 You: मैंने स्टेशन के पास एक जगह देखी है, अट्ठाईस हज़ार महीना, थोड़ी छोटी है पर सूखी है।
+3:38 Harish: छोटी चलेगी। तो कब से चलें वहाँ?
+4:05 You: पहली दिसंबर से नया गोदाम। पुराने वाले को मैं आज ही बता देता हूँ।
+7:20 Meena: सूत का माल फिर देर से आया, सूरत वाले हर बार दस दिन लगा देते हैं।
+8:02 Harish: भीलवाड़ा वाले चार दिन में भेज देते हैं, दाम थोड़ा ऊपर है।
+8:45 You: दाम से ज़्यादा समय ज़रूरी है अभी, तो सूत अब भीलवाड़ा से मँगाओ।
+11:18 Harish: कारीगरों का बोनस कब देना है?
+11:40 You: पाँच नवंबर तक सबके खाते में पहुँच जाना चाहिए, एक महीने की आधी तनख्वाह।
+12:26 Meena: पिछली बार लोग शिकायत कर रहे थे कि त्योहार के बाद मिला।
+15:02 Meena: एक होटल वाले ने दो सौ चादरें माँगी हैं, पर वो उधार चाहते हैं।
+15:44 You: उधार नहीं। आधा पैसा पहले, बाकी माल पहुँचने पर।
+16:30 Harish: ठीक है, मैं उनसे बात कर लूँगा।
+17:08 You: चलो, शुभ दिवाली सबको, मिठाई बचाकर रखना।
+
+## h14 | 2026-09-29T11:30 | Google Meet | Students ops weekly
+0:04 Kabir: Haan bolo, awaaz aa rahi hai?
+0:10 You: Aa rahi hai. Neha kahan hai yaar?
+0:22 Neha: Aa gayi aa gayi, lift mein phasi thi.
+0:50 You: Okay toh class reminders. Kal phir se bahut saare students ne miss kar di.
+1:35 Kabir: SMS jaata toh hai, par koi padhta nahi. Mere khud ke inbox mein teen sau unread hain.
+2:14 Neha: WhatsApp pe bhejte hain na, wahan toh sab dekhte hain.
+2:58 You: Haan, SMS band karte hain, reminders ab WhatsApp pe jayenge.
+3:40 Kabir: Per message lagbhag barah paise padega, mahine ka mota mota chalis hazaar.
+4:25 You: Chalega. Ek student wapas aa jaye toh nikal jaata hai.
+7:50 Neha: Refund wale tickets bahut aa rahe hain. Policy clear nahi hai logon ko.
+8:36 You: Simple rakho, pehli do class ke andar poora paisa wapas, uske baad nahi.
+9:20 Neha: Main website pe likh deti hoon aaj.
+12:45 Kabir: Login mein OTP der se aa raha hai, especially gaon wale areas mein.
+13:20 You: Toh fir email wala login bhi khol do, OTP ke bharose mat raho.
+14:05 Kabir: Do din ka kaam hai, Thursday tak kar dunga.
+17:30 Neha: Maths ke liye ek aur teacher chahiye, Rohit sir akele nahi kar pa rahe.
+18:12 You: Haan, ek part time rakh lo, shaam ke batch ke liye. Full time abhi nahi.
+19:40 Kabir: Theek hai, main chai lene ja raha hoon, kisi ko chahiye?
+19:52 Neha: Mere liye bhi, cheeni kam.
+
+## h15 | 2026-11-20T17:30 | Zoom | -
+0:06 Arjun: Main cab mein hoon toh network ka bharosa nahi.
+0:15 You: Koi na. Neha shuru karo.
+0:38 Neha: Toh WhatsApp ka number Tuesday se block hai, kisi ne spam report kar diya.
+1:22 You: Matlab teen din se kisi ko reminder gaya hi nahi?
+1:34 Neha: Nahi gaya. Kal sirf aadhe bachche aaye class mein.
+2:10 Arjun: Yaar ek hi cheez ke bharose rehna hi galat tha.
+2:55 You: Haan. Reminder ab app ke push notification se bhejenge, aur jinke paas app nahi hai unko call karwa do.
+4:48 Neha: Call kaun karega? Meri team mein do log hain.
+5:20 You: Interns se karwao, do hafte ki baat hai.
+8:40 Arjun: Office ki baat karein? Lease December mein khatam ho rahi hai.
+9:16 You: Main toh soch raha tha renew kar lein, par landlord ne bees percent badha diya.
+9:58 Arjun: Coworking le lete hain, metro ke paas, baarah seat. Waise bhi aadhe log ghar se karte hain.
+10:40 You: Done, coworking. Arjun tum final karo, pandrah December se pehle.
+14:25 Neha: Laptop wapas lene hain teen logon se jo chhod ke gaye.
+15:02 Arjun: Do aa gaye, ek Pune mein pada hai, courier karwa raha hoon.
+18:30 You: Aur New Year party? Budget zyada nahi hai.
+19:05 Neha: Ek insaan pe hazaar rupaye mein bowling aur pizza ho jayega.
+19:38 You: Perfect, bowling party. Friday ko rakhte hain, atharah December ko.
+20:10 Arjun: Hello? Hello, network gaya
+
+## h16 | 2026-12-08T12:15 | Teams | Billing page sync
+0:05 Varun: Hello, मेरी screen दिख रही है?
+0:12 You: हाँ दिख रही है, full screen कर दो।
+0:45 Ishita: Billing page almost ready है, बस GST वाला हिस्सा बाकी है।
+1:28 Varun: GST number optional रखना है या compulsory?
+1:55 You: Optional रखो, छोटे दुकानदार के पास होता ही नहीं है।
+4:10 Ishita: Price पर final बात क्या है? Sheet में दोनों लिखे हैं, 499 और 599।
+4:52 You: 499 ही रखते हैं पहले साल, 599 बाद में देखेंगे।
+8:30 Varun: Trial पंद्रह दिन का है अभी, लोग आखिरी दिन तक कुछ करते ही नहीं।
+9:14 You: तो trial सात दिन का कर दो, लेकिन reminder तीसरे दिन भेजो।
+14:40 Ishita: Payment gateway की वजह से हर दसवाँ payment fail हो रहा है।
+15:22 Varun: Razorpay पर shift कर लें? Integration मैंने पहले किया है, तीन दिन लगेंगे।
+15:58 You: हाँ Razorpay कर लो, पुराना वाला backup में रहने दो।
+20:35 Ishita: Support का phone number देना है क्या page पर?
+21:04 You: Phone नहीं, सिर्फ़ chat, और सुबह दस से शाम सात तक।
+25:20 Varun: Launch कब करें? Christmas से पहले या बाद?
+25:48 You: Christmas में सब छुट्टी पर होंगे, पाँच जनवरी को करते हैं।
+26:30 Ishita: Okay, note कर लिया। मुझे तब तक data वाला import भी test करना है।
+27:05 You: ठीक है, चलो lunch करते हैं।
+
+# questions
+
+en | whats the new launch date for the loyalty program | h06@3:41
+en | loyalty points or stamps, what did we settle on? | h01@2:48, h01@3:30
+en | Do the loyalty stamps expire? | h06@14:05
+en | who did we make the support lead offer to | h02@8:33
+en | what discount did I offer for a three year contract | h03@8:15
+en | Which Saturdays are the flu clinics on? | h05@5:52
+en | how many days ahead do clinic appointment reminders go out now | h05@3:05, h05@3:48
+en | what amount has to go through Nadia before we sign | h04@29:20
+en | % of boxes damaged in October | h07@1:35
+
+dev | what are we writing in Go? | h08@5:15
+dev | C# fix for the glyph cache crash | h10@4:02
+dev | how long does the C++ build take with ccache | h09@1:31
+dev | moment.js replacement? | h11@6:12
+dev | when does .net 8 go out of support | h10@9:30
+dev | How many approvals does a PR need? | h09@15:48
+dev | what percent are we taking the ML ranking to | h11@13:02
+dev | how long does QA need for 4.2.1 | h10@6:22
+dev | which folder is left out of typescript strict | h11@1:35, h11@2:10
+
+hi | वार्षिकोत्सव किस तारीख को है? | h12@3:36
+hi | सूत अब कहाँ से मँगाना है | h13@8:45
+hi | कारीगरों को बोनस कब तक देना है? | h13@11:40
+hi | ट्रायल कितने दिन का कर रहे हैं | h16@9:14
+hi | स्टूडेंट को पूरा पैसा वापस कब तक मिल सकता है? | h14@8:36
+hi | क्लिनिक में फ्लू के टीके की डिलीवरी कब आएगी | h05@5:10
+
+hinglish | whatsapp block hone ke baad reminder kaise bhejenge | h15@2:55
+hinglish | naya godown kab se hai | h13@4:05
+hinglish | coworking kaun final karega aur kab tak? | h15@10:40
+hinglish | GST number compulsory hai ya nahi | h16@1:55
+hinglish | annual day pe har bachhe ko kitne pass milenge | h12@12:25
+hinglish | new year party kis din hai | h15@19:38
+
+para | starting salary for the new support manager | h02@11:50
+para | why did our cloud costs jump | h04@7:05
+para | How long will medication refills take? | h05@11:20
+para | who is absorbing the giveaway costs | h01@13:20
+para | whats the main blocker on the hotel renewal | h03@13:44
+para | Why did the rewards rollout slip? | h06@0:38, h06@1:50
+para | how long are we keeping the extra vehicle | h07@7:24
+para | when is nobody allowed to merge over christmas | h11@27:22
+para | annual function bahar kyun nahi kar rahe | h12@5:55
+para | What are we charging subscribers to begin with? | h16@4:52
+
+none | who is designing the loyalty stamp icon | -
+none | how long is the probation period for the support lead? | -
+none | How many doses are in the flu jab delivery | -
+none | which Go version is the ingest worker on | -
+none | what test coverage does CI require | -
+none | what did the auditors charge us last year | -
+none | वार्षिकोत्सव में मुख्य अतिथि कौन हैं? | -
+none | interns ko stipend kitna dete hain | -

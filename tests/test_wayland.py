@@ -1,3 +1,4 @@
+import os
 import struct
 import sys
 from pathlib import Path
@@ -64,6 +65,139 @@ def test_helper_keysyms() -> None:
     assert wayland_helper.keysyms("Return") == [0xFF0D]
     with pytest.raises(ValueError):
         wayland_helper.keysyms("ctrl+q")
+
+
+# Letters by layout, as xkeyboard-config has them: key 47 is V on a US keyboard.
+LAYOUT_KEYS = {
+    "us": {0x76: 47},
+    "us+dvorak": {0x76: 52},
+    "fr+bepo": {0x76: 22},
+    "ru": {},
+    "gr": {},
+}
+
+
+def find_letter(layout: str, keysym: int) -> int | None:
+    return LAYOUT_KEYS[layout].get(keysym)
+
+
+@pytest.mark.parametrize(
+    ("layouts", "key"),
+    [
+        (["us"], None),  # by its keysym: GNOME finds the key itself
+        (["us+dvorak", "ru"], None),
+        (["fr+bepo"], None),
+        (["ru", "us"], 47),  # no V in Russian: the key that is V in the user's other layout
+        (["ru", "gr", "us+dvorak"], 52),
+        (["ru"], 47),  # and a US keyboard's without one
+        ([], None),  # an input method, or no GNOME settings
+    ],
+)
+def test_a_layout_without_latin_letters_has_the_key_pressed_by_code(layouts, key) -> None:
+    assert wayland_helper.letter_keycode("v", layouts, find_letter) == key
+
+
+def test_the_layout_in_use_comes_first_and_an_input_method_is_left_to_gnome() -> None:
+    us, russian, pinyin = ("xkb", "us"), ("xkb", "ru"), ("ibus", "libpinyin")
+    order = wayland_helper.layouts_in_order
+    assert order([], [us, russian]) == ["us"] + ["ru"]  # never switched: the first is in use
+    assert order([russian, us], [us, russian]) == ["ru", "us"]
+    assert order([russian, pinyin, us], [us, pinyin, russian]) == ["ru", "us"]
+    assert order([pinyin, us], [us, pinyin]) == []
+    assert order([], []) == []
+
+
+class KeyPortal(wayland_helper.Portal):
+    """Only the key presses of the real one."""
+
+    def __init__(self) -> None:
+        self.session, self.xkb, self.sent = "session", None, []
+
+    def _call(self, _iface, method, args):
+        self.sent.append((method, *args[1][2:]))
+
+    def _again(self, work):
+        return work()
+
+
+def test_paste_in_a_russian_layout_presses_the_key_not_a_letter_it_lacks(monkeypatch) -> None:
+    monkeypatch.setattr(wayland_helper, "KEY_GAP_SECONDS", 0)
+    monkeypatch.setattr(wayland_helper, "XkbLayouts", lambda: SimpleNamespace(find=find_letter))
+    monkeypatch.setattr(wayland_helper, "_gnome_layouts", lambda: ["ru", "us"])
+    portal = KeyPortal()
+    portal.keys("ctrl+v")
+    assert portal.sent == [
+        ("NotifyKeyboardKeysym", 0xFFE3, 1),
+        ("NotifyKeyboardKeycode", 47, 1),
+        ("NotifyKeyboardKeycode", 47, 0),
+        ("NotifyKeyboardKeysym", 0xFFE3, 0),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("layouts", "key"),
+    [
+        (["us", "fr"], "Keysym"),  # GNOME finds the Z itself
+        (["fr", "us"], "Keysym"),
+        (["ru", "us"], "Keycode"),  # Z where every app looks for it
+        (["ru"], "Keycode"),
+        (["ru", "fr"], None),  # the French Z is a US keyboard's W
+        (["ru", "us+dvorak"], None),
+    ],
+)
+def test_an_undo_presses_nothing_when_apps_could_take_it_for_another_key(
+    monkeypatch, layouts, key
+) -> None:
+    places = {"us": {0x7A: 44}, "fr": {0x7A: 17}, "us+dvorak": {0x7A: 53}, "ru": {}}
+    monkeypatch.setattr(wayland_helper, "KEY_GAP_SECONDS", 0)
+    monkeypatch.setattr(
+        wayland_helper,
+        "XkbLayouts",
+        lambda: SimpleNamespace(find=lambda layout, sym: places[layout].get(sym)),
+    )
+    monkeypatch.setattr(wayland_helper, "_gnome_layouts", lambda: layouts)
+    portal = KeyPortal()
+    reply = wayland_helper.handle(portal, None, {"op": "keys", "combo": "ctrl+z"})
+    if key is None:
+        assert reply["kind"] == "no_key" and portal.sent == []
+    else:
+        assert reply == {"ok": True}
+        assert portal.sent[1][0] == f"NotifyKeyboard{key}"
+
+
+def test_an_undo_wayland_did_not_press_is_left_to_the_user(monkeypatch) -> None:
+    FakeWayland(["wayland:7:gedit"]).install(monkeypatch)
+
+    def refuse(combo):
+        raise wayland.HelperError("The keyboard layout in use has no Z", "no_key")
+
+    monkeypatch.setattr(wayland, "press", refuse)
+    with pytest.raises(injector.UndoByHand, match=r"Press Ctrl\+Z yourself"):
+        injector.TextInjector().undo()
+
+
+def test_paste_goes_by_keysym_when_the_layout_cannot_be_read(monkeypatch, capsys) -> None:
+    def missing():
+        raise OSError("libxkbcommon.so.0: cannot open shared object file")
+
+    monkeypatch.setattr(wayland_helper, "KEY_GAP_SECONDS", 0)
+    monkeypatch.setattr(wayland_helper, "XkbLayouts", missing)
+    portal = KeyPortal()
+    portal.keys("ctrl+v")
+    assert [method for method, *_key in portal.sent] == ["NotifyKeyboardKeysym"] * 4
+    assert "Could not read the keyboard layout" in capsys.readouterr().err
+
+
+def test_the_real_xkbcommon_finds_letters_in_real_layouts() -> None:
+    try:
+        layouts = wayland_helper.XkbLayouts()
+        layouts._keymap("us")
+    except (OSError, ValueError) as exc:
+        pytest.skip(f"no libxkbcommon or its layouts here: {exc}")
+    keys = {name: layouts.find(name, 0x76) for name in LAYOUT_KEYS}
+    assert keys == {name: letters.get(0x76) for name, letters in LAYOUT_KEYS.items()}
+    with pytest.raises(ValueError):
+        layouts.find("no-such-layout", 0x76)
 
 
 def test_helper_offers_text_under_every_text_type() -> None:
@@ -248,6 +382,63 @@ def test_ctrl_shortcut_does_not_start_a_recording() -> None:
     keys._emit(keys.machine.tick(5))
     keys.feed("kbd", 97, 0)
     assert captured == []
+
+
+def test_a_mouse_side_button_talks_and_its_other_buttons_say_nothing() -> None:
+    captured: list[str] = []
+    keys = listener(captured, talk_button="back")
+    keys.feed("mouse", 0x113, 1)  # BTN_SIDE
+    keys._emit(keys.machine.tick(5))
+    keys.feed("mouse", 0x110, 1)  # a click while talking is not a shortcut
+    keys.feed("mouse", 0x110, 0)
+    keys.feed("mouse", 0x114, 1)  # the other side button
+    keys.feed("mouse", 0x113, 0)
+    assert captured == ["start", "stop"]
+
+
+def test_unplugging_the_mouse_lets_go_of_its_button() -> None:
+    captured: list[str] = []
+    keys = listener(captured, talk_button="forward")
+    keys._open["mouse"] = os.open(os.devnull, os.O_RDONLY)
+    keys.feed("mouse", 0x114, 1)
+    keys._emit(keys.machine.tick(5))
+    keys._drop("mouse")
+    assert captured == ["start", "stop"]
+
+
+def test_mice_are_opened_only_when_a_button_talks(tmp_path, monkeypatch) -> None:
+    keyboard, mouse = tmp_path / "event3", tmp_path / "event5"
+    keyboard.touch()
+    mouse.touch()
+    asked: list[tuple[int, ...]] = []
+    monkeypatch.setattr(
+        evdev_keys, "hear_only", lambda _fd, codes: asked.append(tuple(sorted(codes)))
+    )
+    keys = evdev_keys.EvdevHotkeyListener(
+        lambda _command: None,
+        keyboards=lambda: [str(keyboard)],
+        mice=lambda: [str(keyboard), str(mouse)],
+    )
+    keys._rescan()
+    assert set(keys._open) == {str(keyboard)} and asked == []
+    keys.set_talk_button("back")
+    keys._rescan()
+    assert set(keys._open) == {str(keyboard), str(mouse)}
+    assert asked == [(0x113, 0x114)]  # of the mouse: its side buttons, never its movement
+    keys.set_talk_button("off")
+    keys._rescan()
+    assert set(keys._open) == {str(keyboard)}
+    keys._drop(str(keyboard))
+
+
+def test_mice_are_told_from_keyboards() -> None:
+    text = (
+        'N: Name="A keyboard"\nH: Handlers=sysrq kbd event3 leds\n\n'
+        'N: Name="A mouse"\nH: Handlers=mouse0 event5\n\n'
+        'N: Name="A receiver"\nH: Handlers=sysrq kbd mouse1 event7\n'
+    )
+    assert evdev_keys.keyboard_devices(text) == ["/dev/input/event3", "/dev/input/event7"]
+    assert evdev_keys.mouse_devices(text) == ["/dev/input/event5", "/dev/input/event7"]
 
 
 def test_capture_names_the_key_pressed() -> None:
@@ -439,7 +630,7 @@ def test_daemon_uses_the_keyboards_on_wayland(monkeypatch) -> None:
     monkeypatch.setattr("talkies.daemon.IS_MACOS", False)
     monkeypatch.setenv("XDG_SESSION_TYPE", "wayland")
     monkeypatch.setattr(evdev_keys, "readable_keyboards", lambda paths=None: ["/dev/input/event3"])
-    service = SimpleNamespace(config=Config(), handle=lambda _r: None)
+    service = SimpleNamespace(config=Config(), begin=lambda _r: None)
     made = Daemon(service=service)._create_hotkey_listener()
     assert isinstance(made, EvdevHotkeyListener)
     monkeypatch.setattr(evdev_keys, "readable_keyboards", lambda paths=None: [])
@@ -453,7 +644,7 @@ def test_daemon_keeps_xinput_on_x11(monkeypatch) -> None:
     monkeypatch.setattr("talkies.daemon.IS_MACOS", False)
     monkeypatch.setenv("XDG_SESSION_TYPE", "x11")
     monkeypatch.setenv("DISPLAY", ":1")
-    service = SimpleNamespace(config=Config(), handle=lambda _r: None)
+    service = SimpleNamespace(config=Config(), begin=lambda _r: None)
     assert isinstance(Daemon(service=service)._create_hotkey_listener(), XInputHotkeyListener)
 
 

@@ -22,6 +22,7 @@ function mountPage() {
     nodes.page.innerHTML = `
       ${mac() ? "" : `<div class="tools-row">${searchTool(toolSpec())}</div>`}
       <div data-region="app-learned"></div>
+      <div data-region="misspelled"></div>
       <div class="sh"><h2>Add a word</h2></div>
       <form class="grp addform" data-form="dict">
         <label>When it hears<input class="field" name="phrase" maxlength="100" placeholder="cube control (optional)" autocomplete="off" spellcheck="false"></label>
@@ -32,6 +33,7 @@ function mountPage() {
       <div class="sh"><h2>Your words</h2><span class="aside" data-region="dict-cap"></span></div>
       <div data-region="dict"></div>
       <p class="note">Talkies spells these your way. Fixing a dictation in History, or where you dictated it, suggests words to add here. Coming from another dictation app? <button type="button" class="link" data-action="move-open">Bring its words over</button></p>
+      <div data-region="project-names"></div>
       <div class="sh"><h2>Snippets</h2></div>
       <form class="grp addform" data-form="snip">
         <label>When you say<input class="field" name="trigger" maxlength="60" required placeholder="my calendar link" autocomplete="off" spellcheck="false"></label>

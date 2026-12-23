@@ -1,4 +1,7 @@
+import ctypes
 import json
+
+import pytest
 
 from talkies import meetings
 from talkies.meetings import (
@@ -238,7 +241,6 @@ def test_outer_browser_bundle_identifies_nested_audio_helper(tmp_path) -> None:
 
 
 def test_browser_audio_helper_uses_only_its_own_browser_parent(monkeypatch) -> None:
-    import ctypes
 
     class Audio:
         SYSTEM_OBJECT = 1
@@ -274,7 +276,43 @@ def test_browser_audio_helper_uses_only_its_own_browser_parent(monkeypatch) -> N
     monkeypatch.setattr(
         meetings, "_bundle_id", lambda _p: "com.google.Chrome" if _p == "11" else "unrelated"
     )
-    assert current_meeting(meetings._macos_microphone_users()) is None
+    users = meetings._macos_microphone_users()
+    assert [(user.pid, user.titles) for user in users] == [(11, ())]  # not its parent's titles
+    assert classify(users[0]) is None
+
+
+@pytest.mark.parametrize(
+    ("executable", "recording", "app"),
+    [
+        ("/usr/libexec/avconferenced", 1, "FaceTime"),
+        ("/usr/libexec/avconferenced", 0, None),  # ringing, or idle between calls
+        ("/Users/someone/bin/avconferenced", 1, None),  # any program can have the name
+        ("/usr/libexec/corespeechd", 1, None),
+    ],
+)
+def test_a_facetime_call_is_seen_in_the_system_process_that_runs_it(
+    monkeypatch, executable, recording, app
+) -> None:
+    class Audio:
+        SYSTEM_OBJECT = 1
+
+        def ids(self, *_):
+            return [10]
+
+        def get(self, _obj, key, _kind):
+            return {"piri": recording, "piro": 1, "ppid": 780}[key]
+
+        def responsible_pid(self, pid):
+            return pid
+
+        def executable(self, _pid):
+            return executable
+
+    audio = Audio()
+    audio.ctypes = ctypes
+    monkeypatch.setattr(meetings, "_core_audio", audio)
+    found = current_meeting(meetings._macos_microphone_users())
+    assert (found.app if found else None) == app
 
 
 def test_linux_reads_titles_only_for_the_capturing_browser(monkeypatch) -> None:
@@ -447,7 +485,6 @@ def test_named_meet_windows_require_positive_joined_controls() -> None:
 
 
 def test_mac_output_only_meet_requires_joined_controls(monkeypatch) -> None:
-    import ctypes
 
     class Audio:
         SYSTEM_OBJECT = 1

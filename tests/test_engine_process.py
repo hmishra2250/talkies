@@ -242,10 +242,15 @@ def test_a_child_that_hangs_is_ended_and_gets_one_more_try(engine, monkeypatch, 
 
 
 def test_a_child_that_stops_reading_holds_nothing_up(engine, monkeypatch) -> None:
-    monkeypatch.setattr(engine_process, "ANSWER_SECONDS", 1.0)
-    monkeypatch.setattr(engine_process, "ANSWER_PER_SECOND", 0.0)
     one = engine()
     pid = one.transcribe(Path("a clip"))[1]["pid"]
+    talk = engine_process._talk
+
+    def impatient(process, message, limit):
+        # Only with the child that is stopped: the next one takes what a busy computer needs.
+        return talk(process, message, 1.0 if process.pid == pid else limit)
+
+    monkeypatch.setattr(engine_process, "_talk", impatient)
     os.kill(pid, signal.SIGSTOP)
     samples = np.ones(16000 * 60)  # far more than a pipe holds
     assert one.transcribe_samples(samples) == [(0.0, 60.0, "float32 960000.0")]

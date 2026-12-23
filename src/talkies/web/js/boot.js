@@ -30,6 +30,7 @@ function boot() {
   nodes.page.addEventListener("keydown", onKey);
   nodes.page.addEventListener("change", onChange);
   nodes.banner.addEventListener("click", onClick);
+  listenForFiles();
   window.addEventListener("hashchange", () => {
     if (takeKey()) {
       // A new key: everything the old one was refused is asked for again. A refusal still
@@ -63,6 +64,10 @@ function boot() {
   window.setInterval(() => {
     const state = S.service?.model_download?.state;
     if (!document.hidden && (state === "downloading" || state === "loading")) loadHealth();
+  }, DOWNLOAD_POLL_MS);
+  // As an update's does, and the answer to a check comes as soon as it is there.
+  window.setInterval(() => {
+    if (!document.hidden && S.page === "settings" && updateBusy()) loadHealth();
   }, DOWNLOAD_POLL_MS);
   // The Meeting page (and the live panel) follows the live transcript more closely than the
   // rest of the window.

@@ -13,6 +13,7 @@ from . import languages, modes, speech_model
 from .cleanup import CleanupProfile
 from .config import MODE_TEXTS, save_modes
 from .modes import Chosen, Mode
+from .transforms import guess
 
 if TYPE_CHECKING:
     from .daemon import TalkiesService
@@ -194,6 +195,9 @@ class ServiceModes:
             "base": replace(mode, switches={}).parts(config),
             "own": dict(mode.switches),
             "instruction": mode.instruction,
+            # What its rewrite writes: the user's choice, if any, and what Talkies goes by without.
+            "writes": mode.writes,
+            "guess": guess(mode.instruction) if mode.instruction else "",
             "language": mode.language,
             "language_name": languages.name(mode.language) if mode.language else "",
             "apps": list(mode.apps),

@@ -88,6 +88,17 @@ function calendarDetectionNote(settings, options) {
   return text ? [`<div class="fr"><span><b>Calendar</b><span class="s warn">${esc(text)}</span></span></div>`] : [];
 }
 
+/* Settings, Meetings: what became of the last calls ("Zoom call at 19:31: offered, not
+   recorded"), so a call that wasn't recorded has an answer. Sentences from the service
+   (call_log.py): the app's name and the times, never a title. */
+function recentCallRows(settings) {
+  const calls = settings.calls || [];
+  if (!calls.length) return [];
+  return [
+    `<div class="fr"><span><b>Recent calls</b>${calls.map((call) => `<span class="s">${esc(call.text)}</span>`).join("")}</span></div>`,
+  ];
+}
+
 /* Settings, Meetings: "Transcribe meetings with", the same model as dictation or another one
    (a Whisper on the GPU for quick dictation, Parakeet for meetings, say). Applies from the next
    meeting; one not downloaded waits for a click, as the Speech model picker's does. */

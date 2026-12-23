@@ -58,6 +58,7 @@ from typing import Any
 
 from . import client
 from .macos_app import (
+    CHECK_FOR_UPDATES,
     POLL_SECONDS,
     AppCore,
     MenuItem,
@@ -68,6 +69,7 @@ from .macos_app import (
     menu_items,
     mode_request,
     opens_live_panel,
+    pause_request,
     primary_request,
 )
 
@@ -93,6 +95,8 @@ TRAY_ICONS = {
     "talkies.live": "talkies-tray-live",
     "talkies.work": "talkies-tray-work",
     "talkies.off": "talkies-tray-off",
+    "pause.circle": "talkies-tray-work",  # its bars dimmed: the microphone is off
+    "record.circle": "talkies-tray-call",
 }
 DEFAULT_ICON = "talkies-tray"
 
@@ -607,6 +611,8 @@ class TrayIcon:
         state = self.core.state()
         if action == "primary:":
             self.core.dispatch(primary_request(state))
+        elif action == "togglePause:":
+            self.core.dispatch(pause_request(state))
         elif action == "toggleNote:":
             self.core.dispatch(mode_request(state, "note"))
         elif action == "toggleMeeting:":
@@ -623,6 +629,9 @@ class TrayIcon:
         elif action == "downloadModel:":
             self.core.dispatch({"command": "download_model"})
             self.open_window("home")
+        elif action == "checkUpdates:":
+            self.core.dispatch(dict(CHECK_FOR_UPDATES))
+            self.open_window("settings")
         elif action in WINDOW_PAGES:
             self.open_window(WINDOW_PAGES[action])
         elif action == "quit:":

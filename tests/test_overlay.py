@@ -147,6 +147,7 @@ def test_every_state_carries_the_full_contract() -> None:
         "show_cancel",
         "auto_hide_ms",
         "started_at",
+        "side",
     }
     for kind in overlay.KINDS:
         state = overlay._normalise_state({"kind": kind})
@@ -284,9 +285,9 @@ def test_capsule_ring_follows_the_edge_without_gaps() -> None:
 
 
 def test_osd_clock_and_level_animation() -> None:
-    assert overlay._osd_clock(4.9) == "0:04"
-    assert overlay._osd_clock(72) == "1:12"
-    assert overlay._osd_clock(-3) == "0:00"
+    assert overlay.clock_text(4.9) == "0:04"
+    assert overlay.clock_text(72) == "1:12"
+    assert overlay.clock_text(-3) == "0:00"
     assert overlay._osd_level(0.0) == overlay._osd_level(1.0) == 0.22
     assert overlay._osd_level(0.8) == 0.92
     assert all(0.2 <= overlay._osd_level(step / 50) <= 0.93 for step in range(50))

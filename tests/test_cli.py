@@ -62,6 +62,7 @@ def _first_run_fakes(monkeypatch, needed):
     calls: list[object] = []
     monkeypatch.setattr(cli, "IS_MACOS", False)
     monkeypatch.setattr(cli, "user_setup_needed", lambda: needed)
+    monkeypatch.setattr(cli, "busy", lambda: False)  # never the Talkies that runs here
     monkeypatch.setattr(cli, "mark_user_setup", lambda: calls.append("marked"))
     monkeypatch.setattr(cli, "talkies_command", lambda: ["/usr/bin/talkies"])
     monkeypatch.setattr(cli, "setup", lambda **kw: calls.append(("setup", kw)) or 0)
@@ -113,7 +114,26 @@ def test_first_run_skips_the_service_setup_and_mcp(monkeypatch) -> None:
     cli, calls = _first_run_fakes(monkeypatch, "first")
     for command in ("daemon", "setup", "install", "mcp", "download-model", "doctor", "tray"):
         assert cli._first_run(command) is None
+    for command in ("update", "uninstall"):
+        assert cli._first_run(command) is None  # neither starts what the user is leaving
     assert calls == []
+
+
+def test_the_app_from_the_disk_image_is_found_where_it_runs(monkeypatch, tmp_path, capsys) -> None:
+    from talkies import cli
+
+    app = tmp_path / "Applications/Talkies.app"
+    (app / "Contents/MacOS").mkdir(parents=True)
+    monkeypatch.setattr(cli, "IS_MACOS", True)
+    monkeypatch.setattr(cli, "default_app_path", lambda: tmp_path / "nothing/Talkies.app")
+    monkeypatch.setattr(cli, "running_bundle", lambda: None)
+    assert cli._app_bundle() is None
+    monkeypatch.setattr(cli, "running_bundle", lambda: app)
+    assert cli._app_bundle() == app
+    # And `talkies install` from inside it builds no second app around its Python.
+    monkeypatch.setattr(cli, "install", lambda _hotkey: pytest.fail("built another app"))
+    assert cli.main(["install"]) == 2
+    assert str(app) in capsys.readouterr().err
 
 
 def test_after_an_upgrade_the_service_restarts_on_the_new_version(monkeypatch) -> None:

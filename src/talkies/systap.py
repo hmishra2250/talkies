@@ -14,12 +14,15 @@ from __future__ import annotations
 import hashlib
 import logging
 import platform
+import re
 import shutil
 import subprocess
 import threading
+import time
+import weakref
 from importlib import resources
 from pathlib import Path
-from typing import BinaryIO
+from typing import Any, BinaryIO
 
 from .config import data_dir
 from .platform import IS_MACOS
@@ -27,6 +30,7 @@ from .platform import IS_MACOS
 LOG = logging.getLogger(__name__)
 
 HELPER_NAME = "talkies-systap"
+_STARTED = re.compile(r"talkies-systap: started host_ns=(\d+)\b")
 MIN_MACOS = (14, 2)
 # System Settings > Privacy & Security > Screen & System Audio Recording
 PERMISSION_URL = "x-apple.systempreferences:com.apple.preference.security?Privacy_AudioCapture"
@@ -143,6 +147,62 @@ def available(*, retry: bool = False) -> Path | None:
         return None
 
 
+# The helpers that have been launched since this process started: (path, inode, time changed).
+_LAUNCHED: set[tuple[str, int, int]] = set()
+
+
+def _identity(path: Path) -> tuple[str, int, int]:
+    about = path.stat()
+    return str(path), about.st_ino, about.st_mtime_ns
+
+
+def launched(path: Path) -> bool:
+    """Whether this very file has been launched before (see launch_once)."""
+
+    try:
+        return _identity(path) in _LAUNCHED
+    except OSError:
+        return False
+
+
+def launch_once(path: Path, argument: str) -> bool:
+    """Launch a helper with an ``argument`` that opens nothing, so that a recording isn't its
+    first launch: macOS checks a program it hasn't run before, which took 0.5 to 3 s against
+    0.01 s afterwards. Done once for each file; whether it ran."""
+
+    if launched(path):
+        return True
+    began = time.monotonic()
+    try:
+        identity = _identity(path)
+        ran = subprocess.run(
+            [str(path), argument],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=60,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        LOG.warning("%s did not run: %s", path.name, exc)
+        return False
+    LOG.info("First launch of %s took %.2f s", path.name, time.monotonic() - began)
+    if ran.returncode != 0:
+        LOG.warning("%s ended with status %d", path.name, ran.returncode)
+        return False
+    _LAUNCHED.add(identity)
+    return True
+
+
+def prepare(*, retry: bool = False) -> Path | None:
+    """available(), and launched once: for the start of the service, and after an install."""
+
+    path = available(retry=retry)
+    if path is not None:
+        launch_once(path, "--preflight")  # reads the permission; no tap, no question
+    return path
+
+
 def permission(path: Path | None = None) -> str:
     """authorized | denied | undetermined | unknown, without prompting."""
 
@@ -159,14 +219,39 @@ def permission(path: Path | None = None) -> str:
     return answer if answer in {"authorized", "denied", "undetermined"} else "unknown"
 
 
-def _read_diagnostics(stream: BinaryIO) -> None:
+class _Began:
+    """When a running helper's first sample was captured, once it has said so."""
+
+    def __init__(self) -> None:
+        self.at: float | None = None
+        self.known = threading.Event()
+
+
+_BEGAN: weakref.WeakKeyDictionary[Any, _Began] = weakref.WeakKeyDictionary()
+
+
+def began(process: subprocess.Popen[bytes], wait: float = 1.0) -> float | None:
+    """time.monotonic() of the first sample of the helper's output, to line it up with the
+    microphone. It is said just before that sample is written, so ask once there is audio."""
+
+    said = _BEGAN.get(process)
+    if said is None:
+        return None
+    said.known.wait(wait)
+    return said.at
+
+
+def _read_diagnostics(stream: BinaryIO, said: _Began | None = None) -> None:
     """Drain the helper pipe even during long recordings, retaining only capture diagnostics."""
     with stream:
         for raw in iter(lambda: stream.readline(1024), b""):
             if not raw.startswith(b"talkies-systap: "):
                 continue
             line = raw.decode("utf-8", errors="replace").strip()
-            if line.startswith("talkies-systap: health "):
+            if said is not None and (found := _STARTED.match(line)):
+                said.at = int(found.group(1)) / 1e9
+                said.known.set()
+            elif line.startswith("talkies-systap: health "):
                 LOG.info("%s", line)
             elif line.startswith("talkies-systap: capture "):
                 LOG.warning("%s", line)
@@ -181,10 +266,11 @@ def start(path: Path) -> subprocess.Popen[bytes]:
         [str(path)], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE
     )
     if process.stderr is not None:
+        said = _BEGAN[process] = _Began()
         try:
             threading.Thread(
                 target=_read_diagnostics,
-                args=(process.stderr,),
+                args=(process.stderr, said),
                 name="talkies-tap-log",
                 daemon=True,
             ).start()

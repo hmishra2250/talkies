@@ -23,7 +23,6 @@ SETTLE_SECONDS = 0.04
 # send what was there before).
 SUBMIT_DELAY_SECONDS = 0.15
 _RETURN_KEYCODE = 36  # kVK_Return
-_C_KEYCODE = 8  # kVK_ANSI_C
 _DELETE_KEYCODE = 51  # kVK_Delete (backspace)
 _LEFT_KEYCODE = 123  # kVK_LeftArrow
 _RIGHT_KEYCODE = 124  # kVK_RightArrow
@@ -75,6 +74,17 @@ class EditRefused(InjectionError):
     def __init__(self, message: str, *, paste: bool = False) -> None:
         super().__init__(message)
         self.paste = paste
+
+
+class UndoByHand(InjectionError):
+    """Which key is Z isn't known, so nothing was pressed: the user can still undo."""
+
+    def __init__(self, shortcut: str) -> None:
+        self.shortcut = shortcut
+        super().__init__(
+            "Nothing was undone: Talkies couldn’t tell which key is Z in this keyboard layout. "
+            f"Press {shortcut} yourself."
+        )
 
 
 class AccessibilityRequired(InjectionError):
@@ -553,15 +563,9 @@ def _mac_restore_pasteboard(board, saved: list[dict[str, object]]) -> None:
 
 
 def _post_mac_copy() -> None:
-    import Quartz
+    from .macos import send_copy
 
-    source = Quartz.CGEventSourceCreate(Quartz.kCGEventSourceStateHIDSystemState)
-    for down in (True, False):
-        event = Quartz.CGEventCreateKeyboardEvent(source, _C_KEYCODE, down)
-        # Command alone: a modifier still held for the shortcut must not join in.
-        Quartz.CGEventSetFlags(event, Quartz.kCGEventFlagMaskCommand)
-        Quartz.CGEventPost(Quartz.kCGHIDEventTap, event)
-        time.sleep(0.01)
+    send_copy()
 
 
 def active_window_id() -> str | None:
@@ -611,6 +615,8 @@ def _wayland_press(combo: str) -> None:
     try:
         wayland.press(combo)
     except wayland.HelperError as exc:
+        if exc.kind == "no_key":
+            raise UndoByHand("Ctrl+Z") from exc
         if exc.kind == "refused":
             raise PasteNotAllowed(
                 f"{exc}. The text is on the clipboard: paste it with Ctrl+V. Restart Talkies "
@@ -644,11 +650,17 @@ class TextInjector:
     restore_delay_ms: int = 350
     # The app (macOS) or window the last paste was sent to, taken as it was sent.
     pasted_into: str | None = None
+    # The daemon's, on Linux: returns once a modifier held as the talk key is up, as a simulated
+    # key would be pressed together with it. The Mac's simulated keys carry their own modifiers.
+    wait_for_keys: Callable[[], None] = lambda: None
 
     def capture_target(self) -> str | None:
         if IS_MACOS:
+            from . import keylayout
             from .macos import frontmost_app
 
+            # The paste, copy or undo that may follow presses this layout's V, C or Z.
+            keylayout.current.prepare()
             return frontmost_app()[0]
         if wayland.is_wayland():
             return wayland.active_target()
@@ -752,6 +764,8 @@ class TextInjector:
                 same_target=same_target,
                 destination=destination,
             )
+        if paste:
+            self.wait_for_keys()  # before the clipboard is taken, which can be a long sentence
         if wayland.is_wayland():
             return self._inject_wayland(
                 text,
@@ -806,6 +820,7 @@ class TextInjector:
                         raise InjectionError("Could not identify the target window")
                 self.pasted_into = target
                 shortcut = active_window_paste_shortcut(target)
+                self.wait_for_keys()  # pressed again meanwhile
                 if same_target:
                     # The last look before the key: the window, then the field and range.
                     try:
@@ -849,6 +864,8 @@ class TextInjector:
         """
 
         time.sleep(SUBMIT_DELAY_SECONDS)
+        if not IS_MACOS:
+            self.wait_for_keys()
         if target is not None and self.capture_target() != target:
             LOG.warning("Not pressing Return: focus moved to another window")
             return False
@@ -930,6 +947,8 @@ class TextInjector:
 
         if not old:
             raise EditRefused("Nothing to edit")
+        if not IS_MACOS:
+            self.wait_for_keys()
         current = self.capture_target()
         if not target or current != target:
             raise EditRefused("Another app is in front")
@@ -1131,7 +1150,8 @@ class TextInjector:
 
             if not macos.permissions()["accessibility"]:
                 raise AccessibilityRequired("Undo needs Accessibility permission")
-            macos.send_undo()
+            if not macos.send_undo():
+                raise UndoByHand("⌘Z")
             return
         if wayland.is_wayland():
             if _wayland_terminal(wayland.active_target()):
@@ -1190,6 +1210,7 @@ class TextInjector:
                     "Focus changed during transcription; pasting into the new active window instead"
                 )
             terminal = _wayland_terminal(current)
+            self.wait_for_keys()  # pressed again meanwhile
             if same_target:
                 try:  # the last look before the key
                     if target is not None and wayland.active_target() != target:
