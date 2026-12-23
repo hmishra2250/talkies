@@ -455,7 +455,7 @@ def test_mac_paste_without_accessibility_is_a_permission_error(monkeypatch) -> N
 def test_mac_undo_sends_command_z(monkeypatch) -> None:
     FakeMac().install(monkeypatch)
     undos: list[bool] = []
-    monkeypatch.setattr(macos, "send_undo", lambda: undos.append(True))
+    monkeypatch.setattr(macos, "send_undo", lambda: undos.append(True) or True)
     injector.TextInjector().undo()
     assert undos == [True]
 

@@ -12,6 +12,7 @@ import pytest
 from talkies.audio import AudioError
 from talkies.config import Config, config_dir, load_config
 from talkies.daemon import TalkiesService
+from talkies.injector import UndoByHand
 
 
 class FakeRecorder:
@@ -603,6 +604,21 @@ def test_undo_paste_only_soon_after_and_in_the_same_app(tmp_path: Path, monkeypa
     moved = instance.handle({"command": "undo_paste"})
     assert moved["ok"] is False and "not in front" in moved["error"]
     assert instance.injector.undos == 1
+
+
+def test_an_undo_that_pressed_nothing_says_so_on_the_pill(tmp_path: Path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    states = overlay_states(monkeypatch)
+    instance.handle({"command": "start", "mode": "dictation"})
+    instance.handle({"command": "stop"})
+
+    def undo() -> None:
+        raise UndoByHand("⌘Z")
+
+    monkeypatch.setattr(instance.injector, "undo", undo)
+    refused = instance.handle({"command": "undo_paste"})
+    assert refused["ok"] is False and "Press ⌘Z yourself" in refused["error"]
+    assert states[-1] == {"kind": "error", "message": "Couldn’t undo", "detail": "Press ⌘Z"}
 
 
 def test_failed_transcription_shows_an_error_with_audio_kept(tmp_path: Path, monkeypatch) -> None:

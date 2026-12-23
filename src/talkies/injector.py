@@ -76,6 +76,17 @@ class EditRefused(InjectionError):
         self.paste = paste
 
 
+class UndoByHand(InjectionError):
+    """Which key is Z isn't known, so nothing was pressed: the user can still undo."""
+
+    def __init__(self, shortcut: str) -> None:
+        self.shortcut = shortcut
+        super().__init__(
+            "Nothing was undone: Talkies couldn’t tell which key is Z in this keyboard layout. "
+            f"Press {shortcut} yourself."
+        )
+
+
 class AccessibilityRequired(InjectionError):
     """Pasting is blocked until Talkies is allowed to control the computer (macOS)."""
 
@@ -604,6 +615,8 @@ def _wayland_press(combo: str) -> None:
     try:
         wayland.press(combo)
     except wayland.HelperError as exc:
+        if exc.kind == "no_key":
+            raise UndoByHand("Ctrl+Z") from exc
         if exc.kind == "refused":
             raise PasteNotAllowed(
                 f"{exc}. The text is on the clipboard: paste it with Ctrl+V. Restart Talkies "
@@ -1127,7 +1140,8 @@ class TextInjector:
 
             if not macos.permissions()["accessibility"]:
                 raise AccessibilityRequired("Undo needs Accessibility permission")
-            macos.send_undo()
+            if not macos.send_undo():
+                raise UndoByHand("⌘Z")
             return
         if wayland.is_wayland():
             if _wayland_terminal(wayland.active_target()):

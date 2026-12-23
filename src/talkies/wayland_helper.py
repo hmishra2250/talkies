@@ -86,6 +86,10 @@ class Unreadable(PortalError):
     """The clipboard holds something, and none of it could be read: it must not be replaced."""
 
 
+class NoKey(PortalError):
+    """Which key an undo is can't be told, so none was pressed."""
+
+
 def key_names(combo: str) -> list[str]:
     """``ctrl+shift+v`` as its keys' names, in press order."""
 
@@ -619,6 +623,11 @@ class Portal:
         presses: list[tuple[int, str]] = []
         for name, keysym in zip(key_names(combo), keysyms(combo), strict=True):
             code = self._keycode(name)
+            if name == "z" and code not in (None, US_KEYCODES["z"]):
+                # The layout in use has no Z, and the next one has it elsewhere: on W's key, if
+                # it is a French one. Apps differ in which of the two they go by, and an undo
+                # that arrives as Ctrl+W closes the tab.
+                raise NoKey("The keyboard layout in use has no Z")
             presses.append((keysym, "Keysym") if code is None else (code, "Keycode"))
 
         def press() -> None:
@@ -887,6 +896,8 @@ def handle(portal: Portal | None, focus: Focus, request: dict[str, Any]) -> dict
             return {"ok": True}
     except Refused as exc:
         return {"ok": False, "error": str(exc), "kind": "refused"}
+    except NoKey as exc:
+        return {"ok": False, "error": str(exc), "kind": "no_key"}
     except Unreadable as exc:
         return {"ok": False, "error": str(exc), "kind": "unreadable"}
     except (PortalError, ValueError, KeyError) as exc:

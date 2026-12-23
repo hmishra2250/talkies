@@ -133,6 +133,48 @@ def test_paste_in_a_russian_layout_presses_the_key_not_a_letter_it_lacks(monkeyp
     ]
 
 
+@pytest.mark.parametrize(
+    ("layouts", "key"),
+    [
+        (["us", "fr"], "Keysym"),  # GNOME finds the Z itself
+        (["fr", "us"], "Keysym"),
+        (["ru", "us"], "Keycode"),  # Z where every app looks for it
+        (["ru"], "Keycode"),
+        (["ru", "fr"], None),  # the French Z is a US keyboard's W
+        (["ru", "us+dvorak"], None),
+    ],
+)
+def test_an_undo_presses_nothing_when_apps_could_take_it_for_another_key(
+    monkeypatch, layouts, key
+) -> None:
+    places = {"us": {0x7A: 44}, "fr": {0x7A: 17}, "us+dvorak": {0x7A: 53}, "ru": {}}
+    monkeypatch.setattr(wayland_helper, "KEY_GAP_SECONDS", 0)
+    monkeypatch.setattr(
+        wayland_helper,
+        "XkbLayouts",
+        lambda: SimpleNamespace(find=lambda layout, sym: places[layout].get(sym)),
+    )
+    monkeypatch.setattr(wayland_helper, "_gnome_layouts", lambda: layouts)
+    portal = KeyPortal()
+    reply = wayland_helper.handle(portal, None, {"op": "keys", "combo": "ctrl+z"})
+    if key is None:
+        assert reply["kind"] == "no_key" and portal.sent == []
+    else:
+        assert reply == {"ok": True}
+        assert portal.sent[1][0] == f"NotifyKeyboard{key}"
+
+
+def test_an_undo_wayland_did_not_press_is_left_to_the_user(monkeypatch) -> None:
+    FakeWayland(["wayland:7:gedit"]).install(monkeypatch)
+
+    def refuse(combo):
+        raise wayland.HelperError("The keyboard layout in use has no Z", "no_key")
+
+    monkeypatch.setattr(wayland, "press", refuse)
+    with pytest.raises(injector.UndoByHand, match=r"Press Ctrl\+Z yourself"):
+        injector.TextInjector().undo()
+
+
 def test_paste_goes_by_keysym_when_the_layout_cannot_be_read(monkeypatch, capsys) -> None:
     def missing():
         raise OSError("libxkbcommon.so.0: cannot open shared object file")

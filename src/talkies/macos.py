@@ -722,10 +722,16 @@ def send_copy() -> None:
     _send_command_key(keylayout.current.key("c"))
 
 
-def send_undo() -> None:
-    """Post Command+Z to the frontmost app."""
+def send_undo() -> bool:
+    """Post Command+Z to the frontmost app. False, with nothing pressed, when the key that is Z
+    in the layout in use isn't known: a US keyboard's Z is W on an AZERTY one, and Command+W
+    closes the window."""
 
-    _send_command_key(keylayout.current.key("z"))
+    keycode = keylayout.current.key_now("z")
+    if keycode is None:
+        return False
+    _send_command_key(keycode)
+    return True
 
 
 ACCESSIBILITY_SETTINGS_URL = (

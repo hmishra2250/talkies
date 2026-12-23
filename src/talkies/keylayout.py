@@ -12,6 +12,10 @@ them elsewhere), and a process without an event loop keeps seeing the layout it 
 The daemon would break both rules, so a child process reads the layout: this module, run by
 name, answers in about 60 ms. A reading is taken in the background as a dictation starts, and
 used by the paste after it.
+
+Undo is stricter (``key_now``): it reads the layout at that moment, as the user may have
+switched since the last reading, and never guesses. A wrong key for paste types a letter or
+does nothing; a wrong one for undo can close the window.
 """
 
 from __future__ import annotations
@@ -28,8 +32,8 @@ from .platform import python_command
 
 LOG = logging.getLogger(__name__)
 
-# Where these letters are on a US keyboard (Carbon's kVK_ANSI_*): the answer when the layout
-# can't be read or has no such letter.
+# Where these letters are on a US keyboard (Carbon's kVK_ANSI_*): the answer for paste and copy
+# when the layout can't be read or has no such letter, never for undo.
 US_KEYS = {"c": 8, "l": 37, "m": 46, "v": 9, "z": 6}
 LETTER_KEYS = range(51)  # the main block: every letter in every layout is on one of these
 FRESH_SECONDS = 60.0  # a dictation's reading serves its paste, the undo, the next few
@@ -76,16 +80,21 @@ class KeyLayout:
     def _age(self) -> float:
         return float("inf") if self._read_at is None else self._clock() - self._read_at
 
-    def _refresh(self, older_than: float) -> None:
+    def _refresh(self, older_than: float) -> bool:
+        """Read the layout unless a reading is recent enough; False when it couldn't be read."""
+
         with self._lock:
             if self._age() <= older_than:
-                return
+                return True
             try:
                 self._letters = self._read()
+                return True
             except (OSError, ValueError, AttributeError, subprocess.SubprocessError) as exc:
                 # What was read before is still the best guess, and US keys without one.
                 LOG.warning("Could not read the keyboard layout: %s", exc)
-            self._read_at = self._clock()
+                return False
+            finally:
+                self._read_at = self._clock()
 
     def prepare(self) -> threading.Thread | None:
         """Read the layout in the background, unless that was done a moment ago."""
@@ -103,6 +112,12 @@ class KeyLayout:
 
         self._refresh(FRESH_SECONDS)
         return self._letters.get(letter, US_KEYS[letter])
+
+    def key_now(self, letter: str) -> int | None:
+        """The key that types ``letter`` with Command in a reading made now, or None: the layout
+        can't be read, or has no such letter. No last reading and no US keyboard stands in."""
+
+        return self._letters.get(letter) if self._refresh(float("-inf")) else None
 
     def letter(self, code: int) -> str | None:
         """The letter key ``code`` types with Command, from the last reading: never waits, as
