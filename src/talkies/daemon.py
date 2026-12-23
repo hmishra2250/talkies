@@ -156,6 +156,7 @@ from .recording import (
     Typed,
 )
 from .recording_health import inspect_audio
+from .seams import joined
 from .store import (
     EMPTY_WAV_BYTES,
     TranscriptStore,
@@ -1704,7 +1705,9 @@ class TalkiesService:
             ),
             "segments": [segment.as_dict() for segment in segments],
         }
-        return " ".join(segment.text for segment in segments).strip(), metadata
+        # A meeting is read line by line; a dictation or note is one text.
+        texts = [segment.text for segment in segments]
+        return joined(texts, live.seams if active.mode != "meeting" else ()), metadata
 
     def _live_speakers_on(self) -> bool:
         """Whether a meeting's call is told apart while it records: with voices told apart

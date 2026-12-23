@@ -603,6 +603,7 @@ class LiveTranscript:
         self._pending: Any = None  # samples read but not yet transcribed, shape (frames, channels)
         self._pending_start = 0.0  # recording time of the first pending sample
         self.error: str | None = None
+        self.seams: list[int] = []  # the segments a chunk after the first begins with
         self.chunks = 0
         self.holes = 0  # stretches of speech without words transcribed again
         self._preview_attempted = float("-inf")
@@ -867,6 +868,8 @@ class LiveTranscript:
             found = self._mixed(chunk, start)
         self.chunks += 1
         with self._lock:
+            if self._segments and found:
+                self.seams.append(len(self._segments))
             self._segments.extend(found)
             self._preview = []
 
