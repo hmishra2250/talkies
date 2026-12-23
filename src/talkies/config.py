@@ -240,6 +240,9 @@ class BehaviorConfig:
     # and add to its typed notes. Off: the server only reads. Never for a private or discarded
     # meeting, and always through the daemon (mcp.py).
     mcp_allow_changes: bool = False
+    # Let coding agents using that server ask one question at a time, shown on the pill and
+    # answered by holding the talk key (questions.py). Off: the tool isn't there.
+    mcp_ask_by_voice: bool = False
 
 
 # behavior.shadow_provider's values (shadow.py): off, then who writes the shadow version.
@@ -288,6 +291,7 @@ SWITCHES = (
     "vad_filter",
     "offline",
     "mcp_allow_changes",
+    "mcp_ask_by_voice",
 )
 # One of a few values. speaker_separation's are diarize.METHODS (config doesn't import it);
 # recorder's are audio.RECORDERS and "auto". Which of the recorders, devices and compute types
@@ -845,6 +849,12 @@ def save_replacements(replacements: dict[str, str], path: Path | None = None) ->
 
 def save_snippets(snippets: dict[str, str], path: Path | None = None) -> None:
     _save_table("snippets", snippets, path)
+
+
+def save_styles(styles: dict[str, str], path: Path | None = None) -> None:
+    """How dictations read in each kind of app, and in apps by name."""
+
+    _save_table("styles", styles, path)
 
 
 def save_transforms(transforms: dict[str, str], path: Path | None = None) -> None:

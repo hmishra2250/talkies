@@ -52,14 +52,15 @@ class ServiceModes:
 
     # ---- a dictation -------------------------------------------------------------------------
 
-    def choose(self, app: str | None, held: str | None) -> Chosen:
+    def choose(self, app: str | None, held: str | None, *, answering: bool = False) -> Chosen:
         """The mode of the dictation starting now, into ``app``, with the shortcut of the mode
-        ``held`` if one is."""
+        ``held`` if one is. One ``answering`` a coding agent's question (questions.py) isn't the
+        dictation a mode was picked for: the pick waits for that."""
 
         return modes.choose(
             self.all(),
             held=held or "",
-            picked=self.picked,
+            picked="" if answering else self.picked,
             app=app,
             default=self._service.config.behavior.default_mode,
         )

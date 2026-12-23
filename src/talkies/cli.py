@@ -26,6 +26,7 @@ from .config import (
 )
 from .daemon import Daemon, socket_path
 from .dashboard import write_launch_page
+from .importers import command as import_command
 from .install import (
     HOTKEY,
     LAUNCH_AGENT_LABEL,
@@ -38,6 +39,7 @@ from .install import (
     talkies_command,
     user_setup_needed,
 )
+from .mcp_install import CLIENTS as MCP_CLIENTS
 from .platform import IS_MACOS, python_command
 from .store import TranscriptStore
 from .writeup import DEFAULT_TEMPLATE
@@ -716,8 +718,9 @@ def _download_nemotron() -> None:
 # A packaged install (the .deb) sets itself up for each user the first time it runs: the
 # speech models, the background service and the keyboard shortcuts. Not before these: the
 # service itself and the top-bar icon (a service too), the setup and downloads, an assistant's
-# MCP pipe (stdout is its protocol), checks, and the macOS app.
+# MCP pipe (stdout is its protocol), a coding agent's hook, checks, and the macOS app.
 NO_SETUP = {
+    "agent-waiting",
     "daemon",
     "install",
     "setup",
@@ -1187,8 +1190,38 @@ def build_parser() -> argparse.ArgumentParser:
         help="also copy your past Wispr dictations into Talkies' History and Insights",
     )
     wispr.add_argument("--dry-run", action="store_true", help="show what would change")
+    import_command.add_parsers(subparsers)
     subparsers.add_parser("doctor", help="check local dependencies")
-    subparsers.add_parser("mcp", help="serve Talkies to an AI assistant over MCP (stdio)")
+    mcp = subparsers.add_parser(
+        "mcp",
+        help="let AI assistants read Talkies (MCP); `talkies mcp install claude-code` connects one",
+        description="On its own, serves Talkies to an AI assistant over MCP (stdio): the "
+        "assistant starts it. `install` connects an assistant on this computer.",
+    )
+    mcp_do = mcp.add_subparsers(dest="mcp_command", metavar="install")
+    connect = mcp_do.add_parser(
+        "install",
+        help="connect Claude Code, Claude Desktop, Codex or Cursor to Talkies",
+        description="Adds Talkies to the assistant's own list of MCP servers. It shows the exact "
+        "change and asks before making it, and keeps a copy of the file beside it. Nothing else "
+        "in the file is touched.",
+    )
+    connect.add_argument("client", choices=list(MCP_CLIENTS), help="which assistant")
+    connect_how = connect.add_mutually_exclusive_group()
+    connect_how.add_argument(
+        "--print", action="store_true", help="show what to add, and change nothing"
+    )
+    connect_how.add_argument("--remove", action="store_true", help="disconnect it again")
+    connect.add_argument(
+        "--yes", action="store_true", help="make the change without asking (it is still shown)"
+    )
+    waiting = subparsers.add_parser(
+        "agent-waiting",
+        help="for a coding agent's hook: notify that it needs you (see docs/agent-loop.md)",
+        description="Shows a notification saying which coding agent is waiting for you, and in "
+        "which folder. Claude Code, Codex or Cursor runs it, once you add it as a hook.",
+    )
+    waiting.add_argument("event", nargs="?", help="the hook's JSON (default: read from stdin)")
     subparsers.add_parser("restart", help="restart the background daemon")
     subparsers.add_parser("daemon", help=argparse.SUPPRESS)
     subparsers.add_parser("tray", help="show Talkies' icon and menu in the top bar (Linux)")
@@ -1391,11 +1424,25 @@ def main(argv: list[str] | None = None) -> int:
             print(benchmark_to_json(report), end="")
         return 0 if all(item["status"] == "ok" for item in report["models"]) else 1
     if args.command == "mcp":
+        if args.mcp_command == "install":
+            from . import mcp_install
+
+            return mcp_install.run(
+                args.client, printing=args.print, removing=args.remove, yes=args.yes
+            )
         from .mcp import serve
 
         return serve()
+    if args.command == "agent-waiting":
+        from . import agent_waiting
+
+        return agent_waiting.run(args.event)
     if args.command == "import-wispr":
         return import_wispr(args)
+    if args.command in {"import", "export-dictionary"}:
+        return import_command.run(
+            args, ask=send_request, load_config=load_config, open_store=TranscriptStore
+        )
     if args.command == "export-benchmark":
         pairs = TranscriptStore().corrected_pairs()
         args.output.parent.mkdir(parents=True, exist_ok=True)

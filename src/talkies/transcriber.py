@@ -463,7 +463,7 @@ class WhisperOnGpu:
     def in_language(self, language: str) -> Any:
         """See the function: the model that took over, if one did, may not be told a language."""
 
-        return _InLanguage(self, language, self._run)
+        return InLanguage(self, language, self._run)
 
     def _words(self, samples: Any, *, careful: bool = False) -> list[tuple[Any, ...]]:
         return self._run(lambda engine: engine.transcribe_words(samples, careful=careful))
@@ -643,7 +643,7 @@ class Transcriber:
                 self._device, self._compute_type = "cpu", "int8"
 
     def in_language(self, language: str) -> Any:
-        return _InLanguage(self, language)
+        return InLanguage(self, language)
 
     def transcribe(
         self, audio_path: Path, *, language: str | None = None
@@ -747,7 +747,7 @@ def in_language(engine: Any, language: str) -> Any:
     return told(language) if language and told is not None else engine
 
 
-class _InLanguage:
+class InLanguage:
     """A Whisper with one recording's language. Everything else (loaded, config, ...) is the
     Whisper's own; ``run`` calls it as its owner would (WhisperOnGpu, which may hand over)."""
 
@@ -766,7 +766,7 @@ class _InLanguage:
         return self._run(lambda engine: engine.transcribe_samples(samples, **self._told(engine)))
 
     def _told(self, engine: Any) -> dict[str, str]:
-        return {"language": self._language} if isinstance(engine, Transcriber) else {}
+        return {"language": self._language} if hasattr(engine, "in_language") else {}
 
 
 def keep_heard(segments: list[Any]) -> tuple[list[Any], list[str]]:
