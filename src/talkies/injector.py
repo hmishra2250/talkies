@@ -37,6 +37,28 @@ _LEFT_KEYCODE = 123  # kVK_LeftArrow
 _RIGHT_KEYCODE = 124  # kVK_RightArrow
 
 
+def _looking() -> contextlib.AbstractContextManager[None]:
+    """For as long as it takes to paste, the fields are read by one helper (Linux), which says in
+    milliseconds whether the keyboard is still where it was."""
+
+    if IS_MACOS:
+        return contextlib.nullcontext()
+    from . import linux_context
+
+    return linux_context.staying()
+
+
+def _left_the_field() -> bool:
+    """Whether the keyboard is seen to have left the field read last, just now (Linux; on macOS
+    the field itself is read again that fast)."""
+
+    if IS_MACOS:
+        return False
+    from . import linux_context
+
+    return linux_context.still_there() is False
+
+
 def _mac_screen_away() -> bool:
     """Whether the screen is locked, or another user's: keys go to the lock screen then."""
 
@@ -1107,9 +1129,11 @@ class TextInjector:
 
     def _went_there(self, start: Destination | None) -> None:
         """Right after the paste key with "Only paste where I started": InjectionError when
-        another app is in front already, as either may have had the key."""
+        another app or field has the keyboard already, as either may have had the key."""
 
-        if start is not None and self.capture_target() != start.target:
+        if start is None:
+            return
+        if _left_the_field() or self.capture_target() != start.target:
             raise InjectionError(PASTE_UNCERTAIN)
 
     def _still_there(self, destination: Destination | None) -> None:
@@ -1159,6 +1183,30 @@ class TextInjector:
 
         if not text:
             return False
+        with _looking():
+            return self._inject(
+                text,
+                paste=paste,
+                target_window_id=target_window_id,
+                submit=submit,
+                same_target=same_target,
+                destination=destination,
+                only_in=only_in,
+                not_into=not_into,
+            )
+
+    def _inject(
+        self,
+        text: str,
+        *,
+        paste: bool,
+        target_window_id: str | None,
+        submit: bool,
+        same_target: bool,
+        destination: Destination | None,
+        only_in: Destination | None,
+        not_into: Callable[[str | None], bool] | None,
+    ) -> bool:
         if paste and IS_MACOS:
             self._mac_allowed(text)
         if paste:
@@ -1286,6 +1334,8 @@ class TextInjector:
                             raise NotWhereStarted(place.MOVED)
                         # Aimed again only while nothing is pasted: never the text twice.
                         raise FocusChanged(FOCUS_CHANGED) if sent else _Aside
+                    if only_in is not None and _left_the_field():  # for another of this window's
+                        raise NotWhereStarted(place.MOVED)
                     sent = True
                     if passing is not None:
                         passing.forget()  # those were the checks: from here on it is the app
@@ -1293,8 +1343,8 @@ class TextInjector:
                     if result.returncode != 0:
                         message = result.stderr.strip() or "Could not paste into the active window"
                         raise InjectionError(message)
-                    if active_window_id() != target:
-                        keep = True  # either window may have had the key: said, not guessed
+                    if (only_in is not None and _left_the_field()) or active_window_id() != target:
+                        keep = True  # either place may have had the key: said, not guessed
                         raise InjectionError(PASTE_UNCERTAIN)
 
                 for _ in range(AIMS):
@@ -1759,6 +1809,8 @@ class TextInjector:
                 self._only_there(only_in)
                 if not_into and not sent and not_into(wayland.active_target()):
                     raise NewerBeganThere
+                if only_in is not None and _left_the_field():
+                    raise NotWhereStarted(place.MOVED)
                 sent = True
                 _wayland_press("ctrl+shift+v" if terminal else "ctrl+v")
                 self._went_there(only_in)

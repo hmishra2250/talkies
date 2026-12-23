@@ -18,6 +18,7 @@ also keeps a slow or hung app from stalling the service.
     python3 -I linux_context.py watch    # stdin: {"pasted": ...}, then "stop"; prints regions
     python3 -I linux_context.py focus    # the focused window, object and selection, as JSON
     python3 -I linux_context.py around   # the text on each side of the cursor, as JSON
+    python3 -I linux_context.py stay     # answers these for as long as a paste takes
 """
 
 from __future__ import annotations
@@ -43,13 +44,16 @@ if __name__ == "__main__" and not __package__:
 
     sys.exit(_main(sys.argv[1:]))
 
+import contextlib
 import importlib.util
+import io
 import json
 import logging
+import select
 import subprocess
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -104,6 +108,111 @@ def helper_command(python: str, action: str) -> list[str]:
     return [python, "-I", str(Path(__file__).resolve()), action]
 
 
+class Helper:
+    """A helper that stays for several questions, started with the first. A paste looks at the
+    field again right before its key: a new process for that would answer with where the keyboard
+    was a quarter of a second ago."""
+
+    def __init__(self, popen: Callable[..., Any] = subprocess.Popen) -> None:
+        self._popen = popen
+        self._process: Any = None
+
+    def ask(self, python: str, args: list[str], timeout: float) -> tuple[bool, str]:
+        """Whether it could, and what it says; TimeoutExpired as a process of its own would."""
+
+        if self._process is None:
+            self._process = self._popen(
+                helper_command(python, "stay"),
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+            )
+        try:
+            self._process.stdin.write(json.dumps(args).encode() + b"\n")
+            self._process.stdin.flush()
+        except OSError:  # it has ended: the next question starts another
+            self.end(kill=True)
+            raise
+        until, said = time.monotonic() + timeout, b""
+        pipe = self._process.stdout.fileno()
+        while not said.endswith(b"\n"):
+            ready, _, _ = select.select([pipe], [], [], max(0.0, until - time.monotonic()))
+            piece = os.read(pipe, 65536) if ready else b""
+            if not piece:  # an app that doesn't answer, or the helper has ended
+                self.end(kill=True)
+                raise subprocess.TimeoutExpired("linux_context.py stay", timeout)
+            said += piece
+        answer = json.loads(said)
+        return answer["code"] == 0, str(answer["out"])
+
+    def still(self, timeout: float) -> bool | None:
+        """Whether the keyboard is still in the field read last; None when none was."""
+
+        if self._process is None:
+            return None
+        try:
+            _ok, said = self.ask("", ["still"], timeout)
+            answer = json.loads(said)
+        except (OSError, subprocess.SubprocessError, ValueError, KeyError):
+            return None
+        return answer if isinstance(answer, bool) else None
+
+    def end(self, *, kill: bool = False) -> None:
+        process, self._process = self._process, None
+        if process is None:
+            return
+        if kill:
+            process.kill()
+        for pipe in (process.stdin, process.stdout):
+            with contextlib.suppress(OSError):
+                pipe.close()  # which it ends at
+        _ending[:] = [one for one in (*_ending, process) if one.poll() is None]
+
+
+_ending: list[Any] = []  # helpers told to end, kept until they have
+_here = threading.local()  # .helper: the one staying, for the thread that pastes
+
+
+@contextlib.contextmanager
+def staying() -> Iterator[None]:
+    """Within it, this thread's questions all go to one helper, which ends with it."""
+
+    if getattr(_here, "helper", None) is not None:
+        yield
+        return
+    _here.helper = helper = Helper()
+    try:
+        yield
+    finally:
+        _here.helper = None
+        helper.end()
+
+
+def still_there(timeout: float = READ_TIMEOUT) -> bool | None:
+    """Within staying(): whether the keyboard is still in the field that focus() read last. A
+    matter of milliseconds. None when it isn't known."""
+
+    helper = getattr(_here, "helper", None)
+    return helper.still(timeout) if helper is not None else None
+
+
+def _ask(python: str, args: list[str], timeout: float, run: Callable[..., Any]) -> tuple[bool, str]:
+    """What the helper says to ``args``, and whether it could. Raises as subprocess.run does."""
+
+    helper = getattr(_here, "helper", None)
+    if helper is not None and run is subprocess.run:
+        return helper.ask(python, args, timeout)
+    done = run(
+        [*helper_command(python, args[0]), *args[1:]],
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        check=False,
+        stdin=subprocess.DEVNULL,
+    )
+    return done.returncode == 0, done.stdout or ""
+
+
 WATCH_LIMIT = 75.0  # seconds a watch helper may live (field_watch.WATCH_SECONDS and some)
 
 
@@ -143,15 +252,8 @@ def read(
     if window and pid is None:
         return []  # can't say which app it was: read none rather than the wrong one
     try:
-        done = run(
-            [*helper_command(python, "read"), *(["--pid", str(pid)] if pid else [])],
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            check=False,
-            stdin=subprocess.DEVNULL,
-        )
-        parts = json.loads(done.stdout or "[]") if done.returncode == 0 else []
+        ok, said = _ask(python, ["read", *(["--pid", str(pid)] if pid else [])], timeout, run)
+        parts = json.loads(said or "[]") if ok else []
     except (OSError, subprocess.SubprocessError, ValueError):
         return []
     return [str(part) for part in parts if part] if isinstance(parts, list) else []
@@ -179,15 +281,8 @@ def focus(
         if pid is None:
             return None  # can't say which app it was: nothing rather than another app's
     try:
-        done = run(
-            [*helper_command(python, "focus"), *(["--pid", str(pid)] if pid else [])],
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            check=False,
-            stdin=subprocess.DEVNULL,
-        )
-        found = json.loads(done.stdout or "null") if done.returncode == 0 else None
+        ok, said = _ask(python, ["focus", *(["--pid", str(pid)] if pid else [])], timeout, run)
+        found = json.loads(said or "null") if ok else None
     except (OSError, subprocess.SubprocessError, ValueError):
         return None
     return found if isinstance(found, dict) and found else None
@@ -206,15 +301,8 @@ def around_cursor(
     if python is None or pid is None:
         return None
     try:
-        done = run(
-            [*helper_command(python, "around"), "--pid", str(pid)],
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            check=False,
-            stdin=subprocess.DEVNULL,
-        )
-        found = json.loads(done.stdout or "null") if done.returncode == 0 else None
+        ok, said = _ask(python, ["around", "--pid", str(pid)], timeout, run)
+        found = json.loads(said or "null") if ok else None
     except (OSError, subprocess.SubprocessError, ValueError):
         return None
     if not isinstance(found, list) or len(found) != 2:
@@ -238,17 +326,10 @@ def focus_field(
     if python is None or pid is None:
         return False
     try:
-        done = run(
-            [*helper_command(python, "return"), "--pid", str(pid), "--field", field],
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            check=False,
-            stdin=subprocess.DEVNULL,
-        )
-    except (OSError, subprocess.SubprocessError):
+        args = ["return", "--pid", str(pid), "--field", field]
+        return _ask(python, args, timeout, run)[0]
+    except (OSError, subprocess.SubprocessError, ValueError):
         return False
-    return done.returncode == 0
 
 
 def watch_edits(
@@ -472,6 +553,35 @@ def read_here(deadline: float = DEADLINE, pid: int | None = None) -> list[str]:
     return [part for part in parts if part]
 
 
+# The window and the field focus_here found last, for the next question of a helper that stays.
+_seen: dict[str, Any] = {}
+
+
+def still_here() -> bool | None:
+    """In a helper that stays: whether the field found last still has the keyboard, in a window
+    that is still in front. None when none was found."""
+
+    if not _seen:
+        return None
+    state = _atspi().StateType
+    return _has(_seen["window"], state.ACTIVE) and all(
+        _has(_seen["field"], one) for one in (state.FOCUSED, state.SHOWING)
+    )
+
+
+def _in_front(Atspi: Any, pid: int | None, until: float) -> tuple[Any, Any]:
+    """The active window (of the app ``pid``) and the element with the keyboard in it."""
+
+    if _seen.get("pid") == pid and still_here():
+        return _seen["window"], _seen["field"]  # without looking through the window again
+    _seen.clear()
+    window = active_window(Atspi, pid)
+    element = focused_element(Atspi, window, until) if window is not None else None
+    if element is not None:
+        _seen.update(window=window, field=element, pid=pid)
+    return window, element
+
+
 def _key(element: Any) -> str | None:
     """A name for the object that stays the same while it exists: its app's bus name and its
     path there (two text views of one window, or two windows of one app, have different ones)."""
@@ -511,11 +621,10 @@ def focus_here(deadline: float = DEADLINE, pid: int | None = None) -> dict[str, 
 
     Atspi = _atspi()
     until = time.monotonic() + deadline
-    window = active_window(Atspi, pid)
+    window, element = _in_front(Atspi, pid, until)
     if window is None:
         return {}
     found: dict[str, Any] = {"window": _key(window), "title": window.get_name() or ""}
-    element = focused_element(Atspi, window, until)
     if element is not None:
         found["field"] = _key(element)
         found["label"] = _label(element)
@@ -529,8 +638,7 @@ def around_cursor_here(deadline: float = DEADLINE, pid: int | None = None) -> li
     """In the helper: the focused text field's text before and after its cursor or selection."""
 
     Atspi = _atspi()
-    window = active_window(Atspi, pid)
-    element = focused_element(Atspi, window, time.monotonic() + deadline) if window else None
+    _window, element = _in_front(Atspi, pid, time.monotonic() + deadline)
     if element is None or _role(element) in {"password-text", "terminal"}:
         return None
     if not _has(element, Atspi.StateType.EDITABLE) or element.get_text_iface() is None:
@@ -619,10 +727,29 @@ def watch_here(stdin: Any = None, stdout: Any = None) -> int:
     return 0
 
 
+def stay_here(stdin: Any = None, stdout: Any = None) -> int:
+    """In the helper: answer the other questions, one a line (their arguments, as JSON), until
+    the service closes the pipe."""
+
+    stdin, stdout = stdin or sys.stdin, stdout or sys.stdout
+    for line in stdin:
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said):
+            code = main(json.loads(line))
+        stdout.write(json.dumps({"code": code, "out": said.getvalue()}) + "\n")
+        stdout.flush()
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     action = args[0] if args else "read"
     try:
+        if action == "stay":
+            return stay_here()
+        if action == "still":
+            print(json.dumps(still_here()))
+            return 0
         if action == "read":
             pid = int(args[args.index("--pid") + 1]) if "--pid" in args else None
             print(json.dumps(read_here(pid=pid)))
