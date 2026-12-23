@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import os
+import queue
 import re
 import selectors
 import subprocess
@@ -14,7 +15,9 @@ from typing import Any, Literal
 
 LOG = logging.getLogger(__name__)
 
-HotkeyCallback = Callable[[str], None]
+# Told each command the keys give. False means it was refused (a start with no speech model, or
+# beside a meeting), so the keys forget the recording they took it to have begun.
+HotkeyCallback = Callable[[str], bool | None]
 
 KEY_PRESS = "press"
 KEY_RELEASE = "release"
@@ -33,6 +36,8 @@ _KEYSYM_BINDING_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_]*\Z")
 MAX_BINDING_PARTS = 5
 
 CaptureState = Literal["idle", "waiting", "captured", "timeout"]
+_BEGINS_A_RECORDING = frozenset({"start", "record_note"})
+_ENDS_A_RECORDING = frozenset({"stop", "cancel", "hands_free"})
 
 _MODIFIER_KEYS = {
     "Shift_L",
@@ -96,7 +101,8 @@ class KeyEvent:
 @dataclass(frozen=True, slots=True)
 class HotkeyAction:
     command: str
-    when: float
+    when: float  # when the keys gave it, whatever kept it waiting since
+    hands_free: bool = False  # a start that is locked from its first moment
 
 
 @dataclass(frozen=True, slots=True)
@@ -451,6 +457,7 @@ class HoldKeyStateMachine:
         self._modified = False
         self._press_time = 0.0
         self._last_tap_time: float | None = None
+        self._since: float | None = None  # when the keys began the recording going on
 
     @property
     def locked(self) -> bool:
@@ -487,7 +494,7 @@ class HoldKeyStateMachine:
             self._pending_start = False
             self._started_by_hold = True
             self._last_tap_time = None
-            return [HotkeyAction("start", current)]
+            return [self._begin("start", current)]
         return []
 
     def _press(self, event: KeyEvent) -> list[HotkeyAction]:
@@ -527,7 +534,7 @@ class HoldKeyStateMachine:
             self._pending_start = False
             self._locked = True
             self._last_tap_time = None
-            return [HotkeyAction("start", when)]
+            return [self._begin("start", when)]
         self._hold_down = True
         self._modified = False
         self._pending_start = True
@@ -545,7 +552,7 @@ class HoldKeyStateMachine:
             self._started_by_hold = False
             return [HotkeyAction("hands_free", when)]
         self._pending_start = False
-        return [HotkeyAction("start", when)]
+        return [self._begin("start", when)]
 
     def _note_from_hold(self, when: float) -> list[HotkeyAction]:
         """Hold key + note key: record a voice note, hands-free like the lock key.
@@ -563,7 +570,11 @@ class HoldKeyStateMachine:
         self._locked = True
         self._note_held = True
         self._last_tap_time = None
-        return [HotkeyAction("record_note", when)]
+        return [self._begin("record_note", when)]
+
+    def _begin(self, command: str, when: float) -> HotkeyAction:
+        self._since = when
+        return HotkeyAction(command, when, hands_free=self._locked)
 
     def _cancel(self, when: float) -> list[HotkeyAction]:
         self._reset_recording()
@@ -626,6 +637,16 @@ class HoldKeyStateMachine:
         if self._hold_down:
             self._modified = True
 
+    def refused(self, when: float) -> None:
+        """The recording the keys began at ``when`` never started (the service said no).
+
+        Without this a refused hands-free start left the machine locked: the next press only
+        "stopped" a recording that didn't exist, and nothing said into it was kept. The answer
+        can come late, so a newer recording, or a press under way, is left alone.
+        """
+        if self.recording and self._since == when:
+            self.reset()
+
     def _reset_recording(self) -> None:
         self._pending_start = False
         self._started_by_hold = False
@@ -672,16 +693,34 @@ class HotkeyListener:
         self._pending_capture_binding: str | None = None
         self._pending_capture_deadline = 0.0
         self._observed_recommendation: str | None = None
+        # What the keys said, waiting to be done: the service can take seconds over one (it
+        # waits for a transcription), and the keys must be heard and timed meanwhile.
+        self._actions: queue.SimpleQueue[HotkeyAction | None] = queue.SimpleQueue()
+        self._worker: threading.Thread | None = None
+        self.current: HotkeyAction | None = None  # the one being done, for the callback
+        self._began = False  # the keys began the recording going on, and it was not refused
 
     @property
     def running(self) -> bool:
         return bool(self._thread and self._thread.is_alive())
 
+    @property
+    def waiting(self) -> bool:
+        """The keys have said something the service hasn't been told yet."""
+        return not self._actions.empty()
+
     def start(self) -> None:
         if self.running:
             return
         self._stop.clear()
-        self._thread = threading.Thread(target=self.run_forever, daemon=True)
+        self._actions = actions = queue.SimpleQueue()
+        self._worker = threading.Thread(
+            target=self._work, args=(actions,), name="talkies-keys", daemon=True
+        )
+        self._worker.start()
+        self._thread = threading.Thread(
+            target=self._listen_until_stopped, args=(actions,), daemon=True
+        )
         self._thread.start()
 
     def stop(self) -> None:
@@ -689,6 +728,29 @@ class HotkeyListener:
         self._interrupt()
         if self._thread:
             self._thread.join(timeout=1)
+
+    def _listen_until_stopped(self, actions: queue.SimpleQueue[HotkeyAction | None]) -> None:
+        try:
+            self.run_forever()
+        finally:
+            try:
+                self._emit(self._deaf(time.monotonic()))
+            finally:
+                actions.put(None)  # the worker does what is left, then ends
+
+    def _deaf(self, when: float) -> list[HotkeyAction]:
+        """No more keys will be heard, so a held key's release never will be either: end its
+        recording now, with every word so far. Hands-free ones go on, as they would anyway."""
+
+        with self._lock:
+            held = self.shortcuts.recording and self.shortcuts.active_name
+            if held:
+                self.shortcuts.cancel()
+                return [HotkeyAction(f"transform_stop:{held}", when)]
+            if self.machine.recording and not self.machine.locked:
+                self.machine.reset()
+                return [HotkeyAction("stop", when)]
+        return []
 
     def _interrupt(self) -> None:
         """Wake run_forever() so it notices the stop request."""
@@ -715,6 +777,7 @@ class HotkeyListener:
     def reset_recording(self) -> None:
         """Sync the hold-key state after a recording ended without the keys (overlay, CLI)."""
         with self._lock:
+            self._began = False
             self.machine.reset()
             self.shortcuts.cancel()
 
@@ -890,10 +953,39 @@ class HotkeyListener:
 
     def _emit(self, actions: Iterable[HotkeyAction]) -> None:
         for action in actions:
-            try:
-                self.callback(action.command)
-            except Exception:
-                LOG.exception("Hotkey callback failed for %s", action.command)
+            if self._worker is not None:
+                self._actions.put(action)
+            else:
+                self._do(action)
+
+    def _work(self, actions: queue.SimpleQueue[HotkeyAction | None]) -> None:
+        """Do what the keys say, one thing at a time and in order, off the key thread."""
+
+        while (action := actions.get()) is not None:
+            self._do(action)
+
+    def _do(self, action: HotkeyAction) -> None:
+        if action.command in _ENDS_A_RECORDING and not self._began:
+            # The release (or Esc) after a start that was refused, or after something else
+            # ended the recording: a meeting it was refused beside must carry on.
+            return
+        begins = action.command in _BEGINS_A_RECORDING
+        if begins:
+            self._began = True
+        self.current = action
+        try:
+            answer = self.callback(action.command)
+        except Exception:
+            LOG.exception("Hotkey callback failed for %s", action.command)
+            answer = False
+        finally:
+            self.current = None
+        if begins and answer is False:
+            self._began = False
+            with self._lock:
+                self.machine.refused(action.when)
+        elif action.command in {"stop", "cancel"}:
+            self._began = False
 
 
 class XInputHotkeyListener(HotkeyListener):

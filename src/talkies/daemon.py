@@ -7746,7 +7746,10 @@ class Daemon:
         # release and Esc stop or cancel one (a meeting it was refused beside carries on).
         held_started = [False]
 
-        def callback(action: str) -> None:
+        def callback(action: str) -> bool | None:
+            """Do what the keys said, on the listener's worker; False when a recording they
+            asked for was refused, so they don't take it to be running."""
+
             kind, _, name = action.partition(":")
             if kind == "transform_start":
                 # A transform's shortcut held: dictate, then the transform rewrites it.
@@ -7756,14 +7759,14 @@ class Daemon:
                 held_started[0] = bool(response.get("ok"))
                 if not held_started[0] and listener:
                     listener[0].shortcuts.cancel()
-                return
+                return None
             if kind in {"transform_stop", "transform_cancel"}:
                 started, held_started[0] = held_started[0], False
                 if not started:
-                    return
+                    return None
                 if kind == "transform_cancel":
                     self.service.handle({"command": "cancel", "source": "hotkey"})
-                    return
+                    return None
             if kind in {"transform_tap", "transform_stop"}:
                 # The model may take seconds: off the key thread, so Esc and the talk key
                 # still work meanwhile (Cancel on the pill stops it).
@@ -7778,14 +7781,19 @@ class Daemon:
                     name="talkies-transform",
                     daemon=True,
                 ).start()
-                return
+                return None
             request: dict[str, Any] = {"command": action, "mode": "dictation", "source": "hotkey"}
             if action == "record_note":
                 request["mode"] = "note"
             if action == "start" and listener:
-                # A double tap (or hold + lock key before the start) begins hands-free.
-                request["hands_free"] = listener[0].machine.locked
-            self.service.handle(request)
+                # A double tap (or hold + lock key before the start) begins hands-free: as the
+                # keys were then, whatever they have done while this waited its turn.
+                said = getattr(listener[0], "current", None)
+                request["hands_free"] = said.hands_free if said else listener[0].machine.locked
+            response = self.service.handle(request)
+            if action not in {"start", "record_note"} or not isinstance(response, dict):
+                return None
+            return bool(response.get("ok"))
 
         if IS_MACOS:
             from .macos import MacHotkeyListener, permissions
