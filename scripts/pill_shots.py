@@ -57,7 +57,7 @@ STATES: dict[str, dict[str, Any]] = {
         "target": {**FINDER, "note": "No text field"},
     },
     "hands-free-no-field": {**HANDS_FREE, "target": {**FINDER, "note": "No text field"}},
-    "to-app-will-ask": {**HANDS_FREE, "target": {**TARGET, "note": "Will ask where"}},
+    "to-app-will-ask": {**HANDS_FREE, "target": {**TARGET, "note": "Will ask"}},
     "to-app-in-a-mode": {
         **{"kind": "live", "message": "Exact", "started_at": time.time() - 5},
         "target": TARGET,
@@ -66,6 +66,7 @@ STATES: dict[str, dict[str, Any]] = {
         **{"kind": "info", "message": "Return can finish and send"},
         **{"action": "use_return", "auto_hide_ms": 9000},
     },
+    "return-on": {"kind": "info", "message": "↩ sends, ⇧↩ only pastes"},
     "paused": {**PAUSED, **GO_ON},
     "paused-five-minutes": {
         **{**PAUSED, "message": "Still paused. Your words are safe."},

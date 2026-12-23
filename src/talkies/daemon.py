@@ -84,6 +84,7 @@ from . import (
     unheard,
     update_flow,
     wayland,
+    whereto,
     while_talking,
     whole,
     window_home,
@@ -2126,6 +2127,11 @@ class TalkiesService:
             notify=lambda *said, **how: notify(*said, **how),
         )
         self._stop_when_quiet(self.active)
+        if overlay_running():
+            _or_without(
+                "where its words will go",
+                lambda: whereto.begin(self, recording, lambda state: publish(state)),
+            )
         self.active.hearing.begin()
         # It records, and the pill says so: an answer that can't be put together changes nothing.
         going = {"ok": True, "state": "recording", "mode": mode}
@@ -3176,7 +3182,7 @@ class TalkiesService:
         started_at = active.started_at.timestamp() + active.pauses.away()
         side = "pause" if pauses.can_pause(active) else ""
         state = {"kind": kind, "message": message, "started_at": started_at, "side": side}
-        return {**state, **stopping.shown(active)}
+        return {**state, **stopping.shown(active), **whereto.shown(active)}
 
     def _start_level_meter(self, active: ActiveRecording) -> None:
         """Send the pill the microphone's level about 12 times a second while ``active``

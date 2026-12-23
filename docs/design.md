@@ -169,6 +169,12 @@ under the pointer.
   microphone, as large as Stop and as far from its own end. In the live colour over a track of the
   ink at 18%. It empties clockwise from the top, evenly, and fills in 120 ms when you speak. Under
   Reduce Motion it moves four times a second.
+- **Where the words will go** (`whereto.py`): the app's own icon, 14px, after the bars, the name and
+  the clock, before Pause and Stop. The microphone and the moving bars stay first, as they say that
+  it records. The icon changes with the app in front; what it goes to is its tooltip and what
+  VoiceOver reads. Faint, at 50%, with a few quiet words beside it when the words may not get there:
+  "No text field", "Will ask". A thin shadow round its shape keeps a white icon's edge on a light
+  pill. An app without an icon shows none.
 - **Mentioned once**: "Return can finish and send" with a Turn on button, 9 s, two seconds after the
   fifth hands-free dictation into a chat app was pasted. Never again, seen or not.
 - **Copies** (Settings, "Adds what you copy while you talk"): a chip for each thing copied while a

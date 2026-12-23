@@ -131,6 +131,35 @@ def test_a_dictation_that_ends_by_itself_has_a_ring_round_the_microphone(control
     assert controller.ring_view.isHidden() and not controller.mic.isHidden()
 
 
+def test_the_app_the_words_go_to_sits_after_the_clock(controller, tmp_path) -> None:
+    from AppKit import NSBitmapImageRep, NSCalibratedRGBColorSpace
+
+    picture = NSBitmapImageRep.alloc()
+    picture = picture.initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel_(  # noqa: E501
+        None, 80, 80, 8, 4, True, False, NSCalibratedRGBColorSpace, 0, 0
+    )
+    path = tmp_path / "app.png"
+    path.write_bytes(bytes(picture.representationUsingType_properties_(4, None)))
+    target = {"name": "Slack", "icon": str(path), "note": ""}
+    state = {"kind": "handsfree", "message": "Hands-free", "started_at": 1.0, "target": target}
+    plain = _render(controller, {**state, "target": {}})
+    assert controller.target_icon.isHidden()
+    width = _render(controller, state)
+    icon, clock, stop = (
+        view.frame() for view in (controller.target_icon, controller.quiet, controller.stop_view)
+    )
+    assert not controller.target_icon.isHidden() and width > plain
+    assert clock.origin.x + clock.size.width <= icon.origin.x + mo.TARGET_EDGE < stop.origin.x
+    assert controller.target_icon.toolTip() == "Goes to Slack"
+    assert controller.target_icon.alphaValue() == 1.0
+
+    _render(controller, {**state, "target": {**target, "note": "No text field"}})
+    assert controller.note.stringValue() == "No text field" and not controller.note.isHidden()
+    assert controller.target_icon.alphaValue() == mo.TARGET_FAINT
+    _render(controller, {**state, "target": {**target, "icon": str(tmp_path / "gone.png")}})
+    assert controller.target_icon.isHidden()  # no gap for a picture that can't be read
+
+
 def test_a_held_dictation_has_two_buttons_side_by_side(controller) -> None:
     held = {
         "kind": "held",

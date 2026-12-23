@@ -967,7 +967,7 @@ def pill_content(
         max_width=PILL_HELD_MAX_WIDTH
         if held or kind == "agent" or state["second_action"] or action == "use_return"
         else PILL_WORDS_MAX_WIDTH
-        if words
+        if words or target.get("note")
         else PILL_MAX_WIDTH,
         side=state["side"],
         side_name=_PILL_CONTROL_NAMES.get(state["side"], ""),

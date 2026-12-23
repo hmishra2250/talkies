@@ -352,6 +352,14 @@ to move it (a click on its Stop or Undo still clicks): later pills on that scree
 same spot, after a restart or a change of resolution too. Double-click the pill, or use
 Settings › Speech › Where the pill sits › Reset, to put it back in its own place.
 
+While you dictate, the pill shows the icon of the app your words will go to, and changes it when you
+change apps. If you chose to go back to where you started, it stays the same. If you chose to be asked, it
+turns faint once you are in another app, and the pill says **Will ask**. When the keyboard is in a
+list or on a button of an ordinary Mac window, it says **No text field**. Talkies says that only
+when it is certain: not of web pages and chat apps, which may take what you type wherever you are in
+them, nor of an app that doesn't say. An app without an icon shows none. On Linux the icon can be
+up to two seconds behind, and "No text field" is never said.
+
 ### Where your words go
 
 A dictation is pasted where the keyboard is when it is ready, even if you moved while it was

@@ -238,7 +238,13 @@ def pill_layout(
             overhang=STOP_OVERHANG,
         )
 
-    limit = HELD_MAX_WIDTH if wide else WORDS_MAX_WIDTH if content.partial else MAX_WIDTH
+    limit = (
+        HELD_MAX_WIDTH
+        if wide
+        else WORDS_MAX_WIDTH
+        if content.partial or content.target_note
+        else MAX_WIDTH
+    )
     shows_detail = True
     found = parts(detail=True)
     laid = row(found)

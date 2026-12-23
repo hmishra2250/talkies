@@ -47,7 +47,7 @@ MENTIONED = {
     "action": TURN_ON,
     "auto_hide_ms": 9000,
 }
-TURNED_ON = {"kind": "info", "message": "Return sends, ⇧ Return only pastes", "auto_hide_ms": 5000}
+TURNED_ON = {"kind": "info", "message": "↩ sends, ⇧↩ only pastes", "auto_hide_ms": 5000}
 
 
 def takes(service: TalkiesService) -> bool:
