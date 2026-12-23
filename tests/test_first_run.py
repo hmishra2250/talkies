@@ -354,6 +354,9 @@ def test_a_restart_waits_for_what_is_under_way(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(instance.questions, "_current", object())
     assert "coding agent" in instance.handle(restart)["error"]
     monkeypatch.setattr(instance.questions, "_current", None)
+    with monkeypatch.context() as adding:
+        adding.setattr(type(instance.files), "busy", True)
+        assert "transcribing a file" in instance.handle(restart)["error"]
     assert instance.handle(restart)["ok"] and instance.restart_requested
 
 

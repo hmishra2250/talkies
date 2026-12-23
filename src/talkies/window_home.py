@@ -71,6 +71,8 @@ def busy_with(service: Any) -> str:
         return "The speech model is still downloading: restart Talkies when it’s here"
     if service._writing_up or service._separating:
         return "Talkies is still working on a meeting: restart it when that’s done"
+    if service.files.busy:
+        return "Talkies is still transcribing a file: restart it when that’s done"
     if service.questions.waiting:
         return "A coding agent is waiting for your answer: restart Talkies after it"
     return ""
