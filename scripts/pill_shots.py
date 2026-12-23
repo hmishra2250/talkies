@@ -18,6 +18,7 @@ import Quartz
 from Foundation import NSURL
 
 from talkies import macos_overlay as mo
+from talkies.macos_copies import GAP, CopyChips
 from talkies.macos_recall import RecallCard
 from talkies.overlay import _normalise_state, pill_content
 from talkies.stepback import card as recall_content
@@ -51,6 +52,20 @@ STATES: dict[str, dict[str, Any]] = {
         **{"kind": "recall", "message": "Private dictation"},
         "detail": "Mail, 17:02 · 4 of 9",
     },
+    "copied-one": {
+        **{"kind": "live", "message": "Listening"},
+        "chips": [{"key": 0, "number": 1, "text": "client.py", "detail": ""}],
+    },
+    "copied-more": {
+        **{"kind": "handsfree", "message": "Hands-free", "started_at": time.time() - 42},
+        "side": "pause",
+        "chips": [
+            {"key": 0, "number": 1, "text": "client.py", "detail": ""},
+            {"key": 1, "number": 2, "text": "Safari", "detail": "first 40 lines"},
+            {"key": 2, "number": 3, "text": "a_rather_long_module_name_for_tests.py"},
+            {"key": 3, "number": 4, "text": "Terminal"},
+        ],
+    },
     "pasted": {"kind": "done", "message": "42 words", "detail": "→ Slack", "pasted": True},
 }
 GROUND = {"light": "#E4E7E8", "dark": "#0E1516"}
@@ -60,6 +75,7 @@ SCALE = 2.0
 def draw(state: dict[str, Any], look: str) -> tuple[Any, float, float]:
     """One state's picture and its size, in points."""
 
+    chips = state.get("chips")
     state = _normalise_state(state)
     if (said := recall_content(state)) is not None:
         card = RecallCard(queue.Queue(), appearance=look, reduce_transparency=True)
@@ -73,10 +89,41 @@ def draw(state: dict[str, Any], look: str) -> tuple[Any, float, float]:
         assert content is not None
         controller.render(content, state)
         root = controller.root
+        if chips:
+            return _with_chips(root, chips, look)
     bitmap = root.bitmapImageRepForCachingDisplayInRect_(root.bounds())
     root.cacheDisplayInRect_toBitmapImageRep_(root.bounds(), bitmap)
     size = root.frame().size
     return bitmap.CGImage(), float(size.width), float(size.height)
+
+
+def _with_chips(root: Any, items: list[dict[str, Any]], look: str) -> tuple[Any, float, float]:
+    """The pill with the chips of what was copied while talking above it, as on a screen."""
+
+    chips = CopyChips(queue.Queue(), appearance=look, reduce_transparency=True)
+    wide, tall = chips.render(items)
+    size = root.frame().size
+    width = max(wide, float(size.width))
+    height = float(size.height) - mo.MARGIN + GAP + tall
+    space = Quartz.CGColorSpaceCreateWithName(Quartz.kCGColorSpaceSRGB)
+    context = Quartz.CGBitmapContextCreate(
+        None,
+        int(width * SCALE),
+        int(height * SCALE),
+        8,
+        0,
+        space,
+        Quartz.kCGImageAlphaPremultipliedLast,
+    )
+    Quartz.CGContextScaleCTM(context, SCALE, SCALE)
+    for view, (x, y), (w, h) in (
+        (root, ((width - size.width) / 2, 0), size),
+        (chips.root, ((width - wide) / 2, mo.MARGIN + mo.HEIGHT + GAP), (wide, tall)),
+    ):
+        bitmap = view.bitmapImageRepForCachingDisplayInRect_(view.bounds())
+        view.cacheDisplayInRect_toBitmapImageRep_(view.bounds(), bitmap)
+        Quartz.CGContextDrawImage(context, ((x, y), (w, h)), bitmap.CGImage())
+    return Quartz.CGBitmapContextCreateImage(context), width, height
 
 
 def picture(names: list[str], path: str) -> None:

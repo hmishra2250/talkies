@@ -24,6 +24,7 @@ const SWITCHES = [
   ["learn_from_edits", "Learns from your fixes", "Fix a word where you dictated it, and Talkies offers to add it to your dictionary", "names", "Only the dictation is compared."],
   ["screen_ocr", "Reads the screen when an app shows no text", "For names, in apps Talkies can’t read otherwise. Needs Screen Recording", "names", "The picture is read on this Mac and never kept."],
   ["live_words", "Shows words as you speak", "In the pill while you hold the key. What’s pasted is the final transcription", "dictate"],
+  ["copy_while_talking", "Adds what you copy while you talk", "Say “why is this null” and press ⌘C on it. What you copied goes in below, as [1]", "dictate", "Each copy shows above the pill: click it to leave it out. Text and files only, never pictures or what a password manager copies. The copies themselves are never sent to the model that rewrites your words."],
   ["sound_cues", "Plays a tone when recording starts and stops", "", "dictate"],
   ["check_edits", "Checks each edit before it’s pasted", "If the model changes a name, a number or a “not”, your own words are pasted", "editing", "The same if it answers you, or does what you said instead of writing it. History keeps its version."],
   ["hold_hotkey", "Listens for the talk key", "When off, only the shortcuts start a dictation", "keys"],
@@ -49,8 +50,9 @@ const SWITCHES = [
   ["vad_filter", "Skips silence before Whisper transcribes", "Whisper makes up fewer words in long pauses", "speech", "Parakeet finds the speech itself."],
 ];
 
-// Mac only: Linux reads windows through AT-SPI and has no OCR (linux_context.py).
-const MAC_SWITCHES = new Set(["screen_ocr"]);
+// Mac only: Linux reads windows through AT-SPI and has no OCR (linux_context.py), and its
+// clipboard doesn't say that it has changed without being read (while_talking.py).
+const MAC_SWITCHES = new Set(["screen_ocr", "copy_while_talking"]);
 // On the Mac one listener hears the talk key and the Control+Command shortcuts alike.
 const MAC_DETAILS = {
   hold_hotkey: "When off, the Control+Command shortcuts are off too: start from the menu bar or the pill",

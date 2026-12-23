@@ -38,6 +38,7 @@ class ActiveRecording:
     speakers: live_speakers.LiveSpeakers | None = None
     known_voices: dict[str, Any] | None = None  # people remembered by voice, read at the start
     words: LiveWords | None = None  # a dictation's words so far, for the pill (live_words)
+    copies: Any = None  # a dictation: what is copied while it records (while_talking.Copies)
     notes: str = ""  # what the user typed on the Meeting page while it recorded
     private: bool = False  # never handed to an AI assistant (Ask, paste, MCP, write-up handoff)
     warning: str | None = None  # shown on the pill instead of "Listening" (silent microphone)
@@ -116,3 +117,4 @@ class Typed:
     transcript_id: int
     versions: list[str]
     field: object | None = None  # macOS: the control pasted into (an Accessibility element)
+    copied: str = ""  # what was copied while talking, at the text's end: no edit is about that

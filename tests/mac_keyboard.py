@@ -44,6 +44,7 @@ class FakeMac:
         self.taps: list[Tap] = []
         self.made: list[tuple[str, str]] = []
         self.to_app: list[tuple[int, int]] = []  # (event type, keycode or button)
+        self.flags_to_app: list[int] = []  # and the modifiers it is given with
         self.waiting: deque = deque()
         self.arrived = threading.Condition(self.lock)
         self.session = {"kCGSSessionOnConsoleKey": True}
@@ -109,6 +110,7 @@ class FakeMac:
                 self.arrived.notify_all()
                 return
         self.to_app.append((event["type"], number))
+        self.flags_to_app.append(event.get("flags", 0))
 
     def allows(self, option: str) -> bool:
         return self.accessibility if option == "Default" else self.input_monitoring
@@ -130,6 +132,7 @@ class FakeMac:
             if passed is not None and event["type"] != BY_TIMEOUT:
                 with self.lock:
                     self.to_app.append((event["type"], event.get("code", event.get("button", 0))))
+                    self.flags_to_app.append(event.get("flags", 0))
 
     # ---- the two frameworks ------------------------------------------------------------------
 
@@ -186,6 +189,7 @@ class FakeMac:
             CGEventGetIntegerValueField=lambda event, field: event.get(names[field], 0),
             CGEventGetTimestamp=lambda event: event.get("stamp", 0),
             CGEventGetFlags=lambda event: event.get("flags", 0),
+            CGEventSetFlags=lambda event, flags: event.update(flags=flags),
             CGEventSourceFlagsState=flags_state,
             CGEventSourceKeyState=lambda _state, code: code in mac.down,
             CGEventSourceButtonState=lambda _state, number: number in mac.buttons,

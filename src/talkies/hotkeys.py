@@ -810,6 +810,8 @@ class HotkeyListener:
         # and whether it is paused: the user is busy elsewhere, and Esc is the app's.
         self.pausable: Callable[[], bool] = lambda: False
         self.resting: Callable[[], bool] = lambda: False
+        # Whether what is copied now goes into the dictation (while_talking.py).
+        self.copying: Callable[[], bool] = lambda: False
 
     @property
     def running(self) -> bool:

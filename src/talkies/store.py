@@ -461,9 +461,9 @@ class TranscriptStore:
         if self._has_column(connection, "word_count"):
             self._fill(
                 connection,
-                f"SELECT id, text FROM transcripts WHERE {self._UNCOUNTED}",
+                f"SELECT id, text, metadata_json FROM transcripts WHERE {self._UNCOUNTED}",
                 "UPDATE transcripts SET word_count = ? WHERE id = ?",
-                lambda row: _word_count(row[1]),
+                lambda row: _word_count(_said(row[1], row[2])),
                 batches=batches or self._FILL_BATCHES_WHEN_ASKED,
             )
 
@@ -2039,14 +2039,19 @@ class TranscriptStore:
 
         with self._connect() as connection:
             rows = connection.execute(
-                f"""SELECT raw_text, text, created_at, edited_at FROM transcripts
+                f"""SELECT raw_text, text, created_at, edited_at, metadata_json FROM transcripts
                     WHERE {self._OWN_WORDS} AND {self._NOT_PRIVATE}
                     ORDER BY id DESC LIMIT ?""",
                 (limit,),
             ).fetchall()
         return [
-            {"heard": raw or text, "text": text, "day": str(at)[:10], "fixed": bool(edited)}
-            for raw, text, at, edited in reversed(rows)
+            {
+                "heard": raw or text,
+                "text": _said(text, kept),
+                "day": str(at)[:10],
+                "fixed": bool(edited),
+            }
+            for raw, text, at, edited, kept in reversed(rows)
         ]
 
     def words_mark(self) -> tuple[object, ...]:
@@ -2231,6 +2236,20 @@ def _trigger(connection: sqlite3.Connection, sql: str) -> None:
     if there != (sql,):
         connection.execute(f"DROP TRIGGER IF EXISTS {name}")
         connection.execute(sql)
+
+
+def _said(text: object, metadata: object) -> object:
+    """A dictation's text without what was copied while it was said (while_talking.py): nobody
+    said that."""
+
+    if not text or '"copied"' not in str(metadata or ""):
+        return text
+    from .while_talking import split
+
+    try:
+        return split(str(text), json.loads(str(metadata)).get("copied"))[0]
+    except (ValueError, AttributeError):
+        return text
 
 
 def _word_count(text: object) -> int:

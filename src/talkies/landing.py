@@ -128,12 +128,22 @@ def paste_into_app(
         raise NotWhereStarted(place.MOVED) from exc
 
 
-def fitted(injector: TextInjector, text: str, target: str | None, keep: list[str]) -> str:
+def fitted(
+    injector: TextInjector,
+    text: str,
+    target: str | None,
+    keep: list[str],
+    *,
+    followed: bool = False,
+) -> str:
     """``text`` as it reads where the cursor is in ``target`` (cursor_fit); as it is when the
-    field can't be read, and in a terminal."""
+    field can't be read, and in a terminal. ``followed``: by more of what is pasted, so only its
+    beginning meets the text there."""
 
     around = injector.around_cursor(target)
-    return cursor_fit.fit(text, *around, keep=keep) if around else text
+    if not around:
+        return text
+    return cursor_fit.fit(text, around[0], "" if followed else around[1], keep=keep)
 
 
 # ---- "Type in Slack, ..." ------------------------------------------------------------------------
