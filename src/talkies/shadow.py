@@ -48,6 +48,7 @@ from .edit_contract import TIDY
 from .edit_guard import check, unmarked
 from .llm import CLI_PROVIDERS, ProviderError, cli_provider
 from .llm.cli import find_cli
+from .platform import settings_page
 from .store import TranscriptStore, is_private
 from .writeup import _fetch_json, chat, find_model
 
@@ -222,7 +223,7 @@ class EditorServer:
             self._stop()
             path = Path(self.model).expanduser()
             if not self.model or path.suffix.lower() != ".gguf" or not path.is_file():
-                raise ProviderError("Choose the editor's .gguf file in Settings")
+                raise ProviderError(f"Choose the editor's .gguf file in {settings_page()}")
             port = self._port()
             argv = [
                 self.executable,

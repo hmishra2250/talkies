@@ -194,7 +194,7 @@ function updateProjects() {
   region("project-note").innerHTML = [
     "When you dictate into a terminal or editor working in one of these folders, names are spelled as that project spells them. They stay on this computer.",
     kept ? `Names of ${fmt(kept)} ${plural(kept, "project")} are kept. <button type="button" class="link" data-action="project-clear">Delete them</button>` : "",
-    used.dictations ? `They spelled ${fmt(used.names)} ${plural(used.names, "word")} in ${fmt(used.spelled)} of the ${fmt(used.dictations)} ${plural(used.dictations, "dictation")} made there.` : "",
+    used.dictations ? `They spelled ${fmt(used.names)} ${plural(used.names, "word")} in ${used.dictations === 1 ? "the one dictation" : `${fmt(used.spelled)} of the ${fmt(used.dictations)} dictations`} made there.` : "",
   ].filter(Boolean).join(" ");
 }
 

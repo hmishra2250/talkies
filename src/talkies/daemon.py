@@ -184,7 +184,7 @@ from .overlay import (
     start_overlay,
     stop_overlay,
 )
-from .platform import IS_MACOS
+from .platform import IS_MACOS, settings_page
 from .project_folder import FrontProject
 from .project_terms import WrittenBefore
 from .project_words import ProjectWords
@@ -1997,7 +1997,7 @@ class TalkiesService:
             # A list with only loopback or phone inputs: the system default may be one of them.
             raise AudioError(
                 "No microphone to record with: only virtual or iPhone microphones are "
-                "connected. Choose one in Settings › Microphone to use it."
+                f"connected. Choose one in {settings_page()} › Microphone to use it."
             )
         return str(device["value"]) if device else DEFAULT_MICROPHONE
 
@@ -3961,7 +3961,9 @@ class TalkiesService:
         if chosen and cloud is None:
             program = CLI_PROVIDERS[behavior.edit_provider][1]
             name = "Claude Code" if program == "claude" else "Codex"
-            raise ValueError(f"{name} isn't installed: choose another way to edit text in Settings")
+            raise ValueError(
+                f"{name} isn't installed: choose another way to edit text in {settings_page()}"
+            )
         if cloud is not None:
             who = {"model": cloud.name, "server": cloud.program, "destination": cloud.company}
             began = [outbound.recording(started_at)]
@@ -6343,7 +6345,7 @@ class TalkiesService:
                 if self.config.behavior.notes_provider in CLI_PROVIDERS:
                     raise ValueError(
                         "The CLI chosen to write up notes isn't installed. Choose another "
-                        "in Settings, or write up the notes with Claude or ChatGPT"
+                        f"in {settings_page()}, or write up the notes with Claude or ChatGPT"
                     )
                 raise ValueError(
                     "No local model is running. Start Ollama or LM Studio, "
@@ -6716,11 +6718,11 @@ class TalkiesService:
             self._notes_provider(),
             preview=preview,
             missing=(
-                "The CLI chosen to write up notes isn't installed. Choose another in Settings to "
-                "ask about your meetings"
+                "The CLI chosen to write up notes isn't installed. Choose another in "
+                f"{settings_page()} to ask about your meetings"
                 if chosen
                 else "No local model is running. Start Ollama or LM Studio to ask about your "
-                "meetings, or choose Claude Code or Codex in Settings"
+                f"meetings, or choose Claude Code or Codex in {settings_page()}"
             ),
             timeout=ASK_TIMEOUT,
             gate=lambda ids, refusal: self._ask_gate(ids, may_leave, refusal),
@@ -6858,12 +6860,12 @@ class TalkiesService:
             return provider, ""
         if behavior.notes_provider in CLI_PROVIDERS:
             return None, (
-                "The CLI chosen for meeting notes isn't installed. Choose another in Settings "
-                "to chat about meetings"
+                "The CLI chosen for meeting notes isn't installed. Choose another in "
+                f"{settings_page()} to chat about meetings"
             )
         return None, (
             "To chat about a meeting, run Ollama or LM Studio, or choose Claude Code or Codex "
-            "for meeting notes in Settings"
+            f"for meeting notes in {settings_page()}"
         )
 
     def chat_thread(
@@ -7988,13 +7990,14 @@ class TalkiesService:
             "session": wayland.session_type(),
             "talk_button_reaches_apps": bool(listener and listener.talk_button_reaches_apps),
             "recommendation": recommendation or "Capture your Copilot key",
-            "recommendation_reason": (
-                "The X11 key map cannot confirm a physical key. Select Capture key press, then "
-                "press your Copilot key once to identify its actual signal."
-            ),
+            "recommendation_reason": "The X11 key map can’t confirm a physical key.",
         }
-        if info["session"] == wayland.WAYLAND and not info["available"]:
-            info["recommendation_reason"] = "The hold key is off. " + wayland.hold_key_advice()
+        if not info["available"]:
+            info["recommendation_reason"] = (
+                "The hold key is off. " + wayland.hold_key_advice()
+                if info["session"] == wayland.WAYLAND
+                else "The hold key is off, so Talkies can’t detect a key."
+            )
         return info
 
     def start_hotkey_capture(self) -> dict[str, Any]:
@@ -8774,7 +8777,7 @@ def _mac_hotkey_reason(binding: str) -> str:
             f" macOS also uses the Globe key to {action}: set System Settings → Keyboard → "
             "Press 🌐 key to → Do Nothing."
         )
-    return keys + " Select Capture key press to use another key."
+    return keys
 
 
 class Daemon:
