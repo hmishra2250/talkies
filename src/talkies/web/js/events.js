@@ -60,6 +60,12 @@ async function onClick(event) {
     case "reading-back":
       goBack();
       break;
+    case "todo-whose":
+      showTodos({ mine: target.dataset.value === "mine" });
+      break;
+    case "todo-state":
+      showTodos({ done: target.dataset.value === "done" });
+      break;
     case "insight-range":
       await setRange(Number(target.dataset.value));
       break;
@@ -633,6 +639,10 @@ function onChange(event) {
   if (keepChange(event.target)) return;
   if (event.target.dataset.input === "home-tick") {
     tickAction(event.target);
+    return;
+  }
+  if (event.target.dataset.input === "todo-tick") {
+    tickTodo(S.todos.items?.[Number(event.target.dataset.index)], Boolean(event.target.checked));
     return;
   }
   if (event.target.dataset.input === "setup-key") {

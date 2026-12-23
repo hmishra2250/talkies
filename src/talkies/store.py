@@ -894,6 +894,29 @@ class TranscriptStore:
             }
         return [rows[meeting_id] for meeting_id in meeting_ids if meeting_id in rows]
 
+    def written_since(
+        self, since: datetime | None, *, limit: int | None = None
+    ) -> list[dict[str, object]]:
+        """The meetings saved since then (None: any) that aren't private or discarded, newest
+        first, as Home reads them: what they are called, who was there and what was written up,
+        without what was said, which is nearly all of an hour's row."""
+
+        when = "" if since is None else "AND julianday(created_at) >= julianday(?)"
+        with self._connect() as connection:
+            connection.row_factory = sqlite3.Row
+            rows = connection.execute(
+                f"""SELECT id, mode, status, app_name, created_at,
+                    CASE WHEN json_valid(metadata_json)
+                    THEN json_remove(metadata_json, '$.segments', '$.before')
+                    ELSE metadata_json END AS metadata_json
+                    FROM transcripts
+                    WHERE mode = 'meeting' AND {self._NOT_DISCARDED} AND {self._NOT_PRIVATE} {when}
+                    ORDER BY julianday(created_at) DESC, id DESC LIMIT ?""",
+                [*([] if since is None else [since.isoformat()]), -1 if limit is None else limit],
+            ).fetchall()
+        # Again as every other reader asks it: SQLite can't read all the JSON Python can.
+        return [row for row in map(dict, rows) if not is_private(row)]
+
     # Finding by meaning (meaning.py). Every read and write of the numbers asks again whether
     # Ask may read the meeting: one made private while its lines were read is never kept.
 

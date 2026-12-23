@@ -81,6 +81,88 @@ def test_a_long_list_is_cut_and_counted() -> None:
     assert len(found["actions"]) == meeting_recall.MAX_ACTIONS and found["open_actions"] == 20
 
 
+def test_your_own_items_come_first_and_the_rest_newest_first() -> None:
+    newer = "**Action items**\n" + "".join(f"- [ ] Ana: task {n}\n" for n in range(8))
+    older = "**Action items**\n- [ ] Bo: book it\n- [ ] **You**: send the draft\n"
+    found = meeting_recall.recall([row(2, 1, summary=newer), row(1, 5, summary=older)], now=NOW)
+    assert texts(found["actions"])[:2] == ["You: send the draft", "Ana: task 0"]
+    assert len(found["actions"]) == meeting_recall.MAX_ACTIONS and found["open_actions"] == 10
+
+
+def test_whose_an_item_is_comes_from_its_words_alone() -> None:
+    def whose(text: str, you: str = "", *people: str) -> str:
+        names = meeting_recall.your_names([{"calendar": {"you": you}}])
+        return meeting_recall.whose(text, names, {name.casefold() for name in people})
+
+    for text in ("You: send it", "You and Bo: send it", "Bo / You: send it", "You to send it",
+                 "You (by Friday): send it"):  # fmt: skip
+        assert whose(text) == "you", text
+    for text in ("Ana: send it", "Speaker 2: send it", "Ana: ask what you: need"):
+        assert whose(text) == "others", text
+    for text in ("Send it to Ana", "Send you the draft", "Your slides go out", "Risk: the date"):
+        assert whose(text) != "you", text
+    assert whose("Send it to Ana") == ""
+    # By name only where the calendar said who the user is, and by first name if it is theirs alone.
+    assert whose("Ana: send it", "Ana Lopez") == whose("Ana Lopez: send it", "Ana Lopez") == "you"
+    assert whose("Ana will send it", "Ana Lopez", "Bo Li") == "you"
+    assert whose("Ana: send it", "Ana Lopez", "Ana Ruiz") == "others"
+    assert whose("Ana Lopez: send it", "Ana Lopez", "Ana Ruiz") == "you"
+
+
+def test_all_of_them_keep_the_done_ones_and_their_meetings() -> None:
+    newer = "## Next steps\n- [x] You: send the pricing draft\n- Cy: call the venue\n"
+    older = "**Action items**\n- [ ] You: Send the pricing draft\n- [ ] Hire a tester\n"
+    rows = [row(2, 1, summary=newer), row(1, 5, summary=older), row(3, 45)]
+    found = meeting_recall.todos(rows, since=meeting_recall.period(NOW))
+    assert [(item["text"], item["done"], item["whose"], item["meeting_id"]) for item in found] == [
+        ("You: send the pricing draft", True, "you", 2),
+        ("Cy: call the venue", False, "others", 2),
+        ("Hire a tester", False, "", 1),
+    ]
+
+
+def test_the_period_said_is_the_period_read_however_many_meetings(tmp_path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    now = datetime.now().astimezone()
+
+    def save(days_ago: float, item: str, **metadata) -> int:
+        return instance.store.save(
+            mode="meeting",
+            text="We talked.",
+            audio_path=None,
+            note_path=None,
+            metadata={"summary": f"**Action items**\n- [ ] {item}\n", **metadata},
+            status="saved",
+            created_at=now - timedelta(days=days_ago),
+        )
+
+    for number in range(80):  # four weeks of 20 calls
+        save(number * 0.35, f"Ana: task {number}")
+    save(29, "You: the oldest that counts")
+    save(29.5, "You: a private one", private=True)
+    save(31, "You: too old")
+    shown = instance.handle({"command": "home_recall"})
+    assert (shown["days"], shown["open_actions"], shown["written"]) == (30, 81, 81)
+    assert shown["actions"][0]["text"] == "You: the oldest that counts"
+    every = instance.handle({"command": "home_todos"})
+    assert every["days"] == 30 and len(every["items"]) == 81
+    assert texts(every["items"])[0] == "Ana: task 0"
+    assert [i["text"] for i in every["items"] if i["whose"] == "you"] == [
+        "You: the oldest that counts"
+    ]
+
+
+def test_someone_who_last_met_long_ago_is_not_new(tmp_path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    instance.store.save(
+        mode="meeting", text="We talked.", audio_path=None, note_path=None,
+        metadata={"summary": SUMMARY, "title": "Kick-off"}, status="saved",
+        created_at=datetime.now().astimezone() - timedelta(days=90),
+    )  # fmt: skip
+    shown = instance.handle({"command": "home_recall"})
+    assert shown["latest"]["title"] == "Kick-off" and shown["actions"] == []
+
+
 def test_ticking_changes_one_line_and_reads_back_as_done() -> None:
     ticked = brief.tick(SUMMARY, "ana: send the pricing draft")
     assert ticked == SUMMARY.replace("[ ] Ana", "[x] Ana")

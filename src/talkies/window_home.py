@@ -19,6 +19,8 @@ from .platform import IS_MACOS
 READS = {
     "/api/setup": "setup_status",
     "/api/home": "home_recall",
+    # Every to-do of the same meetings, done ones too: the list Home's few open (todos.js).
+    "/api/todos": "home_todos",
 }
 # What it does: path -> (daemon command, the body's fields that are passed on).
 WRITES = {
@@ -34,7 +36,6 @@ WRITES = {
     # An action item on Home, ticked or not: {"meeting_id", "text", "done"}.
     "/api/home/action": ("tick_action", ("meeting_id", "text", "done")),
 }
-MEETINGS_READ = 60
 ENDS_WITHIN_SECONDS = 60.0  # longer than Talkies takes to let go of everything
 RECORDING = "Talkies is recording or transcribing: restart it when that’s done"
 
@@ -147,8 +148,16 @@ def _set_retention(service: Any, request: dict[str, Any]) -> dict[str, Any]:
 
 
 def _home_recall(service: Any, _request: dict[str, Any]) -> dict[str, Any]:
-    rows = service.store.search(limit=MEETINGS_READ, mode="meeting", include_private=False)
-    return {"ok": True, **meeting_recall.recall(rows)}
+    # All of the period, however many meetings that is. With none in it, the last few before: Home
+    # says something else to someone who never recorded one.
+    rows = service.store.written_since(meeting_recall.period())
+    return {"ok": True, **meeting_recall.recall(rows or service.store.written_since(None, limit=5))}
+
+
+def _home_todos(service: Any, _request: dict[str, Any]) -> dict[str, Any]:
+    since = meeting_recall.period()
+    items = meeting_recall.todos(service.store.written_since(since), since=since)
+    return {"ok": True, "items": items, "days": meeting_recall.RECENT_DAYS}
 
 
 def _tick_action(service: Any, request: dict[str, Any]) -> dict[str, Any]:
@@ -181,6 +190,7 @@ COMMANDS: dict[str, Callable[[Any, dict[str, Any]], dict[str, Any]]] = {
     "restart_service": _restart,
     "set_retention": _set_retention,
     "home_recall": _home_recall,
+    "home_todos": _home_todos,
     "tick_action": _tick_action,
 }
 

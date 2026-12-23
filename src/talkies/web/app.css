@@ -651,6 +651,9 @@ html[data-skin="gnome"] .starts { padding: 12px; }
 .mem:last-child, .mem:last-child .mem-b { border-bottom-left-radius: 14px; border-bottom-right-radius: 14px; }
 .mem .check { margin: 13px 0 0 16px; }
 .mem .check + .mem-b { padding-left: 12px; }
+/* The to-do list's choices, over what it was read from. */
+.aside-row.todo-show { margin: 0; }
+.todo-show + .note { margin-bottom: 12px; }
 .mem.done .say { color: var(--ink2); text-decoration: line-through; }
 html[data-skin="gnome"] .mem-b { padding: 12px; }
 html[data-skin="gnome"] .mem .check { margin: 13px 0 0 12px; }

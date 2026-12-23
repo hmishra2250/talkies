@@ -53,6 +53,8 @@ function mountPage() {
     return;
   } else if (S.page === "home") {
     mountHome();
+  } else if (S.page === "todos") {
+    mountTodos();
   } else {
     nodes.page.innerHTML = "";
   }
@@ -67,6 +69,7 @@ function updatePage() {
   else if (page === "settings") nodes.page.innerHTML = settingsPage();
   else if (page === "modes") nodes.page.innerHTML = modesPage();
   else if (page === "left") nodes.page.innerHTML = leftPage();
+  else if (page === "todos") updateTodos();
   else if (page === "history") updateHistory();
   else if (page === "dictionary") {
     updateDictionary();
@@ -224,8 +227,6 @@ function meetingLink(source) {
 function homeMemory() {
   const data = S.recall;
   if (!data) return "";
-  const day = (value) => dayLabel(value).replace(/^(Today|Yesterday)$/, (word) => word.toLowerCase());
-  const from = (item) => `${esc(item.title)}, ${esc(day(item.created_at))}`;
   const teach = (title, text, action = "") => `<div class="sh"><h2>${title}</h2></div><div class="grp teach"><p>${text}</p>${action}</div>`;
   if (!data.latest) {
     return teach("From your meetings", `Record a meeting, and what was decided and who does what are listed here. Talkies also offers to record when a call starts.`);
@@ -239,35 +240,18 @@ function homeMemory() {
   const actions = data.actions || [];
   const decisions = data.decisions || [];
   if (!actions.length && !decisions.length) return "";
-  const more = data.open_actions > actions.length ? `<span class="aside">${fmt(actions.length)} of ${fmt(data.open_actions)}</span>` : "";
-  const todo = actions
-    .map((item, i) => {
-      const done = Boolean(item.done);
-      return `<li class="mem${done ? " done" : ""}"><input type="checkbox" class="check" data-input="home-tick" data-index="${i}" data-focus="tick-${i}"${done ? " checked" : ""} aria-label="Done: ${esc(item.text)}"><button type="button" class="mem-b" ${meetingLink(item)}><span class="say">${esc(item.text)}</span><span class="app-n">${from(item)}</span></button></li>`;
-    })
-    .join("");
+  // Those a write-up says are yours come first (meeting_recall.py); the rest are a click away.
+  const more = `<button type="button" class="link" data-page-link="todos">${data.open_actions > actions.length ? `${fmt(actions.length)} of ${fmt(data.open_actions)}, show all` : "Show all"}</button>`;
+  const todo = actions.map((item, i) => todoItem(item, i, "home-tick")).join("");
   const decided = decisions
-    .map((item) => `<li class="mem"><button type="button" class="mem-b" ${meetingLink(item)}><span class="say">${esc(item.text)}</span><span class="app-n">${from(item)}</span></button></li>`)
+    .map((item) => `<li class="mem"><button type="button" class="mem-b" ${meetingLink(item)}><span class="say">${esc(item.text)}</span><span class="app-n">${saidIn(item)}</span></button></li>`)
     .join("");
-  return `<div class="two memory"><div><div class="sh"><h2>Still to do</h2>${more}</div>${todo ? `<ul class="grp">${todo}</ul>` : '<div class="grp"><p class="empty">Nothing is left open from the last month’s meetings.</p></div>'}</div>
-    <div><div class="sh"><h2>Decided</h2></div>${decided ? `<ul class="grp">${decided}</ul>` : '<div class="grp"><p class="empty">No decisions in the last month’s write-ups.</p></div>'}</div></div>`;
+  return `<div class="two memory"><div><div class="sh"><h2>Still to do</h2>${more}</div>${todo ? `<ul class="grp">${todo}</ul>` : `<div class="grp"><p class="empty">Nothing is left open from the meetings of ${inDays(data.days)}.</p></div>`}</div>
+    <div><div class="sh"><h2>Decided</h2></div>${decided ? `<ul class="grp">${decided}</ul>` : `<div class="grp"><p class="empty">No decisions in the write-ups of ${inDays(data.days)}.</p></div>`}</div></div>`;
 }
 
 async function tickAction(box) {
-  const item = S.recall?.actions[Number(box.dataset.index)];
-  if (!item) return;
-  const done = Boolean(box.checked);
-  item.done = done;
-  updatePage();
-  try {
-    const response = await sendJson("/api/home/action", "POST", { meeting_id: item.meeting_id, text: item.text, done });
-    S.hist.stale = true; // the meeting's write-up changed with it
-    if (response.note_error) showToast(response.note_error, "error");
-  } catch (error) {
-    item.done = !done;
-    updatePage();
-    showToast(error.message, "error");
-  }
+  await tickTodo(S.recall?.actions[Number(box.dataset.index)], Boolean(box.checked));
 }
 
 function homeRecent() {

@@ -134,4 +134,4 @@ const NAV = [
 // A page by the name its skin gives it: every text that names the settings page says
 // pageLabel("settings"), since it is Preferences in a GNOME window and Settings on a Mac.
 const pageLabel = (key) =>
-  key === "settings" && !mac() ? "Preferences" : key === "live" ? "Live" : key === "left" ? `What left ${where()}` : NAV.find((n) => n[0] === key)?.[1] || "Talkies";
+  key === "settings" && !mac() ? "Preferences" : key === "live" ? "Live" : key === "left" ? `What left ${where()}` : key === "todos" ? "To-dos" : NAV.find((n) => n[0] === key)?.[1] || "Talkies";

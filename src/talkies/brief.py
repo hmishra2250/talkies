@@ -162,7 +162,7 @@ def _kind(label: str) -> str | None:
     return None
 
 
-def _is_name(text: str) -> bool:
+def is_name(text: str) -> bool:
     """Whether it may be who an item is for ("Ben", "You", "Ana Lopez and Ben"), not one itself."""
 
     words = re.sub(r"\([^)]*\)", "", text).split()
@@ -180,7 +180,7 @@ def _is_nothing(text: str) -> bool:
     """Whether an item only says that there is none: "None", "(none)", "–", "Ben: none"."""
 
     label, colon, rest = text.partition(":")
-    if colon and rest.strip() and _is_name(label):
+    if colon and rest.strip() and is_name(label):
         text = rest
     text = text.casefold().strip(" .!*_()[]\"'“”–—-")
     if not re.search(r"\w", text) or _NOTHING.fullmatch(text):
@@ -249,7 +249,7 @@ def _items(summary: str) -> Iterator[tuple[int, str | None, str, bool | None]]:
             found = None
         whose = [label for _depth, label in (*owners, *parents)]
         label, colon, _rest = text.partition(":")
-        if found == "actions" and colon and _is_name(label):
+        if found == "actions" and colon and is_name(label):
             whose = []  # it says so itself
         if whose and text.casefold().startswith(whose[-1].casefold()):
             whose.pop()
@@ -291,7 +291,7 @@ def _items(summary: str) -> Iterator[tuple[int, str | None, str, bool | None]]:
                 empty, listed, checklist = True, bullet is not None, label == CHECKLIST
                 whose = re.fullmatch(r"(\w+)['’]s .+|.+? for (.+)", label)
                 name = (whose[1] or whose[2]) if whose else ""
-                owners = [(0, name)] if _is_name(name) else []
+                owners = [(0, name)] if is_name(name) else []
                 rest = _clean(rest)
                 if kind is not None and rest and not _is_nothing(rest):
                     yield number, *item(rest, None), None
@@ -305,7 +305,7 @@ def _items(summary: str) -> Iterator[tuple[int, str | None, str, bool | None]]:
                 bold = _BOLD_LINE.fullmatch(text) is not None
                 if bold or depth < 7 or len(label.split()) <= 3:  # not "Here is what we agreed:"
                     owners.append((depth, label))
-                if bold and ":" not in text and not _is_name(label):
+                if bold and ":" not in text and not is_name(label):
                     owners.pop()
                     alone = number, label
                 continue
@@ -335,7 +335,7 @@ def _items(summary: str) -> Iterator[tuple[int, str | None, str, bool | None]]:
             continue
         if kind and bullet and _indent(follows) > indent and _BULLET.match(follows):
             name = text.rstrip(": ")
-            if name and (text.endswith(":") or (box is None and _is_name(name))):
+            if name and (text.endswith(":") or (box is None and is_name(name))):
                 parents.append((indent, name))
                 continue
         yield number, *item(text, done), done
@@ -431,7 +431,7 @@ def tick(summary: str, text: str, done: bool = True) -> str | None:
     return None
 
 
-def _people_of(metadata: dict[str, Any]) -> tuple[set[str], set[str]]:
+def people_of(metadata: dict[str, Any]) -> tuple[set[str], set[str]]:
     """(emails, names) of the people in a meeting: invited, and named as voices."""
 
     calendar = metadata.get("calendar") or {}
@@ -455,7 +455,7 @@ def _people_of(metadata: dict[str, Any]) -> tuple[set[str], set[str]]:
 def _shared(event: dict[str, Any], metadata: dict[str, Any]) -> list[str]:
     """The event's people who were in the meeting too, by address, full name or first name."""
 
-    emails, names = _people_of(metadata)
+    emails, names = people_of(metadata)
     firsts = {name.split()[0] for name in names if name}
     shared = []
     for person in event.get("attendees") or []:

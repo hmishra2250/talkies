@@ -68,9 +68,12 @@ note** and a box to ask your meetings a question. A local model answers at once;
 the Meetings page first says what would be sent, and waits for its button.
 
 **Still to do** and **Decided** are the open action items and the decisions in your meetings'
-write-ups from the last 30 days. Choose one to open its meeting. Ticking an action item ticks it in
-that meeting's write-up, and in its Markdown note. Meetings you marked private are never on Home,
-nor are discarded ones. Below are your last three dictations, and the week's words, with the rest
+write-ups from the last 30 days. Your own come first: those that begin with "You", as write-ups call
+whoever records, or with your name, if your calendar said which of the people invited you are.
+Choose one to open its meeting. Ticking an action item ticks it in that meeting's write-up, and in
+its Markdown note. **Show all** opens the whole list, newest first: yours or everybody's, open or
+done. One that doesn't begin with whose it is counts as nobody's, and is under **Everybody's**.
+Meetings you marked private are never on Home or in the list, nor are discarded ones. Below are your last three dictations, and the week's words, with the rest
 in **Insights**. The last line says whether anything of yours has left this computer, and links to
 the record.
 

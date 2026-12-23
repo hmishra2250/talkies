@@ -1046,6 +1046,93 @@ return { ticked, undone, refused, toast: nodes.toast.textContent,
     ]
 
 
+TODOS = """
+const from2 = { ...from, meeting_id: 4, title: "Budget <review>" };
+H.routes["/api/todos"] = () => ({ ok: true, days: 30, items: [
+  { text: "Ana: send the draft", done: false, whose: "others", ...from },
+  { text: "You: call the venue", done: false, whose: "you", ...from },
+  { text: "Hire a tester", done: false, whose: "", ...from2 },
+  { text: "You: book the room", done: true, whose: "you", ...from2 }] });
+const listed = () => [...part("todo-list").matchAll(/class="say">([^<]*)/g)].map((m) => m[1]);
+const tick = async (index, checked) => {
+  onChange({ target: { dataset: { input: "todo-tick", index }, checked } });
+  await H.advance(0);
+};
+"""
+
+
+def test_the_count_on_home_opens_every_to_do(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        SETUP
+        + HOME
+        + TODOS
+        + """
+await open();
+const link = part("home-memory");
+go("todos");
+await H.advance(0);
+const mine = { listed: listed(), head: part("todo-head"), list: part("todo-list"),
+  title: nodes.pageTitle.textContent, back: nodes.toolbarLeft.innerHTML };
+click({ action: "todo-whose", value: "all" });
+const everybody = { listed: listed(), list: part("todo-list") };
+click({ action: "todo-state", value: "done" });
+const finished = listed();
+goBack();
+await H.advance(0);
+return { link, mine, everybody, finished, page: S.page };
+""",
+    )
+    assert 'data-page-link="todos">1 of 2, show all<' in result["link"]
+    assert result["mine"]["listed"] == ["You: call the venue"]
+    assert "Mine (1)" in result["mine"]["head"] and "Everybody’s (3)" in result["mine"]["head"]
+    assert "Done (1)" in result["mine"]["head"] and "in the last 30 days" in result["mine"]["head"]
+    assert "1 more doesn’t begin with whose it is" in result["mine"]["list"]
+    assert result["mine"]["title"] == "To-dos" and "reading-back" in result["mine"]["back"]
+    assert result["everybody"]["listed"] == [
+        "Ana: send the draft",
+        "You: call the venue",
+        "Hire a tester",
+    ]
+    assert "Budget &lt;review&gt;, today" in result["everybody"]["list"]
+    assert 'data-action="open-item" data-id="4"' in result["everybody"]["list"]
+    assert result["finished"] == ["You: book the room"] and result["page"] == "home"
+
+
+def test_a_to_do_ticked_in_the_list_stays_until_another_part_is_shown(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        SETUP
+        + HOME
+        + TODOS
+        + """
+await open();
+go("todos");
+await H.advance(0);
+H.routes["/api/home/action"] = () => ({ ok: true, done: true });
+await tick("1", true);
+const ticked = { listed: listed(), done: part("todo-list").includes('class="mem done"') };
+click({ action: "todo-state", value: "done" });
+const finished = listed();
+click({ action: "todo-state", value: "open" });
+const open_ = part("todo-list");
+H.routes["/api/home/action"] = () => ({ ok: false, error: "Its write-up has changed since" });
+click({ action: "todo-whose", value: "all" });
+await tick("0", true);
+return { ticked, finished, open_, refused: part("todo-list").includes('class="mem done"'),
+  toast: nodes.toast.textContent, sent: H.sent("/api/home/action").map((r) => r.body) };
+""",
+    )
+    assert result["ticked"] == {"listed": ["You: call the venue"], "done": True}
+    assert result["finished"] == ["You: call the venue", "You: book the room"]
+    assert "Nothing left open that a write-up says is yours." in result["open_"]
+    assert result["refused"] is False and "write-up has changed" in result["toast"]
+    assert result["sent"] == [
+        {"meeting_id": 9, "text": "You: call the venue", "done": True},
+        {"meeting_id": 9, "text": "Ana: send the draft", "done": True},
+    ]
+
+
 @pytest.mark.parametrize(
     ("recall", "expected"),
     [

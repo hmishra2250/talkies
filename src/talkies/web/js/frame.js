@@ -42,7 +42,7 @@ function nativeSync() {
     status: S.status || {},
     title: headerTitle(),
     subtitle: pageSubtitle(),
-    back: Boolean(reading()) || S.page === "left",
+    back: Boolean(reading()) || S.page === "left" || S.page === "todos",
     tools: (mac() && toolSpec()) || {},
     gradient: gradient(),
   });
@@ -178,7 +178,7 @@ function renderHeader() {
   nodes.pageSub.textContent = pageSubtitle();
   nodes.pageSub.hidden = !nodes.pageSub.textContent;
   const item = reading();
-  nodes.toolbarLeft.innerHTML = item || S.page === "left"
+  nodes.toolbarLeft.innerHTML = item || S.page === "left" || S.page === "todos"
     ? `<button type="button" class="icon-btn" data-action="reading-back" aria-label="Back" title="Back">${svg("back")}</button>`
     : `<button type="button" class="icon-btn tb-btn" data-action="side" aria-label="Show Sidebar" title="Show Sidebar">${svg("side")}</button>`;
   renderTools();

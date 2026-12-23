@@ -32,6 +32,10 @@ function goBack() {
     go(S.backTo || "settings");
     return true;
   }
+  if (S.page === "todos") {
+    go("home");
+    return true;
+  }
   const item = reading();
   if (!item) return false;
   // Leaving would drop a correction not yet saved, and neither shell can show the page's
