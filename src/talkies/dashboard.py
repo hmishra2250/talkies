@@ -34,6 +34,7 @@ from . import (
     retention,
     shadow,
     window_home,
+    word_times,
 )
 from .calendars import masked
 from .config import option_values, switch_values
@@ -405,6 +406,15 @@ class _DashboardContext:
         if row is None:
             raise DashboardError(HTTPStatus.NOT_FOUND, "Transcript not found")
         return _normalise_transcript(row)
+
+    def word_times(self, transcript_id: int) -> list[str | None]:
+        """When each word of one recording was said (word_times.py): asked for when it is opened
+        to be listened to."""
+
+        row = self.store.get(transcript_id) if hasattr(self.store, "get") else None
+        if row is None:
+            raise DashboardError(HTTPStatus.NOT_FOUND, "Transcript not found")
+        return word_times.for_window(_parse_metadata(row))
 
     def update_text(self, transcript_id: int, text: str) -> dict[str, object]:
         if not text.strip():
@@ -1438,7 +1448,7 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                 transcript_id = self._transcript_id(parsed.path.removesuffix("/paste"))
                 what = self._read_json().get("what") if self._has_body() else None
                 result = self.server.context.repaste(
-                    transcript_id, str(what) if what in {"notes", "shadow"} else "text"
+                    transcript_id, str(what) if what in {"notes", "mine", "shadow"} else "text"
                 )
                 self._send_json({"ok": True, "result": result})
                 return
@@ -1702,6 +1712,10 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
             self._send_json(
                 context.service_call({"command": "again_choices", "transcript_id": key})
             )
+            return
+        if path.startswith("/api/transcripts/") and path.endswith("/words"):
+            key = self._transcript_id(path.removesuffix("/words"))
+            self._send_json({"ok": True, "words": context.word_times(key)})
             return
         if path.startswith("/api/transcripts/") and path.endswith("/audio"):
             self._serve_audio(context.audio_path(self._transcript_id(path.removesuffix("/audio"))))

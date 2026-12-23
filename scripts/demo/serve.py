@@ -12,12 +12,16 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
+import re
 import shutil
+import struct
 import subprocess
 import sys
 import time
 import wave
+import webbrowser
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -92,6 +96,15 @@ def _voice_over(
     return True
 
 
+def _words(text: str, start: float, end: float) -> list[float]:
+    """About when each word starts, longer words taking longer: what the speech model says of a
+    real recording."""
+
+    lengths = [len(word) + (6 if word[-1] in ".,?!" else 2) for word in text.split()]
+    each = (end - start - 0.1) / max(1, sum(lengths))
+    return [round(start + each * sum(lengths[:i]), 2) for i in range(len(lengths))]
+
+
 def _tone(target: Path, seconds: float) -> None:
     with wave.open(str(target), "wb") as sound:
         sound.setnchannels(1)
@@ -152,7 +165,10 @@ def fill(store, recordings: Path, *, big: int = 0) -> None:
     )
     for back, (title, text, seconds) in enumerate(data.NOTES):
         audio = recordings / f"note-{back}.wav"
-        if not _voice_over([("you", text)], audio, [(0, 0)]):
+        said = re.findall(r"[^.?!]+[.?!]+", text)
+        lines = [("you", one.strip()) for one in said]
+        times = [(i * seconds / len(said), (i + 1) * seconds / len(said)) for i in range(len(said))]
+        if not _voice_over(lines, audio, times):
             _tone(audio, seconds)
         store.save(
             mode="note",
@@ -160,9 +176,16 @@ def fill(store, recordings: Path, *, big: int = 0) -> None:
             raw_text=text,
             audio_path=audio,
             note_path=None,
-            metadata={"title": title, "model": "parakeet-tdt-0.6b-v3"},
+            metadata={
+                "title": title,
+                "model": "parakeet-tdt-0.6b-v3",
+                "segments": [
+                    {"start": a, "end": b, "text": words, "words": _words(words, a, b)}
+                    for (_who, words), (a, b) in zip(lines, times, strict=True)
+                ],
+            },
             status="saved",
-            duration_seconds=float(seconds),
+            duration_seconds=times[-1][1],
             app_name=None,
             created_at=data.when(now, 1 + back * 2.5, 18, 20 + back),
         )
@@ -182,11 +205,23 @@ def fill(store, recordings: Path, *, big: int = 0) -> None:
                 "end": end,
                 "text": words,
                 "speaker": "you" if who == "you" else "them",
+                "words": _words(words, start, end),
                 **({} if who == "you" else {"voice": who}),
             }
             for (who, words), (start, end) in zip(lines, seconds, strict=True)
         ]
-        voices = {voice: {"name": name, "seconds": 60} for voice, name in call["voices"].items()}
+        spoke = {
+            voice: sum(
+                end - start
+                for (who, _), (start, end) in zip(lines, seconds, strict=True)
+                if who == voice
+            )
+            for voice in call["voices"]
+        }
+        voices = {
+            voice: {"name": name or None, "seconds": round(spoke[voice], 1)}
+            for voice, name in call["voices"].items()
+        }
         metadata = {
             "segments": segments,
             "voices": voices,
@@ -194,6 +229,7 @@ def fill(store, recordings: Path, *, big: int = 0) -> None:
             "model": "parakeet-tdt-0.6b-v3",
             **({"title": call["title"]} if call["title"] else {}),
             **({"notes": call["notes"]} if call["notes"] else {}),
+            **({"voice_hints": call["hints"]} if call.get("hints") else {}),
             **(
                 {
                     "summary": call["summary"],
@@ -220,13 +256,55 @@ def fill(store, recordings: Path, *, big: int = 0) -> None:
             store.move_to_folder([ident], folders[call["folder"]])
 
 
+class InventedMicrophone:
+    """What setup's microphone step listens to here: somebody talking, made of numbers."""
+
+    def __init__(self, *_args: object) -> None:
+        self._begun = self._given = time.monotonic()
+
+    def read(self) -> bytes:
+        time.sleep(0.05)
+        now = time.monotonic()
+        samples = int((now - self._given) * 16000)
+        self._given = now
+        said = now - self._begun
+        loud = abs(math.sin(said * 5.1) * math.sin(said * 1.3)) * 0.4 + 0.004
+        return struct.pack("<hh", int(loud * 32767), -int(loud * 32767)) * (samples // 2)
+
+    def close(self) -> None:
+        pass
+
+
 def quiet() -> None:
     """Take out of the service what could touch this computer."""
 
     import socket
 
-    from talkies import daemon, hearing, injector, macos_notify, media
+    from talkies import (
+        capture,
+        daemon,
+        first_run,
+        hearing,
+        injector,
+        mac_keys,
+        macos,
+        macos_notify,
+        macos_pasteboard,
+        media,
+        mic,
+        ocr,
+    )
+    from talkies.audio import AudioError
+    from talkies.first_run import FirstRun
 
+    # No microphone is ever opened, whatever asks for one: an empty list of them isn't enough, as
+    # the system's own is opened by no name at all.
+    def no_microphone(*_args, **_kwargs):
+        raise AudioError("The demo has no microphone")
+
+    capture.DeviceSource.__init__ = no_microphone
+    mic.start = no_microphone
+    first_run.open_microphone = InventedMicrophone
     daemon.input_devices = lambda: []
     hearing.input_devices = lambda: []
     macos_notify.IS_MACOS = False
@@ -234,10 +312,38 @@ def quiet() -> None:
     media._run = media._spawn = media._mac_sound = lambda *_args, **_kwargs: None
     daemon.notify = lambda *_args, **_kwargs: None
 
-    def no_paste(self, *_args, **_kwargs):
-        raise RuntimeError("The demo doesn't paste")
+    # What is copied goes to a file in the demo's home, never to this computer's clipboard.
+    clipboard = Path(os.environ["HOME"]) / "clipboard.txt"
 
-    injector.TextInjector.inject = no_paste
+    def copied(text: str) -> bool:
+        clipboard.write_text(text)
+        return True
+
+    def inject(self, text, *_args, paste=True, **_kwargs):
+        if paste:
+            raise RuntimeError("The demo doesn't paste")
+        copied(text)
+        return False
+
+    injector.TextInjector.inject = inject
+    macos_pasteboard.copy_this_mac_only = macos_pasteboard.put_temporary = copied
+
+    # Nothing of this computer is opened, muted, restarted or asked for its permission.
+    begin = subprocess.Popen.__init__
+
+    def only_harmless(self, args, *rest, **options):
+        words = args.split() if isinstance(args, str) else [str(word) for word in args]
+        name = Path(words[0]).name
+        harmless = name in {"git", "sw_vers", "uname"} or name.startswith("python")
+        if not harmless and not (name == "say" and "-o" in words):
+            raise FileNotFoundError(f"The demo doesn't run {name}")
+        begin(self, args, *rest, **options)
+
+    subprocess.Popen.__init__ = only_harmless
+    webbrowser.open = lambda *_args, **_kwargs: True
+    mac_keys.request_permission = macos.request_permission = lambda _name: None
+    ocr.request_permission = lambda: "denied"
+    FirstRun.ask_to_paste = lambda _self: {"ok": True}
     daemon.TalkiesService._permissions = lambda self: {
         "accessibility": True,
         "input_monitoring": True,
