@@ -333,9 +333,11 @@ starts, and the music too if that is within 5 minutes.
 - Now and then the speech model gives no words for what you said and hears only the "press enter",
   "never mind" or "delete that" after it. Then nothing is pressed, taken back or edited: the
   recording is kept in History, under **Needs retry**, even with "Keeps dictation audio" off.
-- Say "scratch that" (or "never mind") to take back the sentence you just said, or correct
-  yourself as you go: "meet Tuesday, no, Wednesday" is written "meet Wednesday", and "at 2,
-  actually 3" keeps only the correction. Not in meetings, where someone else may say it.
+- Say "scratch that" (or "never mind" by itself) to take back the sentence you just said, or
+  correct yourself as you go: "meet Tuesday, no, Wednesday" is written "meet Wednesday", and "at
+  2, actually 3" keeps only the correction. Not in meetings, where someone else may say it.
+  Only where it is certain: "never mind the styling", "there's a stale file, delete that" and
+  "use tabs, no, I mean spaces" are written as said.
 - Set `behavior.paste = false` for clipboard-only operation.
 
 ### Spoken code

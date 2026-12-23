@@ -245,10 +245,12 @@ _LIKE_AS = re.compile(
     r"|was saying|were saying|suggested)\b",
     re.IGNORECASE,
 )
-# "I mean it", "I mean to ask him", "I mean that literally": the verb, not the tic, when it runs
-# straight on into its object.
-_I_MEAN_OBJECT = frozenset(
-    {"it", "to", "that", "this", "what", "every", "exactly", "business", "well", "no", "him", "her"}
+# "I mean" opens a sentence when a new one follows it: "I mean we could try", "I mean, it works".
+# Without the comma "it", "you" and "that" may be what is meant ("I mean it", "I mean you").
+_I_MEAN_OPENS = re.compile(
+    r"(?:,\s*(?:it|you|that|this|there)\b(?!,)|,?\s*(?:I|we|they|he|she"
+    r"|(?:I|we|they|he|she|it|you|that|there|let)['’]\w+)\b)(?!,)",
+    re.IGNORECASE,
 )
 _LIKE_NUMBERS = frozenset(
     {
@@ -287,8 +289,9 @@ def remove_verbal_tics(text: str) -> str:
     Wispr Flow's cleanup deletes these (on one user's 2,453 dictations it dropped 96% of "you
     know" and 79% of "like"). Each is kept where it carries meaning: "like" after a verb of
     seeming or liking ("feels like", "I like", "would like") and before "that"; "you know"
-    asked or followed by its object ("do you know", "you know how"); "I mean" except at the start
-    of a sentence or between commas; "yeah" at the start of a sentence (an answer). "like"
+    asked or followed by its object ("do you know", "you know how"); "I mean" except where it only
+    opens a sentence, as it may correct what was said before it ("tabs, no, I mean spaces");
+    "yeah" at the start of a sentence (an answer). "like"
     also stays before examples ("tools like Codex", ", like the ...") and numbers ("like 500").
     Against Wispr Flow's choices: 94.4% of the words removed were words it removed too.
     """
@@ -301,7 +304,6 @@ def remove_verbal_tics(text: str) -> str:
         previous = word_before.group(1).casefold() if word_before and not start else ""
         word_after = _WORD_AFTER.search(text[match.end("tic") :])
         following = word_after.group(1).casefold() if word_after else ""
-        commas = bool(match.group("before") or match.group("after"))
         keep = False
         if tic == "like":
             keep = (
@@ -334,10 +336,8 @@ def remove_verbal_tics(text: str) -> str:
                 )
             )
         elif tic == "i mean":
-            keep = not (start or commas) or (
-                not match.group("after")
-                and (following in _I_MEAN_OBJECT or _I_MEAN_DEFINES.search(before_text))
-            )
+            opens = _I_MEAN_OPENS.match(text, match.end("tic"))
+            keep = not start or not (opens or (match.group("after") and not before_text.strip()))
         elif tic == "yeah":
             keep = start and not previous
         if keep:
@@ -419,11 +419,18 @@ def collapse_repeats(texts: list[str], *, limit: int = 2) -> list[int]:
 
 # Backtracking: the speaker takes back what they just said.
 _SCRATCH = re.compile(
-    # "Delete that file" and "scratch that itch" are not retractions; the others need a pause.
     r"\bscratch that\b(?! itch)[.!,।]?"
-    r"|\b(?:delete|strike|forget|cancel) that(?:[.!,।]|\s*$)"
-    r"|(?:(?<=^)|(?<=[.!?,।॥] )|(?<=[।॥])|(?<=\n))never ?mind\b[.!,।]?",
+    # "There's a stale lock file. Delete that." is for the agent. Said alone it is for Talkies.
+    r"|^\s*delete that[.!]*\s*$"
+    # "Never mind" as a sentence of its own after another, or as the last words. "Never mind the
+    # styling" and "if it's missing, never mind, just create it" are instructions.
+    r"|(?:(?<=[.!?।॥] )|(?<=[।॥])|(?<=\n))never ?mind[.!।](?=\s)"
+    r"|(?:^|(?<=[.!?,।॥] )|(?<=[।॥])|(?<=\n))never ?mind[.!।…]*\s*$",
     re.IGNORECASE,
+)
+# "If they time out, never mind."
+_CONDITION = re.compile(
+    r"\b(?:if|when|whenever|unless|where|in case)\b[^.!?।॥\n]*,\s*$", re.IGNORECASE
 )
 # A danda ends a Hindi sentence, a space after it or not.
 _BOUNDARY = re.compile(r"[.!?]\s+|[।॥]\s*|\n")
@@ -442,9 +449,20 @@ _SCRATCH_VERB_BEFORE = re.compile(
     re.IGNORECASE,
 )
 _SCRATCH_OBJECT_AFTER = re.compile(r"(?:\s+[\w'’-]+){0,2}\s+(?:off|from)\b", re.IGNORECASE)
+# What says that a correction follows, alone or in a row ("no wait", "sorry, I mean").
+_CORRECTS = r"(?:no|actually|sorry|i mean|or rather|make (?:that|it)|wait)"
 _MARKER = re.compile(
-    r",?\s+(?:actually|sorry|i mean|or rather|make (?:that|it)|wait)[,:]?\s+"
-    r"|,\s+no,?\s+",
+    rf"(?P<pause>,)?\s+(?P<marks>{_CORRECTS}(?:,?\s+{_CORRECTS})*)(?P<after>[,:])?\s+",
+    re.IGNORECASE,
+)
+# These take something back. "Actually", "wait" and "make it" also begin new words: "port 3000,
+# wait 10 seconds", "to 14, make it 16 on mobile".
+_TAKES_BACK = re.compile(r"\b(?:no|sorry|i mean|or rather)\b", re.IGNORECASE)
+# "It isn't Tuesday, no, Wednesday", "5 instead of 3, actually 4": the second in the place of the
+# first would say the opposite. Not "why don't we meet Tuesday".
+_DENIED = re.compile(
+    r"\b(?:not|never|no(?!,)|nor|without|cannot|instead of|rather than"
+    r"|\w+n['’]t(?!\s+(?:we|you|I)\b))\b[^.!?।॥\n]*$",
     re.IGNORECASE,
 )
 _NUMBER_WORDS = (
@@ -481,10 +499,60 @@ def _kind(word: str) -> str | None:
     return None
 
 
+# The words restated, up to a pause: "1.5" and "3 p.m. on Tuesday" are whole.
+_RESTATED = re.compile(r"(?:[^.,!?;।॥\n]|[.,](?=\w)|(?<=[ap]\.m)\.(?=\s+[a-z]))+", re.IGNORECASE)
+_CLOCK = re.compile(r"\d\s?[ap]\.?m\b", re.IGNORECASE)
+_WHEN = re.compile(
+    r"(?:at|on|in|the|around|next|this|week|night|[ap]\.?m|o['’]clock|\d+(?:st|nd|rd|th))$",
+    re.IGNORECASE,
+)
+_MORE = (
+    r"(?:(?:at|on|in|for|to|from|with|by|before|after|and|or) "
+    r"(?:(?:the|an?|my|our|your|their) )?\S+)"
+)
+_THINGS = (
+    r"(?:(?!(?:is|was|has|does|works|fails|passes|needs)\b)[a-z]\w*s|people|percent|px|[kmg]b)"
+)
+_GOES_ON = re.compile(_MORE, re.IGNORECASE)
+_THINGS_GO_ON = re.compile(rf"{_THINGS}(?: {_MORE})?|{_MORE}", re.IGNORECASE)
+# After a pause the sentence goes on: "at 2, actually 3, and bring the slides".
+_THEN = re.compile(r"[^,]|$|,\s+(?:and|then|so|please|(?:on\s+)?\w+day)\b", re.IGNORECASE)
+# Before the number that "make it" changes: "padding to 8", not "column 2".
+_AMOUNT = re.compile(
+    r"\b(?:to|at|for|by|of|is|from|every|need|want|get|make (?:it|that))\s+$", re.IGNORECASE
+)
+
+
+def _alike(old: str, new: str) -> bool:
+    """Whether a word is said again, or another of its kind ("2 p.m." and "3 a.m.")."""
+
+    def bare(word: str) -> str:
+        word = word.strip(".,!?;:\"'()").casefold().replace(".", "")
+        return re.sub(r"^[ap]m$", "pm", re.sub(r"\d+(?:st|nd|rd|th)?", "0", word))
+
+    return bare(old) == bare(new) or (_kind(old) is not None and _kind(old) == _kind(new))
+
+
+def _goes_on(more: list[str], kind: str, *, clock: bool, takes_back: bool) -> bool:
+    """Whether the words after the restated one belong to it ("Wednesday at noon"). In "actually
+    Monday is better" they make a sentence of their own, and nothing is corrected."""
+
+    if not more or more in (["instead"], ["please"]) or all(_kind(word) == kind for word in more):
+        return True
+    if (clock or kind not in {"number", "name"}) and all(
+        _WHEN.match(word) or _kind(word) not in {None, "name"} for word in more
+    ):
+        return True
+    goes_on = _THINGS_GO_ON if kind == "number" else _GOES_ON
+    return takes_back and goes_on.fullmatch(" ".join(more)) is not None
+
+
 def _scratch(value: str) -> str:
     position = 0
     while match := _SCRATCH.search(value, position):
-        if _NEGATED.search(value[: match.start()]):
+        said_before = value[: match.start()]
+        never_mind = match.group(0).casefold().startswith("never")
+        if _NEGATED.search(said_before) or (never_mind and _CONDITION.search(said_before)):
             position = match.end()
             continue
         if (
@@ -514,29 +582,51 @@ def _scratch(value: str) -> str:
 
 
 def _correct(value: str) -> str:
-    """ "at 2, actually 3" -> "at 3": the restated words replace the ones they correct."""
+    """ "at 2, actually 3" -> "at 3": the restated words replace the ones they correct. Only when
+    that is certain: the reader understands a correction left in, and can't see one made wrongly."""
 
     position = 0
     while match := _MARKER.search(value, position):
-        position = match.start() + 1
+        position = match.end() - 1
         before = value[: match.start()]
         tail = value[match.end() :]
+        marks = " ".join(match.group("marks").replace(",", " ").casefold().split())
         # "The budget is 5. Actually 3 people are coming.": a marker that starts a new
         # sentence begins new words, it doesn't correct the finished sentence.
-        if before.rstrip()[-1:] in ".!?" and match.group(0).lstrip(" ,")[:1].isupper():
+        if before.rstrip()[-1:] in ".!?" and match.group("marks")[:1].isupper():
             continue
         if before.rstrip()[-1:] in "।॥":  # after a Hindi sentence: new words, as above
             continue
         # "When I say five, I mean five sharp": a definition, not a correction.
-        if "mean" in match.group(0).casefold() and _I_MEAN_DEFINES.search(before):
+        if "mean" in marks and _I_MEAN_DEFINES.search(before):
             continue
-        restated = re.match(r"[^.,!?;।॥\n]+", tail)
+        if marks.startswith(("no", "make", "i mean")) and not match.group("pause"):
+            continue  # "there are no 3", "these 2 make it 5", "by noon I mean midday"
+        if marks.endswith("wait") and not match.group("after"):
+            continue
+        if _DENIED.search(before):
+            continue
+        restated = _RESTATED.match(tail)
         if not restated:
             continue
         new_words = restated.group(0).split()
         if not new_words or len(new_words) > 4:
             continue
         kind = _kind(new_words[0])
+        if not kind:
+            continue
+        rest = tail[restated.end() :]
+        takes_back = _TAKES_BACK.search(marks) is not None
+        if kind == "name" and (
+            # "On Chrome, no Firefox", "I gave it to Priya, sorry Tom", "in Settings, make it Dark"
+            (marks.endswith(("no", "sorry")) and not match.group("after"))
+            or marks.endswith("make it")
+        ):
+            continue
+        # "Ask Priya, actually Tom, can you?", "3000, actually 3001, if it is free"
+        if (not takes_back or (kind == "name" and "sorry" in marks)) and not _THEN.match(rest):
+            continue
+        clock = _CLOCK.search(restated.group(0)) is not None
         old_words = before.split(" ")
         # The corrected word is among the last few before the marker, of the same kind.
         for back in range(1, min(4, len(old_words)) + 1):
@@ -548,13 +638,38 @@ def _correct(value: str) -> str:
             if back > 1 and word[-1:] in "।॥":
                 break
             first_of_sentence = index == 0 or old_words[index - 1][-1:] in ".!?"
-            if kind and _kind(word) == kind and not (kind == "name" and first_of_sentence):
-                kept = " ".join(old_words[:index])
-                rest = tail[restated.end() :]
-                value = (kept + " " if kept else "") + " ".join(new_words) + rest
-                position = len(kept)
-                break
+            if _kind(word) != kind or (kind == "name" and first_of_sentence):
+                continue
+            if _part_of_longer(old_words[:index], kind, new_words):
+                continue
+            # What stood between them would be lost, unless it is said again.
+            between = old_words[index + 1 :]
+            again = new_words[1:back]
+            if len(again) < len(between) or not all(map(_alike, between, again)):
+                continue
+            if not _goes_on(new_words[back:], kind, clock=clock, takes_back=takes_back):
+                continue
+            kept = " ".join(old_words[:index])
+            amount = between or takes_back or not marks.endswith(("make it", "make that"))
+            if kind == "number" and not amount and not _AMOUNT.search(kept + " "):
+                continue
+            value = (kept + " " if kept else "") + " ".join(new_words) + rest
+            position = len(kept)
+            break
     return value
+
+
+def _part_of_longer(before: list[str], kind: str, new_words: list[str]) -> bool:
+    """Whether the word after these is only the end of a number or a name: "twenty five", "a
+    hundred", "Google Drive"."""
+
+    if not before or before[-1][-1:] in ".,!?;:":
+        return False
+    if kind == "number" and before[-1].casefold() in {"a", "point", "minus"}:
+        return True
+    if kind == "name" and (len(before) == 1 or before[-2][-1:] in ".!?") and len(new_words) == 1:
+        return False  # "Ask John": the capital is the sentence's
+    return kind in {"number", "name"} and _kind(before[-1]) == kind
 
 
 def apply_backtrack(text: str) -> str:

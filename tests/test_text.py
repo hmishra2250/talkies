@@ -106,8 +106,6 @@ BACKTRACK = {
     "Meet at noon scratch that meet at one": "Meet at one",
     "Hi team. The launch is Monday, scratch that, it's Tuesday.": "Hi team. It's Tuesday.",
     "Let's grab dinner tonight. Never mind.": "",
-    "Send the deck. Delete that.": "",
-    "Lunch at noon. Forget that, dinner at six.": "Dinner at six.",
     "Let's get coffee at 2 actually 3.": "Let's get coffee at 3.",
     "Let's do Tuesday, no, Wednesday at noon.": "Let's do Wednesday at noon.",
     "It's 5 dollars, actually 6 dollars.": "It's 6 dollars.",
@@ -121,6 +119,8 @@ KEPT = (
     "It costs 5, actually.",
     "Thanks, Sarah. Actually, can you send it?",
     "Delete that file.",
+    "Send the deck. Delete that.",  # what an agent is asked to do; "scratch that" takes back
+    "Lunch at noon. Forget that, dinner at six.",
     "Cancel that meeting.",
     "Let's scratch that itch.",
     "Can you scratch that item off the launch checklist?",
