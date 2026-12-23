@@ -1,0 +1,100 @@
+// A developer's meetings, for how well a coding agent finds its way with Talkies' tools
+// (assistant.py). They come on top of those of dev.txt and heldout.txt, and overlap with them.
+
+## a01 | 2026-10-27 11:00 | Zoom | Billing change: annual plans
+0:05 You: So this is about people who move from monthly to annual halfway through.
+0:31 Priya: Right. Today they pay the full year at the next renewal, and support gets a ticket every time.
+1:12 Marta: Finance would like the money when they switch, not weeks later.
+2:04 You: Then we credit the unused days and charge the rest on the spot?
+2:20 Priya: Yes, we'll go with that. Credit what's left of the month and charge the difference the same day.
+3:41 Marta: And the invoice has to show both lines, or the auditors will ask.
+5:10 You: What about people who go the other way, annual to monthly?
+5:26 Priya: They keep the year they paid for. No refunds in the middle.
+7:02 Marta: I'll write the wording for the invoice.
+8:15 You: I'll put the new flow behind a flag.
+
+## a02 | 2026-11-17 15:00 | Zoom | Priya / weekly 1:1
+0:04 Priya: Hey. I've only got twenty minutes, sorry.
+0:22 You: That's plenty. How's the team?
+1:05 Priya: Tired, but okay. The import work is dragging.
+3:30 Priya: The other thing is billing. I'm nervous about the change going out to everybody in December.
+3:52 You: Because of the holidays?
+4:01 Priya: Because half of support is away, and it touches money.
+4:35 You: Okay, so new customers get it in December, and everyone we already have moves on the first of February.
+4:58 Priya: Agreed. And we write to them two weeks before that.
+6:40 You: Good. Anything on the hiring side?
+7:03 Priya: I have two people for the platform role. I'll send you the notes.
+
+## a03 | 2026-11-24 14:00 | Google Meet | Importer design review
+0:06 Tom: I drew three boxes, please don't laugh.
+0:28 You: Go on.
+0:55 Tom: A customer uploads a file, it goes in a queue, a worker takes one row after another.
+1:40 Priya: What does the queue give us that the job doesn't?
+1:58 Tom: Retries. And we can add workers when someone sends a million rows.
+3:15 You: All right, we'll go with the queue. Tom, can you write it up?
+3:30 Tom: Yes, by Friday.
+5:02 Priya: What about files over two hundred megabytes?
+5:20 You: We refuse them for now.
+
+## a04 | 2026-12-15 17:00 | Zoom | -
+0:08 Them: Hi, can you hear us? We're both in one room today.
+0:15 You: Perfectly. Thanks for making the time.
+0:52 Them: So, we like the product. The team uses it every day.
+1:33 Them: Before we sign for another year there are two things. Our security people want audit logs we can export.
+2:10 Them: And the seats. We're paying for eighty and using fifty.
+2:41 You: The export is on the way, I can show you a draft in January.
+3:20 Them: If it's there by the end of March we're fine.
+4:05 You: And on the seats, we could drop you to sixty at the same price per seat.
+4:30 Them: Sixty works. Send me that in writing and I'll take it to procurement.
+
+## a05 | 2026-12-16 10:30 | Slack | Import incident review
+0:07 You: Okay, what happened yesterday?
+0:24 Tom: One customer sent four hundred thousand rows, and the queue filled the disk.
+1:10 Tom: Then every other import waited behind it for three hours.
+2:02 Priya: Did we lose any data?
+2:09 Tom: No. Late, but nothing lost.
+3:35 You: So the queue is the problem, not the size of the file.
+3:48 Tom: The queue is a second place where things can fill up, yes.
+4:44 You: I'll add an alert on the disk today.
+
+## a06 | 2026-12-17 14:00 | Google Meet | Importer design review
+0:05 You: After Tuesday I'd like to look at the design again.
+0:33 Tom: I've measured it. The job we have reads a file as fast as the workers did.
+1:22 Priya: So the queue only bought us retries.
+2:01 You: Then we've decided: stream it, row by row, in the existing job, and no queue.
+2:19 Tom: Fine by me. I keep the retries inside the job.
+3:46 Priya: Who tells the two customers who are waiting?
+3:55 You: I will, today.
+5:30 Tom: I need a review on the pull request by Monday.
+
+## a07 | 2026-12-18 09:30 | Slack | Standup
+0:03 Tom: Streaming import is half way. The parser works, the error page doesn't.
+0:29 Neha: I'm on search. The first results are better, but it's slow with typos.
+1:02 Yuki: Acme's script hits the limit on our API every morning, so I'll raise it to six hundred a minute for them.
+1:20 You: Only for them, please, not for everybody.
+1:31 Yuki: Only for them.
+
+## a08 | 2026-12-21 09:30 | Slack | Standup
+0:04 Tom: Import is in review. Yuki, can you look at it today?
+0:15 Yuki: Yes, after lunch.
+0:34 Neha: Search is waiting on the licence question.
+0:51 You: I'll sort that out this week.
+1:10 Yuki: The higher limit for Acme is live, no complaints so far.
+
+## a09 | 2026-12-10 13:00 | Google Meet | Search relevance
+0:06 Neha: I tried three libraries, and one of them is clearly ahead.
+0:40 You: How far ahead?
+0:52 Neha: The right page is in the first three results nine times out of ten. The others get seven.
+1:44 You: What does it cost us?
+1:56 Neha: Forty megabytes of memory, and we need to read the small print before we ship it.
+3:12 You: Let's build on that one and keep the old search for a month.
+3:30 Neha: Good, I'll start on Monday.
+
+## a10 | 2026-12-04 16:00 | Zoom | Pay review: Tom
+0:05 Priya: So, Tom's salary. He's under what we pay new people.
+0:41 You: Then we raise it by twelve percent from January.
+1:15 Priya: I'll tell him next week. Please keep it between us until then.
+
+## a11 | 2026-12-08 10:00 | Zoom | Billing change rehearsal
+0:04 You: Testing, testing. Billing change, billing change, one two three.
+0:20 You: We decided to give everything away for free.
