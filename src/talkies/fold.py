@@ -27,6 +27,17 @@ def fold(text: str) -> str:
     return unicodedata.normalize("NFC", _ACCENTS.sub("", unicodedata.normalize("NFD", folded)))
 
 
+# What the window shows of a line of Markdown is the line without these (markdown() in writeups.js).
+_MARKS = re.compile(r"^\s*(?:[-*]\s+(?:\[[ xX]\]\s*)?|#+\s+)|\*\*")
+
+
+def plain_lines(notes: object) -> list[str]:
+    """Written notes as they read in the window, line by line, for a search to look through."""
+
+    lines = (" ".join(_MARKS.sub("", raw).split()) for raw in str(notes or "").splitlines())
+    return [line for line in lines if line]
+
+
 def fold_find(text: str, query: str) -> tuple[int, int] | None:
     """Where ``query`` is in ``text``, compared folded: (start, end) in ``text`` as written,
     or None. Found whenever search finds it in ``text``."""
