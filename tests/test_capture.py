@@ -531,7 +531,7 @@ def test_ffmpeg_keeps_the_side_that_is_still_recording(tmp_path, monkeypatch, fi
     microphone, call = tmp_path / "microphone.wav", tmp_path / "call.wav"
     _tone(microphone, short if first == "microphone" else long)
     _tone(call, long if first == "microphone" else short)
-    monkeypatch.setattr(audio, "_input_args", lambda device, _macos: ["-i", device])
+    monkeypatch.setattr(audio, "_input_args", lambda device, _macos, **_: ["-i", device])
     config = AudioConfig(microphone=str(microphone))
     out = tmp_path / "meeting.wav"
     command = audio.recording_command(out, config, True, str(call), macos=False)
@@ -571,7 +571,7 @@ def test_ffmpeg_says_which_input_failed(tmp_path, monkeypatch) -> None:
     call = tmp_path / "call.wav"
     _tone(call, [-2000] * 15999 + [-1234])
 
-    def inputs(device, _macos):
+    def inputs(device, _macos, **_):
         if device == microphone:
             return ["-f", "s16le", "-ar", "16000", "-ac", "1", "-reconnect", "0", "-i", device]
         return ["-re", "-i", device]  # as fast as it plays, as a device delivers

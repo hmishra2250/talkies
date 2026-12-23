@@ -370,13 +370,16 @@ _FAILED_INPUT_RE = re.compile(r"\[in#(\d+)/[^\]]*\] Error during demuxing: (.*)$
 _FRAGMENT_BYTES = 3840
 
 
-def _input_args(device: str, macos: bool) -> list[str]:
+def _input_args(device: str, macos: bool, *, small: bool = False) -> list[str]:
+    """ffmpeg's options for one input; ``small``: PulseAudio's sound in small pieces."""
+
     if device == AUTOMATIC_MICROPHONE:
         device = DEFAULT_MICROPHONE  # the daemon resolves Automatic; anything else gets this
     if device == SYSTEM_AUDIO_PIPE:  # talkies-systap: 16 kHz mono s16le
         return ["-f", "s16le", "-ar", "16000", "-ac", "1", "-i", SYSTEM_AUDIO_PIPE]
     if not macos:
-        return ["-f", "pulse", "-i", device]
+        pieces = ["-fragment_size", str(_FRAGMENT_BYTES)] if small else []  # pulse's own option
+        return [*pieces, "-f", "pulse", "-i", device]
     # avfoundation names inputs "<video>:<audio>"; an empty video part means audio only.
     return ["-f", "avfoundation", "-i", device if device.startswith(":") else f":{device}"]
 
@@ -402,8 +405,7 @@ def recording_command(
         "error",
         "-y",
         # A meeting's two inputs stay as they were: small pieces are only measured with one.
-        *([] if macos or include_system_audio else ["-fragment_size", str(_FRAGMENT_BYTES)]),
-        *_input_args(config.microphone, macos),
+        *_input_args(config.microphone, macos, small=not include_system_audio),
     ]
     channels = config.channels
     if include_system_audio and monitor_source:
