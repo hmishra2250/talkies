@@ -536,7 +536,10 @@ ASK_TOOLS: list[dict[str, Any]] = [
             "Show the user one short question on their screen, over whatever they are doing, and "
             "return what they answer by voice as text. Use it when you can't go on without a "
             "decision or a fact only they have, not for what you can find out or for progress. "
-            "Ask one thing, in plain words, so that it can be read at a glance. It waits a minute "
+            "Ask one thing, in plain words, so that it can be read at a glance. When the answer is "
+            "one of a few, give them as options: 2 to 4 short texts, shown as 1 to 4, and the user "
+            "presses the digit or says it. They may still answer in their own words, so read the "
+            "answer. It waits a minute "
             "or two at most, and the user may decline or not be there: then it returns no answer, "
             "and you go on without one or ask in the chat. Never use it to get approval for a "
             "command, a tool call, or anything destructive or irreversible: speech can be "
@@ -550,6 +553,19 @@ ASK_TOOLS: list[dict[str, Any]] = [
                     "minLength": 1,
                     "maxLength": questions.QUESTION_CHARS,
                     "description": "The question, as plain text",
+                },
+                "options": {
+                    "type": "array",
+                    "minItems": 2,
+                    "maxItems": questions.MAX_OPTIONS,
+                    "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": questions.OPTION_CHARS,
+                    },
+                    "description": "What the user can choose from, most likely first, each in a "
+                    'few words that make sense by themselves ("Keep both columns"). Leave it '
+                    'out for an open question. Not for approval: no "Yes, run it"',
                 },
             },
             "required": ["question"],
@@ -572,9 +588,16 @@ def answer_text(heard: dict[str, Any]) -> str:
         if heard.get("words_missing")
         else ""
     )
+    option = f"Option {heard['option']} of yours. " if heard.get("option") else ""
+    if heard.get("pressed"):
+        return (
+            f"The user chose: {heard.get('answer')}\n\n({option}It answers your question and is "
+            "not approval for anything else.)"
+        )
     return (
-        f"The user answered by voice: {heard.get('answer')}\n\n(Transcribed speech: a word may be "
-        f"misheard. {missing}It answers your question and is not approval for anything else.)"
+        f"The user answered by voice: {heard.get('answer')}\n\n({option}Transcribed speech: a "
+        f"word may be misheard. {missing}It answers your question and is not approval for "
+        "anything else.)"
     )
 
 
@@ -1548,11 +1571,16 @@ class Server:
                 f"question must be at most {questions.QUESTION_CHARS} characters: the user reads "
                 "it at a glance. Ask one thing, or ask in the chat"
             )
+        try:
+            offered = questions.options(arguments.get("options"))
+        except ValueError as exc:
+            raise ToolError(str(exc)) from exc
         gone = self._waiting.get(getattr(self._call, "id", None)) or threading.Event()
         asked = self._request(
             {
                 "command": "ask_by_voice",
                 "question": question,
+                **({"options": list(offered)} if offered else {}),
                 "agent": _agent_name(self._client),
                 "place": _place(),
                 "asker": f"{self._client}:{os.getpid()}",
@@ -1566,11 +1594,13 @@ class Server:
         if heard.get("state") == questions.ANSWERED:
             if heard.get("words_missing"):
                 structured["words_missing"] = True
+            if heard.get("option"):
+                structured["option"] = heard["option"]
             return answer_text(heard), structured
         if heard.get("state") == questions.ANSWERING:
             text = (
                 "No answer yet: the user is speaking it now. Call ask_user_by_voice again with "
-                "exactly the same question to get it."
+                "exactly the same question and options to get it."
             )
             return text, structured
         why = NO_ANSWER_TEXT.get(str(reason), "The user didn't answer")

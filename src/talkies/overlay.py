@@ -515,6 +515,7 @@ def _read_actions(handle: OverlayHandle) -> None:
 #   started_at    epoch seconds when the recording began (live kinds), else 0.0
 #   key           the shortcut that does what the button does (paused only, where there is one)
 #   hint          how to answer (question only); its message is the question, its detail who asks
+#   options       what it can be answered with, up to four, numbered (question only, where given)
 KINDS = (
     "live",
     "handsfree",
@@ -651,6 +652,11 @@ def _normalise_state(state: OverlayState) -> dict[str, Any]:
         "auto_hide_ms": max(0, int(auto_hide)),
         "started_at": started_at if kind in LIVE_KINDS else 0.0,
         **({"hint": str(state.get("hint") or "")} if kind == "question" else {}),
+        **(
+            {"options": [str(option) for option in state["options"]]}
+            if kind == "question" and state.get("options")
+            else {}
+        ),
         **({"key": str(state["key"])} if kind == "paused" and state.get("key") else {}),
     }
 

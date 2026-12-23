@@ -9484,6 +9484,7 @@ class Daemon:
             # Transforms' shortcuts, on whichever listener this is (Mac tap, X11, evdev).
             self.service._apply_transform_keys()
             self.hotkeys.question_up = self.service.questions.up
+            self.hotkeys.offers = self.service.questions.offers
             self.hotkeys.held_up = lambda: pill_kind() == "held"
             if (set_pause_key := getattr(self.hotkeys, "set_pause_key", None)) is not None:
                 set_pause_key(self.service.config.behavior.pause_key or None)

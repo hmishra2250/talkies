@@ -2,9 +2,10 @@
 
 A question has to be read whole, which the pill's one short line can't do, so it is a small card
 in the pill's colours and type instead: who asks, the question on as many lines as it needs, how
-to answer, and Decline. What is on it and where is worked out here, in plain Python with y counted
-down from the top, and drawn by each desktop's own pill process: macos_question.py, gtk_question.py
-and, where GTK is missing, ``tk_card``.
+to answer, and Decline. An agent may offer options: each is a line with its number, which is also
+its key on a Mac, and can be clicked. What is on the card and where is worked out here, in plain
+Python with y counted down from the top, and drawn by each desktop's own pill process:
+macos_question.py, gtk_question.py and, where GTK is missing, ``tk_card``.
 """
 
 from __future__ import annotations
@@ -19,6 +20,10 @@ from .overlay import ELLIPSIS
 MAX_LINES = 7  # of the question; its 200 characters take four or five
 DECLINE = "Decline"
 DECLINE_NAME = "Decline to answer"
+OPTION_ACTIONS = ("answer_1", "answer_2", "answer_3", "answer_4")  # questions.CHOOSE
+KEY_GAP = 8.0  # between an option's number and its words
+OPTION_REACH = 6.0  # how far the line that can be clicked goes past its words, at each side
+KEY_RADIUS = 5.0
 
 Measure = Callable[[str], float]
 
@@ -29,12 +34,14 @@ class CardContent:
     question: str
     hint: str  # "Hold fn to answer, Esc to decline"
     action: str
+    options: tuple[str, ...] = ()
 
     @property
     def spoken(self) -> str:
         """What a screen reader says as it appears."""
 
-        return f"{self.title}: {self.question} {self.hint}".strip()
+        offered = "".join(f" {number}: {text}." for number, text in enumerate(self.options, 1))
+        return f"{self.title}: {self.question}{offered} {self.hint}".strip()
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,6 +57,16 @@ class Sizes:
     question_line: float
     button_height: float
     button_pad: float
+    option_height: float = 26.0  # a line with an option on it, all of which can be clicked
+    key_size: float = 18.0  # the square its number is in
+
+
+@dataclass(frozen=True, slots=True)
+class OptionRow:
+    number: int
+    text: str
+    y: float
+    action: str  # sent back when it is clicked
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,6 +81,7 @@ class CardLayout:
     question_y: float
     hint_y: float
     button: tuple[float, float, float, float]  # x, y, width, height
+    options: tuple[OptionRow, ...] = ()
 
 
 def card_content(state: dict[str, Any]) -> CardContent | None:
@@ -76,6 +94,7 @@ def card_content(state: dict[str, Any]) -> CardContent | None:
         question=str(state.get("message") or ""),
         hint=str(state.get("hint") or ""),
         action=str(state.get("action") or ""),
+        options=tuple(str(option) for option in state.get("options") or ()),
     )
 
 
@@ -127,15 +146,25 @@ def lay_out(
     hint = wrap(content.hint, room - button_width - sizes.gap, measure_quiet, 1)
     title = wrap(content.title, room, measure_quiet, 1)
     row = (measure_quiet(hint[0]) if hint else 0.0) + sizes.gap + button_width
+    beside = sizes.key_size + KEY_GAP
+    offered = [
+        wrap(option, room - beside, measure_question, 1)[0]
+        for option in content.options
+        if option.strip()
+    ]
     widest = max(
         [measure_question(line) for line in lines]
+        + [beside + measure_question(option) for option in offered]
         + [measure_quiet(line) for line in title]
         + [row, sizes.min_width - 2 * sizes.pad_x]
     )
     width = math.ceil(min(widest, room) + 2 * sizes.pad_x)
     title_y = sizes.pad_y
     question_y = title_y + sizes.quiet_line + sizes.gap / 2
+    options_y = question_y + len(lines) * sizes.question_line + sizes.gap / 2
     button_y = question_y + len(lines) * sizes.question_line + sizes.gap
+    if offered:
+        button_y = options_y + len(offered) * sizes.option_height + sizes.gap
     return CardLayout(
         width=width,
         height=math.ceil(button_y + sizes.button_height + sizes.pad_y),
@@ -152,7 +181,20 @@ def lay_out(
             button_width,
             sizes.button_height,
         ),
+        options=tuple(
+            OptionRow(number, text, options_y + (number - 1) * sizes.option_height, action)
+            for number, (text, action) in enumerate(zip(offered, OPTION_ACTIONS, strict=False), 1)
+        ),
     )
+
+
+def on_option(layout: CardLayout, sizes: Sizes, x: float, y: float) -> OptionRow | None:
+    """The option at a point: anywhere on its line."""
+
+    if not layout.x - OPTION_REACH <= x < layout.width - layout.x + OPTION_REACH:
+        return None
+    rows = (row for row in layout.options if row.y <= y < row.y + sizes.option_height)
+    return next(rows, None)
 
 
 def on_button(layout: CardLayout, x: float, y: float) -> bool:
@@ -177,6 +219,8 @@ def pixel_sizes(quiet_line: float, question_line: float) -> Sizes:
         question_line=question_line,
         button_height=26,
         button_pad=12,
+        option_height=30,
+        key_size=20,
     )
 
 
@@ -204,6 +248,7 @@ def tk_card(
     label, quiet = faces["label"], faces["quiet"]
     question_font = font.Font(root, family=label.family, size=-QUESTION_PX, weight=label.weight)
     quiet_font = font.Font(root, family=quiet.family, size=-QUIET_PX, weight=quiet.weight)
+    option_font = font.Font(root, family=quiet.family, size=-QUESTION_PX, weight=quiet.weight)
     window = tk.Toplevel(root)
     window.withdraw()
     window.overrideredirect(True)
@@ -213,6 +258,27 @@ def tk_card(
     canvas.configure(highlightbackground=_OSD_EDGE)
     canvas.pack()
     sizes = pixel_sizes(quiet_font.metrics("linespace"), question_font.metrics("linespace"))
+
+    def write_option(row: OptionRow, laid: CardLayout) -> None:
+        tag, middle, key = f"option{row.number}", row.y + sizes.option_height / 2, sizes.key_size
+        left, right = laid.x - OPTION_REACH, laid.width - laid.x + OPTION_REACH
+
+        def box(*corners: float, fill: str, tags: tuple[str, ...]) -> None:
+            canvas.create_rectangle(*corners, fill=fill, width=0, tags=tags)
+
+        def text(words: str, x: float, face: Any, anchor: str) -> None:
+            canvas.create_text(
+                x, middle, text=words, anchor=anchor, font=face, fill=_OSD_TEXT, tags=tag
+            )
+
+        line = f"{tag}-line"
+        box(left, row.y, right, row.y + sizes.option_height, fill=_OSD_BG, tags=(tag, line))
+        box(laid.x, middle - key / 2, laid.x + key, middle + key / 2, fill=_OSD_EDGE, tags=(tag,))
+        text(str(row.number), laid.x + key / 2, quiet_font, "center")
+        text(row.text, laid.x + key + KEY_GAP, option_font, "w")
+        canvas.tag_bind(tag, "<ButtonRelease-1>", lambda _event: decline(row.action))
+        for event, colour in (("<Enter>", _OSD_BUTTON_BG), ("<Leave>", _OSD_BG)):
+            canvas.tag_bind(tag, event, lambda _e, c=colour: canvas.itemconfigure(line, fill=c))
 
     def show(content: CardContent) -> None:
         laid = lay_out(
@@ -228,6 +294,8 @@ def tk_card(
         for number, line in enumerate(laid.lines):
             y = laid.question_y + number * sizes.question_line
             write(line, y, question_font, _OSD_TEXT)
+        for row in laid.options:
+            write_option(row, laid)
         write(laid.hint, laid.hint_y, quiet_font, _OSD_META)
         x, y, width, height = laid.button
         canvas.create_rectangle(

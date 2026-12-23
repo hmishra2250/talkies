@@ -201,6 +201,12 @@ _GENERIC_FLAGS = {
 assert set(_GENERIC_FLAGS) == set(GENERIC_MODIFIERS)
 
 
+# 1 to 4 by where they are, on the row and on the number pad: a French keyboard types "&" with
+# the key that says 1.
+_DIGITS = {18: 1, 19: 2, 20: 3, 21: 4, 83: 1, 84: 2, 85: 3, 86: 4}
+TYPING_SECONDS = 2.0  # a digit this soon after another key belongs to what is being typed
+
+
 def mac_knows_key(name: str) -> bool:
     """Whether the event tap can name (and so swallow) this key."""
     return _key_keycode(name) is not None
@@ -336,6 +342,7 @@ class MacHotkeyListener(HotkeyListener):
         self._note_keycode = note_keycode
         self._chord = Chord()  # the paste-last shortcut, held: stepping back (stepback.py)
         self._pause_letter = pause_key  # with Control and Command, while something can be paused
+        self._typed_at = float("-inf")  # when a key that is no modifier last went down
         self._shortcuts = dict(MAC_COMMAND_SHORTCUTS if shortcuts is None else shortcuts)
         # Transforms' shortcuts: keycode -> the modifier flags it is one with (swallowed, so
         # the app in front never sees them).
@@ -500,6 +507,20 @@ class MacHotkeyListener(HotkeyListener):
                     self._swallowed[keycode] = False
                     self._events.put("decline_question")
                     return True
+                option = _DIGITS.get(keycode, 0)
+                if (
+                    option
+                    and not autorepeat
+                    and not flags & _SHORTCUT_FLAGS
+                    and not self.recording
+                    and option <= self.offers()
+                    # In the middle of typing, a digit is part of that.
+                    and time.monotonic() - self._typed_at >= TYPING_SECONDS
+                ):
+                    # One of the answers a coding agent's question offers.
+                    self._swallowed[keycode] = False
+                    self._events.put(f"answer_{option}")
+                    return True
                 if (
                     not autorepeat
                     and keycode == self._cancel_keycode
@@ -592,12 +613,14 @@ class MacHotkeyListener(HotkeyListener):
         return not stale
 
     def _queue(self, kind: str, keycode: int) -> None:
-        name = mac_key_name(keycode)
+        name, when = mac_key_name(keycode), self._moment()
         if kind == KEY_PRESS:
             self._down_tokens.update((name, f"keycode:{keycode}"))
+            if keycode not in _MODIFIER_GENERIC_FLAGS:
+                self._typed_at = when
         else:
             self._down_tokens.difference_update((name, f"keycode:{keycode}"))
-        self._events.put(KeyEvent(kind, name, self._moment(), keycode))
+        self._events.put(KeyEvent(kind, name, when, keycode))
 
     def _moment(self) -> float:
         """When the key moved that is being read, or now for what no event told."""

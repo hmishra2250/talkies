@@ -18,8 +18,10 @@ import Quartz
 from Foundation import NSURL
 
 from talkies import macos_overlay as mo
+from talkies.macos_question import QuestionCard
 from talkies.macos_recall import RecallCard
 from talkies.overlay import _normalise_state, pill_content
+from talkies.question_card import card_content
 from talkies.stepback import card as recall_content
 
 PAUSED = {"kind": "paused", "message": "Paused", "detail": "0:42"}
@@ -51,6 +53,24 @@ STATES: dict[str, dict[str, Any]] = {
         **{"kind": "recall", "message": "Private dictation"},
         "detail": "Mail, 17:02 · 4 of 9",
     },
+    "question": {
+        **{"kind": "question", "message": "Rename the column, or keep both?"},
+        **{"detail": "Claude Code asks (webshop)", "hint": "Hold fn to answer, Esc to decline"},
+    },
+    "question-options": {
+        "kind": "question",
+        "message": "The old price column is still read by two reports. What should I do with it?",
+        "detail": "Claude Code asks (webshop)",
+        "hint": "1 to 3, or hold fn to say it, Esc to decline",
+        "options": ["Rename it", "Keep both columns", "Keep both, and mark the old one"],
+    },
+    "question-four": {
+        "kind": "question",
+        "message": "Which database?",
+        "detail": "Codex asks (api)",
+        "hint": "1 to 4, or hold right ⌥ to say it, Esc to decline",
+        "options": ["Postgres", "SQLite", "MySQL", "The one the tests already use, whatever"],
+    },
     "pasted": {"kind": "done", "message": "42 words", "detail": "→ Slack", "pasted": True},
 }
 GROUND = {"light": "#E4E7E8", "dark": "#0E1516"}
@@ -61,7 +81,11 @@ def draw(state: dict[str, Any], look: str) -> tuple[Any, float, float]:
     """One state's picture and its size, in points."""
 
     state = _normalise_state(state)
-    if (said := recall_content(state)) is not None:
+    if (question := card_content(state)) is not None:
+        card = QuestionCard(queue.Queue(), appearance=look, reduce_transparency=True)
+        card.render(question)
+        root = card.root
+    elif (said := recall_content(state)) is not None:
         card = RecallCard(queue.Queue(), appearance=look, reduce_transparency=True)
         card.render(said)
         root = card.root

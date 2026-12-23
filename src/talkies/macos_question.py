@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import objc
 import Quartz
 from AppKit import (
     NSAppearance,
@@ -15,6 +16,10 @@ from AppKit import (
     NSMakeRect,
     NSPanel,
     NSStatusWindowLevel,
+    NSTrackingActiveAlways,
+    NSTrackingArea,
+    NSTrackingInVisibleRect,
+    NSTrackingMouseEnteredAndExited,
     NSView,
     NSVisualEffectView,
     NSWindowCollectionBehaviorCanJoinAllSpaces,
@@ -28,11 +33,23 @@ from AppKit import (
 from . import macos_fonts
 from . import macos_overlay as pill
 from .overlay import load_pill_spots, pill_origin, spot_origin
-from .question_card import DECLINE, DECLINE_NAME, CardContent, CardLayout, Sizes, lay_out
+from .question_card import (
+    DECLINE,
+    DECLINE_NAME,
+    KEY_GAP,
+    KEY_RADIUS,
+    OPTION_REACH,
+    CardContent,
+    CardLayout,
+    OptionRow,
+    Sizes,
+    lay_out,
+)
 
 RADIUS = 14.0
 QUESTION_PT = 13.0
 QUIET_PT = 11.5
+OVER_ALPHA = 0.14  # an option's line under the pointer
 
 
 class _CardView(NSView):
@@ -47,6 +64,93 @@ class _CardView(NSView):
     def viewDidChangeEffectiveAppearance(self):  # noqa: N802
         if self.card is not None:
             self.card.restyle()
+
+
+class _OptionButton(pill._ActionButton):
+    """The whole line of an option. The line is tinted under the pointer."""
+
+    line = None
+
+    def updateTrackingAreas(self):  # noqa: N802
+        objc.super(_OptionButton, self).updateTrackingAreas()
+        for area in list(self.trackingAreas()):
+            self.removeTrackingArea_(area)
+        options = NSTrackingMouseEnteredAndExited | NSTrackingActiveAlways | NSTrackingInVisibleRect
+        area = NSTrackingArea.alloc().initWithRect_options_owner_userInfo_(
+            self.bounds(), options, self, None
+        )
+        self.addTrackingArea_(area)
+
+    def mouseEntered_(self, _event):  # noqa: N802
+        self._tint(True)
+
+    def mouseExited_(self, _event):  # noqa: N802
+        self._tint(False)
+
+    @objc.python_method
+    def _tint(self, over: bool) -> None:
+        if self.line is not None:
+            fill = pill._cg((pill.CONTROL_FILL[0], OVER_ALPHA)) if over else None
+            self.line.layer().setBackgroundColor_(fill)
+
+
+class _Option:
+    """One option's views: its line, its number in a key's cap, its words, and the button over
+    them all. Made once for each number, and shown for the questions that have as many."""
+
+    def __init__(self, card: QuestionCard, number: int) -> None:
+        rect = NSMakeRect(0, 0, 10, 10)
+        self.line = pill._layer_view(rect)
+        self.line.layer().setCornerRadius_(7)
+        self.key = pill._layer_view(rect)
+        self.key.layer().setCornerRadius_(KEY_RADIUS)
+        self.number = pill._label(card.quiet_font)
+        self.number.setStringValue_(str(number))
+        self.words = pill._label(card.option_font)
+        self.target = pill._ActionTarget.alloc().initWithQueue_(card.action_queue)
+        self.button = _OptionButton.alloc().initWithFrame_(rect)
+        self.button.setBordered_(False)
+        self.button.setTitle_("")
+        self.button.setTransparent_(True)
+        self.button.setTarget_(self.target)
+        self.button.setAction_("act:")
+        self.button.line = self.line
+        self.views = (self.line, self.key, self.number, self.words, self.button)
+        for view in self.views:
+            card.root.addSubview_(view)
+
+    def put(self, row: OptionRow | None, laid: CardLayout, sizes: Sizes, number: float) -> None:
+        """``row``: None for a question with fewer. ``number``: how wide its digit is."""
+
+        for view in self.views:
+            view.setHidden_(row is None)
+        self.target.pending = row.action if row is not None else ""
+        self.line.layer().setBackgroundColor_(None)
+        if row is None:
+            return
+        key, inset, middle = sizes.key_size, pill.TEXT_INSET, row.y + sizes.option_height / 2
+        whole = NSMakeRect(
+            *(laid.x - OPTION_REACH, row.y),
+            *(laid.width - 2 * laid.x + 2 * OPTION_REACH, sizes.option_height),
+        )
+        self.line.setFrame_(whole)
+        self.button.setFrame_(whole)
+        self.key.setFrame_(NSMakeRect(laid.x, middle - key / 2, key, key))
+        self.number.setFrame_(
+            NSMakeRect(
+                *(laid.x + (key - number) / 2 - inset, middle - sizes.quiet_line / 2),
+                *(number + 2 * inset, sizes.quiet_line),
+            )
+        )
+        words_x = laid.x + key + KEY_GAP
+        self.words.setFrame_(
+            NSMakeRect(
+                *(words_x - inset, middle - sizes.question_line / 2),
+                *(laid.width - laid.x - words_x + 2 * inset, sizes.question_line),
+            )
+        )
+        self.words.setStringValue_(row.text)
+        self.button.setAccessibilityLabel_(f"{row.number}, {row.text}")
 
 
 class QuestionCard:
@@ -113,6 +217,7 @@ class QuestionCard:
 
         self.question_font = macos_fonts.ui_font(QUESTION_PT, pill.TEXT_WEIGHT)
         self.quiet_font = macos_fonts.ui_font(QUIET_PT, pill.QUIET_WEIGHT)
+        self.option_font = macos_fonts.ui_font(QUESTION_PT, pill.QUIET_WEIGHT)
         self.title = pill._label(self.quiet_font)
         self.hint = pill._label(self.quiet_font)
         self.lines: list[Any] = []  # one label a line: the layout has already wrapped them
@@ -123,6 +228,8 @@ class QuestionCard:
         self._question_ruler = pill._label(self.question_font)
         self._quiet_ruler = pill._label(self.quiet_font)
 
+        self.action_queue = action_queue
+        self.options: list[_Option] = []  # made for the first question that offers some
         self.target = pill._ActionTarget.alloc().initWithQueue_(action_queue)
         button = pill._ActionButton.alloc().initWithFrame_(rect)
         button.setBordered_(False)
@@ -181,12 +288,16 @@ class QuestionCard:
         layer = self.body.layer()
         layer.setBackgroundColor_(pill._cg(tokens["opaque"] if opaque else tokens["fill_top"]))
         layer.setBorderColor_(pill._cg(tokens["edge_contrast"] if contrast else tokens["rim"]))
-        self.chip.layer().setBackgroundColor_(pill._cg(pill.CONTROL_FILL))
+        for fill in (self.chip, *(option.key for option in self.options)):
+            fill.layer().setBackgroundColor_(pill._cg(pill.CONTROL_FILL))
         Quartz.CATransaction.commit()
         ink = pill._colour(tokens["ink"])
         quiet = pill._colour(tokens["ink"], pill.QUIET_ALPHA)
         for label in (*self.lines, self.chip_label):
             label.setTextColor_(ink)
+        for option in self.options:
+            option.number.setTextColor_(ink)
+            option.words.setTextColor_(ink)
         for label in (self.title, self.hint):
             label.setTextColor_(quiet)
 
@@ -215,6 +326,11 @@ class QuestionCard:
             self.root.addSubview_(line)
             self.lines.append(line)
             self._put(line, text, laid.question_y + number * question, question, laid)
+        while len(self.options) < len(laid.options):
+            self.options.append(_Option(self, len(self.options) + 1))
+        for index, option in enumerate(self.options):
+            row = laid.options[index] if index < len(laid.options) else None
+            option.put(row, laid, self.sizes, self._width(self._quiet_ruler, str(index + 1)))
         x, y, width, height = laid.button
         self.chip.setFrame_(NSMakeRect(x, y, width, height))
         self.chip.layer().setCornerRadius_(height / 2)

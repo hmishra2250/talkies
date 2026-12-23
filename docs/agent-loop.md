@@ -66,13 +66,18 @@ a connected assistant can ask you something and get your spoken answer back
 3. Hold the talk key and answer. The pill says "Answering Claude Code". To say no, press Esc on a
    Mac, or click **Decline** on either system. (On Linux, Talkies can't keep Esc from the app in
    front, so Esc stays the app's.)
-4. What you said is the tool's result, in the session that asked. Nothing is pasted, no Return is
+4. The agent may give two to four answers to choose from, numbered on the card. On a Mac, press the
+   digit; on either system click one, or hold the talk key and say its number or its words. A digit
+   counts only when you haven't just been typing, so the "2" in the middle of a line stays yours.
+   You can always say something else instead.
+5. What you said is the tool's result, in the session that asked. Nothing is pasted, no Return is
    pressed, and the window in front is left alone.
 
 Good to know:
 
 - **An answer is not a permission.** The agent is told so with every answer, and still asks before
   it runs anything. Talkies has no way to approve a prompt by voice: a misheard "yes" could do harm.
+  Nor does it take "yes" for one of the options: the agent gets the "yes".
 - **Your own work comes first.** A question waits while you dictate, and is turned away while a
   meeting or voice note records. If you press the talk key within a second of a question
   appearing, it is a dictation as usual, since you were probably about to dictate.

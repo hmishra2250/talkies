@@ -164,6 +164,9 @@ under the pointer.
   its key) and Finish. Nothing on it is the live colour, as the microphone is closed.
 - **Stepping back** (⌃⌘ held, V tapped again): a card 420 wide in the pill's place, always the same
   size: two lines of what was said, "Slack, 18:46 · 2 of 9" under them, and how to paste or leave.
+- **A question's options**: up to four lines under the question, each its number in an 18 px key cap
+  and its words in the quiet weight, so that the question is read first. The whole line is the
+  button.
 - **Contract**: unchanged. `run_overlay(state_queue, action_queue)`, states from
   `overlay._normalise_state` (status, message, detail, show_cancel, auto_hide_ms), and `"cancel"`
   on the action queue. The Cancel button accepts the first mouse click, so it works without
