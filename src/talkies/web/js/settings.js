@@ -57,7 +57,7 @@ function openPane(id) {
 /* What is in each pane. A switch says which group it belongs to itself (SWITCHES). */
 const PANE_GROUPS = {
   general: (c) => [
-    ["", [setupRow(), textSizeRow(), backgroundRow(c.settings), ...c.opt("typing_wpm")]],
+    ["", [setupRow(), textSizeRow(), backgroundRow(c.settings), ...c.opt("your_name", "typing_wpm")]],
     S.update || "check_for_updates" in c.switches ? updatesGroup(c.switches) : null,
   ],
   speech: (c) => [

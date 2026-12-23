@@ -453,6 +453,7 @@ NUMBERS: dict[str, tuple[str, type, float, float]] = {
 TEXTS: dict[str, int] = {
     "app_aliases": 500,
     "always_record": 200,
+    "your_name": 60,
     "notes_model_url": 300,
     "notes_model": 200,
     "notes_provider_model": 200,

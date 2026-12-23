@@ -232,7 +232,8 @@ def _markdown(
             ]
         else:
             some = [part(name, line.strip(), sourced=sourced)]
-        blocks.append(Block("text", tuple(some)))
+        if some := [one for one in some if one.text]:  # one may have been a time alone
+            blocks.append(Block("text", tuple(some)))
     return _levelled(blocks)
 
 
@@ -323,7 +324,7 @@ _SUBJECT = re.compile(
 )
 _OBJECT = re.compile(
     r"\b(asked|told|gave|sent|reminded|promised|thanked|asks|tells|gives|sends|to|with|for|from|by"
-    r"|and) you\b(?! (?:can|could|may|might|are|have|want|need|will|do|don))"
+    r"|and) you\b(?!['’]| (?:can|could|may|might|are|have|want|need|will|do|don))"
 )
 _QUOTED = re.compile(r"“[^”]*”|\"[^\"]*\"")
 _ANY_YOU = re.compile(r"\b(?:you|your|yours|yourself)\b(?!-)", re.I)

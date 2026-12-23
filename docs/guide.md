@@ -1934,7 +1934,7 @@ database** and paste it.
 
 **Share.** Press **Share** (S) on a meeting or voice note to give its write-up to somebody. It shows the
 notes as they will read them: your name where the write-up says "You" (asked once, kept as
-`your_name` in config.toml), no Markdown signs, and neither your own notes nor the transcript unless
+**Your name** in Settings, General), no Markdown signs, and neither your own notes nor the transcript unless
 you add them. A line no source was found for is marked beside the paper, for you alone; press any
 line to leave it out. **Copy** (C) keeps headings and lists in Mail, Slack or Word, and is clean text
 in a plain field. **Email** (E) opens a new message in your mail program, which you send yourself;
@@ -2395,6 +2395,7 @@ Useful defaults:
 | `behavior.typing_wpm` | `40` | Your typing speed in words a minute (10 to 200; Settings or Insights). Insights' time saved is, for each dictation with a measured length, the time to type its words at this speed less the time it took to say, never below zero. Voice notes and meetings are not counted |
 | `behavior.max_dictation_minutes` | `10` | A dictation stops and is transcribed after this long, with a countdown in its last 30 s, so a stuck key can't record forever (`0`: no limit; notes and meetings have none) |
 | `behavior.meeting_detection` | `"notify"` | When a call starts, `"zoom_meet"` records Zoom and Google Meet and offers the rest, `"notify"` offers to record it, `"auto"` records it (and offers FaceTime), `"calendar"` records the calls the calendar has a meeting for and offers the rest (as `"notify"` without the calendar), `"off"` |
+| `behavior.your_name` | `""` | What "You" in a write-up becomes when you share it (Settings, General). In what you read yourself, you stay "You" |
 | `behavior.always_record` | `""` | Calls recorded by themselves whatever `meeting_detection` says, unless it is `"off"`: names with commas between, `"Zoom, Google Meet"`. FaceTime can't be one |
 | `behavior.stop_with_call` | `true` | A meeting recording that is running when its detected call ends stops and is saved then, however it was started |
 | `behavior.live_transcription` | `true` | Transcribes meetings and voice notes while they record |

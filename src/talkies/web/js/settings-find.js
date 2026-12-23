@@ -14,6 +14,7 @@ const SETTING_WORDS = {
   check_for_updates: "version upgrade automatic new release",
   microphone: "mic input headset airpods bluetooth audio device",
   language: "hindi hinglish english spanish multilingual translate tongue",
+  your_name: "you i me myself share email who am i",
   model: "whisper parakeet qwen engine speech recognition stt asr accuracy download",
   live_words: "preview captions overlay partial",
   copy_while_talking: "clipboard paste this that reference attach snippet code point",
