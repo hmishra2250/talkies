@@ -30,12 +30,15 @@ class Engine:
     def load(self):
         print("a library prints this")
         if self.how == "slow": time.sleep(0.6)
+        if self.how == "stuck": time.sleep(60)
         if self.how == "broken": raise RuntimeError("no such weights")
         if self.how == "missing": raise transcriber.ModelUnavailableError("not here")
         if self.how == "stand-in": self.config = replace(self.config, model="small.en")
     def transcribe(self, path):
         if path.name == "crash" : os._exit(3)
         if path.name == "crash once" and path.exists(): path.unlink(); os._exit(3)
+        if path.name == "hang": time.sleep(60)
+        if path.name == "hang once" and path.exists(): path.unlink(); time.sleep(60)
         if path.name == "bad": raise RuntimeError("can't read it")
         return "heard " + path.name, {"model": self.config.model, "pid": os.getpid()}
     def transcribe_samples(self, samples):
@@ -72,7 +75,7 @@ def engine(monkeypatch):
 
     yield make
     for one in made:
-        one.close()
+        one.close().join(10)
 
 
 def _gone(pid: int) -> bool:
@@ -111,8 +114,10 @@ def test_it_says_which_model_stood_in(engine) -> None:
 def test_closing_it_ends_the_child_and_is_for_good(engine) -> None:
     one = engine()
     pid = one.transcribe(Path("a clip"))[1]["pid"]
-    one.close()
-    assert _gone(pid) and not one.loaded
+    ending = one.close()
+    assert not one.loaded
+    ending.join(10)
+    assert _gone(pid)
     with pytest.raises(TranscriptionError, match="let go"):
         one.transcribe(Path("a clip"))  # a leftover thread must not start another
 
@@ -123,9 +128,13 @@ def test_closing_waits_for_the_transcription_under_way(engine) -> None:
     asking = threading.Thread(target=lambda: heard.append(one.transcribe(Path("a clip"))[0]))
     asking.start()
     time.sleep(0.2)  # the child is loading, and the clip waits for it
-    one.close()
-    asking.join(5)
+    began = time.monotonic()
+    ending = one.close()
+    assert time.monotonic() - began < 0.2  # whoever lets it go doesn't wait
+    asking.join(10)
     assert heard == ["heard a clip"]
+    ending.join(10)
+    assert not ending.is_alive()
 
 
 def test_failures_are_raised_here_as_what_they_were(engine) -> None:
@@ -157,6 +166,90 @@ def test_a_child_that_dies_transcribing_gets_one_more_try(engine, tmp_path) -> N
     assert engine().transcribe(clip)[0] == "heard crash once"
     with pytest.raises(TranscriptionError, match="process ended"):
         engine().transcribe(Path("crash"))
+
+
+def test_a_child_that_hangs_is_ended_and_gets_one_more_try(engine, monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr(engine_process, "ANSWER_SECONDS", 1.0)
+    clip = tmp_path / "hang once"
+    clip.touch()
+    one = engine()
+    first = one.transcribe(Path("a clip"))[1]["pid"]
+    text, metadata = one.transcribe(clip)
+    assert text == "heard hang once" and metadata["pid"] != first and _gone(first)
+    with pytest.raises(TranscriptionError, match="answer in 1 s"):
+        one.transcribe(Path("hang"))
+    assert one.transcribe(Path("next"))[0] == "heard next"  # nothing waits behind it
+
+
+def test_a_child_that_stops_reading_holds_nothing_up(engine, monkeypatch) -> None:
+    monkeypatch.setattr(engine_process, "ANSWER_SECONDS", 1.0)
+    monkeypatch.setattr(engine_process, "ANSWER_PER_SECOND", 0.0)
+    one = engine()
+    pid = one.transcribe(Path("a clip"))[1]["pid"]
+    os.kill(pid, signal.SIGSTOP)
+    samples = np.ones(16000 * 60)  # far more than a pipe holds
+    assert one.transcribe_samples(samples) == [(0.0, 60.0, "float32 960000.0")]
+    assert _gone(pid)
+
+
+def test_a_model_that_never_loads_is_given_up(engine, monkeypatch) -> None:
+    monkeypatch.setattr(engine_process, "LOAD_SECONDS", 1.0)
+    one = engine("stuck")
+    with pytest.raises(TranscriptionError, match="answer in 1 s"):
+        one.load()
+    assert not one.loaded
+
+
+def test_the_limit_grows_with_the_audio(engine, monkeypatch, tmp_path) -> None:
+    limits = []
+
+    def exchange(self, process, message, limit):
+        limits.append(limit)
+        return ("", {}) if b"transcribe" in message else []
+
+    monkeypatch.setattr(EngineProcess, "_exchange", exchange)
+    monkeypatch.setattr(EngineProcess, "_ensure", lambda self: None)
+    clip = tmp_path / "ten.wav"
+    clip.write_bytes(bytes(10 * 32000))
+    one = engine()
+    one.transcribe(clip)
+    one.transcribe_samples(np.zeros(3 * 16000))
+    one.transcribe(tmp_path / "missing.wav")
+    assert limits == [160.0, 90.0, 60.0]
+
+
+def test_a_model_still_to_be_fetched_has_all_the_time_it_needs(monkeypatch) -> None:
+    limits = []
+
+    def talk(process, message, limit):
+        limits.append(limit)
+        return b""
+
+    monkeypatch.setattr(engine_process, "_talk", talk)
+    monkeypatch.setattr(
+        engine_process, "python_command", lambda module: [sys.executable, "-c", "pass"]
+    )
+    monkeypatch.setattr(engine_process.speech_model, "on_disk", lambda name: name == "here")
+    for model, offline in (("here", False), ("elsewhere", False), ("elsewhere", True)):
+        with pytest.raises(TranscriptionError, match="process ended"):
+            EngineProcess(TranscriptionConfig(model=model, offline=offline)).load()
+    assert limits == [engine_process.LOAD_SECONDS, None, engine_process.LOAD_SECONDS]
+
+
+def test_a_child_that_cant_be_killed_is_left_behind(caplog) -> None:
+    class Stuck:
+        pid, stdin, stdout = 7, None, None
+        killed = 0
+
+        def kill(self) -> None:
+            self.killed += 1
+
+        def wait(self, timeout: float) -> None:
+            raise engine_process.subprocess.TimeoutExpired("model", timeout)
+
+    stuck = Stuck()
+    engine_process._stop(stuck)
+    assert stuck.killed == 1 and "can't be ended" in caplog.text
 
 
 def test_the_dictionary_is_not_on_the_command_line(monkeypatch) -> None:

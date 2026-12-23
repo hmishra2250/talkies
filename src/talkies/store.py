@@ -48,7 +48,6 @@ def has_recording(value: object) -> bool:
 
 class ImportedRow(NamedTuple):
     id: int
-    source: str
     mode: str
     worked_on: bool
 
@@ -733,25 +732,16 @@ class TranscriptStore:
         "AND json_extract(metadata_json, '$.imported') IS NOT NULL"
     )
 
-    def imported_rows(self, source: str | None = None) -> list[ImportedRow]:
-        """The History rows that imports added (from ``source``, or any), each with whether the
-        user has worked on it since."""
+    def imported_rows(self, source: str) -> list[ImportedRow]:
+        """The History rows an import from ``source`` added, each with whether the user has
+        worked on it since. Every one is read whole: for when that is asked, not for a list."""
 
-        where = self._IMPORTED if source else self._IMPORTED.replace("= ?", "IS NOT NULL")
         with self._connect() as connection:
             connection.row_factory = sqlite3.Row
             rows = connection.execute(
-                f"SELECT * FROM transcripts WHERE {where}", (source,) if source else ()
+                f"SELECT * FROM transcripts WHERE {self._IMPORTED}", (source,)
             )
-            return [
-                ImportedRow(
-                    row["id"],
-                    str(json.loads(row["metadata_json"])["source"]),
-                    row["mode"],
-                    _worked_on(row),
-                )
-                for row in rows
-            ]
+            return [ImportedRow(row["id"], row["mode"], _worked_on(row)) for row in rows]
 
     def delete_imported(
         self, source: str, ids: set[int], *, worked_on: bool = False
