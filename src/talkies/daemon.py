@@ -2029,7 +2029,9 @@ class TalkiesService:
             notify=lambda *said, **how: notify(*said, **how),
         )
         self.active.hearing.begin()
-        return self.status()
+        # It records, and the pill says so: an answer that can't be put together changes nothing.
+        going = {"ok": True, "state": "recording", "mode": mode}
+        return _or_without("how Talkies is", self.status, going)
 
     def _transcribe_live(self, mode: str, path: Path, engine: Any) -> LiveTranscript | None:
         """What transcribes a recording while it is made, started; None when nothing does."""

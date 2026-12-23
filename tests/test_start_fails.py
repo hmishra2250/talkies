@@ -145,6 +145,8 @@ def test_wherever_a_start_fails_the_microphone_is_let_go(talkies, tmp_path, mode
         ("meeting", "daemon.TalkiesService._meeting_engine"),
         ("meeting", "daemon.LiveTranscript"),
         ("meeting", "callwatch.CallWatch.began"),
+        ("dictation", "daemon.TalkiesService.status"),
+        ("meeting", "daemon.TalkiesService.status"),
     ],
 )
 def test_what_a_recording_can_do_without_does_not_end_it(
