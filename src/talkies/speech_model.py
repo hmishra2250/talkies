@@ -17,7 +17,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from . import languages, nano, parakeet, qwen
+from . import languages, nano, outbound, parakeet, qwen
 from .config import TranscriptionConfig
 from .transcriber import (
     AUTO_LANGUAGE,
@@ -204,7 +204,10 @@ def plan(name: str) -> tuple[int | None, str | None]:
     try:
         from huggingface_hub import snapshot_download
 
-        found = snapshot_download(repo, revision=revision(repo), allow_patterns=files, dry_run=True)
+        with outbound.download(f"the speech model {version_label(name)}"):
+            found = snapshot_download(
+                repo, revision=revision(repo), allow_patterns=files, dry_run=True
+            )
         pending = [item for item in found if item.will_download]
     except Exception as exc:  # noqa: BLE001 - an older hub without dry_run, or no answer yet
         LOG.info("Couldn't ask the hub for %s's size: %s", repo, exc)
@@ -296,7 +299,10 @@ def fetch(
             return module.model_path(offline=False)
         from faster_whisper import utils as whisper_utils
 
-        with contextlib.ExitStack() as stack:
+        with (
+            outbound.download(f"the speech model {version_label(name)}"),
+            contextlib.ExitStack() as stack,
+        ):
             if terminal and hasattr(whisper_utils, "disabled_tqdm"):
                 # faster-whisper hides the download's progress (its disabled_tqdm): show it,
                 # as the other models' downloads do. A first download is hundreds of megabytes.

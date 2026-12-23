@@ -26,7 +26,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from . import edits, modes, nano, questions
+from . import edits, modes, nano, outbound, questions
 from .audio import AudioError
 from .cleanup import CleanupProfile
 from .edit_guard import KEPT
@@ -506,7 +506,11 @@ def rewrite_for_app(run: Finish, words: Words, profile: CleanupProfile) -> Rewri
         return None
     active = run.active
     return run.service._rewrite_for_app(
-        active.app_name, words.text, transform=active.transform, profile=profile
+        active.app_name,
+        words.text,
+        transform=active.transform,
+        profile=profile,
+        item=outbound.recording(active.started_at),
     )
 
 
@@ -560,6 +564,7 @@ def save(run: Finish, capture: Capture, words: Words) -> Saved:
         app_name=active.app_name,
     )
     active.history_saved = True
+    service._number_trips(active, transcript_id)
     LOG.info(
         "Capture saved id=%s history=%d final_words=%d audio_kept=%s",
         active.capture_id,

@@ -15,7 +15,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from . import build, client, gnome_window
+from . import build, client, gnome_window, outbound
 from .companion import ASSISTANTS, PRESETS
 from .config import (
     ensure_user_dirs,
@@ -628,6 +628,17 @@ def _clock(seconds: float) -> str:
     )
 
 
+def _fetch_model(model: str) -> int:
+    """``_download_model``, saying so when "Never send anything" (or an unwritable record of
+    what left this computer) stops it."""
+
+    try:
+        return _download_model(model)
+    except outbound.Blocked as exc:
+        print(f"talkies: {exc}", file=sys.stderr)
+        return 1
+
+
 def _download_model(model: str) -> int:
     """Download a model for offline use. "auto" fetches the default for the configured
     language (Parakeet v3 where it runs) and the Whisper model that stands in for it if
@@ -758,6 +769,7 @@ def only_reads(args: argparse.Namespace) -> bool:
         command in {"status", "history"}
         or (command == "folders" and action in {None, "list"})
         or (command == "templates" and action in {None, "list", "show"})
+        or (command == "mode" and not (args.clear or args.default or " ".join(args.name).strip()))
         or (command == "transform" and not " ".join(args.name).strip())
         or (command == "speakers" and not (args.name or args.again or args.forget is not None))
         or (command == "chat" and args.show)
@@ -857,7 +869,7 @@ def setup(*, open_window: bool = False, hotkey: str = HOTKEY, models: bool = Tru
     if models:
         print(f"1. The speech models ({MODELS_SIZE}). They stay on this computer.")
         try:
-            downloaded = _download_model("auto")
+            downloaded = _fetch_model("auto")
         except Exception as exc:  # the network, the disk, the model hub: say so and go on
             print(f"   Couldn't download them: {exc}")
             downloaded = 1
@@ -1330,6 +1342,7 @@ def _show_app_window() -> bool:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    outbound.guard()  # nothing connects off this computer unrecorded, from here on
     ending = args.command in {"stop", "cancel"}  # with nothing running, there is nothing to end
     stop = None if ending or only_reads(args) else _first_run(args.command)
     if stop is not None:
@@ -1400,7 +1413,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "doctor":
         return doctor()
     if args.command == "download-model":
-        return _download_model(args.model or load_config().transcription.model)
+        return _fetch_model(args.model or load_config().transcription.model)
     if args.command == "dashboard":
         if IS_MACOS and args.live_panel and not args.no_open:
             # The menu bar app holds the panel (macos_live_panel.py): ask it, as ⌃⌘L does.
@@ -1683,7 +1696,7 @@ def _mode(name: str, *, clear: bool = False, default: bool = False) -> int:
         else:
             print(f"{response.get('next') or name} for your next dictation.")
         return 0
-    response = send_request({"command": "modes"})
+    response = ask_running({"command": "modes"})
     if not response.get("ok"):
         return print_response(response, quiet=False)
     for entry in response.get("modes") or []:

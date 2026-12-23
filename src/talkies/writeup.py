@@ -120,6 +120,28 @@ def is_cloud_model(model: str) -> bool:
     return name.endswith(("-cloud", ":cloud"))
 
 
+def _tagged(model: str) -> str:
+    """A model's name as Ollama lists it: with its tag ("notes" is "notes:latest")."""
+
+    return model if ":" in model else f"{model}:latest"
+
+
+def _remote_models(base: str, fetch: Fetch, timeout: float) -> set[str]:
+    """The models an Ollama server lists as running elsewhere. A cloud model can be copied under
+    any name (ollama cp, or FROM in a Modelfile), and then only Ollama's own list says so
+    (``remote_host``). Another kind of server has no such list."""
+
+    try:
+        listing = fetch(Request(f"{base.removesuffix('/v1')}/api/tags"), timeout)
+        return {
+            _tagged(str(item.get("name") or item.get("model") or ""))
+            for item in listing.get("models") or []
+            if item.get("remote_host") or item.get("remote_model")
+        }
+    except (OSError, ValueError, AttributeError, http.client.HTTPException):
+        return set()
+
+
 Fetch = Callable[[Request, float], Any]
 
 
@@ -228,6 +250,11 @@ def find_model(
         # choosing for the user.
         usable = [item for item in ids if "embed" not in item.lower() and not is_cloud_model(item)]
         chosen = model or (usable[0] if usable else "")
+        remote = _remote_models(base, fetch, timeout) if chosen else set()
+        if chosen and _tagged(chosen) in remote:
+            if model:
+                raise ValueError(CLOUD_MODEL_REFUSAL.format(model=model))
+            chosen = next((item for item in usable if _tagged(item) not in remote), "")
         if chosen:
             return LocalModel(name, base, chosen)
     if foreign is not None:

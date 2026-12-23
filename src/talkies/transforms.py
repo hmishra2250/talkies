@@ -35,8 +35,9 @@ from dataclasses import dataclass, field
 from http.client import HTTPException
 from typing import Any
 
+from . import outbound
 from .edit_guard import TIDY, check, contract_for, unmarked
-from .llm import CLI_PROVIDERS, ProviderError, cli_provider
+from .llm import CLI_PROVIDERS, ProviderError, SendingOff, cli_provider
 from .llm.cli import Gate, find_cli
 from .writeup import LocalModel, command_prompt
 
@@ -79,6 +80,8 @@ NOT_LOCAL = "Not a local model"
 TOO_SLOW = "The model took too long"
 NO_ANSWER = "The model gave no answer"
 FAILED = "The model didn’t answer"
+SENDING_OFF = "Sending is off"  # Settings, Privacy: "Never send anything"
+NOT_RECORDED = "Couldn’t record the send"
 TOO_LONG = "Too long to rewrite"
 CANCELLED = "Rewrite cancelled"
 NO_CLI = "{program} isn’t installed"
@@ -285,6 +288,8 @@ def rewrite(
         left = timeout - (time.perf_counter() - started)
         try:
             answer = cloud.complete(system, prompt, timeout=left, gate=gate)
+        except SendingOff as exc:
+            return spoken(SENDING_OFF if outbound.never() else NOT_RECORDED, str(exc))
         except ProviderError as exc:
             slow = str(exc).startswith("No answer within")
             return spoken(TOO_SLOW if slow else FAILED, str(exc))

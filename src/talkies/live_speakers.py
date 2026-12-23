@@ -30,7 +30,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import diarize
+from . import diarize, outbound
 from .platform import python_command
 
 LOG = logging.getLogger(__name__)
@@ -241,6 +241,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--channel", type=int, default=1, help="1 the call (default)")
     parser.add_argument("--threads", type=int, default=THREADS)
     args = parser.parse_args(argv)
+    outbound.guard()
     stopped = threading.Event()
 
     def until_closed() -> None:

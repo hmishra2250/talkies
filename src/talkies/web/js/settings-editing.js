@@ -56,6 +56,7 @@ async function saveRewrite(app, instruction) {
 
 // What the Settings page's last line says leaves the computer: nothing, unless a CLI was chosen.
 function privacyNote(settings) {
+  if (settings.switches?.never_send) return `Never send anything is on: nothing leaves ${where()}, whatever is chosen above.`;
   const sent = [];
   const cloud = editor(settings);
   if (cloud) sent.push(`the text you ask to edit goes to ${esc(cloud.company || cloud.name)}`);

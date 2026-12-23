@@ -1056,3 +1056,12 @@ html[data-skin="gnome"][data-side="open"] .sidebar { display: flex; position: fi
 .move-state { padding: 0 16px 10px; }
 html[data-skin="gnome"] .move-left { padding: 10px 12px; }
 html[data-skin="gnome"] .move-left summary .s { font-size: 13px; }
+
+/* What left this computer: a trip isn't pressed as a whole, its items are. */
+.grp.never { margin-top: 20px; }
+.sh.tall { height: auto; align-items: center; }
+.trip .app-n.on { display: flex; flex-wrap: wrap; gap: 0 12px; }
+.trip .app-n .link { font-size: inherit; line-height: inherit; white-space: normal; text-align: left; }
+.trip .app-n.err { color: var(--danger); }
+.limits { padding-left: 18px; }
+.limits li + li { margin-top: 4px; }

@@ -989,6 +989,51 @@ a local server only; they have not been tried against Notion itself. If a later 
 Notion has a page with only the first part; the pane says so, and Retry makes a new page, so
 delete the partial one first.
 
+## What left this computer
+
+**Settings › Privacy › See the record** lists every time Talkies sent, handed over or let an
+assistant read your words, newest first: where it went, through what, why, how many words, which
+meeting or dictation (press it to open it), when, and how it ended. For most people it says
+**Nothing**, and since when it has been counting. The menu above the list shows one place at a
+time. The record never holds the words themselves.
+
+| On the list | When |
+| --- | --- |
+| Anthropic or OpenAI, through Claude Code or Codex | A write-up, an answer about your meetings, an edit, a rewrite or the shadow cleanup, if you chose one of them |
+| Slack, Notion, or a webhook's address | You pressed Send, or turned on auto-send |
+| Claude, ChatGPT or the app in front | You put a meeting into it: **Ask**, or pasting the meeting's context |
+| Claude Code, Codex, Cursor and others | An assistant read something through Talkies' MCP server, was given a prompt from it (the week's calls, say), or was told what you answered by voice. Reading the same thing again within 15 minutes is one line, counted |
+| Downloads and links, under their own heading | Models from Hugging Face, what Qwen3-ASR or Nano needs from PyPI, a calendar's address, a call link you opened with Join. Nothing of yours is sent for these; the other end sees your internet address |
+
+**Never send anything** (off as Talkies comes; `behavior.never_send`) stops every one of those,
+downloads too, from the moment you turn it on: a write-up or a rewrite being answered by Claude
+Code or Codex is stopped as well. Where something was stopped, Talkies says so, and the list has
+it as stopped. Dictation needs no network and works as before; a dictation that would have been
+rewritten by Claude Code or Codex is pasted as spoken. A `config.toml` that can't be read counts
+as the switch being on.
+
+Talkies writes the line before it sends. **If it can't write it, it doesn't send**, and says why
+(a full disk, usually); dictating goes on. The line stands whatever happens next: when a dictation
+was sent to be rewritten and then couldn't be saved, it is still listed, with "The dictation
+itself couldn't be saved" where the link to it would be. If the record itself is damaged, Talkies sets it aside
+beside the new one, and the page says that it starts from then.
+
+What the record can't see:
+
+- What an assistant does next. One that reads a transcript through MCP, or an app you put a
+  meeting into, can send it on.
+- What you dictate into an app, paste or copy yourself, and what another program does with
+  files Talkies saves (a notes folder that syncs).
+- Other programs on this computer that read Talkies' own files or run its terminal commands (a
+  coding agent that runs `talkies history` in its shell, say, rather than asking through MCP).
+- Anything before the date it gives.
+
+The service, the command line, the MCP server and the speech models' own processes also refuse any
+connection past this computer that has no line in the record, including one a Python library
+makes (a library's compiled code is out of their sight). Models are asked for without your Hugging Face
+sign-in (set `HF_HUB_DISABLE_IMPLICIT_TOKEN=0` if a model of yours is private), and Claude Code's
+and Codex's own usage reports and update checks are off when Talkies runs them.
+
 ## macOS
 
 On a Mac, Talkies is a menu bar app, **Talkies.app**. The same Python core runs underneath; the
@@ -1179,7 +1224,9 @@ happens when a call starts, and how voices are told apart), **Meeting notes** (t
 model's server and name, or the subscription's model) and **Advanced**: clipboard restore and
 its delay, whether AI assistants may rename speakers and add notes (MCP) or ask you a question
 by voice, when the speech model's memory is released, how Talkies records and how the speech
-model runs. Everything is saved to `~/.config/talkies/config.toml`, so there is nothing to edit by hand.
+model runs. **Privacy** has **Never send anything** and
+[the record of what left](#what-left-this-computer). Everything is saved to
+`~/.config/talkies/config.toml`, so there is nothing to edit by hand.
 
 **Advanced** applies its recording and speech model settings between recordings, never during
 one:
@@ -1260,6 +1307,7 @@ Useful defaults:
 | `behavior.edit_provider_model` | `""` | The Claude Code or Codex model for editing; empty uses the CLI's default |
 | `behavior.check_edits` | `true` | Paste your own words when a model's edit answers you, does what you said, or loses or changes a fact. See [Kept your words](#kept-your-words) |
 | `behavior.cloud_edit_timeout_seconds` | `30.0` | How long Claude Code or Codex may take to rewrite a dictation before it is pasted as spoken |
+| `behavior.never_send` | `false` | Nothing leaves this computer, whatever else is chosen: see [What left this computer](#what-left-this-computer) |
 | `behavior.shadow_provider` | `""` | Shadow cleanup: off (`""`), `"editor"`, `"local"`, `"claude"` or `"codex"`. See [Shadow cleanup](#shadow-cleanup) |
 | `behavior.shadow_model` | `""` | The editor's `.gguf` file, or the local server's or CLI's model; empty uses the provider's default |
 | `behavior.shadow_llama_server` | `""` | Where `llama-server` is, when it isn't on PATH or in Homebrew's folder (config.toml only) |
@@ -1310,6 +1358,7 @@ Whisper `small.en`. Set `transcription.model = "whisper:small.en"` to use Whispe
 | Send-to destinations (addresses and keys, 0600) | `~/.config/talkies/destinations.json` |
 | History database | `~/.local/state/talkies/history.sqlite3` |
 | What was imported, for Remove | `~/.local/state/talkies/imports.json` |
+| The record of what left this computer (0600, without the words) | `~/.local/state/talkies/left.sqlite3` |
 | Dictation, note and meeting audio | `~/.local/share/talkies/` |
 | Voice notes (Markdown) | `~/.local/share/talkies/notes/` |
 | Meeting transcripts (Markdown) | `~/.local/share/talkies/meetings/` |
