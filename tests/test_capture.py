@@ -306,6 +306,72 @@ def test_stop_does_not_hang_on_a_stuck_device(tmp_path, monkeypatch) -> None:
         assert finished.getnframes() >= 5 * 160
 
 
+def test_a_microphone_slow_to_open_does_not_hold_up_the_start(tmp_path, monkeypatch) -> None:
+    opens = threading.Event()
+
+    class Headset(FakeDevice):
+        def __init__(self, *args, **options):
+            opens.wait(5)
+            super().__init__(*args, **options)
+
+    monkeypatch.setattr(capture, "DeviceSource", Headset)
+    recorder = PyAVRecorder(AudioConfig())
+    path = tmp_path / "dictation.wav"
+    clock = time.monotonic()
+    recorder.start(path)
+    assert time.monotonic() - clock < 1.0
+    assert path.stat().st_size == 44  # nothing is heard yet
+    opens.set()
+    _wait_for(lambda: path.stat().st_size >= 44 + 5 * 320)
+    assert recorder.stop() == path
+
+
+def test_a_microphone_still_opening_can_be_left_for_another(tmp_path, monkeypatch) -> None:
+    opens = threading.Event()
+    opened: list[FakeDevice] = []
+
+    class Devices(FakeDevice):
+        def __init__(self, device, **options):
+            if device == "headset":
+                opens.wait(5)
+            super().__init__(device, **options)
+            opened.append(self)
+
+    monkeypatch.setattr(capture, "DeviceSource", Devices)
+    recorder = PyAVRecorder(AudioConfig(microphone="headset"))
+    path = tmp_path / "dictation.wav"
+    recorder.start(path)
+    clock = time.monotonic()
+    recorder.abandon()
+    assert time.monotonic() - clock < 1.0 and recorder.process is None
+    recorder.config = AudioConfig(microphone="built-in")
+    recorder.start(path)
+    opens.set()  # the headset answers after all: its microphone is closed again, unheard
+    _wait_for(lambda: len(opened) == 2 and opened[1].closed)
+    assert [device.device for device in opened] == ["built-in", "headset"]
+    _wait_for(lambda: path.stat().st_size >= 44 + 5 * 320)
+    assert recorder.stop() == path
+    with wave.open(str(path)) as finished:
+        assert finished.getnframes() == 5 * 160 + 16
+
+
+def test_a_microphone_that_fails_late_is_an_input_that_ended(tmp_path, monkeypatch) -> None:
+    fails = threading.Event()
+
+    def refuse(*_args, **_options):
+        fails.wait(5)
+        raise AudioError("Could not open the microphone")
+
+    monkeypatch.setattr(capture, "DeviceSource", refuse)
+    recorder = PyAVRecorder(AudioConfig())
+    recorder.start(tmp_path / "dictation.wav")
+    fails.set()
+    _wait_for(lambda: recorder.endings)
+    assert recorder.endings[0]["input"] == "microphone"
+    with pytest.raises(AudioError, match="Could not open"):
+        recorder.stop()
+
+
 # ---- one input of a meeting ending before the other ----------------------------------------------
 
 

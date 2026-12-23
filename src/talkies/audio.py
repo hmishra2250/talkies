@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import functools
 import importlib.util
 import json
@@ -23,6 +24,8 @@ from .platform import IS_MACOS
 
 LOG = logging.getLogger(__name__)
 
+# How long a stop waits for ffmpeg when it hasn't got its microphone open yet.
+UNOPENED_SECONDS = 0.5
 # Virtual loopback drivers that can carry speaker audio into a recording on macOS.
 MAC_LOOPBACK_DEVICES = ("BlackHole", "Loopback Audio", "Soundflower")
 _AVFOUNDATION_AUDIO_RE = re.compile(r"\[AVFoundation[^\]]*\] \[(\d+)\] (.+)$")
@@ -216,6 +219,14 @@ def automatic_microphone(devices: list[dict]) -> tuple[dict | None, str]:
             "only virtual or iPhone microphones are connected: choose one to record with it",
         )
     return None, "no microphone was found, so the system default is used"
+
+
+def builtin_microphone(devices: list[dict]) -> dict | None:
+    """The computer's own microphone among ``devices``: the one that is always there, and opens
+    at once, when a headset's is slow to."""
+
+    ranked = rank_microphones(devices)
+    return next((device for device in ranked if device["kind"] == "builtin"), None)
 
 
 def mac_audio_transports(run: callable = subprocess.run) -> dict[str, str]:
@@ -543,6 +554,25 @@ class AudioRecorder:
         if tap is not None:
             systap.stop(tap)
 
+    def abandon(self) -> None:
+        """Drop the recording under way at once: its microphone is still being opened, and
+        another is wanted. Its file is left, with nothing in it worth keeping."""
+
+        process, watch = self.process, self._watch
+        if process is None:
+            return
+        if watch is not None:
+            watch.stopping.set()
+        process.kill()
+        process.wait()
+        self._stop_tap()
+        self.process = None
+        self.destination = None
+        self.monitor = None
+        self._watch = None
+        if watch is not None:
+            watch.finish()
+
     def stop(self) -> Path:
         if self.process is None or self.destination is None:
             raise AudioError("No recording is in progress")
@@ -554,14 +584,16 @@ class AudioRecorder:
             watch.stopping.set()  # what ffmpeg says from here is about stopping
         process.send_signal(signal.SIGINT)
         try:
-            process.wait(timeout=10)
+            # ffmpeg heeds nothing while it waits for a device to open, and then there is no
+            # recording to finish either.
+            process.wait(timeout=10 if _has_audio(destination) else UNOPENED_SECONDS)
         except subprocess.TimeoutExpired:
-            process.terminate()
-            try:
-                process.wait(timeout=2)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait()
+            if _has_audio(destination):
+                process.terminate()
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    process.wait(timeout=2)
+            process.kill()  # nothing, if it has ended
+            process.wait()
         self._stop_tap()
         self.process = None
         self.destination = None
@@ -571,6 +603,13 @@ class AudioRecorder:
         if not destination.exists() or destination.stat().st_size <= 44:
             raise AudioError("\n".join(errors).strip() or "The recording was empty")
         return destination
+
+
+def _has_audio(path: Path) -> bool:
+    try:
+        return path.stat().st_size > 4096  # any WAV header, with room to spare
+    except OSError:
+        return False
 
 
 class _ErrorWatch:

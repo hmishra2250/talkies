@@ -1,3 +1,5 @@
+import os
+import time
 from pathlib import Path
 
 import pytest
@@ -145,3 +147,53 @@ def test_a_meeting_reports_losing_the_speaker_side(monkeypatch) -> None:
     output[0] = "headset.monitor"
     assert "another output" in recorder.speaker_problem(every=0)
     assert "another output" in recorder.speaker_problem(every=3600)  # kept between checks
+
+
+def _stuck_ffmpeg(tmp_path, monkeypatch, *, records: bool) -> Path:
+    """An ffmpeg that heeds no interrupt, as the real one does while it waits for a device."""
+
+    program = tmp_path / "bin" / "ffmpeg"
+    program.parent.mkdir()
+    write = 'head -c 40000 /dev/zero > "$out"' if records else ":"
+    program.write_text(
+        f"#!/bin/sh\ntrap '' INT\nfor out; do :; done\n{write}\n"
+        "n=0; while [ $n -lt 100 ]; do sleep 0.1; n=$((n+1)); done\n"
+    )
+    program.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{program.parent}{os.pathsep}{os.environ['PATH']}")
+    return tmp_path / "dictation.wav"
+
+
+def test_stopping_before_the_microphone_opened_is_quick(tmp_path, monkeypatch) -> None:
+    path = _stuck_ffmpeg(tmp_path, monkeypatch, records=False)
+    recorder = AudioRecorder(AudioConfig())
+    recorder.start(path)
+    began = time.monotonic()
+    with pytest.raises(AudioError, match="empty"):
+        recorder.stop()  # it took 10 seconds, with the next press waiting behind it
+    assert time.monotonic() - began < 2
+    assert recorder.process is None
+
+
+def test_a_recording_still_opening_is_abandoned_at_once(tmp_path, monkeypatch) -> None:
+    path = _stuck_ffmpeg(tmp_path, monkeypatch, records=False)
+    recorder = AudioRecorder(AudioConfig(microphone="headset"))
+    recorder.start(path)
+    process = recorder.process
+    began = time.monotonic()
+    recorder.abandon()
+    assert time.monotonic() - began < 2
+    assert process.poll() is not None and recorder.process is None
+    recorder.abandon()  # nothing to do, and no error
+    recorder.start(path)  # the same recorder, and the same file, on another microphone
+    recorder.abandon()
+
+
+def test_the_built_in_microphone_is_found_among_others() -> None:
+    devices = [
+        {"value": "AirPods Pro", "label": "AirPods Pro", "transport": "bluetooth"},
+        {"value": "Desk", "label": "Desk microphone", "transport": "usb"},
+        {"value": "MacBook Pro Microphone", "label": "MacBook Pro Microphone"},
+    ]
+    assert audio.builtin_microphone(devices)["value"] == "MacBook Pro Microphone"
+    assert audio.builtin_microphone(devices[:2]) is None

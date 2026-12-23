@@ -15,11 +15,13 @@ the other carries on against silence (as the ffmpeg command's amix of two panned
 from __future__ import annotations
 
 import contextlib
+import functools
 import logging
 import os
 import struct
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -36,6 +38,8 @@ LOG = logging.getLogger(__name__)
 IDLE_SECONDS = 0.005
 # How long stop waits for a capture thread; a device that hangs must not hang the service.
 JOIN_SECONDS = 3.0
+# How long start waits for the microphone to open, as it does for the ffmpeg program.
+OPEN_SECONDS = 0.15
 UNKNOWN_SIZE = 0xFFFFFFFF  # what ffmpeg writes in the size fields until the file is closed
 
 
@@ -231,6 +235,60 @@ class DeviceSource:
         self._container.close()
 
 
+class LateSource:
+    """A source opened on a thread of its own: a headset's microphone can take seconds to open,
+    and the recording can be stopped, or given another microphone, meanwhile."""
+
+    def __init__(self, open_source: Callable[[], Source]) -> None:
+        self._source: Source | None = None
+        self._error: BaseException | None = None
+        self._closed = False
+        self._lock = threading.Lock()
+        self._ready = threading.Event()
+        threading.Thread(
+            target=self._open, args=(open_source,), name="talkies-microphone", daemon=True
+        ).start()
+
+    def _open(self, open_source: Callable[[], Source]) -> None:
+        source = None
+        try:
+            source = open_source()
+        except BaseException as exc:  # noqa: BLE001 - raised where it is waited for, or read
+            self._error = exc
+        with self._lock:
+            late, self._source = (source, None) if self._closed else (None, source)
+        self._ready.set()
+        if late is not None:
+            late.close()  # nobody waited for it
+
+    def opened(self, seconds: float | None) -> bool:
+        """Wait up to ``seconds`` (None: as long as it takes); raises what the opening raised."""
+
+        ready = self._ready.wait(seconds)
+        if self._error is not None:
+            raise self._error
+        return ready
+
+    def read(self) -> bytes | None:
+        if not self.opened(0.05):
+            return b""
+        with self._lock:
+            source = self._source
+        return source.read() if source is not None else None
+
+    def flush(self) -> bytes:
+        with self._lock:
+            source = self._source
+        return source.flush() if source is not None else b""
+
+    def close(self) -> None:
+        with self._lock:
+            self._closed = True
+            source, self._source = self._source, None
+        if source is not None:
+            source.close()
+
+
 class PipeSource:
     """The tap helper's output: 16 kHz mono s16le on a pipe, resampled if the WAV isn't.
 
@@ -297,7 +355,6 @@ class Capture:
         # The inputs that ended before the recording was stopped (unplugged, failed), in the
         # order they ended: {"input": "microphone" | "call", "at": ISO time, "error": str | None}.
         self.endings: list[dict[str, Any]] = []
-        self.first_audio_at: float | None = None  # time.monotonic() of the first audio
         self._stop = threading.Event()
         self._threads = [
             threading.Thread(target=self._run, args=(index, source), daemon=True)
@@ -321,8 +378,6 @@ class Capture:
                 if not pcm:
                     time.sleep(IDLE_SECONDS)
                     continue
-                if self.first_audio_at is None:
-                    self.first_audio_at = time.monotonic()
                 self.mixer.push(index, pcm)
             self.mixer.push(index, source.flush())
         except Exception as exc:  # noqa: BLE001 - a device that fails ends its side only
@@ -380,13 +435,18 @@ class PyAVRecorder(AudioRecorder):
         channels = 2 if monitor else self.config.channels
         sources: list[Source] = []
         try:
-            sources.append(
-                DeviceSource(
+            microphone = LateSource(
+                functools.partial(
+                    DeviceSource,
                     self.config.microphone,
                     sample_rate=rate,
                     channels=1 if monitor else channels,
                 )
             )
+            sources.append(microphone)
+            # A device that isn't there says so at once. A meeting waits for its microphone, so
+            # that both sides of the call begin together.
+            microphone.opened(None if monitor else OPEN_SECONDS)
             if monitor == SYSTEM_AUDIO_PIPE:
                 if tap is None or tap.stdout is None:
                     raise AudioError("The system audio helper has no output")
@@ -409,6 +469,15 @@ class PyAVRecorder(AudioRecorder):
 
     def _note_ending(self, name: str, error: str | None) -> None:
         """Nothing: Capture notes every input that ends, the tap helper's pipe included."""
+
+    def abandon(self) -> None:
+        capture = self.process
+        if capture is None:
+            return
+        capture.stop(before_join=self._stop_tap)
+        self.process = None
+        self.destination = None
+        self.monitor = None
 
     def stop(self) -> Path:
         if self.process is None or self.destination is None:
