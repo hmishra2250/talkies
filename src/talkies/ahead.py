@@ -91,9 +91,13 @@ class AheadTranscript(LiveTranscript):
             return  # nothing said yet
         speech_end = (int(loud[-1]) + 1) * self._frame
         ahead = self._heard_ahead
-        if ahead is not None and ahead.start == self._pending_start:
-            if speech_end <= ahead.count and self._still_quiet(pending, ahead):
-                return  # nothing said since
+        if (
+            ahead is not None
+            and ahead.start == self._pending_start
+            and speech_end <= ahead.count
+            and self._still_quiet(pending, ahead)
+        ):
+            return  # nothing said since
         if not self._ready() or self._stop.is_set():
             return
         chunk, start = pending, self._pending_start
