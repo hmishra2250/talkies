@@ -51,6 +51,13 @@ def speech_seconds(mono: Any) -> float:
         return 0.0
 
 
+class _Over(Exception):
+    """No time is left for another pass, or nobody waits for it any more."""
+
+    found: Results = []  # what a way had found by then ...
+    left: Any = None  # ... and the audio it had not come to
+
+
 def _later(transcribe: SegmentTranscriber, mono: Any) -> Results:
     """The same audio after half a second of silence: other frames, other levels."""
 
@@ -74,7 +81,12 @@ def _in_two(transcribe: SegmentTranscriber, mono: Any) -> Results:
     cut = first + int(np.argmin(energy)) * step + step // 2
     after = cut / RATE
     found = [tuple(result[:3]) for result in transcribe(mono[:cut])]
-    return found + [(a + after, b + after, text) for a, b, text, *_ in transcribe(mono[cut:])]
+    try:
+        rest = transcribe(mono[cut:])
+    except _Over as over:
+        over.found, over.left = found, mono[cut:]
+        raise
+    return found + [(a + after, b + after, text) for a, b, text, *_ in rest]
 
 
 # In this order, by how many of the words each brought back in the few recordings of this kind there
@@ -83,10 +95,6 @@ WAYS: tuple[tuple[str, Callable[[SegmentTranscriber, Any], Results]], ...] = (
     ("later", _later),
     ("in two", _in_two),
 )
-
-
-class _Over(Exception):
-    """No time is left for another pass, or nobody waits for it any more."""
 
 
 class Tries:
@@ -125,10 +133,13 @@ class Tries:
                 self._left -= time.monotonic() - began
 
         best: tuple[str, Results] | None = None
+        missed = 0.0  # seconds of speech in audio that ``best`` had not come to
         for name, way in WAYS:
             try:
                 found = way(limited, mono)
-            except _Over:
+            except _Over as over:
+                if _words(over.found) > (_words(best[1]) if best else 0):
+                    best, missed = (name, over.found), speech_seconds(over.left)
                 break
             except Exception:  # noqa: BLE001 - the next way may do
                 LOG.warning("The try %r failed for speech without words", name, exc_info=True)
@@ -137,13 +148,13 @@ class Tries:
                 best = name, found
             if _words(found) >= THIN * speech:
                 break
+        self.unheard += missed if best else speech
         if best is None:
-            self.unheard += speech
             LOG.warning("No words for %.1f s of speech, whichever way it was tried", speech)
         else:
             LOG.info(
-                "No words for %.1f s of speech at first; the try %r found %d",
-                *(speech, best[0], _words(best[1])),
+                "No words for %.1f s of speech at first; the try %r found %d (%.1f s not tried)",
+                *(speech, best[0], _words(best[1]), missed),
             )
         return best
 
@@ -163,7 +174,8 @@ class Tries:
         again = self.again(samples, mono) if samples is not None else None
         if again is not None:
             text = " ".join(str(result[2]).strip() for result in again[1])
-            return text, {"second_try": again[0]}
+            hole = {"seconds_without_words": round(self.unheard, 1)} if self.unheard else {}
+            return text, {"second_try": again[0], **hole}
         if self.unheard or speech_seconds(mono) >= ENOUGH:
             return "", {"speech_without_words": True}
         return None

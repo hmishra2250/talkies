@@ -172,6 +172,25 @@ def test_all_the_tries_for_a_recording_share_a_limit(monkeypatch) -> None:
     assert tries.unheard == pytest.approx(8.0)
 
 
+def test_the_first_half_is_kept_when_the_time_runs_out(monkeypatch) -> None:
+    """At 2.6 s a pass "later" and the first half fill the limit; the second half isn't begun."""
+
+    now = [0.0]
+    monkeypatch.setattr(second_try.time, "monotonic", lambda: now[0])
+
+    class Slow(Skips):
+        def transcribe_samples(self, mono):
+            now[0] += 2.6
+            return super().transcribe_samples(mono)
+
+    engine = Slow(lambda seconds: seconds < 3)
+    tries = second_try.Tries(engine)
+    sound = np.concatenate((tone(2.4), silence(0.2), tone(2.4)))
+    assert heard(engine, sound, tries) == [(0.6, 1.0, "found it")]
+    assert len(engine.given) == 3
+    assert tries.unheard == pytest.approx(2.5, abs=0.1)  # the other half
+
+
 def test_a_dictation_without_words_is_not_tried_twice(tmp_path, monkeypatch) -> None:
     engine = Skips()
     engine.transcribe = lambda _path: pytest.fail("the file is the piece already tried")
