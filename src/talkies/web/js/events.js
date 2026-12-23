@@ -708,6 +708,8 @@ function onInput(event) {
   } else if (kind === "dict-query") {
     S.dictQuery = event.target.value;
     updateDictionary();
+  } else if (kind === "due-day") {
+    sayDay(event.target);
   } else if (kind === "misspelled-name") {
     event.target.form.querySelector('[type="submit"]').innerHTML = alwaysWrite(event.target.value);
   } else if (kind === "mt-find") {

@@ -4713,7 +4713,7 @@ class TalkiesService:
             if self.panel.key:
                 reserved[KEY_NAME] = f"Control+Super+{self.panel.key}"
             if agent_key := self.agent_letter():
-                reserved["Go to the agent that waits"] = f"Control+Super+{agent_key}"
+                reserved["Go to a waiting agent"] = f"Control+Super+{agent_key}"
             for command, binding in reserved.items():
                 taken[command if command not in taken else f"{command} (Talkies)"] = binding
             known = mac_knows_key

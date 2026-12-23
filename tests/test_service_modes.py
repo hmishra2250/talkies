@@ -563,7 +563,7 @@ def test_a_shortcut_from_before_the_agents_key_keeps_working(talkies, monkeypatc
     talkies.config.modes = {}
     assert talkies.agent_letter() == "j"
     refused = _set(talkies, "Mine", key="Control+Super+j")
-    assert not refused["ok"] and "Go to the agent that waits" in refused["error"]
+    assert not refused["ok"] and "Go to a waiting agent" in refused["error"]
 
 
 def test_a_modes_shortcut_held_dictates_and_tapped_picks(monkeypatch) -> None:

@@ -33,7 +33,7 @@ function appKeys(binding) {
     calls.push(
       ["Live panel", "Shows or hides the live transcript and the meeting’s chat over the call", command("L")],
       ["Paste the meeting so far", "What was said until now, into whatever app you’re in", command("M")],
-      ...(S.hotkey?.agent_key ? [["Go to the agent that waits", "The coding agent’s terminal that has waited longest, then the next, then back. Answer with “press enter” and you’re taken back", command(S.hotkey.agent_key)]] : []),
+      ...(S.hotkey?.agent_key ? [["Go to a waiting agent", "The coding agent that has waited longest, then the next. Say “press enter” to answer, and you are back", command(S.hotkey.agent_key)]] : []),
     );
   } else {
     talk.push(

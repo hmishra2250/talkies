@@ -84,7 +84,8 @@ function todoChoice(action, label, options, current) {
 
 function mountTodos() {
   S.dueOpen = "";
-  nodes.page.innerHTML = '<div data-region="todo-head"></div><div data-region="todo-list"></div>';
+  S.dueOther = false;
+  nodes.page.innerHTML = '<div data-region="todo-head"></div><div data-region="todo-list"></div><div data-region="todo-decided"></div>';
 }
 
 // Whose they are (window_proof.py): only a to-do whose write-up names somebody is one's own.
@@ -121,6 +122,7 @@ function updateTodos() {
   const none = `<div class="grp"><p class="empty">${done ? "Nothing ticked as done" : "Nothing left open"}.</p></div>`;
   // Yours beside what you wait for; one group alone takes the width.
   paint("todo-list", due || groups.length ? `<div class="memory${groups.length > 1 ? " cols-2" : ""}">${due}${groups.join("")}</div>${keys}` : none);
+  paint("todo-decided", done ? "" : decidedLately());
 }
 
 // Another part of the list: what was ticked in the last one goes to where it now belongs.

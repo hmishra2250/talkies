@@ -25,7 +25,7 @@ function insightsPage() {
     ${data.words ? wordsChart(data) : ""}
     <div class="two">
       <div><div class="sh"><h2>Where you dictate</h2></div>${appRows(data)}</div>
-      <div><div class="sh"><h2>Was it written?</h2></div>${writtenRows(data)}${sinceRows()}</div>
+      <div><div class="sh"><h2>Written or not</h2></div>${writtenRows(data)}${sinceRows()}</div>
     </div>
     ${data.words ? `<div class="grp ins-speed">${optionRows(S.settings?.options || {}, ["typing_wpm"]).join("")}</div>` : ""}
     <p class="note">Counted on ${where()} from your dictations and voice notes. Meetings aren’t counted.${data.words ? ' <button type="button" class="link" data-page-link="year">Your year as a picture</button>' : ""}</p>`;

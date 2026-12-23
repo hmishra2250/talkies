@@ -124,11 +124,22 @@ shows a static waveform.
 - **Home's headline**: the one most pressing thing, of a recording under way, the next meeting, how
   many things are due or left to do, or that nothing is. Under it, what the numbers count. When
   nothing waits, the space stays empty.
+- **Home is one headline and two lists**: what is still to do, and the last dictations. The two
+  recordings to start stand beside the headline with the talk key. What needs a look or is offered
+  is one card of quiet lines, their marks in one column and their words in the next (`homeRows()`).
+  A dictation's number is always there and copies it; the word "Copy" comes with the pointer or the
+  keyboard. The question box is there only with a model to ask. What was decided is in To-dos.
+- **How to dictate** is Home's headline for the first 20 dictations, with the whole of it in order:
+  click where the words should go, hold, talk, let go; and, once there is one, what to do about a
+  word that came out wrong.
+- **A day is said in words** ("Sat, Jan 16"), on the button that sets it too: the system's date box
+  only takes a day further off. A search field's × is drawn in the window's ink.
+- **Headings** of 20px and more are in `--f-disp`, all of them.
 - **A to-do's day** (`due.js`): first in the line under its words, "Due today · Weekly sync, Tuesday",
   in full ink and `--ui-strong` when it is due or late, medium and quiet before that. Never red,
   and never a badge: what is late is said in words, and stands first.
-- **A box that can't work** is one line saying what it needs and one button that starts the fix, once
-  per page (`needModel()` in `answerers.js`).
+- **A box that can't work** is one line saying what it needs and one button that starts the fix, on
+  the page it belongs to and never on Home, once per page (`needModel()` in `answerers.js`).
 - **Toolbar** (sticky, blurred): search with a `/` hint key, segmented status filter with counts
   (Cancelled and Failed hide at zero), refresh.
 - **Timeline entry**: time gutter (mode label only for notes and meetings) | serif text, then a

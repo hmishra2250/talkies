@@ -745,7 +745,7 @@ await H.advance(0);
 const html = nodes.page.innerHTML;
 return {
   step: step(),
-  first: html.indexOf("home-fix") < html.indexOf("home-acts"),
+  first: html.indexOf("home-fix") < html.indexOf("home-memory"),
   status: S.status,
 };
 """,
@@ -753,7 +753,7 @@ return {
     assert "Download the speech model" in result["step"]
     assert "Parakeet v3, 2.5 GB. It stays on this Mac" in result["step"]
     assert 'data-action="model-download"' in result["step"] and ">Download<" in result["step"]
-    assert result["first"]  # above everything there is to start: nothing is transcribed without it
+    assert result["first"]  # above both lists: nothing is transcribed without it
     assert result["status"] == {
         "state": "busy",
         "title": "Almost ready",

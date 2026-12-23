@@ -5,6 +5,7 @@
    day is set or taken away in a strip under the to-do, opened with its calendar or D. */
 
 S.dueOpen = ""; // the to-do whose strip is open (todoKey)
+S.dueOther = false; // and in it the box for a day further off
 
 const dueNow = (item) => ["today", "late"].includes(item.due?.when);
 
@@ -40,11 +41,32 @@ function dueChoices(now = new Date()) {
   return days.filter(([day], i) => days.findIndex(([one]) => one === day) === i).sort((a, b) => a[0].localeCompare(b[0]));
 }
 
+// A day in words, "Sat, Jan 9": the strip says every day so, and the date box only takes one.
+const dueDay = (day) => parseDay(day).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short", ...(day.slice(0, 4) === isoDay(new Date()).slice(0, 4) ? {} : { year: "numeric" }) });
+
 function dueStrip(item) {
   const set = item.due?.day || "";
-  const chips = dueChoices().map(([day, name]) => `<button type="button" class="chip" data-action="due-set" data-day="${day}" data-focus="due-day-${day}" aria-pressed="${day === set}">${name}</button>`);
+  const days = dueChoices();
+  if (set && !days.some(([day]) => day === set)) days.push([set, dueDay(set)]);
+  const chips = days.map(([day, name]) => `<button type="button" class="chip" data-action="due-set" data-day="${day}" data-focus="due-day-${day}" aria-pressed="${day === set}">${name}</button>`);
+  const other = S.dueOther
+    ? `<span class="due-on"><input type="date" class="field" name="day" data-input="due-day" aria-label="Another day"><button type="submit" class="btn" disabled>Set</button></span>`
+    : '<button type="button" class="chip" data-action="due-other" data-focus="due-other">Another day…</button>';
   const none = item.due ? '<button type="button" class="link" data-action="due-set" data-day="" data-focus="due-none">No day</button>' : "";
-  return `<form class="due-set" data-form="todo-due" aria-label="When it is due">${chips.join("")}<span class="due-on"><input type="date" class="field" name="day" value="${esc(set)}" aria-label="Another day"><button type="submit" class="btn">Set</button></span>${none}</form>`;
+  return `<form class="due-set" data-form="todo-due" aria-label="When it is due">${chips.join("")}${other}${none}</form>`;
+}
+
+function otherDay() {
+  S.dueOther = true;
+  updatePage();
+  nodes.page.querySelector(".due-set .field")?.focus();
+}
+
+// The day typed or picked, read back in words on the button that sets it.
+function sayDay(field) {
+  const button = field.form.querySelector('[type="submit"]');
+  button.disabled = !field.value;
+  button.textContent = field.value ? `Set ${dueDay(field.value)}` : "Set";
 }
 
 const dueItem = () => (S.todos.items || []).find((item) => todoKey(item) === S.dueOpen);
@@ -55,6 +77,7 @@ function focusDue(name) {
 
 function openDue(key) {
   S.dueOpen = S.dueOpen === key ? "" : key;
+  S.dueOther = false;
   updatePage();
   if (S.dueOpen) nodes.page.querySelector(".due-set .chip")?.focus();
   else focusDue(`due-${key}`);
@@ -93,6 +116,7 @@ async function setDue(day) {
 
 Object.assign(PROOF_ACTIONS, {
   "due-open": (button) => openDue(button.dataset.key),
+  "due-other": otherDay,
   "due-set": (button) => setDue(button.dataset.day),
 });
 
@@ -140,8 +164,9 @@ function waitingHead() {
   else if (late) big = `${things(late)} ${late === 1 ? "is" : "are"} late`;
   else if (yours) big = `${things(yours)} to do`;
   else if (lost) big = `${things(lost)} waiting`;
-  const own = yours > today + late && today + late ? `You have ${fmt(yours)} open to-dos.` : "";
-  const everybody = yours && all > yours ? `With everybody’s there are ${fmt(all)}.` : "";
-  const lead = [own, everybody].filter(Boolean).join(" ");
+  // "You have 5 open to-dos, 9 with everybody’s."
+  const own = yours > today + late && today + late ? `You have ${fmt(yours)} open ${plural(yours, "to-do")}` : "";
+  const everybody = yours && all > yours ? `${fmt(all)} ${own ? "" : "are open "}with everybody’s` : "";
+  const lead = own || everybody ? `${[own, everybody].filter(Boolean).join(", ")}.` : "";
   return `<h2 class="big">${big}</h2>${lead ? `<p class="lead">${lead}</p>` : ""}`;
 }

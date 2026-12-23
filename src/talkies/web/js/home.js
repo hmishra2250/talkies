@@ -68,7 +68,8 @@ function updatePage() {
 /* Home: what is waiting for you, then what you said last, then a question. The one big line is the
    most pressing thing: a recording under way, the next meeting, how much is waiting, or that
    nothing is. How to dictate is that line until you have done it a few times, and small beside it
-   from then on. A new Talkies shows its setup here instead (setup.js). */
+   from then on, with the two recordings to start. What needs a look, or is offered, is one card of
+   quiet lines (homeRows). A new Talkies shows its setup here instead (setup.js). */
 
 const LEARNED = 20; // dictations, after which the talk key needs no headline
 const HOME_TODOS = 5; // shown beside
@@ -81,13 +82,11 @@ function mountHome() {
   }
   leaveSetup();
   S.tip = ""; // it was seen, and Home is opened afresh
-  nodes.page.innerHTML = `<div data-region="home-top"></div>
+  nodes.page.innerHTML = `<div class="head home-head"><div data-region="home-top"></div><div class="home-do"><span data-region="home-talk"></span><span class="acts" data-region="home-acts"></span></div></div>
+    <div data-region="home-next"></div>
     <div data-region="home-fix"></div>
-    <div data-region="home-tip"></div>
-    <div data-region="home-year"></div>
     <div class="home-two"><div data-region="home-memory"></div><div data-region="home-recent"></div></div>
-    <div class="grp starts"><span class="starts-q" data-region="home-ask"></span><span class="starts-b" data-region="home-acts"></span></div>
-    <div data-region="home-decided"></div>
+    <div data-region="home-ask"></div>
     <div class="home-foot"><div data-region="home-words"></div><div data-region="home-left"></div></div>`;
 }
 
@@ -104,22 +103,22 @@ function updateHome() {
     return;
   }
   paint("home-top", homeTop());
-  paint("home-fix", homeFix());
-  paint("home-tip", homeTip());
-  paint("home-year", homeYear());
+  paint("home-talk", leading() === "talk" ? "" : talkSmall());
   paint("home-acts", homeActs());
-  paintAsk("home-ask", S.recall?.latest ? HOME_ASK : "");
+  paint("home-next", leading() === "talk" && S.recall?.next ? `<div class="grp pad next">${nextMeeting(S.recall.next, "h3")}</div>` : "");
+  paint("home-fix", homeRows());
+  paintAsk();
   paint("home-memory", homeMemory());
   paint("home-recent", homeRecent());
-  paint("home-decided", homeDecided());
   paint("home-words", homeWords());
   paint("home-left", leftLine()); // what left this computer (ledger.js)
 }
 
-// The question's box with what was typed in it, or, when nobody can answer, how to change that.
-function paintAsk(name, box) {
-  const before = region(name)?.innerHTML;
-  const field = paint(name, box && nobodyAnswers() ? needModel() : box);
+// The question's box with what was typed in it: only where there is a meeting to ask about and a
+// model to ask. How to get one is said on the Meetings page.
+function paintAsk() {
+  const before = region("home-ask")?.innerHTML;
+  const field = paint("home-ask", S.recall?.latest && !nobodyAnswers() ? HOME_ASK : "");
   const input = field?.querySelector('[data-input="ask-meetings"]');
   if (input && before !== field.innerHTML) input.value = S.askMtg.question;
 }
@@ -131,19 +130,19 @@ const yoursOpen = () => Number(S.recall?.yours ?? (S.recall?.actions || []).filt
 
 const SPELLED = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten"];
 
-function homeTop() {
-  const service = S.service || {};
-  const mode = service.state === "recording" ? service.mode : "";
-  if (mode === "meeting" || mode === "note") return homeHead(recordingNow(mode));
-  if (!learned()) return `${talkBig()}${S.recall?.next ? `<div class="grp pad next">${nextMeeting(S.recall.next, "h3")}</div>` : ""}`;
-  if (S.recall?.next) return homeHead(nextMeeting(S.recall.next));
-  if (!S.recall) return homeHead(""); // not known yet, so nothing is claimed
-  return homeHead(waitingHead()); // due.js
+// What leads: a recording under way, how to dictate until it is learned, or what waits.
+function leading() {
+  const { state, mode } = S.service || {};
+  if (state === "recording" && ["meeting", "note"].includes(mode)) return "recording";
+  return learned() ? "waiting" : "talk";
 }
 
-// What leads, with the talk key small beside it.
-function homeHead(html) {
-  return `<div class="head home-head"><div>${html}</div>${talkSmall()}</div>`;
+function homeTop() {
+  const leads = leading();
+  if (leads === "recording") return recordingNow(S.service.mode);
+  if (leads === "talk") return talkBig();
+  if (S.recall?.next) return nextMeeting(S.recall.next);
+  return S.recall ? waitingHead() : ""; // due.js; not known yet, so nothing is claimed
 }
 
 function talkSmall() {
@@ -217,16 +216,18 @@ async function pollHome() {
   if (S.page === "home") updatePage();
 }
 
-// Until it is learned the page's one big line is how to dictate, with the key itself in it.
+// Until it is learned the page's one big line is how to dictate, with the key itself in it, and
+// under it the whole of it in order: where the words go, when to stop, and when one came out wrong.
+const putRight = () => (Number(S.stats?.by_mode?.dictation || 0) ? '<p class="lead">A word came out wrong? Open the dictation in <button type="button" class="link" data-page-link="history">History</button> and press Fix a word: Talkies then offers to remember it.</p>' : "");
 function talkBig() {
   const talk = S.setup?.talk_key;
   if (talk && talk.on === false) {
     return mac()
       ? `<h2 class="big">Dictate from the menu bar</h2><p class="lead">The talk key is off. Turn it on under Keys in <button type="button" class="link" data-page-link="settings" data-setting="hold_hotkey">${pageLabel("settings")}</button>.</p>`
-      : `<h2 class="big">Press ${bigCaps(["Ctrl", "Super", "Space"])} and talk</h2><p class="lead">Press it again to stop, and your words are pasted at your cursor.</p>`;
+      : `<h2 class="big">Press ${bigCaps(["Ctrl", "Super", "Space"])} and talk</h2><p class="lead">Click where the words should go first. Press it again to stop, and they are written there.</p>${putRight()}`;
   }
-  const handsFree = mac() ? "Add space to go hands-free." : "Press it twice to go hands-free.";
-  return `<h2 class="big">Hold ${talkCaps()} and talk</h2><p class="lead">Let go to paste at your cursor. ${handsFree}</p>`;
+  const handsFree = mac() ? "To talk without holding it, add space." : "To talk without holding it, press it twice.";
+  return `<h2 class="big">Hold ${talkCaps()} and talk</h2><p class="lead">Click where the words should go first. Let go when you have finished, and they are written there. ${handsFree}</p>${putRight()}`;
 }
 
 function bigCaps(labels) {
@@ -240,6 +241,16 @@ function talkCaps() {
   return bigCaps(binding.split("+").filter(Boolean).map(keyLabel));
 }
 
+// One quiet line: its mark, what it is, a few words more, and what can be done.
+function homeRow(mark, title, detail, acts) {
+  return `<div class="row"><span class="row-i" aria-hidden="true">${mark}</span><span class="step"><span>${title}</span>${detail ? `<span class="s">${detail}</span>` : ""}</span><span class="acts">${acts}</span></div>`;
+}
+
+function homeRows() {
+  const rows = `${homeFix()}${homeTip()}${homeYear()}`;
+  return rows ? `<div class="grp todo fix">${rows}</div>` : "";
+}
+
 // What went wrong, each with its one way out.
 function homeFix() {
   const service = S.service || {};
@@ -249,11 +260,11 @@ function homeFix() {
   const needed = (S.setup?.access || []).filter((item) => item.state === "needed");
   // On a Mac the banner above the page says so already.
   if (needed.length && !service.permissions) {
-    rows.push(`<div class="row"><span class="tick" aria-hidden="true"></span><span class="step"><span>${needed.some((item) => item.key === "keyboards") ? "Talkies can’t hear the talk key yet" : "Talkies can’t paste into other apps yet"}</span></span><button type="button" class="btn" data-action="setup-open" data-step="access">Put it right</button></div>`);
+    rows.push(homeRow('<span class="tick"></span>', needed.some((item) => item.key === "keyboards") ? "Talkies can’t hear the talk key yet" : "Talkies can’t paste into other apps yet", "", '<button type="button" class="btn" data-action="setup-open" data-step="access">Put it right</button>'));
   }
   const lost = S.recall?.to_retry;
   if (lost?.count) rows.push(lostRow(lost));
-  return rows.length ? `<div class="grp todo fix">${rows.join("")}</div>` : "";
+  return rows.join("");
 }
 
 // A recording that no words came of: its sound is there, so it can be tried again.
@@ -264,11 +275,11 @@ function lostRow(lost) {
   const where = lost.app_name && lost.mode === "dictation" ? `, in ${lost.app_name}` : "";
   const detail = many
     ? `The sound of all of them is kept. The latest is from ${shortWhen(lost.created_at)}${where}.`
-    : `Its sound is kept: ${lost.seconds ? `${fmtSeconds(lost.seconds)} ` : ""}from ${whenLong(lost.created_at).replace(/^(Today|Yesterday)/, (word) => word.toLowerCase())}${where}.`;
+    : `Its sound is kept: ${lost.seconds ? `${fmtSeconds(lost.seconds)}, ` : ""}${whenLong(lost.created_at).replace(/^(Today|Yesterday)/, (word) => word.toLowerCase())}${where}.`;
   const act = many
     ? '<button type="button" class="btn" data-action="home-lost">See them</button>'
-    : `<span class="acts"><button type="button" class="btn" data-action="home-listen" data-id="${lost.id}">Listen</button><button type="button" class="btn" data-action="home-retry" data-id="${lost.id}"${S.busy.has(lost.id) ? " disabled" : ""}>${S.busy.has(lost.id) ? "Writing it…" : "Try again"}</button></span>`;
-  return `<div class="row"><span class="lost-dot" aria-hidden="true"></span><span class="step"><span>${esc(title)}</span><span class="s">${esc(detail)}</span></span>${act}</div>`;
+    : `<button type="button" class="btn" data-action="home-listen" data-id="${lost.id}">Listen</button><button type="button" class="btn" data-action="home-retry" data-id="${lost.id}"${S.busy.has(lost.id) ? " disabled" : ""}>${S.busy.has(lost.id) ? "Writing it…" : "Try again"}</button>`;
+  return homeRow('<i class="lost-dot"></i>', esc(title), esc(detail), act);
 }
 
 async function retryLost(id) {
@@ -291,11 +302,10 @@ function homeActs() {
   const recording = service.state === "recording";
   if (recording && ["meeting", "note"].includes(service.mode)) return ""; // said in the big line, with its Stop
   const off = S.offline || recording || service.busy ? " disabled" : "";
-  const keys = noteKeys();
-  return `<button type="button" class="btn" data-action="mtg-start"${off}>${svg("people")}Record a meeting</button><span class="with-keys"><button type="button" class="btn" data-action="note-start"${off}>${svg("note")}Record a voice note</button>${keys ? `<span class="keys">${caps(keys, !mac())}</span>` : ""}</span>`;
+  return `<button type="button" class="btn" data-action="mtg-start"${off}>${svg("people")}Record a meeting</button><button type="button" class="btn" data-action="note-start"${off}>${svg("note")}Record a voice note${caps(noteKeys(), !mac())}</button>`;
 }
 
-const HOME_ASK = `<form class="askq" data-form="home-ask"><input class="field" name="question" data-input="ask-meetings" maxlength="500" placeholder="Ask your meetings a question" aria-label="Ask your meetings a question" autocomplete="off" spellcheck="true"><kbd class="k in" aria-hidden="true">/</kbd><button type="submit" class="btn">Ask</button></form>`;
+const HOME_ASK = `<form class="askq" data-form="home-ask"><input class="field" name="question" data-input="ask-meetings" maxlength="500" placeholder="Ask your meetings a question" aria-label="Ask your meetings a question" autocomplete="off" spellcheck="true"><kbd class="in" aria-hidden="true">/</kbd><button type="submit" class="btn">Ask</button></form>`;
 
 // Asked on the Meetings page, which says who answers. Only a model on this computer is asked
 // straight away: with a cloud one, that page says what would be sent, and waits for its button.
@@ -348,13 +358,13 @@ function homeMemory() {
   return `<div class="sh"><h2>${mine ? "Still to do" : "Still open, whoever does it"}</h2>${more}</div><div class="memory"><ul class="grp">${rows.join("")}</ul></div>`;
 }
 
-// What the last meetings decided: nothing to do about it, so it comes last.
-function homeDecided() {
+// What the last meetings decided: nothing to do about it, so it comes last in To-dos.
+function decidedLately() {
   const rows = (S.recall?.decisions || [])
     .slice(0, 3)
     .map((item) => `<li class="mem">${memLine(item, item.text)}</li>`)
     .join("");
-  return rows ? `<div class="sh"><h2>Decided lately</h2></div><div class="memory decided"><ul class="grp">${rows}</ul></div>` : "";
+  return rows ? `<div class="memory decided"><div class="sh"><h2>Decided lately</h2></div><ul class="grp">${rows}</ul></div>` : "";
 }
 
 async function tickAction(box) {
@@ -384,7 +394,7 @@ function homeRecent() {
     const day = dayLabel(item.created_at);
     const when = day === "Today" ? timeLabel(item.created_at) : day === "Yesterday" ? `yesterday at ${timeLabel(item.created_at)}` : whenLong(item.created_at);
     const done = homeCopied === item.id;
-    return `<li class="mem"><button type="button" class="mem-b" data-action="open-item" data-id="${item.id}"><span class="say">${esc(firstWords(text, 100))}</span><span class="app-n">${esc([appName(item), when].filter(Boolean).join(", "))}</span></button><button type="button" class="btn copy-b" data-action="home-copy" data-id="${item.id}" data-focus="home-copy-${i}" aria-label="${done ? "Copied" : `Copy: ${esc(text.slice(0, 80))}`}">${done ? `${svg("check")}Copied` : `Copy<kbd>${i + 1}</kbd>`}</button></li>`;
+    return `<li class="mem"><button type="button" class="mem-b" data-action="open-item" data-id="${item.id}"><span class="say">${esc(firstWords(text, 100))}</span><span class="app-n">${esc([appName(item), when].filter(Boolean).join(", "))}</span></button><button type="button" class="btn copy-b${done ? " done" : ""}" data-action="home-copy" data-id="${item.id}" data-focus="home-copy-${i}" aria-label="${done ? "Copied" : `Copy: ${esc(text.slice(0, 80))}`}">${done ? `${svg("check")}Copied` : `<span>Copy</span><kbd>${i + 1}</kbd>`}</button></li>`;
   });
   return `<div class="sh"><h2>Last dictations</h2><span class="sh-links"><button type="button" class="link" data-page-link="day">Your day</button><button type="button" class="link" data-page-link="history">Show all</button></span></div><div class="memory said"><ul class="grp">${rows.join("")}</ul></div>`;
 }
@@ -462,7 +472,7 @@ function homeTip() {
     S.tip = "shown";
   }
   if (S.tip !== "shown") return "";
-  return `<div class="grp todo fix tip"><div class="row"><span class="step"><span>You don’t have to know the sentence before you start. Say it badly; it’s tidied.</span></span><span class="acts"><button type="button" class="btn" data-action="home-tip">Got it</button></span></div></div>`;
+  return homeRow(svg("info"), "You don’t have to know the sentence before you start.", "Say it badly; it’s tidied.", '<button type="button" class="btn" data-action="home-tip">Got it</button>');
 }
 
 /* The year as a picture (year.js), offered while people look back: from December 20 to January 10,
@@ -480,7 +490,7 @@ function homeYear() {
   const year = yearOffered();
   if (!year || Number(S.stats?.total_words || 0) < YEAR_WORDS || keptChoice(YEAR_SEEN, 0) >= year) return "";
   const button = (see, words, look) => `<button type="button" class="btn${look}" data-action="home-year" data-year="${year}" data-see="${see}">${words}</button>`;
-  return `<div class="grp todo fix"><div class="row"><span class="year-i" aria-hidden="true">${svg("chart")}</span><span class="step"><span>Your ${year} is ready</span><span class="s">Every day you talked, as one picture. It is made and kept on ${where()}.</span></span><span class="acts">${button("", "Not now", "")}${button("1", "See it", "")}</span></div></div>`;
+  return homeRow(svg("chart"), `Your ${year} is ready`, `Every day you talked, as one picture. It stays on ${where()}.`, `${button("", "Not now", "")}${button("1", "See it", "")}`);
 }
 
 function seeYear(year, see) {
@@ -570,7 +580,7 @@ function modelStep(service, ok) {
     action = `<button type="button" class="btn pri" data-action="model-download"${S.modelAsked ? " disabled" : ""}>Download</button>`;
   }
   const tone = download.state === "failed" && !ok ? " err" : "";
-  return `<div class="row model-step" data-region="model-step"><span class="tick${ok ? " done" : ""}" aria-label="${ok ? "Done" : "To do"}">${ok ? svg("check") : ""}</span><span class="step"><span>${better ? "Download the better speech model" : "Download the speech model"}</span><span class="s${tone}">${esc(detail)}</span>${extra}</span>${action}</div>`;
+  return `<div class="row model-step" data-region="model-step"><span class="row-i"><span class="tick${ok ? " done" : ""}" aria-label="${ok ? "Done" : "To do"}">${ok ? svg("check") : ""}</span></span><span class="step"><span>${better ? "Download the better speech model" : "Download the speech model"}</span><span class="s${tone}">${esc(detail)}</span>${extra}</span>${action}</div>`;
 }
 
 function megabytes(bytes) {

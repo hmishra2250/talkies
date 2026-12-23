@@ -67,25 +67,26 @@ How far you got is in `~/.local/state/talkies/setup.json`.
 Home leads with what is waiting for you. A meeting in your calendar within the hour comes first (if
 Talkies may read your calendar): when it is, with whom, one line worth knowing, such as "You owe
 Priya the runbook", and **Join and record** or **Record it** (`J`). Otherwise it says how many things
-wait, or that nothing does. Your talk key is beside it; for your first 20 dictations, how to use it
-is the headline instead. While a meeting or a voice note records, that leads, with **Stop and save**.
+wait, or that nothing does. Beside it are your talk key, **Record a meeting** and **Record a voice
+note**; for your first 20 dictations, how to use the key is the headline instead, with what to do
+when a word came out wrong. While a meeting or a voice note records, that leads, with **Stop and save**.
 
-A recording from the last week that wasn't written, though its sound is kept, has a row of its own
-with **Try again**. The number beside History in the sidebar counts the same ones, and is the only
+What needs a look or is offered is one card, a line each. A recording from the last week that wasn't
+written, though its sound is kept, is one of them, with **Try again**. The number beside History in the sidebar counts the same ones, and is the only
 number there.
 
-Below are your last four dictations. **Copy**, or the row's number on the keyboard, puts one on the
-clipboard. Then a box to ask your meetings a question (`/`), **Record a meeting** and **Record a
-voice note**. A local model answers at once; with a cloud one, the Meetings page first says what would be
-sent, and waits for its button. When nothing on your computer can answer, one line says so, and
-**Set it up** lists what Talkies found (Ollama, LM Studio, Claude Code, Codex), how each is now, and
-which of them send words out, and to whom.
+Below are your last four dictations, each with its number: pressing it, on the page or on the
+keyboard, copies that one. If a model can answer, a box to ask your meetings a question follows
+(`/`). A local model answers at once; with a cloud one, the Meetings page first says what would be
+sent, and waits for its button. When nothing on your computer can answer, the Meetings page says so,
+and **Set it up** there lists what Talkies found (Ollama, LM Studio, Claude Code, Codex), how each is
+now, and which of them send words out, and to whom.
 
-**Still to do** and **Decided lately** are the open action items and the decisions in your meetings'
-write-ups from the last 30 days. Your own come first: those that begin with "You", as write-ups call
+**Still to do** is the open action items in your meetings' write-ups from the last 30 days; the
+decisions are below the whole list, under **Decided lately**. Your own come first: those that begin with "You", as write-ups call
 whoever records, or with your name, if your calendar said which of the people invited you are.
 Choose one to open its meeting. Ticking an action item ticks it in that meeting's write-up, and in
-its Markdown note. Beside each is when it was said and by whom, "12:43 Priya": one press plays just
+its Markdown note; so does ticking it in the meeting's notes. Beside each is when it was said and by whom, "12:43 Priya": one press plays just
 that and shows the words (see [Hear where a line was said](#hear-where-a-line-was-said)).
 
 A to-do whose own words name a day says when it is **due**: "by Thursday", "before Friday's call",

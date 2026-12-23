@@ -107,3 +107,55 @@ def test_a_thing_has_one_name_wherever_it_is_said() -> None:
         *("New Voice Note", "Record meeting", "Record Meeting", "Not this one"),
     ):
         assert other not in said, other
+
+
+def test_home_says_how_to_talk_until_it_is_learned(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        """
+S.hotkey = { binding: "Fn" };
+const at = (dictation) => { S.stats = { by_mode: { dictation } }; return homeTop(); };
+return { none: at(0), few: at(4), many: at(400) };
+""",
+    )
+    for said in ("Click where the words should go first", "Let go when you have finished"):
+        assert said in result["none"] and said in result["few"] and said not in result["many"]
+    # What to do about a wrong word is said once there has been one to get wrong.
+    assert "came out wrong?" in result["few"] and "came out wrong?" not in result["none"]
+
+
+def test_home_puts_what_needs_a_look_in_one_card(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        """
+S.recall = { to_retry: { count: 1, id: 2, mode: "dictation", seconds: 41, app_name: "Mail",
+  created_at: new Date().toISOString() } };
+S.stats = { total_words: 9000, by_mode: { dictation: 400 } };
+yearOffered = () => 2026;
+return homeRows();
+""",
+    )
+    assert result.count('class="grp') == 1
+    assert result.count('class="row"') == result.count('class="row-i"') == 2
+
+
+def test_a_due_day_is_said_in_words(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        """
+const item = { meeting_id: 1, text: "Call", due: { day: "2031-01-16", when: "later" } };
+const strip = dueStrip(item);
+S.dueOther = true;
+const button = { disabled: true, textContent: "Set" };
+const field = { value: "2031-01-18", form: { querySelector: () => button } };
+sayDay(field);
+return { strip, other: dueStrip(item), button };
+""",
+    )
+    assert 'type="date"' not in result["strip"] and "Another day…" in result["strip"]
+    assert re.search(
+        r'data-day="2031-01-16"[^>]*aria-pressed="true">[^<]*Jan[^<]*2031', result["strip"]
+    )
+    assert 'type="date"' in result["other"]
+    assert re.fullmatch(r"Set .*Jan.*2031", result["button"]["textContent"])
+    assert result["button"]["disabled"] is False
