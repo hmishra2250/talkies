@@ -338,6 +338,34 @@ def test_only_the_file_that_was_checked_gets_the_name(github, monkeypatch, inste
     assert list(updater.updates_dir().iterdir()) == []
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="hdiutil is macOS's")
+def test_macos_opens_the_disk_image_while_the_download_is_still_held(
+    github, tmp_path, monkeypatch
+) -> None:
+    """The other tests replace ``mounted``. The image is made as scripts/package-macos.sh does."""
+
+    inside = tmp_path / "volume/Talkies.app"
+    inside.mkdir(parents=True)
+    (inside / "hello").write_text("from the image")
+    image = tmp_path / DMG
+    made = subprocess.run(
+        ["/usr/bin/hdiutil", "create", "-quiet", "-volname", "Talkies test", "-srcfolder"]
+        + [str(inside.parent), "-fs", "HFS+", "-format", "ULMO", str(image)],
+        check=False,
+    )
+    if made.returncode != 0:
+        pytest.skip("hdiutil couldn't make an image here")
+    seen: list[str] = []
+    monkeypatch.setattr(
+        updater, "verify_app", lambda app, *_args: seen.append((app / "hello").read_text())
+    )
+    github.publish(github.release(files={DMG: image.read_bytes()}))
+    found = updater.check(mac(), github.source, team=TEAM)
+    file = updater.download(found.release, mac(), github.source, team=TEAM)
+    assert seen == ["from the image"]
+    assert list(file.parent.iterdir()) == [file] and file.read_bytes() == image.read_bytes()
+
+
 def test_a_finished_file_stays_until_a_newer_one_is_in_its_place(github) -> None:
     """The user has been told where it is, and may be about to install it."""
 
