@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import functools
-import importlib.util
 import json
 import logging
 import os
@@ -624,22 +623,26 @@ class _ErrorWatch:
         return list(self.errors)
 
 
-RECORDERS = ("ffmpeg", "pyav")
+RECORDERS = ("ffmpeg", "pyav")  # those that can be chosen; "native" is automatic on a Mac
+RECORDER_NAMES = {
+    "native": "Talkies' microphone helper",
+    "pyav": "PyAV (in-process)",
+    "ffmpeg": "the ffmpeg program",
+}
 
 
 def recorder_kind(
     config: AudioConfig,
     *,
     environ: dict[str, str] | None = None,
-    which: callable = shutil.which,
     macos: bool | None = None,
 ) -> str:
-    """ffmpeg | pyav: which recorder records, chosen once when the service starts.
+    """native | ffmpeg | pyav: which recorder records, chosen once when the service starts.
 
-    TALKIES_RECORDER, else [audio] recorder, picks one outright (for testing either). "auto"
-    keeps the ffmpeg binary where there is one, so development installs record as before; on
-    a Mac without one (always so in the packaged app, which can't carry Homebrew's GPL build)
-    the FFmpeg libraries in PyAV's wheel record in-process instead.
+    TALKIES_RECORDER, else [audio] recorder, picks ffmpeg or PyAV outright. "auto" is the
+    ffmpeg program on Linux. On a Mac it is Talkies' own microphone helper (mic.py), with PyAV
+    where that can't be built: ffmpeg's avfoundation input loses 11 to 13% of all sound there
+    (native/mic.swift says how), so the program records only when it is chosen.
     """
 
     environ = os.environ if environ is None else environ
@@ -649,9 +652,7 @@ def recorder_kind(
         return choice
     if choice != "auto":
         LOG.warning("Unknown recorder %r; choosing one automatically", choice)
-    if which("ffmpeg") or not macos:
-        return "ffmpeg"
-    return "pyav" if importlib.util.find_spec("av") is not None else "ffmpeg"
+    return "native" if macos else "ffmpeg"
 
 
 def recorder_choices(
@@ -690,7 +691,13 @@ def _pyav_records(kind: str) -> bool:
 
 def make_recorder(config: AudioConfig) -> AudioRecorder:
     kind = recorder_kind(config)
-    LOG.info("Recording with %s", "PyAV (in-process)" if kind == "pyav" else "the ffmpeg binary")
+    LOG.info("Recording with %s", RECORDER_NAMES[kind])
+    if kind == "ffmpeg" and IS_MACOS:
+        LOG.warning("The ffmpeg program loses about a tenth of the microphone's sound on a Mac")
+    if kind == "native":
+        from .mic import NativeRecorder
+
+        return NativeRecorder(config)
     if kind == "pyav":
         from .capture import PyAVRecorder
 

@@ -4,7 +4,7 @@ Superwhisper's modes are its best-liked idea and setting them up its most dislik
 come ready here, and nobody has to open this page of the window:
 
 - **Everyday** is the cleanup, styles and rewrites chosen in Settings, exactly as before modes.
-- **Exact** writes the words as spoken but for "um" and "uh" (exact.py): no other filler taken
+- **Exact** writes the words as spoken but for "um" and "uh" (cleanup.EXACT): no other filler taken
   out, no correction applied, no style, snippet, rewrite or model. A spoken mark ("comma") is
   still written as the mark, and the user's own dictionary still corrects what was misheard.
 - **Polished** is the Polished cleanup level for one dictation.
@@ -23,13 +23,13 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass, field, fields, replace
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from . import languages
+from .cleanup import EXACT as EXACT_FIELDS
 from .cleanup import LEVEL_SWITCHES, CleanupProfile
 from .config import MODE_CHOICES, MODE_LISTS, MODE_SWITCHES, MODE_TEXTS, TEXTS
-from .exact import EXACT as EXACT_FIELDS
 from .injector import TERMINAL_APPS, TERMINAL_WINDOW_CLASSES
 from .text import APP_CATEGORIES
 from .wayland import WAYLAND_TERMINALS
@@ -107,6 +107,8 @@ class Mode:
             own["snippets"] = settings.snippets if own["snippets"] else {}
         if "styles" in own:
             own["styles"] = settings.styles if own["styles"] else None
+        if self.language:
+            own["language"] = self.language
         if self.instruction:
             # One rewrite at most: its own, not the app's in Settings nor Polished's.
             own.update(rewrite=(self.name, self.instruction), transforms={}, polish=False)
@@ -140,14 +142,12 @@ class Mode:
 
 
 def _exactly(settings: CleanupProfile) -> dict[str, Any]:
-    """What Exact changes of Settings' profile: exact.EXACT, and no snippets. Spoken marks and
-    the dictionary's spelling stay off for a user who has them off."""
+    """What Exact changes of Settings' profile: cleanup.EXACT. Spoken marks, numbers as digits
+    and the dictionary's spelling, which are on to begin with, stay off for a user who has them
+    off. Code said aloud is off to begin with, and on here whatever Settings says."""
 
-    names = {f.name for f in fields(CleanupProfile)}  # not yet code said aloud, nor project names
-    changes = {key: value for key, value in EXACT_FIELDS.items() if key in names}
-    for key in ("spoken_commands", "spell_vocabulary"):
-        changes[key] = changes[key] and getattr(settings, key)
-    return {**changes, "snippets": {}}
+    on_to_begin_with = ("spoken_commands", "spoken_numbers", "spell_vocabulary")
+    return EXACT_FIELDS | {key: getattr(settings, key) for key in on_to_begin_with}
 
 
 BUILT_IN: dict[str, Mode] = {

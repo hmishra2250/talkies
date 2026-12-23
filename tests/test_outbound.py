@@ -13,7 +13,7 @@ import sys
 import threading
 import time
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -144,11 +144,218 @@ def test_a_damaged_record_is_set_aside_and_a_new_one_says_since_when() -> None:
     ledger.path().write_bytes(b"not a database at all" * 100)
     outbound.begin()
     found = ledger.about()
-    assert found["set_aside"] and found["places"] == [] and found["since"]
+    assert found["because"] == "damaged" and found["places"] == [] and found["since"]
     assert [p.name for p in ledger.path().parent.glob("left.damaged-*")]
     with outbound.leave(SENT):
         pass
     assert len(ledger.trips()) == 1
+
+
+# Emptying it ------------------------------------------------------------------------------------
+
+
+def aged(days: float, who: str = "Slack", *, zone: timezone | None = None, **trip: Any) -> int:
+    """A line last added to ``days`` days ago."""
+
+    row = ledger.add(**{"kind": "sent", "who": who, "state": "done", **trip})
+    at = (datetime.now().astimezone(zone) - timedelta(days=days)).isoformat(timespec="seconds")
+    with ledger.connect() as db:
+        db.execute("UPDATE trips SET at = ?, until = ? WHERE id = ?", (at, at, row))
+    return row
+
+
+def begun(days: float) -> str:
+    since = (datetime.now().astimezone() - timedelta(days=days)).isoformat(timespec="seconds")
+    with ledger.connect() as db:
+        db.execute("UPDATE meta SET value = ? WHERE key = 'since'", (since,))
+    return since
+
+
+def kept() -> set[str]:
+    return {trip["who"] for trip in ledger.trips()}
+
+
+def test_clearing_takes_every_line_but_a_send_under_way() -> None:
+    ledger.path().parent.mkdir(parents=True, exist_ok=True)
+    aside = ledger.path().with_name("left.damaged-20261201-100000.sqlite3")
+    aside.write_bytes(b"what was left of it")
+    began = begun(20)
+    aged(5, "hooks.example.com", items=((7, "2026-12-01T10:00:00"),))
+    gone = subprocess.Popen([sys.executable, "-c", ""])
+    gone.wait()
+    cut_off = ledger.add(kind="sent", who="Notion")  # by a Talkies that stopped
+    with ledger.connect() as db:
+        db.execute("UPDATE trips SET pid = ? WHERE id = ?", (gone.pid, cut_off))
+    with outbound.leave(SENT):
+        outbound.clear()
+        assert states() == [("Slack", "send_to", "going")]
+    (trip,) = ledger.trips()
+    assert trip["state"] == "done" and trip["items"] == [{"id": 3, "made": "2026-12-01T10:00:00"}]
+    found = outbound.summary()
+    assert found["because"] == "cleared" and found["since"] > began and found["left"] == 1
+    assert not aside.exists()
+    # Gone from the file as well, not only from the list.
+    assert b"hooks.example.com" not in ledger.path().read_bytes()
+    with ledger.connect() as db:
+        assert db.execute("SELECT count(*) FROM items").fetchone() == (1,)
+
+
+def test_a_download_counted_all_day_keeps_only_the_one_under_way() -> None:
+    for _ in range(3):
+        with outbound.download("the model"):
+            pass
+    with outbound.download("the model"):
+        outbound.clear()
+    assert [t["times"] for t in ledger.trips()] == [1]
+
+
+def test_an_assistant_reading_on_after_the_record_was_cleared_is_a_line_again() -> None:
+    outbound.read_by("Claude Code", "live_meeting", 20)
+    outbound.clear()
+    outbound.read_by("Claude Code", "live_meeting", 5)
+    (trip,) = ledger.trips()
+    assert (trip["words"], trip["times"]) == (5, 1)
+
+
+def test_old_lines_go_and_the_date_moves_with_them() -> None:
+    began = begun(200)
+    aged(100, "Notion")
+    aged(89, "Slack")
+    ledger.prune(0)  # always, as Talkies comes
+    assert kept() == {"Notion", "Slack"} and ledger.about()["since"] == began
+    ledger.prune(120)  # none is that old: the record still tells of all 200 days
+    assert ledger.about()["since"] == began and ledger.about()["because"] == ""
+    ledger.prune(90)
+    found = outbound.summary()
+    assert kept() == {"Slack"} and found["left"] == 1
+    assert found["since"] == ledger.first_day(90) > began
+    assert (found["because"], found["days"]) == ("kept", 90)
+    # Kept longer from now on, or always: what went doesn't come back, nor does the date.
+    ledger.prune(365)
+    ledger.prune(0)
+    assert ledger.about()["since"] == ledger.first_day(90)
+
+
+def test_the_date_follows_every_day_once_lines_have_gone(monkeypatch) -> None:
+    begun(200)
+    aged(100)
+    ledger.prune(90)
+    today = ledger.first_day(90)
+    monkeypatch.setattr(ledger, "first_day", lambda days, first=ledger.first_day: first(days - 1))
+    assert ledger.about()["days"] == 0  # past midnight, not yet looked at: a date, still true
+    ledger.prune(90)  # nothing to remove today
+    found = ledger.about()
+    assert found["since"] > today and found["days"] == 90
+
+
+def test_a_date_covers_all_of_its_day() -> None:
+    """The page says a date, not a time: no line of that day may be gone."""
+
+    begun(200)
+    first = datetime.fromisoformat(ledger.first_day(30))
+    assert (first.hour, first.minute, first.second) == (0, 0, 0)
+    for who, at in (("on the day", first), ("before it", first - timedelta(seconds=1))):
+        row = aged(0, who)
+        with ledger.connect() as db:
+            db.execute("UPDATE trips SET until = ? WHERE id = ?", (at.isoformat(), row))
+    ledger.prune(30)
+    assert kept() == {"on the day"}
+
+
+def test_a_line_from_another_time_zone_goes_by_its_time() -> None:
+    begun(200)
+    first = datetime.fromisoformat(ledger.first_day(30))
+    for hours in (-11, 13):
+        zone = timezone(timedelta(hours=hours))
+        for who, at in (
+            ("after", first + timedelta(hours=1)),
+            ("before", first - timedelta(hours=1)),
+        ):
+            row = aged(0, f"{who} {hours}")
+            with ledger.connect() as db:
+                until = at.astimezone(zone).isoformat()
+                db.execute("UPDATE trips SET until = ? WHERE id = ?", (until, row))
+    ledger.prune(30)
+    assert kept() == {"after -11", "after 13"}
+
+
+def test_clearing_counts_until_lines_from_after_it_go() -> None:
+    begun(5)
+    outbound.clear()
+    since = begun(5)
+    aged(40)  # a clock that was wrong: the date never moves back for it
+    ledger.prune(30)
+    found = ledger.about()
+    assert (found["since"], found["because"], found["places"]) == (since, "cleared", [])
+
+
+def test_a_damaged_record_goes_when_its_lines_would_have() -> None:
+    aged(1)
+    old, new = (
+        ledger.path().with_name(f"left.damaged-{day}-100000.sqlite3")
+        for day in ("20260101", "20261220")
+    )
+    for aside, days in ((old, 60), (new, 2)):
+        aside.write_bytes(b"what was left of it")
+        os.utime(aside, (time.time() - days * 86400,) * 2)
+    ledger.prune(30)
+    assert not old.exists() and new.exists()
+
+
+@pytest.mark.parametrize("days", [0, -1, True, "30", 2.5, None, 10**9])
+def test_a_time_that_isnt_a_number_of_days_keeps_everything(days) -> None:
+    aged(4000)
+    outbound.prune(days)
+    assert len(ledger.trips()) == 1
+
+
+def test_a_record_that_cant_be_changed_is_left_whole(monkeypatch) -> None:
+    begun(200)
+    aged(100)
+
+    def full(*_args: Any, **_kwargs: Any) -> None:
+        raise sqlite3.OperationalError("database or disk is full")
+
+    monkeypatch.setattr(ledger, "_say", full)
+    outbound.prune(30)  # says so in the log, and tries again in an hour
+    with pytest.raises(sqlite3.OperationalError):
+        outbound.clear()
+    assert len(ledger.trips()) == 1 and ledger.about()["because"] == ""
+
+
+def test_nothing_but_the_window_clears_the_record(tmp_path, monkeypatch) -> None:
+    source = Path(outbound.__file__).parent
+    calls = {
+        (path.name, name)
+        for path in source.rglob("*.py")
+        for name in ("outbound.clear(", "ledger.clear(")
+        if name in path.read_text(encoding="utf-8")
+    }
+    assert calls == {("dashboard.py", "outbound.clear("), ("outbound.py", "ledger.clear(")}
+    assert "/api/left" not in (source / "mcp.py").read_text(encoding="utf-8")
+    instance = service(tmp_path, monkeypatch)
+    aged(1)
+    for command in ("clear_left", "left", "clear"):
+        assert instance.handle({"command": command})["ok"] is False
+    assert len(ledger.trips()) == 1
+
+
+def test_the_service_looks_once_an_hour_and_gives_a_slip_an_hour(tmp_path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    asked: list[int] = []
+    pruned = threading.Event()
+    monkeypatch.setattr(outbound, "prune", lambda days: (asked.append(days), pruned.set()))
+    instance.prune_left_if_due()  # always, as Talkies comes: nothing to look for
+    assert instance.handle({"command": "set_option", "key": "left_retention_days", "value": 30})[
+        "ok"
+    ]
+    now = time.monotonic()
+    instance.prune_left_if_due(now=now + 3500)
+    assert asked == []
+    instance.prune_left_if_due(now=now + 3700)
+    assert pruned.wait(10) and asked == [30]
+    instance.prune_left_if_due(now=now + 3800)
+    assert asked == [30]
 
 
 def test_a_record_that_cant_be_opened_doesnt_stop_the_service(monkeypatch) -> None:
@@ -865,6 +1072,7 @@ def test_the_page_names_items_as_history_has_them_now(tmp_path, monkeypatch) -> 
 
 
 def test_the_window_asks_for_the_record(tmp_path, monkeypatch) -> None:
+    from urllib.error import HTTPError
     from urllib.request import Request, urlopen
 
     from talkies.dashboard import start_dashboard
@@ -879,9 +1087,17 @@ def test_the_window_asks_for_the_record(tmp_path, monkeypatch) -> None:
         pass
     handle = start_dashboard(instance, port=0, token="k" * 43)
 
-    def ask(query: str) -> dict[str, Any]:
-        request = Request(f"{handle.url}api/left?{query}", headers={"X-Talkies-Token": "k" * 43})
-        with urlopen(request, timeout=5) as response:
+    def ask(query: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
+        request = Request(
+            f"{handle.url}api/left?{query}",
+            data=None if body is None else json.dumps(body).encode(),
+            headers={
+                "X-Talkies-Token": "k" * 43,
+                "Content-Type": "application/json",
+                "Origin": handle.url.rstrip("/"),
+            },
+        )
+        with urlopen(request, timeout=30) as response:
             return json.loads(response.read())
 
     try:
@@ -889,9 +1105,17 @@ def test_the_window_asks_for_the_record(tmp_path, monkeypatch) -> None:
         (trip,) = ask("")["trips"]  # your words; a download is under its own heading
         assert trip["who"] == "Slack" and trip["items"][0]["title"] == "Dictation"
         assert [t["what"] for t in ask("who=Hugging%20Face")["trips"]] == ["the speech model"]
+        with pytest.raises(HTTPError, match="400"):
+            ask("", {"action": "forget"})
+        assert len(ledger.trips()) == 2
+        cleared = ask("", {"action": "clear"})
+        assert (cleared["trips"], cleared["left"], cleared["because"]) == ([], 0, "cleared")
+        assert ledger.trips() == []
         ledger.path().unlink()
         ledger.path().mkdir()
         assert ask("")["unreadable"] and ask("")["ok"]
+        with pytest.raises(HTTPError, match="500"):  # said, not passed over
+            ask("", {"action": "clear"})
     finally:
         handle.shutdown()
 

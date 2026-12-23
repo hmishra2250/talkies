@@ -111,7 +111,8 @@ def test_requests_never_go_through_a_proxy(monkeypatch) -> None:
     monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:9")
     try:
         url = f"http://127.0.0.1:{server.server_port}/v1"
-        assert writeup.find_model(url) == LocalModel("Custom", url, "m")
+        # Time enough for a busy computer: what is tested is where the request goes.
+        assert writeup.find_model(url, timeout=30) == LocalModel("Custom", url, "m")
     finally:
         server.shutdown()
 
@@ -202,6 +203,35 @@ def test_an_ollama_cloud_model_under_another_name_is_still_a_cloud_model() -> No
         find_model("", "notes", fetch=fetch)
     assert find_model(fetch=fetch).model == "llama3.2:latest"
     assert find_model("", "llama3.2", fetch=fetch).model == "llama3.2"
+
+
+def test_a_model_is_not_used_while_ollama_has_not_said_where_it_runs() -> None:
+    """On a busy computer the list can be late. Not knowing isn't "it runs here"."""
+
+    waited = []
+
+    def fetch(request: Request, timeout: float):
+        if request.full_url.endswith("/api/tags"):
+            waited.append(timeout)
+            raise TimeoutError("timed out")
+        if ":11434" not in request.full_url:
+            raise ConnectionRefusedError
+        return {"data": [{"id": "notes"}]}
+
+    assert find_model("", "notes", fetch=fetch) is None
+    assert find_model(fetch=fetch) is None
+    assert waited == [5, 5]  # a server that has answered once is there: worth waiting for
+    assert find_model("", "notes", fetch=fetch, timeout=0.6) is None
+    assert waited[2:] == [0.6]  # but a dictation can't wait
+
+
+def test_a_server_without_ollamas_list_is_used() -> None:
+    def fetch(request: Request, _timeout: float):
+        if request.full_url.endswith("/api/tags"):
+            raise OSError("The local model server answered 404 Not Found")
+        return {"data": [{"id": "notes"}]}
+
+    assert find_model("", "notes", fetch=fetch).model == "notes"
 
 
 def test_a_write_up_leaves_a_summary_heading_in_my_notes_alone(tmp_path) -> None:

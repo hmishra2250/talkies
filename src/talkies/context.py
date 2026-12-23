@@ -223,6 +223,18 @@ def python_offset(text: str, utf16: int) -> int:
     return len(text.encode("utf-16-le")[: 2 * max(0, utf16)].decode("utf-16-le", "ignore"))
 
 
+def _piece(element: Any, start: int, length: int) -> str | None:
+    """Part of a control's text, counted in UTF-16 units."""
+
+    import ApplicationServices as AX
+
+    span = AX.AXValueCreate(AX.kAXValueCFRangeType, (start, length))
+    error, value = AX.AXUIElementCopyParameterizedAttributeValue(
+        element, AX.kAXStringForRangeParameterizedAttribute, span, None
+    )
+    return str(value) if error == AX.kAXErrorSuccess and value is not None else None
+
+
 class MacField:
     """The focused text field of the app ``pid`` (field_watch.Field), through Accessibility: the one
     a dictation was just pasted into. Its text is read only to find the dictation in it."""
@@ -235,15 +247,23 @@ class MacField:
         AX.AXUIElementSetMessagingTimeout(self._app, AX_TIMEOUT * 4)
         self._element = _get(self._app, AX.kAXFocusedUIElementAttribute)
 
+    _left_out = 0  # UTF-16 units before what was read, of a longer text
+
     def read(self) -> str | None:
+        """Its text, or the end of a very long one: a terminal gives all it has scrolled past."""
+
         import ApplicationServices as AX
 
         if self._element is None or _secure(self._element):
             return None
-        value = _get(self._element, AX.kAXValueAttribute)
-        if not isinstance(value, str) or len(value) > VALUE_LIMIT:
-            return None
-        return value
+        self._left_out = 0
+        length = _get(self._element, AX.kAXNumberOfCharactersAttribute)
+        if isinstance(length, int) and length > VALUE_LIMIT:
+            self._left_out = length - VALUE_LIMIT
+            value = _piece(self._element, self._left_out, VALUE_LIMIT)
+        else:
+            value = _get(self._element, AX.kAXValueAttribute)
+        return value if isinstance(value, str) and len(value) <= VALUE_LIMIT else None
 
     def cursor(self) -> int | None:
         if self._element is None:
@@ -251,7 +271,8 @@ class MacField:
         span = selected_range(self._element)  # a CFRange or, on macOS 26, a tuple
         if span is None:
             return None
-        return python_offset(self.read() or "", span[0])
+        value = self.read() or ""
+        return python_offset(value, span[0] - self._left_out)
 
     def focused(self) -> bool:
         import ApplicationServices as AX

@@ -312,6 +312,21 @@ def test_menu_at_rest_is_the_shipping_menu_in_the_spec_order() -> None:
     assert all(item.indent == 1 and item.action == "askAssistant:" for item in questions)
 
 
+def test_the_menu_offers_a_check_for_updates_then_the_update() -> None:
+    def item(status: dict) -> object:
+        full = {"ok": True, "state": "idle", "permissions": GRANTED, **status}
+        items = macos_app.menu_items(macos_app.menu_state(full), full, microphone="granted")
+        return next((item for item in items if item.action == "checkUpdates:"), None)
+
+    assert item({}) is None  # an older service, which can't check
+    for state in ("idle", "checking", "current", "failed"):
+        assert item({"update": {"state": state}}).title == "Check for Updates…"
+    for state in ("available", "ready"):
+        assert item({"update": {"state": state}}).title == "Update Available…"
+    # Marked as the menu's, so that Settings scrolls to the answer.
+    assert macos_app.CHECK_FOR_UPDATES == {"command": "update_check", "source": "menu"}
+
+
 def test_menu_while_dictating_matches_the_spec() -> None:
     status = {
         "ok": True,

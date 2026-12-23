@@ -235,6 +235,33 @@ def retire_daemon_launch_agent(run=_run, plist_path: Path | None = None) -> bool
     return True
 
 
+def busy() -> bool:
+    """Whether the running Talkies has work that stopping it now could lose: recording,
+    transcribing, writing up, telling voices apart, or not answering. When it doesn't, it is asked
+    to start nothing new for a minute (hold_for_update)."""
+
+    from .cli import send_request
+
+    held = send_request({"command": "hold_for_update"}, autostart=False, timeout=5)
+    if held.get("ok") and held.get("held") is False:
+        return True
+    status = send_request({"command": "status"}, autostart=False, timeout=5)
+    if (
+        status.get("ok")
+        and not held.get("held")
+        and (
+            status.get("state") == "recording"
+            or status.get("busy")
+            or status.get("writing_up")
+            or status.get("separating")
+        )
+    ):
+        return True
+    # Running but not answering (a long transcription holds it): busy, not idle. Quitting it
+    # now could lose a meeting before it is saved.
+    return not status.get("ok") and not status.get("unreachable")
+
+
 def quit_running_app(*, timeout: float = 15.0) -> str:
     """Quit a Talkies.app that is already running, so the one just built opens in its place.
 
@@ -248,26 +275,7 @@ def quit_running_app(*, timeout: float = 15.0) -> str:
 
     if not app_running():
         return "none"
-    from .cli import send_request
-
-    held = send_request({"command": "hold_for_update"}, autostart=False, timeout=5)
-    if held.get("ok") and held.get("held") is False:
-        return "busy"
-    status = send_request({"command": "status"}, autostart=False, timeout=5)
-    if (
-        status.get("ok")
-        and not held.get("held")
-        and (
-            status.get("state") == "recording"
-            or status.get("busy")
-            or status.get("writing_up")
-            or status.get("separating")
-        )
-    ):
-        return "busy"
-    if not status.get("ok") and not status.get("unreachable"):
-        # Running but not answering (a long transcription holds it): busy, not idle. Quitting
-        # it now could lose a meeting before it is saved.
+    if busy():
         return "busy"
     try:
         pid = int(app_lock_path().read_text().split()[0])
@@ -476,12 +484,13 @@ def install(binding: str) -> tuple[Path, str | None]:
         # meeting, and outside the app bundle so its signature (and permissions) never change.
         # The window is built before Talkies starts, so the window it opens is this version's,
         # and the daemon finds it built rather than building it a second time alongside.
-        from . import calendars, macos_notify, macos_window, systap
+        from . import calendars, macos_notify, macos_window, mic, systap
         from .config import load_config
 
         macos_window.available(retry=True)
         service_path = install_service()
-        systap.available(retry=True)
+        systap.prepare(retry=True)
+        mic.available(retry=True)
         macos_notify.available(retry=True)
         if load_config().behavior.calendar_names:
             calendars.helper_available(retry=True)  # else built when the calendar is turned on

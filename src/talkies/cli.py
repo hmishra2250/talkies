@@ -15,7 +15,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from . import build, client, gnome_window, outbound
+from . import build, client, gnome_window, one_service, outbound, uninstall, update_flow
 from .companion import ASSISTANTS, PRESETS
 from .config import (
     ensure_user_dirs,
@@ -31,6 +31,7 @@ from .install import (
     HOTKEY,
     LAUNCH_AGENT_LABEL,
     NOTE_BINDING,
+    busy,
     install,
     install_tray,
     launch_agent_path,
@@ -39,6 +40,7 @@ from .install import (
     talkies_command,
     user_setup_needed,
 )
+from .macos_bundle import default_app_path, running_bundle
 from .mcp_install import CLIENTS as MCP_CLIENTS
 from .platform import IS_MACOS, python_command
 from .store import TranscriptStore
@@ -46,13 +48,12 @@ from .writeup import DEFAULT_TEMPLATE
 
 
 def _app_bundle() -> Path | None:
-    """The installed Talkies.app on macOS, if there is one."""
+    """The installed Talkies.app on macOS, if there is one: the one this is (from the disk image,
+    wherever it was dragged to), or the one a source install built in ~/Applications."""
 
     if not IS_MACOS:
         return None
-    from .macos_bundle import default_app_path
-
-    path = default_app_path()
+    path = running_bundle() or default_app_path()
     return path if (path / "Contents/MacOS").is_dir() else None
 
 
@@ -353,13 +354,16 @@ def print_response(response: dict[str, Any], *, quiet: bool = False) -> int:
 
 
 def _mac_checks(config: Any) -> dict[str, bool]:
+    from . import mic
     from .audio import recorder_kind
 
     recorder = recorder_kind(config.audio)
+    how = {"native": "microphone helper", "pyav": "PyAV, in-process", "ffmpeg": "ffmpeg"}[recorder]
+    if recorder == "native" and mic.available() is None:
+        # Still a way to record, though one that can lose sound: no developer tools, or an old Mac.
+        how = "PyAV, in-process; no microphone helper"
     checks = {
-        # Without an ffmpeg binary (the packaged app) PyAV records in-process.
-        f"recording ({'PyAV, in-process' if recorder == 'pyav' else 'ffmpeg'})": recorder == "pyav"
-        or bool(shutil.which("ffmpeg")),
+        f"recording ({how})": recorder != "ffmpeg" or bool(shutil.which("ffmpeg")),
         "pbcopy": bool(shutil.which("pbcopy")),
         "osascript": bool(shutil.which("osascript")),
     }
@@ -754,6 +758,8 @@ NO_SETUP = {
     "app",
     "build-app",
     "tray",
+    "update",
+    "uninstall",
 }
 MODELS_SIZE = "about 1.6 GB"  # Parakeet (int8), Whisper small.en, the voice models, Nemotron
 NEMOTRON_SIZE = "about 400 MB"
@@ -777,6 +783,8 @@ def only_reads(args: argparse.Namespace) -> bool:
         or (command == "calendar" and not args.allow)
         or (command == "import" and not (args.apply or args.undo))
         or (command == "export-dictionary" and args.output is None)
+        or (command == "update" and args.check)
+        or (command == "uninstall" and args.dry_run)
     )
 
 
@@ -803,7 +811,17 @@ def _first_run(command: str | None) -> int | None:
     if needed is None:
         return None
     if needed == "upgraded":
-        # The service still runs the version before the upgrade until it restarts.
+        # The service still runs the version before the upgrade until it restarts. Not while that
+        # would cut a recording off, or lose what is being made of one: the Mac's installer asks
+        # the same (busy). It stays to be done, by the next command that finds Talkies idle, and
+        # the window says that it waits (update_flow.Updates.waiting).
+        if busy():
+            print(
+                "Talkies was updated. The new version starts once nothing is being recorded, "
+                "transcribed or written up.",
+                file=sys.stderr,
+            )
+            return None
         subprocess.run(
             ["systemctl", "--user", "try-restart", "talkies.service"],
             check=False,
@@ -1268,6 +1286,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     waiting.add_argument("event", nargs="?", help="the hook's JSON (default: read from stdin)")
     subparsers.add_parser("restart", help="restart the background daemon")
+    update_flow.add_parser(subparsers)
+    uninstall.add_parser(subparsers)
     subparsers.add_parser("daemon", help=argparse.SUPPRESS)
     subparsers.add_parser("tray", help="show Talkies' icon and menu in the top bar (Linux)")
     app = subparsers.add_parser("app", help="run the Talkies menu bar app (macOS)")
@@ -1359,9 +1379,25 @@ def main(argv: list[str] | None = None) -> int:
             level=logging.INFO,
             format="%(asctime)s %(levelname)s %(name)s: %(message)s",
         )
+        other = one_service.claim(
+            lambda: _listening(socket_path()),
+            lambda: bool(client.request({"command": "status"}, timeout=2).get("ok")),
+        )
+        if other is one_service.Other.RUNNING:
+            # Not a failure: systemd and launchd would start it again, and again.
+            print("Talkies is already running.", file=sys.stderr)
+            return 0
+        if other is one_service.Other.SILENT:
+            # A failure, so that they do: the user would be left without a Talkies.
+            print("Another Talkies hasn’t shut down yet. Try again in a minute.", file=sys.stderr)
+            return 1
         Daemon().serve()
         return 0
     if args.command == "install":
+        if IS_MACOS and (bundle := running_bundle()):
+            # Building a second Talkies.app around this one's Python would leave two of them.
+            print(f"talkies: {bundle} is the whole of Talkies; open it to use it", file=sys.stderr)
+            return 2
         service_path, command = install(args.hotkey)
         if IS_MACOS:
             print(f"Installed Talkies.app: {service_path}")
@@ -1412,6 +1448,10 @@ def main(argv: list[str] | None = None) -> int:
         return subprocess.run(command, check=False).returncode
     if args.command == "doctor":
         return doctor()
+    if args.command == "update":
+        return update_flow.command(args)
+    if args.command == "uninstall":
+        return uninstall.command(args)
     if args.command == "download-model":
         return _fetch_model(args.model or load_config().transcription.model)
     if args.command == "dashboard":

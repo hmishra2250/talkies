@@ -15,7 +15,7 @@ function speakerLabel(seg, voices) {
       const room = Object.keys(voices).filter((key) => key.startsWith("room-")).length;
       return room > 1 ? `Room ${voice.split("-").pop()}` : "In the room";
     }
-    const side = `${seg.speaker}-`;
+    const side = voice.slice(0, voice.lastIndexOf("-") + 1); // an added file's lines have no other
     if (Object.keys(voices).filter((key) => key.startsWith(side)).length > 1) return `Speaker ${voice.split("-").pop()}`;
   }
   if (seg.speaker === "mic") return "Mic";
@@ -23,25 +23,34 @@ function speakerLabel(seg, voices) {
 }
 
 // ``copy``: the live panel's lines, each with a Copy button that shows on hover or a click.
-function transcriptLines(segments, voices, { copy = false } = {}) {
+// ``at``: the line a citation opened the meeting at ({ start, end, speaker }), marked.
+// ``play``: the recording was kept, and each time plays it from there.
+function transcriptLines(segments, voices, { copy = false, at = null, play = false } = {}) {
   const turns = [];
   for (const seg of segments || []) {
     const who = speakerLabel(seg, voices);
+    const hit = Boolean(at) && who === at.speaker && seg.start >= at.start && seg.end <= at.end;
     const last = turns[turns.length - 1];
     if (last && last.who === who && seg.start - last.end <= 20 && last.text.length < 600) {
       last.text += ` ${seg.text}`;
       last.end = seg.end;
+      last.parts.push([seg.text, hit]);
     } else {
-      turns.push({ ...seg, who });
+      turns.push({ ...seg, who, parts: [[seg.text, hit]] });
     }
   }
+  // A cited line can be several segments: one mark over them all.
+  const said = (turn) => turn.parts
+    .map(([text, hit]) => (hit ? `<mark class="at">${esc(text)}</mark>` : esc(text)))
+    .join(" ")
+    .replaceAll('</mark> <mark class="at">', " ");
   return turns
     .map((turn) => {
       const tint = turn.voice ? ` ${voiceTint(turn.voice)}` : "";
       const button = copy
         ? `<button type="button" class="ln-copy" data-action="lp-copy-line" data-start="${turn.start}" data-end="${turn.end}" title="Copy this line" aria-label="Copy this line">${svg("copy")}</button>`
         : "";
-      return `<div class="ln${turn.speaker ? ` ${turn.speaker}` : ""}${tint}"${copy ? ' tabindex="-1"' : ""}><span class="who">${esc(turn.who)}<small>${fmtDur(turn.start)}</small>${button}</span><p>${esc(turn.text)}</p></div>`;
+      return `<div class="ln${turn.speaker ? ` ${turn.speaker}` : ""}${tint}"${copy ? ' tabindex="-1"' : ""}><span class="who">${esc(turn.who)}<small>${play ? `<button type="button" class="link" data-action="play-at" data-start="${turn.start}" aria-label="Play from ${fmtDur(turn.start)}">${fmtDur(turn.start)}</button>` : fmtDur(turn.start)}</small>${button}</span><p>${said(turn)}</p></div>`;
     })
     .join("");
 }
@@ -114,7 +123,7 @@ function speakersCard(item) {
   return `<div class="speakers"><div class="sect">Speakers</div>
     ${rows
       .map((row) => {
-        const label = row.key === "them" ? "Them" : speakerLabel({ speaker: row.key.split("-")[0], voice: row.key }, voices);
+        const label = row.key === "them" ? "Them" : speakerLabel({ speaker: meta.file ? "" : row.key.split("-")[0], voice: row.key }, voices) || `Speaker ${row.key.split("-").pop()}`;
         const tint = row.key === "them" ? "" : ` ${voiceTint(row.key)}`;
         const talk = [row.seconds ? fmtDur(row.seconds) : "", lines[row.key] ? `${lines[row.key]} ${plural(lines[row.key], "line")}` : ""].filter(Boolean).join(", ");
         const offer = voiceOffer(row.key, row, hints, invitation);
@@ -196,7 +205,7 @@ function voicesNote(item) {
   const voices = item.metadata?.voices || {};
   const keys = Object.keys(voices);
   if (keys.length < 2) return "";
-  return `<p class="why">${keys.length} voices on the call, told apart on this device.</p>`;
+  return `<p class="why">${keys.length} voices${item.metadata.file ? "" : " on the call"}, told apart on this device.</p>`;
 }
 
 // "Telling 5 voices apart… 40%": how many the call had live, and how far the separation after
@@ -205,7 +214,7 @@ function tellingApart(meta) {
   const live = Object.entries(meta?.voices || {}).filter(([key, value]) => key.startsWith("them-") && value.live).length;
   const done = Number(meta?.voices_progress);
   const share = done > 0 ? ` ${Math.round(done * 100)}%` : "";
-  return `${live > 1 ? `Telling ${live} voices apart` : "Telling the voices on the call apart"}…${share}`;
+  return `${live > 1 ? `Telling ${live} voices apart` : `Telling the voices ${meta?.file ? "" : "on the call "}apart`}…${share}`;
 }
 
 // The call's voices while it records (live_speakers.py): a name can carry into the saved

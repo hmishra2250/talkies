@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Build dist/Talkies-<build>-arm64.dmg: one self-contained Talkies.app, with its own Python,
 # the Talkies window and the meeting audio helper inside, for a Mac with nothing else installed.
+# Without a Developer ID to sign with, it is signed ad hoc and named ...-arm64-adhoc.dmg.
 # <build> is the version and the commit built (scripts/build-id.sh: 0.1.0+412.g1a2b3c4d5); the
 # app's Info.plist carries it as TalkiesBuild, and the commit count as CFBundleVersion.
 #
@@ -28,12 +29,14 @@ PYTHON_HOME=""
 # Meetings' system audio tap needs macOS 14.2; the window needs 14.0.
 MIN_MACOS="14.2"
 OFFLINE=(--offline)
+KEYCHAIN=""
 
 usage() {
-  sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
   printf '\nOptions:\n'
   printf '  --sign IDENTITY      codesign identity (default "-": ad hoc)\n'
   printf '  --notarize PROFILE   notarize and staple with this notarytool keychain profile\n'
+  printf '  --keychain PATH      the keychain holding both, when it is not the login keychain\n'
   printf '  --ffmpeg PATH        bundle this self-contained (static) ffmpeg\n'
   printf '  --python DIR         the relocatable CPython 3.12 to embed\n'
   printf '  --min-macos VERSION  oldest macOS to support (default 14.2): picks the wheels\n'
@@ -44,6 +47,7 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --sign) SIGN_ID="${2:?--sign needs an identity}"; shift 2 ;;
     --notarize) NOTARY_PROFILE="${2:?--notarize needs a keychain profile}"; shift 2 ;;
+    --keychain) KEYCHAIN="${2:?--keychain needs a path}"; shift 2 ;;
     --ffmpeg) FFMPEG="${2:?--ffmpeg needs a path}"; shift 2 ;;
     --python) PYTHON_HOME="${2:?--python needs a directory}"; shift 2 ;;
     --min-macos) MIN_MACOS="${2:?--min-macos needs a version}"; shift 2 ;;
@@ -88,7 +92,8 @@ STAGE="$BUILD/dmg"
 APP="$STAGE/Talkies.app"
 BUILD_ID="$("$REPO_ROOT/scripts/build-id.sh")"
 BUILD_NUMBER="$("$REPO_ROOT/scripts/build-id.sh" --number)"
-DMG="$DIST/Talkies-$BUILD_ID-arm64.dmg"
+# An ad hoc build says so in its name, and Talkies never updates itself to one (updater.ASSETS).
+DMG="$DIST/Talkies-$BUILD_ID-arm64$([[ "$SIGN_ID" != - ]] || echo -adhoc).dmg"
 PYREL="Contents/Resources/python"
 PYBIN="$PYREL/bin/python$PY_VERSION"
 
@@ -128,6 +133,9 @@ find "$BUILD/python/bin" -name "*-config" -delete
 rm -f "$BUILD/python/lib/libpython$PY_VERSION.dylib" "$site/config-$PY_VERSION-darwin"/libpython*
 rm -rf "$site/pydoc_data"
 trim_site_packages "$site/site-packages"
+MACOSX_DEPLOYMENT_TARGET="$MIN_MACOS" stub_gpl_encoders "$site/site-packages"
+forget_build_machine "$BUILD/python" "/Applications/Talkies.app/$PYREL"
+"$PY" -I -B scripts/licences.py "$site/site-packages" "$BUILD/THIRD-PARTY-LICENCES.txt"
 # Which build this is (talkies.build(), `talkies --version`).
 printf '%s\n' "$BUILD_ID" > "$site/site-packages/talkies/BUILD"
 
@@ -142,52 +150,13 @@ assemble_bundled_app(
 )
 ' "$APP" "$PYBIN" "$VERSION" "$MIN_MACOS" "$BUILD_ID" "$BUILD_NUMBER"
 mv "$BUILD/python" "$APP/$PYREL"
+mv "$BUILD/THIRD-PARTY-LICENCES.txt" "$APP/Contents/Resources/"
 PY="$APP/$PYBIN"
 
-step "Talkies Window.app, Talkies Notifications.app, talkies-systap, talkies-calendar and talkies-ocr, in Contents/Helpers"
-"$PY" -I -B -c '
-import sys
-from pathlib import Path
-from talkies.macos_window import build_into
-build_into(Path(sys.argv[1]))
-' "$APP/Contents/Helpers/Talkies Window.app"
+step "Talkies' own programs (src/talkies/native), in Contents/Helpers"
 # Signed with the app, so Talkies never runs a copy in the data folder that the user's other
 # processes could replace (macos_notify.app_path).
-"$PY" -I -B -c '
-import sys
-from pathlib import Path
-from talkies.macos_notify import build_into
-build_into(Path(sys.argv[1]))
-' "$APP/Contents/Helpers/Talkies Notifications.app"
-mkdir -p "$BUILD/systap"
-cp src/talkies/native/systap.swift "$BUILD/systap/systap.swift"
-"$PY" -I -B -c '
-import subprocess, sys
-from pathlib import Path
-from talkies.systap import compile_command
-subprocess.run(compile_command("swiftc", Path(sys.argv[1]), Path(sys.argv[2]),
-                               target=f"arm64-apple-macos{sys.argv[3]}"), check=True)
-' "$BUILD/systap/systap.swift" "$APP/Contents/Helpers/talkies-systap" "$MIN_MACOS"
-# Screen reading for name spelling (ocr.py), used only once the user turns it on.
-cp src/talkies/native/ocr.swift "$BUILD/systap/ocr.swift"
-# The calendar reader (EventKit), for meeting names and briefs; signed with the app's
-# entitlements below, calendars included.
-mkdir -p "$BUILD/calendar"
-cp src/talkies/native/calendar.swift "$BUILD/calendar/calendar.swift"
-"$PY" -I -B -c '
-import subprocess, sys
-from pathlib import Path
-from talkies.systap import compile_command
-subprocess.run(compile_command("swiftc", Path(sys.argv[1]), Path(sys.argv[2]),
-                               target=f"arm64-apple-macos{sys.argv[3]}"), check=True)
-' "$BUILD/calendar/calendar.swift" "$APP/Contents/Helpers/talkies-calendar" "$MIN_MACOS"
-"$PY" -I -B -c '
-import subprocess, sys
-from pathlib import Path
-from talkies.systap import compile_command
-subprocess.run(compile_command("swiftc", Path(sys.argv[1]), Path(sys.argv[2]),
-                               target=f"arm64-apple-macos{sys.argv[3]}"), check=True)
-' "$BUILD/systap/ocr.swift" "$APP/Contents/Helpers/talkies-ocr" "$MIN_MACOS"
+"$PY" -I -B scripts/build-mac-helpers.py "$APP/Contents/Helpers" "$MIN_MACOS"
 
 step "ffmpeg"
 if [[ -n "$FFMPEG" ]]; then
@@ -211,14 +180,19 @@ $foreign"
   cp "$FFMPEG" "$APP/Contents/Helpers/ffmpeg"
   chmod 755 "$APP/Contents/Helpers/ffmpeg"
 else
-  # None needed: without a binary, Talkies records in-process with PyAV's LGPL FFmpeg
-  # libraries (talkies/capture.py). One found on PATH at run time is still preferred.
-  printf 'No ffmpeg bundled: Talkies records with PyAV in-process (pass --ffmpeg to bundle one).\n'
+  # None needed: Talkies records with its own helper, talkies-mic (talkies/mic.py). One found on
+  # PATH at run time records only when it is chosen in Settings.
+  printf 'No ffmpeg bundled: Talkies records with talkies-mic (pass --ffmpeg to bundle one).\n'
 fi
 
 step "Bytecode, compiled once (the signed bundle is never written to)"
-"$PY" -I -W ignore -m compileall -q -f -j 0 --invalidation-mode unchecked-hash "$APP/$PYREL/lib" >/dev/null ||
+# Compiled files name their source: where the app will be, not the folder it was built in.
+"$PY" -I -W ignore -m compileall -q -f -j 0 --invalidation-mode unchecked-hash \
+  -s "$STAGE" -p /Applications "$APP/$PYREL/lib" >/dev/null ||
   printf 'compileall skipped some files (they are compiled when imported instead)\n'
+if leaks="$(names_build_machine "$APP" "$BUILD" "$PYTHON_HOME")"; then
+  die "these files name the folder they were built in: $leaks"
+fi
 
 step "Every module Talkies runs still imports from the trimmed bundle"
 mkdir -p "$BUILD/home"
@@ -305,6 +279,7 @@ if [[ "$SIGN_ID" == - ]]; then
   SIGN=(codesign --force --sign - --timestamp=none --options runtime)
 else
   SIGN=(codesign --force --sign "$SIGN_ID" --timestamp --options runtime)
+  [[ -z "$KEYCHAIN" ]] || SIGN+=(--keychain "$KEYCHAIN")
 fi
 # Every Mach-O file outside the nested window app: executables get the entitlements, libraries
 # (and Python extension modules) only the signature.
@@ -342,12 +317,15 @@ xargs -0 -n 1 "${SIGN[@]}" --entitlements "$ENTITLEMENTS" <"$BUILD/executables" 
 
 step "Verifying the signature"
 codesign --verify --strict --deep --verbose=2 "$APP"
+"$PY" -I -B scripts/build-mac-helpers.py --check "$APP" # before Apple's notary is waited for
 spctl -a -vv -t exec "$APP" 2>&1 || printf '(Gatekeeper rejects ad hoc signatures; expected unless notarized)\n'
 
+NOTARIZE=(xcrun notarytool submit --keychain-profile "$NOTARY_PROFILE" --wait --timeout 45m)
+[[ -z "$KEYCHAIN" ]] || NOTARIZE+=(--keychain "$KEYCHAIN")
 if [[ -n "$NOTARY_PROFILE" ]]; then
   step "Notarizing Talkies.app"
   ditto -c -k --keepParent "$APP" "$BUILD/Talkies.zip"
-  xcrun notarytool submit "$BUILD/Talkies.zip" --keychain-profile "$NOTARY_PROFILE" --wait
+  "${NOTARIZE[@]}" "$BUILD/Talkies.zip"
   xcrun stapler staple "$APP"
 fi
 
@@ -359,11 +337,11 @@ rm -f "$DMG"
 hdiutil create -quiet -volname "Talkies $VERSION" -srcfolder "$STAGE" -fs HFS+ \
   -format ULMO -ov "$DMG"
 if [[ "$SIGN_ID" != - ]]; then
-  codesign --force --sign "$SIGN_ID" --timestamp "$DMG"
+  codesign --force --sign "$SIGN_ID" --timestamp ${KEYCHAIN:+--keychain "$KEYCHAIN"} "$DMG"
 fi
 if [[ -n "$NOTARY_PROFILE" ]]; then
   step "Notarizing the disk image"
-  xcrun notarytool submit "$DMG" --keychain-profile "$NOTARY_PROFILE" --wait
+  "${NOTARIZE[@]}" "$DMG"
   xcrun stapler staple "$DMG"
   spctl -a -vv -t open --context context:primary-signature "$DMG" || true
 fi
