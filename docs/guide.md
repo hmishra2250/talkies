@@ -372,8 +372,8 @@ was, the result, and who edited it.
 
 ## Who edits text
 
-Settings › AI editing › **Edit text with** chooses the model for Command Mode, transforms,
-Rewrite by app and the Polished cleanup level (`behavior.edit_provider`):
+Settings › AI editing › **Edit text with** chooses the model for Command Mode, transforms, a
+mode's rewrite, Rewrite by app and the Polished cleanup level (`behavior.edit_provider`):
 
 - **A model on this computer** (`"local"`, the default): Ollama, LM Studio or llama-server, the
   same one that writes meeting notes. Nothing leaves the computer.
@@ -382,8 +382,10 @@ Rewrite by app and the Polished cleanup level (`behavior.edit_provider`):
   read-only sandbox, stopped if it tries to use a tool. It only offers the CLIs it
   finds. Choosing one shows exactly what is sent and waits for you to confirm: the selection and
   your spoken instruction in Command Mode, the selection or dictation for a transform, dictations
-  into apps you set a rewrite for, every dictation at the Polished level, and what you said in a
-  dictation you rewrite again from History. No audio, meetings or other history. `behavior.edit_provider_model` picks the CLI's model; empty uses its default.
+  into apps you set a rewrite for, dictations in a mode with a rewrite, every dictation at the
+  Polished level, and what you said in a dictation you rewrite again from History. No audio,
+  meetings or other history. `behavior.edit_provider_model` picks the CLI's model; empty uses its
+  default.
 
 If the chosen CLI is later uninstalled, the pill says so: dictations are pasted as spoken, and a
 selection is left as it was. Talkies never switches to another provider by itself.
