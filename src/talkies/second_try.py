@@ -38,7 +38,8 @@ HALVES_FROM = 3.0  # seconds of audio worth cutting in two
 # that does only costs another try. Not yet checked with the voice detector's own seconds.
 THIN = 2.2
 # Seconds all the tries for one recording may take together. None is begun after that; one under
-# way can't be stopped, so the wait can be longer by one pass over a piece.
+# way can't be stopped, so the wait can be longer by one pass over a piece. Waiting for the model
+# while it transcribes something else counts too.
 LIMIT = 5.0
 # Seconds of speech without words in one piece from which Talkies says that words may be missing.
 # Under this it is as likely a cough or a breath, and several of those in a long dictation don't

@@ -188,7 +188,8 @@ def finish(run: Finish, capture: Capture) -> Response:
     if not words.text.strip() and not cancelled:
         if words.submit:  # only "press enter"
             if part_unheard(run, capture, words):
-                return keep_for_retry(run, words, "Return not pressed: some speech gave no words")
+                why = "Return not pressed: some speech gave no words"
+                return keep_for_retry(run, words, why, pill="Return not pressed")
             return press_return_only(run, capture, words)
         if _withdrawn(run, words, profile):  # "... never mind"
             if part_unheard(run, capture, words):
@@ -519,15 +520,17 @@ def part_unheard(run: Finish, capture: Capture, words: Words) -> bool:
     return known or unheard.missing(capture.path, words.raw, run.active.transcriber)
 
 
-def keep_for_retry(run: Finish, words: Words, message: str) -> Response:
+def keep_for_retry(run: Finish, words: Words, message: str, *, pill: str | None = None) -> Response:
     """An empty recognition (or rewrite) is a failure, even with retention off: the audio stays
-    in History, to transcribe again."""
+    in History, to transcribe again. ``pill``: what it says, if not that this couldn't be
+    transcribed."""
 
     run.active.failure_stage = "no_output"
     return run.service._save_failed_recording(
         run.active,
         message,
         raw_text=words.raw,
+        pill=pill,
         # The key touched, not a recording that went wrong: the pill says so and no more.
         quietly=NOTHING_HEARD if message.startswith(NOTHING_HEARD) else None,
     )
@@ -875,7 +878,7 @@ def _announce_dictation(
         # there. It also offers to transcribe the recording again. That a message wasn't sent
         # comes before both; History says that it was held for the words.
         done = "pasted" if route.paste else "copied"
-        held = words.metadata.get("send_held")
+        held = route.paste and words.metadata.get("send_held")  # copied, there is nothing to send
         run.notify(WORDS_MISSING, f"{count} {done}{', not sent' if held else ''}", urgency="low")
         message = count if route.paste else "Copied"
         detail = NOT_SENT if held else WORDS_MISSING

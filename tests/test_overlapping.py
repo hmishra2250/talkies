@@ -334,6 +334,21 @@ def test_a_dictation_that_fails_is_told_and_does_not_stop_the_next(talkies, monk
     assert failed["status"] == "failed" and Path(failed["audio_path"]).is_file()
 
 
+def test_a_key_touched_before_does_not_take_the_pill_from_the_next(talkies, monkeypatch) -> None:
+    def touched(_path, _engine) -> bool:
+        assert talkies.transcriber.go.wait(10)
+        return True
+
+    monkeypatch.setattr("talkies.heard.nothing_said", touched)
+    dictate(talkies)
+    talkies.handle(START)
+    talkies.transcriber.go.set()
+    assert eventually(lambda: not talkies._finishing)
+    assert said(talkies)[-1] == "Listening" and "Didn’t hear anything" not in said(talkies)
+    [row] = talkies.store.recent(5)  # where it says so
+    assert json.loads(row["metadata_json"])["error"] == "Didn’t hear anything"
+
+
 def test_words_that_may_be_missing_are_told_while_the_next_one_records(
     talkies, monkeypatch
 ) -> None:

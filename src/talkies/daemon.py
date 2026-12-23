@@ -3250,6 +3250,7 @@ class TalkiesService:
         raw_text: str = "",
         error_type: str | None = None,
         quietly: str | None = None,
+        pill: str | None = None,
     ) -> dict[str, Any]:
         path = active.path
         health = inspect_audio(path)
@@ -3326,7 +3327,8 @@ class TalkiesService:
         elif quietly:
             self._say({"kind": "quiet", "message": quietly, "detail": "Audio saved"})
         else:
-            self._say({"kind": "error", "message": "Couldn’t transcribe", "detail": "Audio saved"})
+            what = pill or "Couldn’t transcribe"
+            self._say({"kind": "error", "message": what, "detail": "Audio saved"})
             notify("Audio saved", "Retry transcription in History.", urgency="normal")
         return {
             "ok": False,
@@ -3376,7 +3378,7 @@ class TalkiesService:
             # Said after speech that gave no words: not known to be about the dictation before.
             active.failure_stage = "no_output"
             what = "Not edited: some speech gave no words"
-            return self._save_failed_recording(active, what, raw_text=heard[1])
+            return self._save_failed_recording(active, what, raw_text=heard[1], pill="Not edited")
         response: dict[str, Any] = {
             "ok": True,
             "state": "idle",
