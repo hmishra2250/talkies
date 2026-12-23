@@ -102,7 +102,15 @@ def superwhisper(root: Path) -> Path:
             "scriptEnabled": True,
             "activationApps": ["Notes"],
         },
-        "long": {"key": "long", "name": "Long", "type": "custom", "prompt": "Be brief. " * 90},
+        "long": {"key": "long", "name": "Long", "type": "custom", "prompt": "Be brief. " * 450},
+        "terminal": {
+            "key": "terminal",
+            "name": "Voice to text",
+            "type": "voice",
+            "language": "en-US",
+            "literalPunctuation": True,
+            "activationApps": ["Notes", "Terminal"],
+        },
     }
     for key, mode in modes.items():
         put(root / "modes" / f"{key}.json", mode)
