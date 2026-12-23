@@ -342,7 +342,7 @@ class TranscriptStore:
             try:
                 connection.execute("BEGIN IMMEDIATE")
             except sqlite3.OperationalError as exc:
-                if _busy(exc) or _no_room(exc):
+                if _busy(exc) or _no_writing(exc):
                     return  # another writer: worked out as read this time
                 raise
             try:
@@ -351,7 +351,7 @@ class TranscriptStore:
                 connection.commit()
             except sqlite3.OperationalError as exc:
                 connection.rollback()
-                if _busy(exc) or _no_room(exc):
+                if _busy(exc) or _no_writing(exc):
                     return
                 raise
             except BaseException:
@@ -1817,10 +1817,16 @@ def _primary(error: sqlite3.Error) -> int:
     return (getattr(error, "sqlite_errorcode", None) or 0) & 0xFF  # without what narrows it down
 
 
-def _no_room(error: sqlite3.OperationalError) -> bool:
-    """The disk is full. With nothing free at all, SQLite can't even open its journal."""
+def _no_writing(error: sqlite3.OperationalError) -> bool:
+    """The disk is full (with nothing free at all, SQLite can't even open its journal), or the
+    file or its folder can't be written to."""
 
-    return _primary(error) in {sqlite3.SQLITE_FULL, sqlite3.SQLITE_CANTOPEN, sqlite3.SQLITE_IOERR}
+    return _primary(error) in {
+        sqlite3.SQLITE_FULL,
+        sqlite3.SQLITE_CANTOPEN,
+        sqlite3.SQLITE_IOERR,
+        sqlite3.SQLITE_READONLY,
+    }
 
 
 def _trigger(connection: sqlite3.Connection, sql: str) -> None:

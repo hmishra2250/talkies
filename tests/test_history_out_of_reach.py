@@ -687,6 +687,28 @@ def test_history_opens_with_no_room_to_fold_what_was_said(tmp_path, monkeypatch)
     assert _unfolded(store) == 0
 
 
+@pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="may write anywhere")
+@pytest.mark.parametrize("what", ["the file", "its folder"])
+def test_talkies_starts_when_history_cant_be_written_to(tmp_path, monkeypatch, what) -> None:
+    service(tmp_path, monkeypatch)
+    store = TranscriptStore()
+    _keep(store, SAID)  # neither folded nor counted yet
+    closed = store.database if what == "the file" else store.database.parent
+    mode = closed.stat().st_mode
+    monkeypatch.setattr("talkies.config._make_private", lambda _path: None)  # opens it again
+    closed.chmod(mode & ~0o222)
+    try:
+        started = TalkiesService(Config())
+        assert [row["text"] for row in started.store.search(query=SAID[:9])] == [SAID]
+        with pytest.raises(sqlite3.OperationalError, match="readonly"):
+            _keep(started.store, "And another.")
+    finally:
+        closed.chmod(mode)
+    assert _unfolded(store) == 1
+    TalkiesService(Config())
+    assert _unfolded(store) == 0
+
+
 @pytest.fixture
 def small_disk(tmp_path):
     """A disk of 4 MB, seen by nobody else. Only a Mac lets a user make one."""
