@@ -92,7 +92,7 @@ function landingRows(switches, options) {
   if (!switches.paste) return only("paste");
   return [
     ...only("paste"),
-    ...optionRows(options, ["paste_where"]),
+    ...optionRows(options, ["paste_where", "look_over"]),
     ...only("fit_cursor"),
     ...only("readable_terminals"),
     ...only("voice_routing"),
@@ -106,6 +106,7 @@ const RETENTION_DAYS = [[1, "1 day"], [7, "1 week"], [14, "2 weeks"], [30, "1 mo
 // field's placeholder, what goes behind its "i"]. A number's choices are [value, name]; one set by hand is added to them.
 const OPTIONS = {
   paste_where: ["If you move while it’s transcribing", "Your words can follow you, or stay with the field you started in", [["follow", "Paste where I am now"], ["ask", "Ask me where"], ["return", "Go back and paste"]], "Asking means nothing is pasted anywhere but the field you started in. If Talkies can’t tell which that was, it asks."],
+  look_over: ["Look over a long dictation", "See it in blocks, leave some out or move them", [["offer", "Offer it once pasted"], ["always", "Always, before it’s pasted"], ["off", "Don’t offer it"]], "For hands-free dictations of a minute or more. Nothing is rewritten, and History keeps all of it. In a terminal, what was pasted can’t be changed any more: choose Always, here or in a mode of your own."],
   app_aliases: ["Your names for apps", "What you say, then the app’s name", "editor = Visual Studio Code, chat = Slack"],
   typing_wpm: ["Your typing speed", "Time saved is worked out from this", [[20, "20 wpm"], [30, "30 wpm"], [40, "40 wpm, about average"], [50, "50 wpm"], [60, "60 wpm"], [80, "80 wpm"], [100, "100 wpm"]]],
   dictation_text: ["How dictations are transcribed", "In one go, fewer words are misheard", [["whole", "In one go when you let go"], ["pieces", "Joined from parts transcribed as you speak"], ["pauses", "In one go at each pause, ready when you let go; uses more battery"]], "For dictations over 12 seconds. When one go would take over 0.3 seconds longer, the text is joined from parts all the same."],

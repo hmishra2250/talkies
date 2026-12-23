@@ -49,7 +49,10 @@ def apart(home: Path) -> None:
 
 
 def _voice_over(
-    lines: list[tuple[str, str]], target: Path, seconds: list[tuple[float, float]]
+    lines: list[tuple[str, str]],
+    target: Path,
+    seconds: list[tuple[float, float]],
+    after: list[float] | None = None,
 ) -> bool:
     """The call read out by macOS' own voices into a file, each line at its time. Never played."""
 
@@ -86,7 +89,7 @@ def _voice_over(
         start = len(track) / 2 / rate
         track += frames
         seconds[index] = (round(start, 2), round(len(track) / 2 / rate, 2))
-        track += b"\0\0" * int(rate * 0.45)
+        track += b"\0\0" * int(rate * (after[index] if after else 0.45))
     if not all(read):
         return False
     with wave.open(str(target), "wb") as sound:
@@ -136,6 +139,40 @@ def _copied_while_talking(store, now) -> None:
     )
 
 
+def _rambled(store, now, recordings: Path) -> None:
+    """A dictation of a minute and a half, with its pauses, to look over."""
+
+    import data
+
+    lines = [("you", said) for said, _silence in data.RAMBLE]
+    after = [silence for _said, silence in data.RAMBLE]
+    times, at = [], 0.3
+    for (_who, said), silence in zip(lines, after, strict=True):
+        times.append((round(at, 2), round(at + len(said) / 15, 2)))
+        at = times[-1][1] + silence
+    audio = recordings / "dictation-ramble.wav"
+    if not _voice_over(lines, audio, times, after):
+        _tone(audio, at)
+    store.save(
+        mode="dictation",
+        text=" ".join(said for _who, said in lines),
+        raw_text=" ".join(said for _who, said in lines),
+        audio_path=audio,
+        note_path=None,
+        metadata={
+            "model": "parakeet-tdt-0.6b-v3",
+            "segments": [
+                {"start": a, "end": b, "text": words, "words": _words(words, a, b)}
+                for (_who, words), (a, b) in zip(lines, times, strict=True)
+            ],
+        },
+        status="pasted",
+        duration_seconds=times[-1][1] + 0.4,
+        app_name="Ghostty",
+        created_at=now - timedelta(minutes=2),
+    )
+
+
 def fill(store, recordings: Path, *, big: int = 0) -> None:
     import data
 
@@ -170,6 +207,7 @@ def fill(store, recordings: Path, *, big: int = 0) -> None:
         if row["fixed"]:
             store.update_text(ident, text + " ")
     _copied_while_talking(store, now)
+    _rambled(store, now, recordings)
     failed = recordings / "dictation-failed.wav"
     _tone(failed, 41)
     store.save(
@@ -466,7 +504,7 @@ def quiet() -> None:
 
     # The panel over any app (?panel=1): opened over a Slack that isn't there, before a meeting
     # that nobody has. What is pasted goes to a file beside the clipboard's.
-    from talkies import panel
+    from talkies import look_over, panel
     from talkies.calendars import Event
 
     review = datetime.now().astimezone().replace(second=0, microsecond=0) + timedelta(minutes=12)
@@ -479,6 +517,7 @@ def quiet() -> None:
     )
     pasted = clipboard.with_name("pasted.txt")
     panel.Panel.toggle = lambda _self: {"ok": True}
+    look_over.LookOver.open = lambda _self: {"ok": True}  # its card is the menu bar app's
     panel.Panel.join = lambda _self, _start: {"ok": False, "error": "The demo joins no calls"}
     panel.Panel._next = lambda _self: event
     panel.Panel._name = "Slack"

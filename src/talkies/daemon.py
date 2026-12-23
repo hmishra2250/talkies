@@ -183,6 +183,7 @@ from .llm import (
     cli_provider,
 )
 from .llm.cli import find_cli
+from .look_over import LookOver
 from .media import Speakers
 from .meetings import ASK_FIRST, NAMED, MeetingEvent, MeetingSignal, MeetingWatcher
 from .misspelled import Dictated
@@ -1036,6 +1037,7 @@ class TalkiesService:
         self._held: landing.Held | None = None  # a dictation the pill asks where to paste
         self.modes = ServiceModes(self)
         self.panel = Panel(self)
+        self.look = LookOver(self)
         # A call the calendar confirms counts sooner (meetings.MeetingWatcher.confirm).
         self.meeting_watcher = MeetingWatcher.with_signs(
             CallSigns(quiet=self._call_is_quiet),
@@ -1771,6 +1773,8 @@ class TalkiesService:
             # With Control and Command, opens the panel over any app (panel.py), on a Mac alone.
             "panel_key": self.panel.key if IS_MACOS else None,
             "agent_key": self.agent_letter() if IS_MACOS else None,
+            # The dictation the pill offers to look over: its card is made ready (macos_look.py).
+            "look": self.look.near,
             "meeting_detected": (
                 self.meeting_watcher.current.app if self.meeting_watcher.current else None
             ),
@@ -8932,6 +8936,8 @@ class TalkiesService:
             return toggle_live_panel(self.dashboard_url)
         if command == "panel":
             return self.panel.toggle()
+        if command == "look_over":  # the pill's Look it over
+            return self.look.open()
         if command == "copy_live":
             # Read-only, as live_transcript, and wanted while a long meeting is busy too.
             try:
@@ -9376,6 +9382,8 @@ class TalkiesService:
                 return self.paste_last(paste=False)
             if command == "panel_paste":
                 return self.panel.paste(request)
+            if command == "look_paste":
+                return self.look.paste(request)
             if command == "paste_transcript":
                 what = request.get("what")
                 return self.copy_transcript(

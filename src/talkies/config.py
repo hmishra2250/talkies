@@ -102,6 +102,9 @@ class BehaviorConfig:
     # and otherwise the pill asks; "return" goes back to that field first, when it can be told
     # from the others there, and asks when it can't.
     paste_where: str = "follow"
+    # A hands-free dictation of a minute or more, looked over in blocks (look_over.py): "offer" has
+    # the pill offer it once it is pasted, "always" waits for it before anything is pasted.
+    look_over: str = "offer"
     # Coding agents fold a long paste away as "[Pasted text]" (terminal_paste.py): one is pasted
     # there in pieces short enough to stay readable, about a third of a second apart.
     readable_terminals: bool = False
@@ -414,6 +417,7 @@ OTHER_SOUND = ("leave", "lower", "mute", "pause")
 # this computer has is the service's to say (TalkiesService.option_choices).
 CHOICES: dict[str, tuple[str | int, ...]] = {
     "paste_where": ("follow", "ask", "return"),
+    "look_over": ("offer", "always", "off"),
     "meeting_detection": ("notify", "calendar", "auto", "zoom_meet", "off"),
     "speaker_separation": ("auto", "nemotron", "classic"),
     "dictation_text": ("pieces", "whole", "pauses"),
@@ -474,6 +478,7 @@ MODE_SWITCHES = (
     "file_mentions",
     "spoken_edits",
     "press_enter_command",
+    "look_over",
     "snippets",
     "styles",
 )
@@ -619,6 +624,9 @@ paste = true
 # If you move while a dictation is transcribed: "follow" pastes where you are now, "ask" pastes
 # only where you started and otherwise asks on the pill, "return" goes back there by itself.
 paste_where = "follow"
+# After a hands-free dictation of a minute or more: "offer" to look it over in blocks once it is
+# pasted, "always" do so before anything is pasted, or "off".
+look_over = "offer"
 # Paste a long dictation into a coding agent in pieces, so that it stays readable there.
 readable_terminals = false
 # Fit the first capital, the space and the full stop to the text around the cursor.

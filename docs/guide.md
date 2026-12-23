@@ -340,6 +340,42 @@ Why does [1] return null when [2] is set?
 - It is off until you turn it on, as you may copy something for another reason while you talk, and
   the text may be for somebody who shouldn't see that.
 
+### Look it over
+
+Two minutes of thinking out loud come out as one long paragraph, with the asides and the changes of
+mind in it. After a hands-free dictation of a minute or more the pill offers **Look it over** beside
+Undo, for ten seconds. A card comes up over the app, which keeps its place, with what you said in
+blocks: one for each thing, its first words as its title, a few telling words in bold.
+
+| Key | |
+| --- | --- |
+| ↑ ↓ | The block above or below |
+| X | Leaves it out, or puts it back |
+| ⌥↑ ⌥↓ | Moves it |
+| J | Joins it to the block above |
+| Space | Plays it |
+| ⌘Z | Undoes the last of these |
+| Return | Puts what is left in place of what was pasted |
+| Esc | Leaves it as it is |
+
+- **Your words.** No model takes part: nothing is rewritten, added or summed up. History keeps the
+  whole dictation, whatever you leave out.
+- **Where a block begins.** Where you paused for long, said "next thing" or "another thing", or went
+  on to something else. It isn't always right. On made-up rambles, with made-up pauses, it found
+  two of three changes of subject, and one block in six began where none was: J joins those.
+- **When you changed your mind**, a line says so (“Redis”, then “Postgres”) and leads to the block.
+  What to do about it is up to you. It finds the plain cases, not every one.
+- **Where it was pasted already**, Talkies changes the text only where it can check that it is still
+  there, just before the cursor. Otherwise, and always in a terminal, the new text is copied, and
+  the first is still there.
+- **Before anything is pasted.** For an agent in a terminal, have it wait: **Settings › Speech › Look
+  over a long dictation › Always, before it's pasted** (`behavior.look_over = "always"`), or switch
+  on **Look it over before it's pasted** in a mode of your own. Return then pastes into the app you
+  spoke to, without pressing Return there; Esc keeps the words in History only.
+- **What you copied while you talked** goes along, whichever blocks you leave out.
+- **In the window**, any dictation or voice note of 110 words or more has **Look it over** in History
+  (L). There Return copies. On Linux the pill opens it there too.
+
 ### The pill
 
 The pill shows what Talkies is doing: listening, working, and where the words went. On a Mac it
@@ -2313,6 +2349,7 @@ Useful defaults:
 | `behavior.spoken_numbers` | `true` | "Port eighty eighty" is written as port 8080 in dictations: versions, ports, line and issue numbers, model names and sizes ([Spoken code](#spoken-code)) |
 | `behavior.latin_hindi` | `false` | Hindi in dictations and voice notes in Latin letters, "kal milte hain", instead of Devanagari ([Hindi and Hinglish](#hindi-and-hinglish)) |
 | `behavior.file_mentions` | `false` | "At file auth provider" is written as `@src/AuthProvider.tsx`, in projects whose names may be read ([Names from your projects](#names-from-your-projects)) |
+| `behavior.look_over` | `"offer"` | A hands-free dictation of a minute or more, in blocks to leave out, move and join: `"offer"` has it on the pill once it is pasted, `"always"` waits for you before anything is pasted, `"off"` doesn't offer it ([Look it over](#look-it-over)) |
 | `behavior.paste_where` | `"follow"` | Where a dictation goes if you moved while it was transcribed: `"follow"` pastes where you are, `"ask"` only where you started and otherwise asks, `"return"` goes back there first ([Where your words go](#where-your-words-go)) |
 | `behavior.fit_cursor`, `behavior.readable_terminals` | `false` | Fits a dictation to the text around the cursor; pastes a long one into a terminal in readable pieces |
 | `behavior.voice_routing`, `behavior.voice_routing_return`, `behavior.app_aliases` | `false`, `false`, `""` | "Type in Slack, ..." goes to Slack; whether "press enter" at the end of one sends it there; your own names for apps |

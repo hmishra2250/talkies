@@ -93,6 +93,40 @@ WEIGHTS = {
 }
 MODES = {"Ghostty": "exact"}
 
+# A long one, hands-free, for Look it over: (what was said, the seconds of silence after it).
+RAMBLE = [
+    ("Okay, so the sync tool.", 0.5),
+    ("It watches a folder, converts what lands there, and puts the result somewhere else.", 0.4),
+    ("It works, mostly, and when it doesn't, nobody knows until a customer rings.", 1.9),
+    ("The first problem is that it forgets what it did.", 0.4),
+    (
+        "If the machine restarts in the middle of a file, the file is half done and the tool thinks it's finished.",
+        0.6,
+    ),
+    ("I think it has to remember, so let's use Redis for that, one entry for each file.", 2.1),
+    ("The second problem is that nobody can see anything.", 0.4),
+    (
+        "I'd like a page, a very plain page, that lists the last hundred files with a green or a red dot.",
+        0.5,
+    ),
+    ("If a file failed I want to read why, right there, the last twenty lines of the log.", 1.7),
+    ("Actually, about remembering.", 0.5),
+    ("It's one machine and we already run Postgres for everything else.", 0.7),
+    ("So no, not Redis, use Postgres.", 0.4),
+    ("One table, append only, one row for each step of a file.", 2.3),
+    ("Another thing, the alerts.", 0.4),
+    ("When a file fails twice in a row, send me a message.", 0.4),
+    (
+        "Not once, because once happens all the time: the scanner sends an empty file and then a good one.",
+        1.6,
+    ),
+    ("Oh, and Sam's birthday is on Friday, I need to order the cake.", 1.8),
+    ("For testing, take the last two hundred files and run the old and the new side by side.", 0.4),
+    ("The results have to be the same, byte for byte.", 1.9),
+    ("Write me a plan first.", 0.4),
+    ("Don't change any code before I've read the plan.", 0.3),
+]
+
 NOTES = [
     (
         "What I want from the search page",

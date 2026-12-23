@@ -68,6 +68,14 @@ STATES: dict[str, dict[str, Any]] = {
     },
     "return-on": {"kind": "info", "message": "↩ sends, ⇧↩ only pastes"},
     "paused": {**PAUSED, **GO_ON},
+    "look-over": {
+        **{"kind": "done", "message": "250 words", "detail": "→ Ghostty"},
+        **{"action": "undo_paste", "second_action": "look_over"},
+    },
+    "look-over-first": {
+        **{"kind": "held", "message": "“Okay, so the sync tool. It watches…”"},
+        **{"detail": "Not pasted yet", "action": "look_over", "second_action": "paste_back"},
+    },
     "paused-five-minutes": {
         **{**PAUSED, "message": "Still paused. Your words are safe."},
         **GO_ON,

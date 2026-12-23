@@ -614,6 +614,7 @@ ACTIONS = (
     "resume",
     "bring_back",
     "use_return",
+    "look_over",
     *second_pill.ACTIONS,
     *reader_card.ACTIONS,
 )
@@ -708,7 +709,8 @@ def _normalise_state(state: OverlayState) -> dict[str, Any]:
 
     second = str(state.get("second_action") or "")
     offers = {"held", "paused", second_pill.FIXED}
-    second = second if kind in offers and action and second in ACTIONS else ""
+    offered = kind in offers or (kind == "done" and second == "look_over")
+    second = second if offered and action and second in ACTIONS else ""
 
     auto_hide = state.get("auto_hide_ms")
     if auto_hide is None:
@@ -801,6 +803,7 @@ _PILL_CONTROL_TEXT = {
     "resume": "Go on",
     "bring_back": "Undo",
     "use_return": "Turn on",
+    "look_over": "Look it over",
 }
 _PILL_SECOND_TEXT = {**_PILL_CONTROL_TEXT, "stop": "Finish"}
 _PILL_CONTROL_NAMES = {
@@ -819,6 +822,7 @@ _PILL_CONTROL_NAMES = {
     "use_builtin_mic": "Use the built-in microphone",
     "bring_back": "Undo cancelling: paste it",
     "use_return": "Turn on: Return finishes and sends",
+    "look_over": "Look it over",
 }
 
 
@@ -1333,6 +1337,7 @@ _OSD_BUTTON_TEXT = {
     "use_builtin_mic": "Built-in",
     "always_record": "Always",
     "bring_back": "Undo",
+    "look_over": "Look it over",
 }
 # Width of the level bar over one second, as in the spec's @keyframes lvl.
 _OSD_LEVEL_KEYFRAMES = ((0.0, 0.22), (0.35, 0.78), (0.6, 0.48), (0.8, 0.92), (1.0, 0.22))

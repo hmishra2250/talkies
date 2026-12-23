@@ -157,7 +157,7 @@ def _define() -> Any:  # noqa: C901 - the AppKit glue in one place, as in macos_
             flags = event.modifierFlags() & NSEventModifierFlagDeviceIndependentFlagsMask
             key = str(event.charactersIgnoringModifiers() or "").lower()
             action = None
-            if flags == NSEventModifierFlagCommand:
+            if flags == NSEventModifierFlagCommand and key not in self.delegate().page_keys:
                 action = EDIT_KEYS.get(key)
                 if key == "." and self.delegate().ask("panelStop()"):
                     return True  # AppKit would make an Escape of it
@@ -172,6 +172,12 @@ def _define() -> Any:  # noqa: C901 - the AppKit glue in one place, as in macos_
 
     # Its window, web view and message delegate. No protocols= declaration, as in macos_app.
     class TalkiesPanel(NSObject):
+        # What another panel with a page of the dashboard has otherwise (macos_look.py).
+        size = SIZE
+        title = "Find what you said"  # what VoiceOver calls it
+        messages = MESSAGES
+        page_keys = frozenset()  # with Command: the page's own, and not its field's
+
         def init(self):
             self = objc.super(TalkiesPanel, self).init()
             if self is None:
@@ -251,12 +257,12 @@ def _define() -> Any:  # noqa: C901 - the AppKit glue in one place, as in macos_
         @objc.python_method
         def create(self) -> None:
             panel = TalkiesFindPanel.alloc().initWithContentRect_styleMask_backing_defer_(
-                NSMakeRect(0, 0, *SIZE),
+                NSMakeRect(0, 0, *self.size),
                 NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel,
                 NSBackingStoreBuffered,
                 False,
             )
-            panel.setTitle_("Find what you said")  # what VoiceOver calls it
+            panel.setTitle_(self.title)
             panel.setFloatingPanel_(True)
             panel.setLevel_(NSFloatingWindowLevel)
             panel.setCollectionBehavior_(
@@ -274,8 +280,10 @@ def _define() -> Any:  # noqa: C901 - the AppKit glue in one place, as in macos_
 
             config = WKWebViewConfiguration.alloc().init()
             config.setApplicationNameForUserAgent_(USER_AGENT_APP_NAME)
-            config.userContentController().addScriptMessageHandler_name_(self, MESSAGES)
-            web = WKWebView.alloc().initWithFrame_configuration_(NSMakeRect(0, 0, *SIZE), config)
+            config.userContentController().addScriptMessageHandler_name_(self, self.messages)
+            web = WKWebView.alloc().initWithFrame_configuration_(
+                NSMakeRect(0, 0, *self.size), config
+            )
             web.setValue_forKey_(False, "drawsBackground")  # no white before the page paints
             web.setWantsLayer_(True)
             web.layer().setCornerRadius_(CORNER_RADIUS)

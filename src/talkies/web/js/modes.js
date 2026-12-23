@@ -188,6 +188,7 @@ function modeOwnRows(mode, view) {
   const switches = Object.keys(mode.switches)
     .sort((a, b) => order(a) - order(b))
     // Reading the window is off in Settings: a mode can't turn it on.
+    .filter((key) => key !== "look_over") // where the words go, not how they are cleaned: a row of its own
     .filter((key) => key !== "context_awareness" || settings.context_awareness !== false)
     .filter((key) => key !== "hesitations" || mode.level === "exact")
     // A file is mentioned by the project's names: without them the switch would do nothing.
@@ -202,6 +203,7 @@ function modeOwnRows(mode, view) {
     `<details class="mode-sw"${S.modeSwitches ? " open" : ""}><summary data-action="mode-switches">What it cleans up</summary>${switches.join("")}</details>`,
     modeRewriteRow(mode),
     modeWritesRow(mode),
+    modeLookRow(mode),
   ];
   if (view.languages.length) {
     const options = view.languages.map((l) => `<option value="${esc(l.code)}"${l.code === mode.language ? " selected" : ""}>${esc(l.name)}</option>`).join("");
@@ -210,6 +212,13 @@ function modeOwnRows(mode, view) {
     rows.push(`<div class="fr"><span><b>Language</b><span class="s">${esc(view.language_note)}</span></span><span class="v">${esc(mode.language_name)}</span></div>`);
   }
   return rows;
+}
+
+// For thinking out loud: a long one is looked over in blocks before any of it is pasted (look.js).
+function modeLookRow(mode) {
+  const on = mode.switches.look_over;
+  if (on === undefined) return ""; // an older service
+  return `<div class="fr"><span><b>Look it over before it’s pasted</b><span class="s">Hands-free, from a minute on</span></span><button type="button" class="sw" role="switch" aria-checked="${Boolean(on)}" data-action="mode-switch" data-name="${esc(mode.name)}" data-key="look_over" aria-label="Look it over before it’s pasted"><span></span></button></div>`;
 }
 
 const findMode = (name) => (S.modes?.modes || []).find((mode) => mode.name === name);

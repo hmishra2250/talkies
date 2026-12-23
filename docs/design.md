@@ -210,6 +210,14 @@ both places as chips, each with its digit.
 said at full strength; under it one sentence back, pause, speed, how far it is, and Stop with its key.
 It grows for a longer sentence and never shrinks while it reads, so the controls stay put.
 
+**Looking it over (`look_over.py`, `macos_look.py`, `web/js/look.js`).** A long dictation in blocks, on a
+card 600 wide over the app and 12 px above the pill, as tall as its words up to 640; in the window the
+same as a sheet. The words are the page: 14.5 px on 22, titles in the interface's strong weight, key
+words at 600, no numbers, lines or icons between the blocks. The chosen block is lit as a row is. One
+left out folds to a single quiet line in its place. The change of mind is one line over the keys, and
+only when there is one. What it does with the words is the one filled button, and names the app. The
+card stays when another app is clicked, as what was moved would go with it.
+
 The Linux pill follows design system v2's pill for GNOME (`linux_pill.py`, drawn by
 `gtk_pill.py`): the Mac pill's states, symbols and words, 32 px tall (the height of GNOME's top
 bar, just under which it sits, top centre), 14 px Atkinson Hyperlegible Next at 600 and 500, a

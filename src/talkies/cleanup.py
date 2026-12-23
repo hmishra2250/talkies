@@ -113,6 +113,7 @@ class CleanupProfile:
     context_awareness: bool = True
     spoken_edits: bool = False  # "delete that" edits the dictation before
     press_enter_command: bool = False
+    look_over: bool = False  # a long one waits to be looked over (look_over.py)
     polish: bool = False  # the edit provider smooths it, where no app's instruction applies
     replacements: dict[str, str] = field(default_factory=dict)
     snippets: dict[str, str] = field(default_factory=dict)
@@ -143,6 +144,7 @@ class CleanupProfile:
             spell_vocabulary=behavior.spell_vocabulary,
             spoken_edits=behavior.spoken_edits and dictation,
             press_enter_command=behavior.press_enter_command and dictation,
+            look_over=behavior.look_over == "always" and dictation,
             polish=dictation and polishes(behavior),
             replacements=config.replacements,
             snippets=config.snippets if own_words else {},

@@ -1029,6 +1029,14 @@ def deliver(run: Finish, words: Words, transcript_id: int | None) -> Delivery:
         )
         note_on_row(service.store.update_metadata, transcript_id, record)
         return replace(delivery, metadata=record)
+    if route.paste and transcript_id is not None and service.look.first(run, words):
+        # Pasted once it has been looked over, and Return is then the user's own to press.
+        start = Destination(route.target) if route.forward else route.only_in
+        held = service._held = service.look.held(run, words, transcript_id, start)
+        noted = {"submitted": False} if route.submit else {}
+        note_on_row(service.store.update_metadata, transcript_id, noted)
+        run.timing["paste"] = run.since_last()
+        return replace(delivery, held=held, metadata=noted)
     if route.paste:
         service._edit_watch.set()  # the paste before this one: one last look at its field
     text = _fitted(run, words, route)
@@ -1283,6 +1291,8 @@ def announce(
         why = "You had begun another dictation"
         notify("Copied, not pasted", f"{why}. The words are on the clipboard and in History")
         publish({"kind": "error", "message": "Copied, not pasted", "detail": why})
+    elif delivery.held and delivery.held.look:
+        run.service.look.ask(delivery.held)
     elif delivery.held:
         notify("Not pasted", "Say where on the pill, or find it in History", urgency="low")
         publish(landing.held_pill(delivery.held))
@@ -1295,7 +1305,7 @@ def announce(
     elif delivery.route is not None and delivery.route.question is not None:
         publish(questions.outcome(delivery.route.question))
     elif delivery.route is not None:
-        _announce_dictation(run, words, delivery.route, rewrite, count)
+        _announce_dictation(run, words, saved, delivery.route, rewrite, count)
     else:
         notify(
             "Transcript saved",
@@ -1403,7 +1413,7 @@ def command_not_pasted(
 
 
 def _announce_dictation(
-    run: Finish, words: Words, route: Route, rewrite: Rewrite | None, count: str
+    run: Finish, words: Words, saved: Saved, route: Route, rewrite: Rewrite | None, count: str
 ) -> None:
     refused = words.edit_refused
     fallback = rewrite.fallback if rewrite else None
@@ -1445,8 +1455,9 @@ def _announce_dictation(
         detail = _rewrite_label(rewrite.metadata, app)
     else:
         detail = f"→ {app}" if app else ""
-    run.publish({"kind": "done", "message": count, "detail": detail, **undo})
-    if route.paste:
+    look = run.service.look.offer(run, words, saved) if undo else {}
+    run.publish({"kind": "done", "message": count, "detail": detail, **undo, **look})
+    if route.paste and not look:  # the pill says one thing at a time
         return_key.pasted(run.service, run.active, run.publish)
 
 

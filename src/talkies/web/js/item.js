@@ -21,6 +21,7 @@ function itemCommands(item) {
     !failed && Boolean(item.metadata?.summary) && { action: "copy-notes", name: "Copy notes", menu: true },
     canRead(item) && { action: "read-out", name: "Read aloud", menu: true },
     !failed && { action: "edit", name: "Fix a word", key: "f" },
+    canLook(item) && { action: "look-over", name: "Look it over", key: "l", menu: true },
     canPlay && { action: "play", name: S.playing === item.id ? "Pause" : "Play", key: " " },
     item.status === "cancelled" ? { action: "restore", name: "Restore", key: "r" } : { action: "discard", name: "Discard", key: "Backspace", last: true },
   ].filter(Boolean);
