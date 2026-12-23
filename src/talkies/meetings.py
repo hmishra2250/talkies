@@ -49,8 +49,7 @@ CALL_APPS: dict[str, str] = {
     "com.microsoft.teams2": "Microsoft Teams",
     "com.microsoft.teams": "Microsoft Teams",
     "com.tinyspeck.slackmacgap": "Slack",
-    "com.apple.FaceTime": "FaceTime",
-    "com.apple.TelephonyUtilities": "FaceTime",
+    "com.apple.avconferenced": "FaceTime",  # not FaceTime.app: see CALL_DAEMONS
     "com.cisco.webexmeetingsapp": "Webex",
     "Cisco-Systems.Spark": "Webex",
     "com.hnc.Discord": "Discord",
@@ -69,6 +68,16 @@ CALL_APPS: dict[str, str] = {
     "skypeforlinux": "Skype",
     "webex": "Webex",
 }
+
+# macOS runs the sound of a FaceTime call, and of an iPhone call taken on the Mac, in a system
+# process outside any app. FaceTime.app never opens the microphone, so looking for it finds
+# nothing. By path, not by name: any program can call itself avconferenced.
+CALL_DAEMONS: dict[str, str] = {
+    "/usr/libexec/avconferenced": "com.apple.avconferenced",
+}
+# Calls that are more often family than work: offered, and recorded by themselves only when
+# they are in the calendar, whatever the setting says about calls in general.
+ASK_FIRST = frozenset({"FaceTime"})
 
 # Browsers: their microphone use is only a call when a window title says so.
 BROWSERS: dict[str, str] = {
@@ -416,7 +425,8 @@ def _macos_microphone_users() -> list[MicUser]:
         app_pid = audio.responsible_pid(pid)
         if app_pid in (own, os.getpid()) or app_pid in users:
             continue  # Talkies' own recording, or an app already seen
-        app_id = _bundle_id(audio.executable(app_pid))
+        executable = audio.executable(app_pid)
+        app_id = CALL_DAEMONS.get(executable) or _bundle_id(executable)
         if not recording and app_id not in BROWSERS:
             continue  # native app sounds and ringtones do not establish a joined call
         titles = _ax_window_titles(app_pid) if app_id in BROWSERS else ()
