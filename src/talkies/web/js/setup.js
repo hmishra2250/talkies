@@ -124,7 +124,7 @@ const setupShape = () => JSON.stringify([setupSteps(), S.step, Boolean(S.setupOp
 
 function drawSetup() {
   S.setupShape = setupShape();
-  nodes.page.innerHTML = `<div class="head"><div><h2 class="big">Welcome to Talkies</h2>
+  nodes.page.innerHTML = `<div class="head setup-head"><div><h2 class="big">Welcome to Talkies</h2>
       <p class="lead">Hold a key, talk, and your words are typed wherever your cursor is. Speech becomes text on ${where()}, with no account, and Talkies never uploads the recording.</p></div>
       <button type="button" class="link leave" data-action="setup-leave">${S.setupOpen ? "Close setup" : "Skip setup"}</button></div>
     <ol class="setup" data-region="setup">${setupSteps()
@@ -268,13 +268,14 @@ const PRIVACY = "x-apple.systempreferences:com.apple.preference.security?";
 
 function viewAccess() {
   const access = S.setup?.access || [];
-  const row = (label, detail, control) => `<div class="fr"><span><b>${esc(label)}</b><span class="s">${detail}</span></span>${control}</div>`;
+  // long: too much said to stand beside its button in a narrow window.
+  const row = (label, detail, control, long = false) => `<div class="fr${long ? " wraps" : ""}"><span><b>${esc(label)}</b><span class="s">${detail}</span></span>${control}</div>`;
   const allowed = '<span class="v ok">Allowed</span>';
   if (mac()) {
     const rows = access.map((item) => {
       const [label, detail, pane] = ACCESS[item.key] || [item.key, "", ""];
       if (item.state === "allowed") return row(label, esc(detail), allowed);
-      if (item.state === "limited") return row(label, `<span class="err">${esc(item.detail || "Allowed for some apps only")}</span>`, `<a class="btn" href="${PRIVACY}${pane}" data-focus="access-${item.key}" aria-label="Open ${esc(label)} settings">Open Settings</a>`);
+      if (item.state === "limited") return row(label, `<span class="err">${esc(item.detail || "Allowed for some apps only")}</span>`, `<a class="btn" href="${PRIVACY}${pane}" data-focus="access-${item.key}" aria-label="Open ${esc(label)} settings">Open Settings</a>`, true);
       if (item.state === "unasked") return row(label, "macOS asks the first time Talkies listens", '<button type="button" class="btn" data-action="setup-step" data-step="microphone">Test it</button>');
       return row(label, esc(detail), `<a class="btn" href="${PRIVACY}${pane}" data-focus="access-${item.key}" aria-label="Open ${esc(label)} settings">Open Settings</a>`);
     });
@@ -290,12 +291,12 @@ function viewAccess() {
     const rows = access.map((item) => {
       if (item.key === "keyboards") {
         if (item.state === "allowed") return row("Hearing the talk key", "Talkies reads your keyboards through the input group", allowed);
-        if (item.log_in_again) return row("Hearing the talk key", "You’re in the input group now. Log out and back in, and Talkies can hear the key.", '<span class="v">Log in again</span>');
+        if (item.log_in_again) return row("Hearing the talk key", "You’re in the input group now. Log out and back in, and Talkies can hear the key.", '<span class="v">Log in again</span>', true);
         return `${row("Hearing the talk key", "On Wayland, only members of the input group can. Run this in a terminal, then log out and back in:", "<span></span>")}<div class="to-run"><code>${esc(item.command)}</code><button type="button" class="btn" data-action="setup-copy" data-text="${esc(item.command)}" data-focus="copy">Copy</button></div>`;
       }
       if (item.state === "allowed") return row("Pasting into other apps", "Allowed once, for as long as you keep it", allowed);
-      const why = item.error ? `<span class="err">${esc(item.error)}</span>` : "Your desktop asks once. In GNOME’s dialog, turn on Allow Remote Interaction, see that the other two are on, then choose Share";
-      return row("Pasting into other apps", why, item.asking ? '<span class="v">Waiting for your answer</span>' : '<button type="button" class="btn" data-action="setup-paste" data-focus="paste">Ask now</button>');
+      const why = item.error ? `<span class="err">${esc(item.error)}</span>` : "Your desktop asks once. In GNOME’s dialog, turn on Allow Remote Interaction, keep the other two on, then choose Share";
+      return row("Pasting into other apps", why, item.asking ? '<span class="v">Waiting for your answer</span>' : '<button type="button" class="btn" data-action="setup-paste" data-focus="paste">Ask now</button>', true);
     });
     paint("step-main", `<p class="p">Wayland keeps apps from hearing keys and typing into each other. Talkies needs you to allow both.</p><div class="plain">${rows.join("")}</div>
       <p class="p dim">Without them, press Ctrl + Super + Space to start and stop, and paste with Ctrl + V.</p>`);

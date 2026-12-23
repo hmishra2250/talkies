@@ -718,6 +718,7 @@ html[data-skin="gnome"] .pane .p { line-height: 21px; }
 .pane .err { color: var(--danger); }
 .pane .plain { margin: 16px 0 0; }
 .pane .plain .fr { padding-inline: 0; }
+.pane .plain .fr .s { text-wrap: pretty; } /* what to press isn't left alone on the last line */
 .pane.det .plain .acts { margin: 0; }
 .pick { margin-top: 20px; }
 .pick select.pop { width: 100%; height: 30px; }
@@ -1252,6 +1253,12 @@ html[data-skin="gnome"][data-side="open"] .sidebar { display: flex; position: fi
 /* Phone width: the list alone; a row opens its own page, with Back. */
 @media (max-width: 639px) {
   .fr.wraps { grid-template-columns: minmax(0, 1fr); row-gap: 8px; }
+  .fr.wraps > :last-child { justify-self: start; text-align: left; }
+  /* The way out stays beside the title, and the words under both get the whole width. */
+  .setup-head > div { display: contents; }
+  .setup-head .leave { grid-area: 1 / 2; }
+  .setup-head .lead { grid-column: 1 / -1; }
+  .setup-head .big { font-size: 30px; line-height: 35px; }
   .begins { display: none; } /* a title takes two lines here already */
   /* A menu, a field or buttons that would leave their words no room go under them. */
   .grp:not(.mode) > .fr:has(> select.pop, > input.field, > .acts) { display: flex; flex-wrap: wrap; row-gap: 8px; }
