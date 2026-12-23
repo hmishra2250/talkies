@@ -497,7 +497,7 @@ def test_daemon_uses_the_keyboards_on_wayland(monkeypatch) -> None:
     monkeypatch.setattr("talkies.daemon.IS_MACOS", False)
     monkeypatch.setenv("XDG_SESSION_TYPE", "wayland")
     monkeypatch.setattr(evdev_keys, "readable_keyboards", lambda paths=None: ["/dev/input/event3"])
-    service = SimpleNamespace(config=Config(), handle=lambda _r: None)
+    service = SimpleNamespace(config=Config(), begin=lambda _r: None)
     made = Daemon(service=service)._create_hotkey_listener()
     assert isinstance(made, EvdevHotkeyListener)
     monkeypatch.setattr(evdev_keys, "readable_keyboards", lambda paths=None: [])
@@ -511,7 +511,7 @@ def test_daemon_keeps_xinput_on_x11(monkeypatch) -> None:
     monkeypatch.setattr("talkies.daemon.IS_MACOS", False)
     monkeypatch.setenv("XDG_SESSION_TYPE", "x11")
     monkeypatch.setenv("DISPLAY", ":1")
-    service = SimpleNamespace(config=Config(), handle=lambda _r: None)
+    service = SimpleNamespace(config=Config(), begin=lambda _r: None)
     assert isinstance(Daemon(service=service)._create_hotkey_listener(), XInputHotkeyListener)
 
 

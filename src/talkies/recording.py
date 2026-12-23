@@ -5,7 +5,7 @@ finishing.py takes it from the stop on."""
 from __future__ import annotations
 
 from concurrent.futures import Future
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -46,6 +46,10 @@ class ActiveRecording:
     raw_words: int | None = None
     progress_minute: int = 0
     history_saved: bool = False  # never register a second row after a late error
+    let_go: bool = False  # its typed notes have been read: it is being saved and takes no more
+    overlapped: bool = False  # recorded while another was being finished, or the other way round
+    # The recorder's inputs that ended before it was stopped (capture.Capture.endings).
+    endings: list[dict[str, Any]] = field(default_factory=list)
     recorded: float | None = None  # seconds recorded, measured when the recording stopped
     selection: str | None = None  # Command Mode: the text selected when it started
     destination: Any = None  # Command Mode: the field it started in (injector.Destination)

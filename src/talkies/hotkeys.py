@@ -504,6 +504,14 @@ class HoldKeyStateMachine:
         self._hold_down = False
 
     @property
+    def holds_modifier(self) -> bool:
+        """Whether a modifier of the hold key is down (or a key known only by its number, which
+        may be one): what is pressed for the user now would be pressed together with it."""
+        return any(
+            _is_modifier(part) or part.startswith("keycode:") for part in self._binding_down_parts
+        )
+
+    @property
     def waiting(self) -> bool:
         """A press is waiting for the start delay, so tick() has something to do."""
         return self._pending_start
@@ -886,6 +894,13 @@ class HotkeyListener:
             self._began = False
             self.machine.reset()
             self.shortcuts.cancel()
+
+    def wait_for_release(self) -> None:
+        """Return once no modifier used as the talk key is down. On Linux a simulated Ctrl+V
+        would be pressed together with it, or let go of it for the recording it holds."""
+
+        while self.running and self.machine.holds_modifier:
+            time.sleep(self.poll_seconds)
 
     def begin_capture(self, timeout_seconds: float = 8) -> dict[str, str]:
         with self._lock:

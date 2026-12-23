@@ -10,7 +10,7 @@ every choice about the words, so a recording can be cleaned with others than Set
 stages never look those up themselves. ``choose_route`` alone says where the text goes.
 
 Order matters here. The text is saved before it is pasted, so a paste that fails loses nothing.
-The recording is let go (``service._finishing``) once its typed notes are read, and its sidecar
+The recording is let go (``active.let_go``) once its typed notes are read, and its sidecar
 is deleted last: a quit before then still finds what the recording was set to. An exception from
 any stage reaches ``TalkiesService.stop``, which keeps the audio in History.
 """
@@ -59,25 +59,22 @@ class Finish:
     cancelled: bool  # saved in History, never pasted
     publish: Callable[[dict[str, Any]], None]  # the pill
     notify: Callable[..., None]
+    # What Settings said when the key was let go. It may be a while until this one's turn, and
+    # a change made meanwhile is for the next recording.
+    profile: CleanupProfile = field(init=False)
+    pastes: bool = field(init=False)  # dictations are pasted, or only copied
+    # Whether its audio stays in History. A cancelled one's does: Undo may want it.
+    keeps_audio: bool = field(init=False)
     clock: float = field(default_factory=time.perf_counter)  # when the key was let go
     timing: dict[str, float] = field(default_factory=dict)  # seconds each part took
 
-    @property
-    def mode(self) -> str:
-        return self.active.mode
-
-    @property
-    def pastes(self) -> bool:
-        """Whether dictations are pasted, or only copied."""
-
-        return self.service.config.behavior.paste
-
-    @property
-    def keeps_audio(self) -> bool:
-        """Whether its audio stays in History. A cancelled one's does: Undo may want it."""
-
+    def __post_init__(self) -> None:
         behavior = self.service.config.behavior
-        return (
+        self.profile = CleanupProfile.from_config(self.service.config, self.mode)
+        if self.active.question is not None:
+            self.profile = questions.answer_profile(self.profile)
+        self.pastes = behavior.paste
+        self.keeps_audio = (
             self.cancelled
             or {
                 "dictation": behavior.keep_dictation_audio,
@@ -85,6 +82,10 @@ class Finish:
                 "meeting": behavior.keep_meeting_audio,
             }[self.mode]
         )
+
+    @property
+    def mode(self) -> str:
+        return self.active.mode
 
 
 @dataclass(frozen=True, slots=True)
@@ -144,31 +145,13 @@ class Delivery:
     metadata: dict[str, Any] = field(default_factory=dict)  # added to the row by the delivery
 
 
-def finish(
-    service: TalkiesService,
-    active: ActiveRecording,
-    *,
-    cancelled: bool,
-    publish: Callable[[dict[str, Any]], None],
-    notify: Callable[..., None],
-    at_once: bool = False,
-) -> Response:
-    """Everything after the key is let go (``at_once``: or after a time limit, which waits for
-    no last word). The returns before the last are the ways a recording
-    ends without a text to save and paste."""
+def finish(run: Finish, capture: Capture) -> Response:
+    """Everything after the recorder has stopped (stop_capture), when it is this recording's turn
+    (turns.py). The returns before the last are the ways a recording ends without a text to save
+    and paste."""
 
-    run = Finish(service, active, cancelled, publish, notify)
-    if not (at_once or cancelled or run.mode == "meeting"):
-        waited = hearing.last_word(service, active)
-        if waited:
-            run.timing["last_word"] = waited
-    capture = stop_capture(run)
-    if isinstance(capture, dict):
-        return capture  # no audio at all, which History says
+    cancelled, profile = run.cancelled, run.profile
     heard = recognise(run, capture)
-    profile = CleanupProfile.from_config(service.config, run.mode)
-    if active.question is not None:
-        profile = questions.answer_profile(profile)
     words = normalise(run, heard, profile)
     edited = edit_by_voice(run, capture, words, profile)
     if isinstance(edited, dict):
@@ -180,10 +163,10 @@ def finish(
             return press_return_only(run, capture, words)  # only "press enter"
         if _withdrawn(run, words, profile):
             return take_back(run, capture, words)  # "... never mind"
-        what = "Cleanup returned no text" if active.raw_words else "No speech recognized"
-        if active.hearing is not None and not active.hearing.opened:
+        what = "Cleanup returned no text" if run.active.raw_words else "No speech recognized"
+        if run.active.hearing is not None and not run.active.hearing.opened:
             what = hearing.NOT_OPEN
-        elif active.warning == MIC_SILENT:
+        elif run.active.warning == MIC_SILENT:
             what += ". Check the microphone input"
         return keep_for_retry(run, words, what)
     rewrite = rewrite_for_app(run, words, profile)
@@ -203,11 +186,18 @@ def finish(
 # ---- the audio ---------------------------------------------------------------------------------
 
 
-def stop_capture(run: Finish) -> Capture | Response:
-    """Stop the recorder and look at what it wrote. A recording long enough to matter that has
-    no audio is answered with its History entry; a shorter one raises, and leaves nothing."""
+def stop_capture(run: Finish, *, at_once: bool = False) -> Capture | Response:
+    """Stop the recorder and look at what it wrote (``at_once``: after a time limit, which waits
+    for no last word). From here on another recording can start: what this one still needs is in
+    ``run`` and ``run.active``, and the recorder may be the next one's. A recording long enough
+    to matter that has no audio is answered with its History entry; a shorter one raises, and
+    leaves nothing."""
 
     service, active = run.service, run.active
+    if not (at_once or run.cancelled or run.mode == "meeting"):
+        waited = hearing.last_word(service, active)
+        if waited:
+            run.timing["last_word"] = waited
     service._stop_words(active)  # at once: no words after the key is let go
     if active.hearing is not None:
         active.hearing.stop()  # or the start sound could follow the stop
@@ -227,6 +217,7 @@ def stop_capture(run: Finish) -> Capture | Response:
             raise AudioError("The recording was empty")
     except Exception as exc:
         if getattr(service.recorder, "process", None) is None:
+            active.endings = service._input_endings()
             service.active = None
             if active.live is not None:
                 with contextlib.suppress(Exception):
@@ -247,10 +238,12 @@ def stop_capture(run: Finish) -> Capture | Response:
                     )
                 _drop_empty_capture(run, recorded, size, exc)
         raise
-    service.active = None
-    service._finishing = active
     # Inputs that ended before the stop (a microphone unplugged mid-call): History says so.
-    endings = service._input_endings()
+    endings = active.endings = service._input_endings()
+    # The model may be replaced before this one's turn (Settings, a download): it keeps this one.
+    active.transcriber = active.transcriber or service.transcriber
+    service._finishing.append(active)
+    service.active = None
     LOG.info(
         "Capture stopped id=%s mode=%s wall_s=%.3f audio_s=%s bytes=%d hands_free=%s "
         "inputs_ended=%d cancelled=%s",
@@ -301,7 +294,7 @@ def recognise(run: Finish, capture: Capture) -> Words:
     """The words as the model heard them: the live transcript finished, else the whole file."""
 
     service, active = run.service, run.active
-    engine = active.transcriber or service.transcriber
+    engine = active.transcriber
     run.notify("Transcribing locally…", service._name_of(engine), urgency="low")
     run.publish({"kind": "work", "message": "Transcribing"})
     # The words so far never share the model with the final transcription: one under
@@ -325,6 +318,8 @@ def recognise(run: Finish, capture: Capture) -> Words:
         if active.mode == "dictation" and take_stats is not None:
             taken = take_stats()
             engine_stats = taken if isinstance(taken, dict) else None
+            if engine_stats and active.overlapped:
+                engine_stats["overlapped"] = True  # some of it was for the one beside it
     except Exception as exc:
         missing = service._model_missing(exc)
         if missing is not exc:
@@ -400,7 +395,7 @@ def add_details(run: Finish, capture: Capture, words: Words) -> Words:
             del metadata["segments"]
     if active.speakers is not None:
         metadata = service._live_voices(active, metadata)
-    service._finishing = None
+    active.let_go = True
     if active.notes.strip():
         metadata = {**metadata, "notes": active.notes.strip()}
     if active.private:
@@ -611,6 +606,8 @@ def deliver(run: Finish, words: Words, transcript_id: int) -> Delivery:
         record = service.questions.answer(route.question, words.text)
         service.store.update_metadata(transcript_id, record)
         return replace(delivery, metadata=record)
+    if route.paste:
+        service._edit_watch.set()  # the paste before this one: one last look at its field
     try:
         pressed = service.injector.inject(
             words.text, paste=route.paste, target_window_id=route.target, submit=route.submit

@@ -175,3 +175,29 @@ def test_a_failing_start_is_a_refused_one() -> None:
     keys.tick(0.2)
     assert not keys.recording
     keys.release("Fn", 1.0)
+
+
+def test_a_simulated_key_waits_for_a_modifier_that_is_the_talk_key() -> None:
+    keys = Keys(lambda _action: True)
+    keys.set_hold_key("Control_R")
+    keys.wait_for_release()  # nothing listens: nothing to wait for
+    keys.start()
+    passed = threading.Event()
+
+    def wait() -> None:
+        keys.wait_for_release()
+        passed.set()
+
+    try:
+        keys.press("Control_R", time.monotonic())
+        threading.Thread(target=wait, daemon=True).start()
+        assert not passed.wait(0.1)
+        keys.release("Control_R", time.monotonic())
+        assert passed.wait(5)
+        keys.set_hold_key("F9")  # goes together with no other key
+        keys.press("F9", time.monotonic())
+        passed.clear()
+        wait()
+        assert passed.is_set()
+    finally:
+        keys.stop()

@@ -644,6 +644,9 @@ class TextInjector:
     restore_delay_ms: int = 350
     # The app (macOS) or window the last paste was sent to, taken as it was sent.
     pasted_into: str | None = None
+    # The daemon's, on Linux: returns once a modifier held as the talk key is up, as a simulated
+    # key would be pressed together with it. The Mac's simulated keys carry their own modifiers.
+    wait_for_keys: Callable[[], None] = lambda: None
 
     def capture_target(self) -> str | None:
         if IS_MACOS:
@@ -752,6 +755,8 @@ class TextInjector:
                 same_target=same_target,
                 destination=destination,
             )
+        if paste:
+            self.wait_for_keys()  # before the clipboard is taken, which can be a long sentence
         if wayland.is_wayland():
             return self._inject_wayland(
                 text,
@@ -806,6 +811,7 @@ class TextInjector:
                         raise InjectionError("Could not identify the target window")
                 self.pasted_into = target
                 shortcut = active_window_paste_shortcut(target)
+                self.wait_for_keys()  # pressed again meanwhile
                 if same_target:
                     # The last look before the key: the window, then the field and range.
                     try:
@@ -849,6 +855,8 @@ class TextInjector:
         """
 
         time.sleep(SUBMIT_DELAY_SECONDS)
+        if not IS_MACOS:
+            self.wait_for_keys()
         if target is not None and self.capture_target() != target:
             LOG.warning("Not pressing Return: focus moved to another window")
             return False
@@ -930,6 +938,8 @@ class TextInjector:
 
         if not old:
             raise EditRefused("Nothing to edit")
+        if not IS_MACOS:
+            self.wait_for_keys()
         current = self.capture_target()
         if not target or current != target:
             raise EditRefused("Another app is in front")
@@ -1190,6 +1200,7 @@ class TextInjector:
                     "Focus changed during transcription; pasting into the new active window instead"
                 )
             terminal = _wayland_terminal(current)
+            self.wait_for_keys()  # pressed again meanwhile
             if same_target:
                 try:  # the last look before the key
                     if target is not None and wayland.active_target() != target:

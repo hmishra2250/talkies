@@ -8,6 +8,7 @@ from threading import Event
 from types import SimpleNamespace
 
 import pytest
+from mac_keyboard import eventually
 
 from talkies.audio import AudioError
 from talkies.config import Config, config_dir, load_config
@@ -453,7 +454,7 @@ def test_daemon_shutdown_finishes_an_active_recording(tmp_path, monkeypatch) -> 
             stopped.append(True)
             return tmp_path / "x.wav"
 
-    service = SimpleNamespace(active=object(), recorder=Recorder())
+    service = SimpleNamespace(active=object(), recorder=Recorder(), _capture_lock=threading.RLock())
     daemon = Daemon.__new__(Daemon)
     daemon.service = service
     daemon._finish_active_recording()
@@ -475,7 +476,7 @@ def test_daemon_survives_a_client_that_hangs_up_before_the_reply(monkeypatch) ->
 
     monkeypatch.setattr(daemon_module, "peer_uid", lambda connection: os.getuid())
     daemon = Daemon.__new__(Daemon)
-    daemon.service = SimpleNamespace(handle=lambda request: {"ok": True, "state": "idle"})
+    daemon.service = SimpleNamespace(begin=lambda request: {"ok": True, "state": "idle"})
     assert daemon._serve_connection(_HungUpConnection()) == {"ok": True, "state": "idle"}
 
 
@@ -715,7 +716,7 @@ def test_hotkey_start_reports_whether_the_key_is_locked(monkeypatch) -> None:
     monkeypatch.setattr("talkies.daemon.XInputHotkeyListener", Listener)
     monkeypatch.setenv("DISPLAY", ":0")
     monkeypatch.setenv("XDG_SESSION_TYPE", "x11")
-    fake_service = SimpleNamespace(config=Config(), handle=requests.append)
+    fake_service = SimpleNamespace(config=Config(), begin=requests.append)
     listener = Daemon(service=fake_service)._create_hotkey_listener()
     listener.callback("start")
     listener.machine.locked = False
@@ -965,8 +966,8 @@ def test_auto_mode_records_the_call_and_saves_when_it_ends(tmp_path: Path, monke
     instance.check_meetings()  # gone: noticed
     event = instance.check_meetings()
     assert event is None or event.kind == "ended"
-    assert instance.active is None  # stopped and saved
-    assert instance.store.search(mode="meeting")
+    assert instance.active is None  # stopped, and then saved
+    assert eventually(lambda: instance.store.search(mode="meeting"))
 
 
 def test_detection_off_does_nothing(tmp_path: Path, monkeypatch) -> None:
@@ -1170,8 +1171,8 @@ def test_a_recording_the_user_started_stops_when_its_call_ends(tmp_path: Path, m
     sense.on = False
     instance.check_meetings()
     instance.check_meetings()
-    assert instance.active is None  # stopped and saved with the call
-    assert instance.store.search(mode="meeting")
+    assert instance.active is None  # stopped with the call, and then saved
+    assert eventually(lambda: instance.idle) and instance.store.search(mode="meeting")
     assert not any("Something went wrong" in str(note) for note in notes)
 
 
@@ -1212,15 +1213,14 @@ def test_auto_mode_records_once_talkies_is_free(tmp_path: Path, monkeypatch) -> 
     instance.handle({"command": "stop"})
     instance.check_meetings()
     assert instance.active and instance.active.mode == "meeting"
-    # Busy when the call ends: the stop waits for the next poll instead of being lost.
-    instance._operation_lock.acquire()
-    sense.on = False
-    instance.check_meetings()
-    instance.check_meetings()
-    assert instance.active is not None
-    instance._operation_lock.release()
-    instance.check_meetings()
-    assert instance.active is None
+    # Busy when the call ends: the recording ends with it, and is saved when it is its turn.
+    with instance._operation_lock:
+        sense.on = False
+        instance.check_meetings()
+        instance.check_meetings()
+        assert instance.active is None and not instance.idle
+    assert eventually(lambda: instance.idle)
+    assert instance.store.recent(1)[0]["mode"] == "meeting"
 
 
 def test_leaving_auto_drops_a_call_waiting_to_be_recorded(tmp_path: Path, monkeypatch) -> None:
@@ -1251,7 +1251,7 @@ def test_a_recording_detection_started_still_stops_when_the_setting_changes(
     instance.check_meetings()
     instance.check_meetings()
     assert instance.active is None  # started without the user, so stopped without them too
-    assert instance.store.search(mode="meeting")
+    assert eventually(lambda: instance.store.search(mode="meeting"))
 
 
 def test_a_private_meeting_is_never_handed_to_an_assistant(tmp_path: Path, monkeypatch) -> None:
@@ -1527,6 +1527,7 @@ def test_a_dictation_stops_at_its_limit_after_a_countdown(tmp_path: Path, monkey
     assert active.warning == "Stopping in 20 s"
     instance.check_recording(now=begun + 120)
     assert instance.active is None
+    assert eventually(lambda: instance.idle)
     assert instance.injector.value == "hello\nworld"  # transcribed and pasted, not lost
     # Notes have no limit, and 0 turns it off.
     instance.handle({"command": "start", "mode": "note"})
@@ -2858,7 +2859,7 @@ def test_the_mac_note_key_reaches_the_daemon_as_a_note(monkeypatch) -> None:
     monkeypatch.setattr(macos, "MacHotkeyListener", Listener)
     monkeypatch.setattr(macos, "permissions", lambda prompt=False: {"accessibility": True})
     config = Config()
-    fake_service = SimpleNamespace(config=config, handle=requests.append)
+    fake_service = SimpleNamespace(config=config, begin=requests.append)
     listener = Daemon(service=fake_service)._create_hotkey_listener()
     assert made["note_key"] == "n"
     listener.callback("record_note")
@@ -2939,7 +2940,7 @@ def test_the_socket_refuses_another_user(monkeypatch) -> None:
     sent: list[bytes] = []
     monkeypatch.setattr(daemon_module, "peer_uid", lambda connection: os.getuid() + 1)
     daemon = Daemon.__new__(Daemon)
-    daemon.service = SimpleNamespace(handle=handled.append)
+    daemon.service = SimpleNamespace(begin=handled.append)
     connection = SimpleNamespace(
         recv=lambda size: b'{"command": "paste_last"}\n', sendall=sent.append
     )
@@ -3712,7 +3713,7 @@ def test_failure_after_capture_registers_one_retryable_meeting(tmp_path, monkeyp
         )
     response = instance.handle({"command": "stop"})
     assert not response["ok"]
-    assert instance.active is None and instance._finishing is None
+    assert instance.active is None and instance._finishing == []
     (row,) = instance.store.search()
     assert row["status"] == "failed" and Path(row["audio_path"]) == path
     assert path.exists() and row["duration_seconds"] == 3
@@ -3891,7 +3892,7 @@ def test_zoom_meet_limits_automatic_recording_to_selected_apps(
         instance.check_meetings()
         instance.check_meetings()
         assert instance.active is None
-        assert instance.store.search(mode="meeting")
+        assert eventually(lambda: instance.store.search(mode="meeting"))
     else:
         assert instance.active is None
         assert states[-1]["action"] == "record_meeting"
