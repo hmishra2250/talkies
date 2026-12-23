@@ -159,6 +159,7 @@ async function loadHistory({ reset = false, append = false } = {}) {
     S.sel = S.hist.items[0]?.id ?? null;
     S.editing = false;
   }
+  showFound(S.hist.items.find((item) => item.id === S.sel));
 }
 
 async function loadFolders() {
