@@ -29,6 +29,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from . import (
+    again,
     ask,
     calendars,
     callwatch,
@@ -3216,42 +3217,25 @@ class TalkiesService:
     ) -> Rewrite | None:
         """The dictation rewritten before it is pasted, by the edit provider; None when nothing
         asks for it (no model is asked anything then). ``item``: the dictation, for the record of
-        what left this computer (_left_item).
-
-        One rewrite at most, the first of: the transform whose shortcut was held while it was
-        said; its mode's own instruction; the instruction saved for its app (Rewrite by app);
-        the Polished cleanup level or mode. All but the first are ``profile``'s, a dictation's
-        as Settings has it when there is none.
+        what left this computer (_left_item). Which rewrite: _rewrite_asked.
         """
 
         behavior = self.config.behavior
         profile = profile or CleanupProfile.from_config(self.config, "dictation")
         explicit = transform is not None
-        if transform is not None:
-            name, saved = transform
-            app = app_name or ""
-            extra: dict[str, Any] = {"kind": "transform", "name": name}
-            label = name
-        elif profile.rewrite is not None:
-            app, (label, saved) = app_name or "", profile.rewrite
-            extra = {"kind": "mode", "name": label}
-            if profile.writes:
-                extra["writes"] = profile.writes
-            if len(saved) > modes.MAX_INSTRUCTION_CHARS:  # config.toml's: whole, or not at all
-                record = {"app": app, "instruction": saved, "original": text, **extra}
-                reason = modes.TOO_LONG
-                LOG.info("Not rewritten: mode %s has too long an instruction", label)
-                return Rewrite(text, {**record, "fallback": reason, "seconds": 0.0}, reason)
-        elif not polish and (match := instruction or instruction_for(app_name, profile.transforms)):
-            app, saved = match
-            extra = {}
-            label = "Rewriting"
-        elif polish or profile.polish:
-            app, saved = app_name or "", cleanup.POLISH_INSTRUCTION
-            extra = {"kind": "polish"}
-            label = "Polishing"
-        else:
+        asked = self._rewrite_asked(
+            app_name, profile, instruction=instruction, transform=transform, polish=polish
+        )
+        if asked is None:
             return None
+        app, saved, extra = asked
+        label = str(extra.get("name") or ("Polishing" if extra else "Rewriting"))
+        if extra.get("kind") == "mode" and len(saved) > modes.MAX_INSTRUCTION_CHARS:
+            # config.toml's: whole, or not at all
+            record = {"app": app, "instruction": saved, "original": text, **extra}
+            reason = modes.TOO_LONG
+            LOG.info("Not rewritten: mode %s has too long an instruction", label)
+            return Rewrite(text, {**record, "fallback": reason, "seconds": 0.0}, reason)
         chosen, cloud = self._cloud_choice()
         if chosen and cloud is None:
             # The CLI chosen in Settings has gone: never another destination in its place.
@@ -3294,6 +3278,36 @@ class TalkiesService:
                 why = f"held back ({result.metadata['guard']['code']})"  # the reason quotes words
             LOG.info("Not rewritten for %s: %s", app, why)
         return result
+
+    @staticmethod
+    def _rewrite_asked(
+        app_name: str | None,
+        profile: CleanupProfile,
+        *,
+        instruction: tuple[str, str] | None = None,
+        transform: tuple[str, str] | None = None,
+        polish: bool = False,
+    ) -> tuple[str, str, dict[str, Any]] | None:
+        """The rewrite a dictation gets: the app, the instruction, and what History records of
+        which it is. None when nothing asks for one.
+
+        One at most, the first of: the transform whose shortcut was held while it was said; its
+        mode's own instruction; the instruction saved for its app (Rewrite by app); the Polished
+        cleanup level or mode. All but the first are ``profile``'s.
+        """
+
+        if transform is not None:
+            name, saved = transform
+            return app_name or "", saved, {"kind": "transform", "name": name}
+        if profile.rewrite is not None:
+            name, saved = profile.rewrite
+            writes = {"writes": profile.writes} if profile.writes else {}
+            return app_name or "", saved, {"kind": "mode", "name": name, **writes}
+        if not polish and (match := instruction or instruction_for(app_name, profile.transforms)):
+            return match[0], match[1], {}
+        if polish or profile.polish:
+            return app_name or "", cleanup.POLISH_INSTRUCTION, {"kind": "polish"}
+        return None
 
     # ---- editing text with a model ------------------------------------------------------------
 
@@ -3850,11 +3864,22 @@ class TalkiesService:
         return True
 
     def retry_transcript(
-        self, transcript_id: int, model: str | None = None, *, replace_corrected: bool = False
+        self,
+        transcript_id: int,
+        model: str | None = None,
+        *,
+        mode: str | None = None,
+        as_spoken: bool = False,
+        sends_to: str = "",
+        replace_corrected: bool = False,
     ) -> dict[str, Any]:
         """Transcribe a saved recording again, with the configured model or ``model``.
 
         With ``model``, a comparison already made with it is used as it is (no second wait).
+        With ``mode``, a dictation is cleaned in that mode and rewritten as dictating in it would
+        be, unless ``as_spoken``; ``sends_to`` is the company the page said its words would go to
+        (again.py). Without, it is cleaned in its own and never rewritten: a failed recording's
+        Retry, a voice note, another model's words.
         ``replace_corrected``: the user has said that the text they corrected may be replaced.
         Outside the operation lock, so the talk key records at once: it asks the model for one
         piece at a time, and for none while a dictation is under way (turns.py). The window that
@@ -3870,7 +3895,9 @@ class TalkiesService:
         try:
             with self._retry_lock:
                 LOG.info("Retry started history=%d", transcript_id)
-                result = self._retry_transcript(transcript_id, model, replace_corrected)
+                result = self._retry_transcript(
+                    transcript_id, model, mode, as_spoken, sends_to, replace_corrected
+                )
             LOG.info("Retry saved history=%d", transcript_id)
             return result
         except Exception as exc:
@@ -3903,7 +3930,13 @@ class TalkiesService:
         turns.wait(self, last, lambda: None)
 
     def _retry_transcript(
-        self, transcript_id: int, model: str | None, replace_corrected: bool
+        self,
+        transcript_id: int,
+        model: str | None,
+        mode: str | None,
+        as_spoken: bool,
+        sends_to: str,
+        replace_corrected: bool,
     ) -> dict[str, Any]:
         item = self.store.get(transcript_id)
         if not item:
@@ -3913,12 +3946,30 @@ class TalkiesService:
             raise RuntimeError("The audio for this transcript is no longer available")
         if item["status"] == "cancelled":
             raise RuntimeError("It was discarded: restore it to transcribe it again")
-        if not replace_corrected and item["status"] != "failed" and earlier_text.corrected(item):
+        failed = item["status"] == "failed"
+        if not failed and model is None and item["mode"] != "meeting" and is_private(item):
+            raise ValueError(again.PRIVATE)
+        if not replace_corrected and not failed and earlier_text.corrected(item):
             raise ValueError(earlier_text.CORRECTED)
-        compared = self._compared.pop((transcript_id, model), None) if model else None
+        previous = earlier_text.metadata_of(item)
+        source, profile, transform, same_mode = item, None, None, True
+        if mode is not None:
+            source = again.in_mode(item, mode, self.config)
+            same_mode = again.mode_of(previous) == again.mode_of(earlier_text.metadata_of(source))
+            transform = again.transform_held(previous, self.config)
+            profile = again.profile_of(source, self.config)
+            if as_spoken or not self._rewrite_asked(
+                item.get("app_name"), profile, transform=transform
+            ):
+                profile = None  # no model rewrites it
+        if profile is not None:
+            again.check_told(self._rewriter(), sends_to)
+        # The words of another model, compared, or those a rewrite just failed for.
+        ready = model or (f"as spoken in {mode}" if as_spoken else "")
+        compared = self._compared.pop((transcript_id, ready), None) if ready else None
         # A meeting goes through the model chosen for meetings, as when it was recorded.
         engine, notice = self._engine_for(item)
-        if chosen := modes.of_row(json.loads(str(item.get("metadata_json") or "{}")), self.config):
+        if chosen := modes.of_row(earlier_text.metadata_of(source), self.config):
             engine = in_language(engine, chosen.mode.language)
         if compared is not None:
             raw_text, metadata = compared
@@ -3946,20 +3997,101 @@ class TalkiesService:
             finally:
                 self._last_model_activity = time.monotonic()
         metadata = {key: value for key, value in metadata.items() if key != "_loaded_now"}
-        text = self._clean_retranscription(item, raw_text)
+        if model is None and not failed and previous.get("words_missing"):
+            # Asked for the words that were missing: a text with no more of them isn't better.
+            said = str(item.get("raw_text") or "")
+            if len(raw_text.split()) <= len(said.split()):
+                if same_mode:
+                    return self._unchanged(item, again.NO_MORE_WORDS)
+                raw_text, metadata = said, again.heard_before(previous, KEPT_ON_RETRY)
+        text = self._clean_retranscription(source, raw_text)
         if not text.strip():
             raise NoTranscriptError(
                 "No speech recognized. The recording and previous text are unchanged."
             )
-        return self._save_retranscription(item, path, raw_text, text, metadata)
+        if profile is not None:
+            self._retry_turn(0.0)  # a model on this computer is shared with dictation too
+            # The words go to a model now: not if the item was corrected, discarded or made
+            # private meanwhile, nor to anyone chosen since the button was pressed.
+            current = self.store.get(transcript_id)
+            if problem := _changed_since(item, current):
+                raise RuntimeError(problem)
+            if is_private(current):
+                raise ValueError(again.PRIVATE)
+            again.check_told(self._rewriter(), sends_to)
+            rewrite = self._rewrite_for_app(
+                item.get("app_name"),
+                text,
+                transform=transform,
+                profile=profile,
+                announce=False,  # the window that asked says how it went
+                item=_left_item(item),
+            )
+            assert rewrite is not None
+            metadata = {**metadata, "transform": rewrite.metadata}
+            if rewrite.fallback is None and rewrite.text.strip():
+                text = rewrite.text
+            elif again.rewritten(previous):
+                self._keep_compared(transcript_id, f"as spoken in {mode}", (raw_text, metadata))
+                why = again.not_rewritten(rewrite.metadata)
+                return {**self._unchanged(item, why), "as_spoken": True}
+        same = same_mode and (text, raw_text) == (item["text"], item["raw_text"])
+        if same and item["mode"] == "dictation":
+            record = metadata.get("transform") or {}
+            why = again.not_rewritten(record) if record.get("fallback") else again.SAME_WORDS
+            return self._unchanged(item, why)
+        return self._save_retranscription(item, path, raw_text, text, metadata, source)
+
+    @staticmethod
+    def _unchanged(item: dict[str, Any], why: str) -> dict[str, Any]:
+        """The answer to a retry that leaves the item as it is, and what the window says of it."""
+
+        return {
+            "ok": True,
+            "transcript_id": int(item["id"]),
+            "text": item["text"],
+            "item": item,
+            "unchanged": why,
+        }
+
+    def _keep_compared(self, transcript_id: int, name: str, heard: tuple[str, Any]) -> None:
+        """Words heard and not saved, to use without transcribing again if the user wants them."""
+
+        self._compared[(transcript_id, name)] = heard
+        while len(self._compared) > 8:
+            self._compared.pop(next(iter(self._compared)))
+
+    def _rewriter(self) -> dict[str, str]:
+        program = CLI_PROVIDERS.get(self.config.behavior.edit_provider, ("", ""))[1]
+        return again.who(self._cloud_choice(), program)
+
+    def again_choices(self, transcript_id: int) -> dict[str, Any]:
+        """What the window shows beside Transcribe again: whether it is offered, the modes, and
+        who would get the words in each."""
+
+        row = self.store.get(transcript_id)
+        if row is None:
+            raise RuntimeError("Transcript not found")
+
+        def asked(profile: CleanupProfile, transform: tuple[str, str] | None) -> Any:
+            found = self._rewrite_asked(row.get("app_name"), profile, transform=transform)
+            if found is None:
+                return None
+            app, _instruction, which = found
+            return {"kind": which.get("kind", "app"), "name": which.get("name", app)}
+
+        return {
+            "ok": True,
+            "offered": again.offered(row),
+            "modes": again.choices(row, self.config, asked, self._rewriter()),
+        }
 
     def _clean_retranscription(self, item: dict[str, Any], raw_text: str) -> str:
         """As it was cleaned the first time: in its mode, with the settings of now, and with the
         names of the project it was dictated into, which isn't read again."""
 
-        metadata = json.loads(str(item.get("metadata_json") or "{}"))
-        chosen = modes.of_row(metadata, self.config)
-        profile = modes.of_recording(chosen, self.config, item["mode"])
+        metadata = earlier_text.metadata_of(item)
+        profile = again.profile_of(item, self.config)
         before = None
         if profile.project_names:
             before = self.project_words.written_before(
@@ -4061,7 +4193,10 @@ class TalkiesService:
         raw_text: str,
         text: str,
         metadata: dict[str, Any],
+        source: dict[str, Any],
     ) -> dict[str, Any]:
+        """``source``: the item as it was cleaned, which may be in another mode than its own."""
+
         transcript_id = int(item["id"])
         mode = str(item["mode"])
         # What the user added survives a new transcription: their notes, any write-up, Private,
@@ -4072,15 +4207,10 @@ class TalkiesService:
             raise RuntimeError(problem)
         assert current is not None
         previous = json.loads(str(current.get("metadata_json") or "{}"))
-        if mode == "dictation" and (text, raw_text) == (current["text"], current["raw_text"]):
-            return {
-                "ok": True,
-                "transcript_id": transcript_id,
-                "text": text,
-                "item": current,
-                "unchanged": True,
-            }
-        kept = {key: previous[key] for key in KEPT_ON_RETRY if key in previous}
+        stays = tuple(key for key in KEPT_ON_RETRY if key not in earlier_text.WITH_THE_MODE)
+        kept = {key: previous[key] for key in stays if key in previous}
+        cleaned_as = earlier_text.metadata_of(source)
+        kept |= {key: cleaned_as[key] for key in earlier_text.WITH_THE_MODE if key in cleaned_as}
         before = earlier_text.replaced(current, KEPT_ON_RETRY)
         if metadata.get("segments"):
             segments = self._kept_segments(mode, raw_text, metadata["segments"])
@@ -4125,7 +4255,7 @@ class TalkiesService:
             # Else as it is: one that was pasted was still pasted.
             status="saved" if current["status"] == "failed" else None,
             note_path=note_path,
-            keep=KEPT_ON_RETRY,
+            keep=stays,
             was=item,
         )
         if updated is None:  # in the moment since it was looked at above
@@ -4995,9 +5125,7 @@ class TalkiesService:
         started = time.perf_counter()
         raw_text, metadata = self._transcribe_with(model, path, item)
         seconds = time.perf_counter() - started
-        self._compared[(transcript_id, model)] = (raw_text, metadata)
-        while len(self._compared) > 8:
-            self._compared.pop(next(iter(self._compared)))
+        self._keep_compared(transcript_id, model, (raw_text, metadata))
         return {
             "ok": True,
             "transcript_id": transcript_id,
@@ -7302,6 +7430,8 @@ class TalkiesService:
             return self.send_to(transcript_id, destination_id, parts, fingerprint=fingerprint)
         if command == "delete_permanently":
             return self.delete_permanently(int(request.get("transcript_id") or 0))
+        if command == "again_choices":
+            return self.again_choices(int(request["transcript_id"]))
         if command == "put_back_transcript":
             return self.put_back_transcript(
                 int(request["transcript_id"]),
@@ -7462,6 +7592,7 @@ class TalkiesService:
             "forget_person",
             "transform_transcript",
             "put_back_transcript",
+            "again_choices",
             "send_preview",
             "send_to",
             "delete_permanently",
@@ -7483,6 +7614,9 @@ class TalkiesService:
                 return self.retry_transcript(
                     int(request["transcript_id"]),
                     str(request["model"]) if request.get("model") else None,
+                    mode=str(request["mode"]) if request.get("mode") else None,
+                    as_spoken=request.get("as_spoken") is True,
+                    sends_to=str(request.get("sends_to") or ""),
                     replace_corrected=request.get("replace_corrected") is True,
                 )
             except Exception as exc:  # noqa: BLE001

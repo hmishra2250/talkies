@@ -712,6 +712,8 @@ html[data-skin="gnome"] .facts dd { font-size: 14.5px; }
 .facts dd.model { white-space: normal; }
 .facts dd.model span { white-space: nowrap; } /* a word kept whole: "large-v3-turbo", not "large-v3-" */
 .det .acts { margin-top: 0; }
+.det .acts.again { margin: 0 0 8px; }
+.again-in { display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--ink2); }
 .det .sect { margin: 16px 0 8px; font-size: 13px; line-height: 16px; font-weight: var(--ui-strong); }
 .det .sect:first-child { margin-top: 0; }
 

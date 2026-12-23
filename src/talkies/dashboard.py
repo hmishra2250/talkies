@@ -862,10 +862,13 @@ class _DashboardContext:
         if not hasattr(self.target, "handle"):
             raise DashboardError(HTTPStatus.NOT_IMPLEMENTED, "Retry requires the Talkies service")
         request: dict[str, object] = {"command": command, "transcript_id": transcript_id}
-        if payload.get("model") and command == "retry_transcript":
-            request["model"] = str(payload["model"])
-        if payload.get("replace_corrected") is True:
-            request["replace_corrected"] = True
+        if command == "retry_transcript":
+            for key in ("model", "mode", "sends_to"):
+                if payload.get(key):
+                    request[key] = str(payload[key])
+        for key in ("replace_corrected", "as_spoken"):
+            if payload.get(key) is True:
+                request[key] = True
         response = self.target.handle(request)
         if not isinstance(response, dict):
             raise DashboardError(
@@ -880,8 +883,9 @@ class _DashboardContext:
         item = self.get(transcript_id)
         if response.get("note_error"):
             item["note_error"] = str(response["note_error"])
-        if response.get("unchanged"):
-            item["unchanged"] = True
+        for key in ("unchanged", "as_spoken"):  # why nothing changed, and what else there is
+            if response.get(key):
+                item[key] = response[key]
         return item
 
     def update_replacement(self, phrase: str, replacement: str | None) -> dict[str, object]:
@@ -1624,6 +1628,12 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
             # follows by itself couldn't carry the key.
             key = self._transcript_id(path.removesuffix("/export"))
             self._send_json(context.export(key, _first(query, "format") or "txt"))
+            return
+        if path.startswith("/api/transcripts/") and path.endswith("/again"):
+            key = self._transcript_id(path.removesuffix("/again"))
+            self._send_json(
+                context.service_call({"command": "again_choices", "transcript_id": key})
+            )
             return
         if path.startswith("/api/transcripts/") and path.endswith("/audio"):
             self._serve_audio(context.audio_path(self._transcript_id(path.removesuffix("/audio"))))

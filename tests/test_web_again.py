@@ -99,3 +99,130 @@ return {{ asked, sent: sent("retry"), text: S.hist.items[0].text, open: Boolean(
         "text": "What the other heard",
         "open": False,
     }
+
+
+AGAIN = (
+    HISTORY
+    + """
+const poet = { kind: "mode", name: "Poet", by: "Claude Code", to: "Anthropic", cant: "" };
+let offered = true;
+let sends = poet;
+H.routes["/api/transcripts/5/again"] = () => ({ ok: true, offered, modes: [
+  { name: "Everyday", made_in: false, rewrite: null },
+  { name: "Exact", made_in: true, rewrite: null },
+  { name: "Poet", made_in: false, rewrite: sends }] });
+let answer = () => ({ ...item, text: "Again", metadata: {} });
+H.routes["/api/transcripts/5/retry"] = () => { item = answer(); return { ok: true, item }; };
+const pick = (value) => onChange({ target: { dataset: { input: "again-mode" }, value } });
+const show = async (fields) => { item = { ...item, ...fields }; S.hist.items = [item];
+  S.again = null; updateHistory(); await H.advance(0); };
+await show({ metadata: { dictation_mode: { name: "Exact", why: "picked" } } });
+"""
+)
+
+
+def test_the_button_starts_on_the_mode_it_was_made_in(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        AGAIN
+        + """
+const starts = /<option value="Exact" selected>/.test(page());
+const quiet = !page().includes("Anthropic");
+await click({ action: "again" });
+await H.advance(0);
+return { button: starts, quiet, sent: sent("retry"), text: S.hist.items[0].text };
+""",
+    )
+    assert result == {"button": True, "quiet": True, "sent": [{"mode": "Exact"}], "text": "Again"}
+
+
+def test_who_gets_the_words_is_said_before_the_button_is_pressed(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        AGAIN
+        + """
+pick("Poet");
+const cloud = page().includes("Poet rewrites it with Claude Code: your words go to Anthropic.");
+const asked = sent("retry").length;
+await click({ action: "again" });
+sends = { ...poet, by: "", to: "" };
+await show({});
+pick("Poet");
+const local = page().includes("Poet rewrites it with the model on this computer.");
+sends = { ...poet, to: "", cant: "Sending is off" };
+await show({});
+pick("Poet");
+const cant = "which can’t be done now: sending is off. Nothing leaves this computer.";
+const off = page().includes(cant);
+await click({ action: "again" });
+return { cloud, asked, local, off, sent: sent("retry") };
+""",
+    )
+    assert result == {
+        "cloud": True,
+        "asked": 0,
+        "local": True,
+        "off": True,
+        "sent": [{"mode": "Poet", "sends_to": "Anthropic"}, {"mode": "Poet"}],
+    }
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        '{ mode: "meeting" }',
+        '{ status: "failed" }',
+        '{ status: "cancelled" }',
+        "{ audio_path: null }",
+        "{ metadata: { private: true } }",
+    ],
+)
+def test_no_button_where_it_is_not_offered(tmp_path: Path, fields: str) -> None:
+    show = f"await show({fields}); return page().includes('data-action=\"again\"');"
+    assert run_page(tmp_path, AGAIN + show) is False
+
+
+def test_a_corrected_text_is_asked_about_first(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        AGAIN
+        + """
+await show({ edited: true });
+await click({ action: "again" });
+const asks = page().includes("Replace the text you corrected?");
+const before = sent("retry").length;
+await click({ action: "replace-confirm" });
+return { asks, before, sent: sent("retry") };
+""",
+    )
+    assert result == {
+        "asks": True,
+        "before": 0,
+        "sent": [{"replace_corrected": True, "mode": "Exact"}],
+    }
+
+
+def test_the_words_as_spoken_are_offered_when_the_rewrite_does_not_come(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        AGAIN
+        + """
+const why = "Not rewritten: the model took too long. The text is unchanged";
+answer = () => ({ ...item, as_spoken: true, unchanged: why });
+pick("Poet");
+await click({ action: "again" });
+await H.advance(0);
+const says = page().includes(why) && page().includes(">Use the words as spoken<");
+answer = () => ({ ...item, as_spoken: undefined, unchanged: undefined, text: "As spoken" });
+await click({ action: "as-spoken" });
+await H.advance(0);
+return { says, sent: sent("retry").at(-1), text: S.hist.items[0].text,
+  gone: !page().includes(">Use the words as spoken<") };
+""",
+    )
+    assert result == {
+        "says": True,
+        "sent": {"mode": "Poet", "as_spoken": True},
+        "text": "As spoken",
+        "gone": True,
+    }

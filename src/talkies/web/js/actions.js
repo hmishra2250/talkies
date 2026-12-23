@@ -198,28 +198,6 @@ async function retry(item) {
   });
 }
 
-// What replaces an item's text: "compare-use" (another model's) or "put-back" (the one from before
-// it was transcribed again). A text the user corrected is replaced only once ``agreed``.
-async function replaceText(item, action, agreed = false) {
-  if (corrected(item) && !agreed) {
-    S.replacing = { id: item.id, action };
-    updateHistory();
-    return;
-  }
-  S.replacing = null;
-  const model = S.compare?.model;
-  const body = agreed ? { replace_corrected: true } : {};
-  await withBusy(item, async () => {
-    const path = `/api/transcripts/${item.id}/${action === "put-back" ? "put-back" : "retry"}`;
-    const response = await sendJson(path, "POST", action === "compare-use" ? { ...body, model } : body);
-    replaceItem(response.item);
-    S.insights.clear();
-    if (action === "compare-use") S.compare = null;
-    if (response.item.note_error) showToast(response.item.note_error, "error");
-    else showToast(action === "compare-use" ? `Now using what ${model} heard` : "Put back");
-  });
-}
-
 async function transformItem(item, action) {
   await withBusy(item, async () => {
     const response = await sendJson(`/api/transcripts/${item.id}/transform`, "POST", { action });

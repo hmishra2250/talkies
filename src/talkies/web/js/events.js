@@ -227,7 +227,13 @@ async function onClick(event) {
       if (item && S.compare?.model) await replaceText(item, action);
       break;
     case "put-back":
-      if (item) await replaceText(item, action);
+    case "again":
+    case "as-spoken":
+      if (item) await replaceText(item, action, action === "as-spoken" && Boolean(S.spoken?.agreed));
+      break;
+    case "as-spoken-no":
+      S.spoken = null;
+      updateHistory();
       break;
     case "replace-confirm":
       if (item && S.replacing?.id === item.id) await replaceText(item, S.replacing.action, true);
@@ -628,6 +634,12 @@ function onChange(event) {
   }
   if (event.target.dataset.input === "shadow-provider") {
     chooseShadowProvider(event.target.value);
+    return;
+  }
+  if (event.target.dataset.input === "again-mode") {
+    if (S.again) S.again.mode = event.target.value;
+    updateHistory(); // who would get the words in this one
+    nodes.page.querySelector('[data-input="again-mode"]')?.focus();
     return;
   }
   if (event.target.dataset.input === "mode-default") {

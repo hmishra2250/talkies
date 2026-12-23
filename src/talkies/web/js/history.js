@@ -65,6 +65,7 @@ function updateHistory() {
   const reading = same && document.activeElement?.matches?.(".at");
   detail.innerHTML = item ? detailCard(item) : "";
   updateChat(chatting);
+  loadAgain(item);
   // The pane fades in when it shows another item; a redraw of the same one leaves it as it was,
   // scrolled to where it was being read.
   const pane = same ? detail.querySelector(".det") : null;
@@ -242,7 +243,7 @@ function detailCard(item) {
     ${long && (!item.metadata?.private || localNotes()) ? writeUpRow(item.id, { privateOnly: Boolean(item.metadata?.private) }) : ""}
     ${long ? sendRow(item) : ""}
     ${long && !["failed", "cancelled"].includes(item.status) && item.text ? chatPanel({ transcript_id: item.id }) : ""}
-    ${long ? '<div style="height:16px"></div>' : ""}${player(item)}${compareCard(item)}
+    ${long ? '<div style="height:16px"></div>' : ""}${player(item)}${againRow(item, busy)}${compareCard(item)}
     ${folderRow([item.id], item.folder_id)}
     ${item.metadata?.model_notice ? `<p class="why">${esc(item.metadata.model_notice)}.</p>` : ""}
     <dl class="facts"><div><dt>Words</dt><dd>${fmt(item.words)}</dd></div><div><dt>Pace</dt><dd>${pace && pace < 400 ? `${pace} wpm` : "–"}</dd></div><div><dt>Length</dt><dd>${seconds ? fmtSeconds(seconds) : "–"}</dd></div><div><dt>Model</dt><dd class="model" title="${esc(model)}">${esc(modelName(model)).replace(/\S+/g, (word) => `<span>${word}</span>`)}</dd></div></dl>
@@ -299,7 +300,7 @@ function rewriteNote(item, busy) {
   let buttons = again;
   if (t.fallback && t.guard) return heldCard(item, busy, again);
   if (t.fallback) {
-    what = `Pasted as spoken: ${esc(t.fallback.charAt(0).toLowerCase() + t.fallback.slice(1))}.`;
+    what = `${item.metadata.retried ? "Not rewritten" : "Pasted as spoken"}: ${esc(t.fallback.charAt(0).toLowerCase() + t.fallback.slice(1))}.`;
   } else if (t.undone) {
     what = `${t.kind === "polish" ? "Polished" : t.name ? `Rewritten by ${esc(t.name)}` : `Rewritten for ${app}`}, then put back as you said it.`;
   } else {
@@ -339,30 +340,6 @@ function spokenEditNote(item, busy) {
     : `Edited by voice: ${said}. You said “${esc(e.original)}”.`;
   const undo = !e.deleted && e.original !== item.text ? `<div class="acts" style="margin:0 0 12px"><button type="button" class="btn" data-action="edit-undo"${busy ? " disabled" : ""}>Use what you said</button></div>` : "";
   return `<p class="why">${what}</p>${undo}`;
-}
-
-// The user's own work: corrected by hand, or edited by voice (earlier_text.corrected).
-function corrected(item) {
-  const e = item.metadata?.spoken_edit;
-  return Boolean(item.edited || (e && !e.undone));
-}
-
-// Transcribed again: the text before is kept, and can be put back; then the new one is.
-function earlierNote(item, busy) {
-  const before = item.metadata?.before;
-  if (!before || item.status === "cancelled") return "";
-  const mode = before.mode ? ` It was made in ${esc(before.mode)}.` : "";
-  const said = before.newer
-    ? "This is the text from before the recording was transcribed again."
-    : `The recording was transcribed again. The text before is kept${before.corrected ? ", with your corrections" : ""}.${mode}`;
-  return `<p class="why">${said} <button type="button" class="link" data-action="put-back"${busy ? " disabled" : ""}>${before.newer ? "Use the new text" : "Put it back"}</button></p>${replaceCard(item, "put-back")}`;
-}
-
-// Asked in the page before a text the user corrected is replaced.
-function replaceCard(item, action) {
-  if (S.replacing?.id !== item.id || S.replacing.action !== action) return "";
-  const kept = item.mode === "meeting" ? "Yours can’t be put back afterwards." : "Yours is kept, and you can put it back.";
-  return `<div class="side-note" role="alertdialog" aria-label="Replace your text"><p class="note"><b>Replace the text you corrected?</b> ${kept}</p><div class="acts" style="margin:0"><button type="button" class="btn${item.mode === "meeting" ? " del" : ""}" data-action="replace-confirm"${S.busy.has(item.id) ? " disabled" : ""}>Replace it</button><button type="button" class="btn" data-action="replace-cancel">Cancel</button></div></div>`;
 }
 
 /* Shadow cleanup (shadow.py): a second editor's version of a pasted dictation, written in the

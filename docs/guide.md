@@ -11,6 +11,7 @@ The full reference behind the [README](../README.md). Each section stands on its
 - [Coming from another app](#coming-from-another-app)
 - [Cancel, undo and corrections](#cancel-undo-and-corrections)
 - [Hindi and Hinglish](#hindi-and-hinglish)
+- [Transcribe again](#transcribe-again)
 - [Compare models and benchmark your voice](#compare-models-and-benchmark-your-voice)
 - [Meetings](#meetings)
 - [macOS](#macos)
@@ -401,8 +402,9 @@ while you speak works in every mode: the mode cleans your words, then the transf
 in place of the mode's own rewrite. A mode's own rewrite takes the place of
 [Rewrite by app](#rewrite-by-app), and Exact uses neither.
 
-History says which mode a dictation was made in when it wasn't Everyday, and **Transcribe again**
-uses that mode again, even if you have removed it since. Voice notes and meetings have no mode.
+History says which mode a dictation was made in when it wasn't Everyday, and
+[**Transcribe again**](#transcribe-again) starts on that mode, even if you have removed it since.
+Voice notes and meetings have no mode.
 
 Your own modes, and where the built-in ones apply, are in `config.toml`, one line each:
 
@@ -853,6 +855,34 @@ too, and a Formal style ends a Hindi sentence with a danda (।). The verbal-tic
 English, are not run on a dictation with Devanagari in it, since a word said twice is often
 grammar in Hindi ("धीरे धीरे"). The Linux build is unit-tested; the measurements above are from
 a Mac.
+
+## Transcribe again
+
+A dictation or a voice note in History whose recording was kept has **Transcribe again**: Talkies
+hears the recording anew, with the speech model you use now. For a dictation, choose beside the
+button which mode it is written in; it starts on the one it was made in. This is how you get the
+exact words of a dictation that was tidied, or the tidy version of one made in Exact. Only the text
+in History changes (and the transcript in a voice note's file). Nothing is pasted, no key is
+pressed and no app is touched. Private and discarded items don't have the button.
+
+- **The text before is kept.** **Put it back** restores it, with its mode and your corrections, and
+  then the new one can be put back in turn. However many modes you try, the text kept is the one
+  from before the first try, or the last one you corrected yourself.
+- **Your own corrections** are replaced only after you confirm it on the page. If you correct or
+  discard the item while it is being transcribed, it stays as you left it.
+- **Rewrites run as when you dictate:** the mode's own, the one for the app, or the transform whose
+  shortcut you held, with the same check that the result is still what you said. The page says who
+  does it before you press the button, and the company your words go to if that is Claude Code or
+  Codex. With **Never send anything** on, nothing is sent.
+- **If the rewrite can't run,** or its result is held back, you get your words as spoken, and
+  History says why. If the text you have now is itself a rewrite, it stays, and **Use the words as
+  spoken** is a second button.
+- **Dictation comes first.** The recording goes to the model in pieces of at most 25 seconds, and
+  none while you dictate, so the talk key records at once.
+
+A recording that failed has **Retry transcription** instead. An answer you gave to a coding agent
+can be transcribed again too, without a choice of mode and never rewritten; what the agent was
+given doesn't change.
 
 ## Compare models and benchmark your voice
 

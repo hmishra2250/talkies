@@ -203,7 +203,9 @@ login item dev.talkies.login (/usr/bin/open -g -a Talkies.app)
   recording again and transcribing a file are outside it, so that the talk key records at once
   while they run: both ask the speech model for one piece of at most 25 s at a time and for none
   while a dictation is under way (`turns.py`). One recording is transcribed again at a time, and
-  its new text isn't saved if the item was corrected or discarded meanwhile.
+  its new text isn't saved if the item was corrected or discarded meanwhile. The text it
+  replaces is kept in the item's metadata, to put back (`earlier_text.py`); the choice of mode and
+  who may be sent the words for its rewrite are in `again.py`.
 - The dashboard binds only to localhost and rejects non-local hosts; write requests require
   same-origin localhost access.
 
