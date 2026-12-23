@@ -2132,6 +2132,41 @@ return { page, html, filtered: text(), asked };
     assert result["asked"] == "who=Hugging+Face"
 
 
+def test_what_left_says_so_when_what_it_was_about_couldnt_be_saved(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        LEFT
+        + """
+left = { ...left, left: 1, places: [place("Anthropic", "sent")] };
+const made = "2026-12-20T08:00:00+00:00";
+const lost = { id: 0, made, lost: true };
+const unsaved = { id: null, made, unsaved: true };
+const said = {};
+for (const [name, extra] of Object.entries({
+  rewrite: { why: "rewrite", items: [lost] },
+  chat: { why: "chat", items: [lost] },
+  recording: { why: "chat", items: [unsaved] },
+  edit: { why: "edit", state: "failed", items: [unsaved] },
+  editing: { why: "edit", state: "going", items: [unsaved] },
+})) {
+  trips = [trip(1, "Anthropic", extra)];
+  go("left");
+  await loadTrips();
+  updatePage();
+  await H.advance(0);
+  said[name] = text();
+}
+return said;
+""",
+    )
+    assert "To rewrite a dictation · 12 words" in result["rewrite"]
+    assert "The dictation itself couldn’t be saved" in result["rewrite"]
+    assert "The recording itself couldn’t be saved" in result["chat"]
+    assert "A recording that wasn’t saved, or is still going" in result["recording"]
+    assert "The edit isn’t in History" in result["edit"]
+    assert "isn’t in History" not in result["editing"] and "Under way" in result["editing"]
+
+
 def test_never_send_anything_is_one_press_and_the_page_says_so(tmp_path: Path) -> None:
     result = run_page(
         tmp_path,

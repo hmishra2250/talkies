@@ -12,6 +12,8 @@ import subprocess
 import sys
 import threading
 import time
+from dataclasses import replace
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -20,13 +22,14 @@ from test_ai_editing import _dictate, _metadata, _no_local_model
 from test_destinations import ITEM, Recorder, _saved_meeting, _send, server  # noqa: F401
 from test_llm import claude_result, fake_cli
 from test_mcp import live, run
-from test_service import _live_meeting, _saved, _wait_written, service
+from test_service import _live_meeting, _saved, _wait_written, _write_wav, service
 
-from talkies import calendars, destinations, ledger, outbound, speech_model, transcriber
-from talkies.config import config_dir, save_setting
+from talkies import calendars, destinations, ledger, mcp, outbound, speech_model, transcriber
+from talkies.config import Config, config_dir, save_setting
+from talkies.daemon import TalkiesService
 from talkies.llm import ClaudeCLI, ProviderError, SendingOff
-from talkies.store import meeting_title
-from talkies.transforms import NOT_RECORDED, SENDING_OFF
+from talkies.store import TranscriptStore, meeting_title
+from talkies.transforms import NOT_RECORDED, SENDING_OFF, Rewrite
 
 SENT = outbound.Trip("sent", "Slack", "send_to", "notes", 12, items=((3, "2026-12-01T10:00:00"),))
 
@@ -281,7 +284,7 @@ def test_a_cloud_programs_run_is_recorded_and_its_words_are_not(tmp_path, monkey
     assert (trip["who"], trip["via"], trip["why"], trip["words"], trip["state"]) == (
         "Anthropic", "Claude Code", "ask", 5, "done",
     )  # fmt: skip
-    assert gate.row == trip["id"]
+    assert trip["items"] == [{"id": 4, "made": "2026-12-01T10:00:00"}]
     assert b"Falcon" not in ledger.path().read_bytes()
     # One whose caller says nothing of it is recorded all the same.
     ClaudeCLI(executable).complete("Answer.", "three more words", timeout=30)
@@ -364,10 +367,136 @@ def test_a_dictation_is_never_lost_to_the_record(tmp_path, monkeypatch, why) -> 
 
 def test_a_dictation_is_saved_though_its_trip_cant_be_linked(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(ledger, "link", lambda *_a, **_k: 1 / 0)
+    instance = _rewriting(tmp_path, monkeypatch)
+    done = _dictate(instance, monkeypatch, "send me the file", app="Mail")
+    assert done["ok"] and instance.injector.value == "Rewritten."
+    assert instance.store.get(done["transcript_id"])["text"] == "Rewritten."
+    assert ledger.trips()[0]["items"][0]["id"] is None
+
+
+def test_a_dictation_nothing_was_sent_about_never_waits_for_the_record(
+    tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setattr(ledger, "connect", lambda: pytest.fail("the record was opened"))
+    done = _dictate(service(tmp_path, monkeypatch), monkeypatch, "hello there")
+    assert done["ok"] and done["text"]
+
+
+# A dictation whose rewrite left, and which then can't be saved. The words have gone all the same.
+
+
+def _rewriting(tmp_path: Path, monkeypatch) -> Any:
+    """A service that rewrites dictations into Mail with a (fake) Claude Code."""
+
+    executable, _record = fake_cli(
+        tmp_path, monkeypatch, "claude", FAKE_OUT=claude_result("Rewritten.")
+    )
     instance = service(tmp_path, monkeypatch)
-    done = _dictate(instance, monkeypatch, "hello there")
-    assert done["ok"] and instance.store.get(done["transcript_id"])
-    outbound.saved(1, rewrite={"left": 1}, get=instance.store.get)  # logged, never raised
+    instance.config.behavior.edit_provider = "claude-cli"
+    instance.config.transforms = {"Mail": "Make it polite"}
+    monkeypatch.setattr("talkies.daemon.cloud_editor", lambda *_a, **_k: ClaudeCLI(executable))
+    return instance
+
+
+def _failing_saves(instance: Any, monkeypatch, times: int) -> None:
+    save, left = instance.store.save, [times]
+
+    def full(**row: Any) -> int:
+        if left[0]:
+            left[0] -= 1
+            # Before the save, not after it: the trip is in the record by now.
+            assert [trip["state"] for trip in ledger.trips()] == ["done"]
+            raise sqlite3.OperationalError("database or disk is full")
+        return save(**row)
+
+    monkeypatch.setattr(instance.store, "save", full)
+
+
+def test_a_rewrite_that_left_is_listed_though_the_dictation_couldnt_be_saved(
+    tmp_path, monkeypatch
+) -> None:
+    instance = _rewriting(tmp_path, monkeypatch)
+    _failing_saves(instance, monkeypatch, times=2)  # nor as one to transcribe again
+    done = _dictate(instance, monkeypatch, "send me the file", app="Mail")
+    assert done["ok"] is False and instance.injector.value == ""
+    assert instance.store.recent(5) == []
+    page = outbound.page(instance.store.get, meeting_title)
+    (trip,) = page["trips"]
+    assert (trip["who"], trip["why"], trip["state"]) == ("Anthropic", "rewrite", "done")
+    assert page["left"] == 1 and trip["words"] >= 4
+    (item,) = trip["items"]
+    assert item["lost"] is True and "gone" not in item and "unsaved" not in item
+    # The next one is its own: saved, and linked to its own row.
+    again = _dictate(instance, monkeypatch, "send me the other file", app="Mail")
+    ours = [trip["items"][0]["id"] for trip in ledger.trips()]
+    assert again["ok"] and ours == [again["transcript_id"], ledger.LOST]
+
+
+def test_a_rewrite_that_left_points_to_the_audio_kept_when_the_save_failed(
+    tmp_path, monkeypatch
+) -> None:
+    instance = _rewriting(tmp_path, monkeypatch)
+    _failing_saves(instance, monkeypatch, times=1)
+    done = _dictate(instance, monkeypatch, "send me the file", app="Mail")
+    assert done["ok"] is False and "Raw audio was kept" in done["error"]
+    (row,) = instance.store.recent(5)
+    assert row["status"] == "failed"
+    (trip,) = outbound.page(instance.store.get, meeting_title)["trips"]
+    assert trip["items"][0]["id"] == row["id"] and trip["items"][0]["title"]
+
+
+def test_a_rewrite_that_came_back_empty_points_to_the_audio_kept(tmp_path, monkeypatch) -> None:
+    instance = _rewriting(tmp_path, monkeypatch)
+    rewrite = instance._rewrite_for_app
+
+    def blank(*args: Any, **options: Any) -> Rewrite:
+        rewrite(*args, **options)
+        return Rewrite("  ", {"seconds": 0.1}, None)
+
+    monkeypatch.setattr(instance, "_rewrite_for_app", blank)
+    done = _dictate(instance, monkeypatch, "send me the file", app="Mail")
+    assert done["ok"] is False and "Rewrite returned no text" in done["error"]
+    assert ledger.trips()[0]["items"][0]["id"] == done["transcript_id"]
+
+
+def test_a_recording_found_after_a_crash_gets_what_was_sent_about_it(tmp_path, monkeypatch) -> None:
+    service(tmp_path, monkeypatch)
+    began = datetime(2026, 12, 1, 9, 30, 15, 250_000).astimezone()
+    crashed = outbound.Trip("sent", "Anthropic", "chat", items=(outbound.recording(began),))
+    other = outbound.recording(began.replace(minute=31))
+    for trip in (crashed, replace(crashed, items=(other,))):
+        with outbound.leave(trip):
+            pass
+    audio = tmp_path / "data" / "talkies" / "recordings" / "2026-12-01_09-30-15-250000-meeting.wav"
+    _write_wav(audio, seconds=2)
+    instance = TalkiesService(Config())
+    (row,) = instance.store.recent(5)
+    assert [trip["items"][0]["id"] for trip in ledger.trips()] == [None, row["id"]]
+
+
+def test_an_edit_points_to_its_row_and_one_cancelled_to_none(tmp_path, monkeypatch) -> None:
+    instance = _rewriting(tmp_path, monkeypatch)
+    instance.injector.copy_selection = lambda: "send report pls"
+    done = instance.handle({"command": "transform", "name": "make it formal"})
+    assert done["ok"] and ledger.trips()[0]["items"][0]["id"] == done["transcript_id"]
+    assert "left" not in _metadata(instance, done["transcript_id"])
+    monkeypatch.setenv("FAKE_EXIT", "1")
+    monkeypatch.setenv("FAKE_OUT", "")
+    assert not instance.handle({"command": "transform", "name": "make it formal"})["ok"]
+    (failed, _first) = outbound.page(instance.store.get, meeting_title)["trips"]
+    assert failed["state"] == "failed" and failed["items"][0]["unsaved"] is True
+
+
+def test_a_rewrite_asked_for_again_is_about_its_dictation(tmp_path, monkeypatch) -> None:
+    instance = _rewriting(tmp_path, monkeypatch)
+    done = _dictate(instance, monkeypatch, "send me the file", app="Mail")
+    number = done["transcript_id"]
+    monkeypatch.setenv("FAKE_EXIT", "1")
+    monkeypatch.setenv("FAKE_OUT", "")
+    request = {"command": "transform_transcript", "transcript_id": number, "action": "retry"}
+    assert not instance.handle(request)["ok"]  # sent again, and no answer: it left all the same
+    assert [trip["items"][0]["id"] for trip in ledger.trips()] == [number, number]
+    assert [trip["state"] for trip in ledger.trips()] == ["failed", "done"]
 
 
 def test_a_write_up_says_nothing_was_sent_rather_than_that_it_was(tmp_path, monkeypatch) -> None:
@@ -542,6 +671,11 @@ def _ask(tool: str, **arguments: Any) -> dict[str, Any]:
     return {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": params}
 
 
+def _prompt(name: str, **arguments: Any) -> dict[str, Any]:
+    params = {"name": name, "arguments": arguments}
+    return {"jsonrpc": "2.0", "id": 3, "method": "prompts/get", "params": params}
+
+
 @pytest.fixture(autouse=True)
 def fresh_readings(monkeypatch) -> None:
     monkeypatch.setattr(outbound, "_readings", {})
@@ -571,16 +705,58 @@ def test_an_assistant_is_given_nothing_when_nothing_may_go(tmp_path, monkeypatch
         never()
     else:
         unwritable(monkeypatch)
-    prompt = {"jsonrpc": "2.0", "id": 3, "method": "prompts/get", "params": {"name": "catch_up"}}
+    asks = [_ask("get_transcript", id=meeting), _ask("search_transcripts", query="ship")]
     replies = run(
-        [_ask("get_transcript", id=meeting), _ask("search_transcripts", query="ship"), prompt],
+        [*asks, _prompt("catch_up"), _prompt("week")],
         store=instance.store,
         request=lambda _payload: {"ok": True, "text": "We ship on Friday."},
     )
     assert "Friday" not in json.dumps(replies)
     assert replies[0]["result"]["isError"]
-    if why == "switch":
-        assert "Never send anything" in replies[0]["result"]["content"][0]["text"]
+    given = [reply["result"]["messages"][0]["content"]["text"] for reply in replies[2:]]
+    for text in (replies[0]["result"]["content"][0]["text"], *given):
+        assert ("“Never send anything”" if why == "switch" else "couldn’t write") in text
+
+
+def test_the_weeks_calls_are_recorded_with_each_meeting_given(tmp_path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    meetings = {_saved(instance, "meeting", f"Meeting {n}. We ship on Friday.") for n in range(3)}
+    _saved(instance, "meeting", "The price is low.", private=True)
+    (reply,) = run([_prompt("week")], store=instance.store)
+    assert "Catch me up" in reply["result"]["messages"][0]["content"]["text"]
+    (trip,) = ledger.trips()
+    assert (trip["kind"], trip["what"]) == ("read", "week") and trip["words"]
+    assert {item["id"] for item in trip["items"]} == meetings
+    run([_prompt("week", days=1)], store=TranscriptStore(tmp_path / "empty.sqlite3"))
+    assert len(ledger.trips()) == 1  # no calls, nothing given
+
+
+def test_an_answer_the_user_speaks_to_an_assistant_is_a_reading() -> None:
+    # The tool that asks (ask_user_by_voice) gives the answer outside the markers, as "answer".
+    talkies = mcp.Server()
+    asked = {"question": "Ship today?", "status": "answered", "answer": "yes, after lunch"}
+    talkies._note_reading("ask_user_by_voice", "The user answered by voice: …", asked)
+    talkies._note_reading(
+        "ask_user_by_voice", "No answer.", {**asked, "status": "over", "answer": None}
+    )
+    (trip,) = ledger.trips()
+    assert (trip["what"], trip["words"], trip["times"]) == ("ask_user_by_voice", 3, 1)
+
+
+def test_two_readings_at_once_are_both_counted_on_one_row() -> None:
+    start = threading.Barrier(8)
+
+    def read() -> None:
+        start.wait(10)
+        outbound.read_by("Codex", "live_meeting", 5)
+
+    threads = [threading.Thread(target=read) for _ in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(20)
+    (trip,) = ledger.trips()
+    assert (trip["times"], trip["words"]) == (8, 40)
 
 
 def test_following_a_meeting_is_one_row_and_nothing_new_isnt_a_reading() -> None:
