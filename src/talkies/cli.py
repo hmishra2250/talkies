@@ -769,8 +769,21 @@ NO_SETUP = {
     "update",
     "uninstall",
 }
-MODELS_SIZE = "about 1.6 GB"  # Parakeet (int8), Whisper small.en, the voice models, Nemotron
 NEMOTRON_SIZE = "about 400 MB"
+VOICES_BYTES = 430_000_000  # that and the voice models
+
+
+def _models_size() -> str:
+    """What ``setup`` downloads: the speech model, the Whisper that stands in for it, the voice
+    models and Nemotron. More where the GPU has room for a larger Whisper (transcriber.py)."""
+
+    from . import speech_model
+    from .transcriber import whisper_stand_in
+
+    config = load_config().transcription
+    names = {speech_model.wanted(config), whisper_stand_in(config)}
+    size = sum(speech_model.approximate_size(name) or 0 for name in names) + VOICES_BYTES
+    return f"about {size / 1e9:.1f} GB"
 
 
 def only_reads(args: argparse.Namespace) -> bool:
@@ -885,7 +898,7 @@ def _first_run(command: str | None) -> int | None:
 
     notify(
         "Setting up Talkies",
-        f"Downloading the speech models ({MODELS_SIZE}). Talkies opens when they are ready.",
+        f"Downloading the speech models ({_models_size()}). Talkies opens when they are ready.",
     )
     ensure_user_dirs()
     with (runtime_dir() / "setup.log").open("ab") as log:
@@ -919,7 +932,7 @@ def setup(*, open_window: bool = False, hotkey: str = HOTKEY, models: bool = Tru
     print("Setting up Talkies for you. This happens once.\n")
     downloaded = 0
     if models:
-        print(f"1. The speech models ({MODELS_SIZE}). They stay on this computer.")
+        print(f"1. The speech models ({_models_size()}). They stay on this computer.")
         try:
             downloaded = _fetch_model("auto")
         except Exception as exc:  # the network, the disk, the model hub: say so and go on

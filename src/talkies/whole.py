@@ -10,7 +10,9 @@ So once the key is up the whole recording is transcribed instead of its last pie
 computer is expected to be quick enough about it: at most BUDGET seconds longer than the last
 piece alone would take. What to expect comes from how long its last few pieces took, most of them
 of this very dictation, so a busy or hot computer is seen as it is. Otherwise, and whenever the
-whole comes back with less than the pieces had, the pieces are the text, as before.
+whole comes back with less than the pieces had, the pieces are the text, as before. A quick
+computer also makes them longer (LONG_PIECE), so that a dictation up to that length is one piece
+and heard once, and a longer one has fewer cuts.
 """
 
 from __future__ import annotations
@@ -24,6 +26,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .chunks import PAUSE_SECONDS, STEP_SECONDS
 from .heard import CLICK, QUIET_RATIO, levels, longest_sound
 from .live import (
     CHUNK_SECONDS,
@@ -40,15 +43,24 @@ from .qwen import is_qwen
 
 LOG = logging.getLogger(__name__)
 
-# The wait the better text may add, in seconds. Chosen to be hardly noticed; there has been no
-# trial with the setting on.
+# The wait the better text may add, in seconds. Chosen to be hardly noticed.
 BUDGET = 0.3
 # A pass over some audio costs about what this many seconds more of it would. A rough fit to
 # Parakeet's passes over one clip of a published data set, cut to between 2 and 24 s, on a busy
 # M5: from a short piece to a longer recording it can expect a quarter too little. To be timed
 # again on a quiet computer.
 OVERHEAD = 8.0
+# Whisper's encoder hears 30 seconds at a time, however little is said in them, and the larger
+# the model the more of a pass that is. On an RTX 4070 laptop: large-v3-turbo 0.35 s for 6 s of
+# speech, 0.58 s for 29 s and 0.89 s for 35 s; small.en 0.21, 0.68 and 0.71 s.
+WINDOW = 30.0
+WINDOW_OVERHEAD = {"large-v3-turbo": 25.0}
 RECENT = 3  # passes looked back on; the slowest of them counts
+# A dictation too long for that is still joined from pieces: of this length and not of 12 seconds,
+# where one so long is also heard within BUDGET, and each cut in the quietest PAUSE_SECONDS of its
+# last CUT_WITHIN. The fewer the cuts and the clearer the pauses, the fewer the words misheard.
+LONG_PIECE = 24.0
+CUT_WITHIN = 8.0
 # Parakeet now and then leaves a sentence out. The whole is not used when it has fewer than this
 # share of the words that the pieces lead one to expect, or when this much sound, in seconds,
 # comes after the end of its last words.
@@ -121,7 +133,17 @@ class Pace:
         recent = tuple(self._recent)
         if not recent or self._engine != _identity(engine):
             return None
-        return max(took * (OVERHEAD + seconds) / (OVERHEAD + heard) for heard, took in recent)
+        model = _identity(engine)[0]
+        return max(took * _cost(model, seconds) / _cost(model, heard) for heard, took in recent)
+
+
+def _cost(model: str, seconds: float) -> float:
+    """What a pass over ``seconds`` of audio costs, in seconds of audio."""
+
+    overhead = WINDOW_OVERHEAD.get(model)
+    if overhead is None:
+        return OVERHEAD + seconds
+    return overhead * max(1, math.ceil(seconds / WINDOW)) + seconds
 
 
 def _identity(engine: Any) -> tuple[str, str]:
@@ -140,7 +162,34 @@ class WholeTranscript(LiveTranscript):
     ) -> None:
         super().__init__(path, transcribe, **options)
         self._expected = expected  # seconds of audio -> seconds it should take
+        self._short_piece = self.chunk_seconds
         self.way = "pieces"  # ... or "whole": where the text came from
+
+    def _take_chunk(self, final: bool) -> tuple[Any, float] | None:
+        if not final and self._short_piece < LONG_PIECE:
+            long, short = self._expected(LONG_PIECE), self._expected(self._short_piece)
+            quick = long is not None and short is not None and long - short <= BUDGET
+            self.chunk_seconds = LONG_PIECE if quick else self._short_piece
+        return super()._take_chunk(final)
+
+    def _cut_point(self, mono: Any) -> int:
+        """In the quietest PAUSE_SECONDS near its end, where that is quietest: a tenth of a second
+        alone, as a meeting is cut by, is as quiet inside a word."""
+
+        import numpy as np
+
+        half, step = round(PAUSE_SECONDS * self.rate) // 2, max(1, round(STEP_SECONDS * self.rate))
+        begin = max(0, len(mono) - round(min(CUT_WITHIN, self.chunk_seconds / 3) * self.rate))
+        tail = np.asarray(mono[begin:], dtype=np.float64)
+        if len(tail) < 4 * half:
+            return super()._cut_point(mono)
+        energy = np.concatenate(([0.0], np.cumsum(tail**2)))
+        centres = np.arange(half, len(tail) - half + 1, step)
+        loud = sum(
+            (energy[centres + each] - energy[centres - each]) / each for each in (half, half // 3)
+        )
+        latest = len(loud) - 1 - int(np.argmin(loud[::-1]))
+        return begin + int(centres[latest])
 
     def finish(self) -> list[Segment]:
         self._stop.set()

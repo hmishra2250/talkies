@@ -441,7 +441,11 @@ CHOICES: tuple[tuple[str, str, str], ...] = (
     ("whisper:small.en", "Whisper small.en", "English only, a smaller download, slower"),
     ("whisper:small", "Whisper small", "About 100 languages, a smaller download, slower"),
     ("whisper:distil-large-v3", "Whisper distil-large-v3", "English only, accurate, slower"),
-    ("whisper:large-v3-turbo", "Whisper large-v3-turbo", "About 100 languages, slowest"),
+    (
+        "whisper:large-v3-turbo",
+        "Whisper large-v3-turbo",
+        "About 100 languages. Most accurate, for an NVIDIA card with 6 GB; slow without one",
+    ),
 )
 # Whisper models that know one language: the ".en" ones and the distilled ones.
 _ENGLISH_ONLY_WHISPER = ("distil-",)

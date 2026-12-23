@@ -547,8 +547,9 @@ Where everything lives: [Files and folders](docs/guide.md#files-and-folders).
 ## Speech models
 
 Dictation uses **Parakeet TDT 0.6B v3**: on a Mac on the GPU (MLX), on Linux on the processor in
-8-bit weights (ONNX Runtime). On Linux with an NVIDIA GPU, English uses **Whisper small.en** on
-that instead. Parakeet v3 on public recordings, against human transcripts:
+8-bit weights (ONNX Runtime). On Linux with an NVIDIA GPU, English uses **Whisper** on that instead:
+large-v3-turbo if the GPU has 6 GB of memory, otherwise small.en. Parakeet v3 on public
+recordings, against human transcripts:
 
 | | Mac (M5, 16 GB) | Linux laptop, on the processor |
 | --- | --- | --- |
@@ -590,8 +591,7 @@ where Talkies uses four unless you choose more. The sets, the rules and other mo
   Talkies process; on Linux the speech model has a process of its own, which ends when the model
   has been idle for a while. None uses the CPU while idle.
 - Meetings can use another model than dictation (Settings › Meetings › **Transcribe meetings
-  with**): on Linux with a GPU, Whisper `small.en` for quick dictation and Parakeet v3 for
-  meetings. On three of the author's calls (52 minutes in all), Whisper `small.en` as recorded on
+  with**): on Linux with a GPU, Whisper for quick dictation and Parakeet v3 for meetings. On three of the author's calls (52 minutes in all), Whisper `small.en` as recorded on
   Linux got 22.7% of the words wrong, and Parakeet v3 on the Mac 9.9%; these are scored against a
   consensus of recognizers, not human references, and v3 on Linux (ONNX) was not scored.
 - An install from before v3 keeps dictating with v2 until v3 is downloaded; Home and the menu bar
@@ -621,7 +621,7 @@ Measure speech models on your own voice:
 | | macOS | Linux |
 | --- | --- | --- |
 | System | macOS 14+ on Apple silicon (meetings' built-in system audio needs 14.2+). An Intel Mac can install from source, with libraries Talkies hasn't been tested with | Ubuntu or Debian with GNOME, on Xorg or Wayland (GNOME 46+; Wayland needs the `input` group for the hold key); PulseAudio or PipeWire |
-| Memory and disk | About 2.6 GB free memory; 3 GB of disk for Parakeet v3 (2.5 GB) and Whisper `small.en` | About 1.5 GB free memory; 2 GB of disk |
+| Memory and disk | About 2.6 GB free memory; 3 GB of disk for Parakeet v3 (2.5 GB) and Whisper `small.en` | About 1.5 GB free memory; 2 GB of disk (3 GB with an NVIDIA GPU of 6 GB) |
 | Speaker separation | Voice models about 30 MB, plus Nemotron about 400 MB (optional; skipped with `speaker_separation = "classic"`) | Same |
 | GPU | Apple GPU through MLX | Optional NVIDIA GPU with cuBLAS for CUDA 12; falls back to the CPU without it |
 
@@ -669,7 +669,7 @@ of it.
 
 No. Apple Silicon Macs use their GPU through MLX. On Linux, Parakeet runs on the CPU (on four
 threads unless you choose more); an NVIDIA GPU with CUDA 12's cuBLAS is used for English with
-Whisper `small.en` when present.
+Whisper when present.
 
 </details>
 

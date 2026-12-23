@@ -52,17 +52,50 @@ def proportional(seconds: float) -> float:
     return 0.01 * seconds  # a fast computer
 
 
+def in_twelves(expected):
+    """``expected``, but on a computer too slow for pieces of 24 seconds."""
+
+    return lambda seconds: 9.0 if seconds == whole.LONG_PIECE else expected(seconds)
+
+
 def text(live: LiveTranscript) -> list[str]:
     return [segment.text.split(" more")[0] for segment in live.finish()]
 
 
 def test_the_whole_takes_the_place_of_the_pieces_and_of_the_last_one(recording) -> None:
     hears = Hears()
-    live = dictated(recording, hears, proportional, 12, 6)
+    live = dictated(recording, hears, in_twelves(proportional), 12, 6)
     assert text(live) == ["18 seconds"]
     assert live.way == "whole" and live.seams == []
     # The last piece alone was never transcribed: the whole costs only what it adds to that.
     assert len(hears.given) == 2 and hears.given[-1] == 18.0
+
+
+def test_a_quick_computer_waits_for_longer_pieces(recording) -> None:
+    hears = Hears()
+    live = dictated(recording, hears, lambda seconds: 0.01 * seconds, 13)
+    assert hears.given == []  # 24 s take only 0.12 s longer than 12 s
+    append(recording, np.concatenate((tone(11.6), silence(0.4))))
+    live.step()
+    assert len(hears.given) == 1 and hears.given[0] > 20
+    slow = Hears()
+    dictated(recording, slow, lambda seconds: 0.03 * seconds, 1)  # 0.36 s longer
+    assert slow.given and slow.given[0] < 25  # as before: what had gathered goes at once
+    unknown = Hears()
+    recording.write_bytes(wav_header(1))
+    dictated(recording, unknown, lambda _seconds: None, 13)
+    assert len(unknown.given) == 1  # nothing says how long it takes
+
+
+def test_a_piece_ends_in_a_pause_and_not_inside_a_word(recording) -> None:
+    """The closing of a "t" is as quiet as a pause, but much shorter."""
+
+    live = whole.WholeTranscript(recording, Hears(), proportional)
+    live.chunk_seconds = whole.LONG_PIECE
+    speech = np.concatenate((tone(17.0), silence(0.5), tone(4.0), silence(0.1), tone(2.4)))
+    assert 17.0 <= live._cut_point(speech) / live.rate <= 17.5
+    # A meeting's lines are cut as before.
+    assert 21.5 <= LiveTranscript(recording, Hears())._cut_point(speech) / live.rate <= 21.6
 
 
 def test_a_short_dictation_is_one_piece_and_transcribed_once(recording) -> None:
@@ -78,7 +111,7 @@ def test_a_short_dictation_is_one_piece_and_transcribed_once(recording) -> None:
 )
 def test_the_budget_is_on_the_wait_it_adds(recording, each, way) -> None:
     hears = Hears()
-    live = dictated(recording, hears, lambda seconds: each * seconds, 12, 6)
+    live = dictated(recording, hears, in_twelves(lambda seconds: each * seconds), 12, 6)
     said = text(live)
     assert live.way == way
     assert len(said) == (1 if way == "whole" else 2)
@@ -99,8 +132,9 @@ def test_nothing_said_since_the_last_piece_counts_as_no_wait(recording) -> None:
         asked.append(round(seconds, 1))
         return whole.BUDGET + 0.1
 
-    live = dictated(recording, Hears(), expected, 12)
+    live = dictated(recording, Hears(), in_twelves(expected), 12)
     append(recording, silence(2))
+    asked.clear()
     text(live)
     assert asked == [14.0] and live.way == "pieces"
 
@@ -109,7 +143,7 @@ def test_nothing_said_since_the_last_piece_counts_as_no_wait(recording) -> None:
 def test_a_whole_that_lost_words_is_not_used(recording, instead) -> None:
     said = " ".join(["word"] * 10)
     hears = Hears(_12=said, _18=instead)
-    live = dictated(recording, hears, proportional, 12.2, 5.8)
+    live = dictated(recording, hears, in_twelves(proportional), 12.2, 5.8)
     assert len(text(live)) == 2 and live.way == "pieces"
 
 
@@ -135,14 +169,18 @@ def says(*by_length: tuple[float, int, float]):
 )
 def test_a_whole_without_its_last_sentence_is_not_used(recording, words, end, way) -> None:
     live = dictated(
-        recording, says((7, 15, 5.6), (13, 30, 11.6), (20, words, end)), proportional, 12, 6
+        recording,
+        says((7, 15, 5.6), (13, 30, 11.6), (20, words, end)),
+        in_twelves(proportional),
+        12,
+        6,
     )
     live.finish()
     assert live.way == way
 
 
 def test_a_long_silence_at_the_end_is_not_expected_to_have_words(recording) -> None:
-    live = dictated(recording, says((13, 30, 11.6), (30, 32, 13.0)), proportional, 12)
+    live = dictated(recording, says((13, 30, 11.6), (30, 32, 13.0)), in_twelves(proportional), 12)
     append(recording, np.concatenate((tone(1), silence(5))))
     live.finish()
     assert live.way == "whole"
@@ -154,7 +192,7 @@ def test_a_whole_that_fails_leaves_the_pieces(recording) -> None:
             raise RuntimeError("out of memory")
         return [(0.0, 1.0, "a piece")]
 
-    live = dictated(recording, hears, proportional, 12, 6)
+    live = dictated(recording, hears, in_twelves(proportional), 12, 6)
     assert text(live) == ["a piece", "a piece"]
     assert live.healthy and live.way == "pieces"
 
@@ -168,7 +206,7 @@ def test_a_transcription_that_broke_is_still_done_from_the_file(recording) -> No
 
 def test_the_log_says_which_way_and_how_long_and_no_words(recording, caplog) -> None:
     caplog.set_level(logging.INFO, logger="talkies.whole")
-    dictated(recording, Hears(_18="Secret plans."), proportional, 12, 6).finish()
+    dictated(recording, Hears(_18="Secret plans."), in_twelves(proportional), 12, 6).finish()
     assert "18.0 s" in caplog.text and "whole" in caplog.text
     assert "Secret" not in caplog.text
 
@@ -193,6 +231,14 @@ def test_the_slowest_of_the_last_few_passes_is_what_to_expect() -> None:
         pace.note(one, 12, took)
     assert pace.expected(one, 12) == pytest.approx(0.4)
     assert pace.expected(one, 24) == pytest.approx(0.4 * 32 / 20)
+
+
+def test_a_large_whisper_takes_nearly_as_long_for_little_as_for_thirty_seconds() -> None:
+    pace, one = whole.Pace(), engine("large-v3-turbo")
+    pace.note(one, 6, 0.35)
+    # Measured: 0.49 s for 20 s, 0.58 s for 29 s, 0.89 s for 35 s and 1.12 s for a minute.
+    for seconds, took in ((20, 0.49), (29, 0.58), (35, 0.89), (60, 1.12)):
+        assert pace.expected(one, seconds) == pytest.approx(took, rel=0.12)
 
 
 def test_another_model_or_processor_starts_afresh() -> None:
@@ -252,10 +298,10 @@ def test_the_setting_decides(tmp_path, monkeypatch, way, pasted) -> None:
     assert metadata.get("way") == ("whole" if way == "whole" else None)
 
 
-def test_it_is_off_unless_chosen() -> None:
+def test_the_whole_is_the_text_unless_the_user_chose_otherwise() -> None:
     from talkies.config import Config
 
-    assert Config().behavior.dictation_text == "pieces"
+    assert Config().behavior.dictation_text == "whole"
 
 
 @pytest.mark.parametrize(

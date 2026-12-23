@@ -1326,8 +1326,8 @@ every measurement are in [meetings.md](meetings.md).
   **Same as dictation**). It transcribes the meeting while it records, when it is saved and, if that
   failed, on **Retry transcription**; voice notes stay on dictation's model. A choice made during a
   meeting applies from the next one. On a Linux computer with an NVIDIA GPU, say, dictation can stay
-  on Whisper `small.en` on the GPU, which is faster, while meetings use Parakeet v3 on the CPU,
-  which made far fewer mistakes on three recorded calls (there on a Mac; see the README's
+  on Whisper on the GPU, which is faster, while meetings use Parakeet v3 on the CPU, which made far
+  fewer mistakes than Whisper `small.en` on three recorded calls (there on a Mac; see the README's
   [Speech models](../README.md#speech-models)). The model for meetings
   loads when a meeting first needs it, beside dictation's (Parakeet on the CPU holds about 1 GB),
   and is let go with it when the model's memory is released; the same model chosen for both is
@@ -1822,9 +1822,11 @@ Logs are in `~/Library/Logs/talkies/` (`app.log` and `daemon.log`).
 - **GPU (optional).** Talkies works on the CPU without any extra setup. To use an NVIDIA GPU you
   also need cuBLAS for CUDA 12, which `faster-whisper` uses (an RTX laptop ran it without cuDNN).
   The installer does not add it. If it is missing, or the GPU fails while transcribing, Talkies
-  falls back to the CPU on its own. With a working GPU, English dictation uses Whisper `small.en`
-  on it: faster than Parakeet on the CPU, and no less exact on 36 dictations (see the README's
-  [Speech models](../README.md#speech-models)).
+  falls back to the CPU on its own. With a working GPU, English dictation uses Whisper on it, which
+  is faster than Parakeet on the CPU: `large-v3-turbo` where the GPU has 6 GB of memory, otherwise
+  `small.en` (see the README's [Speech models](../README.md#speech-models)). An install that has
+  only `small.en` keeps using it; Home and the menu bar offer the larger model as a download
+  (1.6 GB).
 
 ### Install from source
 
@@ -1965,7 +1967,7 @@ Useful defaults:
 | `behavior.other_sound` | `"leave"` | What happens to other sound while you dictate or record a note (not meetings): `"leave"`, `"lower"` (to a quarter of its volume), `"mute"`, or `"pause"` (pauses music, mutes the rest). See [Other sound](#other-sound). Replaces `mute_while_dictating`, which is still read when this isn't set |
 | `behavior.sound_cues` | `false` | A short tone when a dictation or note starts (before the speakers are muted) and stops |
 | `behavior.live_words` | `false` | The pill shows the words heard so far while you dictate; never logged or saved |
-| `behavior.dictation_text` | `"pieces"` | Where a dictation over 12 seconds gets its text. `"pieces"` joins what was transcribed as you spoke. `"whole"` transcribes the recording again in one go once you let go, if that is expected to add under 0.3 seconds to the wait, and joins the pieces otherwise; the log says which. `"pauses"`, on Linux only, also transcribes everything said so far (up to 25 seconds) at each pause, so that the text is ready if you let go without saying more; it sends the speech model about twice as much audio, which costs battery. In a comparison on real dictations the whole had fewer word errors than the pieces, with Whisper and with Parakeet, counted against another model's transcripts and not a person's. How long it makes you wait has not been measured yet, so it is off. Whisper and Parakeet only |
+| `behavior.dictation_text` | `"whole"` | Where a long dictation gets its text. As you speak, Talkies transcribes it in pieces of about 24 seconds, or 12 on a slower computer; a dictation shorter than that is transcribed once, in one go. `"whole"` transcribes a longer one again in one go once you let go, if that is expected to add under 0.3 seconds to the wait, and joins the pieces otherwise; the log says which. `"pieces"` always joins them. `"pauses"`, on Linux only, also transcribes everything said so far (up to 25 seconds) at each pause, so that the text is ready if you let go without saying more; it sends the speech model about twice as much audio, which costs battery. In a comparison on real dictations the whole had fewer word errors than the pieces, with Whisper and with Parakeet, counted against other models' transcripts and not a person's. Whisper and Parakeet only |
 | `behavior.typing_wpm` | `40` | Your typing speed in words a minute (10 to 200; Settings or Insights). Insights' time saved is, for each dictation with a measured length, the time to type its words at this speed less the time it took to say, never below zero. Voice notes and meetings are not counted |
 | `behavior.max_dictation_minutes` | `10` | A dictation stops and is transcribed after this long, with a countdown in its last 30 s, so a stuck key can't record forever (`0`: no limit; notes and meetings have none) |
 | `behavior.meeting_detection` | `"notify"` | When a call starts, `"zoom_meet"` records Zoom and Google Meet and offers the rest, `"notify"` offers to record it, `"auto"` records it (and offers FaceTime), `"calendar"` records the calls the calendar has a meeting for and offers the rest (as `"notify"` without the calendar), `"off"` |
@@ -2001,7 +2003,7 @@ Useful defaults:
 | `behavior.cleanup_level` | `""` | `"none"`, `"light"`, `"standard"` or `"polished"` set the six cleanup switches; `"custom"` or empty follows them. See [Cleanup levels](#cleanup-levels) |
 | `behavior.check_for_updates` | `false` | Asks GitHub once a day whether there is a newer Talkies. See [Updates](#updates) |
 | `behavior.default_mode` | `"Everyday"` | The mode of a dictation nothing else chose one for. See [Modes](#modes), and `[modes]` for your own |
-| `transcription.model` | `"auto"` | Parakeet TDT 0.6B v3 for English and 24 other European languages where it is installed (an install that still has v2 keeps it for English until v3 is downloaded), Whisper `small.en` for English with a working NVIDIA GPU, otherwise Whisper; or any faster-whisper model (`"whisper:small.en"`, `"large-v3-turbo"`), `"parakeet-tdt-0.6b-v2"`, or `"qwen3-asr-0.6b"` for Hindi and Hinglish ([Hindi and Hinglish](#hindi-and-hinglish)) |
+| `transcription.model` | `"auto"` | Parakeet TDT 0.6B v3 for English and 24 other European languages where it is installed (an install that still has v2 keeps it for English until v3 is downloaded), Whisper for English with a working NVIDIA GPU (`large-v3-turbo` if it has 6 GB of memory, otherwise `small.en`), otherwise Whisper `small`; or any faster-whisper model (`"whisper:small.en"`, `"large-v3-turbo"`), `"parakeet-tdt-0.6b-v2"`, or `"qwen3-asr-0.6b"` for Hindi and Hinglish ([Hindi and Hinglish](#hindi-and-hinglish)) |
 | `transcription.offline` | `true` | Transcribing never contacts the network; the model downloads only when you ask |
 | `transcription.device` | `"auto"` | Where Whisper runs: `"auto"` (CUDA where there is an NVIDIA driver), `"cpu"` or `"cuda"` |
 | `transcription.compute_type` | `"auto"` | Whisper's precision: `"auto"` (int8 on the CPU, int8_float16 on CUDA), `"int8"`, `"float32"`, and on CUDA `"int8_float16"` or `"float16"` |

@@ -10,7 +10,7 @@ no cloud of its own.
 ## Install
 
 Ask before you install: it adds a background service that starts at login, and downloads speech
-models (about 2.5 GB on Apple Silicon, 1.6 GB on Linux).
+models (about 3.4 GB on Apple Silicon; on Linux 1.6 GB, or 2.5 GB with an NVIDIA GPU of 6 GB).
 
 1. Check what is there: `talkies --version`, then `talkies doctor`. If both work, go to
    [Connect](#connect-yourself).

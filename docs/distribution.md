@@ -401,11 +401,13 @@ itself up for you:
    Ctrl+Super+N for a voice note and Ctrl+Super+M to paste the meeting so far.
 3. The speech model. From the app grid, Talkies opens its window, whose Home page shows
    **Download the speech model** with its size and a Download button: Parakeet v3, about
-   670 MB, or Whisper small.en, about 490 MB, where English dictation runs on an NVIDIA GPU
-   (faster there; see the README's Speech models). Then the
+   670 MB, or a Whisper where English dictation runs on an NVIDIA GPU (faster there; see the
+   README's Speech models): large-v3-turbo, about 1.6 GB, on one with 6 GB of memory, otherwise
+   small.en, about 490 MB. Then the
    download's progress. Talkies uses the model as soon as it is in, without a restart. From a terminal,
-   `talkies` downloads the speech models there instead (up to about 1.6 GB: that model, Whisper
-   small.en as a fallback, and the models that tell meeting speakers apart), showing their
+   `talkies` downloads the speech models there instead (about 1.6 GB, or 2.5 GB with
+   large-v3-turbo: that model, Whisper small.en as a fallback, and the models that tell meeting
+   speakers apart), showing their
    progress, then opens the window. After this, transcription runs offline.
 
 If a download fails, for example when you're offline, press Retry in the window, or run

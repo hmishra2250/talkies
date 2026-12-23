@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import os
 import shutil
+import subprocess
 from dataclasses import replace
 from functools import cache
 from pathlib import Path
@@ -17,6 +18,10 @@ LOG = logging.getLogger(__name__)
 
 
 WHISPER_FALLBACK = "small.en"
+# The Whisper that mishears least, for an NVIDIA GPU with room for it: it takes 1.4 GB there, and
+# the screen and other programs need theirs. On a CPU it is far too slow to wait for.
+ACCURATE_WHISPER = "large-v3-turbo"
+ACCURATE_NEEDS = 6000  # MB of memory, on the GPU in all
 # transcription.language for "hear which language is spoken" (Settings, Language, Auto): Parakeet
 # v3 among its 25 languages, Whisper among all of its own. An empty language stays what it was:
 # any language, which only Whisper covers.
@@ -76,6 +81,29 @@ def nvidia_gpu(config: TranscriptionConfig) -> bool:
     return config.device == "auto" and shutil.which("nvidia-smi") is not None and _cuda_runs()
 
 
+def room_for_accurate() -> bool:
+    """Whether the GPU is one that ACCURATE_WHISPER fits on, beside everything else."""
+
+    return _gpu_memory() >= ACCURATE_NEEDS
+
+
+@cache
+def _gpu_memory() -> int:
+    """The memory of the first NVIDIA GPU, in MB; 0 when it can't be told. Asked once."""
+
+    try:
+        asked = subprocess.run(
+            ["nvidia-smi", "--query-gpu=memory.total", "--format=csv,noheader,nounits"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=True,
+        )
+        return int(asked.stdout.split()[0])
+    except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+        return 0
+
+
 @cache
 def _cuda_runs() -> bool:
     """CTranslate2 sees a GPU and cuBLAS for CUDA 12 loads. With only the driver installed,
@@ -105,7 +133,12 @@ def candidates(config: TranscriptionConfig) -> list[str]:
     small.en first: measured on an RTX 4070 laptop against v3 int8 on the CPU (ONNX Runtime
     has no GPU there), it made as few mistakes on 36 dictations (9.8% against 9.9%, fillers
     left out) in half the time or less (0.17 s against 0.34 s for 5 s of speech, 1.1 s
-    against 3.5 s for a minute). A Parakeet or Qwen3-ASR model by name has Whisper behind it.
+    against 3.5 s for a minute). Where the GPU has room for it, large-v3-turbo comes before that:
+    in a comparison on real dictations, transcribed in pieces as they are while someone speaks,
+    it misheard clearly fewer words (counted against other models' transcripts, not a person's).
+    It takes a little longer for a few seconds of speech, and no longer for twenty. A Parakeet or
+    Qwen3-ASR model by name has Whisper behind it.
+
     "auto" never picks Qwen3-ASR: it is chosen by name (Settings suggests it for Hindi).
 
     Nor does it ever pick Cohere Transcribe 2 Nano (experimental, nano.py): chosen by name, it
@@ -131,8 +164,10 @@ def candidates(config: TranscriptionConfig) -> list[str]:
     names = [parakeet.DEFAULT]
     if parakeet.speaks(parakeet.PREVIOUS, config.language):
         names.append(parakeet.PREVIOUS)
-    english = whisper == WHISPER_FALLBACK
-    return [whisper, *names] if english and nvidia_gpu(config) else [*names, whisper]
+    if whisper != WHISPER_FALLBACK or not nvidia_gpu(config):
+        return [*names, whisper]
+    accurate = [ACCURATE_WHISPER] if room_for_accurate() else []
+    return [*accurate, whisper, *names]
 
 
 def resolve_model(config: TranscriptionConfig, *, strict: bool = False) -> str:

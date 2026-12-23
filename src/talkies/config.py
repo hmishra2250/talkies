@@ -64,9 +64,10 @@ class AudioConfig:
 @dataclass(slots=True)
 class TranscriptionConfig:
     # "auto": Parakeet v3 for English and 24 other European languages where it is installed
-    # (faster, more accurate), Whisper small.en for English on a working NVIDIA GPU, else
-    # Whisper (see transcriber.candidates). Or a Whisper model ("whisper:small.en",
-    # "large-v3-turbo") or a Parakeet one ("parakeet-tdt-0.6b-v3", "parakeet-tdt-0.6b-v2").
+    # (faster, more accurate), Whisper for English on a working NVIDIA GPU (large-v3-turbo where
+    # it has 6 GB, else small.en), else Whisper small (see transcriber.candidates). Or a Whisper
+    # model by name ("whisper:small.en", "large-v3-turbo") or a Parakeet one
+    # ("parakeet-tdt-0.6b-v3", "parakeet-tdt-0.6b-v2").
     # "cohere-transcribe-2.0-nano" is experimental and only ever chosen by name (nano.py).
     model: str = "auto"
     # The model meetings are transcribed with, while they record, when they are saved and when
@@ -239,11 +240,11 @@ class BehaviorConfig:
     # The pill shows the words heard so far while you dictate (the pasted text is still the
     # final transcription). Off until it is verified on the real pill on both platforms.
     live_words: bool = False
-    # Where a dictation over 12 seconds gets its text (whole.py): "pieces", transcribed as they
-    # were spoken and joined; "whole", the recording transcribed again in one go once the key is
-    # up, when that is expected to add under 0.3 s; "pauses", the whole so far at each pause, so
-    # that it is ready when the key comes up. "pieces" until the wait has been measured.
-    dictation_text: str = "pieces"
+    # Where a dictation that is transcribed in pieces while it is spoken gets its text (whole.py):
+    # "whole", the recording transcribed again in one go once the key is up, when that is
+    # expected to add under 0.3 s, and joined from the pieces otherwise; "pieces", always joined;
+    # "pauses", the whole so far at each pause, so that it is ready when the key comes up.
+    dictation_text: str = "whole"
     # A dictation stops (and is transcribed) after this many minutes: a stuck or missed key
     # release can't record forever. 0 for no limit. Notes and meetings have none.
     max_dictation_minutes: int = 10
@@ -545,9 +546,10 @@ channels = 1
 [transcription]
 # Benchmark other models on corrected recordings before changing the default.
 # "auto" uses Parakeet v3 when installed (faster and more accurate; English and 24 other European
-# languages), Whisper small.en for English on an NVIDIA GPU, else Whisper. Experimental, and
-# never picked by "auto": "cohere-transcribe-2.0-nano" (English dictation on Apple silicon;
-# meetings and voice notes stay on Parakeet v3; `talkies download-model` it first).
+# languages), Whisper for English on an NVIDIA GPU (large-v3-turbo if it has 6 GB, otherwise
+# small.en), else Whisper small. Experimental, and never picked by "auto":
+# "cohere-transcribe-2.0-nano" (English dictation on Apple silicon; meetings and voice notes stay
+# on Parakeet v3; `talkies download-model` it first).
 model = "auto"
 # The model meetings are transcribed with: empty for the one above, or a model named as above
 # ("parakeet-tdt-0.6b-v3", "whisper:small.en"). Settings, Meetings.
@@ -675,11 +677,12 @@ other_sound = "leave"
 sound_cues = false
 # Show the words heard so far in the pill while you dictate.
 live_words = false
-# A dictation over 12 seconds: "pieces" joins what was transcribed as you spoke; "whole"
-# transcribes it again in one go once you let go, if that adds under 0.3 seconds; "pauses"
-# transcribes all of it at each pause too, so that it is ready when you let go, and uses more
-# battery (Linux only; on a Mac it is "whole"). The whole makes fewer mistakes.
-dictation_text = "pieces"
+# A long dictation (over 12 or 24 seconds, by how fast this computer is): "whole" transcribes it
+# again in one go once you let go, if that adds under 0.3 seconds, which makes fewer mistakes;
+# "pieces" joins what was transcribed as you spoke; "pauses" transcribes all of it at each pause
+# too, so that it is ready when you let go, and uses more battery (Linux only; on a Mac it is
+# "whole").
+dictation_text = "whole"
 # Dictations stop and are transcribed after this many minutes (0: no limit).
 max_dictation_minutes = 10
 # Insights' time saved compares each dictation with typing it at this many words a minute.

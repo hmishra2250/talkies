@@ -43,6 +43,7 @@ def test_an_nvidia_gpu_puts_whisper_small_en_first_for_english(monkeypatch) -> N
 
     monkeypatch.setattr(transcriber.shutil, "which", lambda name: "/usr/bin/nvidia-smi")
     monkeypatch.setattr(transcriber, "_cuda_runs", lambda: True)
+    monkeypatch.setattr(transcriber, "_gpu_memory", lambda: 4096)
     monkeypatch.setattr(parakeet, "available", lambda _model: True)
     monkeypatch.setattr(transcriber, "whisper_installed", lambda name: name == "small.en")
     english = TranscriptionConfig()
@@ -64,6 +65,50 @@ def test_an_nvidia_gpu_puts_whisper_small_en_first_for_english(monkeypatch) -> N
     monkeypatch.setattr(transcriber.shutil, "which", lambda name: None)
     assert transcriber.candidates(english)[0] == "parakeet-tdt-0.6b-v3"
     assert transcriber.candidates(TranscriptionConfig(device="cuda"))[0] == "small.en"
+
+
+def test_a_gpu_with_room_puts_the_whisper_that_mishears_least_first(monkeypatch) -> None:
+    from talkies import speech_model, transcriber
+
+    monkeypatch.setattr(transcriber.shutil, "which", lambda name: "/usr/bin/nvidia-smi")
+    monkeypatch.setattr(transcriber, "_cuda_runs", lambda: True)
+    monkeypatch.setattr(transcriber, "_gpu_memory", lambda: 8188)
+    monkeypatch.setattr(parakeet, "available", lambda _model: False)
+    here = {"small.en"}
+    monkeypatch.setattr(transcriber, "whisper_installed", here.__contains__)
+    monkeypatch.setattr(speech_model, "on_disk", here.__contains__)
+    english = TranscriptionConfig()
+    # Dictation goes on with small.en, and the window offers the other as a download.
+    assert transcriber.candidates(english)[:2] == ["large-v3-turbo", "small.en"]
+    assert resolve_model(english) == "small.en" and speech_model.ready(english)
+    assert speech_model.upgrade(english) == "large-v3-turbo"
+    here.add("large-v3-turbo")
+    assert resolve_model(english) == "large-v3-turbo" and speech_model.upgrade(english) is None
+    # On the CPU it would keep the user waiting, and French stays with Parakeet v3.
+    for other in (TranscriptionConfig(device="cpu"), TranscriptionConfig(language="fr")):
+        assert "large-v3-turbo" not in transcriber.candidates(other)
+
+
+@pytest.mark.parametrize(
+    ("answer", "memory"),
+    [("8188\n", 8188), ("24576\n8188\n", 24576), ("[N/A]\n", 0), ("", 0), (None, 0)],
+)
+def test_how_much_memory_the_gpu_has(monkeypatch, answer, memory) -> None:
+    from types import SimpleNamespace
+
+    from talkies import transcriber
+
+    def run(*_args, **_how):
+        if answer is None:
+            raise FileNotFoundError("nvidia-smi")
+        return SimpleNamespace(stdout=answer)
+
+    monkeypatch.setattr(transcriber.subprocess, "run", run)
+    transcriber._gpu_memory.cache_clear()
+    try:
+        assert transcriber._gpu_memory() == memory
+    finally:
+        transcriber._gpu_memory.cache_clear()
 
 
 def test_whisper_stands_in_when_parakeet_is_missing(monkeypatch) -> None:

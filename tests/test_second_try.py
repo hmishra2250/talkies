@@ -114,6 +114,8 @@ def _dictate(
     if configure is not None:
         configure(instance)
     instance.recorder, instance.transcriber = Records(), engine
+    # The sound is there at once: on a busy computer less of it than time has passed.
+    monkeypatch.setattr("talkies.shortfall.check", lambda *_args, **_how: None)
     instance.handle({"command": "start", "mode": "dictation"})
     if polled:
         instance.active.live.step()
@@ -312,8 +314,13 @@ def test_three_coughs_in_a_long_dictation_say_nothing(tmp_path, monkeypatch) -> 
     engine, tries = Coughs(), []
     kept = second_try.Tries.noted
     monkeypatch.setattr(second_try.Tries, "noted", lambda one: tries.append(one) or kept(one))
+
+    def in_pieces(instance) -> None:
+        instance.config.behavior.dictation_text = "pieces"
+
+    sound = [said, cough, said, cough, said, cough, said]
     instance, finished, states = _dictate(
-        tmp_path, monkeypatch, engine, [said, cough, said, cough, said, cough, said], polled=True
+        tmp_path, monkeypatch, engine, sound, polled=True, configure=in_pieces
     )
     assert sum(seconds > 2 for seconds in engine.given) == 4  # the pieces with speech
     assert finished["text"].count("quite enough words") == 4
@@ -441,7 +448,10 @@ def test_a_whole_recording_without_words_is_not_tried_again(tmp_path) -> None:
     path = tmp_path / "a.wav"
     path.write_bytes(wav_header(1))
     live = whole.WholeTranscript(
-        path, engine.transcribe_samples, lambda s: 0.01 * s, tries=second_try.Tries(engine)
+        path,
+        engine.transcribe_samples,
+        lambda s: 9.0 if s == whole.LONG_PIECE else 0.01 * s,  # so the first piece is of 12 s
+        tries=second_try.Tries(engine),
     )
     for seconds in (12, 6):
         append(path, np.concatenate((tone(seconds - 0.4), silence(0.4))))
