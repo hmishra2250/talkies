@@ -437,6 +437,62 @@ def test_send_sends_what_was_chosen_and_says_so_with_the_meeting(
     assert hook.id in json.loads(instance.store.get(meeting)["metadata_json"])["sends"]
 
 
+@pytest.mark.parametrize(
+    ("metadata", "sent"),
+    [
+        ({"title": "Harbour \ud83d"}, "Harbour"),
+        ({"calendar": {"title": "\ud83dHarbour"}}, "Harbour"),
+        ({"summary": "- the harbour \ud83d"}, "the harbour"),
+        ({"notes": "- \ude00the harbour"}, "the harbour"),
+        (
+            {
+                "segments": [
+                    {"start": 0.0, "end": 2.0, "text": "Hi.", "speaker": "them", "voice": "them-1"}
+                ],
+                "voices": {"them-1": {"name": "Ana \ud83d"}},
+            },
+            "Ana",
+        ),
+    ],
+    ids=["title", "calendar", "write-up", "notes", "name"],
+)
+def test_half_an_emoji_stops_no_send(
+    tmp_path: Path, monkeypatch, server: Recorder, metadata: dict[str, Any], sent: str
+) -> None:
+    """A title or a note cut in two inside an emoji: History's JSON holds what is left of it,
+    and what is sent, UTF-8, can't. Nothing of the meeting was sent then."""
+
+    instance, meeting = _saved_meeting(tmp_path, monkeypatch)
+    instance.store.update_metadata(meeting, metadata)
+    row = instance.store.get(meeting)
+    with pytest.raises(UnicodeEncodeError):  # as it is kept
+        json.dumps(json.loads(row["metadata_json"]), ensure_ascii=False).encode("utf-8")
+    parts = ["notes", "transcript"]
+
+    hook = destinations.save({"kind": "webhook", "name": "n8n", "url": f"{server.url}/hook/q9"})
+    result = _send(instance, transcript_id=meeting, destination=hook.id, parts=parts)
+    assert result == {"ok": True, "sent": True, "message": "Sent to n8n"}
+    slack = Destination("abcdef123456", "slack", "Slack", url=f"{server.url}/services/T/B/x")
+    notion = Destination("abcdef123456", "notion", "Notion", token=NOTION_KEY, parent_id=PAGE_ID)
+    for destination in (slack, notion):
+        outgoing = destinations.build(destination, instance._send_item(row), parts)
+        shown = json.loads(outgoing.preview()["body"].encode("utf-8"))
+        destinations.deliver(outgoing, notion_api=f"{server.url}/v1")
+        assert server.requests[-1]["body"] == shown  # exactly what the preview showed
+    assert len(server.requests) == 3
+    for request in server.requests:
+        text = json.dumps(request["body"], ensure_ascii=False)
+        assert sent in text and "\ufffd" not in text and text.encode("utf-8")
+
+
+def test_whole_emoji_are_sent_as_they_are() -> None:
+    item = replace(ITEM, title="Harbour 😀", folder=None, my_notes="👩‍👩‍👧 at 9")
+    hook = Destination("abcdef123456", "webhook", "Hook", url="https://hooks.example/c/1/2")
+    body = destinations.build(hook, item, ["notes"]).requests[0].body
+    assert body["title"] == "Harbour 😀" and body["my_notes"] == "👩‍👩‍👧 at 9"
+    assert body["folder"] is None
+
+
 def test_private_meetings_and_dictations_are_never_sent(
     tmp_path: Path, monkeypatch, server: Recorder
 ) -> None:

@@ -491,7 +491,25 @@ def masked_address(destination: Destination, url: str) -> str:
     return f"{parts.scheme}://{parts.netloc}/•••••• (the rest of the address is kept secret)"
 
 
+# Half an emoji, left where a text was cut in two. History keeps it, as JSON can; what is sent is
+# UTF-8, which can't hold it.
+_HALF_EMOJI = re.compile("[\ud800-\udfff]")
+
+
+def _whole(item: Item) -> Item:
+    """``item`` as it can be sent: without half an emoji anywhere in it."""
+
+    texts = {
+        name: getattr(item, name) for name in ("title", "folder", "notes", "my_notes", "transcript")
+    }
+    return replace(
+        item, **{name: _HALF_EMOJI.sub("", text) for name, text in texts.items() if text}
+    )
+
+
 def build(destination: Destination, item: Item, parts: list[str] | tuple[str, ...]) -> Outgoing:
+    # Here, so that the preview shows what is sent and Notion's limits are counted on it.
+    item = _whole(item)
     chosen = [part for part in PARTS if part in parts]
     if not chosen:
         raise SendError("Choose the notes, the transcript, or both")
