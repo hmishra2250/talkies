@@ -229,6 +229,29 @@ def test_cancelling_leaves_nothing(talkies) -> None:
     assert list(talkies.files.folder.iterdir()) == []
 
 
+@pytest.mark.parametrize("stop", ["cancel", "close"])
+def test_a_file_cancelled_as_its_last_block_arrives_leaves_no_copy(talkies, stop) -> None:
+    """After the last check, and before the file counts as received."""
+
+    data = b"sound of voices"
+    key = talkies.files.add("Interview.mp4", len(data))["file"]["id"]
+    path = talkies.files._jobs[key].path
+
+    class Stream(io.BytesIO):
+        def read(self, size: int = -1) -> bytes:
+            block = super().read(size)
+            assert self.tell() == len(data) and path.exists()  # the last one
+            talkies.files.cancel(key) if stop == "cancel" else talkies.files.close()
+            return block
+
+    with pytest.raises(files.FileError, match="Cancelled"):
+        talkies.files.receive(key, Stream(data), len(data))
+    assert not path.exists()
+    assert job(talkies, key) is None
+    assert talkies.files._thread is None  # nothing was handed on
+    assert talkies.store.search(limit=5) == []
+
+
 def test_a_cancelled_file_makes_way_for_the_next(talkies) -> None:
     on = threading.Event()
     talkies.transcriber.before = lambda: on.wait(60)
