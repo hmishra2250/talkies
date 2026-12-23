@@ -130,7 +130,7 @@ from .llm import (
 )
 from .llm.cli import find_cli
 from .media import Speakers
-from .meetings import MeetingEvent, MeetingSignal, MeetingWatcher
+from .meetings import ASK_FIRST, MeetingEvent, MeetingSignal, MeetingWatcher
 from .overlay import (
     LEVEL_KIND,
     PARTIAL_KIND,
@@ -1935,7 +1935,9 @@ class TalkiesService:
 
     @staticmethod
     def _records_app(mode: str, call: MeetingSignal) -> bool:
-        return mode == "auto" or (mode == "zoom_meet" and call.app in {"Zoom", "Google Meet"})
+        if mode == "auto":
+            return call.app not in ASK_FIRST
+        return mode == "zoom_meet" and call.app in {"Zoom", "Google Meet"}
 
     def _auto_start(self) -> None:
         """Record the call detection found, unless something is already recording."""
