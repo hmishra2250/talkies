@@ -30,9 +30,10 @@ RATE = 16000
 ENOUGH = 0.3  # seconds of speech, by the voice detector, that ought to have given words
 LEAD = 0.5  # seconds of silence for "later"
 HALVES_FROM = 3.0  # seconds of audio worth cutting in two
-# Words for each second of speech: with fewer a try may have come back half empty too, and the
-# next is asked as well. 5 of 119 complete transcripts had fewer.
-THIN = 1.6
+# Words for each second of speech, pauses left out: with fewer a try may have come back half empty
+# too, and the next is asked as well. Few complete transcripts of ordinary English have fewer; one
+# that does only costs another try. Not yet checked with the voice detector's own seconds.
+THIN = 2.2
 
 Results = list[tuple[Any, ...]]
 
@@ -85,9 +86,8 @@ def _whisper(engine: Any, mono: Any) -> Results:
             whisper.close()
 
 
-# In this order, from three recordings that Parakeet gave nothing for (17, 24 and 48 words):
-# Whisper brought back 17, 21 and 46 of them, "later" 17, 0 and 23, "in two" 0, 0 and 35 (cut in
-# the very middle, not where it is quietest). Three is very few: more are to be compared.
+# In this order, by how many of the words each brought back in the few recordings of this kind there
+# are. Too few to be sure of: more are to be compared.
 WAYS: tuple[tuple[str, Callable[[SegmentTranscriber, Any, Any], Results]], ...] = (
     ("whisper", lambda _transcribe, engine, mono: _whisper(engine, mono)),
     ("later", lambda transcribe, _engine, mono: _later(transcribe, mono)),

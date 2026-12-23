@@ -17,7 +17,7 @@ from typing import Any
 
 from .live import SILENCE_RMS, wav_data_offset
 
-SHORT = 1.5  # seconds. A dictation of three words or more is hardly ever shorter than 1.2
+SHORT = 1.5  # seconds: a longer recording is always given to the model
 LASTS = 0.1  # seconds of sound, without a break, that may be a word
 FRAME = 0.01
 BREAK = 0.03  # a dip shorter than this, as in the "t" of "later", doesn't end a sound
@@ -110,8 +110,7 @@ def nothing_said(path: Path) -> bool:
 
 def quiet_after(mono: Any, rate: int) -> float | None:
     """Seconds from the last sound of speech to the end; None when there is none at all. A sound
-    under CLICK is no speech: in the lab's recordings one was the last sound in 46% of those from
-    Linux and 30% of those from the Mac, after a pause."""
+    under CLICK is no speech: the key coming up often makes one, after the last word."""
 
     import numpy as np
 

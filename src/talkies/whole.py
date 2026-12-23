@@ -2,9 +2,9 @@
 
 A dictation is transcribed in pieces while it is spoken (live.LiveTranscript), so that only its
 last few seconds are left when the key is let go. But a speech model hears less around each cut:
-on the user's own dictations the whole recording gave 3.4% word errors against 4.9% for the joined
-pieces with Whisper small.en on Linux, and 2.7% against 3.4% with Parakeet on the Mac (52 and 41
-dictations of December 2026, against another model's transcripts, not a person's).
+in a comparison on real dictations the whole recording had fewer word errors than the joined
+pieces, with Whisper small.en and with Parakeet (counted against another model's transcripts, not
+a person's).
 
 So once the key is up the whole recording is transcribed instead of its last piece, if this
 computer is expected to be quick enough about it: at most BUDGET seconds longer than the last
@@ -40,10 +40,9 @@ from .qwen import is_qwen
 
 LOG = logging.getLogger(__name__)
 
-# The wait the better text may add, in seconds. Half of the user's dictations took 0.35 s or less
-# from the key to the paste on the Mac (0.75 s logged, 0.40 of it putting the clipboard back after
-# the text was in): 0.3 more keeps the usual wait well under a second, where a pause is noticed
-# but doesn't break the thought. Chosen from those times; not yet from a trial with the setting on.
+# The wait the better text may add, in seconds. The text is usually in the field well under half a
+# second after the key comes up: 0.3 more keeps that under a second, where a pause is noticed but
+# doesn't break the thought. Not yet chosen from a trial with the setting on.
 BUDGET = 0.3
 # A pass over some audio costs about what this many seconds more of it would: 269 ms for 8 s, 433
 # for 12, 593 for 24 (Parakeet on a busy M5). From a short piece to a long recording this expects
@@ -74,8 +73,8 @@ EXTRA = 2.5
 
 
 def choices() -> list[str]:
-    """What behavior.dictation_text may be here. At pauses only on Linux: on the Mac nearly half
-    of the developer's dictations end within 0.3 seconds of the last word, too soon for it."""
+    """What behavior.dictation_text may be here. At pauses only on Linux: on the Mac a pass is
+    quick already, and the key often comes up too soon after the last word for one to be over."""
 
     return ["pieces", "whole", *([] if IS_MACOS else ["pauses"])]
 

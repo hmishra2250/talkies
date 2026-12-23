@@ -7,10 +7,9 @@ sentence went on, and the full stop goes.
 
 It stays before a name that is written with a small letter and may well begin a sentence: one with
 a digit or a capital in it ("iPhone", "s3"), or one from the user's dictionary ("npm"). And it
-stays where it belongs to the word before it ("etc.", "e.g.").
-
-In the developer's own history 109 segments that end with a full stop were followed by a small
-letter; the sentence went on in about 100 of them, and none began with a name in small letters.
+stays where it belongs to the word before it ("etc.", "e.g."). Now and then the model does begin a
+new sentence with a small letter ("maybe ...", "check ..."), and its full stop is lost: nothing in
+the text tells those from the many that go on.
 """
 
 from __future__ import annotations

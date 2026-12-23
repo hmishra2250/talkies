@@ -15,7 +15,7 @@ from test_service import FakeRecorder, FakeTranscriber, service
 from talkies import second_try
 
 PARAKEET = "parakeet-tdt-0.6b-v3"
-SEVEN = "seven words for four seconds of speech"  # over THIN
+PLENTY = "these are quite enough words for four seconds of speech"  # over THIN
 
 
 class Skips(FakeTranscriber):
@@ -56,10 +56,10 @@ def test_a_piece_that_gave_words_is_left_alone() -> None:
 
 def test_the_same_audio_is_given_differently_never_again_as_it_was() -> None:
     engine = Skips(lambda seconds: seconds == 4.5)  # after half a second of silence
-    engine.text = SEVEN
+    engine.text = PLENTY
     hear = second_try.with_another_try(engine.transcribe_samples, engine)
     [(start, end, text)] = hear(tone(4))
-    assert (round(start, 2), round(end, 2), text) == (0.1, 0.5, SEVEN)
+    assert (round(start, 2), round(end, 2), text) == (0.1, 0.5, PLENTY)
     assert engine.given == [4.0, 4.5]
 
 
@@ -152,16 +152,16 @@ class Whisper:
 
 
 def test_whisper_comes_first_and_is_let_go_of(tmp_path, monkeypatch) -> None:
-    whisper, engine = Whisper(monkeypatch, SEVEN), Skips(lambda _seconds: True)
+    whisper, engine = Whisper(monkeypatch, PLENTY), Skips(lambda _seconds: True)
     path = recorded(tmp_path / "a.wav", tone(4))
-    assert second_try.whole_file(engine, path) == (SEVEN, {"second_try": "whisper"})
+    assert second_try.whole_file(engine, path) == (PLENTY, {"second_try": "whisper"})
     assert engine.given == [] and (whisper.made, whisper.closed) == (1, 1)
 
 
 def test_whisper_is_asked_about_a_piece_too(monkeypatch) -> None:
-    whisper, engine = Whisper(monkeypatch, SEVEN), Skips()
+    whisper, engine = Whisper(monkeypatch, PLENTY), Skips()
     hear = second_try.with_another_try(engine.transcribe_samples, engine)
-    assert hear(tone(4)) == [(0.0, 1.0, SEVEN)]
+    assert hear(tone(4)) == [(0.0, 1.0, PLENTY)]
     assert engine.given == [4.0] and whisper.closed == 1
 
 
@@ -177,8 +177,8 @@ def test_without_whisper_s_help_the_model_is_asked_again(tmp_path, monkeypatch, 
 def test_a_try_that_came_back_half_empty_is_followed_by_the_next(monkeypatch) -> None:
     """The most words count, whichever way found them."""
 
-    Whisper(monkeypatch, "only three words")
-    for text, best in ((SEVEN, SEVEN), ("two words", "only three words")):
+    Whisper(monkeypatch, "six words are not quite enough")
+    for text, best in ((PLENTY, PLENTY), ("two words", "six words are not quite enough")):
         engine = Skips(lambda seconds: seconds == 4.5)
         engine.text = text
         hear = second_try.with_another_try(engine.transcribe_samples, engine)
