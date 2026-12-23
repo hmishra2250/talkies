@@ -504,7 +504,8 @@ Nothing said is thrown away. After five minutes the pill says "Still paused. You
 and it stays so for as long as you like; if Talkies quits meanwhile, the recording is in History
 when it starts again. The time limit for dictations counts only the time recorded. Dictating with
 the key held there is no pause: letting go ends it. Another letter for the key, or none, is chosen
-in Settings, Keys (`behavior.pause_key`). The same key pauses a voice note or a meeting.
+in Settings, Keys (`behavior.pause_key`). The same key pauses a voice note or a meeting. If a call
+begins meanwhile, Talkies can't record it until you finish the dictation, and a notification says so.
 
 ### It stops when you do
 
@@ -806,8 +807,10 @@ and the end of that dictation.
 
 New words are written as your dictionary, and the project in front, write them. When two places fit,
 the pill shows both: press **1** or **2** (macOS), click one, or hold the keys again and say "the
-second one". When none does, it says "Nothing sounds like “Priya”" and nothing changes. A phrase of
-more than six words that fits nowhere is kept in History.
+second one". When none does, it says "Nothing sounds like “Priya”" and nothing changes. What you said
+is kept all the same, in case it was meant as a dictation: more than six words in History, fewer
+under its Discarded filter. Shift counts only when you hold it for this: still down from a capital
+letter you just typed, it is let be.
 
 After a change the pill offers **Undo**, and **Remember**, which adds the word to your dictionary.
 History keeps both versions. The change is made where the dictation was pasted, with the checks
@@ -1360,8 +1363,9 @@ back there, the pill asks where. After that the words are still in History, unde
 does not paste it. `talkies undo` restores the last cancelled dictation by pasting it into the
 current target.
 
-Corrections are made in the window: select a history item, choose **Fix a word**, and save. When
-you fixed a name or term that sounds like what was heard ("Kriya" to Priya, "use effect" to
+Corrections are made in the window: select a history item, choose **Fix a word**, and save. Leave
+before you have saved and your changes are kept until Talkies' window closes: the item says so, and
+**Go on** takes you back to them. When you fixed a name or term that sounds like what was heard ("Kriya" to Priya, "use effect" to
 useEffect, "github" to GitHub), Talkies offers to add it to [your dictionary](#your-dictionary), so
 it comes out right next time. A term typed in lowercase counts when it is no English word ("radish"
 to redis). Nothing is added without a click. Everyday words ("their" to "they're"), days and dates,
