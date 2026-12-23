@@ -327,77 +327,20 @@ class ParakeetTranscriber:
     ) -> list[tuple[float, float, str, list[float] | None]]:
         # Pieces that overlap are joined by when their words start: without word times (an
         # onnx-asr that can't give them) they only meet.
-        timed = (use_mlx() or hasattr(self._model, "with_timestamps")) and not self._untimed
-        pieces = chunks.plan(samples, overlap=timed)
-        if len(pieces) == 1:
-            return self._recognise_pieces(samples, pieces, words=words, careful=careful)
-        results = []
-        for index, piece in enumerate(pieces):
-            if chunks.silent(samples[piece.start : piece.end]):
-                results.append([])
-                continue
-            found = self._recognise_pieces(samples, [piece], words=True, careful=careful)
-            begin, end = piece.start / SAMPLE_RATE, piece.end / SAMPLE_RATE
-            # Without word times a stretch heard again couldn't be placed among the words.
-            gaps = chunks.holes(samples, begin, end, found) if timed else []
-            for hole_start, hole_end in gaps:
-                LOG.info(
-                    "No words for %.1f s of speech; transcribing it again", hole_end - hole_start
-                )
-                first = max(0, int((hole_start - chunks.HOLE_PAD_SECONDS) * SAMPLE_RATE))
-                last = min(len(samples), int((hole_end + chunks.HOLE_PAD_SECONDS) * SAMPLE_RATE))
-                part = samples[first:last]
-                # With beam search: decoded greedily again, the same audio is often skipped again.
-                again = self._recognise_pieces(
-                    part,
-                    chunks.plan(part, chunks.HOLE_MAX_SECONDS, overlap=timed),
-                    words=True,
-                    careful=True,
-                    offset=first / SAMPLE_RATE,
-                )
-                found += chunks.within(again, hole_start, hole_end)
-            if self._untimed and timed:
-                # Word times failed after all: start again with pieces that only meet.
-                return self._recognise_all(samples, words=words, careful=careful)
-            if gaps:
-                found = sorted(chunks.split_at(found, [start for start, _end in gaps]), key=_first)
-            results.append(found)
-            # A long file goes in many pieces; without this MLX kept every piece's buffers
-            # (3.6 GB at the peak for three minutes, against 2.2 GB for a dictation).
-            if index < len(pieces) - 1:
+        timed = use_mlx() or hasattr(self._model, "with_timestamps")
+        later = False
+
+        def recognise(audio: Any, careful: bool) -> list[chunks.Result]:
+            nonlocal later
+            if later:
+                # A long file goes in many pieces; without this MLX kept every piece's buffers
+                # (3.6 GB at the peak for three minutes, against 2.2 GB for a dictation).
                 _release_memory()
-        return chunks.join(pieces, results)
+            later = True
+            part = len(audio) < len(samples)  # joined by its word times, wanted or not
+            return self._recognise(audio, words=words or part, careful=careful)
 
-    def _recognise_pieces(
-        self,
-        samples: Any,
-        pieces: list[chunks.Piece],
-        *,
-        words: bool,
-        careful: bool,
-        offset: float = 0.0,
-    ) -> list[tuple[float, float, str, list[float] | None]]:
-        """``samples`` transcribed in ``pieces`` and joined, timed from ``offset``."""
-
-        results: list[list[tuple[float, float, str, list[float] | None]]] = []
-        for piece in pieces:
-            audio = samples[piece.start : piece.end]
-            found: list[tuple[float, float, str, list[float] | None]] = []
-            results.append(found)
-            if len(pieces) > 1 and chunks.silent(audio):
-                continue
-            shift = offset + piece.start / SAMPLE_RATE
-            timed = words or piece.overlaps
-            for start, end, text, starts in self._recognise(audio, words=timed, careful=careful):
-                if text.strip():
-                    starts = [shift + word for word in starts] if starts else None
-                    found.append((shift + start, shift + end, text.strip(), starts))
-        if offset:
-            pieces = [
-                chunks.Piece(p.start, p.end, p.keep_from + offset, p.keep_to + offset)
-                for p in pieces
-            ]
-        return chunks.join(pieces, results)
+        return chunks.hear(samples, recognise, lambda: timed and not self._untimed, careful=careful)
 
     def _recognise(
         self, samples: Any, *, words: bool = False, careful: bool = False
@@ -503,12 +446,6 @@ class _Token:
 
     def __init__(self, text: str, start: float) -> None:
         self.text, self.start = text, start
-
-
-def _first(result: tuple[float, float, str, list[float] | None]) -> float:
-    """When a result's first word starts (its start, without word times)."""
-
-    return float(result[3][0]) if result[3] else float(result[0])
 
 
 def _word_starts(tokens: list[Any]) -> list[float] | None:

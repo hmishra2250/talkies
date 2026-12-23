@@ -129,6 +129,31 @@ def test_the_speech_models_process_can_be_asked_where_there_is_speech(monkeypatc
     assert begins + 1.9 < first.keep_to < begins + 2.6
 
 
+def test_a_stretch_heard_again_is_cut_by_the_same_voice_detector(monkeypatch) -> None:
+    """Not only the recording's own cuts: a hole over 12.5 s goes in pieces too."""
+
+    from talkies import chunks
+
+    monkeypatch.setattr(chunks, "speech_chances", lambda _: pytest.fail("loaded here"))
+    asked = []
+
+    def chances(region):
+        asked.append(len(region))
+        return np.zeros(-(-len(region) // chunks.FRAME))
+
+    steady = (0.05 * np.random.default_rng(3).standard_normal(40 * RATE)).astype(np.float32)
+    cuts = len(chunks.plan(steady, chances=chances)) - 1
+    assert len(asked) == cuts == 1
+    asked.clear()
+    timed = iter([True, True, True])  # ... and once more when the model gives no times after all
+
+    def recognise(_audio, _careful):
+        return [(0.0, 1.0, "two words", [0.2, 0.6])]
+
+    assert chunks.hear(steady, recognise, lambda: next(timed, False), chances=chances)
+    assert len(asked) > 2 * cuts
+
+
 def test_without_a_pause_pieces_overlap_by_a_second() -> None:
     from talkies import chunks
 

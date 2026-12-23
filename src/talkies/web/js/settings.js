@@ -22,6 +22,8 @@ function settingsPage() {
   if (shadowing) groups.push(shadowing);
   // With a cleanup level, its switches are under Cleanup (shown when it is Custom).
   const underCleanup = new Set(cleanupGroup ? settings.cleanup_switches || [] : []);
+  const landing = landingRows(switches, options);
+  if (landing.length) groups.push(["Where your words go", landing]);
   const dictating = [...switchRows(switches, "dictate", { skip: underCleanup }), ...optionRows(options, ["dictation_text", "other_sound", "max_dictation_minutes", "typing_wpm"], settings.choices)];
   if (dictating.length) groups.push(["While you dictate", dictating]);
   const styling = styleGroup(settings);

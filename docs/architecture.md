@@ -238,6 +238,13 @@ login item dev.talkies.login (/usr/bin/open -g -a Talkies.app)
   answers requests after 10 s, it says that Talkies is already running and exits with 0, so that
   systemd and launchd don't start it again. If the first doesn't answer (it is shutting down, with a
   recording to finish), it waits up to 60 s and then exits with 1, so that they do.
+- Transcribing a saved recording again and transcribing a file are outside the operation lock, so
+  that dictation goes on while they run: both ask the speech model for one piece of at most 25 s at
+  a time, never two between them, and for none while a dictation is under way or its words wait to
+  be pasted (`model_turns.py`). One recording is transcribed again at a time, and its new text isn't
+  saved if the item was corrected or discarded meanwhile. The text it replaces is kept in the
+  item's metadata, to put back (`earlier_text.py`); the choice of mode and who may be sent the
+  words for its rewrite are in `again.py`.
 - The dashboard binds only to localhost and rejects non-local hosts; write requests require
   same-origin localhost access.
 

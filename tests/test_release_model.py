@@ -259,3 +259,17 @@ def test_a_meeting_starts_though_no_thread_is_left_to_let_a_model_go(
     monkeypatch.setattr(threading.Thread, "start", none_left)
     assert _at_once(lambda: instance.handle({"command": "record_meeting"}))["ok"]
     assert replaced.closed.is_set() and instance.active is not None
+
+
+def test_a_model_replaced_during_a_retry_is_let_go_after_it_and_nobody_waits(
+    instance, replaced
+) -> None:
+    model = instance._meeting[1]
+    instance._retrying.add(7)  # a recording being transcribed again, with that model perhaps
+    change = {"command": "set_option", "key": "meeting_model", "value": ""}
+    assert _at_once(lambda: instance.handle(change))["ok"]
+    assert instance._retired == [model] and not replaced.began.is_set()
+    instance._retrying.discard(7)
+    _at_once(lambda: instance.switch_to_downloaded_model(now=0.0) or {"ok": True})
+    assert replaced.began.wait(60) and not replaced.closed.is_set()
+    assert instance._retired == []

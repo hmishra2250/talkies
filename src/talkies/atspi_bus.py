@@ -1,10 +1,11 @@
 """The part of libatspi that linux_context uses, asked of the accessibility bus directly.
 
-libatspi opens a connection of its own to every app it meets. Until at-spi2-core 2.62 an app
-built on ATK (GTK 3, and what else loads its bridge) never lets go of one that has closed: with
-libdbus 1.16, two or three open files stay behind in the app each time a helper of Talkies has
-read the screen and gone. At 1,024 such an app hangs or dies. Over the bus, which every app is
-connected to anyway, nothing is left behind.
+libatspi opens a connection of its own to every app it meets. Until at-spi2-core 2.62 (and 2.60.7)
+an app built on ATK (GTK 3, and what else loads its bridge) never lets go of one that has closed:
+with libdbus 1.16 (seen on Debian 13), two or three open files stay behind in the app each time a
+helper of Talkies has read the screen and gone. At 1,024 such an app hangs or dies. With libdbus
+1.14 (seen on Ubuntu 24.04) the files are closed. Over the bus, which every app is connected to
+anyway, no connection is opened, and nothing is left behind.
 
 The names are libatspi's, so linux_context reads the same either way; the enumerations are its
 own, which come without a connection. Runs in the helper (the system's Python, with gi).

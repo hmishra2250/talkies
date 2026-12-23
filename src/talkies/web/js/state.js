@@ -122,6 +122,9 @@ const S = {
   trips: { who: "", items: [], more: false, loaded: false },
   clearing: false, // that page's Clear the record waits for its confirm
   deleting: null, // the discarded item whose Delete permanently waits for its confirm
+  replacing: null, // { id, action }: a corrected text, and what would replace it once agreed to
+  again: null, // { id, offered, modes, mode }: Transcribe again for the item shown (again.js)
+  spoken: null, // { id, mode, why }: its rewrite didn't come, and the words as spoken are offered
   optDraft: {}, // Settings' text fields (the notes model's address, ...) as typed, before saving
 };
 
@@ -207,6 +210,7 @@ async function load(page, { fresh = false } = {}) {
       await loadInsights(S.insightDays);
     } else if (page === "history") {
       const stale = !S.hist.loaded || fresh || S.hist.stale;
+      S.again = null; // a mode, or who edits text, may have changed on another page
       S.hist.stale = false;
       await Promise.all([loadNotesModel(), loadFolders(), loadDestinations(), loadFiles(), stale ? loadHistory({ reset: true }) : null]);
     } else if (page === "notes") {

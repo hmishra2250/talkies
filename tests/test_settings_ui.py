@@ -106,6 +106,13 @@ def test_every_setting_in_every_section_is_in_the_window() -> None:
 @pytest.mark.parametrize(
     ("key", "value"),
     [
+        ("paste_where", "ask"),
+        ("paste_where", "return"),
+        ("app_aliases", "editor = Visual Studio Code, chat = Slack"),
+        ("readable_terminals", True),
+        ("fit_cursor", True),
+        ("voice_routing", True),
+        ("voice_routing_return", True),
         ("meeting_detection", "auto"),
         ("meeting_detection", "zoom_meet"),
         ("meeting_detection", "off"),
@@ -330,6 +337,7 @@ return { before, sent: H.sent("/api/options").map((r) => r.body),
     assert result["before"] == {
         "heads": [
             "Transcription",
+            "Where your words go",
             "While you dictate",
             "Keys",
             "Recordings",

@@ -243,6 +243,9 @@ def decode_text(kind: str, data: bytes) -> str:
         return data.decode("utf-8", errors="replace")
 
 
+HINT_SECRET = b"secret"
+
+
 def keep_types(names: list[str]) -> list[str]:
     """As linux_clipboard.keep_types (this helper imports nothing of Talkies): MIME types
     besides the text, one image (PNG first), at most MAX_TYPES."""
@@ -857,6 +860,13 @@ def handle(portal: Portal | None, focus: Focus, request: dict[str, Any]) -> dict
                     return {"ok": False, "error": "The clipboard changed", "kind": "changed"}
             if "text" in request:
                 offer = text_offer(str(request["text"]))
+                if request.get("temporary"):
+                    # A clipboard manager that knows the mark keeps this out of its history.
+                    try:
+                        portal.set_clipboard({**offer, HINT_TYPES[0]: HINT_SECRET})
+                        return {"ok": True}
+                    except PortalError:
+                        pass  # a desktop that won't take the mark: the text without it
             elif "types" in request:
                 offer = {}
                 for kind, encoded in dict(request["types"]).items():

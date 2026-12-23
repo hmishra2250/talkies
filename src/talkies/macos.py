@@ -14,7 +14,7 @@ import threading
 import time
 from typing import Any
 
-from . import keylayout, mac_keys
+from . import keylayout, mac_keys, macos_pasteboard
 from .held_keys import HoldWatch
 from .hotkeys import (
     DEFAULT_CAPTURE_MODIFIER_DEBOUNCE_SECONDS,
@@ -1005,7 +1005,12 @@ def read_clipboard() -> str | None:
     return result.stdout if result.returncode == 0 else None
 
 
-def write_clipboard(text: str) -> bool:
+def write_clipboard(text: str, *, temporary: bool = False) -> bool:
+    """Copy ``text``. ``temporary``: only there to be pasted, so clipboard managers are asked to
+    leave it out and it is not offered to the user's other devices (macos_pasteboard)."""
+
+    if temporary:
+        return macos_pasteboard.put_temporary(text)
     result = subprocess.run(
         ["pbcopy"],
         input=text,

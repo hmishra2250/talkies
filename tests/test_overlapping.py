@@ -426,14 +426,14 @@ def test_no_words_already_spoken_go_to_a_model_chosen_after_them(talkies, monkey
 
 def test_a_key_pressed_just_after_the_paste_is_no_fault(talkies, monkeypatch) -> None:
     talkies.config.behavior.keep_dictation_audio = False
-    remember = finishing._remember_paste
+    remember = finishing.remember_paste
 
     def remembered(*pasted, **how):
         kept = remember(*pasted, **how)
         talkies._last_paste = None  # as the start of the next recording does
         return kept
 
-    monkeypatch.setattr(finishing, "_remember_paste", remembered)
+    monkeypatch.setattr(finishing, "remember_paste", remembered)
     talkies.transcriber.go.set()
     dictate(talkies)
     assert eventually(lambda: talkies.idle)

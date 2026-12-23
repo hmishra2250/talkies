@@ -199,9 +199,17 @@ def test_a_meeting_gets_half_of_the_time(talkies) -> None:
     talkies.active = SimpleNamespace(mode="meeting", pauses=Pauses())
     try:
         item = files.Job("a", "a.mp3", 1, Path("a"))
-        assert talkies.files.turn(item, 0.3) == pytest.approx(0.3, abs=0.15)
+        turns = talkies.model_turns
+        turns._rest_until = rested = time.monotonic() + 0.3  # the last piece took that long
+        with talkies.files.turn(item):
+            began = time.monotonic()
+            assert began >= rested
+            time.sleep(0.02)
+        assert turns._rest_until >= began + 0.04  # as long again as this piece took
+        turns._rest_until = time.monotonic() + 3600
         Pauses.since = 1.0  # paused: nothing to transcribe meanwhile
-        assert talkies.files.turn(item, 5.0) < 0.2
+        with talkies.files.turn(item) as waited:
+            assert waited < 60
     finally:
         talkies.active = None
 
@@ -214,6 +222,33 @@ def test_pieces_are_long_only_where_the_model_is_quick(talkies, monkeypatch) -> 
     monkeypatch.setattr(files, "SLOW_SECONDS", 0.0)
     finished(talkies, add(talkies))
     assert max(talkies.transcriber.asked) <= 12.0
+
+
+def test_a_file_has_one_language(talkies) -> None:
+    """Its pieces are given to a Whisper one by one: each would be heard in one of its own."""
+
+    from talkies.transcriber import InLanguage
+
+    told: list[str | None] = []
+
+    class ManyLanguages(Engine):
+        config = SimpleNamespace(model="small", language="auto")
+
+        def spoken_language(self, _samples: Any) -> tuple[str, float]:
+            return "de", 0.9
+
+        def in_language(self, language: str) -> Any:
+            return InLanguage(self, language)
+
+        def transcribe_samples(self, samples: Any, *, language: str | None = None) -> list[Any]:
+            told.append(language)
+            return super().transcribe_samples(samples)
+
+    talkies.transcriber = ManyLanguages()
+    done = finished(talkies, add(talkies))
+    assert len(told) >= 3 and set(told) == {"de"}
+    metadata = json.loads(talkies.store.get(done["transcript_id"])["metadata_json"])
+    assert metadata["language"] == "de"
 
 
 def test_speech_without_words_is_looked_for_in_the_models_own_process(talkies, monkeypatch) -> None:

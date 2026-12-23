@@ -2,7 +2,11 @@
 
 // Each switch says what happens when it is on, in the group Settings shows it in.
 const SWITCHES = [
-  ["paste", "Pastes into the app you’re using", "When off, copies to the clipboard instead", "dictate"],
+  ["paste", "Pastes into the app you’re using", "When off, copies to the clipboard instead", "where"],
+  ["readable_terminals", "Keeps long dictations readable in coding agents", "Claude Code and Codex fold a long paste away. In a terminal it’s pasted in short pieces instead, about a third of a second apart", "where"],
+  ["fit_cursor", "Fits your words around the cursor", "The first capital, the space before and the full stop, from the text either side. Not in terminals; nothing is stored", "where"],
+  ["voice_routing", "Types in the app you name", "“Type in Slack, running late” goes to Slack if it’s open. A name it can’t place is typed as you said it", "where"],
+  ["voice_routing_return", "Sends to the app you name too", "“Press enter” at the end presses Return there, in an app you weren’t looking at", "where"],
   ["remove_fillers", "Leaves out “um” and “uh”", "", "dictate"],
   ["remove_verbal_tics", "Leaves out verbal tics", "“You know”, “I mean”, filler “like” and words said twice", "dictate"],
   ["backtrack", "Keeps the words you correct to", "“Tuesday, no, Wednesday” keeps Wednesday; “scratch that” takes back the last words", "dictate"],
@@ -72,11 +76,28 @@ function switchRows(switches, group, { skip = null, only = null } = {}) {
   });
 }
 
+// Where a dictation goes. What only matters with another switch on is shown with it.
+function landingRows(switches, options) {
+  if (!("paste" in switches)) return [];
+  const only = (...keys) => switchRows(switches, null, { only: new Set(keys) });
+  if (!switches.paste) return only("paste");
+  return [
+    ...only("paste"),
+    ...optionRows(options, ["paste_where"]),
+    ...only("fit_cursor"),
+    ...only("readable_terminals"),
+    ...only("voice_routing"),
+    ...(switches.voice_routing ? [...optionRows(options, ["app_aliases"]), ...only("voice_routing_return")] : []),
+  ];
+}
+
 const minutes = (n) => (n >= 60 && n % 60 === 0 ? `${n / 60} ${plural(n / 60, "hour")}` : `${n} ${plural(n, "minute")}`);
 const RETENTION_DAYS = [[1, "1 day"], [7, "1 week"], [14, "2 weeks"], [30, "1 month"], [90, "3 months"], [365, "1 year"], [0, "Always"]];
 // Settings with a value (config.CHOICES, NUMBERS, TEXTS): [label, detail, choices or a text
 // field's placeholder]. A number's choices are [value, name]; one set by hand is added to them.
 const OPTIONS = {
+  paste_where: ["If you move while it’s transcribing", "Asking means nothing is pasted anywhere but the field you started in. If Talkies can’t tell the field, it asks", [["follow", "Paste where I am now"], ["ask", "Ask me where"], ["return", "Go back and paste"]]],
+  app_aliases: ["Your names for apps", "What you say, then the app’s name", "editor = Visual Studio Code, chat = Slack"],
   typing_wpm: ["Your typing speed", "Time saved compares each dictation with typing it at this speed", [[20, "20 wpm"], [30, "30 wpm"], [40, "40 wpm, about average"], [50, "50 wpm"], [60, "60 wpm"], [80, "80 wpm"], [100, "100 wpm"]]],
   dictation_text: ["How dictations are transcribed", "A dictation over 12 seconds is otherwise joined from parts, and words are more often misheard where two meet. In one go only when that should add under 0.3 seconds", [["pieces", "Joined from parts transcribed as you speak"], ["whole", "Transcribed again in one go when you let go"], ["pauses", "In one go at each pause, ready when you let go; uses more battery"]]],
   // Drawn by the Modes page, with the modes there are.

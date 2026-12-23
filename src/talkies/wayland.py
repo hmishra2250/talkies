@@ -378,9 +378,13 @@ def clipboard_get(every: bool = True) -> Saved:
     return (str(reply["type"]), base64.b64decode(reply["data"]))
 
 
-def clipboard_set(text: str) -> None:
+def clipboard_set(text: str, *, temporary: bool = False) -> None:
+    """Put ``text`` on the clipboard; ``temporary`` when it only passes through, for a paste:
+    marked for clipboard managers to leave out of their history. (xclip can't mark it.)"""
+
+    mark = {"temporary": True} if temporary else {}
     try:
-        helper().request("set_clipboard", timeout=START_TIMEOUT, text=text)
+        helper().request("set_clipboard", timeout=START_TIMEOUT, text=text, **mark)
         return
     except HelperError as exc:
         if not _xclip_ready():

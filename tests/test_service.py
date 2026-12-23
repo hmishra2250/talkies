@@ -89,6 +89,7 @@ class FakeInjector:
         target_window_id: str | None = None,
         submit: bool = False,
         same_target: bool = False,
+        not_into=None,
     ) -> bool:
         self.value = text
         self.target = target_window_id

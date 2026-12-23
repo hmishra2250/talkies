@@ -237,16 +237,23 @@ async function onClick(event) {
       updateHistory();
       break;
     case "compare-use":
-      if (item && S.compare?.model) {
-        const model = S.compare.model;
-        await withBusy(item, async () => {
-          const response = await sendJson(`/api/transcripts/${item.id}/retry`, "POST", { model });
-          replaceItem(response.item);
-          S.compare = null;
-          S.insights.clear();
-          showToast(`Now using what ${model} heard`);
-        });
-      }
+      if (item && S.compare?.model) await replaceText(item, action);
+      break;
+    case "put-back":
+    case "again":
+    case "as-spoken":
+      if (item) await replaceText(item, action, action === "as-spoken" && Boolean(S.spoken?.agreed));
+      break;
+    case "as-spoken-no":
+      S.spoken = null;
+      updateHistory();
+      break;
+    case "replace-confirm":
+      if (item && S.replacing?.id === item.id) await replaceText(item, S.replacing.action, true);
+      break;
+    case "replace-cancel":
+      S.replacing = null;
+      updateHistory();
       break;
     case "app-learn-add":
     case "app-learn-dismiss":
@@ -653,6 +660,12 @@ function onChange(event) {
   }
   if (event.target.dataset.input === "shadow-provider") {
     chooseShadowProvider(event.target.value);
+    return;
+  }
+  if (event.target.dataset.input === "again-mode") {
+    if (S.again) S.again.mode = event.target.value;
+    updateHistory(); // who would get the words in this one
+    nodes.page.querySelector('[data-input="again-mode"]')?.focus();
     return;
   }
   if (event.target.dataset.input === "mode-default") {

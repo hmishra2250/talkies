@@ -344,6 +344,12 @@ def paint(cr: Any, view: View, type_: Type) -> None:
             _capsule(cr, part.x, (height - lp.CHIP_H) / 2, part.width, lp.CHIP_H)
             cr.fill()
             type_.draw(cr, content.control_text, "label", part.x + lp.CHIP_PAD, lp.INK)
+        elif part.name == "second":
+            hovered = view.hover == content.second
+            cr.set_source_rgba(*(lp.CONTROL_HOVER if hovered else lp.CONTROL))
+            _capsule(cr, part.x, (height - lp.CHIP_H) / 2, part.width, lp.CHIP_H)
+            cr.fill()
+            type_.draw(cr, content.second_text, "label", part.x + lp.CHIP_PAD, lp.INK)
     cr.restore()
 
 
@@ -366,7 +372,8 @@ def render_png(
     content = pill_content(state, partial=partial)
     assert content is not None
     layout = lay_out(content, type_, elapsed)
-    view = View(content, layout, bars or list(lp.BAR_STILL), hover, composited)
+    pointed = content.action if hover else ""
+    view = View(content, layout, bars or list(lp.BAR_STILL), pointed, composited)
     size = (layout.width + 2 * view.margin, lp.HEIGHT + 2 * view.margin)
     surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, *size)
     cr = cairo.Context(surface)
@@ -655,7 +662,11 @@ class Pill:
             return ""
         x, y = event.x - view.margin, event.y - view.margin
         layout, content = view.layout, view.content
-        for part, action in ((layout.side, content.side), (layout.control, content.action)):
+        for part, action in (
+            (layout.side, content.side),
+            (layout.control, content.action),
+            (layout.second, content.second),
+        ):
             hit = layout.hit(part) if part is not None else None
             if hit and hit[0] <= x < hit[0] + hit[2] and hit[1] <= y < hit[1] + hit[3]:
                 return action
@@ -742,7 +753,9 @@ class Pill:
                 self.window.queue_draw()
             if view.content.auto_hide_ms > 0:
                 self._cancel_hide()
-                self.hide_id = self.GLib.timeout_add(1000, self._hide_timer)
+                # A held dictation still waits for an answer; a result has been seen.
+                wait = view.content.auto_hide_ms if view.content.shape == "held" else 1000
+                self.hide_id = self.GLib.timeout_add(wait, self._hide_timer)
         return False
 
     def send(self, action: str) -> None:

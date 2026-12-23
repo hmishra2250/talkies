@@ -452,6 +452,7 @@ def test_linux_context_reads_through_the_system_python(monkeypatch) -> None:
 def test_linux_watch_hands_the_helper_the_dictation_and_reads_its_regions(monkeypatch) -> None:
     monkeypatch.setattr(linux_context, "helper_python", lambda env=None: "/usr/bin/python3")
     written = io.StringIO()
+    written.close = lambda: None  # still read below
 
     class Process:
         stdin = written
@@ -626,6 +627,44 @@ def test_a_helper_stuck_in_atspi_is_killed_once_stopped(monkeypatch) -> None:
     ).start()
     stop.set()
     assert done.wait(10) and killed.is_set()
+
+
+def _helper(code: str, started: list | None = None):
+    """watch_edits' helper, played by a process that runs ``code``."""
+
+    def popen(_command, **options):
+        process = subprocess.Popen([sys.executable, "-I", "-c", code], **options)
+        if started is not None:
+            started.append(process)
+        return process
+
+    return popen
+
+
+def test_nothing_is_left_in_the_pipe_to_a_helper_that_ended_first(monkeypatch) -> None:
+    # Python 3.13 and later complain in the log of what is.
+    monkeypatch.setattr(linux_context, "helper_python", lambda env=None: "/usr/bin/python3")
+    nothing_to_watch = 'import sys; sys.stdin.readline(); print(\'{"ended": "no field"}\')'
+    started: list = []
+    before = set(threading.enumerate())
+    ended = linux_context.watch_edits(
+        PASTED, print, threading.Event(), popen=_helper(nothing_to_watch, started)
+    )
+    for thread in set(threading.enumerate()) - before:
+        thread.join(10)
+    assert ended == "no field"
+    started[0].stdin.close()  # raises BrokenPipeError if there was
+
+
+def test_the_helper_is_told_to_stop_by_the_end_of_its_input(monkeypatch) -> None:
+    monkeypatch.setattr(linux_context, "helper_python", lambda env=None: "/usr/bin/python3")
+    until_told = (
+        'import sys; sys.stdin.readline(); rest = sys.stdin.read();print(\'{"ended": "told to"}\')'
+    )
+    stop = threading.Event()
+    threading.Timer(0.3, stop.set).start()
+    ended = linux_context.watch_edits(PASTED, print, stop, popen=_helper(until_told))
+    assert ended == "told to"
 
 
 def test_linux_context_reads_only_the_app_dictated_into(monkeypatch) -> None:

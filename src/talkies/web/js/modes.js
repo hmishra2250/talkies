@@ -328,6 +328,7 @@ const MODE_WHY = { shortcut: "its shortcut was held", picked: "you picked it", a
 function modeNote(item) {
   const mode = item.metadata?.dictation_mode;
   if (!mode?.name) return "";
+  if (mode.why === "again") return `<p class="why">Transcribed again in ${esc(mode.name)}.</p>`;
   return `<p class="why">Dictated in ${esc(mode.name)}${MODE_WHY[mode.why] ? `: ${MODE_WHY[mode.why]}` : ""}.</p>`;
 }
 

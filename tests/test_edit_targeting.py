@@ -112,7 +112,7 @@ def _mac(monkeypatch, instance, world: AXWorld, *, selected: str = "send it") ->
     board = _FakeBoard([])  # pbcopy moves its change count by one, as the real one does
     seen["board"] = board
 
-    def pbcopy(text: str) -> bool:
+    def pbcopy(text: str, *, temporary: bool = False) -> bool:
         seen["clipboard"].append(text)
         board.count += 1
         return True
@@ -420,7 +420,7 @@ def test_a_mac_transform_checks_again_after_the_clipboard_is_prepared(
     seen = _mac(monkeypatch, instance, world)
     _local(monkeypatch, "Please send it.")
 
-    def write(text: str) -> bool:
+    def write(text: str, *, temporary: bool = False) -> bool:
         seen["clipboard"].append(text)
         seen["board"].count += 1
         world.move("B", 2, "B-body", (10, 7))
