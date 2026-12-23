@@ -3,12 +3,18 @@ pressed while earlier words are transcribed, microphones that don't open or are 
 that fail or are replaced, settings changed and things retried meanwhile.
 
 What must hold, whatever happens:
-- one recording at a time, and one transcription at a time, never with a model already let go;
+- one recording at a time; the words of one at a time are transcribed, and one is transcribed again
+  at a time; never with a model already let go;
+- a recording transcribed again waits for dictations, and is answered in the end;
 - a start is refused only because something records already, or the microphone didn't open;
 - dictations are pasted in the order they were spoken;
 - every recording with sound in it ends in History, once;
 - no two threads can wait for each other's locks: whatever is waited for with a lock held is never
   held, by anyone, while waiting for that lock.
+
+A dictation and a recording transcribed again can both ask the model at once: a piece of the second
+may be with it still when the first ends. That one goes after the other is the model's own promise
+(test_retry_turns.py: test_each_model_takes_one_piece_at_a_time), kept here by ``Model.mine``.
 
 The threads are real, so a seed repeats what is asked, not how the threads meet. For more seeds:
 TALKIES_FUZZ_SEEDS=60. Only ever under pytest: conftest.py keeps the service away from this
@@ -120,19 +126,26 @@ class Model(FakeTranscriber):
     def __init__(self, world: World) -> None:
         super().__init__()
         self.world, self.closed = world, False
+        self.mine = threading.Lock()  # as every real one has: one piece at a time
 
     def transcribe(self, path: Path) -> tuple[str, dict]:
         world = self.world
-        assert world.transcribing.acquire(blocking=False), "two transcriptions at once"
+        again = threading.current_thread() in world.retries
+        one = world.again if again else world.transcribing
+        if not one.acquire(blocking=False):
+            what = "recordings transcribed again" if again else "transcriptions"
+            world.wrong.append(f"two {what} at once")
+            raise RuntimeError("busy")
         try:
-            time.sleep(world.random.choice([0.0, 0.002, 0.02]))
-            if self.closed:
-                world.wrong.append("transcribed with a model already let go")
+            with self.mine:
+                time.sleep(world.random.choice([0.0, 0.002, 0.02]))
+                if self.closed:
+                    world.wrong.append("transcribed with a model already let go")
             if world.random.random() < 0.08:
                 raise RuntimeError("out of memory")
             return f"take {world.takes[path]}", {"language": "en"}
         finally:
-            world.transcribing.release()
+            one.release()
 
     def close(self) -> None:
         self.closed = True
@@ -148,7 +161,8 @@ class World:
         self.pasted: list[int] = []
         self.wrong: list[str] = []
         self.asked: list[str] = []
-        self.transcribing = threading.Lock()
+        self.transcribing, self.again = threading.Lock(), threading.Lock()
+        self.retries: list[threading.Thread] = []
         self.chosen, self.models = 0, 0  # the model Settings has, and how many were built
         self.talkies = talkies = service(tmp_path, monkeypatch)
         talkies.recorder, talkies.transcriber = Microphone(self), Model(self)
@@ -157,9 +171,18 @@ class World:
         monkeypatch.setattr(talkies, "_replace_transcriber", self.new_model)
         monkeypatch.setattr(talkies, "_speech_key", lambda: self.chosen)
         self.order: set[tuple[str, str]] = set()
-        for name in ("operation", "capture", "pill", "model", "meeting"):
+        for name in ("operation", "capture", "pill", "model", "meeting", "writing", "retry"):
             lock = getattr(talkies, f"_{name}_lock")
             setattr(talkies, f"_{name}_lock", Watched(name, lock, self.order))
+        free = talkies.model_turns._free
+
+        def looked() -> bool:
+            # Who waits for a turn waits for a dictation to end, and that takes these two.
+            held = talkies._capture_lock.mine()
+            self.order.update((lock, end) for lock in held for end in ("operation", "capture"))
+            return free()
+
+        monkeypatch.setattr(talkies.model_turns, "_free", looked)
         inject = talkies.injector.inject
 
         def paste(text: str, **how):
@@ -196,6 +219,11 @@ class World:
         self.talkies.switch_to_downloaded_model()
         self.talkies.release_idle_model()
 
+    def long_after(self) -> None:
+        """The loop again, when the model has been idle for as long as Settings keeps it."""
+
+        self.talkies.release_idle_model(time.monotonic() + 1e6)
+
     def change_model(self) -> None:
         self.chosen += 1
         self.talkies._speech_changed()
@@ -216,10 +244,16 @@ class World:
         )
 
     def retry(self) -> None:
-        for row in self.talkies.store.recent(5):
-            if row["status"] == "failed":
-                self.talkies.handle({"command": "retry_transcript", "transcript_id": row["id"]})
-                return
+        """As the window asks: on a thread of its own, which waits for the answer."""
+
+        rows = self.talkies.store.recent(5)
+        wanted = [row for row in rows if row["status"] == "failed"] or rows
+        if not wanted:
+            return
+        request = {"command": "retry_transcript", "transcript_id": wanted[0]["id"]}
+        asking = threading.Thread(target=self.talkies.handle, args=(request,), daemon=True)
+        self.retries.append(asking)
+        asking.start()
 
     def ask(self) -> None:
         acts = {
@@ -230,10 +264,11 @@ class World:
             "record_meeting": (lambda: self.start("record_meeting"), 1),
             "hands_free": (lambda: self.end("hands_free"), 1),
             "loop": (self.loop, 4),
+            "long after": (self.long_after, 1),
             "change model": (self.change_model, 3),
             "downloaded": (self.downloaded, 2),
             "change setting": (self.change_setting, 2),
-            "retry": (self.retry, 1),
+            "retry": (self.retry, 3),
         }
         name = self.random.choices(list(acts), [weight for _, weight in acts.values()])[0]
         self.asked.append(name)
@@ -246,8 +281,12 @@ class World:
         talkies = self.talkies
         if talkies.active:
             self.end("stop")
+        for asking in self.retries:
+            asking.join(20)
+            assert not asking.is_alive(), "a recording transcribed again was never answered"
         assert eventually(lambda: talkies.idle, 20), "something never ended"
         assert not talkies._finishing and talkies.recorder.path is None
+        assert not talkies._retrying and not talkies.model_turns._line
         assert not self.wrong, self.wrong
         assert not in_circles(self.order), f"could wait for each other: {sorted(self.order)}"
         rows = talkies.store.recent(1000)
