@@ -269,9 +269,10 @@ def rewrite(
         if not answer.strip():
             # Blank, or a fence around nothing but spaces: pasting it would replace the words.
             return spoken(NO_ANSWER)
-        verdict = check(text, answer, contract, instruction="" if polish else instruction)
-        if guard and not verdict.ok:
-            return spoken(verdict.reason, guard=verdict.record(), proposed=answer)
+        if guard:
+            verdict = check(text, answer, contract, instruction="" if polish else instruction)
+            if not verdict.ok:
+                return spoken(verdict.reason, guard=verdict.record(), proposed=answer)
         seconds = round(time.perf_counter() - started, 3)
         return Rewrite(answer, {**record, "seconds": seconds})
 
