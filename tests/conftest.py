@@ -8,6 +8,7 @@ from talkies import (
     cli,
     daemon,
     gnome_window,
+    hush,
     injector,
     install,
     keylayout,
@@ -103,6 +104,7 @@ def no_real_mute(monkeypatch):
     monkeypatch.setattr(media, "_run", refuse)
     monkeypatch.setattr(media, "_spawn", refuse)
     monkeypatch.setattr(media, "_mac_sound", refuse)
+    monkeypatch.setattr(hush, "MacOutputs", lambda: refuse(["Core Audio"]))
 
 
 @pytest.fixture(autouse=True)
