@@ -1,0 +1,179 @@
+"""``talkies import`` and ``talkies export-dictionary``, and the service and window's requests
+behind them."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import import_profiles as profiles
+import pytest
+from test_service import service
+
+from talkies import cli
+from talkies.config import load_config
+from talkies.dashboard import DashboardError, _DashboardContext
+from talkies.importers import move
+from talkies.store import TranscriptStore
+
+
+@pytest.fixture
+def home(tmp_path: Path, monkeypatch) -> Path:
+    place = tmp_path / "home"
+    place.mkdir()
+    monkeypatch.setenv("HOME", str(place))
+    monkeypatch.setattr(move.superwhisper, "_chosen_folder", lambda: None)
+    return place
+
+
+@pytest.fixture
+def no_service(monkeypatch) -> list[dict]:
+    """No service, and none that can be started: what the command does by itself."""
+
+    asked: list[dict] = []
+
+    def ask(request: dict, **_kwargs) -> dict:
+        asked.append(request)
+        return {"ok": False, "error": "Could not reach Talkies daemon", "unreachable": True}
+
+    monkeypatch.setattr(cli, "send_request", ask)
+    return asked
+
+
+def test_the_command_lists_shows_imports_and_undoes(home: Path, no_service, capsys) -> None:
+    assert cli.main(["import"]) == 0
+    assert "No folder of another dictation app is here" in capsys.readouterr().out
+
+    profiles.superwhisper(home / "superwhisper")
+    assert cli.main(["import"]) == 0
+    out = capsys.readouterr().out
+    assert "superwhisper  Superwhisper" in out and "Nothing has been opened yet" in out
+
+    assert cli.main(["import", "superwhisper"]) == 0
+    out = capsys.readouterr().out
+    assert "kestrel works → Kestrelworks" in out and "Stays behind" in out
+    assert "1 new  (--also transforms)" in out
+    assert "talkies import superwhisper --apply" in out
+    assert TranscriptStore().recent(5) == [] and load_config().replacements == {}
+    assert no_service == []  # looking asks the service for nothing
+
+    assert cli.main(["import", "superwhisper", "--apply"]) == 0
+    assert "2 words, 2 replacements, 1 snippet, 2 styles, 2 dictations, 1 meeting." in (
+        capsys.readouterr().out
+    )
+    assert "Haiku" not in load_config().named_transforms  # left out unless asked for
+    assert len(TranscriptStore().recent(9)) == 3
+
+    assert cli.main(["import", "superwhisper", "--apply"]) == 0
+    assert "Nothing new" in capsys.readouterr().out
+    assert cli.main(["import"]) == 0
+    assert "(imported 20" in capsys.readouterr().out
+
+    assert cli.main(["import", "--undo", "superwhisper"]) == 0
+    assert "3 from History" in capsys.readouterr().out
+    assert TranscriptStore().recent(5) == [] and load_config().replacements == {}
+    assert cli.main(["import", "--undo", "superwhisper"]) == 1
+    assert "Nothing from Superwhisper" in capsys.readouterr().err
+
+
+def test_kinds_and_a_folder_can_be_named(home: Path, tmp_path: Path, no_service, capsys) -> None:
+    profiles.superwhisper(tmp_path / "old mac" / "superwhisper")
+    where = ["--from", str(tmp_path / "old mac")]
+    assert cli.main(["import", "superwhisper", *where, "--apply", "--only", "words"]) == 0
+    assert no_service[-1]["folder"] == str(tmp_path / "old mac")
+    assert no_service[-1]["kinds"] == ["words"]
+    assert cli.main(["import", "superwhisper", *where, "--apply", "--also", "transforms"]) == 0
+    assert "Haiku" in load_config().named_transforms
+    capsys.readouterr()
+    assert cli.main(["import", "superwhisper", *where, "--only", "scripts"]) == 1
+    assert "No such kind: scripts" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        ["import", "--apply"],
+        ["import", "nosuchapp"],
+        ["import", "missing.csv"],
+        ["import", "superwhisper", "--from", "/nonexistent-folder"],
+        ["import", "words.csv", "--undo"],
+    ],
+)
+def test_what_cannot_be_imported_says_why(arguments, home: Path, no_service, capsys) -> None:
+    assert cli.main(arguments) == 1
+    assert capsys.readouterr().err.startswith("talkies: ")
+    assert no_service == []
+
+
+def test_a_dictionary_file_in_and_out(home: Path, tmp_path: Path, no_service, capsys) -> None:
+    file = profiles.put(tmp_path / "words.csv", "heard,write\nkestrel works,Kestrelworks\n")
+    assert cli.main(["import", str(file)]) == 0
+    assert load_config().replacements == {}
+    assert cli.main(["import", str(file), "--apply"]) == 0
+    assert load_config().replacements == {"kestrel works": "Kestrelworks"}
+    capsys.readouterr()
+
+    assert cli.main(["export-dictionary"]) == 0
+    assert "replacement,kestrel works,Kestrelworks" in capsys.readouterr().out
+    out = tmp_path / "out.json"
+    assert cli.main(["export-dictionary", str(out)]) == 0
+    assert json.loads(out.read_text())["replacements"][0]["write"] == "Kestrelworks"
+    assert cli.main(["export-dictionary", str(out)]) == 1  # never over a file that is there
+    assert "already there" in capsys.readouterr().err
+
+    assert cli.main(["import", "file", "--undo"]) == 0
+    assert load_config().replacements == {}
+
+
+def test_a_running_service_imports_into_the_settings_it_is_using(
+    home: Path, tmp_path: Path, monkeypatch, capsys
+) -> None:
+    instance = service(tmp_path, monkeypatch)
+    monkeypatch.setattr(cli, "send_request", lambda request, **_kwargs: instance.handle(request))
+    profiles.superwhisper(home / "superwhisper")
+    assert cli.main(["import", "superwhisper", "--apply"]) == 0
+    assert instance.config.replacements["omw"] == "on my way"
+    assert "Kestrelworks" in instance._vocabulary()
+    # An edit made in the window next keeps what was imported.
+    instance.update_replacement("zeta", "Zetta")
+    assert load_config().replacements.keys() >= {"zeta", "omw"}
+    assert cli.main(["import", "superwhisper", "--undo"]) == 0
+    assert instance.config.replacements == load_config().replacements == {"zeta": "Zetta"}
+    assert instance.store.recent(5) == []
+
+
+def test_the_service_refuses_to_remove_what_it_is_working_on(
+    home: Path, tmp_path: Path, monkeypatch
+) -> None:
+    instance = service(tmp_path, monkeypatch)
+    profiles.superwhisper(home / "superwhisper")
+    request = {"command": "import", "app": "superwhisper"}
+    done = instance.handle({**request, "action": "apply", "kinds": ["words", "meetings"]})
+    assert done["added"]["meetings"] == 1
+    (meeting,) = instance.store.recent(5)
+    instance._writing_up.add(meeting["id"])
+    refused = instance.handle({**request, "action": "undo"})
+    assert not refused["ok"] and "still working" in refused["error"]
+    assert instance.store.get(meeting["id"]) and "Kestrelworks" in instance.config.replacements
+    instance._writing_up.clear()
+    dropped = []
+    monkeypatch.setattr(instance, "_drop_meeting_chat", lambda row: dropped.append(row["id"]) or [])
+    assert instance.handle({**request, "action": "undo"})["ok"]
+    assert dropped == [meeting["id"]] and instance._deleting == set()
+
+
+def test_the_window_asks_the_same_and_never_names_a_folder(
+    home: Path, tmp_path: Path, monkeypatch
+) -> None:
+    instance = service(tmp_path, monkeypatch)
+    context = _DashboardContext.from_target(instance)
+    elsewhere = profiles.aqua(tmp_path / "elsewhere")
+    with pytest.raises(DashboardError, match="isn’t on this computer"):
+        context.import_from({"action": "preview", "app": "aqua", "folder": str(elsewhere)})
+    profiles.aqua(profiles.support(home, "Aqua Voice"))
+    found = context.import_from({"action": "preview", "app": "aqua"})
+    assert "settings" not in found and found["kinds"][0]["samples"] == ["Brightmere"]
+    done = context.import_from({"action": "apply", "app": "aqua", "kinds": ["words"]})
+    assert done["settings"]["replacements"][0]["phrase"] == "Brightmere"
+    undone = context.import_from({"action": "undo", "app": "aqua"})
+    assert undone["settings"]["replacements"] == []

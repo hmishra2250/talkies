@@ -658,19 +658,21 @@ class TranscriptStore:
         return None
 
     def save_many(self, items: list[dict[str, Any]]) -> int:
-        """Insert many finished transcripts in one transaction (an import)."""
+        """Insert many finished transcripts in one transaction (an import). An ``audio_path``
+        is of a recording already in Talkies' own folder."""
 
         with self._connect() as connection:
             connection.executemany(
                 """INSERT INTO transcripts
                    (created_at, mode, text, audio_path, note_path, metadata_json,
                     status, raw_text, duration_seconds, app_name)
-                   VALUES (?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?)""",
+                   VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)""",
                 [
                     (
                         item["created_at"].isoformat(timespec="seconds"),
                         item["mode"],
                         item["text"],
+                        str(item["audio_path"]) if item.get("audio_path") else None,
                         json.dumps(item.get("metadata") or {}, sort_keys=True),
                         item.get("status", "saved"),
                         item.get("raw_text"),
@@ -696,6 +698,37 @@ class TranscriptStore:
             if metadata.get("source") == source and metadata.get("source_id"):
                 ids.add(str(metadata["source_id"]))
         return ids
+
+    # What `talkies import` and "Move from another app" added, which they mark "imported". What
+    # `talkies import-wispr` added has only a source, and was never offered to be taken out.
+    _IMPORTED = (
+        "json_valid(metadata_json) AND json_extract(metadata_json, '$.source') = ? "
+        "AND json_extract(metadata_json, '$.imported') IS NOT NULL"
+    )
+
+    def imported_rows(self, source: str) -> set[int]:
+        """The History rows an import from ``source`` added."""
+
+        with self._connect() as connection:
+            rows = connection.execute(
+                f"SELECT id FROM transcripts WHERE {self._IMPORTED}", (source,)
+            ).fetchall()
+        return {row[0] for row in rows}
+
+    def delete_imported(self, source: str) -> list[dict[str, object]]:
+        """Delete the rows an import from ``source`` added, with their voice samples, in one
+        transaction; the rows as they were, for their files to be removed."""
+
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            connection.row_factory = sqlite3.Row
+            rows = connection.execute(
+                f"SELECT * FROM transcripts WHERE {self._IMPORTED}", (source,)
+            ).fetchall()
+            ids = [(row["id"],) for row in rows]
+            connection.executemany("DELETE FROM voice_samples WHERE transcript_id = ?", ids)
+            connection.executemany("DELETE FROM transcripts WHERE id = ?", ids)
+        return [dict(row) for row in rows]
 
     def update_text(
         self, transcript_id: int, text: str, *, by_user: bool = True
