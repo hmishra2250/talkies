@@ -54,9 +54,10 @@ For each release:
    ```
 
 3. Wait for the Release workflow. It runs the tests, builds both files, installs and removes the
-   Ubuntu package in a clean container, runs the Mac app's Python from the disk image, and makes a
-   **draft** release with checksums, the licences in each file and a parts list (SBOM). It never
-   publishes, and never changes a release that is published.
+   Ubuntu package in a clean container, checks the Mac app inside the disk image and opens it on
+   another machine, and makes a **draft** release with checksums, the licences in each file and a
+   parts list (SBOM). It never publishes, and never changes a release that is published. The
+   draft doesn't wait for "Open the Mac app": if that job is red, find out why before publishing.
 4. Open the draft on GitHub, rewrite the notes (they start as the list of commit subjects), and
    download and try both files.
 5. Click **Publish release**. From then on Talkies offers it to people who check for updates.
