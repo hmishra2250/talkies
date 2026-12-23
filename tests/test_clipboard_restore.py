@@ -31,7 +31,9 @@ def _mac_board(monkeypatch, kinds: dict[str, bytes]) -> tuple[_FakeBoard, dict]:
         NSPasteboardItem=_FakeItem,
     )
 
-    def pbcopy(text: str) -> bool:  # pbcopy: the clipboard holds only the text now
+    def pbcopy(
+        text: str, *, temporary: bool = False
+    ) -> bool:  # pbcopy: the clipboard holds only the text now
         board.items = [_FakeItem({PLAIN: text.encode()})]
         board.count += 1
         return True
@@ -253,8 +255,8 @@ def test_a_mac_copy_made_as_talkies_writes_is_kept(monkeypatch) -> None:
     board, _seen = _mac_board(monkeypatch, RICH)
     pbcopy = macos.write_clipboard
 
-    def racing_write(text: str) -> bool:
-        pbcopy(text)
+    def racing_write(text: str, *, temporary: bool = False) -> bool:
+        pbcopy(text, temporary=temporary)
         board.items = [_FakeItem({PLAIN: b"copied meanwhile"})]
         board.count += 1
         return True
@@ -338,3 +340,63 @@ def test_a_gtk_helper_that_never_answers_is_stopped(monkeypatch) -> None:
     monkeypatch.setattr(linux_clipboard, "helper_python", lambda: "/usr/bin/python3")
     assert linux_clipboard.own({"text/html": b"x"}, popen=Process, timeout=0.1) is False
     assert seen == {"killed": True, "reaped": True}
+
+
+# --- what clipboard managers are asked to leave out ------------------------------------------------
+
+
+def _marked(monkeypatch) -> list[tuple[str, bool]]:
+    """Each text written to the pasteboard, and whether it was written as temporary."""
+
+    writes: list[tuple[str, bool]] = []
+    write = macos.write_clipboard
+
+    def noted(text: str, *, temporary: bool = False) -> bool:
+        writes.append((text, temporary))
+        return write(text, temporary=temporary)
+
+    monkeypatch.setattr(macos, "write_clipboard", noted)
+    monkeypatch.setattr(injector.time, "sleep", lambda _s: None)
+    return writes
+
+
+def test_a_mac_dictation_only_passes_through_the_clipboard(monkeypatch) -> None:
+    _mac_board(monkeypatch, RICH)
+    writes = _marked(monkeypatch)
+    injector.TextInjector().inject("hello there", target_window_id="42")
+    assert writes == [("hello there", True)]
+
+
+def test_a_mac_copy_the_user_asked_for_is_an_ordinary_one(monkeypatch) -> None:
+    _mac_board(monkeypatch, RICH)
+    writes = _marked(monkeypatch)
+    injector.TextInjector().inject("hello there", paste=False)
+    # And with "restore the clipboard" off, a dictation is meant to stay there.
+    injector.TextInjector(restore_clipboard=False).inject("hello again", target_window_id="42")
+    assert writes == [("hello there", False), ("hello again", False)]
+
+
+def test_mac_text_left_for_the_user_to_paste_is_an_ordinary_copy(monkeypatch) -> None:
+    board, seen = _mac_board(monkeypatch, RICH)
+    writes = _marked(monkeypatch)
+    with pytest.raises(injector.FocusChanged):
+        injector.TextInjector().inject("hello there", target_window_id="7", same_target=True)
+    assert seen["pastes"] == 0
+    assert writes == [("hello there", True), ("hello there", False)]
+    assert [item.kinds for item in board.items] == [{PLAIN: b"hello there"}]
+
+
+def test_a_password_goes_back_to_this_mac_alone(monkeypatch) -> None:
+    secret = {PLAIN: b"hunter2", "org.nspasteboard.ConcealedType": b""}
+    board, _seen = _mac_board(monkeypatch, secret)
+    sys.modules["AppKit"].NSPasteboardContentsCurrentHostOnly = 1
+    options = []
+
+    def prepare(option: int) -> int:
+        options.append(option)
+        return board.clearContents()
+
+    board.prepareForNewContentsWithOptions_ = prepare
+    monkeypatch.setattr(injector.time, "sleep", lambda _s: None)
+    injector.TextInjector().inject("hello there", target_window_id="42")
+    assert options == [1] and [item.kinds for item in board.items] == [secret]

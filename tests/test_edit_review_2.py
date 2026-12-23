@@ -116,8 +116,8 @@ def test_a_mac_copy_made_as_talkies_writes_is_not_pasted(monkeypatch) -> None:
     board, seen = _mac_board(monkeypatch, RICH)
     pbcopy = macos.write_clipboard
 
-    def racing_write(text: str) -> bool:
-        pbcopy(text)
+    def racing_write(text: str, *, temporary: bool = False) -> bool:
+        pbcopy(text, temporary=temporary)
         board.items = [_FakeItem({PLAIN: b"copied meanwhile"})]
         board.count += 1
         return True
@@ -484,8 +484,8 @@ def test_a_mac_paste_without_restoring_still_checks_the_clipboard(monkeypatch) -
     board, seen = _mac_board(monkeypatch, RICH)
     pbcopy = macos.write_clipboard
 
-    def racing_write(text: str) -> bool:
-        pbcopy(text)
+    def racing_write(text: str, *, temporary: bool = False) -> bool:
+        pbcopy(text, temporary=temporary)
         board.items = [_FakeItem({PLAIN: b"copied meanwhile"})]
         board.count += 1
         return True

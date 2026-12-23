@@ -10,7 +10,7 @@ import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 
-from . import apps, place, terminal_paste, wayland
+from . import apps, macos_pasteboard, place, terminal_paste, wayland
 from .platform import IS_MACOS
 
 LOG = logging.getLogger(__name__)
@@ -607,7 +607,14 @@ def _mac_snapshot(board) -> tuple[int, list[dict[str, object]]]:
 def _mac_restore_pasteboard(board, saved: list[dict[str, object]]) -> None:
     from AppKit import NSPasteboardItem
 
-    board.clearContents()
+    if any(macos_pasteboard.CONCEALED in kinds for kinds in saved):
+        # A password manager's copy. Whether it was for this Mac alone can't be read back, so
+        # it isn't offered to the user's other devices as it goes back.
+        from AppKit import NSPasteboardContentsCurrentHostOnly
+
+        board.prepareForNewContentsWithOptions_(NSPasteboardContentsCurrentHostOnly)
+    else:
+        board.clearContents()
     items = []
     for kinds in saved:
         item = NSPasteboardItem.alloc().init()
@@ -950,6 +957,8 @@ class TextInjector:
 
         if not text:
             return False
+        if paste:
+            self._only_there(only_in)  # already elsewhere: the clipboard isn't touched
         if IS_MACOS:
             return self._inject_macos(
                 text,
@@ -1576,7 +1585,9 @@ class TextInjector:
             # Every item with every type (plain text, HTML, RTF, an image, a file): pbpaste
             # would see only the text, and the next paste would lose the formatting.
             before, previous = _mac_snapshot(board)
-        if not macos.write_clipboard(text):
+        # Only passing through when the user's clipboard goes back after it.
+        temporary = self.restore_clipboard and paste
+        if not macos.write_clipboard(text, temporary=temporary):
             raise InjectionError("Could not update the clipboard")
         if not paste:
             return False
@@ -1585,9 +1596,17 @@ class TextInjector:
         placed = board.changeCount() if board is not None else None
         if placed is not None and placed != before + 1:
             raise CopiedMeanwhile
+
+        def leave() -> None:
+            """The text stays for the user to paste: from now on a copy like any other."""
+
+            if temporary and placed is not None and board.changeCount() == placed:
+                macos.write_clipboard(text)
+
         current, name = macos.frontmost_app()
         if same_target and target_app_id and current != target_app_id:
-            raise FocusChanged(FOCUS_CHANGED)  # the text stays on the clipboard
+            leave()
+            raise FocusChanged(FOCUS_CHANGED)
         keep = False  # the result stays on the clipboard (not pasted, or pasted elsewhere)
         try:
             moved = bool(target_app_id) and current != target_app_id
@@ -1617,7 +1636,7 @@ class TextInjector:
                 nonlocal placed
                 if board.changeCount() != placed:
                     raise CopiedMeanwhile
-                if not macos.write_clipboard(part):
+                if not macos.write_clipboard(part, temporary=temporary):
                     raise InjectionError("Could not update the clipboard")
                 before, placed = placed, board.changeCount()
                 if placed != before + 1:
@@ -1656,8 +1675,10 @@ class TextInjector:
                 return False
             return self.press_return(current, field=only_in or into, strict=only_in is not None)
         finally:
+            if keep:
+                leave()
             # An empty clipboard is left holding the dictated text rather than wiped.
-            if previous and not keep:
+            elif previous:
                 time.sleep(self.restore_delay_ms / 1000)
                 if board.changeCount() == placed:
                     _mac_restore_pasteboard(board, previous)
