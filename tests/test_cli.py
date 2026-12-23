@@ -116,6 +116,23 @@ def test_first_run_skips_the_service_setup_and_mcp(monkeypatch) -> None:
     assert calls == []
 
 
+def test_the_app_from_the_disk_image_is_found_where_it_runs(monkeypatch, tmp_path, capsys) -> None:
+    from talkies import cli
+
+    app = tmp_path / "Applications/Talkies.app"
+    (app / "Contents/MacOS").mkdir(parents=True)
+    monkeypatch.setattr(cli, "IS_MACOS", True)
+    monkeypatch.setattr(cli, "default_app_path", lambda: tmp_path / "nothing/Talkies.app")
+    monkeypatch.setattr(cli, "running_bundle", lambda: None)
+    assert cli._app_bundle() is None
+    monkeypatch.setattr(cli, "running_bundle", lambda: app)
+    assert cli._app_bundle() == app
+    # And `talkies install` from inside it builds no second app around its Python.
+    monkeypatch.setattr(cli, "install", lambda _hotkey: pytest.fail("built another app"))
+    assert cli.main(["install"]) == 2
+    assert str(app) in capsys.readouterr().err
+
+
 def test_after_an_upgrade_the_service_restarts_on_the_new_version(monkeypatch) -> None:
     cli, calls = _first_run_fakes(monkeypatch, "upgraded")
     assert cli._first_run("status") is None

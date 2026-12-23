@@ -38,19 +38,19 @@ from .install import (
     talkies_command,
     user_setup_needed,
 )
+from .macos_bundle import default_app_path, running_bundle
 from .platform import IS_MACOS, python_command
 from .store import TranscriptStore
 from .writeup import DEFAULT_TEMPLATE
 
 
 def _app_bundle() -> Path | None:
-    """The installed Talkies.app on macOS, if there is one."""
+    """The installed Talkies.app on macOS, if there is one: the one this is (from the disk image,
+    wherever it was dragged to), or the one a source install built in ~/Applications."""
 
     if not IS_MACOS:
         return None
-    from .macos_bundle import default_app_path
-
-    path = default_app_path()
+    path = running_bundle() or default_app_path()
     return path if (path / "Contents/MacOS").is_dir() else None
 
 
@@ -1274,6 +1274,10 @@ def main(argv: list[str] | None = None) -> int:
         Daemon().serve()
         return 0
     if args.command == "install":
+        if IS_MACOS and (bundle := running_bundle()):
+            # Building a second Talkies.app around this one's Python would leave two of them.
+            print(f"talkies: {bundle} is the whole of Talkies; open it to use it", file=sys.stderr)
+            return 2
         service_path, command = install(args.hotkey)
         if IS_MACOS:
             print(f"Installed Talkies.app: {service_path}")
