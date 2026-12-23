@@ -963,6 +963,7 @@ class TalkiesService:
         # transcribed records at once. With both, the operation lock is taken first; the locks
         # about the models are taken after this one, and never held while waiting for it.
         self._capture_lock = threading.RLock()
+        self._starting = False  # a recording is being started, and isn't ``active`` yet
         self._ending = False  # a recording is being ended, and isn't in _finishing yet
         self._pill_lock = threading.Lock()  # between looking at ``active`` and the pill
         self._turns = turns.Turns(self._operating)
@@ -1308,10 +1309,10 @@ class TalkiesService:
         return not busy and not warming
 
     def _nothing_under_way(self) -> bool:
-        """Nothing is being recorded, transcribed, saved, pasted, edited, written up or told
-        apart, and no call is on, recorded or not."""
+        """Nothing is being recorded, or about to be, transcribed, saved, pasted, edited, written
+        up or told apart, and no call is on, recorded or not."""
 
-        others = self._writing_up or self._separating or self.files.busy
+        others = self._starting or self._writing_up or self._separating or self.files.busy
         return self.idle and self._model_idle() and not (others or self.meeting_watcher.sensing)
 
     def _close_retired(self) -> None:
@@ -1757,14 +1758,18 @@ class TalkiesService:
         A recording before it may still be waiting for its turn to be finished, or be under way."""
 
         with self._capture_lock:
-            return self._start(
-                mode,
-                hands_free=hands_free,
-                transform=transform,
-                dictation_mode=dictation_mode,
-                event=event,
-                asked=asked,
-            )
+            self._starting = True
+            try:
+                return self._start(
+                    mode,
+                    hands_free=hands_free,
+                    transform=transform,
+                    dictation_mode=dictation_mode,
+                    event=event,
+                    asked=asked,
+                )
+            finally:
+                self._starting = False
 
     def _start(
         self,

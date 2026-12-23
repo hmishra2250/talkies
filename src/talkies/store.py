@@ -44,7 +44,9 @@ MAX_FOLDER_RULE = 100
 # the number of an item deleted for good can be given to a new one.
 TEXT_COLUMNS = ("text", "raw_text", "edited_at", "created_at")
 SPARE_BYTES = 200_000_000  # left free on the disk when the history's file is written anew
-PROGRESS_STEPS = 10_000  # of SQLite's, between looks at whether to break it off
+# Of SQLite's, between looks at whether to break that off. It takes about five for a row, however
+# long: with 10,000 a history of 300 long meetings was written anew without one look.
+PROGRESS_STEPS = 100
 # Waited at most for that to end, as the next dictation may be waiting too: 20,000 entries took 5.
 CLEARING_SECONDS = 10.0
 SEARCH_SEPARATOR = "\x1f"  # between a row's folded text and raw text in search_text
@@ -351,7 +353,8 @@ class TranscriptStore:
         try:
             # Someone has it open just now: later. Not waited for, so that the file is held
             # by this, and by nobody else, for as long as _not_clearing says so. SQLite doesn't
-            # say when the copying begins; before that, a recording ends this within milliseconds.
+            # say when the copying begins; before that, a recording ends this in a tenth of a
+            # second or so, with the longest meetings.
             connection.execute("PRAGMA busy_timeout = 0")
             connection.set_progress_handler(stop, PROGRESS_STEPS)
             self._not_clearing.clear()

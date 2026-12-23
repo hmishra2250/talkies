@@ -218,6 +218,26 @@ def test_a_recording_that_begins_ends_it_at_once_until_another_day(old: Path, mo
     assert not _deleted(store) and _of(_marks(store), 90)
 
 
+def test_a_history_of_some_hundred_items_is_broken_off_too(old: Path) -> None:
+    """With the number of steps the app has. They are counted by the row, not by its length."""
+
+    with sqlite3.connect(old) as connection:
+        connection.executemany(
+            "INSERT INTO transcripts (created_at, mode, text, metadata_json) VALUES (?, ?, ?, ?)",
+            [("2026-12-01T10:00:00+00:00", "meeting", "word " * 2000, "{}")] * 300,
+        )
+    connection.close()
+    store, asked = TranscriptStore(old), []
+    before = _rows(old)
+
+    def begins() -> bool:
+        asked.append(True)
+        return len(asked) >= 3
+
+    assert store.clear_remains(begins) == "interrupted"
+    assert len(asked) == 3 and store.has_remains and _rows(old) == before
+
+
 def test_it_needs_room_for_the_file_twice_over(old: Path, monkeypatch) -> None:
     store = TranscriptStore(old)
     size, spare = old.stat().st_size, store_module.SPARE_BYTES
@@ -436,6 +456,32 @@ def test_it_is_for_when_nothing_at_all_is_under_way(tmp_path: Path, monkeypatch)
     assert instance.remains.idle()
     monkeypatch.setattr(instance, "active", object())
     assert not instance.remains.idle()
+
+
+def test_a_meeting_about_to_start_ends_it(tmp_path: Path, monkeypatch) -> None:
+    """It reads the voices remembered before it is under way, and would wait for the clearing."""
+
+    instance, idle = service(tmp_path, monkeypatch), []
+    monkeypatch.setattr(instance, "_start", lambda *_, **__: idle.append(instance.remains.idle()))
+    instance.start("meeting")
+    assert idle == [False] and instance.remains.idle()
+
+
+def test_the_log_says_once_why_it_is_not_done(old: Path, monkeypatch, caplog) -> None:
+    clock = [1000.0]
+    monkeypatch.setattr(remains.time, "monotonic", lambda: clock[0])
+    store = TranscriptStore(old)
+    given_up = ["interrupted", *["it was tried today"] * 5, "the disk lacks the room", ""]
+    monkeypatch.setattr(store, "clear_remains", lambda _stop: given_up.pop(0))
+    job = Remains(store, idle=lambda: True, mains=lambda: True)
+    with caplog.at_level("INFO", logger=remains.LOG.name):
+        while given_up:
+            clock[0] += 600
+            job.tick()
+            assert job.wait(30)
+    said = [record.getMessage().split(": ")[-1] for record in caplog.records]
+    assert said[:3] == ["interrupted", "it was tried today", "the disk lacks the room"]
+    assert len(said) == 4 and said[3].startswith("Cleared")
 
 
 def _held_copying(monkeypatch, instance, until: threading.Event, after: Callable) -> Callable:

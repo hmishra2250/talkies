@@ -43,6 +43,7 @@ class Remains:
         self._quiet_since = time.monotonic()
         self._next = float("-inf")
         self._ended = False
+        self._said = ""  # why it wasn't done, in the log: once, not at every look
         self._thread: threading.Thread | None = None
 
     def tick(self) -> None:
@@ -72,7 +73,9 @@ class Remains:
             given_up = str(exc)
             self._next = time.monotonic() + LOCKED_SECONDS
         if given_up:
-            LOG.info("What was deleted before stays in the history's file for now: %s", given_up)
+            if given_up != self._said:
+                LOG.info("What was deleted before stays in the history's file: %s", given_up)
+            self._said = given_up
         else:
             took = time.monotonic() - began
             LOG.info("Cleared what was deleted before from the history's file in %.1f s", took)
