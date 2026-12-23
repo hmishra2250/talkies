@@ -35,6 +35,7 @@ from .injector import (
     AccessibilityRequired,
     Destination,
     InjectionError,
+    NewerBeganThere,
     NotWhereStarted,
 )
 from .recording import (
@@ -168,6 +169,7 @@ class Delivery:
     route: Route | None = None  # None: it stayed in History
     error: str | None = None  # why it couldn't be pasted
     held: landing.Held | None = None  # not pasted: the pill asks where it goes
+    aside: bool = False  # not pasted but copied: a newer dictation is under way
     needs_accessibility: bool = False  # ... which macOS must allow first
     metadata: dict[str, Any] = field(default_factory=dict)  # added to the row by the delivery
 
@@ -683,7 +685,23 @@ def choose_route(run: Finish, words: Words) -> Route | None:
     if not strict:
         return route
     start = landing.started(active.place, active.target_window_id)
-    return replace(route, only_in=start, back=where == landing.RETURN, strict=True)
+    # Not back to the app before while the next dictation is for another: that one has the user.
+    back = where == landing.RETURN and not _dictating_elsewhere(run)
+    return replace(route, only_in=start, back=back, strict=True)
+
+
+def _dictating_elsewhere(run: Finish) -> bool:
+    own = run.active.target_window_id
+    return any(later.target_window_id != own for later in run.service.newer(run.active))
+
+
+def _begun_there(run: Finish, target: str | None) -> bool:
+    """Whether a newer dictation began in the app in front, and this one in another: what is
+    pasted there now would be taken for that one's words."""
+
+    return target != run.active.target_window_id and any(
+        later.target_window_id == target for later in run.service.newer(run.active)
+    )
 
 
 def _put(run: Finish, text: str, route: Route) -> bool:
@@ -699,8 +717,14 @@ def _put(run: Finish, text: str, route: Route) -> bool:
         return landing.paste_where_started(
             injector, text, route.only_in, submit=route.submit, back=route.back
         )
+    if not route.paste:
+        return injector.inject(text, paste=False, target_window_id=route.target)
     return injector.inject(
-        text, paste=route.paste, target_window_id=route.target, submit=route.submit
+        text,
+        paste=True,
+        target_window_id=route.target,
+        submit=route.submit,
+        not_into=lambda target: _begun_there(run, target),
     )
 
 
@@ -741,6 +765,8 @@ def deliver(run: Finish, words: Words, transcript_id: int) -> Delivery:
                 )
     except NotWhereStarted as exc:
         service._typed = None
+        if isinstance(exc, NewerBeganThere) or service.newer(run.active):
+            return _set_aside(run, words, transcript_id, delivery)
         start = Destination(route.target) if route.forward else route.only_in
         held = landing.Held(
             transcript_id,
@@ -767,6 +793,26 @@ def deliver(run: Finish, words: Words, transcript_id: int) -> Delivery:
             f"Saved in History. {delivery.error}",
             urgency="critical",
         )
+    run.timing["paste"] = run.since_last()
+    return delivery
+
+
+def _set_aside(run: Finish, words: Words, transcript_id: int, delivery: Delivery) -> Delivery:
+    """Not pasted, with a newer dictation under way: the pill is that one's, so it can't ask
+    where these words go. They are left on the clipboard, and in History."""
+
+    service, noted = run.service, {"aside": True}
+    if words.submit:
+        noted["submitted"] = False
+    try:
+        service.injector.inject(words.text, paste=False)
+        delivery = replace(delivery, aside=True, metadata=noted)
+        LOG.info("Not pasted: a newer dictation is under way. Left on the clipboard")
+    except InjectionError as exc:
+        delivery = replace(delivery, error=str(exc), metadata=noted)
+        service.store.set_status(transcript_id, "failed")
+        LOG.warning("Not pasted, nor copied: %s", exc)
+    service.store.update_metadata(transcript_id, noted)
     run.timing["paste"] = run.since_last()
     return delivery
 
@@ -880,6 +926,11 @@ def announce(
                 "action": "open_permissions",
             }
         )
+    elif delivery.aside:
+        # An error's kind, which the pill shows for a moment while the next one is recorded.
+        why = "You had begun another dictation"
+        notify("Copied, not pasted", f"{why}. The words are on the clipboard and in History")
+        publish({"kind": "error", "message": "Copied, not pasted", "detail": why})
     elif delivery.held:
         notify("Not pasted", "Say where on the pill, or find it in History", urgency="low")
         publish(landing.held_pill(delivery.held))
@@ -944,7 +995,7 @@ def respond(run: Finish, words: Words, saved: Saved, delivery: Delivery) -> Resp
         status = "held"
     elif delivery.error:
         status = "failed"
-    elif delivery.route is not None and delivery.route.paste:
+    elif delivery.route is not None and delivery.route.paste and not delivery.aside:
         status = "pasted"
     else:
         status = "saved"

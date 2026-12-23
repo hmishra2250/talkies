@@ -396,6 +396,7 @@ IN_PERSON_WINDOW = timedelta(minutes=2)
 BRIEF_LEAD = timedelta(minutes=5)
 # The overlay offers Undo for this long after a paste (it hides after 1.5 s).
 UNDO_PASTE_SECONDS = 10.0
+START_WAIT_SECONDS = 2.0  # at most, before a paste: for a recording that is just starting
 PILL_BACK_SECONDS = 1.5  # after this, a recording's pill comes back from under an error
 _NOTIFICATION_ID: str | None = None
 _NOTIFICATION_LOCK = threading.Lock()
@@ -2826,8 +2827,7 @@ class TalkiesService:
                 self.store.set_status(last.transcript_id, "failed")
         detail = "The words are on the clipboard"
         notify("Couldn’t paste", f"No app took them. {detail}", urgency="critical")
-        if self.active is None:
-            publish({"kind": "error", "message": "Couldn’t paste", "detail": detail})
+        self._say({"kind": "error", "message": "Couldn’t paste", "detail": detail})
 
     def paste_held(self, *, back: bool = False) -> dict[str, Any]:
         """The held pill's Paste here, or with ``back`` its Go back and paste."""
@@ -2942,6 +2942,24 @@ class TalkiesService:
             raise
         finally:
             self._let_go(active, cancelled=run.cancelled)
+
+    def newer(self, active: ActiveRecording) -> list[ActiveRecording]:
+        """The dictations and commands begun after ``active``, which is being finished. One that
+        is starting is waited for, a moment: which app it is for is known only then."""
+
+        settled = self._capture_lock.acquire(timeout=START_WAIT_SECONDS)
+        try:
+            queued = list(self._finishing)
+            after = queued[queued.index(active) + 1 :] if active in queued else []
+            now = self.active if self.active is not active else None
+            return [
+                later
+                for later in (*after, now)
+                if later is not None and later.mode in {"dictation", "command"}
+            ]
+        finally:
+            if settled:
+                self._capture_lock.release()
 
     def _let_go(self, active: ActiveRecording, *, cancelled: bool) -> None:
         """Nothing more is done with a recording, however it ended."""

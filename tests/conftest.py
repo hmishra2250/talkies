@@ -126,6 +126,8 @@ def no_real_keys_or_app_switches(monkeypatch):
         (apps, "_mac_forward"),
     ):
         monkeypatch.setattr(module, name, refuse)
+    # Nor depend on whether this Mac's screen happens to be locked.
+    monkeypatch.setattr(injector, "_mac_screen_away", lambda: False)
 
 
 @pytest.fixture(autouse=True)

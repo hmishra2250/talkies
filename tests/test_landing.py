@@ -12,7 +12,13 @@ import pytest
 from test_service import FakeInjector, service
 
 from talkies import apps, landing, place
-from talkies.injector import CopiedMeanwhile, Destination, NotWhereStarted, PartlyPasted
+from talkies.injector import (
+    CopiedMeanwhile,
+    Destination,
+    NewerBeganThere,
+    NotWhereStarted,
+    PartlyPasted,
+)
 from talkies.voice_route import Ambiguous
 
 SAID = "Could you send me the quarterly plan before lunch please"
@@ -62,7 +68,24 @@ class Desk(FakeInjector):
     def around_cursor(self, target: str | None) -> tuple[str, str] | None:
         return self.around
 
-    def inject(self, text, *, only_in=None, submit=False, target_window_id=None, **how) -> bool:
+    clipboard = ""
+
+    def inject(
+        self,
+        text,
+        *,
+        paste=True,
+        only_in=None,
+        submit=False,
+        target_window_id=None,
+        not_into=None,
+        **how,
+    ) -> bool:
+        if not paste:
+            self.clipboard = text
+            return False
+        if not_into is not None and not_into(self.at[0]):
+            raise NewerBeganThere
         if only_in is not None and (found := self.whereabouts(only_in)) != place.SAME:
             raise NotWhereStarted(found)
         if self.fail is not None:
@@ -415,16 +438,14 @@ def test_moving_about_at_random_never_misplaces_sends_or_loses_a_dictation(
 # ---- words no app took (X11 says so) ------------------------------------------------------------
 
 
-@pytest.mark.parametrize("recording", [False, True])
-def test_a_paste_no_app_asked_for_is_not_called_pasted(tmp_path, monkeypatch, recording) -> None:
+def test_a_paste_no_app_asked_for_is_not_called_pasted(tmp_path, monkeypatch) -> None:
     instance, _desk_, pills = _desk(tmp_path, monkeypatch, "follow")
     notes: list[tuple] = []
     monkeypatch.setattr("talkies.daemon.notify", lambda *text, **_how: notes.append(text))
     before = time.monotonic()
     done = _dictate(instance)
     assert done["status"] == "pasted"
-    if recording:
-        instance.active = object()
+    monkeypatch.setattr(instance, "_say", pills.append)  # which knows when to show it
     shown = len(pills)
     instance._paste_unasked(before)
     assert instance.store.get(done["transcript_id"])["status"] == "failed"
@@ -434,7 +455,7 @@ def test_a_paste_no_app_asked_for_is_not_called_pasted(tmp_path, monkeypatch, re
         "message": "Couldn’t paste",
         "detail": "The words are on the clipboard",
     }
-    assert pills[shown:] == ([] if recording else [said])  # the pill is the new recording's
+    assert pills[shown:] == [said]
     # Undo would take back something else, and a spoken edit would change it.
     assert instance._typed is None and not instance.undo_paste()["ok"]
 

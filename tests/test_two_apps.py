@@ -1,0 +1,243 @@
+"""Two dictations, two apps: the words of the first never land in the app where a newer one began.
+They are left on the clipboard and in History, and the pill says so."""
+
+from __future__ import annotations
+
+import json
+import types
+
+import pytest
+from test_delivery_place import CLASSES, LONG, _mac, _moving
+from test_edit_targeting import RICH
+from test_landing import Desk
+from test_overlapping import START, STOP, dictate, eventually
+from test_overlapping import talkies as talkies
+
+from talkies import injector, landing, place
+from talkies.injector import NewerBeganThere
+
+SCREEN_AWAY = injector._mac_screen_away  # before conftest replaces it
+HERE, THERE, THIRD = ("42", "one", "body"), ("77", "one", "body"), ("88", "one", "body")
+ASIDE = {
+    "kind": "error",
+    "message": "Copied, not pasted",
+    "detail": "You had begun another dictation",
+}
+
+
+@pytest.fixture
+def desk(talkies, monkeypatch) -> Desk:  # noqa: F811
+    talkies.injector = Desk()
+    monkeypatch.setattr(talkies, "_watch_edits", lambda *_args: None)
+    monkeypatch.setattr("talkies.daemon.window_app_name", lambda target: f"app {target}")
+    return talkies.injector
+
+
+def _metadata(talkies, text: str) -> tuple[str, dict]:  # noqa: F811
+    row = next(row for row in talkies.store.recent(9) if row["text"] == text)
+    return row["status"], json.loads(row["metadata_json"])
+
+
+@pytest.mark.parametrize("where", [landing.FOLLOW, landing.ASK, landing.RETURN])
+@pytest.mark.parametrize("ended", [False, True])  # the newer one, before the first is ready
+def test_the_first_words_stay_out_of_the_app_the_next_ones_are_for(
+    talkies,
+    desk,
+    where,
+    ended,  # noqa: F811
+) -> None:
+    talkies.config.behavior.paste_where = where
+    dictate(talkies)
+    desk.at = THERE
+    talkies.handle(START)
+    if ended:
+        talkies.begin(STOP)
+    talkies.transcriber.go.set()
+    assert eventually(lambda: desk.clipboard == "old words 1")
+    if not ended:
+        assert desk.text == {}
+        talkies.begin(STOP)
+    assert eventually(lambda: talkies.idle)
+    assert desk.text == {THERE: "old words 2"} and desk.went_back == 0
+    status, metadata = _metadata(talkies, "old words 1")
+    assert status == "saved" and metadata["aside"] is True
+    assert ASIDE in talkies.pills and talkies._held is None
+    assert _metadata(talkies, "old words 2")[0] == "pasted"
+
+
+@pytest.mark.parametrize("at", [HERE, THIRD])
+def test_the_first_words_are_pasted_anywhere_else(talkies, desk, at) -> None:  # noqa: F811
+    dictate(talkies)
+    desk.at = THERE
+    talkies.handle(START)
+    desk.at = at  # gone back, or on to a third app, while still talking
+    talkies.transcriber.go.set()
+    assert eventually(lambda: desk.text == {at: "old words 1"})
+    desk.at = THERE
+    talkies.begin(STOP)
+    assert eventually(lambda: talkies.idle)
+    assert desk.text == {at: "old words 1", THERE: "old words 2"} and desk.clipboard == ""
+
+
+def test_two_dictations_in_one_app_are_both_pasted_there(talkies, desk) -> None:  # noqa: F811
+    dictate(talkies)
+    dictate(talkies)
+    talkies.transcriber.go.set()
+    assert eventually(lambda: talkies.idle)
+    assert desk.text == {HERE: "old words 1old words 2"} and desk.clipboard == ""
+
+
+def test_a_meeting_begun_since_is_for_no_app(talkies, desk) -> None:  # noqa: F811
+    dictate(talkies)
+    desk.at = THERE
+    talkies.handle({"command": "start", "mode": "meeting"})
+    talkies.transcriber.go.set()
+    assert eventually(lambda: desk.text == {THERE: "old words 1"})
+
+
+def test_words_that_would_be_asked_about_are_copied_while_the_pill_is_taken(
+    talkies,
+    desk,  # noqa: F811
+) -> None:
+    """The same app, another field: the pill can't ask, as it shows the next recording."""
+
+    talkies.config.behavior.paste_where = landing.ASK
+    dictate(talkies)
+    desk.at = ("42", "one", "subject")
+    talkies.handle(START)
+    talkies.transcriber.go.set()
+    assert eventually(lambda: desk.clipboard == "old words 1")
+    assert eventually(lambda: ASIDE in talkies.pills)
+    assert desk.text == {} and talkies._held is None
+
+
+def test_a_clipboard_that_cant_be_written_is_said_too(talkies, desk, monkeypatch) -> None:  # noqa: F811
+    inject = desk.inject
+
+    def refusing(text, *, paste=True, **how):
+        if not paste:
+            raise injector.InjectionError("Could not update the clipboard")
+        return inject(text, **how)
+
+    monkeypatch.setattr(desk, "inject", refusing)
+    dictate(talkies)
+    desk.at = THERE
+    talkies.handle(START)
+    talkies.transcriber.go.set()
+    assert eventually(lambda: any(p.get("message") == "Couldn’t paste" for p in talkies.pills))
+    assert eventually(lambda: _metadata(talkies, "old words 1")[0] == "failed")
+    assert desk.text == {}
+
+
+def test_a_recording_that_is_just_starting_is_waited_for(talkies, desk) -> None:  # noqa: F811
+    """Its app isn't known until it has started: the first one's paste waits for that."""
+
+    capture = desk.capture_target
+    dictate(talkies)
+    began = types.SimpleNamespace(asked=False)
+
+    def slowly() -> str:
+        if not began.asked and talkies._finishing and talkies.active is None:
+            began.asked = True
+            talkies.transcriber.go.set()  # the first is ready to paste at this very moment
+            injector.time.sleep(0.2)
+            assert desk.text == {}
+        return capture()
+
+    desk.at, desk.capture_target = THERE, slowly
+    talkies.handle(START)
+    assert began.asked and eventually(lambda: desk.clipboard == "old words 1")
+    assert desk.text == {}
+
+
+# ---- right before the paste key ----------------------------------------------------------------
+
+
+@pytest.mark.parametrize("text", ["First line\nsecond line", LONG], ids=["short", "long"])
+def test_moving_to_the_newer_ones_window_at_any_moment(monkeypatch, text) -> None:
+    outcomes, step, ran = set(), 0, [1]
+    while step <= ran[0]:  # until the move would come after everything Talkies did
+        step += 1
+        with monkeypatch.context() as patch:
+            desk, pasted, ran = _moving(patch, "20", step)
+            paster = injector.TextInjector(restore_delay_ms=0, readable_terminals=True)
+            try:
+                paster.inject(text, target_window_id="20", not_into=lambda window: window == "10")
+                outcome = "pasted"
+            except injector.InjectionError as exc:
+                outcome = type(exc).__name__
+            outcomes.add(outcome)
+            there = [keys for window, keys, _text in pasted if window == "10"]
+            if outcome in ("pasted", "NewerBeganThere"):
+                assert there == [], step
+            if outcome == "NewerBeganThere":
+                assert pasted == [] and desk.x11.text() == b"older copy"
+            # Between the last look and the key nothing can be seen: it is never called pasted.
+            assert len(there) <= 1
+    assert {"pasted", "NewerBeganThere"} <= outcomes
+    assert CLASSES["10"] == "gedit"  # which would have taken the words
+
+
+def test_on_a_mac_the_app_in_front_is_asked_about_right_before_the_key(monkeypatch) -> None:
+    mac = _mac(monkeypatch)
+    paster = injector.TextInjector()
+    asked: list[str | None] = []
+
+    def not_into(app):
+        asked.append(app)
+        return app == "77"
+
+    paster.inject("hello", target_window_id="42", not_into=not_into)
+    assert mac.sent == ["hello"] and asked == ["42"]
+    mac.front["app"] = ("77", "Mail")
+    with pytest.raises(NewerBeganThere) as caught:
+        paster.inject("and more", target_window_id="42", not_into=not_into)
+    assert caught.value.verdict == place.MOVED and mac.sent == ["hello"]
+    assert [item.kinds for item in mac.board.items] == [RICH]
+
+
+# ---- macOS that won't deliver the keys ---------------------------------------------------------
+
+
+@pytest.mark.parametrize("strict", [False, True])
+def test_without_the_permission_nothing_is_called_pasted(monkeypatch, strict) -> None:
+    """Also "Choose Apps" (macOS 27.3), which permissions() counts as none (mac_keys)."""
+
+    from talkies import macos
+
+    mac = _mac(monkeypatch)
+    paster = injector.TextInjector()
+    start = paster.capture_place("42")
+    monkeypatch.setattr(macos, "permissions", lambda: {"accessibility": False})
+    monkeypatch.setattr(macos, "_permission_subject", lambda: "Talkies")
+    mac.world.exposed = False  # nor can the field be read: that isn't what went wrong
+    with pytest.raises(injector.AccessibilityRequired, match="The text is on the clipboard"):
+        paster.inject("hello", target_window_id="42", only_in=start if strict else None)
+    assert mac.sent == []
+
+
+def test_nothing_is_pasted_into_a_locked_mac(monkeypatch) -> None:
+    mac = _mac(monkeypatch)
+    monkeypatch.setattr(injector, "_mac_screen_away", lambda: True)
+    with pytest.raises(injector.InjectionError, match="The screen is locked"):
+        injector.TextInjector().inject("hello", target_window_id="42")
+    assert mac.sent == [] and [item.kinds for item in mac.board.items] == [RICH]
+
+
+@pytest.mark.parametrize(
+    ("session", "away"),
+    [
+        (None, False),
+        ({"kCGSSessionOnConsoleKey": True}, False),
+        ({"kCGSSessionOnConsoleKey": True, "CGSSessionScreenIsLocked": True}, True),
+        ({"kCGSSessionOnConsoleKey": False}, True),
+        # A terminal's secure keyboard entry, or a password field: a paste still arrives.
+        ({"kCGSSessionOnConsoleKey": True, "kCGSSessionSecureInputPID": 9}, False),
+    ],
+)
+def test_when_the_macs_screen_is_away(monkeypatch, session, away) -> None:
+    import sys
+
+    quartz = types.SimpleNamespace(CGSessionCopyCurrentDictionary=lambda: session)
+    monkeypatch.setitem(sys.modules, "Quartz", quartz)
+    assert SCREEN_AWAY() is away

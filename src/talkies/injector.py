@@ -37,6 +37,18 @@ _LEFT_KEYCODE = 123  # kVK_LeftArrow
 _RIGHT_KEYCODE = 124  # kVK_RightArrow
 
 
+def _mac_screen_away() -> bool:
+    """Whether the screen is locked, or another user's: keys go to the lock screen then."""
+
+    import Quartz
+
+    session = Quartz.CGSessionCopyCurrentDictionary()
+    if not session:
+        return False  # can't be told
+    on_screen = session.get("kCGSSessionOnConsoleKey", True)
+    return bool(session.get("CGSSessionScreenIsLocked")) or not on_screen
+
+
 def _press_mac_key(keycode: int) -> None:
     """Post a key with no modifiers: a still-held hold key must not turn Return into fn+Return."""
 
@@ -101,6 +113,14 @@ class NotWhereStarted(FocusChanged):
     def __init__(self, verdict: str) -> None:
         super().__init__(MOVED_AWAY if verdict == place.MOVED else FIELD_UNKNOWN)
         self.verdict = verdict
+
+
+class NewerBeganThere(NotWhereStarted):
+    """A dictation begun after this one is for the app in front (``not_into`` says so): the
+    words would be taken for its own. Nothing was pasted and the clipboard is as it was."""
+
+    def __init__(self) -> None:
+        super().__init__(place.MOVED)
 
 
 class CopiedMeanwhile(InjectionError):
@@ -1117,6 +1137,7 @@ class TextInjector:
         same_target: bool = False,
         destination: Destination | None = None,
         only_in: Destination | None = None,
+        not_into: Callable[[str | None], bool] | None = None,
     ) -> bool:
         """Paste the text (or only copy it), then press Return if ``submit``.
 
@@ -1128,7 +1149,9 @@ class TextInjector:
         edit of a selection started), the window, field and range are checked again just
         before the paste key, after the clipboard has been prepared. With ``only_in`` (from
         capture_place, where a dictation started), it is pasted only while the keyboard is in
-        that field: otherwise NotWhereStarted, and the clipboard is as it was.
+        that field: otherwise NotWhereStarted, and the clipboard is as it was. ``not_into`` is
+        asked about the window (on macOS, the app) in front right before the paste key: True, and
+        it is NewerBeganThere.
 
         In a terminal the text can go in as several pastes, and a line break is a space unless
         the program there is known to hold one (terminal_paste).
@@ -1136,6 +1159,8 @@ class TextInjector:
 
         if not text:
             return False
+        if paste and IS_MACOS:
+            self._mac_allowed(text)
         if paste:
             self._only_there(only_in)  # already elsewhere: the clipboard isn't touched
         self.settle()
@@ -1148,6 +1173,7 @@ class TextInjector:
                 same_target=same_target,
                 destination=destination,
                 only_in=only_in,
+                not_into=not_into,
             )
         if paste:
             self.wait_for_keys()  # before the clipboard is taken, which can be a long sentence
@@ -1160,6 +1186,7 @@ class TextInjector:
                 same_target=same_target,
                 destination=destination,
                 only_in=only_in,
+                not_into=not_into,
             )
         if not shutil.which("xclip"):
             raise InjectionError("xclip is required for clipboard injection")
@@ -1247,6 +1274,8 @@ class TextInjector:
                     nonlocal clipboard_changed, sent, keep
                     self.wait_for_keys()  # pressed again meanwhile
                     self._only_there(only_in)
+                    if not_into and not sent and not_into(target):
+                        raise NewerBeganThere
                     if _x11_state() != placed:  # copied meanwhile: Ctrl+V would paste that
                         clipboard_changed = False
                         raise CopiedMeanwhile
@@ -1668,6 +1697,7 @@ class TextInjector:
         same_target: bool = False,
         destination: Destination | None = None,
         only_in: Destination | None = None,
+        not_into: Callable[[str | None], bool] | None = None,
     ) -> bool:
         """Wayland: the clipboard and the keys go through the desktop portal (wayland.py).
 
@@ -1727,6 +1757,8 @@ class TextInjector:
             def press() -> None:
                 nonlocal sent
                 self._only_there(only_in)
+                if not_into and not sent and not_into(wayland.active_target()):
+                    raise NewerBeganThere
                 sent = True
                 _wayland_press("ctrl+shift+v" if terminal else "ctrl+v")
                 self._went_there(only_in)
@@ -1819,6 +1851,22 @@ class TextInjector:
                     with contextlib.suppress(wayland.HelperError):
                         wayland.clipboard_set("")
 
+    def _mac_allowed(self, text: str) -> None:
+        """Raise when macOS would drop Command+V, before the field is asked for: without the
+        permission that can't be read either, and it isn't the user who moved."""
+
+        from . import macos
+
+        if not macos.permissions()["accessibility"]:
+            raise AccessibilityRequired(
+                "Pasting needs Accessibility permission for "
+                f"{macos._permission_subject()}. The text is on the clipboard."
+                if macos.write_clipboard(text)
+                else "Pasting needs Accessibility permission"
+            )
+        if _mac_screen_away():
+            raise InjectionError("The screen is locked")
+
     def _inject_macos(
         self,
         text: str,
@@ -1829,16 +1877,10 @@ class TextInjector:
         same_target: bool = False,
         destination: Destination | None = None,
         only_in: Destination | None = None,
+        not_into: Callable[[str | None], bool] | None = None,
     ) -> bool:
         from . import macos
 
-        if paste and not macos.permissions()["accessibility"]:
-            raise AccessibilityRequired(
-                "Pasting needs Accessibility permission for "
-                f"{macos._permission_subject()}. The text is on the clipboard."
-                if macos.write_clipboard(text)
-                else "Pasting needs Accessibility permission"
-            )
         board = _general_pasteboard() if paste else None
         previous: list[dict[str, object]] = []
         before = board.changeCount() if board is not None else None
@@ -1910,6 +1952,8 @@ class TextInjector:
             def press() -> None:
                 nonlocal sent
                 self._only_there(only_in)
+                if not_into and not sent and not_into(macos.frontmost_app()[0]):
+                    raise NewerBeganThere
                 if placed is not None and board.changeCount() != placed:
                     raise CopiedMeanwhile
                 sent = True
