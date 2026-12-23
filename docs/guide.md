@@ -1077,6 +1077,13 @@ meetings and files. Talkies also suggests words, from a fix you make and from na
 wrong, and adds none until you press **Add**. In code,
 [names from your projects](#names-from-your-projects) need no entries here.
 
+One field adds them. Type a word and press Return. Type `->` after it, or press ⌘Return (Ctrl+Return
+on Linux), and the field splits into what is heard and what is written. Paste a list, one on each
+line or with commas between, and it shows what would be added before you add it; what you already
+have is pointed out and stays as it is. Press a word to change it or the ways it is heard, and
+Backspace to delete it (⌘Z brings it back). Each word says how often it was written, and whether it
+came from another app or from a fix.
+
 ### Learns from your fixes
 
 Most fixes are made where the dictation landed, not in History. With **Learns from your fixes**

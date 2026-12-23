@@ -92,6 +92,16 @@ def _added(entry: dict[str, Any], kind: str) -> dict[str, str]:
     return {str(k): str(v) for k, v in value.items()} if isinstance(value, dict) else {}
 
 
+def added_words() -> dict[str, dict[str, str]]:
+    """The dictionary entries each app's import added, by the app's name, as they were then."""
+
+    return {
+        APPS[key].name if key in APPS else FILE.name: _added(entry, "words")
+        | _added(entry, "replacements")
+        for key, entry in _read_ledger().items()
+    }
+
+
 def _added_ids(entry: dict[str, Any]) -> set[str]:
     value = entry.get("ids")
     return {str(one) for one in value} if isinstance(value, list) else set()

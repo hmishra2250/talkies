@@ -28,6 +28,7 @@ function boot() {
   nodes.page.addEventListener("input", onInput);
   nodes.page.addEventListener("keydown", onKey);
   nodes.page.addEventListener("change", onChange);
+  nodes.page.addEventListener("paste", pasteWords);
   nodes.banner.addEventListener("click", onClick);
   nodes.toast.addEventListener("click", (event) => {
     if (event.target.closest("button")) nodes.toast.hidden = true;

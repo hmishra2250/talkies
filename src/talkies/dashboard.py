@@ -34,6 +34,7 @@ from . import (
     retention,
     shadow,
     window_home,
+    words,
 )
 from .calendars import masked
 from .config import option_values, switch_values
@@ -578,6 +579,7 @@ class _DashboardContext:
             if hasattr(self.store, "term_counts")
             else {}
         )
+        came = words.origins(replacements) if replacements else {}
         return {
             "model": getattr(transcription, "model", None),
             "paste": getattr(behavior, "paste", None),
@@ -619,7 +621,13 @@ class _DashboardContext:
             },
             "switches": switch_values(config),
             "replacements": [
-                {"phrase": phrase, "replacement": replacement, "used": used.get(replacement, 0)}
+                {
+                    "phrase": phrase,
+                    "replacement": replacement,
+                    "used": used.get(replacement, 0),
+                    # Brought over from another app, or offered by Talkies (words.py).
+                    **({"from": came[phrase]} if phrase in came else {}),
+                }
                 for phrase, replacement in sorted(replacements.items())
             ],
             "snippets": [

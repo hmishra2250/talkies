@@ -23,6 +23,7 @@ from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
+from . import words
 from .config import Config, state_dir
 from .misspelled import DICTIONARY, Dictated, Offer, find, squashed
 from .text import vocabulary_terms
@@ -200,6 +201,7 @@ class DictionaryOffers:
         # On its own too: its capitals and spacing, and what sounds near it, are put right.
         entries[name] = name
         self._add(entries)
+        words.remember(entries, words.FOUND, self._config().replacements)
         self._refuse(form.written for form in offer.forms if form.written not in ticked)
         self._drop(offer)
 
@@ -207,10 +209,10 @@ class DictionaryOffers:
         """ "Not this one", for good."""
 
         offer = self._offer(offered)
-        words = [form.written for form in offer.forms]
+        said = [form.written for form in offer.forms]
         if offer.source != DICTIONARY:  # a word of theirs can still get other forms
-            words.append(offer.name)
-        self._refuse(words)
+            said.append(offer.name)
+        self._refuse(said)
         self._drop(offer)
 
     def command(self, request: Mapping[str, Any]) -> dict[str, Any]:

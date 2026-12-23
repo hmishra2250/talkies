@@ -29,7 +29,7 @@ function navCounts() {
   const counts = {};
   const byMode = S.stats?.by_mode || {};
   if (S.count) counts.history = fmt(S.count);
-  if (S.settings?.replacements?.length) counts.dictionary = fmt(S.settings.replacements.length);
+  if (S.settings?.replacements?.length) counts.dictionary = fmt(wordCount());
   if (byMode.note) counts.notes = fmt(byMode.note);
   if (byMode.meeting) counts.meetings = fmt(byMode.meeting);
   return counts;
@@ -89,7 +89,7 @@ function pageSubtitle() {
     return data ? `${dayMonth(data.since)} to ${dayMonth(data.until)}` : "";
   }
   if (S.page === "dictionary") {
-    const n = S.settings?.replacements?.length || 0;
+    const n = wordCount();
     return S.settings ? `${fmt(n)} ${plural(n, "word")}` : "";
   }
   if (S.page === "notes") return S.notes?.length ? `${fmt(S.notes.length)} ${plural(S.notes.length, "note")}` : "";

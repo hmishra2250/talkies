@@ -335,9 +335,6 @@ async function onClick(event) {
     case "seek":
       if (item) seek(item, event, target);
       break;
-    case "dict-remove":
-      await updateReplacement(target.dataset.phrase, null);
-      break;
     case "option":
       await setOption(target);
       break;
@@ -476,9 +473,6 @@ async function onClick(event) {
     case "project-clear":
       await changeProjects({ do: "clear" }, "Deleted. They are read again when you next dictate there");
       break;
-    case "snip-remove":
-      await updateSnippet(target.dataset.trigger, null);
-      break;
     case "send-open":
       if (item) openSend(item);
       break;
@@ -604,7 +598,7 @@ async function onClick(event) {
       await saveKey(target);
       break;
     default:
-      if (!(await keepAction(action))) await setupAction(action, target);
+      if (!(await keepAction(action)) && !(await wordAction(action, target))) await setupAction(action, target);
       break;
   }
 }
@@ -657,6 +651,8 @@ function onInput(event) {
   } else if (kind === "dict-query") {
     S.dictQuery = event.target.value;
     updateDictionary();
+  } else if (wordInput(event.target)) {
+    return;
   } else if (kind === "draft") {
     // Redraws (crossing the phone width, a failed save) rebuild the textarea from this.
     S.draft = { id: S.sel, text: event.target.value };
@@ -821,6 +817,12 @@ function onChange(event) {
 }
 
 async function onSubmit(event) {
+  const words = event.target.closest(WORD_FORMS);
+  if (words) {
+    event.preventDefault();
+    await wordSubmit(words);
+    return;
+  }
   if (event.target.closest('[data-form="home-ask"]')) {
     event.preventDefault();
     await askFromHome();
@@ -944,28 +946,10 @@ async function onSubmit(event) {
     if (folder && (await changeProjects({ do: "folder", folder, rule: "names" }, `Names from ${folder} are used from now on`))) projectForm.reset();
     return;
   }
-  const snip = event.target.closest('[data-form="snip"]');
-  if (snip) {
-    event.preventDefault();
-    const data = new FormData(snip);
-    const trigger = String(data.get("trigger") || "").trim();
-    const expansion = String(data.get("expansion") || "").replace(/^\n+|\s+$/g, "");
-    if (trigger && expansion && (await updateSnippet(trigger, expansion))) snip.reset();
-    return;
-  }
-  const form = event.target.closest('[data-form="dict"]');
-  if (!form) return;
-  event.preventDefault();
-  const data = new FormData(form);
-  const replacement = String(data.get("replacement") || "").trim();
-  // A word on its own is vocabulary: spelled this way when the transcript nearly has it.
-  const phrase = String(data.get("phrase") || "").trim() || replacement;
-  if (!replacement) return;
-  if (await updateReplacement(phrase, replacement)) form.reset();
 }
 
 function onKey(event) {
-  if (rowKey(event) || seekKey(event)) return;
+  if (rowKey(event) || seekKey(event) || wordKey(event)) return;
   if (S.page === "day" && !event.target.closest?.("input, textarea, select") && dayKeys(event)) {
     event.preventDefault();
     return;

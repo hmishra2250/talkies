@@ -19,7 +19,7 @@ import threading
 import time
 import traceback
 from collections import Counter
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta
@@ -7834,10 +7834,16 @@ class TalkiesService:
                 self._learned_revision += 1
         return {"ok": True, "replacements": values}
 
-    def add_replacements(self, entries: Mapping[str, str]) -> None:
-        """Several words added to the dictionary at once, saved once: all of them or none."""
+    def add_replacements(self, entries: Mapping[str, str], remove: Iterable[str] = ()) -> None:
+        """Several words added to the dictionary at once, saved once: all of them or none.
+        ``remove``: phrases taken out first (a word whose spelling or forms were changed)."""
 
-        values = dict(self.config.replacements)
+        gone = {phrase.casefold() for phrase in remove}
+        values = {
+            phrase: text
+            for phrase, text in self.config.replacements.items()
+            if phrase.casefold() not in gone
+        }
         for phrase, replacement in entries.items():
             phrase, replacement = phrase.strip(), replacement.strip()
             if not phrase or len(phrase) > 100 or "\n" in phrase:

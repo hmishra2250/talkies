@@ -13,7 +13,7 @@ from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from typing import Any
 
-from . import brief, day, meeting_recall, retention
+from . import brief, day, meeting_recall, retention, words
 from .looking import Looking
 from .platform import IS_MACOS
 
@@ -234,6 +234,11 @@ COMMANDS: dict[str, Callable[[Any, dict[str, Any]], dict[str, Any]]] = {
     "copy_update": _copy_update,
     "tick_action": _tick_action,
 }
+# The pages with a module of their own.
+for _page in (words,):
+    READS |= _page.READS
+    WRITES |= _page.WRITES
+    COMMANDS |= _page.COMMANDS
 
 
 def run(service: Any, request: dict[str, Any]) -> dict[str, Any]:
