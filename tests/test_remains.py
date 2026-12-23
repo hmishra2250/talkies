@@ -232,9 +232,7 @@ def test_it_needs_room_for_the_file_twice_over(old: Path, monkeypatch) -> None:
     assert store._room_to_clear()
 
 
-def test_a_history_another_program_is_reading_is_left_for_another_day(
-    old: Path, monkeypatch
-) -> None:
+def test_a_history_another_program_is_reading_is_left_for_later(old: Path, monkeypatch) -> None:
     store = TranscriptStore(old)
     monkeypatch.setattr(store, "_waits", 0.1)
     before = _rows(old)
@@ -472,9 +470,13 @@ def _held_copying(monkeypatch, instance, until: threading.Event, after: Callable
 
 def test_a_dictation_during_the_copying_is_pasted_first(out, monkeypatch) -> None:  # noqa: F811
     """The copying is held until the words are pasted, and a while after: the second try comes
-    when it is over, the dictation has its one row, and nobody is told anything."""
+    when it is over, the dictation has its one row, and the user sees what they always see."""
 
     instance, desk, pills, notices = out
+    _dictate(instance)
+    usual = notices.copy(), [pill.get("kind") for pill in pills]
+    notices.clear()
+    pills.clear()
     monkeypatch.setattr(finishing, "SAVE_WAIT_SECONDS", 0.2)
     monkeypatch.setattr(finishing, "SAVE_LATE_SECONDS", 60.0)
     monkeypatch.setattr(store_module, "CLEARING_SECONDS", 60.0)
@@ -493,10 +495,10 @@ def test_a_dictation_during_the_copying_is_pasted_first(out, monkeypatch) -> Non
     )
     done, _path = _dictate(instance)
     assert ended() and order == ["try", "pasted", "copied", "try"]
-    assert desk.text == {desk.at: SAID}
-    (row,) = instance.store.search(limit=5)
+    assert desk.text == {desk.at: SAID * 2}
+    row, _first = instance.store.search(limit=5)
     assert (row["id"], row["text"], row["status"]) == (done["transcript_id"], SAID, "pasted")
-    assert notices == [] and "error" not in {pill.get("kind") for pill in pills}
+    assert (notices, [pill.get("kind") for pill in pills]) == usual
 
 
 def test_a_copying_that_takes_too_long_is_not_waited_out(out, monkeypatch) -> None:  # noqa: F811
@@ -541,22 +543,42 @@ def test_only_its_own_clearing_is_waited_for_longer(old: Path, monkeypatch) -> N
     assert len(waits) > 3 and set(waits[2:-1]) == {own}
 
 
-def test_another_program_that_has_it_open_then_is_not_taken_for_it(old: Path, monkeypatch) -> None:
-    """It gives up until another day, and nobody waits longer for that program than ever."""
+def test_while_another_program_has_it_open_it_tries_every_hour(old: Path, monkeypatch) -> None:
+    """Not another day, or a window left open could put it off for weeks. And nobody waits longer
+    for that program than ever."""
 
+    clock, tries, since = [1000.0], [], []
+    monkeypatch.setattr(remains.time, "monotonic", lambda: clock[0])
     store = TranscriptStore(old)
-    before, other = _rows(old), sqlite3.connect(old)
+    before, connect = _rows(old), store._connect
+    other = sqlite3.connect(old, check_same_thread=False)
 
-    def begins_to_read() -> bool:  # between writing down the day and the clearing
-        other.execute("BEGIN")
-        other.execute("SELECT count(*) FROM transcripts").fetchone()
+    def begins_to_read() -> bool:  # once the day is written down, just before the clearing
+        tries.append(clock[0])
+        if len(tries) < 3:
+            other.execute("BEGIN")
+            other.execute("SELECT count(*) FROM transcripts").fetchone()
+            since.clear()
         return True
 
+    def connecting() -> sqlite3.Connection:
+        if other.in_transaction:
+            since.append("the clearing" if not since else "the day taken back")
+            if len(since) == 2:
+                assert store._not_clearing.is_set() and _rows(old) == before
+                other.rollback()
+        return connect()
+
     monkeypatch.setattr(store, "_room_to_clear", begins_to_read)
-    assert "locked" in store.clear_remains(lambda: False)
-    assert store._not_clearing.is_set() and store.has_remains
+    monkeypatch.setattr(store, "_connect", connecting)
+    job = Remains(store, idle=lambda: True, mains=lambda: True)
+    for second in range(0, 12_000, 60):
+        clock[0] = 1000.0 + second
+        job.tick()
+        assert job.wait(60) and store.has_remains == (len(tries) < 3)
     other.close()
-    assert _rows(old) == before
+    assert tries == [1600.0, 5200.0, 8800.0]
+    assert not _deleted(store) and _rows(old) == before
 
 
 def test_the_words_of_the_rows_are_all_that_is_left(old: Path) -> None:

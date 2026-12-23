@@ -5,8 +5,8 @@ needs the room. They are cleared once, by writing the file anew without them. SQ
 one change (VACUUM): broken off by a recording, a crash or a power cut, the history is as it was.
 
 Nobody else can use the history meanwhile, so it waits until Talkies has had nothing to do for a
-while, on mains power, and gives up as soon as it has, to try again another day. It says nothing to
-the user either way: a line in the log.
+while, on mains power, and gives up as soon as it has, to try again another day; or in an hour, if
+another program had the history open. It says nothing to the user either way: a line in the log.
 """
 
 from __future__ import annotations
@@ -24,6 +24,8 @@ LOG = logging.getLogger(__name__)
 # Nothing recorded, transcribed or written up and no call for this long, also after the start.
 QUIET_SECONDS = 600.0
 AGAIN_SECONDS = 600.0  # between looks at whether it is plugged in, or another day
+# ... and after someone else had the history open, a window left there say, which needn't be a day.
+LOCKED_SECONDS = 3600.0
 ENDING_SECONDS = 3.0  # what the copying has left as Talkies ends (its Mac app gives it five)
 
 
@@ -68,6 +70,7 @@ class Remains:
             given_up = self.store.clear_remains(lambda: self._ended or not self.idle())
         except Exception as exc:  # noqa: BLE001 - the history is as it was
             given_up = str(exc)
+            self._next = time.monotonic() + LOCKED_SECONDS
         if given_up:
             LOG.info("What was deleted before stays in the history's file for now: %s", given_up)
         else:

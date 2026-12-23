@@ -46,7 +46,7 @@ TEXT_COLUMNS = ("text", "raw_text", "edited_at", "created_at")
 SPARE_BYTES = 200_000_000  # left free on the disk when the history's file is written anew
 PROGRESS_STEPS = 10_000  # of SQLite's, between looks at whether to break it off
 # Waited at most for that to end, as the next dictation may be waiting too: 20,000 entries took 5.
-CLEARING_SECONDS = 15.0
+CLEARING_SECONDS = 10.0
 SEARCH_SEPARATOR = "\x1f"  # between a row's folded text and raw text in search_text
 
 
@@ -296,7 +296,8 @@ class TranscriptStore:
         """Write the history's file anew, without what was deleted from it before. Why it didn't,
         or "". ``stop`` is asked throughout, and ends it at once while the new file is being
         made; the copying over the old one, the shorter part, is not broken off. Tried once a
-        day: that is written down first, so that one that ends Talkies isn't begun again."""
+        day: that is written down first, so that one that ends Talkies isn't begun again. Locked
+        (sqlite3.OperationalError), as someone has the history open, it wasn't tried."""
 
         today = date.today().isoformat()
         with self._connect() as connection:
@@ -308,7 +309,7 @@ class TranscriptStore:
             return "the disk lacks the room"
         connection = self._connect()
         try:
-            # Someone has it open just now: another day. Not waited for, so that the file is held
+            # Someone has it open just now: later. Not waited for, so that the file is held
             # by this, and by nobody else, for as long as _not_clearing says so. SQLite doesn't
             # say when the copying begins; before that, a recording ends this within milliseconds.
             connection.execute("PRAGMA busy_timeout = 0")
@@ -326,7 +327,11 @@ class TranscriptStore:
                     "INSERT OR REPLACE INTO meta VALUES ('written_over_since', ?)", (today,)
                 )
         except sqlite3.OperationalError as exc:  # interrupted, locked, the disk full
-            return str(exc)
+            if exc.sqlite_errorcode != sqlite3.SQLITE_BUSY:
+                return str(exc)
+            with contextlib.suppress(sqlite3.OperationalError), self._connect() as other:
+                other.execute("DELETE FROM meta WHERE key = 'remains_tried'")
+            raise
         finally:
             connection.close()
         self.has_remains = False
