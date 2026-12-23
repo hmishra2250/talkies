@@ -110,6 +110,7 @@ def test_every_setting_in_every_section_is_in_the_window() -> None:
         ("meeting_detection", "calendar"),
         ("speaker_separation", "classic"),
         ("speaker_separation", "nemotron"),
+        ("dictation_text", "whole"),
         ("dictation_audio_retention_days", 30),
         ("dictation_audio_retention_days", 0),
         ("max_dictation_minutes", 30),

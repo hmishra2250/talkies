@@ -50,6 +50,7 @@ from . import (
     speech_model,
     systap,
     wayland,
+    whole,
 )
 from . import brief as briefs
 from . import chat as meeting_chat
@@ -763,6 +764,7 @@ class TalkiesService:
         # Whisper on loading), so a better one arriving on disk is noticed once.
         self._resolved_model = resolve_model(self.config.transcription)
         self.transcriber = make_transcriber(self.config.transcription, fallback=True)
+        self._pace = whole.Pace()  # how long dictations have taken to transcribe lately
         # What the transcriber was built for (the model resolved, the language), and whether
         # Settings changed either since: applied between recordings, never during one.
         self._built_for = self._speech_key()
@@ -1445,17 +1447,17 @@ class TalkiesService:
             # A meeting's words keep their times, so lines can be split where the speaker changes.
             words = getattr(engine, "transcribe_words", None)
             meeting = mode == "meeting" and words is not None
-            hear = words if meeting else transcribe_samples
             if mode in {"dictation", "command"}:
-                hear = with_another_try(transcribe_samples, engine)
-            live = LiveTranscript(
-                destination,
-                hear,
-                fill_holes=_careful(engine) if meeting else None,
-                by_channel=mode == "meeting" and self._channels_apart(),
-                preview=transcribe_samples if mode == "meeting" else None,
-                poll_seconds=PREVIEW_POLL_SECONDS if mode == "meeting" else POLL_SECONDS,
-            )
+                live = self._live_dictation(destination, engine)
+            else:
+                live = LiveTranscript(
+                    destination,
+                    words if meeting else transcribe_samples,
+                    fill_holes=_careful(engine) if meeting else None,
+                    by_channel=mode == "meeting" and self._channels_apart(),
+                    preview=transcribe_samples if mode == "meeting" else None,
+                    poll_seconds=PREVIEW_POLL_SECONDS if mode == "meeting" else POLL_SECONDS,
+                )
             live.start()
         speakers, known = None, None
         if mode == "meeting" and live is not None and self._live_speakers_on():
@@ -1683,6 +1685,14 @@ class TalkiesService:
 
         return bool(self.config.behavior.separate_channels)
 
+    def _live_dictation(self, path: Path, engine: Any) -> LiveTranscript:
+        """What transcribes a dictation as it is spoken, and how its text is made up at the end."""
+
+        hear = with_another_try(self._pace.timed(engine), engine)
+        if self.config.behavior.dictation_text == "pieces" or not whole.suits(engine):
+            return LiveTranscript(path, hear)
+        return whole.WholeTranscript(path, hear, functools.partial(self._pace.expected, engine))
+
     def _finish_live(self, active: ActiveRecording) -> tuple[str, dict[str, Any]] | None:
         """The live transcript, finished; None when there was none or it failed."""
 
@@ -1702,6 +1712,7 @@ class TalkiesService:
             "model": self._name_of(engine),
             "backend": engine.backend,
             "live": True,
+            **({"way": live.way} if isinstance(live, whole.WholeTranscript) else {}),
             **(
                 {"channels": "separate" if live.by_channel else "mixed"}
                 if active.mode == "meeting"
