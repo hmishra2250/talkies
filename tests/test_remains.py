@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import builtins
-import contextlib
 import io
 import os
 import re
@@ -20,9 +19,11 @@ from pathlib import Path
 
 import pytest
 from test_deleted_words import _delete, _marks, _of, _save, sqlite_as_most_build_it  # noqa: F401
+from test_history_out_of_reach import _dictate, out  # noqa: F401
+from test_landing import SAID
 from test_service import service
 
-from talkies import remains
+from talkies import finishing, remains
 from talkies import store as store_module
 from talkies.remains import Remains
 from talkies.store import TranscriptStore
@@ -355,26 +356,87 @@ def test_it_is_for_when_nothing_at_all_is_under_way(tmp_path: Path, monkeypatch)
     assert not instance.remains.idle()
 
 
-def test_a_dictation_that_can_never_be_saved_is_kept_as_its_recording(
-    tmp_path: Path, monkeypatch
-) -> None:
-    """Should the history stay locked for longer than a dictation waits for it. History comes
-    before the pasting, so nothing is pasted then; the next start brings the recording back."""
+def test_a_dictation_during_the_copying_is_pasted_first(out, monkeypatch) -> None:  # noqa: F811
+    """The copying is held until the words are pasted, and a while after: the second try comes
+    when it is over, the dictation has its one row, and nobody is told anything."""
 
-    instance = service(tmp_path, monkeypatch)
-    monkeypatch.setattr(instance.store, "_waits", 0.1)
-    assert instance.handle({"command": "start"})["ok"]
-    holding = sqlite3.connect(instance.store.database)
-    holding.execute("BEGIN EXCLUSIVE")
-    with contextlib.suppress(sqlite3.OperationalError):
-        assert not instance.handle({"command": "stop"})["ok"]
-    holding.rollback()
-    holding.close()
-    assert instance.injector.value == "" and not instance.store.recent(5)
-    assert instance.recorder.path.is_file()
+    instance, desk, pills, notices = out
+    monkeypatch.setattr(finishing, "SAVE_WAIT_SECONDS", 0.2)
+    monkeypatch.setattr(finishing, "SAVE_LATE_SECONDS", 30.0)
+    copying, pasted, over = threading.Event(), threading.Event(), threading.Event()
+    connect, inject, save = sqlite3.connect, desk.inject, instance.store.save
+    order, given_up = [], []
 
-    [kept] = service(tmp_path, monkeypatch).store.recent(5)
-    assert kept["status"] == "failed" and kept["audio_path"] == str(instance.recorder.path)
+    class Held(sqlite3.Connection):
+        def execute(self, sql: str, *rest: object) -> sqlite3.Cursor:
+            if sql != "VACUUM":
+                return super().execute(sql, *rest)
+            super().execute("BEGIN EXCLUSIVE")  # as the copying has it: not even read
+            copying.set()
+            pasted.wait(20)
+            time.sleep(1)
+            order.append("copied")
+            return super().execute("ROLLBACK")
+
+    def paste(text: str, **how: object) -> object:
+        order.append("pasted")
+        pasted.set()
+        return inject(text, **how)
+
+    def clear() -> None:  # never broken off: the recording began as the copying did
+        given_up.append(instance.store.clear_remains(lambda: False))
+        over.set()
+
+    monkeypatch.setattr(sqlite3, "connect", lambda *a, **k: connect(*a, **{"factory": Held, **k}))
+    monkeypatch.setattr(desk, "inject", paste)
+    monkeypatch.setattr(instance.store, "save", lambda **row: (order.append("try"), save(**row))[1])
+    threading.Thread(target=clear, daemon=True).start()
+    assert copying.wait(20)
+    done, _path = _dictate(instance)
+    assert over.wait(20) and given_up == [""]
+    assert order == ["try", "pasted", "copied", "try"] and desk.text == {desk.at: SAID}
+    (row,) = instance.store.search(limit=5)
+    assert (row["id"], row["text"], row["status"]) == (done["transcript_id"], SAID, "pasted")
+    assert notices == [] and "error" not in {pill.get("kind") for pill in pills}
+
+
+def test_only_its_own_clearing_is_waited_for_longer(old: Path, monkeypatch) -> None:
+    store = TranscriptStore(old)
+    connect, waits = sqlite3.connect, []
+
+    def noting(*args: object, **how: object) -> sqlite3.Connection:
+        waits.append(how["timeout"])
+        return connect(*args, **how)
+
+    def meanwhile() -> bool:
+        store._connect().close()
+        return False
+
+    monkeypatch.setattr(sqlite3, "connect", noting)
+    monkeypatch.setattr(store_module, "PROGRESS_STEPS", 50)
+    assert store.clear_remains(meanwhile) == ""
+    store._connect().close()
+    own = store_module.CLEARING_SECONDS
+    assert waits[:2] == [5.0, 5.0] and waits[-1] == 5.0  # to write down the day, to clear, after
+    assert len(waits) > 3 and set(waits[2:-1]) == {own}
+
+
+def test_another_program_that_has_it_open_then_is_not_taken_for_it(old: Path, monkeypatch) -> None:
+    """It gives up until another day, and nobody waits longer for that program than ever."""
+
+    store = TranscriptStore(old)
+    before, other = _rows(old), sqlite3.connect(old)
+
+    def begins_to_read() -> bool:  # between writing down the day and the clearing
+        other.execute("BEGIN")
+        other.execute("SELECT count(*) FROM transcripts").fetchone()
+        return True
+
+    monkeypatch.setattr(store, "_room_to_clear", begins_to_read)
+    assert "locked" in store.clear_remains(lambda: False)
+    assert store._not_clearing.is_set() and store.has_remains
+    other.close()
+    assert _rows(old) == before
 
 
 def test_the_words_of_the_rows_are_all_that_is_left(old: Path) -> None:

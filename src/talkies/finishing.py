@@ -799,6 +799,7 @@ def save_late(
     unplaced = bool(delivery.error or delivery.held or delivery.aside)
     pasted = route is not None and route.paste and route.question is None and not unplaced
     status = "failed" if delivery.error else "pasted" if pasted else "saved"
+    service.store.wait_for_clearing()  # Talkies' own, some seconds at most, once: no message
     saved = save(run, capture, words, status=status, tried=tried)
     if saved.transcript_id is not None:
         # What the paste left waiting for a row has one now (a later paste has its own).

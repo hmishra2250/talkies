@@ -187,7 +187,8 @@ login item dev.talkies.login (/usr/bin/open -g -a Talkies.app)
   the file anew (`VACUUM`) once nothing has been recorded, transcribed or written up for ten
   minutes, with no call on, on mains power and with room on the disk. A recording that begins breaks
   it off, except while the new file is copied over the old one, and it is tried again another day;
-  `meta` in the database says when it was done.
+  `meta` in the database says when it was done. A dictation that ends during the copying is pasted
+  after two seconds and saved when it is over (`store.wait_for_clearing`).
 - **Benchmarks:** dashboard corrections set `edited_at`; `talkies export-benchmark` writes corrected
   retained-audio pairs, and `talkies benchmark` compares local models with word error rate, elapsed
   time, and process peak RSS.

@@ -8,6 +8,7 @@ import os
 import re
 import shutil
 import sqlite3
+import threading
 import wave
 from collections.abc import Callable, Collection, Iterator
 from datetime import date, datetime, timedelta
@@ -41,6 +42,7 @@ MAX_FOLDER_RULE = 100
 TEXT_COLUMNS = ("text", "raw_text", "edited_at", "created_at")
 SPARE_BYTES = 200_000_000  # left free on the disk when the history's file is written anew
 PROGRESS_STEPS = 10_000  # of SQLite's, between looks at whether to break it off
+CLEARING_SECONDS = 30.0  # waited at most for that to end: 20,000 entries took about 5
 SEARCH_SEPARATOR = "\x1f"  # between a row's folded text and raw text in search_text
 
 
@@ -94,6 +96,8 @@ class TranscriptStore:
     def __init__(self, database: Path | None = None) -> None:
         self.database = database or state_dir() / "history.sqlite3"
         self.database.parent.mkdir(parents=True, exist_ok=True)
+        self._not_clearing = threading.Event()  # unset only while clear_remains holds the file
+        self._not_clearing.set()
         # Talkies keeps no write-ahead log. A tool that opened the history may have turned one on:
         # that lasts, and holds what is deleted until SQLite next empties it. Turned off again; if
         # another program has the history open now, that is left for the next start, unwaited for.
@@ -262,7 +266,8 @@ class TranscriptStore:
             self._words(connection, batches=1_000_000)
 
     def _connect(self) -> sqlite3.Connection:
-        connection = sqlite3.connect(self.database, timeout=self._waits)
+        waits = self._waits if self._not_clearing.is_set() else CLEARING_SECONDS
+        connection = sqlite3.connect(self.database, timeout=waits)
         # What is deleted, or replaced by a correction, is written over in the file. SQLite would
         # only let go of it: words, names and notes could be read there until something else
         # needed the room. It holds for one connection, so each has to ask. (The journal holds
@@ -272,9 +277,15 @@ class TranscriptStore:
 
     # Whether the file still holds what an earlier Talkies deleted.
     has_remains = False
-    # Seconds a connection waits for another's change to end; more while clear_remains runs, so
-    # that a dictation finished just then is saved after it, not lost.
+    # Seconds a connection waits for another's change to end; for Talkies' own clearing, which
+    # does end, CLEARING_SECONDS.
     _waits = 5.0
+
+    def wait_for_clearing(self) -> None:
+        """Wait until Talkies' own clearing (clear_remains) has let go of the file, if it is at
+        it. Another program that holds the file isn't waited for here."""
+
+        self._not_clearing.wait(CLEARING_SECONDS)
 
     def clear_remains(self, stop: Callable[[], bool]) -> str:
         """Write the history's file anew, without what was deleted from it before. Why it didn't,
@@ -291,12 +302,19 @@ class TranscriptStore:
         if not self._room_to_clear():
             return "the disk lacks the room"
         connection = self._connect()
-        self._waits = 60.0
         try:
-            connection.execute("PRAGMA busy_timeout = 1000")  # someone reads: another day
+            # Someone has it open just now: another day. Not waited for, so that the file is held
+            # by this, and by nobody else, for as long as _not_clearing says so. SQLite doesn't
+            # say when the copying begins; before that, a recording ends this within milliseconds.
+            connection.execute("PRAGMA busy_timeout = 0")
             connection.set_progress_handler(stop, PROGRESS_STEPS)
-            connection.execute("VACUUM")
+            self._not_clearing.clear()
+            try:
+                connection.execute("VACUUM")
+            finally:
+                self._not_clearing.set()
             connection.set_progress_handler(None, 0)
+            connection.execute(f"PRAGMA busy_timeout = {int(self._waits * 1000)}")
             with connection:
                 connection.execute("DELETE FROM meta WHERE key = 'remains_tried'")
                 connection.execute(
@@ -305,7 +323,6 @@ class TranscriptStore:
         except sqlite3.OperationalError as exc:  # interrupted, locked, the disk full
             return str(exc)
         finally:
-            self._waits = type(self)._waits
             connection.close()
         self.has_remains = False
         return ""
