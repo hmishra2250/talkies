@@ -15,7 +15,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from . import build, client, gnome_window, outbound
+from . import build, client, gnome_window, one_service, outbound
 from .companion import ASSISTANTS, PRESETS
 from .config import (
     ensure_user_dirs,
@@ -1362,6 +1362,10 @@ def main(argv: list[str] | None = None) -> int:
             level=logging.INFO,
             format="%(asctime)s %(levelname)s %(name)s: %(message)s",
         )
+        if not one_service.claim(lambda: _listening(socket_path())):
+            # Not a failure: systemd and launchd would start it again, and again.
+            print("Talkies is already running.", file=sys.stderr)
+            return 0
         Daemon().serve()
         return 0
     if args.command == "install":
