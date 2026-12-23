@@ -217,3 +217,21 @@ def test_a_microphone_talkies_may_not_use_is_never_opened(record, answer: str) -
     heard = record("--seconds", 0.5, "--permission", answer)
     assert heard.code == 3 and len(heard.samples) == 0
     assert "opening" not in heard.said and "Privacy & Security" in heard.heard.refusal
+
+
+@pytest.mark.parametrize("name", ["talkies-mic", "talkies-systap"])
+def test_a_helper_whose_talkies_is_gone_ends_without_crashing(built, name: str) -> None:
+    source, test = {
+        "talkies-mic": (mic._source(), ["--test", "tone", "--seconds", "30"]),
+        "talkies-systap": (systap._source(), ["--test", "30"]),
+    }[name]
+    process = subprocess.Popen(
+        [str(built(name, source)), *test], stdout=subprocess.PIPE, stderr=subprocess.PIPE
+    )
+    process.stdout.read(3200)
+    process.stderr.close()  # what it says next finds nobody, and that is no reason to abort
+    process.stdout.close()
+    try:
+        assert process.wait(20) == 0
+    finally:
+        process.kill()

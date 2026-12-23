@@ -28,7 +28,10 @@ import Foundation
 
 setvbuf(stderr, nil, _IONBF, 0)
 func log(_ message: String) {
-    FileHandle.standardError.write(("talkies-systap: " + message + "\n").data(using: .utf8)!)
+    // Not FileHandle, which aborts the program when nobody reads this any more: if Talkies dies,
+    // the helper ends by itself, without a crash report.
+    let line = Array("talkies-systap: \(message)\n".utf8)
+    _ = Darwin.write(2, line, line.count)
 }
 func fail(_ message: String, _ status: OSStatus = 0) -> Never {
     log("error: \(message) (status \(status))")
