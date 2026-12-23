@@ -220,10 +220,10 @@ History:
 
 If a dictation can't be saved in History (the disk is full, say, or another program holds the
 database for more than two seconds), it is pasted all the same, and saved after that if it can be
-by then. If not, Talkies says that it isn't in History and why, and keeps the sound: at its next
-start that shows in History as a recording to transcribe again. Words that couldn't be pasted
-either are left on the clipboard, unless you copied something else just then. A spoken edit can't
-change such a dictation.
+by then. If not, Talkies says "Pasted, but not in History" and why, and keeps the sound: at its
+next start that shows in History as a recording to transcribe again. Words that couldn't be pasted
+either are left on the clipboard, unless you copied something else just then. Such a dictation
+can't be changed by a spoken edit, and Talkies learns nothing from your corrections to it.
 
 These are off until you turn them on:
 

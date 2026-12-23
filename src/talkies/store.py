@@ -354,9 +354,12 @@ class TranscriptStore:
         app_name: str | None = None,
         created_at: datetime | None = None,
         wait: float | None = None,
+        again_since: datetime | None = None,
     ) -> int:
         """Add a row, and return its number. ``wait``: how many seconds at most for another
-        program's change to end, when that is less than usual (sqlite3.OperationalError after)."""
+        program's change to end, whatever the others wait (sqlite3.OperationalError after).
+        ``again_since``: this was tried then, and failed. If the row got there all the same, it is
+        brought up to date, and there is no second one."""
 
         if status not in {"saved", "pasted", "cancelled", "failed"}:
             raise ValueError(f"Unknown transcript status: {status}")
@@ -364,6 +367,19 @@ class TranscriptStore:
         with self._connect() as connection:
             if wait is not None:
                 connection.execute(f"PRAGMA busy_timeout = {int(wait * 1000)}")
+            if again_since is not None:
+                there = connection.execute(
+                    "SELECT id FROM transcripts WHERE created_at >= ? AND mode = ? AND text = ? "
+                    "AND duration_seconds IS ?",
+                    (again_since.isoformat(timespec="seconds"), mode, text, duration_seconds),
+                ).fetchone()
+                if there is not None:
+                    connection.execute(
+                        "UPDATE transcripts SET status = ?, metadata_json = ? "
+                        "WHERE id = ? AND status != 'cancelled'",
+                        (status, json.dumps(metadata, sort_keys=True), there[0]),
+                    )
+                    return int(there[0])
             cursor = connection.execute(
                 """INSERT INTO transcripts
                    (created_at, mode, text, audio_path, note_path, metadata_json,
