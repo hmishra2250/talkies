@@ -117,6 +117,41 @@ def test_a_key_held_all_along_still_ends_the_recording_when_let_go(mac, listen):
     assert eventually(lambda: said == ["start", "hands_free", "stop"])
 
 
+def test_a_release_lost_after_ending_hands_free_does_not_cost_the_next_press(mac, listen):
+    mac.shows_fn = False
+    _listener, said = listen()
+    mac.press(FN)
+    mac.press(SPACE)
+    mac.release(SPACE)
+    mac.release(FN)
+    assert eventually(lambda: said and said[-1] in {"start", "hands_free"})
+    said.clear()
+    mac.press(FN)  # ends the hands-free recording, and is still held
+    assert eventually(lambda: said == ["stop"])
+    with mac.lock:
+        mac.tap_off()
+        mac.release(FN)  # nobody hears this, and macOS doesn't show fn
+    time.sleep(0.1)
+    mac.press(FN)
+    assert eventually(lambda: said == ["stop", "start"])
+
+
+def test_a_key_pressed_while_the_tap_is_off_is_heard_when_it_comes_back(mac, listen):
+    _listener, said = listen(hold_key="Alt_R")
+    with mac.lock:
+        mac.tap_off(tells=False)
+        mac.press(OPTION_R)
+    assert eventually(lambda: said == ["start"])
+    mac.release(OPTION_R)
+    assert eventually(lambda: said == ["start", "stop"])
+    with mac.lock:
+        mac.tap_off(tells=False)
+        mac.press(OPTION_R)
+        mac.press(55)  # Command beside it: somebody's shortcut
+    time.sleep(0.3)
+    assert said == ["start", "stop"]
+
+
 def test_a_hands_free_recording_is_not_ended_by_a_tap_switched_off(mac, listen):
     _listener, said = listen()
     mac.press(FN)

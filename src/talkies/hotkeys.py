@@ -644,9 +644,10 @@ class HoldKeyStateMachine:
         says so, and the next press ends it. If the key was held all along, letting go of it is
         the next thing heard, and that ends the recording as it always does."""
 
-        if not self._hold_down:
+        held = self._hold_down
+        self.forget_keys()  # even after a press that ended a recording, or the next is a repeat
+        if not held:
             return []
-        self.forget_keys()
         self._note_held = False
         self._in_doubt = not self._locked
         if self._pending_start:

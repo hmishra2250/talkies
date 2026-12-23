@@ -416,18 +416,23 @@ class MacHotkeyListener(HotkeyListener):
                 event = self._events.get(timeout=self._until_tick())
             except queue.Empty:
                 event = None
-            if event == _RELEASE_UNKNOWN:
-                with self._lock:
-                    actions = self.machine.release_unknown(time.monotonic())
-                self._emit(actions)
-            elif isinstance(event, str):
-                self._emit([HotkeyAction(event, time.monotonic())])
-            elif event is not None:
-                self._handle_event(event)
+            self._take(event)
             if self._tap_thread and not self._tap_thread.is_alive():
                 LOG.warning("Hold hotkey event tap stopped")
                 return
             self._tick()
+
+    def _take(self, event: KeyEvent | str | None) -> None:
+        """What the tap thread queued: a key's move, or a command by its name."""
+
+        if event == _RELEASE_UNKNOWN:
+            with self._lock:
+                actions = self.machine.release_unknown(time.monotonic())
+            self._emit(actions)
+        elif isinstance(event, str):
+            self._emit([HotkeyAction(event, time.monotonic())])
+        elif event is not None:
+            self._handle_event(event)
 
     def _on_event(self, event_type: int, keycode: int, flags: int, autorepeat: bool) -> bool:
         """Queue a tap event; return True when the event must be swallowed.
@@ -603,6 +608,7 @@ class MacHotkeyListener(HotkeyListener):
                 self._down_modifiers.discard(code)
                 self._queue(KEY_RELEASE, code)
         if not held:
+            self._press_unheard()
             return
         gone, unsure = self._watch.after_gap(held)
         self._let_go(gone)
@@ -617,6 +623,26 @@ class MacHotkeyListener(HotkeyListener):
                     self._button_held = ""
                 else:
                     self._down_tokens -= {mac_key_name(code), f"keycode:{code}"}
+
+    def _press_unheard(self) -> None:
+        """The talk key went down while the tap was off and is still held: it is pressed now. Not
+        with another modifier down beside it, which makes it a shortcut's."""
+
+        assert self._keys is not None
+        codes = {_token_keycode(token) for token in self._hold_tokens}
+        others = set(_MODIFIER_GENERIC_FLAGS) - codes
+        if (
+            self._capture_state == "waiting"
+            or None in codes
+            or not all(self._keys.down(code) for code in codes)
+            or any(self._keys.down(code) for code in others)
+        ):
+            return
+        LOG.info("The talk key was pressed while the event tap was off: heard now")
+        for code in codes:
+            if code in _MODIFIER_GENERIC_FLAGS:
+                self._down_modifiers.add(code)
+            self._queue(KEY_PRESS, code)
 
     def _shortcut_command(self, keycode: int, flags: int) -> str | None:
         if flags & _SHORTCUT_FLAGS != _CONTROL_FLAG | _COMMAND_FLAG:
@@ -638,6 +664,7 @@ class MacHotkeyListener(HotkeyListener):
         self._watch = HoldWatch(self._is_down)
         self._silence = mac_keys.SilentTap(self._keys.modifiers_moved)
         self._tap_run_loop = Quartz.CFRunLoopGetCurrent()
+        served = False  # a tap was there before this one, and only a moment has gone unheard
         while not self._stop.is_set():
             self._remake = False
             self._allowed = mac_keys.control_access()
@@ -645,12 +672,15 @@ class MacHotkeyListener(HotkeyListener):
             self._tap_ready.set()
             if self._tap is None:
                 # Its making is the test: macOS's own answer can stay "no" until a restart.
+                served = False
                 self._stop.wait(self.RETRY_SECONDS)
                 continue
             source = Quartz.CFMachPortCreateRunLoopSource(None, self._tap, 0)
             Quartz.CFRunLoopAddSource(self._tap_run_loop, source, Quartz.kCFRunLoopCommonModes)
             Quartz.CGEventTapEnable(self._tap, True)
-            self._after_gap()
+            if served:
+                self._after_gap()
+            served = True
             try:
                 self._look_after(Quartz)
             finally:
