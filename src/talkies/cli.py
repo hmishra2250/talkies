@@ -717,8 +717,9 @@ def _download_nemotron() -> None:
 # A packaged install (the .deb) sets itself up for each user the first time it runs: the
 # speech models, the background service and the keyboard shortcuts. Not before these: the
 # service itself and the top-bar icon (a service too), the setup and downloads, an assistant's
-# MCP pipe (stdout is its protocol), checks, and the macOS app.
+# MCP pipe (stdout is its protocol), a coding agent's hook, checks, and the macOS app.
 NO_SETUP = {
+    "agent-waiting",
     "daemon",
     "install",
     "setup",
@@ -1200,6 +1201,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--print", action="store_true", help="show what to add, and change nothing"
     )
     connect_how.add_argument("--remove", action="store_true", help="disconnect it again")
+    waiting = subparsers.add_parser(
+        "agent-waiting",
+        help="for a coding agent's hook: notify that it needs you (see docs/agent-loop.md)",
+        description="Shows a notification saying which coding agent is waiting for you, and in "
+        "which folder. Claude Code, Codex or Cursor runs it, once you add it as a hook.",
+    )
+    waiting.add_argument("event", nargs="?", help="the hook's JSON (default: read from stdin)")
     subparsers.add_parser("restart", help="restart the background daemon")
     subparsers.add_parser("daemon", help=argparse.SUPPRESS)
     subparsers.add_parser("tray", help="show Talkies' icon and menu in the top bar (Linux)")
@@ -1409,6 +1417,10 @@ def main(argv: list[str] | None = None) -> int:
         from .mcp import serve
 
         return serve()
+    if args.command == "agent-waiting":
+        from . import agent_waiting
+
+        return agent_waiting.run(args.event)
     if args.command == "import-wispr":
         return import_wispr(args)
     if args.command == "export-benchmark":
