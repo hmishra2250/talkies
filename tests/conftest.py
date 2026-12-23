@@ -7,7 +7,6 @@ import sys
 import pytest
 
 from talkies import (
-    apps,
     audio,
     cli,
     daemon,
@@ -41,7 +40,7 @@ def linux_platform(request, monkeypatch):
     """
     if request.node.get_closest_marker("macos"):
         return
-    for module in (apps, audio, cli, daemon, injector, install, media):
+    for module in (audio, cli, daemon, injector, install, media):
         monkeypatch.setattr(module, "IS_MACOS", False)
 
 
@@ -142,7 +141,6 @@ def no_real_keys_or_app_switches(monkeypatch):
         (injector, "_press_mac_key"),
         (injector, "_press_mac_arrow"),
         (injector, "_post_mac_copy"),
-        (apps, "_mac_forward"),
     ):
         monkeypatch.setattr(module, name, refuse)
 
