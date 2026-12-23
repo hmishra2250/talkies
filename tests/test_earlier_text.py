@@ -206,5 +206,5 @@ def test_the_earlier_text_goes_to_no_one(talkies, one, monkeypatch) -> None:
     item = _normalise_transcript(talkies.store.get(one))
     assert item["metadata"]["before"] == {"newer": False, "corrected": False, "mode": None}
     assert "First text" not in json.dumps(item)
-    read = call("get_transcript", {"transcript_id": one})
-    assert "Second text." in json.dumps(read) and "First text" not in json.dumps(read)
+    read = json.dumps(call("get_transcript", {"id": one}, store=talkies.store))
+    assert "Second text." in read and "first text" not in read.casefold()
