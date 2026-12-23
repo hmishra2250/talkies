@@ -40,6 +40,7 @@ SECONDS = 0.5  # and at the least: a buffer or two is always in flight at the st
 # Of exact zeros at the end, before they are a microphone that failed or was muted. Longer than a
 # lost ending: somebody who mutes a headset as the last word is over lacks nothing.
 ZEROS_SECONDS = 1.0
+OPENING_SECONDS = 1.0  # what a microphone may take to open again after a pause
 _GATE_SECONDS = 0.1  # of zeros between two words: this microphone makes them of silence
 _GATE_LOOK_SECONDS = 60.0  # how far back such a pause is looked for
 _HEADER_BYTES = 128  # no recorder's WAV header is longer
@@ -89,7 +90,7 @@ class CaptureClock:
     def _begin(self, base: int) -> None:
         with self._lock:
             if self._part is None:
-                self._part = _Part(base)
+                self._part = _Part(base, self._now())
                 threading.Thread(
                     target=self._watch, args=(self._part,), name="talkies-clock", daemon=True
                 ).start()
@@ -109,6 +110,11 @@ class CaptureClock:
                 self._heard = True
                 with contextlib.suppress(OSError):
                     self.idle = max(self.idle, time.time() - self.path.stat().st_mtime)
+            elif part.base and (waited := self._now() - part.began) > OPENING_SECONDS:
+                # Nothing at all came after the pause, and somebody may have spoken: the user of
+                # a recording that has begun counts on it.
+                self._past += waited
+                self.idle = max(self.idle, waited)
 
     pause = stop
 
@@ -175,8 +181,9 @@ class Growth:
 
 
 class _Part:
-    def __init__(self, base: int) -> None:
+    def __init__(self, base: int, began: float) -> None:
         self.base = base  # the file's size before it
+        self.began = began
         self.seen: tuple[float, float] | None = None  # (when, seconds of audio by then)
         self.over = threading.Event()
 
@@ -208,9 +215,9 @@ def missing(
     }
 
 
-def zeros_at_end(path: Path, since: float = 0.0) -> float:
+def zeros_at_end(path: Path, since: float = 0.0, until: float | None = None) -> float:
     """The seconds of exact zeros a recording ends in, when sound had come and they are a fault
-    (see above), else 0.0. ``since``: where its last part begins, after a pause."""
+    (see above), else 0.0. ``since`` and ``until``: of one part of it, between two pauses."""
 
     import numpy as np
 
@@ -222,6 +229,8 @@ def zeros_at_end(path: Path, since: float = 0.0) -> float:
             offset, channels, rate = found
             frame = 2 * channels
             whole = (handle.seek(0, 2) - offset) // frame
+            if until is not None:
+                whole = min(whole, round(until * rate))
             first = min(whole, round(since * rate))
 
             def samples(begin: int, end: int) -> Any:
@@ -277,8 +286,10 @@ def check(
     lost = getattr(service.recorder, "lost_seconds", 0.0)
     zeros = 0.0
     if active.mode != "meeting":  # whose silent side is told of as it records
-        gaps = [gap["at"] for gap in active.pauses.gaps if gap["at"]]
-        zeros = zeros_at_end(active.path, gaps[-1] + JOIN_SECONDS if gaps else 0.0)
+        begin = 0.0
+        for end in [*(gap["at"] for gap in active.pauses.gaps if gap["at"]), None]:
+            zeros += zeros_at_end(active.path, begin, end)
+            begin = (end or 0.0) + JOIN_SECONDS
     if audio is not None:
         audio -= active.pauses.joins + zeros  # silence between two parts would hide as much loss
     no_room = active.disk_filled or getattr(service.recorder, "was_full", False)

@@ -368,6 +368,35 @@ def test_which_zeros_are_missing_sound(tmp_path, sound, since, missing) -> None:
     assert zeros_at_end(path, since) == pytest.approx(missing, abs=0.01)
 
 
+@pytest.mark.parametrize("how", ["stuck", "dead"])
+def test_a_microphone_that_failed_before_a_pause_is_told_of(talkies, how) -> None:
+    fault = fails(how)
+
+    def then() -> None:
+        fault["then"]()
+        assert talkies.handle({"command": "pause"})["ok"]
+        Recorder.voice = {}  # another one, say
+        assert talkies.handle({"command": "resume"})["ok"]
+        size = talkies.active.path.stat().st_size
+        assert eventually(lambda: talkies.active.path.stat().st_size > size + 32000)
+
+    done = record(talkies, "note", **{**fault, "then": then})
+    assert said(talkies) == ("Words may be missing", "Note saved")
+    assert kept(talkies, done)["audio_missing"]["missing_seconds"] >= 1.2
+
+
+def test_a_microphone_that_doesnt_open_again_after_a_pause_is_told_of(talkies) -> None:
+    def then() -> None:
+        assert talkies.handle({"command": "pause"})["ok"]
+        Recorder.voice = {"kind": Opening}
+        assert talkies.handle({"command": "resume"})["ok"]
+        time.sleep(1.5)  # and the user speaks
+
+    done = record(talkies, "note", then=then)
+    assert said(talkies) == ("Words may be missing", "Note saved")
+    assert kept(talkies, done)["audio_missing"]["missing_seconds"] >= 1.4
+
+
 def test_a_note_stopped_while_it_is_paused_lacks_nothing(talkies) -> None:
     def pause() -> None:
         assert talkies.handle({"command": "pause"})["ok"]
