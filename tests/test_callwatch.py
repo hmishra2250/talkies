@@ -13,7 +13,8 @@ from types import SimpleNamespace
 import pytest
 from test_service import FakeRecorder, service
 
-from talkies import callwatch
+from talkies import callwatch, mic
+from talkies.audio import AudioError, FfmpegMissing
 from talkies.call_signs import CallSigns, View
 from talkies.meetings import MeetingWatcher, MicUser
 
@@ -175,6 +176,165 @@ def test_a_stop_that_went_wrong_is_done_even_with_detection_off(desk, monkeypatc
     desk.service.config.behavior.meeting_detection = "off"
     desk.run(3)
     assert desk.service.active is None and len(desk.meetings()) == 1
+
+
+class Refusing(WavRecorder):
+    """A recorder that can't start, or stop, for as long as there is an error to raise."""
+
+    process = object()  # so a stop that failed is taken to be recording on
+
+    def __init__(self, clock, error=None) -> None:
+        super().__init__()
+        self.clock, self.error, self.stuck = clock, error, None
+        self.tried: list[float] = []
+
+    def start(self, path: Path, *, include_system_audio: bool = False) -> None:
+        self.tried.append(self.clock())
+        if self.error is not None:
+            raise self.error.with_traceback(None)  # or it grows with each time it is raised
+        super().start(path, include_system_audio=include_system_audio)
+
+    def stop(self) -> Path:
+        if self.stuck is not None:
+            self.tried.append(self.clock())
+            raise self.stuck.with_traceback(None)
+        return super().stop()
+
+
+REFUSED = mic.MicrophoneRefused(mic.REFUSALS["denied"])
+NO_MICROPHONE = "Talkies can’t use the microphone"
+CANT = {"kind": "error", "message": "Can’t record", "detail": "Allow microphone"}
+
+
+@pytest.fixture
+def refusing(tmp_path, monkeypatch) -> Desk:
+    """Zoom calls are recorded by themselves, and the microphone is refused."""
+
+    desk = Desk(tmp_path, monkeypatch, mode="zoom_meet")
+    desk.service.recorder = Refusing(lambda: desk.now, REFUSED)
+    return desk
+
+
+def _tracebacks(caplog) -> int:
+    return sum(record.exc_info is not None for record in caplog.records)
+
+
+def test_a_microphone_refused_for_a_whole_call_is_told_once(refusing, caplog) -> None:
+    """Each look, every 1 to 3 s, was another critical notification and another traceback."""
+
+    caplog.set_level("INFO", logger="talkies")
+    refusing.call(seconds=1800)
+    tried = refusing.service.recorder.tried
+    gaps = [after - before for before, after in zip(tried, tried[1:], strict=False)]
+    assert len(refusing.said) == 1
+    assert refusing.said == [NO_MICROPHONE] and refusing.shown == [CANT]
+    assert _tracebacks(caplog) == 1
+    assert max(gaps[:2]) <= 3 and max(gaps) <= 15  # soon at first, and never given up
+    assert len(tried) < 200 and min(gaps[10:]) >= 12
+    lines = [record.getMessage() for record in caplog.records]
+    assert sum("ecord" in line for line in lines) <= len(tried) + 10  # one line for each try
+    assert refusing.recent() == [f"not recorded: {NO_MICROPHONE}"]
+    assert refusing.ask("status")["call_unrecorded"] == {"app": "Zoom"}
+
+
+def test_a_microphone_that_works_at_the_fifth_try_records_the_call(refusing) -> None:
+    recorder = refusing.service.recorder
+    refusing.users = [ZOOM]
+    while len(recorder.tried) < 4:
+        refusing.run(1)
+    assert refusing.service.active is None
+    recorder.error = None  # plugged in again
+    refusing.run(15)
+    assert len(recorder.tried) == 5 and refusing.service.active.mode == "meeting"
+    assert refusing.said.count(NO_MICROPHONE) == 1
+    refusing.hang_up()
+    assert refusing.service.active is None and len(refusing.meetings()) == 1
+
+
+def test_another_reason_is_told_once_too(refusing) -> None:
+    refusing.call(seconds=60)
+    refusing.service.recorder.error = FfmpegMissing()
+    refusing.run(60)
+    refusing.service.recorder.error = REFUSED
+    refusing.run(60)
+    assert refusing.said == [NO_MICROPHONE, FfmpegMissing.title]
+    assert [state["detail"] for state in refusing.shown] == ["Allow microphone", "Install ffmpeg"]
+
+
+def test_an_error_worded_anew_each_time_is_one_reason(refusing) -> None:
+    """ffmpeg's names an address in memory and the file, whose name is the time."""
+
+    recorder = refusing.service.recorder
+    for turn in range(20):
+        recorder.error = AudioError(f"[in#0 @ 0x55d0a{turn:02x}] 2026-12-23_20-{turn}.wav: no")
+        refusing.call(seconds=15)
+    assert len(refusing.said) == 1
+    for word in ("one", "two", "three", "four", "five"):
+        recorder.error = AudioError(word)
+        refusing.run(30)
+    assert len(refusing.said) == callwatch.REASONS_TOLD
+
+
+def test_the_next_call_is_told_again_and_tried_at_once(refusing) -> None:
+    refusing.call(seconds=300)
+    refusing.hang_up(30)
+    before = len(refusing.service.recorder.tried)
+    began = refusing.now
+    refusing.call(seconds=30)
+    assert refusing.said == [NO_MICROPHONE] * 2
+    third = refusing.service.recorder.tried[before + 2]
+    assert third - began <= 20
+
+
+def test_waiting_for_a_dictation_or_an_update_is_silent_and_quick(refusing) -> None:
+    refusing.service.recorder.error = None
+    refusing.ask("start", mode="dictation")
+    refusing.call(seconds=300)
+    refusing.shown.clear()
+    refusing.ask("stop")
+    refusing.settle()
+    refusing.service._held_until = time.monotonic() + 3600  # an update is about to restart it
+    refusing.shown.clear()
+    refusing.run(60)
+    assert refusing.service.active is None
+    assert refusing.shown == [] and "Something went wrong" not in refusing.said
+    refusing.service._held_until = 0.0
+    refusing.run(refusing.service.meeting_watcher.interval)  # the very next look
+    assert refusing.service.active.mode == "meeting"
+
+
+def test_a_recording_that_does_not_stop_is_told_once_and_tried_again(refusing, caplog) -> None:
+    recorder = refusing.service.recorder
+    recorder.error = None
+    refusing.call()
+    recorder.tried.clear()
+    recorder.stuck = OSError("the device is stuck")
+    refusing.hang_up(120)
+    assert refusing.service.active is not None and len(recorder.tried) > 8
+    assert refusing.said.count("Something went wrong") == 1 and _tracebacks(caplog) == 1
+    recorder.stuck = None
+    refusing.run(15)
+    assert refusing.service.active is None and len(refusing.meetings()) == 1
+
+
+@pytest.mark.parametrize(
+    "request_",
+    [
+        {"command": "start", "mode": "dictation", "source": "hotkey"},
+        {"command": "record_note", "mode": "note", "source": "hotkey"},
+        {"command": "record_meeting"},  # the pill's Record
+        {"command": "toggle"},
+    ],
+)
+def test_a_recording_the_user_asked_for_that_cannot_start_shows_on_the_pill(
+    refusing, request_
+) -> None:
+    """With notifications off nothing said so, and they spoke to nobody."""
+
+    for _press in range(2):  # each time: they are waiting for it
+        refusing.service._last_toggle_request = 0.0
+        assert not refusing.service.handle(request_)["ok"]
+    assert refusing.shown == [CANT] * 2 and refusing.said == [NO_MICROPHONE] * 2
 
 
 def test_a_stop_that_waited_does_not_end_the_next_recording(desk, monkeypatch) -> None:

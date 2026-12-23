@@ -118,6 +118,8 @@ names the microphone and offers **Built-in**, which records this one with the co
 (not in a meeting, whose other side is already being recorded). Settings stay as they are.
 If the microphone turns out not to be connected, the system's default one records instead. If it is
 connected and can't be opened, the pill says "Microphone didn't open".
+If a recording you ask for can't start at all, the pill says "Can't record" and what to look at
+("Allow microphone", "Install ffmpeg"), and a notification says it in full.
 
 If you let go of the key in the middle of a word, the recording goes on until the word is over, for
 at most 0.35 seconds. If you had stopped speaking, it ends at once.
@@ -1239,6 +1241,9 @@ every measurement are in [meetings.md](meetings.md).
   Meet") is the same choice in Settings; it is empty until you make it. **Recent calls**, under
   it, says what became of the last ones ("Zoom call at 19:31: offered, not recorded"). That
   list has the apps' names and the times, never a title, and stays on this computer.
+  If Talkies is to record a call by itself and can't (the microphone is unplugged, or not
+  allowed), it tells you once in that call for each reason, and goes on trying, at most about 15
+  seconds apart.
   A browser that records and plays sound for 45 seconds without a title Talkies knows is offered
   as a call too, and never recorded by itself.
   A call that drops and comes back within 5 minutes becomes one meeting when something says it is

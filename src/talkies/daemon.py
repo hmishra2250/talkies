@@ -2348,9 +2348,10 @@ class TalkiesService:
             )
             if self._records_app(mode, event.signal) or (mode == "calendar" and match is not None):
                 # Busy, or a dictation is running: try again on each poll while the call lasts.
+                # After an error too, but further apart (callwatch.Tries).
                 self._auto_start_pending = True
                 self._auto_start()
-                if self._auto_start_pending:
+                if self._auto_start_pending and not self.calls.starts.failures:
                     self.calls.log.decided(app, "waiting", "Talkies was busy")
                 return event
             if active is None:
@@ -2365,6 +2366,7 @@ class TalkiesService:
             if self._detected_recording or tied:
                 LOG.info("Stopping the meeting recording: the %s call ended", app)
                 self._auto_stop_pending = active
+                self.calls.stops.afresh()
                 self._auto_stop()
             else:
                 notify(f"{app} call ended", "Stop the meeting recording to save it.")
@@ -2495,18 +2497,22 @@ class TalkiesService:
             if self.active.mode != "dictation":
                 self._auto_start_pending = False  # the user is already recording it
             return
+        if not self.calls.starts.due():
+            return
         response = self.handle({"command": "record_meeting", "source": "detector"})
         if response.get("ok"):
             self._auto_start_pending = False
         else:
-            LOG.info("Auto-record deferred: %s", response.get("error"))
+            LOG.info("Auto-record deferred: %s", _in_short(response.get("error")))
 
     def _auto_stop(self) -> None:
-        """Stop the recording whose call ended; if Talkies is busy, try again next poll."""
+        """Stop the recording whose call ended; if that fails, try again at a later poll."""
 
         active = self._auto_stop_pending
         if active is None or self.active is not active:  # stopped meanwhile
             self._auto_stop_pending = None
+            return
+        if not self.calls.stops.due():
             return
         response = self.begin(
             {"command": "stop", "source": "detector", "recording": active.capture_id}
@@ -2514,7 +2520,7 @@ class TalkiesService:
         if callable(response) or response.get("ok") or self.active is not active:
             self._auto_stop_pending = None
         else:
-            LOG.info("Auto-stop deferred: %s", response.get("error"))
+            LOG.info("Auto-stop deferred: %s", _in_short(response.get("error")))
 
     # ---- the calendar: meeting names and briefs (off by default; see calendars.py) ----------
 
@@ -8424,6 +8430,7 @@ class TalkiesService:
             if request.get("source") == "hotkey":
                 self._say({"kind": "error", "message": "Talkies is busy", "detail": "Try again"})
             return {"ok": False, "error": BUSY}
+        detector, starts = request.get("source") == "detector", False
         try:
             named = request.get("recording")
             if named and (self.active is None or self.active.capture_id != named):
@@ -8486,7 +8493,7 @@ class TalkiesService:
                     request.get("name") or "?",
                     request.get("source") or "a client",
                 )
-            elif starts:
+            elif starts and not (detector and self.calls.starts.failures):
                 # Which key, menu or client began each recording: one began unexplained.
                 LOG.info(
                     "Recording requested: %s %s from %s%s",
@@ -8497,13 +8504,14 @@ class TalkiesService:
                 )
             if starts and time.monotonic() < self._held_until:
                 doing = "Restarting" if self.restart_requested else "Updating"
-                publish(
-                    {
-                        "kind": "error",
-                        "message": f"{doing} Talkies",
-                        "detail": "Try again in a moment",
-                    }
-                )
+                if not detector:  # which tries again by itself, at each look
+                    publish(
+                        {
+                            "kind": "error",
+                            "message": f"{doing} Talkies",
+                            "detail": "Try again in a moment",
+                        }
+                    )
                 why = "" if self.restart_requested else " for an update"
                 return {"ok": False, "error": f"Talkies is restarting{why}"}
             if command == "start":
@@ -8662,7 +8670,13 @@ class TalkiesService:
                 return {"ok": True, "shutdown": True}
             return {"ok": False, "error": f"Unknown command: {command}"}
         except Exception as exc:
-            return self._failed(command, exc, request)
+            return self._failed(
+                command,
+                exc,
+                request,
+                starting=starts and command != "transform",
+                again=detector,
+            )
         finally:
             if capturing:
                 self._capture_lock.release()
@@ -8670,8 +8684,18 @@ class TalkiesService:
                 self._operator = None
                 self._operation_lock.release()
 
-    def _failed(self, command: str, exc: BaseException, request: dict[str, Any]) -> dict[str, Any]:
-        """What a request that went wrong is answered with, once it is logged and the user told."""
+    def _failed(
+        self,
+        command: str,
+        exc: BaseException,
+        request: dict[str, Any],
+        *,
+        starting: bool = False,
+        again: bool = False,
+    ) -> dict[str, Any]:
+        """What a request that went wrong is answered with, once it is logged and the user told.
+        ``starting``: no recording began, which the pill says too, for somebody who has
+        notifications off. ``again``: detection asked, and will ask again until it works."""
 
         if isinstance(exc, RuntimeError) and str(exc).startswith("Already recording"):
             # A second start while something records (a menu, a shortcut): not a fault.
@@ -8691,10 +8715,22 @@ class TalkiesService:
             return {"ok": False, "error": str(exc)}
         if isinstance(exc, RecordingSavedError):
             return {"ok": False, "error": str(exc)}
+        if again and not self.calls.failed(command, exc):
+            return {"ok": False, "error": str(exc)}  # told already; _auto_start logs a line
         LOG.error("Request failed: %s", command, exc_info=exc)
         title = getattr(exc, "title", "Something went wrong")  # mic.MicrophoneRefused has one
         notify(title, str(exc), urgency="critical")
+        if starting:
+            detail = getattr(exc, "pill", "")
+            self._say({"kind": "error", "message": "Can’t record", "detail": detail})
         return {"ok": False, "error": str(exc)}
+
+
+def _in_short(error: object) -> str:
+    """An error as one line of the log: ffmpeg's can be a page."""
+
+    words = " ".join(str(error or "").split())
+    return words if len(words) <= 160 else words[:159] + "…"
 
 
 def show_window(page: str, dashboard_url: str | None) -> None:
