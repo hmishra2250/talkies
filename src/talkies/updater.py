@@ -30,6 +30,7 @@ window or a terminal, is refused while it lasts (``_only_download``).
 from __future__ import annotations
 
 import contextlib
+import errno
 import hashlib
 import json
 import os
@@ -148,10 +149,14 @@ def _asking(where: Source, why: str) -> Iterator[None]:
         yield
 
 
-@contextlib.contextmanager
-def _fetching(url: str, where: Source, accept: str = "application/octet-stream") -> Iterator[Any]:
+def _must_allow(where: Source, url: str) -> None:
     if not where.allows(url):
         raise Refused(f"{urlsplit(url).hostname or 'That address'} isn’t where Talkies’ files are")
+
+
+@contextlib.contextmanager
+def _fetching(url: str, where: Source, accept: str = "application/octet-stream") -> Iterator[Any]:
+    _must_allow(where, url)
     # "Talkies" and nothing else: no version, system or identifier. GitHub refuses a request
     # with no User-Agent at all.
     request = urllib.request.Request(url, headers={"User-Agent": "Talkies", "Accept": accept})
@@ -428,14 +433,18 @@ def parse_checksums(text: str) -> dict[str, str]:
     return sums
 
 
+def _checksums_of(release: Release) -> Asset:
+    listed = next((item for item in release.assets if item.name == CHECKSUMS), None)
+    if listed is None:
+        raise Refused(f"This release has no {CHECKSUMS}, so a download couldn’t be checked")
+    return listed
+
+
 def expected_checksum(release: Release, asset: Asset, where: Source) -> str:
     """The SHA-256 the release gives for the file, or Refused: without one, or with GitHub and
     the release disagreeing, there is nothing to check the download against."""
 
-    listed = next((item for item in release.assets if item.name == CHECKSUMS), None)
-    if listed is None:
-        raise Refused(f"This release has no {CHECKSUMS}, so a download couldn’t be checked")
-    text = _read(listed.url, where, MAX_CHECKSUM_BYTES, "application/octet-stream")
+    text = _read(_checksums_of(release).url, where, MAX_CHECKSUM_BYTES, "application/octet-stream")
     wanted = parse_checksums(text.decode("utf-8", errors="replace")).get(asset.name)
     if wanted is None:
         raise Refused(f"{CHECKSUMS} doesn’t list {asset.name}, so a download couldn’t be checked")
@@ -473,7 +482,10 @@ def download(
     folder = folder or updates_dir()
     with _not_asked():  # before the lock: with "Never send anything" on, nothing is even made
         outbound.check(_trip(where, "update_download"))
-    # The lock is outside the trip: a refused download asked GitHub nothing, and isn't recorded.
+    # Whatever can fail before GitHub is asked for anything does so outside the trip: the record
+    # would say that something left, and then failed.
+    for each in (_checksums_of(release), asset):
+        _must_allow(where, each.url)
     with _only_download(folder), _asking(where, "update_download"):
         return _fetch(release, asset, where, folder, verify, progress, stopped)
 
@@ -482,14 +494,22 @@ def download(
 def _only_download(folder: Path) -> Iterator[None]:
     """Held from before anything in ``folder`` is cleared until the new file has its name, by one
     download at a time: the window's or a terminal's. Another is refused at once and touches
-    nothing. The lock goes with the process that holds it, however that ends, and its file is
-    beside the folder, so emptying the folder by hand doesn't let a second one in."""
+    nothing. What a Talkies that was killed left there is cleared first. The lock goes with the
+    process that holds it, however that ends, and its file is beside the folder, so emptying the
+    folder by hand doesn't let a second one in."""
 
     with contextlib.ExitStack() as held:
         try:
             held.enter_context(locked_file(folder, wait=False))
+            folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+            for left in folder.glob(".*.part"):
+                left.unlink(missing_ok=True)
+            if not os.access(folder, os.W_OK | os.X_OK):
+                raise PermissionError(errno.EACCES, os.strerror(errno.EACCES))
         except BlockingIOError:
             raise UpdateError("Talkies is already being downloaded") from None
+        except OSError as exc:
+            raise UpdateError(f"Talkies can’t write in {folder}: {exc.strerror or exc}") from None
         yield
 
 
@@ -502,9 +522,6 @@ def _fetch(
     progress: Callable[[int, int], None],
     stopped: Callable[[], bool],
 ) -> Path:
-    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-    for left in folder.glob(".*.part"):  # by a Talkies that was killed: no other is downloading
-        left.unlink(missing_ok=True)
     wanted = expected_checksum(release, asset, where)
     final = folder / asset.name
     if final.is_file() and not final.is_symlink() and _sha256(final) == wanted:

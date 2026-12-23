@@ -193,7 +193,7 @@ function homeActs() {
   }
   const off = S.offline || mode || service.busy ? " disabled" : "";
   const keys = noteKeys();
-  return `<button type="button" class="btn" data-action="mtg-start"${off}>${svg("people")}Record a meeting</button><button type="button" class="btn" data-action="note-start"${off}>${svg("note")}New voice note</button>${keys ? `<span class="keys">${caps(keys, !mac())}</span>` : ""}`;
+  return `<button type="button" class="btn" data-action="mtg-start"${off}>${svg("people")}Record a meeting</button><span class="with-keys"><button type="button" class="btn" data-action="note-start"${off}>${svg("note")}New voice note</button>${keys ? `<span class="keys">${caps(keys, !mac())}</span>` : ""}</span>`;
 }
 
 const HOME_ASK = `<form class="askq" data-form="home-ask"><input class="field" name="question" data-input="ask-meetings" maxlength="500" placeholder="Ask your meetings a question" aria-label="Ask your meetings a question" autocomplete="off" spellcheck="true"><button type="submit" class="btn">Ask</button></form>`;
@@ -228,7 +228,7 @@ function homeMemory() {
   const from = (item) => `${esc(item.title)}, ${esc(day(item.created_at))}`;
   const teach = (title, text, action = "") => `<div class="sh"><h2>${title}</h2></div><div class="grp teach"><p>${text}</p>${action}</div>`;
   if (!data.latest) {
-    return teach("From your meetings", `Record a meeting, and what was decided and who does what are listed here. ${mac() ? "Talkies" : "It"} also offers to record when a call starts.`);
+    return teach("From your meetings", `Record a meeting, and what was decided and who does what are listed here. Talkies also offers to record when a call starts.`);
   }
   if (!data.written) {
     const last = data.latest;
