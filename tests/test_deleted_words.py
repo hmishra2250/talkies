@@ -3,6 +3,7 @@ of them, since a query would only show that SQLite doesn't find it."""
 
 from __future__ import annotations
 
+import gc
 import random
 import re
 import sqlite3
@@ -82,7 +83,7 @@ def test_an_item_deleted_in_history_leaves_no_word_in_the_files(
         _save(store, item)
     row = _save(store, 7, mode=mode, count=count)
     _save(store, 8)
-    store.search("mark", limit=50)  # the folded copy is made
+    store.search(query="mark", limit=50)  # the folded copy is made
     assert len(_of(_marks(store), 7)) == 5
     _delete(store, row)
     assert not _of(_marks(store), 7)
@@ -110,9 +111,9 @@ def test_what_is_emptied_or_replaced_is_gone_from_the_files(
     store: TranscriptStore, change: Callable, gone: str
 ) -> None:
     rows = [_save(store, item, count=300) for item in range(1, 6)]
-    store.search("mark", limit=50)
+    store.search(query="mark", limit=50)
     change(store, rows[2])
-    store.search("mark", limit=50)
+    store.search(query="mark", limit=50)
     left = _of(_marks(store), 3)
     assert f"mark3x{gone}y" not in left and len(left) == 4
 
@@ -163,7 +164,7 @@ def test_everything_deleted_leaves_nothing(store: TranscriptStore) -> None:
         _save(store, item, mode=pick.choice(["dictation", "note", "meeting"]), count=count)
         for item, count in enumerate((pick.choice([3, 40, 900]) for _ in range(120)), start=1)
     ]
-    store.search("mark", limit=200)
+    store.search(query="mark", limit=200)
     assert len(_marks(store)) == 120 * 5
     pick.shuffle(rows)
     for row in rows:
@@ -195,7 +196,7 @@ def test_no_mix_of_changes_leaves_an_old_word(store: TranscriptStore, seed: int)
             else:
                 store.update_metadata(row, {"notes": words})
         if pick.random() < 0.2:
-            store.search("mark", limit=5)
+            store.search(query="mark", limit=5)
     with store._connect() as connection:
         held = " ".join(
             str(value)
@@ -208,18 +209,23 @@ def test_no_mix_of_changes_leaves_an_old_word(store: TranscriptStore, seed: int)
     assert held <= _marks(store)
 
 
-def test_nor_does_the_log_of_a_history_someone_set_to_keep_one(store: TranscriptStore) -> None:
-    """Talkies keeps no write-ahead log. A tool that opened the history may have turned one on,
-    and that stays on: SQLite empties the log and deletes it as the last connection closes,
-    which with Talkies is at the end of each change."""
+def test_a_log_another_program_turned_on_is_turned_off_with_what_it_holds(tmp_path: Path) -> None:
+    """Talkies keeps no write-ahead log, where a deleted word would stay until SQLite empties it.
+    Once turned on, by a tool that opened the history, one stays on."""
 
-    with sqlite3.connect(store.database) as connection:
-        assert connection.execute("PRAGMA journal_mode = WAL").fetchone() == ("wal",)
-    connection.close()
+    store = TranscriptStore(tmp_path / "history.sqlite3")
+    tool = sqlite3.connect(store.database)
+    assert tool.execute("PRAGMA journal_mode = WAL").fetchone() == ("wal",)
     rows = [_save(store, item, count=700) for item in range(1, 4)]
+    TranscriptStore(store.database)  # the tool has it open: it stays on, and Talkies starts
+    assert tool.execute("PRAGMA journal_mode").fetchone() == ("wal",)
+    tool.close()
+    gc.collect()  # Talkies was started again
+
+    store = TranscriptStore(store.database)
+    assert [path.name for path in tmp_path.iterdir()] == [store.database.name]
     _delete(store, rows[1])
     assert not _of(_marks(store), 2) and len(_marks(store)) == 10
-    assert [path.name for path in store.database.parent.iterdir()] == [store.database.name]
 
 
 def test_no_journal_stays_after_a_change(store: TranscriptStore) -> None:
