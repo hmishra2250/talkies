@@ -440,10 +440,13 @@ def test_quit_part_way_it_harms_nothing(old: Path, moment: str) -> None:
     elif not _size(journal):
         pytest.skip("it was over before the process was")
     store = TranscriptStore(old)
-    assert _rows(old) == before and [path.name for path in old.parent.iterdir()] == [old.name]
+    assert _rows(old) == before
     assert store.has_remains == (moment != "copying it over the old one") == bool(_deleted(store))
     _save(store, 92)
     assert _of(_marks(store), 92) and _of(_marks(store), 2)
+    # A journal cut off before its first sync, when the history hasn't been touched yet, is none
+    # to SQLite: it goes with the next change, not with the opening.
+    assert [path.name for path in old.parent.iterdir()] == [old.name]
 
 
 def test_talkies_ends_it_when_it_ends(monkeypatch) -> None:

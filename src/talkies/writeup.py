@@ -159,10 +159,14 @@ FOREIGN_SERVER = (
     "The local model server on port {port} isn't yours: another account on this computer runs "
     "it, so Talkies won't send it your words. Start Ollama, LM Studio or llama.cpp yourself"
 )
+UNKNOWN_SERVER = (
+    "Talkies couldn't tell whose the local model server on port {port} is, as this computer is too "
+    "busy to say, so it sent nothing. Try again in a moment"
+)
 
 
 class ForeignServerError(ValueError):
-    """A loopback model server that another account runs (port_owner)."""
+    """A loopback model server that another account runs, or may (port_owner)."""
 
 
 def _fetch_json(request: Request, timeout: float) -> Any:
@@ -199,7 +203,11 @@ def _fetch_json(request: Request, timeout: float) -> Any:
         if expired.is_set():
             hang_up()  # the deadline passed while it connected
         peer, port = connection.sock.getpeername()[:2]
-        if not port_owner.owned_by_me(port, peer):
+        try:
+            mine = port_owner.owned_by_me(port, peer, max(timeout, 3.0))
+        except port_owner.CannotTellError as exc:
+            raise ForeignServerError(UNKNOWN_SERVER.format(port=port)) from exc
+        if not mine:
             raise ForeignServerError(FOREIGN_SERVER.format(port=port))
         target = parts.path + (f"?{parts.query}" if parts.query else "")
         headers = {"Host": parts.netloc, **dict(request.header_items())}

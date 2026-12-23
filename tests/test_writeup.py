@@ -295,7 +295,9 @@ def test_a_local_server_another_account_runs_is_refused(monkeypatch) -> None:
     model = _Model()
     seen: list[tuple[int, str]] = []
     monkeypatch.setattr(
-        writeup.port_owner, "owned_by_me", lambda port, peer: seen.append((port, peer)) and False
+        writeup.port_owner,
+        "owned_by_me",
+        lambda port, peer, _t: seen.append((port, peer)) and False,
     )
     try:
         with pytest.raises(ValueError, match="another account"):
@@ -308,8 +310,29 @@ def test_a_local_server_another_account_runs_is_refused(monkeypatch) -> None:
         monkeypatch.setattr(writeup, "LOCAL_SERVERS", (("Ollama", model.url),))
         with pytest.raises(ValueError, match="another account"):
             writeup.find_model()
-        monkeypatch.setattr(writeup.port_owner, "owned_by_me", lambda port, peer: True)
+        monkeypatch.setattr(writeup.port_owner, "owned_by_me", lambda *_: True)
         assert writeup.find_model() == LocalModel("Ollama", model.url, "m")
+    finally:
+        model.stop()
+
+
+def test_a_busy_computer_does_not_make_the_users_own_server_another_accounts(monkeypatch) -> None:
+    """On an overloaded Mac the look at whose server it is took over three seconds, and the
+    write-up failed with "another account on this computer runs it"."""
+
+    from talkies import writeup
+
+    def cannot_tell(*_args) -> bool:
+        raise writeup.port_owner.CannotTellError("timed out")
+
+    model = _Model()
+    monkeypatch.setattr(writeup.port_owner, "owned_by_me", cannot_tell)
+    try:
+        with pytest.raises(ValueError, match="too busy to say, so it sent nothing"):
+            writeup.chat(LocalModel("Custom", model.url, "m"), "system", "the transcript")
+        monkeypatch.setattr(writeup, "LOCAL_SERVERS", (("Ollama", model.url),))
+        with pytest.raises(ValueError, match="too busy"):
+            writeup.find_model()
     finally:
         model.stop()
 
@@ -335,7 +358,7 @@ def test_a_local_server_is_hung_up_on_at_the_deadline(monkeypatch) -> None:
     from talkies import writeup
 
     # Whose server it is takes a program to ask, slower than this deadline on a busy computer.
-    monkeypatch.setattr(writeup.port_owner, "owned_by_me", lambda _port, _peer: True)
+    monkeypatch.setattr(writeup.port_owner, "owned_by_me", lambda *_: True)
     model = _Model(body=b'{"data": [{"id": "' + b"m" * 200 + b'"}]}', trickle=True)
     try:
         started = time.monotonic()
@@ -358,9 +381,7 @@ def test_nothing_is_sent_once_the_deadline_passed_while_asking_whose_server_it_i
     with socket.create_server(("127.0.0.1", 0)) as server:
         server.settimeout(5)
         port = server.getsockname()[1]
-        monkeypatch.setattr(
-            writeup.port_owner, "owned_by_me", lambda _port, _peer: time.sleep(0.3) or True
-        )
+        monkeypatch.setattr(writeup.port_owner, "owned_by_me", lambda *_: time.sleep(0.3) or True)
         request = Request(f"http://127.0.0.1:{port}/v1/chat", data=b"the private transcript")
         with pytest.raises(TimeoutError):
             writeup._fetch_json(request, 0.1)
