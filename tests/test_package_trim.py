@@ -159,6 +159,13 @@ def test_a_package_does_not_name_the_machine_it_was_built_on(tmp_path) -> None:
     look = 'names_build_machine "$2" /nowhere /Users/someone'
     before = bash(look)
     assert before.returncode == 0 and set(before.stdout.split()) == {str(built), str(note)}
+    many = [tmp_path / f"more/{number}.txt" for number in range(400)]
+    many[0].parent.mkdir()
+    for path in many:
+        path.write_text(home)
+    several = bash(look)
+    assert several.returncode == 0 and len(several.stdout.split()) == 5
+    shutil.rmtree(many[0].parent)
     assert bash('forget_build_machine "$2/python" /opt/talkies/python').returncode == 0
     after = (
         '{"BINDIR": "/opt/talkies/python/bin", "LDFLAGS": "-L/opt/talkies/python/lib -L/opt/lib"}'

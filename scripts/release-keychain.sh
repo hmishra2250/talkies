@@ -34,6 +34,7 @@ printf '%s' "$CERTIFICATE" | base64 --decode > "$certificate"
   # codesign alone may use the key without asking (not every program: never -A).
   security import "$certificate" -k "$KEYCHAIN" -f pkcs12 -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign
   security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$KEYCHAIN"
+  # shellcheck disable=SC2046  # one argument for each keychain already listed
   security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
   xcrun notarytool store-credentials talkies-notary --apple-id "$APPLE_ID" \
     --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" --keychain "$KEYCHAIN"
