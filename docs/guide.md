@@ -184,12 +184,13 @@ has a question: whether to use names from the folder the project is in ("Use nam
 You can allow the folder, that project only, or neither. Until then Talkies only looks whether there
 is a repository, and reads no names. Projects in Documents, Desktop or Downloads are never asked
 about; add such a folder by hand on the same page. What an allowed folder gives is the names git
-tracks: files, folders, branches, and the packages listed in `package.json`,
-`pyproject.toml`, `Cargo.toml` or `requirements.txt`. **Those, and names inside the code**, chosen
-for a folder on the same page, is a second step: Talkies then opens the source files too, for the
-names of functions, classes and variables. Ignored files, links, `.env` and files that look as if
-they hold a secret are never opened. The names stay on this computer, one private file for each
-project, until you press **Delete them** or take the folder back.
+tracks: files, folders, branches, and the packages listed in `package.json`, `pyproject.toml`,
+`Cargo.toml` or `requirements.txt`. **Those, and names inside the code**, chosen for a folder on the
+same page, is a second step: Talkies then opens the source files too, for the names of functions,
+classes and variables. Ignored files, links, `.env` and files that look as if they hold a secret are
+never opened. The names stay on this computer, one private file for each project, until you press
+**Delete them** or take the folder back. Dictations already made keep the names they were written
+with, also when you transcribe them again.
 
 A phrase becomes a name only when it was clearly said as one (its ending, or a word such as "file",
 "component" or "function" beside it, or letters that make no English) and the project spells it one
@@ -697,16 +698,19 @@ as nothing, or the import says what it couldn't read; look at the examples befor
   you've changed since stays, and so does a transcript you've worked on: corrected, titled, put in
   a folder, given notes, written up, made private, or changed in any other way. Talkies says how
   many stay, and deleting those is a separate choice (`--undo --worked-on`) that can't be undone.
-  A mode you've changed, or given a shortcut or an app, stays too.
+  A mode you've changed, given a shortcut or an app, or made your default stays too.
 - **Modes are off by default.** Superwhisper's plain dictation and your own prompts become
   [modes](#modes) here, with no shortcut, and none is your default. Nothing is sent until you use
   one; its prompt is then run by the model under [Edit text with](#who-edits-text), and with
   Claude Code or Codex that means your words leave the computer. The apps a mode switches on in
   are a second choice, made with the modes (`--also modes,apps`): an app that has a mode here
   keeps it, and apps aren't added later to a mode already brought over. A prompt of more than
-  4,000 characters is listed as staying behind, not cut. Superwhisper's own kinds, such as Message
-  and Email, bring only a formal or casual tone: their prompts aren't in its files. Scripts, API
-  keys, a prompt's examples, translating to English and switching by website never come over.
+  4,000 characters is listed as staying behind, not cut. Superwhisper can also send a prompt the
+  selected text, the clipboard and the app in front. Talkies gives it only what you said, so the
+  preview names the prompts that use them; they come over unchanged. Superwhisper's own kinds,
+  such as Message and Email, bring only a formal or casual tone, as a style for each of their
+  apps, which Settings, **Style by app** then lists: their prompts aren't in its files. Scripts,
+  API keys, a prompt's examples, translating to English and switching by website never come over.
 - **Recordings are off by default**: they can take many gigabytes. They follow Settings,
   Recordings, so a dictation's audio older than Talkies would keep isn't copied. Choose them with
   the transcripts: audio isn't added later to a transcript already here.
@@ -1114,6 +1118,12 @@ every measurement are in [meetings.md](meetings.md).
   - Ask in English, Hindi or Hinglish, whichever the meeting was in. Names such as `C++`, `node.js`
     and `APP-341` are searched as written, case and accents are ignored ("Elodie" finds Élodie), and
     common other words for a thing are tried too.
+  - **Finds answers by meaning** (Settings › Meetings, off by default) also finds lines that share
+    no word with the question. It downloads a model once, when you press the button (207 MB, from
+    Hugging Face), then reads the last 90 days of your meetings on this computer, in the
+    background and only on mains power: about two minutes of processor time for an hour of talk.
+    Older meetings are found by their words alone, unless you turn on **Reads older meetings too**;
+    the page says which are not read yet. Turning it off deletes what it kept of them.
   - Private meetings are never searched, read or sent. With a local model nothing leaves the
     computer; with Claude Code or Codex the lines, with their meetings' titles and dates, go to
     Anthropic or OpenAI. As many of the best excerpts are sent as fit the model's window, 40,000
@@ -1629,6 +1639,8 @@ Useful defaults:
 | `behavior.live_speakers` | `false` | With `separate_speakers` and Nemotron, labels the call's speakers during the meeting too |
 | `behavior.speaker_separation` | `"auto"` | How: `"auto"` (Nemotron once downloaded, else classic), `"nemotron"`, or `"classic"` (pyannote segmentation and clustering) |
 | `behavior.remember_voices` | `true` | Recognises people on the call you named in earlier meetings |
+| `behavior.search_by_meaning` | `false` | Ask your meetings also finds lines by what they mean, once its model is downloaded in Settings (EmbeddingGemma 2, 207 MB; see [Meetings](#meetings)) |
+| `behavior.search_by_meaning_older` | `false` | Reads meetings from before the last 90 days for that too. Otherwise they are found by their words alone |
 | `behavior.separate_channels` | `false` | Transcribes your microphone and the call each by itself (see [Meetings](#meetings)) |
 | `behavior.calendar_names` | `false` | Names meetings after the calendar event under way, and offers its invitees as speaker names |
 | `behavior.calendar_source` | `"system"` | `"system"` (Calendar on macOS, GNOME Calendar on Linux) or `"ics"` |
