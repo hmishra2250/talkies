@@ -613,6 +613,7 @@ class Bridge:
     ready: bool = False
     pending: str | None = None
     toasts: list[str] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)  # toasts that stay until they are dismissed
     loads: int = 0
 
     def open(self, base: str | None, page: str | None) -> None:
@@ -682,11 +683,11 @@ class Bridge:
         # A toast arrives on its own ({toast}, as window.swift reads it): it says nothing about
         # the page, so its absent title and back must not reset the sub-page's heading.
         if "toast" in body:
-            toast = body.get("toast")
+            toast, tone = body.get("toast"), "ok"
             if isinstance(toast, dict):
-                toast = toast.get("text")
+                toast, tone = toast.get("text"), toast.get("tone")
             if _text(toast):
-                self.toasts.append(str(toast))
+                (self.errors if tone == "error" else self.toasts).append(str(toast))
                 self.changed()
             return
         self.ready = True
@@ -1298,6 +1299,7 @@ def _application():  # noqa: C901 - the window is one piece of UI
             self.web.set_zoom_level(self.size)
 
             self.toasts = Adw.ToastOverlay()
+            self.error: Adw.Toast | None = None
             self.split = Adw.NavigationSplitView(
                 min_sidebar_width=250, max_sidebar_width=250, sidebar_width_fraction=0.25
             )
@@ -1443,8 +1445,26 @@ def _application():  # noqa: C901 - the window is one piece of UI
             self.detail.set_label(status.detail)
             self.detail.set_visible(bool(status.detail))
             while bridge.toasts:
-                self.toasts.add_toast(Adw.Toast(title=bridge.toasts.pop(0)))
+                self.say(bridge.toasts.pop(0))
+            while bridge.errors:
+                self.say(bridge.errors.pop(0), error=True)
             self.restyle()
+
+        def say(self, text: str, error: bool = False) -> None:
+            """A message at the foot of the window. An error, often the only word on a setting
+            that went back, stays until it is dismissed or another message takes its place."""
+
+            if self.error:
+                self.error.dismiss()
+                self.error = None
+            toast = Adw.Toast(title=text, use_markup=False)
+            if error:
+                toast.set_timeout(0)
+                toast.set_priority(Adw.ToastPriority.HIGH)
+                self.error = toast
+                if hasattr(self, "announce"):  # GTK 4.14: read out wherever the focus is
+                    self.announce(text, Gtk.AccessibleAnnouncementPriority.HIGH)
+            self.toasts.add_toast(toast)
 
         def resize_text(self, step: int) -> None:
             self.size = next_text_size(self.size, step)
@@ -1497,10 +1517,9 @@ def _application():  # noqa: C901 - the window is one piece of UI
             def saved(file, result) -> None:
                 try:
                     file.replace_contents_finish(result)
-                    message = f"Saved {file.get_basename()}"
+                    self.say(f"Saved {file.get_basename()}")
                 except GLib.Error as exc:
-                    message = exc.message
-                self.toasts.add_toast(Adw.Toast(title=message, use_markup=False))
+                    self.say(exc.message, error=True)
 
             def chosen(dialog, result) -> None:
                 try:
@@ -1548,7 +1567,7 @@ def _application():  # noqa: C901 - the window is one piece of UI
                 try:
                     launcher.launch_finish(result)
                 except GLib.Error:
-                    self.toasts.add_toast(Adw.Toast(title="Couldn’t open the link"))
+                    self.say("Couldn’t open the link", error=True)
 
             Gtk.UriLauncher(uri=uri).launch(self, None, done)
 
@@ -1614,7 +1633,7 @@ def _application():  # noqa: C901 - the window is one piece of UI
             except Exception:
                 # No way to ask: keep the window and its typing, and let the next close ask again.
                 self.asking = False
-                self.toasts.add_toast(Adw.Toast(title="Not closed: changes aren’t saved"))
+                self.say("Not closed: changes aren’t saved", error=True)
                 raise
 
         def confirm_discard(self) -> None:
@@ -1646,7 +1665,7 @@ def _application():  # noqa: C901 - the window is one piece of UI
 
             def then(unsaved: bool) -> None:
                 if unsaved:
-                    self.toasts.add_toast(Adw.Toast(title="Not closed: changes aren’t saved"))
+                    self.say("Not closed: changes aren’t saved", error=True)
                 else:
                     self.close_now()
 

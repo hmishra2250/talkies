@@ -235,6 +235,12 @@ def test_the_windows_text_can_be_bigger() -> None:
         assert f".keyboardShortcut({key}, modifiers: .command)" in source
 
 
+def test_errors_are_read_out_and_stay() -> None:
+    source = macos_window._source().decode()
+    assert ".announcementRequested" in source and "guard !next.error else { return }" in source
+    assert "toast.error ? Color.white" not in source  # 2.0:1 on the dark theme's coral
+
+
 def test_the_pages_errors_reach_the_windows_log() -> None:
     # A page that fails in WebKit alone showed nothing anywhere; its errors now reach the log.
     source = macos_window._source().decode()

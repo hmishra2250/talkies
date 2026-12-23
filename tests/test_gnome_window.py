@@ -436,6 +436,14 @@ def test_a_toast_on_its_own_keeps_the_sub_page_and_its_back_button() -> None:
     assert scripts == [] and waiting.pending == "notes" and not waiting.ready
 
 
+def test_an_error_is_told_apart_from_what_passes() -> None:
+    # It is shown until it is dismissed: the only word on a setting that went back.
+    bridge, _, _ = make_bridge()
+    bridge.receive({"toast": {"text": "Couldn’t save that", "tone": "error"}})
+    bridge.receive({"toast": {"text": "Copied", "tone": "ok"}})
+    assert bridge.errors == ["Couldn’t save that"] and bridge.toasts == ["Copied"]
+
+
 def test_the_page_loads_only_once_the_address_answers_as_talkies() -> None:
     asked: list[tuple[str, object]] = []
     loads: list[str] = []

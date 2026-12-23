@@ -320,6 +320,36 @@ return out;
     assert "aria-live" not in lines and 'aria-live="polite"' in said
 
 
+def test_an_error_stays_until_it_is_dismissed_or_replaced(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        """
+const attributes = {};
+nodes.toast.setAttribute = (name, value) => { attributes[name] = value; };
+const shown = () => !nodes.toast.hidden && nodes.toast.textContent;
+window.webkit = undefined; // in a browser
+showToast("Couldn’t save that", "error");
+const said = { ...attributes };
+await H.advance(60000);
+const later = shown();
+nodes.toast.listeners.click.forEach((callback) => callback({ target: { closest: () => ({}) } }));
+const dismissed = shown();
+showToast("Couldn’t save that", "error");
+showToast("Saved");
+const replaced = [shown(), attributes.role];
+await H.advance(3000);
+return { said, later, dismissed, replaced, gone: shown() };
+""",
+    )
+    assert result == {
+        "said": {"role": "alert", "aria-live": "assertive"},
+        "later": "Couldn’t save that",
+        "dismissed": False,
+        "replaced": ["Saved", "status"],
+        "gone": False,
+    }
+
+
 def test_a_click_reaches_its_button_before_what_waited_is_drawn(tmp_path: Path) -> None:
     result = run_page(
         tmp_path,

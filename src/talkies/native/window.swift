@@ -64,6 +64,7 @@ enum Ink {
     static let ready = dynamic(0x2F7A57, 0x6FCB9C)
     static let aqua = Color(nsColor: NSColor(srgbRed: 0x85 / 255, green: 0xCE / 255, blue: 0xD1 / 255, alpha: 1))
     static let warning = dynamic(0xA8392A, 0xFF9C8A)
+    static let onWarning = dynamic(0xFFFFFF, 0x182324)  // text on it: 6.4:1 and 7.9:1
 }
 let accent = Ink.accent
 
@@ -458,13 +459,26 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
 
     private var toastTimer: Timer?
 
+    // An error stays until it is dismissed or another message takes its place: it is often the
+    // only word on a setting that went back. Either is said by VoiceOver, wherever its cursor is.
     func show(_ next: Toast) {
         toast = next
         toastTimer?.invalidate()
-        toastTimer = Timer.scheduledTimer(withTimeInterval: next.error ? 4.2 : 2.4, repeats: false) {
+        let level: NSAccessibilityPriorityLevel = next.error ? .high : .medium
+        NSAccessibility.post(
+            element: (web.window ?? NSApp.mainWindow ?? NSApp!) as Any,
+            notification: .announcementRequested,
+            userInfo: [.announcement: next.text, .priority: level.rawValue])
+        guard !next.error else { return }
+        toastTimer = Timer.scheduledTimer(withTimeInterval: 2.4, repeats: false) {
             [weak self] _ in
             Task { @MainActor in self?.toast = nil }
         }
+    }
+
+    func dismissToast() {
+        toastTimer?.invalidate()
+        toast = nil
     }
 
     // ⌘+ and ⌘−, a step at a time; 0 goes back to the size it came with.
@@ -473,7 +487,7 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
         UserDefaults.standard.set(next, forKey: TextSize.key)
         textSize = next
         web.pageZoom = next
-        show(Toast(text: "Text at \(Int((next * 100).rounded()))%"))
+        if toast?.error != true { show(Toast(text: "Text at \(Int((next * 100).rounded()))%")) }
     }
 
     // The sidebar folded away (a narrow window): the page takes the narrow gutters. The page
@@ -887,7 +901,7 @@ struct RootView: View {
             .navigationSplitViewColumnWidth(min: side, ideal: side, max: max(280, side))
         } detail: {
             PageView(web: bridge.web)
-                .overlay(alignment: .bottom) { ToastView(toast: bridge.toast) }
+                .overlay(alignment: .bottom) { ToastView(toast: bridge.toast, dismiss: bridge.dismissToast) }
                 .navigationTitle(bridge.title)
                 .toolbar {
                     PageToolbar(
@@ -1000,29 +1014,49 @@ struct GlassWindow: ViewModifier {
     }
 }
 
-// A toast: what just happened ("Copied"), at the foot of the page, gone after a moment.
+// A toast: what just happened ("Copied"), at the foot of the page, gone after a moment. An error
+// waits to be dismissed, with its button or ⌘. (Cancel, on a Mac).
 struct ToastView: View {
     let toast: Toast?
+    let dismiss: () -> Void
+    @Environment(\.textSize) private var size
 
     var body: some View {
         ZStack {
             if let toast {
-                Text(toast.text)
-                    .font(Typeface.font(13, weight: 500))
-                    .foregroundStyle(toast.error ? Color.white : Ink.primary)
-                    .padding(.horizontal, 16)
-                    .frame(height: 34)
-                    .background(
-                        toast.error ? AnyShapeStyle(Ink.warning) : AnyShapeStyle(.regularMaterial),
-                        in: Capsule())
-                    .shadow(color: .black.opacity(0.18), radius: 12, y: 6)
-                    .transition(.opacity)
-                    .accessibilityAddTraits(.updatesFrequently)
+                HStack(spacing: 10) {
+                    Text(toast.text)
+                        .font(Typeface.font(13 * size, weight: 500))
+                        .fixedSize(horizontal: false, vertical: true)
+                    if toast.error {
+                        Button(action: dismiss) {
+                            Image(systemName: "xmark").font(.system(size: 11 * size, weight: .semibold))
+                                .frame(width: 22 * size, height: 22 * size)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .keyboardShortcut(".", modifiers: .command)
+                        .help("Dismiss (⌘.)")
+                        .accessibilityLabel("Dismiss")
+                    }
+                }
+                .foregroundStyle(toast.error ? Ink.onWarning : Ink.primary)
+                .padding(.leading, 16)
+                .padding(.trailing, toast.error ? 8 : 16)
+                .padding(.vertical, 6)
+                .frame(minHeight: 34)
+                .background(
+                    toast.error ? AnyShapeStyle(Ink.warning) : AnyShapeStyle(.regularMaterial),
+                    in: RoundedRectangle(cornerRadius: 17, style: .continuous))
+                .shadow(color: .black.opacity(0.18), radius: 12, y: 6)
+                .transition(.opacity)
             }
         }
+        .frame(maxWidth: 560 * size)
+        .padding(.horizontal, 24)
         .padding(.bottom, 28)
         .animation(.easeOut(duration: 0.2), value: toast)
-        .allowsHitTesting(false)
+        .allowsHitTesting(toast?.error == true)
     }
 }
 

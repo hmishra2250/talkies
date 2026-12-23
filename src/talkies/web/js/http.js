@@ -9,13 +9,19 @@ function showToast(text, tone = "ok") {
   window.clearTimeout(toastTimer);
   nodes.toast.hidden = false;
   nodes.toast.dataset.tone = tone;
+  // An error stays until it is dismissed or another message takes its place, and is said at once.
+  const failed = tone === "error";
+  nodes.toast.setAttribute("role", failed ? "alert" : "status");
+  nodes.toast.setAttribute("aria-live", failed ? "assertive" : "polite");
   nodes.toast.textContent = text;
+  if (failed) nodes.toast.insertAdjacentHTML?.("beforeend", `<button type="button" aria-label="Dismiss" title="Dismiss">${svg("x")}</button>`);
   nodes.toast.style.animation = "none";
   void nodes.toast.offsetWidth;
   nodes.toast.style.animation = "";
+  if (failed) return;
   toastTimer = window.setTimeout(() => {
     nodes.toast.hidden = true;
-  }, tone === "ok" ? 2400 : 4200);
+  }, 2400);
 }
 
 async function getJson(path) {

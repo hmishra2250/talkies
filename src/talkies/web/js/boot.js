@@ -29,6 +29,9 @@ function boot() {
   nodes.page.addEventListener("keydown", onKey);
   nodes.page.addEventListener("change", onChange);
   nodes.banner.addEventListener("click", onClick);
+  nodes.toast.addEventListener("click", (event) => {
+    if (event.target.closest("button")) nodes.toast.hidden = true;
+  });
   listenForFiles();
   watchTyping();
   window.addEventListener("hashchange", () => {

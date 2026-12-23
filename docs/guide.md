@@ -86,6 +86,8 @@ where it was.
   Home and End to either end. A screen reader says the time.
 - **While a meeting is transcribed live**, the live panel's page gives a screen reader each new line
   once.
+- **An error** stays until you dismiss it (⌘. on a Mac) or another message takes its place, and is
+  read out.
 - **Bigger text:** ⌘ and + or − on a Mac (Ctrl on Linux), up to 200%, and with 0 back to normal.
   Both windows keep the size. On a Mac the toolbar's title and search stay as they are.
 
