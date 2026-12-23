@@ -371,11 +371,10 @@ def watch_edits(
 
     def stopper() -> None:
         stop.wait(limit)
-        try:
-            process.stdin.write("stop\n")
-            process.stdin.flush()
-        except (OSError, ValueError):
-            pass
+        # Which stops the helper. A line written to one that has ended would stay in the pipe, and
+        # Python would complain of it in the log.
+        with contextlib.suppress(OSError, ValueError):
+            process.stdin.close()
         try:  # a helper stuck in AT-SPI ends here, and so does the loop reading it
             process.wait(timeout=5)
         except subprocess.TimeoutExpired:
