@@ -33,6 +33,9 @@ VOICE_NOTES_APP = "Voice notes"
 SCHEMA_VERSION = 2
 MAX_FOLDER_NAME = 60
 MAX_FOLDER_RULE = 100
+# What tells whether an item's text was changed: a correction sets edited_at. When it was made too:
+# the number of an item deleted for good can be given to a new one.
+TEXT_COLUMNS = ("text", "raw_text", "edited_at", "created_at")
 SEARCH_SEPARATOR = "\x1f"  # between a row's folded text and raw text in search_text
 
 
@@ -1239,29 +1242,43 @@ class TranscriptStore:
         text: str,
         raw_text: str,
         metadata: dict[str, object],
-        status: str,
+        status: str | None,
         note_path: Path | None,
         keep: tuple[str, ...] = (),
+        was: dict[str, object] | None = None,
+        edited_at: str | None = None,
     ) -> dict[str, object] | None:
         """A new transcription of a recording. ``keep``: metadata the user made (notes,
-        Private...), taken from the row as it is now, not as it was when transcribing began."""
+        Private...), taken from the row as it is now, not as it was when transcribing began.
+        ``status``: None leaves it as it is now. ``was``: the row as it was when transcribing
+        began; if it has been discarded, its text changed or its recording deleted since, nothing
+        is saved (None).
+        ``edited_at``: when the user corrected this text, for one that is put back."""
 
-        if status not in {"saved", "pasted", "cancelled", "failed"}:
+        if status not in {None, "saved", "pasted", "cancelled", "failed"}:
             raise ValueError(f"Unknown transcript status: {status}")
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             row = connection.execute(
-                "SELECT metadata_json FROM transcripts WHERE id = ?", (transcript_id,)
+                f"SELECT metadata_json, status, audio_path, {', '.join(TEXT_COLUMNS)} "
+                "FROM transcripts WHERE id = ?",
+                (transcript_id,),
             ).fetchone()
             if row is None:
+                return None
+            if was is not None and (
+                (row[1] == "cancelled" and was["status"] != "cancelled")
+                or (was["audio_path"] and not row[2])
+                or tuple(row[3:]) != tuple(was[key] for key in TEXT_COLUMNS)
+            ):
                 return None
             current = json.loads(row[0] or "{}")
             metadata = {key: value for key, value in metadata.items() if key not in keep}
             metadata.update({key: current[key] for key in keep if key in current})
             result = connection.execute(
                 """UPDATE transcripts
-                   SET text = ?, raw_text = ?, metadata_json = ?, status = ?,
-                       note_path = COALESCE(?, note_path), edited_at = NULL
+                   SET text = ?, raw_text = ?, metadata_json = ?, status = COALESCE(?, status),
+                       note_path = COALESCE(?, note_path), edited_at = ?
                    WHERE id = ?""",
                 (
                     text,
@@ -1269,6 +1286,7 @@ class TranscriptStore:
                     json.dumps(metadata, sort_keys=True),
                     status,
                     str(note_path) if note_path else None,
+                    edited_at,
                     transcript_id,
                 ),
             )

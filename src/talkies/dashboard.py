@@ -23,6 +23,7 @@ from urllib.parse import parse_qs, urlparse
 
 from . import (
     cleanup,
+    earlier_text,
     exports,
     files,
     gnome_window,
@@ -74,6 +75,8 @@ MAX_BODY_BYTES = 64_000
 MAX_NOTES_BODY_BYTES = 700_000
 VALID_STATUSES = {"pasted", "saved", "cancelled", "failed"}
 VALID_MODES = {"dictation", "note", "meeting"}
+# What ends a transcript's path, POSTed: transcribed again, or the text before that put back.
+RETRY_COMMANDS = {"/retry": "retry_transcript", "/put-back": "put_back_transcript"}
 # The Meeting page's actions: POST path -> daemon command.
 MEETING_COMMANDS = {
     "/api/meeting/start": "record_meeting",
@@ -856,12 +859,24 @@ class _DashboardContext:
             )
         return response
 
-    def retry(self, transcript_id: int, model: str | None = None) -> dict[str, object]:
+    def retry(
+        self, command: str, transcript_id: int, payload: dict[str, object]
+    ) -> dict[str, object]:
+        """Transcribe a recording again (``command`` retry_transcript), or put back the text from
+        before that (put_back_transcript); the item as it is then."""
+
         if not hasattr(self.target, "handle"):
             raise DashboardError(HTTPStatus.NOT_IMPLEMENTED, "Retry requires the Talkies service")
-        request: dict[str, object] = {"command": "retry_transcript", "transcript_id": transcript_id}
-        if model:
-            request["model"] = model
+        request: dict[str, object] = {"command": command, "transcript_id": transcript_id}
+        if command == "retry_transcript":
+            for key in ("model", "mode", "sends_to"):
+                if payload.get(key):
+                    request[key] = str(payload[key])
+        if payload.get("shown"):
+            request["shown"] = str(payload["shown"])
+        for key in ("replace_corrected", "as_spoken"):
+            if payload.get(key) is True:
+                request[key] = True
         response = self.target.handle(request)
         if not isinstance(response, dict):
             raise DashboardError(
@@ -876,6 +891,9 @@ class _DashboardContext:
         item = self.get(transcript_id)
         if response.get("note_error"):
             item["note_error"] = str(response["note_error"])
+        for key in ("unchanged", "as_spoken"):  # why nothing changed, and what else there is
+            if response.get(key):
+                item[key] = response[key]
         return item
 
     def update_replacement(self, phrase: str, replacement: str | None) -> dict[str, object]:
@@ -1279,12 +1297,13 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                         request[key] = payload[key]
                 self._send_json(self.server.context.command(request))
                 return
-            if parsed.path.endswith("/retry"):
-                transcript_id = self._transcript_id(parsed.path.removesuffix("/retry"))
-                model = self._read_json().get("model") if self._has_body() else None
-                item = self.server.context.retry(transcript_id, str(model) if model else None)
-                self._send_json({"ok": True, "item": item})
-                return
+            for end, command in RETRY_COMMANDS.items():
+                if parsed.path.endswith(end):
+                    transcript_id = self._transcript_id(parsed.path.removesuffix(end))
+                    payload = self._read_json() if self._has_body() else {}
+                    item = self.server.context.retry(command, transcript_id, payload)
+                    self._send_json({"ok": True, "item": item})
+                    return
             if parsed.path.endswith("/transform"):
                 transcript_id = self._transcript_id(parsed.path.removesuffix("/transform"))
                 action = str(self._read_json().get("action") or "")
@@ -1628,6 +1647,12 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
             key = self._transcript_id(path.removesuffix("/export"))
             self._send_json(context.export(key, _first(query, "format") or "txt"))
             return
+        if path.startswith("/api/transcripts/") and path.endswith("/again"):
+            key = self._transcript_id(path.removesuffix("/again"))
+            self._send_json(
+                context.service_call({"command": "again_choices", "transcript_id": key})
+            )
+            return
         if path.startswith("/api/transcripts/") and path.endswith("/audio"):
             self._serve_audio(context.audio_path(self._transcript_id(path.removesuffix("/audio"))))
             return
@@ -1757,13 +1782,15 @@ def _bounded_int(value: str, *, default: int, lower: int, upper: int) -> int:
 
 
 def _for_window(metadata: dict[str, object]) -> dict[str, object]:
-    """Metadata without what the window never shows (word times and voiceprints), its lines
-    marked where the recording was paused."""
+    """Metadata without what the window never shows (word times, voiceprints, the text a new
+    transcription replaced), its lines marked where the recording was paused."""
 
     segments, voices = metadata.get("segments"), metadata.get("voices")
-    if not isinstance(segments, list) and not isinstance(voices, dict):
+    if not isinstance(segments, list) and not isinstance(voices, dict) and "before" not in metadata:
         return metadata
     out = dict(metadata)
+    if "before" in metadata:
+        out["before"] = earlier_text.for_window(metadata["before"])
     if isinstance(segments, list):
         lines = [
             {k: v for k, v in s.items() if k != "words"} if isinstance(s, dict) else s
@@ -1802,6 +1829,7 @@ def _normalise_transcript(row: dict[str, object]) -> dict[str, object]:
         "app_name": str(row["app_name"]) if row.get("app_name") else None,
         "raw_text": str(row["raw_text"]) if row.get("raw_text") else None,
         "edited": bool(row.get("edited_at")),
+        "shown": earlier_text.shown(row),  # comes back with a button that replaces the text
         # Its write-up was made from a transcript corrected since (notefile.summary_is_stale).
         "summary_stale": notefile.summary_is_stale(row),
         "folder_id": int(row["folder_id"]) if row.get("folder_id") is not None else None,

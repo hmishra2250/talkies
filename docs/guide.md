@@ -14,6 +14,7 @@ The full reference behind the [README](../README.md). Each section stands on its
 - [Coming from another app](#coming-from-another-app)
 - [Cancel, undo and corrections](#cancel-undo-and-corrections)
 - [Hindi and Hinglish](#hindi-and-hinglish)
+- [Transcribe again](#transcribe-again)
 - [Compare models and benchmark your voice](#compare-models-and-benchmark-your-voice)
 - [Meetings](#meetings)
 - [macOS](#macos)
@@ -141,11 +142,12 @@ transcribed, and Talkies records. The texts are finished one after another and p
 order you spoke them, each into the app in front when it is ready. While you speak the pill shows
 your recording; if an earlier one fails (its audio is in History), or words of it may be missing,
 it says so for a moment.
-Everything else (Command Mode, transforms, Undo, **Transcribe again**, a change in Settings) has to
-wait until the last one is done: until then Talkies says it is busy. A change that only keeps more
-on your computer never waits: **Never send anything** on, or editing and meeting notes no longer by
-Claude Code or Codex. It counts for the words being finished too, if they haven't left yet; what is
-being sent is stopped.
+Everything else (Command Mode, transforms, Undo, a change in Settings) has to wait until the last
+one is done: until then Talkies says it is busy. **Transcribe again** and a file you added wait by
+themselves: they let your dictations go first, and go on when the last one is pasted. A change that
+only keeps more on your computer never waits: **Never send anything** on, or editing and meeting
+notes no longer by Claude Code or Codex. It counts for the words being finished too, if they
+haven't left yet; what is being sent is stopped.
 
 On Linux, a text that is ready while you hold the talk key is pasted when you let go, if that key
 is a modifier such as Right Ctrl: pasting presses Ctrl+V, which the held key would change.
@@ -588,8 +590,9 @@ while you speak works in every mode: the mode cleans your words, then the transf
 in place of the mode's own rewrite. A mode's own rewrite takes the place of
 [Rewrite by app](#rewrite-by-app), and Exact uses neither.
 
-History says which mode a dictation was made in when it wasn't Everyday, and **Transcribe again**
-uses that mode again, even if you have removed it since. Voice notes and meetings have no mode.
+History says which mode a dictation was made in when it wasn't Everyday, and
+[**Transcribe again**](#transcribe-again) starts on that mode, even if you have removed it since.
+Voice notes and meetings have no mode.
 
 Your own modes, and where the built-in ones apply, are in `config.toml`, one line each:
 
@@ -791,6 +794,9 @@ its sound is kept or not as **Settings → Meetings** says for meetings.
   asks for at most 25 seconds of sound at once (12 where the model is slow), and for none from
   the moment you start to dictate until your words are pasted. While a meeting or voice note
   records, files take at most half of the time.
+- **One language.** A Whisper that is left to hear which language is spoken decides it once for a
+  file, where speech is first heard. In a file with two languages, the other may come out
+  translated or wrong.
 - **Limits.** A file can be 4 GB and six hours long. The whole file has to arrive before it is
   read, on a disk that keeps 1 GB free; the copy is deleted once its sound has been taken out
   (115 MB an hour). For a larger video, export only its sound first.
@@ -1055,12 +1061,46 @@ English, are not run on a dictation with Devanagari in it, since a word said twi
 grammar in Hindi ("धीरे धीरे"). The Linux build is unit-tested; the measurements above are from
 a Mac.
 
+## Transcribe again
+
+A dictation or a voice note in History whose recording was kept has **Transcribe again**: Talkies
+hears the recording anew, with the speech model you use now. For a dictation, choose beside the
+button which mode it is written in; it starts on the one it was made in. This is how you get the
+exact words of a dictation that was tidied, or the tidy version of one made in Exact. Only the text
+in History changes (and the transcript in a voice note's file). Nothing is pasted, no key is
+pressed and no app is touched. Private and discarded items don't have the button.
+
+- **The text before is kept.** **Put it back** restores it, with its mode and your corrections, and
+  then the new one can be put back in turn. However many modes you try, the text kept is the one
+  from before the first try, or the last one you corrected yourself.
+- **Your own corrections** are replaced only after you confirm it on the page. If you correct or
+  discard the item while it is being transcribed, it stays as you left it. It also stays if its
+  recording is deleted meanwhile, because the time you keep dictations for is over.
+- **Rewrites run as when you dictate:** the mode's own, the one for the app, or the transform whose
+  shortcut you held, with the same check that the result is still what you said. The page says who
+  does it before you press the button, and the company your words go to if that is Claude Code or
+  Codex. With **Never send anything** on, nothing is sent.
+- **If the rewrite can't run,** or its result is held back, you get your words as spoken, and
+  History says why. If the text you have now is itself a rewrite, it stays, and **Use the words as
+  spoken** is a second button. If you cancel the rewrite, nothing changes.
+- **Dictation comes first.** The recording goes to the model in pieces of at most 25 seconds, and
+  none while you dictate, so the talk key records at once.
+- **One language,** as for [a file](#in-the-window), if a Whisper is left to hear which one you
+  speak. What is transcribed while you speak can change language as you do, so a long recording in
+  two languages may have been better the first time.
+
+A recording that failed has **Retry transcription** instead. An answer you gave to a coding agent
+can be transcribed again too, without a choice of mode and never rewritten; what the agent was
+given doesn't change.
+
 ## Compare models and benchmark your voice
 
 **Compare Models** in History runs a kept recording through another installed speech model
 (Parakeet v3, Whisper small.en, large-v3-turbo... whatever `talkies download-model` has fetched)
 and shows its text beside what was written, differences marked. **Use This Version** saves it;
-otherwise nothing changes. The second model loads beside the first, on its own thread, so
+otherwise nothing changes. The text before is kept with the item, and **Put it back** brings it
+back (for a dictation or a voice note, not a meeting). A text you corrected is replaced only after
+you confirm it. The second model loads beside the first, on its own thread, so
 dictation keeps working, and it is let go after a minute and a half unused.
 
 Corrected transcripts with retained audio can become benchmark pairs:

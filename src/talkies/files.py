@@ -10,13 +10,7 @@ A file goes through these states, one file at a time after the first:
     voices        it is in History; the people speaking are being told apart
     done          or ``failed``, with why
 
-The speech model is shared with dictation, and dictation comes first. A model works on one
-piece of audio at a time, so what matters is never to have more than one piece in front of a
-dictation: each piece is asked for by itself, and none is asked for from the moment a dictation
-starts until its words are pasted. The most a dictation can wait is what was left of one piece
-when its key went down, and that passes while the user speaks. While a meeting or a voice note
-records, whose live transcript needs the model every few seconds, files take at most half of
-the time.
+The speech model is shared with dictation, and dictation comes first: model_turns.py.
 
 Nothing is kept of a file that is cancelled or fails, nor of one under way when Talkies stops:
 the user has it, and can add it again.
@@ -33,15 +27,17 @@ import shutil
 import threading
 import time
 from collections.abc import Callable
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any, BinaryIO
 
-from . import decode, speech_model
+from . import decode, model_turns, speech_model
 from .config import data_dir
 from .live import LiveTranscript, format_segments, speech_finder
 from .store import write_note
+from .transcriber import in_language
 
 LOG = logging.getLogger(__name__)
 
@@ -64,8 +60,6 @@ PIECE_SECONDS = (10.0, 12.0)  # (enough for a piece, the most)
 LONG_PIECE_SECONDS = (20.0, 25.0)
 SLOW_SECONDS = 1.5
 READ_SECONDS = 60.0  # read from the WAV at a time
-TURN_SECONDS = 0.05  # how often a file looks whether it may go on
-REST_MAX_SECONDS = 10.0
 ESTIMATE_AFTER_SECONDS = 2.0  # measured for this long before a time left is given
 
 WORKING = ("receiving", "waiting", "reading", "transcribing", "saving", "voices")
@@ -354,28 +348,15 @@ class FileJobs:
 
     # ---- taking turns with recordings ----------------------------------------------------------
 
-    def turn(self, job: Job, last: float) -> float:
-        """Wait until a file may ask the model for a piece; how long that was. ``last`` is how
-        long the last piece took."""
+    def turn(self, job: Job) -> AbstractContextManager[float]:
+        """Have the model for one piece of a file, once it may; how long that took to come."""
 
-        service = self.service
-        began = time.monotonic()
-        rest_until = began + min(last, REST_MAX_SECONDS)
-        while True:
+        def check() -> None:
             job.check()
             if self._closed:
                 raise _Cancelled
-            active = service.active
-            # Words already spoken come first: a recording being ended, or waiting for its turn.
-            spoken = service._ending or service._finishing
-            if active is not None and active.mode in ("meeting", "note"):
-                rested = active.pauses.since is not None or time.monotonic() >= rest_until
-                if not spoken and rested:
-                    break
-            elif active is None and not spoken and not service._operation_lock.locked():
-                break
-            time.sleep(TURN_SECONDS)
-        return time.monotonic() - began
+
+        return self.service.model_turns.turn(check)
 
     def measured(self, speed: float) -> None:
         self._speed = speed
@@ -412,7 +393,7 @@ class _Transcript(LiveTranscript):
         self.jobs, self.job = jobs, job
         self.waited = 0.0
         self._began = 0.0
-        self._last = 0.0  # how long the last piece took, without the waiting
+        self.language: tuple[str, float] | None = None  # heard, where that is left to the model
         engine, _notice = self.engine()
         careful = getattr(engine, "transcribe_words", None) is not None
         super().__init__(
@@ -437,8 +418,11 @@ class _Transcript(LiveTranscript):
         engine, _notice = self.engine()
         load = getattr(engine, "load", None)
         if load is not None and not getattr(engine, "loaded", True):
-            self._wait()
-            load()  # before the clock starts: a slow start says nothing about the rest
+            with self.jobs.turn(self.job):
+                load()  # before the clock starts: a slow start says nothing about the rest
+        self.language = model_turns.one_language(
+            engine, model_turns.stretches(self.path), lambda: self.jobs.turn(self.job)
+        )
         began = time.monotonic()
         self._began = began
         while self.unread():
@@ -457,33 +441,34 @@ class _Transcript(LiveTranscript):
         if done and took >= ESTIMATE_AFTER_SECONDS:
             self.job.eta = max(0.0, total - done) * took / done
 
-    def _wait(self) -> None:
-        self.waited += self.jobs.turn(self.job, self._last)
-
     def _transcribe_chunk(self, chunk: Any, start: float) -> None:
         waited, clock = self.waited, time.monotonic()
         super()._transcribe_chunk(chunk, start)
-        self._last = time.monotonic() - clock - (self.waited - waited)
-        quick = self._last * LONG_PIECE_SECONDS[1] / max(len(chunk) / self.rate, 1.0)
+        took = time.monotonic() - clock - (self.waited - waited)
+        quick = took * LONG_PIECE_SECONDS[1] / max(len(chunk) / self.rate, 1.0)
         length = LONG_PIECE_SECONDS if quick <= SLOW_SECONDS else PIECE_SECONDS
         self.chunk_seconds, self.max_chunk_seconds = length
         self.jobs.service._last_model_activity = time.monotonic()
         self._estimate()
 
-    def _hear(self, mono: Any) -> list[tuple[Any, ...]]:
-        self._wait()
-        engine, _notice = self.engine()
-        words = getattr(engine, "transcribe_words", None)
-        return (words or engine.transcribe_samples)(mono)
+    def _hear(self, mono: Any, *, careful: bool = False) -> list[tuple[Any, ...]]:
+        with self.jobs.turn(self.job) as waited:
+            self.waited += waited
+            engine, _notice = self.engine()
+            if self.language and model_turns.hears_the_language(engine):  # as Settings are now
+                return in_language(engine, self.language[0]).transcribe_samples(mono)
+            words = getattr(engine, "transcribe_words", None)
+            if words is None:
+                return [] if careful else engine.transcribe_samples(mono)
+            return words(mono, careful=True) if careful else words(mono)
 
     def _hear_again(self, mono: Any) -> list[tuple[Any, ...]]:
-        self._wait()
-        engine, _notice = self.engine()
-        words = getattr(engine, "transcribe_words", None)
-        return words(mono, careful=True) if words else []
+        return self._hear(mono, careful=True)
 
     def _speech_in(self, mono: Any, rate: int) -> list[tuple[float, float]]:
-        return speech_finder(self.engine()[0])(mono, rate)
+        with self.jobs.turn(self.job) as waited:  # it may be the model's process that is asked
+            self.waited += waited
+            return speech_finder(self.engine()[0])(mono, rate)
 
 
 # ---- the service's part ----------------------------------------------------------------------
@@ -496,6 +481,7 @@ def _keep(
     was said, with the user's dictionary applied and nothing reformatted."""
 
     engine, notice = transcript.engine()
+    spoken = transcript.language[0] if transcript.language else None
     heard = [segment.as_dict() for segment in transcript.segments()]
     segments = service._clean_segments(heard)
     raw_text = " ".join(str(segment["text"]) for segment in heard)
@@ -516,7 +502,7 @@ def _keep(
         "segments": segments,
         "model": model,
         "backend": getattr(engine, "backend", ""),
-        "language": service.config.transcription.language,
+        "language": spoken or service.config.transcription.language,
         "timing": {"transcribe": round(took, 1)},
         **({"model_notice": notice} if notice else {}),
         # Kept only until the voices are told apart: a restart meanwhile deletes it.
