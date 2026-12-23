@@ -1,4 +1,5 @@
 import os
+import threading
 import time
 from pathlib import Path
 
@@ -187,6 +188,60 @@ def test_a_recording_still_opening_is_abandoned_at_once(tmp_path, monkeypatch) -
     recorder.abandon()  # nothing to do, and no error
     recorder.start(path)  # the same recorder, and the same file, on another microphone
     recorder.abandon()
+
+
+def _slow_ffmpeg(tmp_path, monkeypatch, on_interrupt: str) -> Path:
+    path = _stuck_ffmpeg(tmp_path, monkeypatch, records=True)
+    program = tmp_path / "bin" / "ffmpeg"
+    program.write_text(program.read_text().replace("trap '' INT", on_interrupt))
+    return path
+
+
+def _recorded(path: Path) -> None:
+    end = time.monotonic() + 10
+    while time.monotonic() < end and not (path.exists() and path.stat().st_size == 40000):
+        time.sleep(0.01)
+
+
+def test_a_stop_waits_for_ffmpeg_and_not_a_moment_longer(tmp_path, monkeypatch) -> None:
+    # Popen.wait(timeout) looks again ever less often, up to 50 ms after the end each time.
+    path = _slow_ffmpeg(tmp_path, monkeypatch, "trap 'exit 0' INT")
+    recorder = AudioRecorder(AudioConfig())
+    recorder.start(path)
+    _recorded(path)
+    process = recorder.process
+    waits = []
+    wait = process.wait
+    monkeypatch.setattr(process, "wait", lambda timeout=None: waits.append(timeout) or wait())
+    assert recorder.stop() == path
+    assert waits == [None]
+    for thread in threading.enumerate():
+        if thread.name == "talkies-ffmpeg-stop":
+            thread.join(2)  # told at once that ffmpeg has ended, not after its 10 seconds
+            assert not thread.is_alive()
+
+
+def test_an_ffmpeg_that_will_not_stop_is_ended_and_its_sound_kept(tmp_path, monkeypatch) -> None:
+    path = _stuck_ffmpeg(tmp_path, monkeypatch, records=True)
+    monkeypatch.setattr(audio, "STOP_SECONDS", 0.2)
+    recorder = AudioRecorder(AudioConfig())
+    recorder.start(path)
+    _recorded(path)
+    process = recorder.process
+    began = time.monotonic()
+    assert recorder.stop() == path and path.stat().st_size == 40000
+    assert 0.2 <= time.monotonic() - began < 2
+    assert process.returncode != 0
+
+
+def test_a_dictation_asks_pulseaudio_for_small_pieces_and_a_meeting_does_not() -> None:
+    config = AudioConfig(microphone="mic")
+    dictation = recording_command(Path("voice.wav"), config, macos=False)
+    at = dictation.index("-fragment_size")
+    assert dictation[at : at + 6] == ["-fragment_size", "3840", "-f", "pulse", "-i", "mic"]
+    meeting = recording_command(Path("call.wav"), config, True, "speakers.monitor", macos=False)
+    assert "-fragment_size" not in meeting
+    assert "-fragment_size" not in recording_command(Path("voice.wav"), config, macos=True)
 
 
 def test_the_built_in_microphone_is_found_among_others() -> None:
