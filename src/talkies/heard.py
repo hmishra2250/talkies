@@ -35,9 +35,8 @@ LOUD = 0.01
 # "no", "a", "up") from five synthetic voices lasted 0.07 s or more in every room and at every
 # level tried, most clicks 0.06 or less. A longer click only costs a transcription.
 CLICK = 0.06
-SPOKEN = (
-    0.05  # the level a recording is brought to for the voice detector, which misses quiet words
-)
+# The voice detector misses quiet words, so a recording is brought to this level for it.
+SPOKEN = 0.05
 QUIET_RATIO = 0.06  # quiet, in a dictation: below this share of the loud parts of the speech
 
 
