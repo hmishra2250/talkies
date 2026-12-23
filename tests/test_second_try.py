@@ -142,7 +142,9 @@ def test_speech_no_way_finds_words_in_is_kept_and_reported(tmp_path, monkeypatch
 
 def test_a_silent_recording_is_not_said_to_hold_speech(tmp_path, monkeypatch) -> None:
     engine = Skips(lambda seconds: seconds == 4.5)
-    instance, finished, _states = _dictate(tmp_path, monkeypatch, engine, silence(4))
+    # The hiss of a microphone: nothing but zeros is one that hadn't opened yet (hearing.py).
+    hiss = np.random.default_rng(1).normal(0, 0.0005, 4 * RATE).astype(np.float32)
+    instance, finished, _states = _dictate(tmp_path, monkeypatch, engine, hiss)
     row = instance.store.get(finished["transcript_id"])
     assert json.loads(row["metadata_json"])["error"] == "No speech recognized"
     assert engine.given == []

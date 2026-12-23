@@ -80,12 +80,17 @@ def test_the_user_s_dictionary_is_asked(tmp_path, monkeypatch) -> None:
     from types import SimpleNamespace
 
     from talkies.live import Segment
+    from talkies.pauses import Pauses
 
     instance = service(tmp_path, monkeypatch)
     said = [Segment(0.0, 1.0, "It is green."), Segment(1.0, 2.0, "npm works.")]
     live = SimpleNamespace(finish=lambda: said, healthy=True, seams=[1])
     active = SimpleNamespace(
-        live=live, mode="dictation", transcriber=None, started_at=daemon.datetime.now().astimezone()
+        live=live,
+        mode="dictation",
+        transcriber=None,
+        started_at=daemon.datetime.now().astimezone(),
+        pauses=Pauses(),
     )
     assert instance._finish_live(active)[0] == "It is green npm works."
     instance.config.replacements["n p m"] = "npm"

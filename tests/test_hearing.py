@@ -212,7 +212,7 @@ def test_a_microphone_found_missing_late_gives_way_to_the_systems(talkies) -> No
     assert eventually(lambda: said(talkies)[-1] == "Opening the microphone")
     default = ("Using the system default microphone", "headset isn’t connected")
     assert eventually(lambda: default in talkies.notices)  # told just after it is opened
-    talkies.recorder.hear(sound(0.05))
+    talkies.recorder.hear(sound(0.3))  # long enough for a word
     assert eventually(lambda: said(talkies)[-1] == "Listening")
     assert talkies.active.path == path and talkies.config.audio.microphone == "headset"
     assert talkies.handle({"command": "stop"})["text"]
