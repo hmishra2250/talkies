@@ -108,6 +108,8 @@ def test_every_setting_in_every_section_is_in_the_window() -> None:
     [
         ("paste_where", "ask"),
         ("paste_where", "return"),
+        ("look_over", "always"),
+        ("look_over", "off"),
         ("app_aliases", "editor = Visual Studio Code, chat = Slack"),
         ("readable_terminals", True),
         ("fit_cursor", True),

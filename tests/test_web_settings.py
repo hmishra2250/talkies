@@ -101,7 +101,7 @@ option copy_while_talking|option cpu_threads
 option device|option dictation_audio_retention_days|option dictation_text|option file_mentions
 option fit_cursor|option hold_hotkey|option keep_dictation_audio|option keep_meeting_audio
 option keep_note_audio|option learn_from_edits|option live_speakers|option live_transcription
-option live_words|option max_dictation_minutes|option mcp_allow_changes|option mcp_ask_by_voice
+option live_words|option look_over|option max_dictation_minutes|option mcp_allow_changes|option mcp_ask_by_voice
 option meeting_audio_retention_days|option meeting_detection|option model_idle_timeout_seconds
 option never_send|option note_audio_retention_days|option note_key|option offline
 option open_live_panel|option other_sound|option paste|option paste_where
