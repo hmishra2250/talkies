@@ -12,7 +12,7 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-from . import brief, meeting_recall, retention
+from . import brief, meeting_recall, retention, window_proof
 from .platform import IS_MACOS
 
 # What the page asks for: path -> daemon command.
@@ -35,6 +35,8 @@ WRITES = {
     "/api/retention": ("set_retention", ("preset", "setting", "days", "confirmed")),
     # An action item on Home, ticked or not: {"meeting_id", "text", "done"}.
     "/api/home/action": ("tick_action", ("meeting_id", "text", "done")),
+    # The to-do list as text, to paste elsewhere: the open ones, or {"done": true}.
+    "/api/todos/copy": ("copy_todos", ("done",)),
 }
 ENDS_WITHIN_SECONDS = 60.0  # longer than Talkies takes to let go of everything
 RECORDING = "Talkies is recording or transcribing: restart it when that’s done"
@@ -157,7 +159,7 @@ def _home_recall(service: Any, _request: dict[str, Any]) -> dict[str, Any]:
 def _home_todos(service: Any, _request: dict[str, Any]) -> dict[str, Any]:
     since = meeting_recall.period()
     items = meeting_recall.todos(service.store.written_since(since), since=since)
-    return {"ok": True, "items": items, "days": meeting_recall.RECENT_DAYS}
+    return {"ok": True, "items": window_proof.grouped(items), "days": meeting_recall.RECENT_DAYS}
 
 
 def _tick_action(service: Any, request: dict[str, Any]) -> dict[str, Any]:
@@ -192,6 +194,8 @@ COMMANDS: dict[str, Callable[[Any, dict[str, Any]], dict[str, Any]]] = {
     "home_recall": _home_recall,
     "home_todos": _home_todos,
     "tick_action": _tick_action,
+    "proofs": window_proof.proofs,
+    "copy_todos": window_proof.copy_todos,
 }
 
 

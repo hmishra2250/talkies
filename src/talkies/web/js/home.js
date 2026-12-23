@@ -221,7 +221,7 @@ function homeMemory() {
   const more = `<button type="button" class="link" data-page-link="todos">${data.open_actions > actions.length ? `${fmt(actions.length)} of ${fmt(data.open_actions)}, show all` : "Show all"}</button>`;
   const todo = actions.map((item, i) => todoItem(item, i, "home-tick")).join("");
   const decided = decisions
-    .map((item) => `<li class="mem"><button type="button" class="mem-b" ${meetingLink(item)}><span class="say">${esc(item.text)}</span><span class="app-n">${saidIn(item)}</span></button></li>`)
+    .map((item) => `<li class="mem">${memLine(item, item.text)}</li>`)
     .join("");
   return `<div class="two memory"><div><div class="sh"><h2>Still to do</h2>${more}</div>${todo ? `<ul class="grp">${todo}</ul>` : `<div class="grp"><p class="empty">Nothing is left open from the meetings of ${inDays(data.days)}.</p></div>`}</div>
     <div><div class="sh"><h2>Decided</h2></div>${decided ? `<ul class="grp">${decided}</ul>` : `<div class="grp"><p class="empty">No decisions in the write-ups of ${inDays(data.days)}.</p></div>`}</div></div>`;
@@ -253,6 +253,7 @@ function homeWords() {
 async function loadRecall() {
   try {
     S.recall = await getJson("/api/home");
+    loadProofs([...(S.recall.actions || []), ...(S.recall.decisions || [])].map((item) => item.meeting_id), { again: true });
   } catch {
     S.recall = null;
   }

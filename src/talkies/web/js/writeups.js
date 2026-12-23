@@ -34,26 +34,31 @@ function localNotes() {
   return Boolean(S.notesModel && !S.notesModel.cloud);
 }
 
-/* A little Markdown, for write-ups: headings, bold, bullets and checklists. Escaped first. */
-function markdown(text) {
+/* A little Markdown, for write-ups: headings, bold, bullets and checklists. Escaped first.
+   ``unit``: draws the words of a line in its own way (proof.js), with what goes under them. */
+function markdown(text, unit = null) {
   const inline = (line) => esc(line).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>");
   const out = [];
   let list = false;
-  for (const raw of String(text || "").split("\n")) {
+  for (const [at, raw] of String(text || "").split("\n").entries()) {
     const line = raw.trimEnd().replace(/^_(.+)_$/, "$1");
     const item = line.match(/^\s*[-*] (?:\[( |x|X)\] )?(.*)$/);
     if (item) {
       if (!list) out.push("<ul>");
       list = true;
       const box = item[1] === undefined ? "" : `<span class="box${item[1] === " " ? "" : " on"}"></span>`;
-      out.push(`<li${box ? ' class="todo"' : ""}>${box}${inline(item[2])}</li>`);
+      const own = unit?.(at, item[2], inline);
+      out.push(`<li${box ? ' class="todo"' : ""}>${box}${own ? `<div class="pf-in">${own.words}${own.card}</div>` : inline(item[2])}</li>`);
       continue;
     }
     if (list) out.push("</ul>");
     list = false;
     const heading = line.match(/^#{1,6} (.*)$/);
     if (heading) out.push(`<h4>${inline(heading[1])}</h4>`);
-    else if (line.trim()) out.push(`<p>${inline(line)}</p>`);
+    else if (line.trim()) {
+      const own = unit?.(at, line, inline);
+      out.push(own ? `<p>${own.words}</p>${own.card}` : `<p>${inline(line)}</p>`);
+    }
   }
   if (list) out.push("</ul>");
   return out.join("");

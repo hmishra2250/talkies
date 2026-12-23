@@ -33,6 +33,7 @@ function boot() {
     if (event.target.closest("button")) nodes.toast.hidden = true;
   });
   listenForFiles();
+  listenForPassages();
   watchTyping();
   window.addEventListener("hashchange", () => {
     if (takeKey()) {

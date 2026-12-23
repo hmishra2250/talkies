@@ -16,6 +16,10 @@ async function onClick(event) {
     await moveAction(action, target);
     return;
   }
+  if (PROOF_ACTIONS[action]) {
+    await PROOF_ACTIONS[action](target);
+    return;
+  }
   const item = S.hist.items.find((candidate) => candidate.id === S.sel);
   switch (action) {
     case "reconnect":
@@ -59,9 +63,6 @@ async function onClick(event) {
       break;
     case "reading-back":
       goBack();
-      break;
-    case "todo-whose":
-      showTodos({ mine: target.dataset.value === "mine" });
       break;
     case "todo-state":
       showTodos({ done: target.dataset.value === "done" });
@@ -943,7 +944,7 @@ async function onSubmit(event) {
 }
 
 function onKey(event) {
-  if (rowKey(event) || seekKey(event)) return;
+  if (proofKey(event) || rowKey(event) || seekKey(event)) return;
   if (event.target.dataset.input !== "draft") return;
   const item = S.hist.items.find((candidate) => candidate.id === S.sel);
   if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {

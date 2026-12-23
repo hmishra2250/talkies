@@ -16,9 +16,9 @@ const S = {
   insightDays: 30,
   recent: null, // Home's last dictations
   recall: null, // Home's decisions and open action items from meetings (/api/home)
-  // All of them (todos.js): { text, done, whose, meeting_id, title, created_at, turned }, and
-  // which are shown.
-  todos: { items: null, days: 0, mine: true, done: false },
+  // All of them (todos.js): { text, say, done, whose, group, older, meeting_id, title, created_at,
+  // turned }, and which are shown: the open or the done ones, and the older ones of which groups.
+  todos: { items: null, days: 0, done: false, unfolded: {} },
   // Setting up (setup.js): what the service says, and which step is open. setupOpen: opened again
   // from Settings, whatever the service says.
   setup: undefined,

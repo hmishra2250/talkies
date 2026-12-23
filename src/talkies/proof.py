@@ -1216,6 +1216,13 @@ def of_meeting(row: dict[str, Any]) -> list[Written]:
 def for_window(row: dict[str, Any]) -> dict[str, Any]:
     """A meeting's lines as the page draws them (proof.js)."""
 
+    segments = row_metadata(row).get("segments")
+    timed = [
+        (one["start"], one["end"])
+        for one in (segments if isinstance(segments, list) else [])
+        if isinstance(one, dict)
+        and all(isinstance(one.get(key), int | float) for key in ("start", "end"))
+    ]
     return {
         "id": int(row.get("id") or 0),
         "lines": [
@@ -1224,17 +1231,26 @@ def for_window(row: dict[str, Any]) -> dict[str, Any]:
                 "raw": one.raw,
                 **({"item": one.item} if one.item else {}),
                 "sure": one.proof.sure,
-                "places": [_shown(place) for place in one.proof.places],
+                "places": [_shown(place, timed) for place in one.proof.places],
             }
             for one in of_meeting(row)
         ],
     }
 
 
-def _shown(place: Place) -> dict[str, Any]:
+def _shown(place: Place, segments: list[tuple[float, float]]) -> dict[str, Any]:
+    start, end = place.start, place.end
+    # The whole of the segments it is in: the transcript can only be marked by those.
+    in_them = [
+        one
+        for one in segments
+        if start is not None and end is not None and one[0] < end and start < one[1]
+    ]
     return {
-        "start": place.start,
-        "end": place.end,
+        "start": start,
+        "end": end,
+        "from": min((one[0] for one in in_them), default=start),
+        "to": max((one[1] for one in in_them), default=end),
         "speaker": place.speaker,
         "turns": [
             {"speaker": turn.speaker, "start": turn.start, "end": turn.end, "text": turn.text}
