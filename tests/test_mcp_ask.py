@@ -184,7 +184,18 @@ def test_turned_off_while_it_waits_ends_it() -> None:
     assert result["isError"] and len(daemon.requests) == 3
 
 
-@pytest.mark.parametrize("question", [None, "", "  ", 7, "x" * (questions.QUESTION_CHARS + 1)])
+def test_a_long_question_is_cut_and_the_agent_told_what_was_seen() -> None:
+    daemon = Daemon(state("answered", answer="keep both"))
+    result = ask(server(daemon), "Rename the column, or keep both? " * 20)
+    shown = daemon.requests[0]["question"]
+    assert len(shown) <= questions.QUESTION_CHARS and shown.endswith("…")
+    assert "keep both" in said(result) and f"saw only: “{shown}”" in said(result)
+    assert result["structuredContent"]["question"] == shown
+    short = ask(server(Daemon(state("answered", answer="yes"))), "  Keep\n both? ")
+    assert "saw only" not in said(short)
+
+
+@pytest.mark.parametrize("question", [None, "", "  ", 7, "\u202e"])
 def test_a_question_that_cannot_be_shown_is_refused_here(question) -> None:
     daemon = Daemon()
     assert ask(server(daemon), question)["isError"] and daemon.requests == []

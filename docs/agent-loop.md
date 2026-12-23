@@ -80,9 +80,9 @@ Good to know:
   there was no answer, and the question goes. Codex drops any tool after 60 seconds. If you are
   speaking when the time is up, it waits a few seconds more. A cancelled or empty recording is "no
   answer" too.
-- **One question at a time**, up to 200 characters. The question is the agent's text, perhaps
-  influenced by a page it read, so it is always shown with the agent's name and is never read
-  aloud.
+- **One question at a time**, cut at 200 characters. The question is the agent's text, perhaps
+  influenced by a page it read. So it is shown as plain text, always with the name the agent's app
+  gave when it connected, and Talkies never reads it aloud.
 - **Every word counts.** "Press enter" and spoken edits such as "scratch that" stay in the answer
   as you said them, and no local model rewrites it.
 - **Where it goes.** The answer becomes part of your conversation with that agent, so it goes to

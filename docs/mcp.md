@@ -29,7 +29,7 @@ prompts that put the meeting into the chat with a request such as "catch me up" 
 | `list_folders` | Your folders, with how many items are in each and any title rule. |
 | `rename_speaker` `{speaker, name, id?}` | Only when changes are on. Names a speaker, given as the transcript labels them ("Speaker 2", "Them", a name) or by voice id (`them-2`). |
 | `add_note` `{text, id?}` | Only when changes are on. Adds text at the end of a meeting's typed notes. |
-| `ask_user_by_voice` `{question}` | Only when asking is on. Shows the user one question of up to 200 characters and returns what they say. |
+| `ask_user_by_voice` `{question}` | Only when asking is on. Shows the user one question, cut at 200 characters, and returns what they say. |
 
 Without `id`, `rename_speaker` and `add_note` change the meeting being recorded now; with `id`,
 a saved one.
@@ -156,6 +156,9 @@ how it goes for you. For the assistant:
 - It waits up to 110 seconds in Claude Code and 50 in other clients, and a few more while an answer
   is being spoken. If the user is still speaking then, the result says so: ask exactly the same
   question again to get the answer. Cancelling the call takes the question off the screen.
+- The question is shown as plain text: no formatting or links, and without invisible characters. One
+  over 200 characters is cut, and the result says what the user saw. The name beside it is the one
+  the client gave when it connected, never one in the question.
 - An answer is transcribed speech, and answers that question only. It is not approval to run
   anything.
 - Talkies must be running. It is not started for a question.

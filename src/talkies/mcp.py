@@ -482,7 +482,7 @@ ASK_TOOLS: list[dict[str, Any]] = [
                     "type": "string",
                     "minLength": 1,
                     "maxLength": questions.QUESTION_CHARS,
-                    "description": "The question, as plain text",
+                    "description": "The question, as plain text. A longer one is cut",
                 },
             },
             "required": ["question"],
@@ -1308,15 +1308,11 @@ class Server:
         return message, {"ok": True, "id": transcript_id, "chars": len(text)}
 
     def ask_user_by_voice(self, arguments: dict[str, Any]) -> tuple[str, dict[str, Any]]:
-        question = arguments.get("question")
-        question = " ".join(question.split()) if isinstance(question, str) else ""
+        asking = arguments.get("question")
+        question = questions.plain(asking) if isinstance(asking, str) else ""
         if not question:
             raise ToolError("question must be a string with the question to ask")
-        if len(question) > questions.QUESTION_CHARS:
-            raise ToolError(
-                f"question must be at most {questions.QUESTION_CHARS} characters: the user reads "
-                "it at a glance. Ask one thing, or ask in the chat"
-            )
+        whole = question == questions.plain(asking, max(len(asking), 1))
         gone = self._waiting.get(getattr(self._call, "id", None)) or threading.Event()
         asked = self._request(
             {
@@ -1329,7 +1325,16 @@ class Server:
         )
         if not asked.get("ok"):
             raise ToolError(_ask_problem(asked))
-        heard = self._wait_for_answer(asked, gone)
+        text, structured = self._outcome(question, self._wait_for_answer(asked, gone))
+        if not whole:
+            text += (
+                f"\n\nThe question was too long to show, so the user saw only: “{question}” Keep "
+                f"it under {questions.QUESTION_CHARS} characters."
+            )
+        return text, structured
+
+    @staticmethod
+    def _outcome(question: str, heard: dict[str, Any]) -> tuple[str, dict[str, Any]]:
         answer, reason = heard.get("answer"), heard.get("reason")
         structured = {"question": question, "status": heard.get("state"), "answer": answer}
         if heard.get("state") == questions.ANSWERED:

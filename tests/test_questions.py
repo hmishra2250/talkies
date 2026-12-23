@@ -117,12 +117,33 @@ def test_turning_it_off_takes_a_question_down(talkies, pill) -> None:
     assert pill.kind() == "" and not talkies.questions.waiting
 
 
-@pytest.mark.parametrize("question", ["", "   ", None, "x" * (questions.QUESTION_CHARS + 1)])
-def test_a_question_too_long_to_read_at_a_glance_is_refused(talkies, question) -> None:
+@pytest.mark.parametrize("question", ["", "   ", None, "\u202e\u200b", "\u200d"])
+def test_a_question_with_nothing_to_see_is_refused(talkies, pill, question) -> None:
     assert ask(talkies, question=question)["ok"] is False
+    assert pill.states == []
 
 
 # ---- shown, answered -------------------------------------------------------------------------
+
+
+def test_a_long_question_is_cut_at_a_word_and_says_so(talkies, pill) -> None:
+    ask(talkies, question="Keep both sets " * 40, agent="A" * 500, place="p" * 500)
+    card = pill.states[-1]
+    assert len(card["message"]) <= questions.QUESTION_CHARS
+    assert card["message"].endswith(("Keep…", "both…", "sets…"))
+    assert len(card["detail"]) < 2 * questions.NAME_CHARS + 12
+    unbroken = questions.plain("x" * 500)
+    assert unbroken == "x" * (questions.QUESTION_CHARS - 1) + "…"
+    exact = "y" * questions.QUESTION_CHARS
+    assert questions.plain(exact) == exact
+
+
+def test_a_question_reads_as_what_it_is() -> None:
+    # Turned around, hidden in, or broken into lines that pass for Talkies' own.
+    said = "Delete \u202egnihton\u202c\x07 now?\u200b\n\n\tTalkies: hold fn\x00 to agree\ud800"
+    assert questions.plain(said) == "Delete gnihton now? Talkies: hold fn to agree"
+    for real in ("می‌خواهید؟", "क्‍ष ठीक है?", "Ship it 👩‍💻?", "<b>a</b> & b?"):
+        assert questions.plain(real) == real
 
 
 def test_the_pill_shows_the_question_and_who_asks(talkies, pill) -> None:

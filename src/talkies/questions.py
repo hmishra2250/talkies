@@ -26,6 +26,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
+import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
@@ -136,14 +137,14 @@ class Questions:
             self._end_current(WITHDRAWN)
             return {"ok": False, "error": ASK_OFF}
         if command == "ask_by_voice":
-            text = " ".join(str(request.get("question") or "").split())
-            if not text or len(text) > QUESTION_CHARS:
-                return {"ok": False, "error": f"A question is 1 to {QUESTION_CHARS} characters"}
+            text = plain(request.get("question"))
+            if not text:
+                return {"ok": False, "error": "The question is empty"}
             return self.ask(
                 text,
-                _short(request.get("agent")) or "An assistant",
+                plain(request.get("agent"), NAME_CHARS) or "An assistant",
                 str(request.get("asker") or ""),
-                place=_short(request.get("place")),
+                place=plain(request.get("place"), NAME_CHARS),
             )
         try:
             number = int(request.get("id") or 0)
@@ -355,8 +356,30 @@ class Questions:
         )
 
 
-def _short(name: Any) -> str:
-    return " ".join(str(name or "").split())[:NAME_CHARS]
+_CUT = "…"
+# Invisible, but part of how words are written in Persian and many Indian scripts, and in emoji.
+_JOINERS = "\u200c\u200d"
+
+
+def plain(text: Any, limit: int = QUESTION_CHARS) -> str:
+    """An agent's text as it may be shown: one line, cut at a word to ``limit`` characters.
+
+    The words may come from something the agent read, so what would make them look other than
+    they are is left out: control characters, and the invisible ones that turn text around or
+    hide in it. "" when nothing is left to see."""
+
+    spaced = " ".join(str(text or "").split())
+    kept = (char for char in spaced if char in _JOINERS or unicodedata.category(char)[0] != "C")
+    line = " ".join("".join(kept).split())
+    if not any(char not in _JOINERS for char in line):
+        return ""
+    if len(line) <= limit:
+        return line
+    start = line[: limit - len(_CUT)]
+    word = start.rfind(" ")
+    if word > limit // 2 and line[len(start)] != " ":
+        start = start[:word]
+    return start.rstrip() + _CUT
 
 
 def asks(question: Question) -> str:
