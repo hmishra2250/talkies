@@ -22,7 +22,7 @@ from typing import Any
 
 from . import wayland
 from .config import state_dir, write_private_file
-from .mic_meter import MicMeter, open_microphone
+from .mic_meter import MicMeter, open_microphone, what_failed
 from .platform import IS_MACOS
 
 LOG = logging.getLogger(__name__)
@@ -271,7 +271,7 @@ class FirstRun:
                     "level": 0.0,
                     "heard": False,
                     "silent": False,
-                    "error": str(exc),
+                    **what_failed(exc),
                 }
         return reply
 

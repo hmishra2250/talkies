@@ -286,6 +286,9 @@ def busy() -> bool:
     return not status.get("ok") and not status.get("unreachable")
 
 
+NO_ANSWER = "Talkies does not answer"
+
+
 def busy_with() -> str:
     """What keeps Talkies from being stopped now (``busy``), as the user is told; "" for nothing."""
 
@@ -295,7 +298,7 @@ def busy_with() -> str:
         return ""
     status = send_request({"command": "status"}, autostart=False, timeout=2)
     if status.get("timeout"):
-        return "Talkies does not answer"
+        return NO_ANSWER
     if status.get("state") == "recording":
         return "Talkies is recording"
     if status.get("writing_up") or status.get("separating"):
@@ -380,6 +383,12 @@ def install_app(
     login_plist = agents_dir / f"{LOGIN_AGENT_LABEL}.plist" if agents_dir else None
     daemon_plist = agents_dir / f"{LAUNCH_AGENT_LABEL}.plist" if agents_dir else None
     if (daemon_plist or launch_agent_path()).exists() and (why := busy_with()):
+        if why == NO_ANSWER:  # it has no menu to quit it from, and may never answer again
+            raise NotNow(
+                f"{why}. If it still doesn't in a few minutes, end it with `launchctl bootout "
+                f"{launchd_domain()}/{LAUNCH_AGENT_LABEL}` (what it is working on may be lost), "
+                "then run `talkies install` again."
+            )
         raise NotNow(f"{why}. Run `talkies install` again when it is done, to use this version.")
     write_login_agent(app, login_plist)
     if retire_daemon_launch_agent(run, daemon_plist):

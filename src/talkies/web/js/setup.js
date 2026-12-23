@@ -349,7 +349,7 @@ function viewMicrophone() {
   let state = "";
   if (waiting) state = '<div class="acts"><button type="button" class="btn pri" data-action="setup-mic" data-focus="mic">Allow the microphone</button><span class="dim">macOS asks once</span></div>';
   else if (microphone?.state === "needed") state = `<div class="aside-row"><p class="err">macOS isn’t letting Talkies use the microphone.</p><a class="btn" href="${PRIVACY}Privacy_Microphone">Open Settings</a></div>`;
-  else if (meter.state === "failed") state = `<div class="aside-row"><p class="err">This microphone won’t open. Check that it’s plugged in, or choose another.</p><button type="button" class="btn" data-action="setup-mic" data-focus="mic">Try again</button></div>`;
+  else if (meter.state === "failed") state = `<div class="aside-row"><p class="err">${esc(meter.says || "This microphone won’t open. Check that it’s plugged in, or choose another.")}</p><button type="button" class="btn" data-action="setup-mic" data-focus="mic">Try again</button></div>`;
   else if (meter.state === "resting") state = '<div class="aside-row"><p>Talkies stopped listening after three minutes.</p><button type="button" class="btn" data-action="setup-mic" data-focus="mic">Listen again</button></div>';
   else if (meter.state === "busy") state = '<p class="state">Talkies is recording. The line moves again when that’s done.</p>';
   else if (meter.silent) state = '<p class="state err">Complete silence. This microphone may be muted: check its switch, or choose another.</p>';
