@@ -299,6 +299,44 @@ def test_the_pill_says_so_while_it_records(talkies, how) -> None:
     assert [title for title, _text in talkies.notices] == ["The microphone is silent"]
 
 
+def test_the_call_is_written_on_when_the_microphone_is_stuck(talkies, monkeypatch) -> None:
+    monkeypatch.setattr(capture, "STUCK_SECONDS", 0.5)
+
+    def then() -> None:
+        Recorder.voice["stuck"].set()
+        path = talkies.active.path
+        size = path.stat().st_size + 64000 * 2
+        assert eventually(lambda: path.stat().st_size > size)  # now, not at the stop
+
+    done = record(talkies, "meeting", then=then, stuck=threading.Event())
+    assert done["ok"] and said(talkies)[0] == "Meeting saved"
+
+
+def test_a_side_that_was_stuck_comes_back_in_its_place(tmp_path) -> None:
+    second = 16000
+
+    def sound(level: int, seconds: float) -> bytes:
+        return np.full(round(seconds * second), level, "<i2").tobytes()
+
+    path = tmp_path / "a.wav"
+    writer = capture.WavWriter(path, sample_rate=second, channels=2)
+    mixer = capture.Mixer(writer, 2)
+    mixer.push(0, sound(1, 1.0))
+    for _ in range(30):
+        mixer.push(1, sound(2, 1.0))
+    assert writer.data_bytes == 30 * second * 4  # nothing waits for the microphone any more
+    for _ in range(5):
+        mixer.push(0, sound(1, 1.0))
+        mixer.push(1, sound(2, 1.0))
+    mixer.finish()
+    writer.close()
+    with wave.open(str(path)) as file:
+        both = np.frombuffer(file.readframes(file.getnframes()), "<i2").reshape(-1, 2)
+    assert (both[:, 1] == 2).all() and len(both) == 35 * second
+    assert (both[:second, 0] == 1).all() and (both[30 * second :, 0] == 1).all()
+    assert not both[second : 30 * second, 0].any()
+
+
 def test_a_microphone_that_makes_zeros_of_silence_is_well(talkies) -> None:
     """One with noise suppression: its user has only stopped speaking."""
 
