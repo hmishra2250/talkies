@@ -2286,3 +2286,59 @@ body:has(.it-bar) .toast { bottom: 84px; }
 [data-region="misspelled"] > .sh:first-child { margin-top: 28px; }
 .need-m { display: block; }
 .det:focus { outline: none; }
+
+/* ---------- Share: notes as somebody else will read them (share.js) ---------- */
+
+/* What is on the paper is given; what is beside it is said to the user alone. */
+.sheet.share { width: min(780px, calc(100vw - 32px)); padding: 0; overflow: hidden; }
+.sheet.share[open] { display: flex; flex-direction: column; }
+.share > .note { margin: 0; padding: 0 24px 24px; }
+.sh-top { flex: none; display: flex; align-items: center; justify-content: space-between; padding: 18px 16px 0 24px; }
+.sheet .sh-top h2 { margin: 0; }
+.sh-opts { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 12px 24px 14px; }
+.sh-opts .acts { margin: 0; gap: 6px; }
+.sh-opts .chip { height: 28px; padding: 0 12px; border-radius: 14px; font-size: 13px; }
+.sh-name { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink2); }
+.sh-name .field { width: 148px; height: 28px; margin: 0; font-size: 13px; }
+.sh-desk { flex: 1 1 auto; min-height: 120px; overflow-y: auto; scrollbar-width: thin; padding: 2px 24px 20px; }
+.sh-paper { position: relative; padding: 26px 0 28px; font-size: 14px; line-height: 21px; }
+.sh-paper::before { content: ""; position: absolute; inset: 0; border-radius: 10px; background: var(--solid); box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.14), 0 6px 18px -10px rgba(0, 0, 0, 0.35); }
+.sh-paper.marks::before { right: 176px; }
+.sh-b { position: relative; padding: 0 32px; }
+.sh-m { display: none; }
+.marks .sh-b { display: grid; grid-template-columns: minmax(0, 1fr) 160px; column-gap: 48px; padding-right: 0; }
+.marks .sh-m { display: block; font-size: 12.5px; line-height: 17px; color: var(--ink2); }
+.sh-m p { margin: 0 0 6px; padding-top: 2px; }
+.sh-m .link { font-size: inherit; white-space: nowrap; }
+.sheet .sh-paper h3 { margin: 0; font: 600 20px/26px var(--f-disp); letter-spacing: -0.01em; overflow-wrap: anywhere; }
+.sh-facts { margin: 2px 0 14px; font-size: 12.5px; line-height: 18px; color: var(--ink2); font-variant-numeric: tabular-nums; }
+.sh-b h4 { margin: 14px 0 4px; font-size: 14px; line-height: 20px; font-weight: var(--ui-strong); }
+.sh-b > p { margin: 0 0 8px; max-width: 68ch; overflow-wrap: anywhere; }
+.sh-b:is(.item, .step) > p { display: flex; margin-bottom: 4px; }
+.sh-b i[aria-hidden] { flex: none; width: 16px; font-style: normal; color: var(--ink2); font-variant-numeric: tabular-nums; }
+.sh-b.step i[aria-hidden] { width: 22px; }
+.sh-b.row > p { margin-bottom: 3px; }
+.sh-b.row.first { font-weight: var(--ui-strong); }
+.sh-gap { margin: 0 8px; color: var(--ink3); }
+.sh-l { padding: 1px 3px; margin: 0 -3px; border-radius: 5px; -webkit-box-decoration-break: clone; box-decoration-break: clone; transition: background-color var(--t-press) var(--ease); }
+.sh-l:hover { background: var(--hover); }
+.sh-l:focus-visible { outline: 2px solid var(--accInk); outline-offset: 0; }
+.sh-l.marked { text-decoration: underline dotted var(--ink3); text-decoration-thickness: 1.5px; text-underline-offset: 4px; }
+.sh-paper .out { color: var(--ink3); text-decoration: line-through; }
+.sh-foot { flex: none; display: grid; gap: 10px; padding: 14px 24px 20px; border-top: 1px solid var(--hair); }
+.sh-foot .note { margin: 0; }
+.sh-foot .acts { margin: 0; flex-wrap: wrap; }
+.sh-foot kbd { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 5px; font-size: 11px; color: var(--ink2); background: none; box-shadow: inset 0 0 0 1px var(--hair); }
+.sh-foot .pri kbd { color: var(--accOn); box-shadow: inset 0 0 0 1px rgba(14, 44, 46, 0.28); }
+html[data-skin="gnome"] .sh-foot kbd { height: 18px; font-size: 11px; }
+.sh-to { display: flex; align-items: center; gap: 8px; font-size: 13px; line-height: 18px; }
+.sh-to input { flex: none; margin: 0; accent-color: var(--accInk); }
+.sh-more { margin-left: auto; }
+.sh-more .link { font-size: 13px; }
+.mt-acts .btn kbd { min-width: 0; height: 16px; padding: 0 5px; border-radius: 4px; font-size: 10.5px; background: none; box-shadow: inset 0 0 0 1px var(--hair); color: var(--ink2); }
+@media (max-width: 640px) {
+  .sh-paper.marks::before { right: 0; }
+  .marks .sh-b { display: block; padding-right: 32px; }
+  .sh-m p { margin: -2px 0 8px; }
+  .sh-more { margin-left: 0; }
+}

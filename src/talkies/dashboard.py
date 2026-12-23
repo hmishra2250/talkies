@@ -845,6 +845,7 @@ class _DashboardContext:
             "destination": str(payload.get("destination") or ""),
             "parts": [str(part) for part in parts] if isinstance(parts, list) else [],
             "fingerprint": str(payload.get("fingerprint") or ""),
+            **({"paper": payload["paper"]} if isinstance(payload.get("paper"), dict) else {}),
         }
         response = self.target.handle(request)
         if not isinstance(response, dict) or not response.get("ok"):

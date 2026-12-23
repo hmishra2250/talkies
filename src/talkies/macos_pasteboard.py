@@ -54,6 +54,34 @@ def copy_this_mac_only(text: str) -> bool:
         return bool(board.setString_forType_(text, NSPasteboardTypeString))
 
 
+def copy_rich(html: str, text: str, *, here_only: bool = False) -> bool:
+    """Put ``html`` there with ``text``, the same in plain words: each app takes the one it can
+    show. False when it couldn't be, and with ``here_only`` for this Mac alone."""
+
+    try:
+        from AppKit import (
+            NSPasteboard,
+            NSPasteboardContentsCurrentHostOnly,
+            NSPasteboardItem,
+            NSPasteboardTypeHTML,
+            NSPasteboardTypeString,
+        )
+    except ImportError:
+        LOG.warning("AppKit is unavailable: nothing was copied")
+        return False
+    item = NSPasteboardItem.alloc().init()
+    if not item.setString_forType_(text, NSPasteboardTypeString):
+        return False
+    item.setString_forType_(html, NSPasteboardTypeHTML)
+    board = NSPasteboard.generalPasteboard()
+    with own():
+        if here_only:
+            board.prepareForNewContentsWithOptions_(NSPasteboardContentsCurrentHostOnly)
+        else:
+            board.clearContents()
+        return bool(board.writeObjects_([item]))
+
+
 def put_temporary(text: str) -> bool:
     """Put ``text`` there to be pasted now and replaced: for this Mac alone, and marked so that
     clipboard managers leave it out. One change of the pasteboard's count, as pbcopy makes."""

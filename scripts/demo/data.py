@@ -191,6 +191,17 @@ MEETINGS = [
     },
     {
         "title": "Pilot review with Priya",
+        "calendar": {
+            "title": "Pilot review with Priya",
+            "uid": "demo-pilot-review",
+            "source": "system",
+            "self_known": True,
+            "you": "Sam Rivera",
+            "attendees": [
+                {"name": "Priya Raman", "email": "priya@example.com"},
+                {"name": "Leo Brandt", "email": "leo@example.com"},
+            ],
+        },
         "app": "Google Meet",
         "days": 1,
         "hour": 15,

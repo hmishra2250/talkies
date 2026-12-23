@@ -98,6 +98,7 @@ const WHY = {
   rewrite: "To rewrite a dictation",
   shadow: "To clean up a dictation a second time",
   send_to: "Send to",
+  share: "To give notes to somebody",
   model: "A download",
   calendar: "To read your calendar",
   join: "You joined a call",

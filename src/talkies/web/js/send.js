@@ -37,11 +37,9 @@ function sendButton(item) {
   // Private stops what hasn't gone; a copy already sent stays where it was sent.
   // Any attempt, not only the latest success: a failed retry may follow a copy that arrived.
   const sentBefore = Object.keys(item.metadata?.sends || {}).length > 0;
-  if (item.metadata?.private) return `<p class="why">Private: Talkies doesn’t send it anywhere.${sentBefore ? " Anything sent before stays where it was sent: Talkies can’t take it back." : ""}</p>`;
-  const button = S.destinations.length
-    ? `<button type="button" class="btn" data-action="send-open"${S.send?.id === item.id ? " disabled" : ""}>${svg("share")}Send to…</button>`
-    : `<button type="button" class="link" data-page-link="settings" data-setting="destination-new">Set up Send to in ${esc(pageLabel("settings"))}</button>`;
-  return `<div class="acts send-row">${button}</div>`;
+  const kept = item.metadata?.private ? `<p class="why">Private: Talkies doesn’t send it anywhere.${sentBefore ? " Anything sent before stays where it was sent: Talkies can’t take it back." : ""}</p>` : "";
+  const button = canShare(item) ? `<div class="acts send-row"><button type="button" class="btn" data-action="share-open">${svg("share")}Share…</button></div>` : "";
+  return button + kept;
 }
 
 // What was sent, or couldn't be, and what is about to go.
@@ -53,7 +51,8 @@ function sendPanel(item) {
   const x = S.send;
   const dest = S.destinations.find((d) => d.id === x.destination) || S.destinations[0];
   const options = S.destinations.map((d) => `<option value="${esc(d.id)}"${d.id === dest?.id ? " selected" : ""}>${esc(d.name)} (${esc(d.kind_label)})</option>`).join("");
-  const parts = SEND_PARTS.map(([key, label]) => `<button type="button" class="chip" data-action="send-part" data-part="${key}" aria-pressed="${x.parts.includes(key)}">${label}</button>`).join("");
+  // From Share: what goes was chosen there, and is as it was shown.
+  const parts = x.paper ? "" : SEND_PARTS.map(([key, label]) => `<button type="button" class="chip" data-action="send-part" data-part="${key}" aria-pressed="${x.parts.includes(key)}">${label}</button>`).join("");
   let shown = '<p class="note">Choose what to send.</p>';
   if (x.loading) shown = '<p class="note">Putting it together…</p>';
   else if (x.problem) shown = `<p class="note">${esc(x.problem)}</p>`;
@@ -65,7 +64,7 @@ function sendPanel(item) {
   }
   const error = x.error ? `<p class="why err" role="alert">Couldn’t send: ${esc(x.error)}</p>` : "";
   const ready = x.preview && !x.loading && !x.busy;
-  return `<div class="side-note send"><div class="acts"><span class="note">Send</span><span class="acts">${parts}</span><span class="note">to</span><select class="field sel" data-input="send-dest" aria-label="Send to">${options}</select></div>
+  return `<div class="side-note send"><div class="acts"><span class="note">Send${x.paper ? " what Share showed" : ""}</span>${parts && `<span class="acts">${parts}</span>`}<span class="note">to</span><select class="field sel" data-input="send-dest" aria-label="Send to">${options}</select></div>
     ${shown}${error}
     <p class="note">Once sent, Talkies can’t take it back. Making it private or deleting it stops only what hasn’t gone yet.</p>
     <div class="acts"><button type="button" class="btn pri" data-action="send-go"${ready ? "" : " disabled"}>${x.busy ? "Sending…" : x.error ? "Retry" : `Send to ${esc(dest?.name || "")}`}</button><button type="button" class="btn" data-action="send-close">Cancel</button></div></div>`;
@@ -85,7 +84,7 @@ async function sendPreview() {
   updateHistory();
   const asked = JSON.stringify([x.destination, x.parts]);
   try {
-    const response = await sendJson(`/api/transcripts/${x.id}/send`, "POST", { destination: x.destination, parts: x.parts, preview: true });
+    const response = await sendJson(`/api/transcripts/${x.id}/send`, "POST", { destination: x.destination, parts: x.parts, preview: true, ...(x.paper ? { paper: x.paper } : {}) });
     if (S.send === x && asked === JSON.stringify([x.destination, x.parts])) x.preview = response.preview;
   } catch (error) {
     if (S.send === x) x.problem = error.message;
@@ -102,7 +101,7 @@ async function sendNow(id) {
   updateHistory();
   try {
     // The preview's fingerprint: what was shown is what goes, or nothing does.
-    const response = await sendJson(`/api/transcripts/${id}/send`, "POST", { destination: x.destination, parts: x.parts, fingerprint: x.preview.fingerprint });
+    const response = await sendJson(`/api/transcripts/${id}/send`, "POST", { destination: x.destination, parts: x.parts, fingerprint: x.preview.fingerprint, ...(x.paper ? { paper: x.paper } : {}) });
     if (response.item) replaceItem(response.item);
     if (S.send === x) S.send = null;
     showToast(response.message || "Sent");
@@ -124,10 +123,10 @@ async function sendNow(id) {
   if (showsItem()) updateHistory();
 }
 
-function openSend(item, destination = "", parts = null) {
+function openSend(item, destination = "", parts = null, paper = null) {
   const hasNotes = Boolean(item.metadata?.summary || item.metadata?.notes);
   const known = S.destinations.some((d) => d.id === destination);
-  S.send = { id: item.id, destination: known ? destination : S.destinations[0]?.id || "", parts: parts?.length ? parts : hasNotes ? ["notes"] : ["transcript"], preview: null, loading: false, busy: false, error: "", problem: "" };
+  S.send = { id: item.id, destination: known ? destination : S.destinations[0]?.id || "", parts: parts?.length ? parts : hasNotes ? ["notes"] : ["transcript"], paper, preview: null, loading: false, busy: false, error: "", problem: "" };
   sendPreview();
 }
 

@@ -19,6 +19,7 @@ function itemCommands(item) {
     !failed && { action: "copy", name: "Copy", key: "Enter", main: true, icon: "copy", busy },
     failed && canPlay && { action: "retry", name: busy ? "Transcribing…" : "Retry transcription", key: "Enter", main: true, busy },
     !failed && Boolean(item.metadata?.summary) && { action: "copy-notes", name: "Copy notes", menu: true },
+    canShare(item) && { action: "share-open", name: "Share…", key: "s", menu: true },
     canRead(item) && { action: "read-out", name: "Read aloud", menu: true },
     !failed && { action: "edit", name: "Fix a word", key: "f" },
     canPlay && { action: "play", name: S.playing === item.id ? "Pause" : "Play", key: " " },
@@ -104,7 +105,7 @@ function openItemMenu(x, y) {
     const again = S.again?.id === item.id && S.again.offered && canAgain(item);
     groups = [
       all.filter((one) => !one.last),
-      [again && { action: "item-more", name: "Transcribe again…" }, ["meeting", "note"].includes(item.mode) && S.destinations.length > 0 && !item.metadata?.private && item.status !== "failed" && { action: "send-open", name: "Send to…" }, { action: "item-more", name: "Folder and more…", key: "m" }].filter(Boolean),
+      [again && { action: "item-more", name: "Transcribe again…" }, { action: "item-more", name: "Folder and more…", key: "m" }].filter(Boolean),
       all.filter((one) => one.last),
     ];
   }
