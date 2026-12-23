@@ -62,7 +62,7 @@ function dayWritten({ first, days } = S.day) {
 const clock = (iso) => new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 
 function mountDay() {
-  nodes.page.innerHTML = '<div class="day-page"><div data-region="day-head"></div><div class="day-cols"><div data-region="day-items"></div><aside data-region="day-update"></aside></div></div>';
+  nodes.page.innerHTML = '<div class="day-page"><div data-region="day-head"></div><div class="day-cols"><div data-region="day-items"></div><aside data-region="day-update" aria-label="Update to copy"></aside></div></div>';
 }
 
 function updateDay() {
