@@ -118,7 +118,7 @@ def test_gnome_gets_the_talk_key_the_paste_meeting_and_the_voice_note_shortcuts(
 
     monkeypatch.setattr(install, "IS_MACOS", False)
     monkeypatch.setattr(install, "_run", run)
-    monkeypatch.setattr(install, "install_service", lambda: tmp_path / "talkies.service")
+    monkeypatch.setattr(install, "install_service", lambda **_: tmp_path / "talkies.service")
     entries: list[list[str]] = []
     monkeypatch.setattr(install, "install_desktop_entry", lambda command: entries.append(command))
     trays: list[list[str]] = []
@@ -172,6 +172,26 @@ def test_quit_running_app_waits_for_voices_and_for_a_daemon_that_does_not_answer
 
     monkeypatch.setattr("talkies.cli.send_request", send)
     assert [install.quit_running_app() for _ in range(3)] == ["busy", "busy", "busy"]
+
+
+@pytest.mark.parametrize(
+    ("status", "says"),
+    [
+        ({"ok": True, "state": "recording"}, "Talkies is recording"),
+        ({"ok": True, "state": "idle", "writing_up": [7]}, "Talkies is still working on a meeting"),
+        ({"ok": True, "state": "idle", "busy": True}, "Talkies is busy"),
+        ({"ok": True, "state": "idle"}, "Talkies is busy"),  # with what the status doesn't say
+        ({"ok": False, "error": "did not answer", "timeout": True}, "Talkies does not answer"),
+    ],
+)
+def test_what_talkies_is_busy_with_is_said_plainly(monkeypatch, status, says) -> None:
+    def send(request, **_):
+        return status if request["command"] == "status" else {"ok": True, "held": False}
+
+    monkeypatch.setattr("talkies.cli.send_request", send)
+    assert install.busy_with() == says
+    monkeypatch.setattr(install, "busy", lambda: False)
+    assert install.busy_with() == ""
 
 
 def test_quit_running_app_leaves_talkies_alone_when_it_will_not_hold(monkeypatch) -> None:
@@ -359,7 +379,7 @@ def test_the_gnome_shortcuts_run_the_packaged_command(tmp_path, monkeypatch) -> 
 
     monkeypatch.setattr(install, "IS_MACOS", False)
     monkeypatch.setattr(install, "_run", run)
-    monkeypatch.setattr(install, "install_service", lambda: tmp_path / "talkies.service")
+    monkeypatch.setattr(install, "install_service", lambda **_: tmp_path / "talkies.service")
     entries: list[list[str]] = []
     monkeypatch.setattr(install, "install_desktop_entry", lambda command: entries.append(command))
     trays: list[list[str]] = []
@@ -410,6 +430,9 @@ def test_installing_over_a_talkies_that_records_leaves_it_running(
     assert "ExecStart=" in unit.read_text()  # the new one, for the next start
     assert calls == ["daemon-reload", "reenable"]
     assert "talkies restart" in capsys.readouterr().out
+    told: list[str] = []
+    install.install_service(home=tmp_path, when_busy=lambda: told.append("busy"))
+    assert told == ["busy"] and capsys.readouterr().out == ""  # setup says it in its own way
     monkeypatch.setattr(install, "busy", lambda: False)
     install.install_service(home=tmp_path)
     assert calls[-1] == "restart"
@@ -441,3 +464,15 @@ def test_user_setup_is_needed_once_per_packaged_version(tmp_path, monkeypatch) -
     assert install.user_setup_needed(tmp_path / "state") is None
     _packaged(tmp_path, monkeypatch, version="0.2.0")
     assert install.user_setup_needed(tmp_path / "state") == "upgraded"
+    # Set up while Talkies was busy: the service still has to be restarted on this version.
+    install.mark_user_setup(tmp_path / "state", restarted=False)
+    assert install.user_setup_needed(tmp_path / "state") == "upgraded"
+    assert [install.told_it_waits(tmp_path / "state") for _ in range(3)] == [False, True, True]
+    assert install.user_setup_needed(tmp_path / "state") == "upgraded"  # told, not done
+    install.mark_user_setup(tmp_path / "state")
+    assert install.user_setup_needed(tmp_path / "state") is None
+    # The next version's wait is told of once as well, and being told leaves what is done alone.
+    _packaged(tmp_path, monkeypatch, version="0.3.0")
+    assert [install.told_it_waits(tmp_path / "state") for _ in range(2)] == [False, True]
+    _packaged(tmp_path, monkeypatch, version="0.2.0")
+    assert install.user_setup_needed(tmp_path / "state") is None

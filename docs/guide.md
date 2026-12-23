@@ -2083,5 +2083,7 @@ Commands that only show something, such as `talkies status`, `talkies speakers` 
 `talkies calendar`, never start Talkies. If it isn't running, they say so and exit with status 1.
 So do `talkies stop` and `talkies cancel`, as there is nothing to end.
 
-On a Mac, `talkies restart` changes nothing while Talkies is busy, with a dictation being
-transcribed for example: it says so and exits with status 1. Run it again when that is done.
+`talkies restart` changes nothing while Talkies is recording, transcribing or writing something up:
+it says so and exits with status 1. Run it again when that is done. To restart it all the same, use
+`talkies restart --force` on Linux, or quit Talkies from its menu and open it again on a Mac. A
+recording ends there; its audio is kept.
