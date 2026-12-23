@@ -655,3 +655,6 @@ def test_own_words_leave_out_what_is_not_the_users_or_not_to_be_read(tmp_path: P
     store.update_text(first, "Ask Priya now")
     assert store.words_mark() != mark
     assert store.own_words()[0]["fixed"]
+    mark = store.words_mark()
+    store.update_metadata(first, {"private": True})
+    assert store.words_mark() != mark

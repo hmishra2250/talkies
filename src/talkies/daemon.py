@@ -6174,6 +6174,12 @@ class TalkiesService:
             values[phrase] = replacement
         save_replacements(values)
         self.config.replacements = values
+        added = {phrase.strip().casefold() for phrase in entries}
+        with self._learned_lock:  # suggested from an edit too, and now added
+            self._learned = [
+                item for item in self._learned if item["heard"].casefold() not in added
+            ]
+            self._learned_revision += 1
 
     def _vocabulary(self) -> list[str] | None:
         """The user's words, spelled their way (Parakeet takes no vocabulary prompt)."""

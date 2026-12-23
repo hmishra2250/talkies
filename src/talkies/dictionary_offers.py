@@ -6,12 +6,14 @@ so that it can say that there is something to answer (not when "Learns from your
 Nothing is added without a click.
 
 What was turned down is kept in a private file on this computer, with when Talkies last looked. The
-log gets counts and never a word.
+names it has told the user about are kept there as digests: History can be deleted, and nothing from
+it should stay behind that the user didn't answer. The log gets counts and never a word.
 """
 
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import logging
 import os
@@ -55,6 +57,7 @@ class DictionaryOffers:
         self._offers: list[Offer] = []
         self._looked_at: object = None  # what History and the dictionary were, last time
         self._looking = False
+        self._answers = 0  # given so far: a look that one came in during is done again
         self.revision = 0  # changes when the list does
 
     # ---- looking ---------------------------------------------------------------------------------
@@ -80,6 +83,10 @@ class DictionaryOffers:
                 look()
             except Exception as exc:  # noqa: BLE001 - a list of suggestions is optional
                 LOG.warning("Looking for misspelled words failed: %s", type(exc).__name__)
+                with contextlib.suppress(Exception):  # not again until something has changed
+                    now = self._now()
+                    with self._lock:
+                        self._looked_at = now
             finally:
                 with self._lock:
                     self._looking = False
@@ -88,6 +95,14 @@ class DictionaryOffers:
         threading.Thread(target=work, name="talkies-misspelled", daemon=True).start()
 
     def _look(self, *, gently: bool = False) -> None:
+        while not self._looked(gently):
+            pass
+
+    def _looked(self, gently: bool) -> bool:
+        """Look once; False when an answer came in meanwhile, which this look knew nothing of."""
+
+        with self._lock:
+            answers = self._answers
         config = self._config()
         now = self._now()
         refused = set(map(str, self._read().get("refused") or ()))
@@ -101,12 +116,15 @@ class DictionaryOffers:
             pause=self._give_way if gently else lambda: None,
         )
         with self._lock:
+            if self._answers != answers:
+                return False
             self._offers, self._looked_at = offers, now
         LOG.info(
             "Looked for misspelled words: %d to offer, %.1fs",
             len(offers),
             time.monotonic() - started,
         )
+        return True
 
     def _give_way(self) -> None:
         """Nobody waits for this: a dictation goes first."""
@@ -121,13 +139,13 @@ class DictionaryOffers:
         self._look(gently=True)
         kept = self._read()
         told = set(map(str, kept.get("told") or ()))
-        new = [offer for offer in self._offers if squashed(offer.name) not in told]
+        new = [offer for offer in self._offers if _digest(offer.name) not in told]
         if sum(offer.repairs for offer in new) < WORTH_TELLING:
             return
         if 0 <= time.time() - _number(kept.get("told_at")) < TELL_AGAIN_SECONDS:
             return
-        names = sorted(told | {squashed(offer.name) for offer in self._offers})
-        self._change(told=names[-REFUSED_KEPT:], told_at=time.time())
+        named = list(told | {_digest(offer.name) for offer in self._offers})
+        self._change(told=named[-REFUSED_KEPT:], told_at=time.time())
         self._tell()
 
     def _now(self) -> object:
@@ -172,8 +190,8 @@ class DictionaryOffers:
 
         offer = self._offer(offered)
         name = " ".join(name.split())
-        if not name or len(name) > 200:
-            raise ValueError("Type how it is spelled (up to 200 characters)")
+        if not name or len(name) > 100:
+            raise ValueError("Type how it is spelled (up to 100 characters)")
         ticked = {form for form in forms if any(form == each.written for each in offer.forms)}
         entries = {form: name for form in ticked if form != name}
         # The guess was itself one of the misspellings: "Tomash", which the user made "Tomasz".
@@ -221,7 +239,8 @@ class DictionaryOffers:
     def _drop(self, offer: Offer) -> None:
         now = self._now()
         with self._lock:
-            self._offers = [each for each in self._offers if each is not offer]
+            self._offers = [each for each in self._offers if each.name != offer.name]
+            self._answers += 1
             # Looked at as it is now: the rest of the list stays as the user is reading it.
             self._looked_at = now
             self.revision += 1
@@ -258,6 +277,12 @@ class DictionaryOffers:
             with os.fdopen(handle, "w", encoding="utf-8") as file:
                 json.dump(dict(kept), file, ensure_ascii=False)
             os.replace(temporary, self._path)
+
+
+def _digest(name: str) -> str:
+    """Tells whether a name was among those told of, without the file saying which they were."""
+
+    return hashlib.sha256(squashed(name).encode()).hexdigest()[:16]
 
 
 def _number(value: object) -> float:

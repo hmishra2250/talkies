@@ -105,7 +105,7 @@ function misspelledForm(offer) {
     .join("");
   const label = offer.source === "guess" ? "Is it spelled so?" : "Write";
   return `<form class="addform missp" data-form="misspelled" data-offered="${esc(offer.name)}">
-    <label>${label}<input class="field" name="name" maxlength="200" required value="${esc(offer.name)}" autocomplete="off" spellcheck="false"></label>
+    <label>${label}<input class="field" name="name" maxlength="100" required value="${esc(offer.name)}" autocomplete="off" spellcheck="false"></label>
     <fieldset><legend>When it hears</legend>${forms}</fieldset>
     <div class="acts"><button type="submit" class="btn pri">Add</button><button type="button" class="btn" data-action="misspelled-refuse" data-offered="${esc(offer.name)}">Not this one</button></div>
   </form>`;

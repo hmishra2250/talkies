@@ -2,6 +2,7 @@
 
 import json
 import stat
+import threading
 import time
 from pathlib import Path
 
@@ -182,6 +183,8 @@ def test_through_the_service(tmp_path: Path, monkeypatch) -> None:
     for index, item in enumerate(TOMASZ):
         instance.store.save(text=item.text, created_at=now - timedelta(days=9 - index), **kept)
     instance.store.save(text="Tomosh Tomosh Tomosh", **{**kept, "metadata": {"private": True}})
+    learned = {"heard": "Tomaz", "written": "Tomasz", "transcript_id": 1, "app": None}
+    instance._learned = [learned, {**learned, "heard": "Kriya"}]
     assert instance.handle({"command": "misspelled"})["looking"]
     until(lambda: not instance.handle({"command": "misspelled"})["looking"])
     (offer,) = instance.handle({"command": "misspelled"})["offers"]
@@ -199,7 +202,45 @@ def test_through_the_service(tmp_path: Path, monkeypatch) -> None:
     assert answer["ok"] and answer["offers"] == []
     assert instance.status()["misspelled_revision"] > before
     assert load_config().replacements["Tomasch"] == "Tomasz"
+    assert [item["heard"] for item in instance._learned] == ["Kriya"]
     refused = instance.handle({"command": "misspelled", "do": "refuse", "offered": "Tomash"})
     assert not refused["ok"] and "no longer on the list" in refused["error"]
     instance._tell_of_misspelled()
     assert "Tomas" not in str(told)  # a notification is seen by others
+
+
+class TestWhatCouldGoWrong:
+    def test_a_look_that_fails_is_not_tried_again_and_again(self, tmp_path: Path) -> None:
+        offers = Offers(tmp_path, [None])
+        for _ in range(3):  # the page asks after every change of the revision
+            assert offers.listed() == []
+        assert offers.looks == 1
+
+    def test_an_answer_given_during_a_look_stays(self, tmp_path: Path) -> None:
+        offers = Offers(tmp_path)
+        offers.listed()
+        reading, answered = threading.Event(), threading.Event()
+        rows = offers.rows
+
+        class Slow(list):
+            def __iter__(self):
+                reading.set()
+                assert answered.wait(10)
+                return super().__iter__()
+
+        offers.rows = Slow([*rows, rows[0]])
+        assert offers.status()["looking"]
+        assert reading.wait(10)
+        offers.refuse("Tomash")
+        answered.set()
+        assert offers.listed() == []
+
+    def test_no_word_from_history_is_kept_on_disk_unless_turned_down(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        monkeypatch.setattr(DictionaryOffers, "_give_way", lambda _: None)
+        offers = Offers(tmp_path, [*TOMASZ, *TOMASZ])
+        offers.after_dictation()
+        until(lambda: not offers._looking)
+        assert offers.times == 1
+        assert "tomas" not in offers._path.read_text().casefold()

@@ -1271,13 +1271,15 @@ class TranscriptStore:
         ]
 
     def words_mark(self) -> tuple[object, ...]:
-        """Changes when there is something new in own_words(), without reading any text."""
+        """Changes when own_words() does: something said, corrected, deleted, discarded or made
+        private. Reads no text."""
 
         with self._connect() as connection:
             return tuple(
                 connection.execute(
                     "SELECT count(*), max(id), max(edited_at) FROM transcripts "
-                    "WHERE mode IN ('dictation', 'note') AND status NOT IN ('failed', 'cancelled')"
+                    "WHERE mode IN ('dictation', 'note') "
+                    f"AND status NOT IN ('failed', 'cancelled') AND {self._NOT_PRIVATE}"
                 ).fetchone()
             )
 

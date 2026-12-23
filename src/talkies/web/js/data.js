@@ -32,7 +32,8 @@ async function loadHealth() {
   if (learnedRevision !== S.appLearnedRevision && !S.appLearnedLoading) loadAppLearned(learnedRevision);
   const projectsRevision = S.service?.projects_revision;
   if (projectsRevision !== undefined && projectsRevision !== S.projectsRevision && !S.projectsLoading) loadProjects(projectsRevision);
-  if (S.page === "dictionary" && S.service?.misspelled_revision !== S.misspelled?.revision) loadMisspelled();
+  const misspelledRevision = S.service?.misspelled_revision;
+  if (S.page === "dictionary" && misspelledRevision !== undefined && misspelledRevision !== S.misspelled?.revision) loadMisspelled();
   const download = S.service?.model_download;
   const sig = JSON.stringify([
     S.offline, S.service?.state, S.service?.mode, S.service?.busy, S.service?.permissions, S.service?.screen_recording,
