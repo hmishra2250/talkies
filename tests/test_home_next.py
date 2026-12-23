@@ -5,8 +5,10 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta
 
 import pytest
+from test_service import service
 
 from talkies import meeting_recall, store
+from talkies.ics import Attendee, Event
 from talkies.store import TranscriptStore
 
 NOW = datetime(2026, 12, 23, 12, 0).astimezone()
@@ -45,6 +47,56 @@ def test_the_one_line_worth_reading_before_a_meeting(given, says) -> None:
     assert (line and line["text"]) == says
     if line:
         assert line["meeting_id"] == 9  # what it is from can be opened
+
+
+def expecting(instance, monkeypatch) -> tuple[dict, list[str]]:
+    """The service with a call five minutes from now in its calendar, and what it opens."""
+
+    now = datetime.now().astimezone().replace(microsecond=0)
+    call = Event(
+        uid="u1",
+        title="Design review",
+        start=now + timedelta(minutes=5),
+        end=now + timedelta(minutes=35),
+        url="https://meet.google.com/abc-defg-hij",
+        attendees=(Attendee(name="Priya Raman", email="priya@example.com"),),
+    )
+    opened: list[str] = []
+    monkeypatch.setattr("talkies.daemon.open_target", opened.append)
+    instance.config.behavior.calendar_names = True
+    instance.calendar.next_meetings = lambda _now, _within: [call]
+    instance.calendar.cached_events = lambda: [call]
+    instance.check_calendar(announce=False)
+    return instance.handle({"command": "home_recall"})["next"], opened
+
+
+@pytest.mark.parametrize("join", [True, False])
+def test_the_next_meeting_is_recorded_from_home_and_joined_only_when_asked(
+    tmp_path, monkeypatch, join: bool
+) -> None:
+    instance = service(tmp_path, monkeypatch)
+    coming, opened = expecting(instance, monkeypatch)
+    assert coming["title"] == "Design review" and coming["people"] == ["Priya Raman"]
+    assert coming["call"] is True
+    asked = {"command": "home_next", "uid": coming["uid"], "start": coming["start"]}
+    done = instance.handle({**asked, "join": join})
+    try:
+        assert done["ok"], done
+        assert opened == (["https://meet.google.com/abc-defg-hij"] if join else [])
+        assert instance.active.mode == "meeting"
+        # Under way, it no longer leads: the recording does.
+        assert instance.handle({"command": "home_recall"})["next"] is None
+    finally:
+        instance.handle({"command": "cancel"})
+
+
+def test_a_meeting_taken_out_of_the_calendar_since_is_not_recorded(tmp_path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    coming, opened = expecting(instance, monkeypatch)
+    instance.calendar.cached_events = lambda: []
+    done = instance.handle({"command": "home_next", "uid": coming["uid"], "start": coming["start"]})
+    assert not done["ok"] and "no longer in your calendar" in done["error"]
+    assert instance.active is None and opened == []
 
 
 def save(
