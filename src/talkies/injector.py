@@ -263,6 +263,8 @@ class Destination:
         return self.span is not None and int(self.span[1]) == 0
 
 
+AROUND_CURSOR = 512  # characters read on each side of the cursor, to fit a dictation in
+
 # Accessibility's roles for a control one writes in (a page's editable areas included).
 WRITABLE_ROLES = {"AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"}
 
@@ -808,7 +810,37 @@ class TextInjector:
         now = self.capture_place(start.target)
         if self.capture_target() != start.target:
             return place.MOVED  # moved while the field was read
+        return self.same_place(start, now)
+
+    def same_place(self, start: Destination, now: Destination) -> str:
+        """place.compare, with the platform's own way of telling two controls apart."""
+
         return place.compare(start, now, _same_element if IS_MACOS else None)
+
+    def around_cursor(self, target: str | None) -> tuple[str, str] | None:
+        """The text just before and just after the cursor (or the selection) in the field in
+        front, in ``target``; None when it can't be read, in a terminal and in a password
+        field."""
+
+        try:
+            if not target or self._terminal(target):
+                return None
+            if not IS_MACOS:
+                from . import linux_context
+
+                return linux_context.around_cursor(pid=self._pid(target))
+            found = _mac_focused_text(target)
+        except Exception:  # noqa: BLE001 - not read: the text goes in as it is
+            LOG.debug("The text around the cursor could not be read", exc_info=True)
+            return None
+        if found is None:
+            return None
+        _element, value, cursor, selected = found
+        units = value.encode("utf-16-le")
+        before = units[max(0, 2 * (cursor - AROUND_CURSOR)) : 2 * cursor]
+        after = units[2 * (cursor + selected) : 2 * (cursor + selected + AROUND_CURSOR)]
+        # A cut through an emoji leaves half of it at the far end, which is dropped.
+        return before.decode("utf-16-le", "ignore"), after.decode("utf-16-le", "ignore")
 
     def go_back(self, start: Destination | None) -> str:
         """Bring the app a dictation started in to the front, and the keyboard to its field;

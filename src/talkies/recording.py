@@ -49,6 +49,8 @@ class ActiveRecording:
     destination: Any = None  # Command Mode: the field it started in (injector.Destination)
     transform: tuple[str, str] | None = None  # a transform's (name, instruction), its key held
     context: Future[list[str]] | None = None  # dictation: what the window showed at the start
+    # A dictation: the field it started in (an injector.Destination), read as it started.
+    place: Future[Any] | None = None
     calendar: dict[str, Any] | None = None  # the calendar event this meeting is (calendars.py)
     brief: dict[str, Any] | None = None  # what earlier meetings like it said (brief.py)
     chat_thread: str | None = None  # its chat (chat.py), kept with the meeting when it is saved

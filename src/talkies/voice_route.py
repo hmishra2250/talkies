@@ -134,6 +134,20 @@ def resolve(
     return found[0] if found else None
 
 
+def asks(heard: str) -> bool:
+    """Whether ``heard`` begins as a request for an app does: worth listing the ones running."""
+
+    return _SAID.match(heard) is not None
+
+
+def names_an_app(heard: str) -> bool:
+    """Whether ``heard`` plainly says where to type ("Type in ..."), found or not. "In general,
+    ..." doesn't."""
+
+    match = _SAID.match(heard)
+    return match is not None and bool(match["verb"])
+
+
 def route(
     heard: str, running: Iterable[str], aliases: Mapping[str, str] | None = None
 ) -> Route | Ambiguous | None:

@@ -36,6 +36,7 @@ from . import (
     field_watch,
     finishing,
     importers,
+    landing,
     languages,
     live_speakers,
     macos_notify,
@@ -107,6 +108,7 @@ from .injector import (
     EditRefused,
     FocusChanged,
     InjectionError,
+    NotWhereStarted,
     TextInjector,
     window_app_name,
 )
@@ -769,6 +771,7 @@ class TalkiesService:
         self.injector = TextInjector(
             restore_clipboard=self.config.behavior.restore_clipboard,
             restore_delay_ms=self.config.behavior.clipboard_restore_delay_ms,
+            readable_terminals=self.config.behavior.readable_terminals,
         )
         self.store = TranscriptStore()
         self.store.prune_audio(self.config.behavior.dictation_audio_retention_days)
@@ -787,6 +790,7 @@ class TalkiesService:
         self.hotkeys: HotkeyListener | None = None
         self._last_paste: LastPaste | None = None
         self._typed: Typed | None = None  # what a spoken edit would change
+        self._held: landing.Held | None = None  # a dictation the pill asks where to paste
         # A call the calendar confirms counts sooner (meetings.MeetingWatcher.confirm).
         self.meeting_watcher = MeetingWatcher(
             confirm=lambda signal: self._calendar_match(signal) is not None
@@ -1419,6 +1423,16 @@ class TalkiesService:
             if mode == "dictation" and self.config.behavior.context_awareness
             else None
         )
+        # The field it starts in, for "Only paste where I started" and for a bare "press enter".
+        # On Linux reading it starts a process, so only when it decides where the text goes.
+        checked = self.config.behavior.paste_where != landing.FOLLOW or (
+            IS_MACOS and self.config.behavior.press_enter_command
+        )
+        began_in = (
+            landing.note_start(self.injector, target_window_id)
+            if mode == "dictation" and checked
+            else None
+        )
         call = self.meeting_watcher.current  # read once: the watcher thread may clear it
         self._detected_recording = False  # record_meeting sets it for the detector's recordings
         self.active = ActiveRecording(
@@ -1437,6 +1451,7 @@ class TalkiesService:
             speakers=speakers,
             known_voices=known,
             context=seen,
+            place=began_in,
             transform=held,
             sample_rate=self.config.audio.sample_rate,
             channels=self.config.audio.channels,
@@ -1486,6 +1501,7 @@ class TalkiesService:
                     # words the model never saw. Stopped at the end, nothing sent.
                     self.active.destination = _UNREAD
         self._last_paste = None
+        self._held = None  # the pill now shows this recording; that one stays in History
         self._last_model_activity = time.monotonic()
         self.warm_model_in_background()
         if mode != "meeting":
@@ -2533,6 +2549,7 @@ class TalkiesService:
         active.target_window_id = None
         active.app_name = None
         active.context = None
+        active.place = None
         active.warning = None  # "Stopping in 10 s" was the dictation's limit
         self._write_sidecar(active)
         publish(self._recording_state())
@@ -2552,6 +2569,51 @@ class TalkiesService:
         self._typed = None
         publish({"kind": "quiet", "message": "Paste undone"})
         return {"ok": True, "transcript_id": last.transcript_id}
+
+    def paste_held(self, *, back: bool = False) -> dict[str, Any]:
+        """The held pill's Paste here, or with ``back`` its Go back and paste."""
+
+        held, self._held = self._held, None  # a second click finds nothing to paste again
+        if held is None:
+            return {"ok": False, "error": "Nothing is waiting to be pasted"}
+        try:
+            landing.paste_held(self.injector, held, back=back)
+        except NotWhereStarted as exc:
+            held.verdict = exc.verdict
+            self._held = held
+            # Back in the app, but not seen to be in the field: only the user can say now.
+            publish(landing.held_pill(held, can_return=False if back else None))
+            return {"ok": False, "error": str(exc), "status": "held"}
+        except InjectionError as exc:
+            LOG.warning("Injection failed: %s", exc)
+            self.store.set_status(held.transcript_id, "failed")
+            publish({"kind": "error", "message": "Couldn’t paste", "detail": "Saved in history"})
+            notify("Couldn’t paste", f"Saved in History. {exc}", urgency="critical")
+            return {"ok": False, "error": str(exc), "status": "failed"}
+        self.store.set_status(held.transcript_id, "pasted")
+        finishing.remember_paste(self, held.text, held.transcript_id)
+        into = self._last_paste.target if self._last_paste else None
+        app = window_app_name(into)
+        self._watch_edits(held.text, held.transcript_id, app, into)
+        label = app_label(app)
+        publish(
+            {
+                "kind": "done",
+                "message": words_label(len(held.text.split())),
+                "detail": f"→ {label}" if label else "",
+                "action": "undo_paste",
+            }
+        )
+        return {"ok": True, "transcript_id": held.transcript_id, "status": "pasted"}
+
+    def leave_held(self) -> dict[str, Any]:
+        """Esc on the held pill: the words stay in History, and the pill goes."""
+
+        held, self._held = self._held, None
+        if held is None:
+            return {"ok": False, "error": "Nothing is waiting to be pasted"}
+        publish({"kind": "quiet", "message": "Not pasted", "detail": "Saved in history"})
+        return {"ok": True, "transcript_id": held.transcript_id}
 
     def _release_hotkey(self) -> None:
         """Keep the hold-key state machine in step when something else ends a recording."""
@@ -6155,6 +6217,8 @@ class TalkiesService:
             self.speakers.prepare()
         if key == "restore_clipboard":
             self.injector.restore_clipboard = value
+        if key == "readable_terminals":
+            self.injector.readable_terminals = value
         if key == "learn_from_edits" and not value:
             self._watch_token += 1  # the watch running now reports nothing more
             self._edit_watch.set()
@@ -6949,6 +7013,10 @@ class TalkiesService:
                 return self.stop()
             if command == "undo_paste":
                 return self.undo_paste()
+            if command in {"paste_here", "paste_back"}:
+                return self.paste_held(back=command == "paste_back")
+            if command == "leave_held":
+                return self.leave_held()
             if command == "undo":
                 return self.undo_cancel(
                     int(request["transcript_id"]) if request.get("transcript_id") else None

@@ -60,8 +60,6 @@ from .overlay import (
     _STOP,
     LIVE_KINDS,
     PILL_HEIGHT,
-    PILL_MAX_WIDTH,
-    PILL_WORDS_MAX_WIDTH,
     PillContent,
     _normalise_state,
     clamp_origin,
@@ -148,8 +146,17 @@ FRAME_INTERVAL = 1 / 30
 APPEAR_S = 0.09  # press 90 ms: visible within 100 ms of the key
 HIDE_S = 0.22  # pane 220 ms
 
-# action -> accessible name, for the one control a state can have
-ACTIONS = ("cancel", "stop", "undo_paste", "open_permissions", "record_meeting", "join_meeting")
+# What a control sends back. A state has one, but for a held dictation's two.
+ACTIONS = (
+    "cancel",
+    "stop",
+    "undo_paste",
+    "open_permissions",
+    "record_meeting",
+    "join_meeting",
+    "paste_here",
+    "paste_back",
+)
 
 
 def format_elapsed(seconds: float) -> str:
@@ -575,10 +582,8 @@ class OverlayController:
         self.stop_square.setFrame_(((offset, offset), (STOP_SQUARE, STOP_SQUARE)))
         self.stop_square.setCornerRadius_(1.5)
         self.stop_view.layer().addSublayer_(self.stop_square)
-        self.chip = _layer_view(NSMakeRect(0, (HEIGHT - CHIP_H) / 2, CHIP_H, CHIP_H))
-        self.chip.layer().setCornerRadius_(CHIP_H / 2)
-        self.chip_label = _label(self.font)
-        self.chip.addSubview_(self.chip_label)
+        self.chip, self.chip_label = self._chip()
+        self.second, self.second_label = self._chip()  # a held pill's other one
 
         self.parts = (
             self.mic,
@@ -590,22 +595,34 @@ class OverlayController:
             self.quiet,
             self.stop_view,
             self.chip,
+            self.second,
         )
         for view in self.parts:
             view.setHidden_(True)
             body.addSubview_(view)
 
         # The hit area sits on the root view: 28 pt is taller than the 26 pt capsule.
-        self.target = _ActionTarget.alloc().initWithQueue_(action_queue)
+        self.target, self.button = self._hit_area(action_queue)
+        self.second_target, self.second_button = self._hit_area(action_queue)
+
+    def _chip(self) -> tuple[NSView, NSTextField]:
+        chip = _layer_view(NSMakeRect(0, (HEIGHT - CHIP_H) / 2, CHIP_H, CHIP_H))
+        chip.layer().setCornerRadius_(CHIP_H / 2)
+        label = _label(self.font)
+        chip.addSubview_(label)
+        return chip, label
+
+    def _hit_area(self, action_queue: Any) -> tuple[_ActionTarget, NSButton]:
+        target = _ActionTarget.alloc().initWithQueue_(action_queue)
         button = _ActionButton.alloc().initWithFrame_(NSMakeRect(0, 0, HIT, HIT))
         button.setBordered_(False)
         button.setTitle_("")
         button.setTransparent_(True)
-        button.setTarget_(self.target)
+        button.setTarget_(target)
         button.setAction_("act:")
         button.setHidden_(True)
-        self.button = button
         self.root.addSubview_(button)
+        return target, button
 
     # ---- appearance -------------------------------------------------------------------------
 
@@ -654,11 +671,13 @@ class OverlayController:
         self.stop_view.layer().setBackgroundColor_(_cg(CONTROL_FILL))
         self.stop_square.setBackgroundColor_(ink)
         self.chip.layer().setBackgroundColor_(_cg(CONTROL_FILL))
+        self.second.layer().setBackgroundColor_(_cg(CONTROL_FILL))
         Quartz.CATransaction.commit()
         self.bars.set_colour(_cg(tokens["bars"]))
         self.mic.setImage_(_symbol(("mic",), 10.5, _colour(tokens["mic"])))
         self.label.setTextColor_(_colour(tokens["ink"]))
         self.chip_label.setTextColor_(_colour(tokens["ink"]))
+        self.second_label.setTextColor_(_colour(tokens["ink"]))
         self.quiet.setTextColor_(_colour(tokens["ink"], QUIET_ALPHA))
         if self.content is not None:
             self._apply_glyph(self.content)
@@ -746,6 +765,10 @@ class OverlayController:
         self.chip_label.setStringValue_(content.control_text if content.control == "chip" else "")
         if content.live:
             self.bars.still()
+        self.second_label.setStringValue_(content.second_text)
+        self.second_target.pending = content.second
+        self.second_button.setToolTip_(content.second_text or None)
+        self.second_button.setAccessibilityLabel_(content.second_text or None)
         self.target.pending = content.action
         self.button.setToolTip_(content.control_name or None)
         self.button.setAccessibilityLabel_(content.control_name or None)
@@ -784,6 +807,8 @@ class OverlayController:
             parts.append((self.stop_view, STOP))
         elif content.control == "chip":
             parts.append((self.chip, _text_width(self.chip_label) + 2 * CHIP_PAD))
+        if content.second:
+            parts.append((self.second, _text_width(self.second_label) + 2 * CHIP_PAD))
         return parts
 
     def relayout(self) -> None:
@@ -791,10 +816,10 @@ class OverlayController:
         if content is None:
             return
         tight = content.control == "stop"
-        limit = PILL_WORDS_MAX_WIDTH if content.partial else PILL_MAX_WIDTH
+        limit = content.max_width
         parts = self._row(content, detail=True)
         row = pill_row([w for _, w in parts], tight_end=tight)
-        if row.width > limit and content.detail and not content.clock:
+        if row.width > limit and content.detail and not content.clock and content.shape != "held":
             parts = self._row(content, detail=False)  # the detail goes first
             row = pill_row([w for _, w in parts], tight_end=tight)
         if row.width > limit and any(view is self.label for view, _ in parts):
@@ -814,7 +839,7 @@ class OverlayController:
             view.setHidden_(id(view) not in shown)
         text_h = float(self.label.fittingSize().height)
         text_y = round((HEIGHT - text_h) / 2 * 2) / 2
-        control_frame = None
+        control_frame = second_frame = None
         for (view, width), x in zip(parts, row.xs, strict=True):
             if view is self.label or view is self.quiet:
                 view.setFrame_(NSMakeRect(x - TEXT_INSET, text_y, width + 2 * TEXT_INSET, text_h))
@@ -823,10 +848,11 @@ class OverlayController:
             elif view is self.stop_view:
                 view.setFrame_(NSMakeRect(x, (HEIGHT - STOP) / 2, STOP, STOP))
                 control_frame = (x, STOP)
-            elif view is self.chip:
+            elif view is self.chip or view is self.second:
                 view.setFrame_(NSMakeRect(x, (HEIGHT - CHIP_H) / 2, width, CHIP_H))
-                chip_h = float(self.chip_label.fittingSize().height)
-                self.chip_label.setFrame_(
+                chip_label = self.chip_label if view is self.chip else self.second_label
+                chip_h = float(chip_label.fittingSize().height)
+                chip_label.setFrame_(
                     NSMakeRect(
                         CHIP_PAD - TEXT_INSET,
                         round((CHIP_H - chip_h) / 2 * 2) / 2,
@@ -834,21 +860,26 @@ class OverlayController:
                         chip_h,
                     )
                 )
-                control_frame = (x, width)
+                if view is self.chip:
+                    control_frame = (x, width)
+                else:
+                    second_frame = (x, width)
             else:
                 frame = view.frame()
                 view.setFrameOrigin_((x, frame.origin.y))
-        if control_frame is None:
-            self.button.setHidden_(True)
-        else:
-            x, width = control_frame
-            hit_w = max(HIT, width + 8)
-            self.button.setFrame_(
+        for button, frame in ((self.button, control_frame), (self.second_button, second_frame)):
+            if frame is None:
+                button.setHidden_(True)
+                continue
+            x, width = frame
+            # Two side by side: each only as wide as it is drawn, so they never overlap.
+            hit_w = width if second_frame else max(HIT, width + 8)
+            button.setFrame_(
                 NSMakeRect(
                     MARGIN + x + width / 2 - hit_w / 2, MARGIN + (HEIGHT - HIT) / 2, hit_w, HIT
                 )
             )
-            self.button.setHidden_(False)
+            button.setHidden_(False)
 
         capsule = NSMakeRect(MARGIN, MARGIN, self.width, HEIGHT)
         self.root.setFrameSize_((self.width + 2 * MARGIN, HEIGHT + 2 * MARGIN))

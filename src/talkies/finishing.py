@@ -26,10 +26,10 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from . import edits, nano
+from . import edits, landing, nano, voice_route
 from .audio import AudioError
 from .cleanup import CleanupProfile
-from .injector import AccessibilityRequired, InjectionError
+from .injector import AccessibilityRequired, Destination, InjectionError, NotWhereStarted
 from .recording import (
     MIC_SILENT,
     SILENCE_CHECK_SECONDS,
@@ -106,6 +106,14 @@ class Words:
     submit: bool = False  # "press enter" ended it, and Return is to follow the paste
     edit_refused: str | None = None  # why a spoken edit was taken as ordinary words
     engine_stats: dict[str, Any] | None = None  # the experimental Nano's counts and times
+    named: landing.Named | None = None  # "Type in Slack, ...": the app, and the words for it
+    elsewhere: bool = False  # an app was named and not found: Return isn't for this one
+
+    @property
+    def spoken(self) -> str:
+        """The words to clean and paste: as recognised, less the app they were said for."""
+
+        return self.named.text if self.named else self.raw
 
     def noting(self, **metadata: Any) -> Words:
         return replace(self, metadata={**self.metadata, **metadata})
@@ -125,11 +133,15 @@ class Saved:
 class Route:
     """Where a dictation's text goes."""
 
-    # The window or app it began in. Return goes only there; the paste itself follows the focus
-    # (TextInjector.inject's same_target and destination are what would hold it back).
+    # The window or app it began in, or the one it named. Return goes only there; the paste
+    # itself follows the focus, unless ``only_in`` or ``forward`` holds it back.
     target: str | None
     paste: bool = True  # False: copied to the clipboard and left there
     submit: bool = False  # Return after it
+    only_in: Destination | None = None  # the field it began in: pasted there or held
+    back: bool = False  # with only_in: go back there first, where that can be verified
+    forward: bool = False  # bring ``target`` to the front first: the app it named
+    strict: bool = False  # hold it when the field can't be checked
 
 
 @dataclass(frozen=True, slots=True)
@@ -138,6 +150,7 @@ class Delivery:
 
     route: Route | None = None  # None: it stayed in History
     error: str | None = None  # why it couldn't be pasted
+    held: landing.Held | None = None  # not pasted: the pill asks where it goes
     needs_accessibility: bool = False  # ... which macOS must allow first
     metadata: dict[str, Any] = field(default_factory=dict)  # added to the row by the delivery
 
@@ -157,7 +170,7 @@ def finish(
     capture = stop_capture(run)
     if isinstance(capture, dict):
         return capture  # no audio at all, which History says
-    heard = recognise(run, capture)
+    heard = take_app_name(run, recognise(run, capture))
     profile = CleanupProfile.from_config(service.config, run.mode)
     words = normalise(run, heard, profile)
     edited = edit_by_voice(run, capture, words, profile)
@@ -321,11 +334,31 @@ def recognise(run: Finish, capture: Capture) -> Words:
     return Words(raw_text, metadata, engine_stats=engine_stats)
 
 
+def take_app_name(run: Finish, words: Words) -> Words:
+    """ "Type in Slack, running late": the rest is for Slack, as if it had been dictated there.
+    Before the cleanup, which would take the name for part of the sentence. A name that no
+    running app has, or that two have, is typed as said."""
+
+    behavior = run.service.config.behavior
+    if not (behavior.voice_routing and run.mode == "dictation" and run.pastes) or run.cancelled:
+        return words
+    named = landing.named_app(words.raw, behavior.app_aliases)
+    if isinstance(named, voice_route.Ambiguous):
+        LOG.info("Two apps or more have the name said: typed as said")
+        return replace(words, elsewhere=True).noting(app_unclear=named.said)
+    if named is None:
+        return replace(words, elsewhere=voice_route.names_an_app(words.raw))
+    active = run.active
+    # Its style, its rewrite and its name on the pill are the app's it is for.
+    active.app_name, active.target_window_id, active.place = named.app, named.target, None
+    return replace(words, named=named)
+
+
 def normalise(run: Finish, words: Words, profile: CleanupProfile) -> Words:
     """Fillers, corrections, punctuation, spelling and the app's style, as the profile says."""
 
     text = run.service._normalised(
-        words.raw,
+        words.spoken,
         profile,
         app_name=run.active.app_name,
         context=run.service._context_terms(run.active) if profile.context_awareness else None,
@@ -339,7 +372,7 @@ def edit_by_voice(
     """The whole dictation is "delete that", "change X to Y"...: an edit of the one before,
     made only when it is safe (see TalkiesService._spoken_edit), else pasted as said."""
 
-    if not (profile.spoken_edits and run.pastes) or run.cancelled:
+    if not (profile.spoken_edits and run.pastes) or run.cancelled or words.named:
         return words
     spoken = edits.parse(words.raw)
     outcome = (
@@ -362,9 +395,20 @@ def expand(run: Finish, words: Words, profile: CleanupProfile) -> Words:
 
     if profile.press_enter_command:
         text, submit = take_submit_command(words.text)
-        words = replace(words, text=text, submit=submit and run.pastes and not run.cancelled)
+        submit = submit and run.pastes and not run.cancelled
+        words = replace(
+            words,
+            text=text,
+            submit=voice_route.may_submit(
+                asked=submit,
+                routed=words.named is not None or words.elsewhere,
+                allowed=run.service.config.behavior.voice_routing_return and not words.elsewhere,
+            ),
+        )
         if words.submit:
             words = words.noting(submitted=True)
+        elif submit:
+            words = words.noting(submitted=False, send_held=True)
     if profile.snippets:
         # normalize_text's last step, here after the command is taken off.
         words = replace(words, text=apply_snippets(words.text, profile.snippets))
@@ -432,8 +476,14 @@ def press_return_only(run: Finish, capture: Capture, words: Words) -> Response:
     capture.path.unlink(missing_ok=True)
     recording_sidecar(capture.path).unlink(missing_ok=True)
     service._typed = None  # sent: nothing there to edit
+    active, extra = run.active, {}
+    if active.place is not None:
+        extra = {
+            "field": landing.started(active.place, active.target_window_id),
+            "strict": service.config.behavior.paste_where != landing.FOLLOW,
+        }
     try:
-        if service.injector.press_return(run.active.target_window_id) is False:
+        if service.injector.press_return(active.target_window_id, **extra) is False:
             run.publish({"kind": "quiet", "message": "Return not pressed", "detail": "Focus moved"})
         else:
             run.publish({"kind": "quiet", "message": "Pressed Return"})
@@ -575,22 +625,47 @@ def choose_route(run: Finish, words: Words) -> Route | None:
 
     if run.mode != "dictation" or run.cancelled or not words.text:
         return None
-    return Route(run.active.target_window_id, paste=run.pastes, submit=words.submit)
+    active, where = run.active, run.service.config.behavior.paste_where
+    route = Route(active.target_window_id, paste=run.pastes, submit=words.submit)
+    strict = run.pastes and where != landing.FOLLOW
+    if words.named:
+        return replace(route, forward=True, strict=strict)
+    if not strict:
+        return route
+    start = landing.started(active.place, active.target_window_id)
+    return replace(route, only_in=start, back=where == landing.RETURN, strict=True)
+
+
+def _put(run: Finish, text: str, route: Route) -> bool:
+    """Paste (or copy) the text as the route says; whether Return was pressed after it.
+    NotWhereStarted, with nothing pasted, when it has to be held."""
+
+    injector = run.service.injector
+    if route.forward:
+        return landing.paste_into_app(
+            injector, text, str(route.target), submit=route.submit, strict=route.strict
+        )
+    if route.only_in is not None:
+        return landing.paste_where_started(
+            injector, text, route.only_in, submit=route.submit, back=route.back
+        )
+    return injector.inject(
+        text, paste=route.paste, target_window_id=route.target, submit=route.submit
+    )
 
 
 def deliver(run: Finish, words: Words, transcript_id: int) -> Delivery:
     """Send the text, already saved as ``transcript_id``, where ``choose_route`` says, and
     remember the paste for Undo, spoken edits and fixes made in the app. A paste that fails is
-    reported, never raised."""
+    reported, never raised; one that would land somewhere else is held, for the pill to ask."""
 
     route = choose_route(run, words)
     if route is None:
         return Delivery()
     service, delivery = run.service, Delivery(route)
+    text = _fitted(run, words, route)
     try:
-        pressed = service.injector.inject(
-            words.text, paste=route.paste, target_window_id=route.target, submit=route.submit
-        )
+        pressed = _put(run, text, route)
         if route.submit and pressed is False:
             # Focus moved away before Return: pasted, but nothing was sent.
             delivery = replace(delivery, metadata={"submitted": False})
@@ -598,11 +673,27 @@ def deliver(run: Finish, words: Words, transcript_id: int) -> Delivery:
             run.notify("Return not pressed", "Focus moved to another window", urgency="low")
         if route.paste:
             service.store.set_status(transcript_id, "pasted")
-            _remember_paste(run, words.text, transcript_id, submit=route.submit)
+            remember_paste(service, text, transcript_id, submit=route.submit)
             if not (route.submit and pressed):  # a message sent: nothing left to fix
                 service._watch_edits(
-                    words.text, transcript_id, run.active.app_name, service._last_paste.target
+                    text, transcript_id, run.active.app_name, service._last_paste.target
                 )
+    except NotWhereStarted as exc:
+        service._typed = None
+        start = Destination(route.target) if route.forward else route.only_in
+        held = landing.Held(
+            transcript_id,
+            words.text,
+            start,
+            exc.verdict,
+            app=run.active.app_name,
+            named=route.forward,
+        )
+        service._held = held
+        noted = {"held": exc.verdict, **({"submitted": False} if route.submit else {})}
+        delivery = replace(delivery, held=held, metadata=noted)
+        service.store.update_metadata(transcript_id, noted)
+        LOG.info("Not pasted: the field is %s", exc.verdict)
     except InjectionError as exc:
         service._typed = None
         delivery = replace(
@@ -621,8 +712,21 @@ def deliver(run: Finish, words: Words, transcript_id: int) -> Delivery:
     return delivery
 
 
-def _remember_paste(run: Finish, text: str, transcript_id: int, *, submit: bool) -> None:
-    service = run.service
+def _fitted(run: Finish, words: Words, route: Route) -> str:
+    """The text as it is pasted: to fit the words around the cursor, if Settings says so. What
+    History keeps is the dictation by itself."""
+
+    behavior = run.service.config.behavior
+    if not (behavior.fit_cursor and route.paste) or route.forward:
+        return words.text
+    keep = [*run.service.config.replacements.values(), *run.service._context_terms(run.active)]
+    injector = run.service.injector
+    return landing.fitted(injector, words.text, injector.capture_target(), keep)
+
+
+def remember_paste(
+    service: TalkiesService, text: str, transcript_id: int, *, submit: bool = False
+) -> None:
     service._last_paste = LastPaste(
         at=time.monotonic(),
         target=service.injector.capture_target(),
@@ -674,7 +778,7 @@ def follow_up(
     """What goes on in the background, and the files not kept."""
 
     service = run.service
-    if delivery.route is not None and not delivery.error:
+    if delivery.route is not None and not delivery.error and not delivery.held:
         # Pasted (or copied): the shadow cleanup, if on, writes its own version in the
         # background. Queued and left; it never touches what was pasted.
         service.shadow.submit(
@@ -715,6 +819,9 @@ def announce(
                 "action": "open_permissions",
             }
         )
+    elif delivery.held:
+        notify("Not pasted", "Say where on the pill, or find it in History", urgency="low")
+        publish(landing.held_pill(delivery.held))
     elif delivery.error:
         publish({"kind": "error", "message": "Couldn’t paste", "detail": "Saved in history"})
     elif delivery.route is not None:
@@ -734,6 +841,8 @@ def _announce_dictation(
 ) -> None:
     refused = words.edit_refused
     fallback = rewrite.fallback if rewrite else None
+    if (unclear := words.metadata.get("app_unclear")) and not fallback:
+        fallback = f"“{unclear}” could be more than one app"
     if refused and not fallback:
         # Said as an edit, but the text before can't be checked: pasted as said.
         fallback = f"Not edited: {refused[:1].lower()}{refused[1:]}"
@@ -762,6 +871,8 @@ def respond(run: Finish, words: Words, saved: Saved, delivery: Delivery) -> Resp
 
     if run.cancelled:
         status = "cancelled"
+    elif delivery.held:
+        status = "held"
     elif delivery.error:
         status = "failed"
     elif delivery.route is not None and delivery.route.paste:

@@ -342,7 +342,7 @@ def test_a_gtk_helper_that_never_answers_is_stopped(monkeypatch) -> None:
     assert seen == {"killed": True, "reaped": True}
 
 
-# --- what clipboard managers are asked to leave out ------------------------------------------------
+# --- what clipboard managers are asked to leave out ---------------------------------------------
 
 
 def _marked(monkeypatch) -> list[tuple[str, bool]]:

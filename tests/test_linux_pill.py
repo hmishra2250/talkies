@@ -151,7 +151,8 @@ def test_every_state_fits_and_keeps_its_parts_inside() -> None:
         if content is None:
             continue
         laid = layout(state)
-        assert lp.MIN_WIDTH <= laid.width <= lp.MAX_WIDTH
+        widest = lp.HELD_MAX_WIDTH if state["kind"] == "held" else lp.MAX_WIDTH
+        assert lp.MIN_WIDTH <= laid.width <= widest
         right = max(part.x + part.width for part in laid.parts) if laid.parts else 0
         assert all(part.x >= lp.PAD - 1 for part in laid.parts)
         assert right <= laid.width - (5 if content.control == "stop" else lp.PAD - 1)
@@ -173,3 +174,28 @@ def test_the_gtk_pill_draws_offscreen(tmp_path: Path) -> None:
     path = tmp_path / "meeting.png"
     laid = gtk_pill.render_png(str(path), state, type_, elapsed=186)
     assert laid.quiet == "3:06" and path.stat().st_size > 0
+
+
+HELD = {
+    "kind": "held",
+    "message": "“Could you send me the quarterly plan…”",
+    "detail": "Couldn’t check the field",
+    "action": "paste_here",
+    "second_action": "paste_back",
+}
+
+
+def test_a_held_dictation_shows_why_and_two_buttons_that_dont_overlap() -> None:
+    laid = layout(HELD)
+    assert [part.name for part in laid.parts] == ["label", "quiet", "chip", "second"]
+    assert laid.quiet == "Couldn’t check the field"  # never dropped for room: the words are cut
+    assert laid.width <= lp.HELD_MAX_WIDTH
+    first, second = laid.hit(laid.control), laid.hit(laid.second)
+    assert first[0] + first[2] <= second[0]  # a click is never on both
+    alone = layout({**HELD, "second_action": ""})
+    assert alone.second is None and [part.name for part in alone.parts][-1] == "chip"
+
+
+def test_only_a_held_pill_has_a_second_button() -> None:
+    content = pill_content({"kind": "done", "action": "undo_paste", "second_action": "paste_back"})
+    assert content.second == "" and content.action == "undo_paste"

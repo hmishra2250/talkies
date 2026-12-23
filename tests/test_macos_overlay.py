@@ -66,7 +66,7 @@ def test_every_state_is_26_tall_and_as_wide_as_drawn(controller, name: str) -> N
     assert controller.body.frame().size.height == mo.HEIGHT == 26
     assert controller.body.layer().cornerRadius() == 13
     assert controller.body.frame().size.width == width
-    assert ov.PILL_MIN_WIDTH <= width <= mo.PILL_MAX_WIDTH
+    assert ov.PILL_MIN_WIDTH <= width <= ov.PILL_MAX_WIDTH
     if drawn is not None:
         assert width == pytest.approx(drawn, abs=2)
     for view in controller.parts:
@@ -104,6 +104,30 @@ def test_hands_free_stop_has_a_28_point_hit_area(controller) -> None:
         stop.origin.x + stop.size.width / 2
     )
     assert controller.quiet.stringValue().count(":") == 1
+
+
+def test_a_held_dictation_has_two_buttons_side_by_side(controller) -> None:
+    held = {
+        "kind": "held",
+        "message": "“Could you send me the quarterly plan…”",
+        "detail": "Couldn’t check the field",
+        "action": "paste_here",
+        "second_action": "paste_back",
+    }
+    width = _render(controller, held)
+    shown = [view for view in controller.parts if not view.isHidden()]
+    assert shown == [controller.label, controller.quiet, controller.chip, controller.second]
+    assert controller.quiet.stringValue() == "Couldn’t check the field"
+    assert width <= ov.PILL_HELD_MAX_WIDTH
+    here, back = controller.button.frame(), controller.second_button.frame()
+    assert not controller.button.isHidden() and not controller.second_button.isHidden()
+    assert here.origin.x + here.size.width <= back.origin.x
+    assert (controller.target.pending, controller.second_target.pending) == (
+        "paste_here",
+        "paste_back",
+    )
+    _render(controller, {**held, "second_action": ""})
+    assert controller.second_button.isHidden() and controller.second_target.pending == ""
 
 
 def test_pasted_shows_the_undo_hint(controller) -> None:

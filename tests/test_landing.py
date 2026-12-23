@@ -1,0 +1,411 @@
+"""Where a finished dictation lands (landing.py, and finishing.deliver): in the field it started
+in, in an app it names, or held until the user says. The desktop is a fake one that keeps what
+each field holds; nothing real is pasted into or brought forward."""
+
+from __future__ import annotations
+
+import json
+import random
+
+import pytest
+from test_service import FakeInjector, service
+
+from talkies import apps, landing, place
+from talkies.injector import CopiedMeanwhile, Destination, NotWhereStarted, PartlyPasted
+from talkies.voice_route import Ambiguous
+
+SAID = "Could you send me the quarterly plan before lunch please"
+
+
+class Desk(FakeInjector):
+    """A desktop of fields, by (app, tab, field). Some apps show no field to Talkies."""
+
+    def __init__(self, *, blind: tuple[str, ...] = (), stuck: tuple[str, ...] = ()) -> None:
+        super().__init__()
+        self.at = ("42", "one", "body")
+        self.text: dict[tuple[str, str, str], str] = {}
+        self.returns: list[tuple[str, str, str]] = []
+        self.blind, self.stuck = blind, stuck  # stuck: comes forward on its last tab only
+        self.fail: Exception | None = None
+        self.around: tuple[str, str] | None = None
+        self.went_back = 0
+
+    def capture_target(self) -> str:
+        return self.at[0]
+
+    def capture_place(self, target: str | None) -> Destination:
+        app, tab, name = self.at
+        if target != app:
+            return Destination(target)
+        if app in self.blind:
+            return Destination(app, window="w", title=tab)
+        return Destination(app, window="w", field=(tab, name), title=tab, writable=name != "list")
+
+    def same_place(self, start: Destination, now: Destination) -> str:
+        return place.compare(start, now)
+
+    def whereabouts(self, start: Destination | None) -> str:
+        if start is None or not start.target:
+            return place.UNKNOWN
+        if self.at[0] != start.target:
+            return place.MOVED
+        return self.same_place(start, self.capture_place(start.target))
+
+    def go_back(self, start: Destination | None) -> str:
+        self.went_back += 1
+        if start and start.target and start.target not in self.stuck:
+            tab, name = start.field or (self.at[1], self.at[2])
+            self.at = (start.target, tab, name)
+        return self.whereabouts(start)
+
+    def around_cursor(self, target: str | None) -> tuple[str, str] | None:
+        return self.around
+
+    def inject(self, text, *, only_in=None, submit=False, target_window_id=None, **how) -> bool:
+        if only_in is not None and (found := self.whereabouts(only_in)) != place.SAME:
+            raise NotWhereStarted(found)
+        if self.fail is not None:
+            raise self.fail
+        self.text[self.at] = self.text.get(self.at, "") + text
+        pressed = submit and self.at[0] == target_window_id
+        if pressed:
+            self.returns.append(self.at)
+        return pressed
+
+    def press_return(self, target=None, *, field=None, strict=False) -> bool:
+        found = self.whereabouts(field) if field is not None else place.SAME
+        if self.at[0] != target or found == place.MOVED or (strict and found != place.SAME):
+            return False
+        self.returns.append(self.at)
+        return True
+
+
+def _desk(tmp_path, monkeypatch, where: str = "ask", said: str = SAID, **how):
+    instance = service(tmp_path, monkeypatch)
+    instance.injector = desk = Desk(**how)
+    instance.config.behavior.paste_where = where
+    instance.transcriber.transcribe = lambda _path: (said, {"model": "fake"})
+    pills: list[dict] = []
+    monkeypatch.setattr("talkies.daemon.publish", pills.append)
+    monkeypatch.setattr("talkies.daemon.window_app_name", lambda target: {"42": "Mail"}.get(target))
+    monkeypatch.setattr(instance, "_watch_edits", lambda *_args: None)
+    monkeypatch.setattr(apps, "available", lambda: True)
+
+    def forward(target, _front, **_how) -> bool:
+        if target not in desk.stuck:
+            desk.at = (target, "one", "body")
+        return desk.at[0] == target
+
+    monkeypatch.setattr(apps, "bring_forward", forward)
+    return instance, desk, pills
+
+
+def _dictate(instance, move=None) -> dict:
+    instance.handle({"command": "start", "mode": "dictation"})
+    if instance.active.place is not None:
+        instance.active.place.result(timeout=5)
+    if move is not None:
+        instance.injector.at = move
+    return instance.handle({"command": "stop"})
+
+
+def _metadata(instance, done) -> dict:
+    return json.loads(instance.store.get(done["transcript_id"])["metadata_json"])
+
+
+# ---- only where it started ----------------------------------------------------------------------
+
+
+def test_a_dictation_that_stayed_put_is_pasted_as_ever(tmp_path, monkeypatch) -> None:
+    instance, desk, pills = _desk(tmp_path, monkeypatch)
+    done = _dictate(instance)
+    assert done["status"] == "pasted" and desk.text == {("42", "one", "body"): SAID}
+    assert pills[-1]["action"] == "undo_paste" and instance._held is None
+
+
+@pytest.mark.parametrize(
+    "move", [("77", "one", "body"), ("42", "two", "body"), ("42", "one", "subject")]
+)
+def test_one_that_moved_is_held_and_says_its_first_words(tmp_path, monkeypatch, move) -> None:
+    instance, desk, pills = _desk(tmp_path, monkeypatch)
+    done = _dictate(instance, move)
+    assert done["status"] == "held" and done["ok"] and desk.text == {}
+    assert pills[-1] == {
+        "kind": "held",
+        "message": "“Could you send me the quarterly plan…”",
+        "detail": "You moved",
+        "action": "paste_here",
+        "second_action": "paste_back",
+        "auto_hide_ms": landing.HELD_PILL_MS,
+    }
+    row = instance.store.get(done["transcript_id"])
+    assert row["text"] == SAID and row["status"] == "saved"
+    assert _metadata(instance, done)["held"] == place.MOVED
+
+
+def test_a_field_that_cant_be_read_is_never_called_a_match(tmp_path, monkeypatch) -> None:
+    instance, desk, pills = _desk(tmp_path, monkeypatch, blind=("42",))
+    assert _dictate(instance)["status"] == "held"  # not moved, but nothing shows that
+    assert desk.text == {} and pills[-1]["detail"] == "Couldn’t check the field"
+
+
+def test_by_default_a_dictation_follows_the_keyboard(tmp_path, monkeypatch) -> None:
+    instance, desk, _pills = _desk(tmp_path, monkeypatch, where="follow")
+    assert _dictate(instance, ("77", "one", "body"))["status"] == "pasted"
+    assert desk.text == {("77", "one", "body"): SAID}
+
+
+def test_paste_here_goes_where_the_keyboard_is_and_only_once(tmp_path, monkeypatch) -> None:
+    instance, desk, pills = _desk(tmp_path, monkeypatch)
+    done = _dictate(instance, ("77", "one", "body"))
+    assert instance.handle({"command": "paste_here"})["status"] == "pasted"
+    assert not instance.handle({"command": "paste_here"})["ok"]
+    assert not instance.handle({"command": "paste_back"})["ok"]
+    assert desk.text == {("77", "one", "body"): SAID} and desk.returns == []
+    assert instance.store.get(done["transcript_id"])["status"] == "pasted"
+    assert pills[-1]["action"] == "undo_paste"
+
+
+def test_go_back_and_paste_goes_to_the_field_it_started_in(tmp_path, monkeypatch) -> None:
+    instance, desk, _pills = _desk(tmp_path, monkeypatch)
+    _dictate(instance, ("42", "two", "subject"))
+    assert instance.handle({"command": "paste_back"})["ok"]
+    assert desk.text == {("42", "one", "body"): SAID}
+
+
+def test_going_back_to_something_else_pastes_nothing_and_asks_again(tmp_path, monkeypatch) -> None:
+    instance, desk, pills = _desk(tmp_path, monkeypatch, stuck=("42",))
+    _dictate(instance, ("77", "one", "body"))
+    assert instance.handle({"command": "paste_back"})["status"] == "held"
+    assert desk.text == {} and pills[-1]["second_action"] == ""  # only Paste here is left
+    assert instance.handle({"command": "paste_here"})["ok"]
+    assert desk.text == {("77", "one", "body"): SAID}
+
+
+def test_leaving_it_keeps_it_in_history_alone(tmp_path, monkeypatch) -> None:
+    instance, desk, pills = _desk(tmp_path, monkeypatch)
+    done = _dictate(instance, ("77", "one", "body"))
+    assert instance.handle({"command": "leave_held"})["ok"]
+    assert not instance.handle({"command": "paste_here"})["ok"] and desk.text == {}
+    assert pills[-1]["message"] == "Not pasted"
+    assert instance.store.get(done["transcript_id"])["text"] == SAID
+
+
+def test_the_next_dictation_replaces_a_held_one(tmp_path, monkeypatch) -> None:
+    instance, desk, _pills = _desk(tmp_path, monkeypatch)
+    _dictate(instance, ("77", "one", "body"))
+    instance.handle({"command": "start", "mode": "dictation"})
+    assert instance._held is None
+
+
+@pytest.mark.parametrize("failure", [PartlyPasted("some of it"), CopiedMeanwhile()])
+def test_a_held_paste_that_failed_is_never_tried_twice(tmp_path, monkeypatch, failure) -> None:
+    instance, desk, _pills = _desk(tmp_path, monkeypatch)
+    done = _dictate(instance, ("77", "one", "body"))
+    desk.fail = failure
+    assert instance.handle({"command": "paste_here"})["status"] == "failed"
+    desk.fail = None
+    assert not instance.handle({"command": "paste_here"})["ok"] and desk.text == {}
+    assert instance.store.get(done["transcript_id"])["status"] == "failed"
+
+
+# ---- going back by itself -----------------------------------------------------------------------
+
+
+def test_it_goes_back_by_itself_when_the_field_can_be_seen(tmp_path, monkeypatch) -> None:
+    instance, desk, _pills = _desk(tmp_path, monkeypatch, where="return")
+    assert _dictate(instance, ("77", "one", "body"))["status"] == "pasted"
+    assert desk.text == {("42", "one", "body"): SAID}
+
+
+def test_the_keyboard_stays_put_when_going_back_couldnt_be_checked(tmp_path, monkeypatch) -> None:
+    instance, desk, _pills = _desk(tmp_path, monkeypatch, where="return", blind=("42",))
+    assert _dictate(instance, ("77", "one", "body"))["status"] == "held"
+    assert desk.went_back == 0 and desk.at[0] == "77" and desk.text == {}
+
+
+def test_a_return_that_fails_gives_the_keyboard_back(tmp_path, monkeypatch) -> None:
+    instance, desk, _pills = _desk(tmp_path, monkeypatch, where="return")
+
+    def lands_elsewhere(start) -> str:
+        desk.at = ("42", "two", "subject")
+        return desk.whereabouts(start)
+
+    monkeypatch.setattr(desk, "go_back", lands_elsewhere)
+    assert _dictate(instance, ("77", "one", "body"))["status"] == "held"
+    assert desk.at[0] == "77" and desk.text == {}
+
+
+# ---- Return -------------------------------------------------------------------------------------
+
+
+def test_a_held_message_is_never_sent(tmp_path, monkeypatch) -> None:
+    instance, desk, _pills = _desk(tmp_path, monkeypatch, said="On my way, press enter")
+    done = _dictate(instance, ("77", "one", "body"))
+    assert _metadata(instance, done)["submitted"] is False
+    instance.handle({"command": "paste_here"})
+    assert desk.text == {("77", "one", "body"): "On my way"} and desk.returns == []
+
+
+@pytest.mark.parametrize(
+    ("where", "move", "pressed"),
+    [
+        ("ask", None, True),
+        ("ask", ("42", "one", "subject"), False),
+        ("ask", ("77", "one", "body"), False),
+    ],
+)
+def test_press_enter_alone_needs_the_field_it_was_said_in(
+    tmp_path, monkeypatch, where, move, pressed
+) -> None:
+    instance, desk, _pills = _desk(tmp_path, monkeypatch, where=where, said="Press enter.")
+    _dictate(instance, move)
+    assert bool(desk.returns) is pressed and desk.text == {}
+
+
+# ---- "Type in Slack, ..." -----------------------------------------------------------------------
+
+
+def _routes(tmp_path, monkeypatch, said: str, *, running=None, on: bool = True, **how):
+    instance, desk, pills = _desk(tmp_path, monkeypatch, how.pop("where", "follow"), said, **how)
+    instance.config.behavior.voice_routing = on
+    monkeypatch.setattr(apps, "running", lambda: running or {"Slack": "88", "Mail": "42"})
+    return instance, desk, pills
+
+
+def test_a_dictation_goes_to_the_app_it_names(tmp_path, monkeypatch) -> None:
+    instance, desk, pills = _routes(tmp_path, monkeypatch, "Type in Slack, running late.")
+    done = _dictate(instance)
+    assert desk.text == {("88", "one", "body"): done["text"]}
+    assert "slack" not in done["text"].casefold() and "running late" in done["text"].casefold()
+    row = instance.store.get(done["transcript_id"])
+    assert row["app_name"] == "Slack" and row["raw_text"] == "Type in Slack, running late."
+    assert pills[-1]["detail"] == "→ Slack"
+
+
+@pytest.mark.parametrize(
+    ("said", "running", "on"),
+    [
+        ("Type in Slack, running late.", None, False),  # the setting is off
+        ("Type in Zulip, running late.", None, True),  # it isn't running
+        ("Type in Code, running late.", {"Code": "1", "code": "2"}, True),
+    ],
+)
+def test_a_name_that_isnt_one_running_app_is_typed_as_said(
+    tmp_path, monkeypatch, said, running, on
+) -> None:
+    instance, desk, _pills = _routes(tmp_path, monkeypatch, said, running=running, on=on)
+    if running:
+        monkeypatch.setattr(
+            landing.voice_route, "route", lambda *_a: Ambiguous("Code", ("Code", "code"))
+        )
+    _dictate(instance)
+    assert desk.text == {("42", "one", "body"): said}
+
+
+@pytest.mark.parametrize(
+    ("allowed", "said", "sent"),
+    [
+        (False, "Type in Slack, on my way, press enter", []),
+        (True, "Type in Slack, on my way, press enter", [("88", "one", "body")]),
+        # Not running: the words stay here, and so does nothing that would send them.
+        (True, "Type in Zulip, on my way, press enter", []),
+        (False, "Type in Zulip, on my way, press enter", []),
+        (False, "On my way, press enter", [("42", "one", "body")]),
+    ],
+)
+def test_a_named_app_is_sent_nothing_unless_that_is_on(
+    tmp_path, monkeypatch, allowed, said, sent
+) -> None:
+    instance, desk, _pills = _routes(tmp_path, monkeypatch, said)
+    instance.config.behavior.voice_routing_return = allowed
+    _dictate(instance)
+    assert desk.returns == sent and len(desk.text) == 1
+
+
+def test_an_app_that_doesnt_come_or_isnt_in_a_field_is_asked_about(tmp_path, monkeypatch) -> None:
+    said = "Type in Slack, running late."
+    instance, desk, pills = _routes(tmp_path, monkeypatch, said, stuck=("88",))
+    assert _dictate(instance)["status"] == "held" and desk.text == {}
+    desk.stuck = ()
+    assert instance.handle({"command": "paste_back"})["ok"]  # the app it was for, not this one
+    assert list(desk.text) == [("88", "one", "body")]
+
+
+def test_a_named_app_with_the_keyboard_in_a_list_is_not_pasted_into(tmp_path, monkeypatch) -> None:
+    instance, desk, _pills = _routes(tmp_path, monkeypatch, "Type in Slack, running late.")
+    forward = apps.bring_forward
+
+    def to_a_list(target, front) -> bool:
+        done = forward(target, front)
+        desk.at = (target, "one", "list")
+        return done
+
+    monkeypatch.setattr(apps, "bring_forward", to_a_list)
+    assert _dictate(instance)["status"] == "held" and desk.text == {}
+
+
+def test_your_own_names_for_apps() -> None:
+    line = "editor = Visual Studio Code, chat=Slack; , broken, = x"
+    assert landing.aliases(line) == {"editor": "Visual Studio Code", "chat": "Slack"}
+
+
+# ---- fitting the words around the cursor --------------------------------------------------------
+
+
+def test_the_words_fit_the_cursor_and_history_keeps_the_dictation(tmp_path, monkeypatch) -> None:
+    instance, desk, _pills = _desk(tmp_path, monkeypatch, "follow", "The plan is ready.")
+    instance.config.behavior.fit_cursor = True
+    desk.around = ("I think", "")
+    done = _dictate(instance)
+    assert desk.text == {("42", "one", "body"): " the plan is ready."}
+    assert instance.store.get(done["transcript_id"])["text"] == "The plan is ready."
+
+
+@pytest.mark.parametrize(("on", "around"), [(False, ("I think", "")), (True, None)])
+def test_off_or_unread_the_words_go_in_as_they_are(tmp_path, monkeypatch, on, around) -> None:
+    instance, desk, _pills = _desk(tmp_path, monkeypatch, "follow", "The plan is ready.")
+    instance.config.behavior.fit_cursor = on
+    desk.around = around
+    _dictate(instance)
+    assert desk.text == {("42", "one", "body"): "The plan is ready."}
+
+
+# ---- many moves at random -----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("where", ["ask", "return"])
+def test_moving_about_at_random_never_misplaces_sends_or_loses_a_dictation(
+    tmp_path, monkeypatch, where
+) -> None:
+    chance = random.Random(2612)
+    instance, desk, pills = _desk(tmp_path, monkeypatch, where, blind=("99",))
+    places = [
+        (app, tab, name)
+        for app in ("42", "77", "99")
+        for tab in ("one", "two")
+        for name in ("body", "subject")
+    ]
+    for turn in range(150):
+        said = f"Message number {turn} for the field it began in"
+        sends = chance.random() < 0.3
+        spoken = f"{said}, press enter" if sends else said
+        instance.transcriber.transcribe = lambda _path, text=spoken: (text, {"model": "fake"})
+        desk.at = began = chance.choice(places)
+        desk.stuck = tuple(app for app in ("42", "77") if chance.random() < 0.2)
+        done = _dictate(instance, chance.choice(places) if chance.random() < 0.7 else None)
+        landed = [spot for spot, text in desk.text.items() if said in text]
+        assert landed in ([], [began]) and bool(landed) is (done["status"] == "pasted")
+        assert set(desk.returns) <= {began} and len(desk.returns) <= int(sends)
+        assert instance.store.get(done["transcript_id"])["text"].startswith(said)
+        if done["status"] == "held":
+            assert pills[-1]["kind"] == "held"
+            chosen = chance.choice(["paste_here", "paste_back", "leave_held"])
+            here = desk.at
+            instance.handle({"command": chosen})
+            landed = [spot for spot, text in desk.text.items() if said in text]
+            assert landed in ([], [here] if chosen == "paste_here" else [began])
+            assert desk.returns == []
+        assert sum(text.count(said) for text in desk.text.values()) <= 1
+        desk.text.clear()
+        desk.returns.clear()

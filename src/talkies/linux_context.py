@@ -16,6 +16,7 @@ field_watch.py. A helper per dictation also keeps a slow or hung app from stalli
     python3 -I linux_context.py read     # prints the parts as a JSON list
     python3 -I linux_context.py watch    # stdin: {"pasted": ...}, then "stop"; prints regions
     python3 -I linux_context.py focus    # the focused window, object and selection, as JSON
+    python3 -I linux_context.py around   # the text on each side of the cursor, as JSON
 """
 
 from __future__ import annotations
@@ -189,6 +190,35 @@ def focus(
     except (OSError, subprocess.SubprocessError, ValueError):
         return None
     return found if isinstance(found, dict) and found else None
+
+
+def around_cursor(
+    *,
+    pid: int | None,
+    timeout: float = READ_TIMEOUT,
+    run: Callable[..., Any] = subprocess.run,
+) -> tuple[str, str] | None:
+    """The text on each side of the cursor (or the selection) of the focused field of the app
+    ``pid``; None when it can't be read, or is a password's."""
+
+    python = helper_python()
+    if python is None or pid is None:
+        return None
+    try:
+        done = run(
+            [*helper_command(python, "around"), "--pid", str(pid)],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+            stdin=subprocess.DEVNULL,
+        )
+        found = json.loads(done.stdout or "null") if done.returncode == 0 else None
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    if not isinstance(found, list) or len(found) != 2:
+        return None
+    return str(found[0]), str(found[1])
 
 
 def focus_field(
@@ -497,6 +527,27 @@ def focus_here(deadline: float = DEADLINE, pid: int | None = None) -> dict[str, 
     return {name: value for name, value in found.items() if value is not None}
 
 
+def around_cursor_here(deadline: float = DEADLINE, pid: int | None = None) -> list[str] | None:
+    """In the helper: the focused text field's text before and after its cursor or selection."""
+
+    Atspi = _atspi()
+    window = active_window(Atspi, pid)
+    element = focused_element(Atspi, window, time.monotonic() + deadline) if window else None
+    if element is None or _role(element) in {"password-text", "terminal"}:
+        return None
+    if not _has(element, Atspi.StateType.EDITABLE) or element.get_text_iface() is None:
+        return None
+    span = _span(Atspi, element)
+    if span is None:
+        return None
+    start, end = span[0], span[0] + span[1]
+    count = Atspi.Text.get_character_count(element)
+    return [
+        Atspi.Text.get_text(element, max(0, start - AROUND_CURSOR), start),
+        Atspi.Text.get_text(element, end, min(count, end + AROUND_CURSOR)),
+    ]
+
+
 def focus_field_here(field: str, pid: int, deadline: float = DEADLINE) -> bool:
     """In the helper: give the keyboard to the showing element whose key is ``field``."""
 
@@ -583,6 +634,9 @@ def main(argv: list[str] | None = None) -> int:
         if action == "focus":
             pid = int(args[args.index("--pid") + 1]) if "--pid" in args else None
             print(json.dumps(focus_here(pid=pid)))
+            return 0
+        if action == "around":
+            print(json.dumps(around_cursor_here(pid=int(args[args.index("--pid") + 1]))))
             return 0
         if action == "return":
             field, pid = args[args.index("--field") + 1], int(args[args.index("--pid") + 1])

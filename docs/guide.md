@@ -49,6 +49,52 @@ to move it (a click on its Stop or Undo still clicks): later pills on that scree
 same spot, after a restart or a change of resolution too. Double-click the pill, or use
 Settings › Pill › Reset, to put it back in its own place.
 
+### Where your words go
+
+A dictation is pasted where the keyboard is when it is ready, even if you moved while it was
+being transcribed. **Settings › Where your words go › If you move while it's transcribing**
+changes that (`behavior.paste_where`):
+
+- **Paste where I am now** (`"follow"`, the default).
+- **Ask me where** (`"ask"`): Talkies pastes only while the keyboard is still in the field you
+  started in. Otherwise nothing is pasted or put on the clipboard, and the pill shows the first
+  words with **Paste here** and **Go back and paste**. Leave it and the words are in History.
+  The pill goes after a minute, or when you start another recording.
+- **Go back and paste** (`"return"`): Talkies brings the app and field you started in back to
+  the front, checks that it is there, and pastes. When it can't check, it asks as above. Whatever
+  you type as it goes back lands in that field too.
+
+Talkies compares the app, its window, the field and what the field is called, as the desktop's
+accessibility shows them, and in a terminal also the tmux pane. Two tabs of one app count as moved
+when they can be told apart. When they can't, the pill says "Couldn't check the field" and asks:
+it never takes that for a match, so an app that shows no fields to accessibility asks every time.
+Moving the cursor inside the field isn't leaving it. "Press enter" follows the same check: with
+either of the last two, Return is pressed only in the field you started in, and a dictation you
+place from the pill is never sent. On Wayland an app can't be brought to the front, so only
+**Paste here** is offered there. The plain pill used where GTK is missing has room for **Paste
+here** alone.
+
+These are off until you turn them on:
+
+- **Fits your words around the cursor** (`behavior.fit_cursor`): in the middle of a sentence, a
+  dictation loses its capital and gains a space before it, and its full stop goes when the
+  sentence carries on after it. Only common words lose the capital: names and identifiers keep
+  theirs. The text either side of the cursor is read as it is pasted and isn't stored; where it
+  can't be read, and in terminals, nothing changes. History keeps the dictation as it was.
+- **Keeps long dictations readable in coding agents** (`behavior.readable_terminals`): Claude Code
+  and Codex show a long paste as "[Pasted text]", which you can't check before sending. In a
+  terminal, a long dictation goes in as pieces of up to 700 characters, about a third of a second
+  apart. If the keyboard moves or something is copied between two pieces, the rest isn't pasted.
+- **Types in the app you name** (`behavior.voice_routing`): begin with "Type in Slack, ..." and
+  the rest goes to Slack, if it is open. Give your own names for apps in
+  `behavior.app_aliases`, for example `editor = Visual Studio Code, chat = Slack`. A name that no
+  open app has, or that two have, is typed as you said it. "Press enter" at the end doesn't press
+  Return in the app you named unless **Sends to the app you name too**
+  (`behavior.voice_routing_return`) is on, and never when the app wasn't found. Not on Wayland.
+
+In a terminal, line breaks go in as spaces unless Claude Code or Codex is what runs there: a shell
+takes a line break for Return.
+
 ### Which microphone
 
 Settings › Microphone lists the microphones connected, best for dictation first, and offers
@@ -1116,7 +1162,10 @@ Useful defaults:
 | `behavior.hold_hotkey` | `true` | Listens for the talk key (`xinput` on Xorg, the keyboards' device files on Wayland, the event tap on a Mac, which also hears the Control+Command shortcuts: off turns those off too) |
 | `behavior.note_key` | `"n"` | macOS: held with the talk key, records a voice note; `""` for none |
 | `behavior.spoken_commands` | `true` | "Comma", "full stop", "question mark" and "new line" are written as marks (not in meetings) |
-| `behavior.restore_clipboard`, `behavior.clipboard_restore_delay_ms` | `true`, `350` | Puts back what was on the clipboard after pasting, after this many milliseconds: every format it held (text with its formatting, an image, files), and not if you copied something else meanwhile. On Linux under Xorg, several formats at once need GTK 4 for the system Python (python3-gi, as Ubuntu has); without it the text alone goes back |
+| `behavior.paste_where` | `"follow"` | Where a dictation goes if you moved while it was transcribed: `"follow"` pastes where you are, `"ask"` only where you started and otherwise asks, `"return"` goes back there first ([Where your words go](#where-your-words-go)) |
+| `behavior.fit_cursor`, `behavior.readable_terminals` | `false` | Fits a dictation to the text around the cursor; pastes a long one into a terminal in readable pieces |
+| `behavior.voice_routing`, `behavior.voice_routing_return`, `behavior.app_aliases` | `false`, `false`, `""` | "Type in Slack, ..." goes to Slack; whether "press enter" at the end of one sends it there; your own names for apps |
+| `behavior.restore_clipboard`, `behavior.clipboard_restore_delay_ms` | `true`, `350` | Puts back what was on the clipboard after pasting, after this many milliseconds: every format it held (text with its formatting, an image, files), and not if you copied something else meanwhile. On Linux under Xorg, several formats at once need GTK 4 for the system Python (python3-gi, as Ubuntu has); without it the text alone goes back. On a Mac a dictation passing through is kept from your other devices and marked for clipboard managers to leave out; that is a convention, and an app that ignores the marks still sees it |
 | `behavior.keep_dictation_audio` | `true` | Keeps dictation audio for correction, replay, and benchmarks |
 | `behavior.dictation_audio_retention_days` | `14` | Prunes retained dictation audio after 14 days (not a failed or untranscribed one's) |
 | `behavior.keep_note_audio`, `behavior.keep_meeting_audio` | `true` | Keeps note and meeting audio (never pruned); `false` keeps only the text |

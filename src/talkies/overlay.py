@@ -481,16 +481,18 @@ def _read_actions(handle: OverlayHandle) -> None:
 
 # The overlay state contract, shared by the Tk overlay (Linux) and the AppKit pill (macOS).
 #
-#   kind          live | handsfree | work | done | quiet | error | info: what the pill looks like
+#   kind          live | handsfree | work | done | quiet | error | info: what the pill looks like;
+#                 held: a dictation not pasted, waiting for the user to say where
 #   status        the older coarse state (recording | transcribing | ready | cancelled | hidden);
 #                 "hidden" hides the overlay whatever the kind
 #   message       the bold label ("Listening", "42 words", "Didn't catch that")
 #   detail        muted meta text ("→ Mail"); live kinds show their own m:ss clock instead
 #   action        "" or a daemon command sent back verbatim when the button is pressed
+#   second_action another command, offered beside it ("" for none; only a held pill has one)
 #   show_cancel   True iff action is cancel or stop (kept for older renderers)
 #   auto_hide_ms  hide after this long; 0 keeps the overlay up until the next state
 #   started_at    epoch seconds when the recording began (live kinds), else 0.0
-KINDS = ("live", "handsfree", "work", "done", "quiet", "error", "info")
+KINDS = ("live", "handsfree", "work", "done", "quiet", "error", "info", "held")
 ACTIONS = (
     "",
     "cancel",
@@ -499,6 +501,8 @@ ACTIONS = (
     "open_permissions",
     "record_meeting",
     "join_meeting",
+    "paste_here",
+    "paste_back",
 )
 LIVE_KINDS = frozenset({"live", "handsfree"})
 
@@ -518,6 +522,7 @@ _KIND_STATUSES = {
     "quiet": "cancelled",
     "error": "ready",
     "info": "ready",
+    "held": "ready",
 }
 _KIND_MESSAGES = {
     "live": "Listening",
@@ -527,13 +532,15 @@ _KIND_MESSAGES = {
     "quiet": "Cancelled",
     "error": "Something went wrong",
     "info": "Ready",
+    "held": "Not pasted",
 }
-_KIND_ACTIONS = {"live": "cancel", "handsfree": "stop"}
+_KIND_ACTIONS = {"live": "cancel", "handsfree": "stop", "held": "paste_here"}
 _KIND_AUTO_HIDE_MS = {
     "done": 1500,
     "quiet": _DEFAULT_READY_MS,
     "info": _DEFAULT_READY_MS,
     "error": 6000,
+    "held": 60_000,
 }
 
 
@@ -566,6 +573,9 @@ def _normalise_state(state: OverlayState) -> dict[str, Any]:
     else:
         action = _KIND_ACTIONS.get(kind, "")
 
+    second = str(state.get("second_action") or "")
+    second = second if kind == "held" and action and second in ACTIONS else ""
+
     auto_hide = state.get("auto_hide_ms")
     if auto_hide is None:
         auto_hide = 0 if hidden else _KIND_AUTO_HIDE_MS.get(kind, 0)
@@ -580,6 +590,7 @@ def _normalise_state(state: OverlayState) -> dict[str, Any]:
         "message": "" if hidden else str(message),
         "detail": str(detail) if detail is not None else "",
         "action": action,
+        "second_action": second,
         "show_cancel": action in {"cancel", "stop"},
         "auto_hide_ms": max(0, int(auto_hide)),
         "started_at": started_at if kind in LIVE_KINDS else 0.0,
@@ -603,12 +614,13 @@ def _default_message(status: str) -> str:
 # a check with where the words went, Copied a clipboard, an error a coral dot and plain words.
 # Text appears only when it says something the symbol cannot ("Voice note", "Zoom call").
 
-PILL_SHAPES = ("listening", "working", "pasted", "copied", "check", "error", "plain")
+PILL_SHAPES = ("listening", "working", "pasted", "copied", "check", "error", "plain", "held")
 # How the pill's one control is drawn: a round stop button, a quiet key hint (⌘Z), a small
 # capsule with a word in it, or nothing.
 PILL_CONTROLS = ("", "stop", "hint", "chip")
 PILL_MAX_WIDTH = 200  # results are at most this wide; listening and working are far narrower
 PILL_WORDS_MAX_WIDTH = 320  # listening with the words so far: about eight words fit
+PILL_HELD_MAX_WIDTH = 460  # a held dictation's first words, why it is held, and two buttons
 _PILL_DEFAULT_TEXT = {"live": "Listening", "handsfree": "Hands-free", "work": "Transcribing"}
 _PILL_SPOKEN = {"live": "Listening", "handsfree": "Listening hands-free", "work": "Working"}
 # Plain misses read as errors in the spec ("Didn't catch that": a coral dot and plain words).
@@ -619,6 +631,8 @@ _PILL_CONTROL_TEXT = {
     "record_meeting": "Record",
     "join_meeting": "Join",
     "cancel": "Cancel",
+    "paste_here": "Paste here",
+    "paste_back": "Go back and paste",
 }
 _PILL_CONTROL_NAMES = {
     "stop": "Stop",
@@ -627,6 +641,8 @@ _PILL_CONTROL_NAMES = {
     "open_permissions": "Open System Settings",
     "record_meeting": "Record this meeting",
     "join_meeting": "Join and record this meeting",
+    "paste_here": "Paste here",
+    "paste_back": "Go back and paste",
 }
 
 
@@ -643,6 +659,9 @@ class PillContent:
     spoken: str  # said once by VoiceOver when the pill changes
     auto_hide_ms: int
     partial: bool = False  # the text is the words so far: cut from the left, not the right
+    second: str = ""  # a held pill's other command, in a chip of its own after the first
+    second_text: str = ""
+    max_width: int = PILL_MAX_WIDTH
 
     @property
     def live(self) -> bool:
@@ -678,6 +697,7 @@ def pill_content(
     kind, message, detail = state["kind"], state["message"].strip(), state["detail"].strip()
     action = state["action"]
     text, shape, clock, words = message, "plain", False, ""
+    held = kind == "held"
     if kind in LIVE_KINDS:
         shape = "listening"
         custom = message != _PILL_DEFAULT_TEXT[kind]
@@ -715,6 +735,8 @@ def pill_content(
             shape = "copied"
         else:
             shape = "check"
+    elif held:
+        shape = "held"  # words only, and why: cut to fit, where a detail would be dropped
     elif kind == "error" or message.casefold() in _PILL_MISSES:
         shape = "error"
         if kind != "error":
@@ -736,9 +758,19 @@ def pill_content(
         control_text=_PILL_CONTROL_TEXT.get(action, ""),
         control_name=_PILL_CONTROL_NAMES.get(action, ""),
         # The words so far change every second or so: VoiceOver hears "Listening", once.
-        spoken=(_PILL_SPOKEN[kind] if words else text) or _PILL_SPOKEN.get(kind, ""),
+        spoken=(
+            f"Not pasted. {detail}. {message}" if held else _PILL_SPOKEN[kind] if words else text
+        )
+        or _PILL_SPOKEN.get(kind, ""),
         auto_hide_ms=state["auto_hide_ms"],
         partial=bool(words),
+        second=state["second_action"],
+        second_text=_PILL_CONTROL_TEXT.get(state["second_action"], ""),
+        max_width=PILL_HELD_MAX_WIDTH
+        if held
+        else PILL_WORDS_MAX_WIDTH
+        if words
+        else PILL_MAX_WIDTH,
     )
 
 
@@ -1087,6 +1119,7 @@ _OSD_BUTTON_TEXT = {
     "open_permissions": "Open",
     "record_meeting": "Record",
     "join_meeting": "Join",
+    "paste_here": "Paste here",  # the one of a held pill's two that this pill has room for
 }
 # Width of the level bar over one second, as in the spec's @keyframes lvl.
 _OSD_LEVEL_KEYFRAMES = ((0.0, 0.22), (0.35, 0.78), (0.6, 0.48), (0.8, 0.92), (1.0, 0.22))
