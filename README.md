@@ -12,7 +12,7 @@
 <p align="center">
   <a href="https://github.com/hmishra2250/talkies/actions/workflows/ci.yml"><img src="https://github.com/hmishra2250/talkies/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-blue" alt="MIT licence"></a>
-  <img src="https://img.shields.io/badge/platforms-macOS%2013%2B%20%7C%20Linux%20(GNOME)-lightgrey" alt="macOS 13+ and Linux on GNOME">
+  <img src="https://img.shields.io/badge/platforms-macOS%2014%2B%20%7C%20Linux%20(GNOME)-lightgrey" alt="macOS 14+ and Linux on GNOME">
 </p>
 
 <p align="center">
@@ -160,7 +160,7 @@ the next recording for the recorder and the speech model.
 Also: [Command Mode](docs/guide.md#command-mode) (select text, say what to do with it),
 [transforms](docs/guide.md#transforms) (named rewrites on a shortcut, such as "Make it formal"),
 [file transcription to text or subtitles](docs/guide.md#transcribe-files),
-[import from Wispr Flow](docs/guide.md#coming-from-wispr-flow),
+[import from Superwhisper, Wispr Flow and four other apps](docs/guide.md#coming-from-another-app),
 [model comparison on your own recordings](docs/guide.md#compare-models-and-benchmark-your-voice),
 and an [MCP server](docs/mcp.md) for Claude Desktop, Claude Code and other assistants.
 
@@ -172,7 +172,7 @@ For the CLI, [download the Python preview](https://github.com/hmishra2250/talkie
 
 | | From source | Self-contained package |
 | --- | --- | --- |
-| **macOS 13+** | `./scripts/install-macos.sh` | `scripts/package-macos.sh` builds `Talkies-<build>-arm64.dmg` (macOS 14.2+, Apple silicon) |
+| **macOS 14+** | `./scripts/install-macos.sh` | `scripts/package-macos.sh` builds `Talkies-<build>-arm64.dmg` (macOS 14.2+, Apple silicon) |
 | **Ubuntu / Debian (GNOME)** | `./install.sh` | `scripts/package-linux.sh` builds `talkies_<build>_amd64.deb` |
 
 `<build>` is the version and the commit it was built from, such as `0.1.0+412.g1a2b3c4d5`
@@ -194,8 +194,8 @@ menu bar and the Talkies window opens. It needs the Xcode Command Line Tools
 
 macOS asks for three permissions, each naming **Talkies**: **Input Monitoring** (hearing the hold
 key), **Accessibility** (pasting, and keeping fn and Esc to Talkies while you dictate) and
-**Microphone** (on your first recording). After granting the first two, run `talkies restart` or
-quit and reopen Talkies. Details: [macOS guide](docs/guide.md#macos).
+**Microphone** (on your first recording). The talk key works a couple of seconds after you allow
+the first two; if it doesn't, run `talkies restart`. Details: [macOS guide](docs/guide.md#macos).
 
 ### Linux (Ubuntu or Debian, GNOME)
 
@@ -224,17 +224,17 @@ window from **Talkies** in the app grid or with `talkies dashboard` instead.
 
 ### Packages for teammates
 
-`scripts/package-macos.sh` makes a disk image with its own Python (about 97 MB); the build is
+`scripts/package-macos.sh` makes a disk image with its own Python (about 81 MB); the build is
 signed ad hoc unless you have a Developer ID. `scripts/package-linux.sh` makes a `.deb` for
-Ubuntu 24.04 on GNOME (about 90 MB) that installs with `sudo apt install ./talkies_*.deb`.
+Ubuntu 24.04 on GNOME (about 79 MB) that installs with `sudo apt install ./talkies_*.deb`.
 Neither bundles the speech model: it downloads on first run. See
 [docs/distribution.md](docs/distribution.md).
 
 ## Quick start
 
-1. **Download the speech model** if the installer didn't: the Home page shows **Download the
-   speech model** with its size (Parakeet v3 is about 2.5 GB on Apple Silicon and 670 MB on
-   Linux).
+1. **Follow the setup** on the Home page: the speech model, if the installer didn't download it
+   (Parakeet v3 is about 2.5 GB on Apple Silicon and 670 MB on Linux), permissions, microphone,
+   talk key and a first try. Every step can be skipped.
 2. **Click into any text field, hold the talk key and speak.** On a Mac the key is **fn**; on
    Linux, **Right Ctrl** (change it under **Settings → Hotkey** or the Shortcuts page). Let go and
    the text is pasted.
@@ -455,6 +455,8 @@ conversation with that assistant. Setup: [docs/mcp.md](docs/mcp.md).
 talkies toggle          # fallback start/stop dictation toggle
 talkies start | stop    # start dictation; stop, transcribe, and paste
 talkies cancel          # stop without pasting; keep the transcript in history
+talkies pause | resume  # pause a meeting or voice note, and go on
+talkies mode NAME       # dictate next in a mode, such as Exact (no name lists them)
 talkies undo            # paste the most recent cancelled dictation
 talkies note            # start/stop a voice note
 talkies meeting         # start/stop a meeting (microphone + speakers)
@@ -469,11 +471,13 @@ talkies speakers        # the latest meeting's speakers (--name them-2=Maya, --a
 talkies command         # Command Mode: say what to do with the selected text
 talkies transform NAME  # rewrite the selected text with a transform (no name lists them)
 talkies transcribe F    # audio or video files to text, SRT or VTT
-talkies import-wispr    # bring over Wispr Flow's dictionary (and --history)
+talkies import          # another dictation app's words and transcripts (--apply, --undo)
 talkies mcp             # MCP server for Claude Code, Codex, Claude Desktop
 talkies dashboard       # open the window (--no-open prints the address)
 talkies tray            # the top-bar icon on Linux (normally talkies-tray.service runs it)
 talkies download-model  # download a speech model (auto, voices, or a model name)
+talkies update          # look for a newer Talkies, and get it (--check)
+talkies uninstall       # take Talkies out; recordings stay (--dry-run)
 talkies status | history | doctor | restart
 ```
 
@@ -485,7 +489,7 @@ Every command: [CLI reference](docs/guide.md#cli-reference).
 
 | Stays on your computer | Leaves only when you choose it |
 | --- | --- |
-| Audio of dictations, notes and meetings | **Downloads**, only when you ask: the speech models and the ones that tell voices apart, from Hugging Face, and for Qwen3-ASR or Nano what they need to run, from PyPI (**Download the speech model** on Home or in the Mac menu bar, a model chosen in Settings, `talkies download-model`, or `talkies setup`). Nothing of yours is sent, not even a Hugging Face sign-in |
+| Audio of dictations, notes and meetings | **Downloads**, only when you ask: the speech models and the ones that tell voices apart or find answers by meaning, from Hugging Face, and for Qwen3-ASR or Nano what they need to run, from PyPI (**Download the speech model** on Home or in the Mac menu bar, a model chosen in Settings, `talkies download-model`, or `talkies setup`). Nothing of yours is sent, not even a Hugging Face sign-in |
 | Transcripts, history, notes, write-ups | **Ask Claude / ChatGPT:** opens the assistant with the meeting; nothing is sent until you press Return |
 | Voiceprints of the people you name | **Claude Code or Codex for meeting notes** (Settings): **Write up** sends the meeting's transcript, **Ask about your meetings** sends the matching excerpts, and a meeting's **chat** sends its transcript, your notes and your questions, through that CLI to Anthropic or OpenAI. Talkies asks you to confirm when you choose it, and again before the first chat with each CLI. Claude Code (in `~/.claude/projects`) and Codex (in `~/.codex/sessions` and its session list) keep each chat in their own history on this computer until you clear it |
 | What Talkies reads on screen for spelling names, and the field it re-reads to learn from your fixes (used once, never stored) | **MCP:** what an assistant reads through it becomes part of that conversation, and so does what you say when one asks you a question by voice (off by default) |
@@ -494,6 +498,7 @@ Every command: [CLI reference](docs/guide.md#cli-reference).
 | Your templates and folders | **Send to** a webhook, Slack or Notion: only what you choose, when you press Send, or after each write-up for a destination you set to do that (off by default) |
 | Your calendar's events, read through Calendar (macOS) or GNOME Calendar (Linux) when you turn it on | **Calendar address** (Settings › Calendar, off by default): Talkies fetches the iCal address you enter; nothing is sent |
 | | **Join** on a meeting's reminder opens its call link in your browser or its app |
+| | **Updates** (Settings › Updates, or `talkies update`): asks GitHub which releases there are, when you press it, or once a day if you turn that on (off by default). Nothing about you is sent; GitHub sees your internet address, as any website does |
 
 - **See what left.** Settings › Privacy lists every time your words were sent, handed to another
   app or read by an assistant: where, why, how many words and which meeting or dictation. Talkies
@@ -515,8 +520,9 @@ Every command: [CLI reference](docs/guide.md#cli-reference).
   accounts can't read your transcripts through it.
 - **Your folders are private.** Talkies runs with umask 077 and, when the service starts, makes its
   folders 0700 and their files 0600, repairing what older versions left readable.
-- **Audio retention.** Saved dictation audio expires after 14 days by default. Settings ›
-  Recordings controls that interval and whether to keep dictation, voice note and meeting audio.
+- **Audio retention.** Saved dictation audio expires after 14 days by default; voice note and
+  meeting audio is kept until you delete it. Settings › Recordings changes both, with one choice
+  for everything or a switch and a time for each.
   If transcription fails or returns no text, Talkies keeps the recording locally for retry even
   when normal audio retention is off. Delete the item to remove the recording.
 - **Recover a recording.** Open History › Needs retry, listen, then choose Retry transcription.
@@ -581,8 +587,9 @@ On a Linux laptop (RTX 4070 Laptop GPU, 28 threads), times for the 5, 15 and 60 
   choose: a Hindi setup from before keeps Whisper until you pick Qwen3-ASR.
 - Whisper on the CPU keeps about eight cores busy while it transcribes; Parakeet on the CPU about
   two. Parakeet on the Mac holds about 1.3 GB idle and 2 GB at its peak; on the CPU (ONNX int8)
-  about 1 GB. Each runs in the Talkies process (the recording pill is a second, small process),
-  and none uses the CPU while idle.
+  about 1 GB. Parakeet on the Mac runs in the Talkies process; on Linux the speech model has a
+  process of its own, which ends when the model has been idle for a while. None uses the CPU while
+  idle.
 - Meetings can use another model than dictation (Settings › Meetings › **Transcribe meetings
   with**): on Linux with a GPU, Whisper `small.en` for quick dictation and Parakeet v3 for
   meetings. On three of the author's calls (52 minutes), Whisper `small.en` as recorded on Linux
@@ -615,7 +622,7 @@ Measure speech models on your own voice:
 
 | | macOS | Linux |
 | --- | --- | --- |
-| System | macOS 13+ (meetings' built-in system audio needs 14.2+), Apple silicon or Intel | Ubuntu or Debian with GNOME, on Xorg or Wayland (GNOME 46+; Wayland needs the `input` group for the hold key); PulseAudio or PipeWire |
+| System | macOS 14+ on Apple silicon (meetings' built-in system audio needs 14.2+). An Intel Mac can install from source, with libraries Talkies hasn't been tested with | Ubuntu or Debian with GNOME, on Xorg or Wayland (GNOME 46+; Wayland needs the `input` group for the hold key); PulseAudio or PipeWire |
 | Memory and disk | About 1.5 GB free memory; 3 GB of disk for Parakeet v3 (2.5 GB) and Whisper `small.en` | About 1.5 GB free memory; 2 GB of disk |
 | Speaker separation | Voice models about 30 MB, plus Nemotron about 400 MB (optional; skipped with `speaker_separation = "classic"`) | Same |
 | GPU | Apple GPU through MLX | Optional NVIDIA GPU with cuBLAS for CUDA 12; falls back to the CPU without it |
@@ -637,7 +644,8 @@ Known limits:
   has not been tested in an installed app yet.
 - **Cleanup in meetings:** meeting lines keep verbal tics, backtracking and spoken commands as
   said, but "um"/"uh" are dropped (if that switch is on) and your dictionary's spellings apply.
-- **One operation at a time:** the service transcribes one stop at a time.
+- **One text at a time:** you can dictate again while the last words are being transcribed; the
+  texts are finished one after another, in the order you spoke them.
 - **Settings:** every setting is in the window and applies without a restart. The recorder,
   sample rate and the speech model's compute settings (Settings › Advanced) apply between
   recordings, never during one: the next recording uses them, and the speech model reloads.
@@ -681,8 +689,9 @@ runs on); it writes Hindi words in Devanagari and English words in Latin letters
 <details>
 <summary><b>Can I keep using my Wispr Flow dictionary and history?</b></summary>
 
-Yes: `talkies import-wispr --history` reads Wispr Flow's local database read-only. See
-[Coming from Wispr Flow](docs/guide.md#coming-from-wispr-flow).
+Yes: Settings › **Move from another app**, or `talkies import wispr`, reads a private copy of Wispr
+Flow's local database. You see what would come over before anything changes, and can take it out
+again. See [Coming from another app](docs/guide.md#coming-from-another-app).
 
 </details>
 

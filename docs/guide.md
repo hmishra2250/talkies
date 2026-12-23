@@ -1522,8 +1522,9 @@ app adds a menu bar icon and a window that shows the pages, so nothing opens in 
 
 ### Requirements
 
-- **macOS 13 (Ventura) or newer**, Apple silicon or Intel. Meetings record system audio with
-  the built-in helper on macOS 14.2 and later.
+- **macOS 14 (Sonoma) or newer** on Apple silicon. Meetings record system audio with the built-in
+  helper on macOS 14.2 and later. An Intel Mac can install from source too, with the newest
+  libraries still made for it, which Talkies hasn't been tested with.
 - **Xcode Command Line Tools** (`xcode-select --install`): the installer compiles Talkies.app's
   small launcher with `clang`.
 - **Homebrew** for `ffmpeg` (the installer runs `brew install ffmpeg` when it is missing).
