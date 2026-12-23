@@ -56,7 +56,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import client
+from . import client, menu_rows
 from .macos_app import (
     CHECK_FOR_UPDATES,
     POLL_SECONDS,
@@ -617,6 +617,10 @@ class TrayIcon:
             self.core.dispatch(mode_request(state, "note"))
         elif action == "toggleMeeting:":
             self.core.dispatch(mode_request(state, "meeting"))
+        elif action == "pasteSaid:":
+            self.core.dispatch(menu_rows.paste_request(item.represented))
+        elif action == "joinNext:":
+            self.core.dispatch(menu_rows.join_request(item.represented))
         elif action in REQUESTS:
             self.core.dispatch(dict(REQUESTS[action]))
         elif action == "runTransform:" and item.represented:

@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from . import macos_window
+from . import macos_window, menu_rows
 from .companion import PRESETS
 from .config import runtime_dir, state_dir
 from .overlay import clock_text
@@ -673,7 +673,7 @@ class AppCore:
 
     def poll_once(self) -> dict[str, Any]:
         response = self._request(
-            {"command": "status"}, autostart=False, timeout=STATUS_TIMEOUT_SECONDS
+            {"command": "status", "menu": True}, autostart=False, timeout=STATUS_TIMEOUT_SECONDS
         )
         # Only a daemon that refused the connection is gone; a slow one is busy, not dead.
         reachable = not response.get("unreachable")
@@ -823,6 +823,63 @@ def add_model_item(add: Callable[..., None], status: dict[str, Any]) -> None:
         add(f"{title}…", "downloadModel:")
 
 
+def header_item(state: MenuState, status: dict[str, Any], **fields: Any) -> MenuItem:
+    """The first line: how Talkies is doing, or what it records, named when that is known."""
+
+    title = state.title
+    if state.recording and (rows := status.get("menu")):
+        title = menu_rows.recording_label(title, rows.get("recording") or "", paused=state.paused)
+    return MenuItem(title, header=True, trailing=state.elapsed, **fields)
+
+
+def recording_controls(state: MenuState, status: dict[str, Any]) -> tuple[MenuItem, ...]:
+    """Stop, pause and cancel the recording under way."""
+
+    usable = state.available and not state.busy
+    verb = "Stop and Paste" if state.mode == "dictation" else "Stop and Save"
+    pause = MenuItem(
+        "Resume Recording" if state.paused else "Pause Recording",
+        "togglePause:",
+        key=str(status.get("pause_key") or ""),
+        modifiers="ctrl+cmd",
+        enabled=usable,
+    )
+    return (
+        MenuItem(verb, "primary:", enabled=usable),
+        *((pause,) if state.pausable else ()),
+        MenuItem(
+            "Cancel Recording", "cancelRecording:", key="\x1b", modifiers="none", enabled=usable
+        ),
+    )
+
+
+def said_item(row: dict[str, Any], prefix: str = "", **fields: Any) -> MenuItem:
+    """A dictation to paste again, by its first words."""
+
+    return MenuItem(
+        prefix + str(row.get("text") or ""),
+        "pasteSaid:",
+        represented=str(row.get("id")),
+        **fields,
+    )
+
+
+def next_item(event: dict[str, Any], state: MenuState) -> MenuItem:
+    """The next meeting in the calendar, with Join when it has a link."""
+
+    title = menu_rows.next_label(event)
+    if not event.get("join"):
+        return MenuItem(title, enabled=False)
+    under_way = state.recording and state.mode == "meeting"  # that recording goes on
+    join = MenuItem(
+        "Join" if under_way else "Join and Record",
+        "joinNext:",
+        represented=str(event.get("event")),
+        enabled=state.available and not state.busy and (under_way or not state.recording),
+    )
+    return MenuItem(title, submenu=(join,))
+
+
 def menu_items(
     state: MenuState,
     status: dict[str, Any],
@@ -848,11 +905,22 @@ def menu_items(
             fields.setdefault("enabled", True)
         items.append(MenuItem(title, action, **fields))
 
-    add(
-        state.title,
-        header=True,
-        trailing=state.elapsed,
-        tooltip=f"Last error: {last_error}" if last_error else "",
+    rows = status.get("menu") or {}  # what goes on, and the words said last (menu_rows.py)
+    said = rows.get("said") or []
+    usable = state.available and not state.busy
+    idle = usable and not state.recording
+    # As the shortcut does: during a meeting too, but not into the dictation under way.
+    pastes = usable and (idle or state.mode != "dictation")
+    controls = recording_controls(state, status) if state.recording else ()
+    named = bool(controls and rows)
+    items.append(
+        header_item(
+            state,
+            status,
+            enabled=named,
+            submenu=controls if named else (),
+            tooltip=f"Last error: {last_error}" if last_error else "",
+        )
     )
     if state.available and not state.recording and not state.busy:
         add(hold_hint(status.get("hold_key")))
@@ -863,20 +931,13 @@ def menu_items(
         status.get("model_ready") is False or status.get("model_upgrade") or downloading
     ):
         add_model_item(add, status)
+    if said:
+        items.append(said_item(said[0], "Last: ", key="v", modifiers="ctrl+cmd", enabled=pastes))
+    if state.available and rows.get("next"):
+        items.append(next_item(rows["next"], state))
     items.append(SEPARATOR)
-    usable = state.available and not state.busy
-    if state.recording:
-        verb = "Stop and Paste" if state.mode == "dictation" else "Stop and Save"
-        add(verb, "primary:", enabled=usable)
-        if state.pausable:
-            add(
-                "Resume Recording" if state.paused else "Pause Recording",
-                "togglePause:",
-                key=str(status.get("pause_key") or ""),
-                modifiers="ctrl+cmd",
-                enabled=usable,
-            )
-        add("Cancel Recording", "cancelRecording:", key="\x1b", modifiers="none", enabled=usable)
+    if controls:
+        items.extend(() if named else controls)
     else:
         add("Start Dictation", "primary:", enabled=usable)
     note = state.recording and state.mode == "note"
@@ -915,9 +976,12 @@ def menu_items(
             )
         )
     items.append(SEPARATOR)
-    idle = usable and not state.recording
-    add("Paste Last Transcript", "pasteLast:", key="v", modifiers="ctrl+cmd", enabled=idle)
+    if not said:  # else it is above, by its first words
+        add("Paste Last Transcript", "pasteLast:", key="v", modifiers="ctrl+cmd", enabled=idle)
     add("Copy Last Transcript", "copyLast:", key="c", modifiers="ctrl+cmd", enabled=idle)
+    if said[1:]:
+        earlier = tuple(said_item(row, trailing=str(row.get("where") or "")) for row in said[1:])
+        items.append(MenuItem("Recent", enabled=pastes, submenu=earlier))
     if status.get("editing"):
         # A model is rewriting text (a transform, Command Mode, a dictation's rewrite).
         add("Cancel Editing", "cancelRecording:", enabled=state.available)
@@ -985,11 +1049,14 @@ def header_title(item: MenuItem) -> Any:
     from . import macos_fonts
 
     size = float(menu_font().pointSize())
+    # Named, a recording is a line to open: in the ink of the others that can be chosen.
+    ink = NSColor.labelColor() if item.enabled else NSColor.disabledControlTextColor()
+    quiet = NSColor.labelColor() if item.enabled else NSColor.tertiaryLabelColor()
     text = NSMutableAttributedString.alloc().initWithString_attributes_(
         item.title,
         {
             NSFontAttributeName: menu_font(MENU_HEADER_WEIGHT),
-            NSForegroundColorAttributeName: NSColor.disabledControlTextColor(),
+            NSForegroundColorAttributeName: ink,
         },
     )
     if item.trailing:
@@ -997,7 +1064,7 @@ def header_title(item: MenuItem) -> Any:
             f"  {item.trailing}",
             {
                 NSFontAttributeName: macos_fonts.ui_font(size, MENU_FONT_WEIGHT, tabular=True),
-                NSForegroundColorAttributeName: NSColor.tertiaryLabelColor(),
+                NSForegroundColorAttributeName: quiet,
             },
         )
         text.appendAttributedString_(time_text)
@@ -1046,6 +1113,11 @@ def render_menu(menu: Any, items: list[MenuItem], target: Any) -> Any:
         if spec.header:
             item.setAttributedTitle_(header_title(spec))
             header = item
+        elif spec.trailing:  # under the title, in the menu's own small type (macOS 14.4)
+            if item.respondsToSelector_("setSubtitle:"):
+                item.setSubtitle_(spec.trailing)
+            else:
+                item.setTitle_(f"{spec.title}  {spec.trailing}")
         if spec.submenu:
             submenu = NSMenu.alloc().init()
             submenu.setAutoenablesItems_(False)
@@ -1491,7 +1563,13 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
                 if self.header_item is not None:
                     # The elapsed time keeps counting while the menu is open.
                     self.header_item.setAttributedTitle_(
-                        header_title(MenuItem(state.title, header=True, trailing=state.elapsed))
+                        header_title(
+                            header_item(
+                                state,
+                                self.core.last_good_status,
+                                enabled=self.header_item.isEnabled(),
+                            )
+                        )
                     )
                 if self.window is not None and self.window.isVisible() and self.needs_load:
                     self.loadDashboard()
@@ -1582,6 +1660,12 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
 
         def pasteLast_(self, _sender):  # noqa: N802
             self.core.dispatch({"command": "paste_last"})
+
+        def pasteSaid_(self, sender):  # noqa: N802
+            self.core.dispatch(menu_rows.paste_request(sender.representedObject()))
+
+        def joinNext_(self, sender):  # noqa: N802
+            self.core.dispatch(menu_rows.join_request(sender.representedObject()))
 
         def copyLast_(self, _sender):  # noqa: N802
             self.core.dispatch({"command": "copy_last"})

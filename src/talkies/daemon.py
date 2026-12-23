@@ -55,6 +55,7 @@ from . import (
     macos_pasteboard,
     macos_window,
     meaning,
+    menu_rows,
     mic,
     model_turns,
     modes,
@@ -983,6 +984,12 @@ class TalkiesService:
         self.stepback = stepback.StepBack(
             self.store.recent_dictations, self._show_said, is_private=is_private
         )
+        self.menu_rows = menu_rows.Rows(
+            self.store.database,
+            # Asked twice a second: it never waits for whoever is writing.
+            functools.partial(self.store.recent_dictations, waits=0),
+            is_private=is_private,
+        )
         self._turns = turns.Turns(self._operating)
         self._last_toggle_request = float("-inf")
         self._last_model_activity = time.monotonic()
@@ -1760,6 +1767,19 @@ class TalkiesService:
                 else {}
             ),
         }
+
+    def _menu_rows(self) -> dict[str, Any]:
+        """The live rows of the menu bar's menu: only for the menu, as they hold words."""
+
+        active, behavior = self.active, self.config.behavior
+        coming = self._upcoming if behavior.calendar_names else None
+        return self.menu_rows.now(
+            datetime.now().astimezone(),
+            hidden=behavior.hide_words_in_menu,
+            recording=active.calendar if active else None,
+            private=bool(active and active.private),
+            upcoming=coming["event"] if coming else None,
+        )
 
     def start(
         self,
@@ -2962,12 +2982,21 @@ class TalkiesService:
             )
         return shown
 
-    def join_meeting(self) -> dict[str, Any]:
+    def join_meeting(self, asked: str = "") -> dict[str, Any]:
         """The pill's Join: open the call link of the meeting offered a minute before (only an
         http(s) link from its event, in the default browser or call app), and record the
-        meeting, named after that event."""
+        meeting, named after that event. ``asked``: the menu's, any time before it: which event
+        (menu_rows.is_event)."""
 
         offer = self._offer
+        if asked:
+            if self.active is not None and self.active.mode != "meeting":
+                return {"ok": False, "error": f"Already recording a {self.active.mode}"}
+            events = self.calendar.cached_events() or []
+            event = next((event for event in events if menu_rows.is_event(event, asked)), None)
+            if event is None:
+                return {"ok": False, "error": "That meeting isn’t in your calendar any more"}
+            offer = CalendarOffer(event, "join_meeting", "offer", time.monotonic())
         if (
             offer is None
             or offer.action != "join_meeting"
@@ -6197,7 +6226,8 @@ class TalkiesService:
         if or_copy:
             found = self.injector.capture_place(self.injector.capture_target())
             shown = found.field is not None and not (found.writable or found.terminal)
-            paste = bool(found.target) and not shown
+            # Off a Mac nothing in front may only mean that it can't be told (Wayland).
+            paste = bool(found.target or not IS_MACOS) and not shown
         self._typed = None  # spoken edits act on a fresh dictation only
         self.injector.inject(text, paste=paste)
         if not paste:
@@ -8638,7 +8668,8 @@ class TalkiesService:
         if command == "context":
             return self.probe_context(str(request["pid"]) if request.get("pid") else None)
         if command == "status":
-            return self.status()
+            rows = {"menu": self._menu_rows()} if request.get("menu") else {}
+            return {**self.status(), **rows}
         if command == "open_permissions":
             return open_permissions()
         if command in window_home.COMMANDS:
@@ -9022,7 +9053,7 @@ class TalkiesService:
                 second = int(request["transcript_id"])
                 return self.calls.join(self.calls.part_before(second), second)
             if command == "join_meeting":
-                return self.join_meeting()
+                return self.join_meeting(str(request.get("event") or ""))
             if command == "stop":
                 return self._end(at_once=request.get("source") == "limit")
             if command == "use_builtin_mic":

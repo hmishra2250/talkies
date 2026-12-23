@@ -781,7 +781,7 @@ pasted, Talkies says the result may have gone elsewhere, and leaves it on the cl
 
 A shortcut is one key with at least one modifier (Control, Alt/Option, Shift, Super/Command), or a
 function key alone (F1–F24). Settings' **Detect keys…** records one; you can also type it. The
-talk key, and on the Mac ⌃⌘V, ⌃⌘C and ⌃⌘M, can't be used, nor can one transform's shortcut be
+talk key, and on the Mac ⌃⌘V, ⌃⌘C, ⌃⌘M and ⌃⌘P, can't be used, nor can one transform's shortcut be
 another's. On the Mac, Talkies keeps a transform's keys from the app in front. On Linux (Xorg,
 or Wayland through the keyboards' device files, as for the talk key), Talkies listens to the
 keyboard alongside the app in front, which also sees the keys: choose a combination it doesn't
@@ -1794,10 +1794,21 @@ recording goes on hands-free and the pill says so; press the key to finish.
 ### The menu bar
 
 The icon shows a microphone while idle, a filled red microphone while recording, and a waveform
-while transcribing. The menu has **Start Dictation** (or **Stop and Paste**), **Record Voice
-Note**, **Record Meeting** (named after a call Talkies noticed, such as **Record Zoom Meeting**),
-**Cancel Recording**, **Paste Meeting So Far** (⌃⌘M), **Ask About This Meeting** (Claude or
-ChatGPT, with a request), **Paste Last Transcript** (⌃⌘V), **Copy Last Transcript** (⌃⌘C),
+while transcribing. The menu begins with what goes on:
+
+- **● Recording Weekly sync 24:10** while something is recorded, with stop, pause and cancel in its
+  submenu.
+- **Last: “Hi Maya, here’s the draft for…”** (⌃⌘V) pastes your last dictation again, or copies it
+  when the app in front has nowhere to paste. **Recent** has nine more.
+- **Next: Design review in 11 min**, with **Join and Record** when the event has a call link, if
+  **Settings › Calendar › Names meetings from your calendar** is on.
+
+A private one never shows its words. When others see your screen, turn on **Settings → Privacy →
+Hide my words in the menu**: it then says how many words each has.
+
+Below them are **Start Dictation**, **Record Voice Note**, **Record Meeting** (named after a call
+Talkies noticed, such as **Record Zoom Meeting**), **Paste Meeting So Far** (⌃⌘M), **Ask About This Meeting** (Claude or
+ChatGPT, with a request), **Copy Last Transcript** (⌃⌘C),
 **Transform Selection** (each transform; **Cancel Editing** while one works), **Open Talkies…** (the window: history, meetings, corrections, dictionary, hotkey settings), **Show Live Panel** (⌃⌘L, from any app: the live transcript and the meeting's chat in a small
 window that floats over the call, where macOS allows it over a full-screen Zoom; its Copy takes
 the meeting so far or its last 5 minutes, and each line and answer has its own; checked while
@@ -2013,6 +2024,7 @@ Useful defaults:
 | `behavior.edit_provider_model` | `""` | The Claude Code or Codex model for editing; empty uses the CLI's default |
 | `behavior.check_edits` | `true` | Paste your own words when a model's edit answers you, does what you said, or loses or changes a fact. See [Kept your words](#kept-your-words) |
 | `behavior.cloud_edit_timeout_seconds` | `30.0` | How long Claude Code or Codex may take to rewrite a dictation before it is pasted as spoken |
+| `behavior.hide_words_in_menu` | `false` | The menu bar's menu says how many words each of your last dictations has, not how it begins |
 | `behavior.never_send` | `false` | Nothing leaves this computer, whatever else is chosen: see [What left this computer](#what-left-this-computer) |
 | `behavior.left_retention_days` | `0` | Days a line stays in the record of what left, from when it was last added to; `0` keeps them all |
 | `behavior.shadow_provider` | `""` | Shadow cleanup: off (`""`), `"editor"`, `"local"`, `"claude"` or `"codex"`. See [Shadow cleanup](#shadow-cleanup) |
