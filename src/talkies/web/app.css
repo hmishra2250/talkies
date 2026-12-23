@@ -285,6 +285,7 @@ html[data-skin="gnome"] .tools { display: none; }
 
 .icon-btn { width: 32px; height: 32px; border: 0; border-radius: 9px; display: grid; place-items: center; background: none; color: var(--ink2); flex: none; }
 .icon-btn:hover { background: var(--hover); color: var(--ink1); }
+html[data-skin="mac"] .tb-back { margin-left: -10px; } /* its arrow on K1 */
 html[data-skin="gnome"] .icon-btn { width: 34px; height: 34px; color: var(--ink1); }
 
 /* The SwiftUI window draws the sidebar and toolbar: the page is only its content. */
@@ -308,13 +309,20 @@ html[data-shell="native"] .sidebar, html[data-shell="native"] .toolbar { display
 .scroller { flex: 1; overflow: auto; min-height: 0; }
 /* When content scrolls under the toolbar, it fades out under it rather than being cut. */
 html[data-skin="mac"] .scroller { -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 12px); mask-image: linear-gradient(180deg, transparent 0, #000 12px); }
+/* One frame for every page: what is on it begins at K1 and ends at KR, whatever it is. No page has a
+   width of its own; where the window is wide, what is on the page stands in columns (.cols-2) and
+   text keeps its measure (.txt, .lead, .note, .s). What a page is mostly for is at its top right, in
+   the accent (.head > .acts). GNOME clamps, all its pages alike, so that the left edge never moves. */
 .page { padding: 12px 28px 28px; }
-html[data-skin="gnome"] .page { padding: 12px 32px 24px; max-width: 824px; margin: 0 auto; }
-/* A wide or full-screen window uses its width: pages grow in steps, and a list with its
-   reading pane takes almost all of it. Reading text keeps its own measure (.txt, .lead). */
-@media (min-width: 1280px) { html[data-skin="gnome"] .page { max-width: 1040px; } }
-@media (min-width: 1680px) { html[data-skin="gnome"] .page { max-width: 1200px; } }
-html[data-skin="gnome"] .page[data-layout="split"] { max-width: 1600px; }
+html[data-skin="gnome"] .page { padding: 12px 32px 24px; max-width: 1264px; margin: 0 auto; }
+.cols-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr)); column-gap: 20px; align-items: start; }
+.cols-2 > * > .sh:first-child { margin-top: 28px; }
+html[data-skin="gnome"] .cols-2 > * > .sh:first-child { margin-top: 24px; }
+/* Groups one after the other, in as many columns as fit: read down, then across. */
+.flow-2 { columns: 2 400px; column-gap: 20px; }
+.flow-2 section { break-inside: avoid; }
+.flow-2 [data-region] + [data-region] > section > .sh, .flow-2 section + section > .sh { margin-top: 28px; }
+html[data-skin="gnome"] .flow-2 [data-region] + [data-region] > section > .sh, html[data-skin="gnome"] .flow-2 section + section > .sh { margin-top: 24px; }
 
 /* ---------- type ---------- */
 
@@ -327,6 +335,7 @@ html[data-skin="gnome"] .big { font-size: 30px; line-height: 35px; }
 .empty { color: var(--ink2); padding: 12px 16px; }
 .grp > .empty { padding: 12px 16px; }
 .count { margin: 0 0 2px; padding: 0 16px; font-size: 12px; line-height: 16px; color: var(--ink2); font-variant-numeric: tabular-nums; }
+.show-all { margin-top: 12px; }
 .held { list-style: none; margin: 8px 0 16px; padding: 0; max-width: 260px; }
 .held li { display: flex; justify-content: space-between; gap: 16px; padding: 4px 0; font-size: 13px; line-height: 20px; }
 .held .num { color: var(--ink2); font-variant-numeric: tabular-nums; }
@@ -390,7 +399,7 @@ html[data-skin="gnome"] .tm { font-size: 13px; line-height: 21px; }
 .fr { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 16px; padding: 10px 16px; min-height: 44px; }
 .fr + .fr { box-shadow: inset 0 1px 0 var(--hair); }
 .fr > span:first-child > b { display: block; font-weight: 400; }
-.fr .s { display: block; font-size: 11.5px; line-height: 16px; color: var(--ink2); }
+.fr .s { display: block; max-width: 88ch; font-size: 11.5px; line-height: 16px; color: var(--ink2); }
 .fr .v { color: var(--ink2); text-align: right; font-variant-numeric: tabular-nums; }
 .fr .v.ok { color: var(--ok); font-weight: var(--ui-strong); }
 .fr .v.warn { color: var(--danger); font-weight: var(--ui-strong); }
@@ -478,6 +487,8 @@ html[data-skin="gnome"] .btn.icon { width: 34px; padding: 0; }
   box-shadow: inset 0 0 0 0.5px var(--glRim), inset 0 0.5px 0 var(--glEdge), 0 3px 10px -6px rgba(0, 0, 0, 0.3);
 }
 .gcap svg { width: 13px; height: 13px; color: var(--ink2); }
+button.gcap { border: 0; }
+.tb-do { flex: none; }
 .gcap .chev { width: 10px; height: 10px; margin-left: 2px; }
 /* Where the window is narrow the search gives way, not the title or the filter beside it. */
 .tools:has(> .srch) { flex: 0 999 auto; min-width: 0; padding-left: 12px; }
@@ -505,7 +516,8 @@ html[data-skin="gnome"] .seg button[aria-pressed="true"] { background: var(--grp
 .seg.flat button { border-radius: 11px; }
 
 /* GNOME keeps search and the filter in the page, on the clamp's edges. */
-.tools-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; margin-bottom: 20px; }
+.tools-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; margin-bottom: 20px; }
+.tools-row .tb-do { height: 36px; }
 .tools-row > :only-child { grid-column: 1 / -1; }
 .search, .dd { position: relative; height: 36px; border-radius: 9px; background: var(--hover); display: flex; align-items: center; gap: 8px; padding: 0 12px; color: var(--ink2); }
 .search input { flex: 1; height: 100%; border: 0; outline: 0; background: none; color: var(--ink1); padding: 0; }
@@ -557,22 +569,42 @@ html[data-skin="gnome"] .sw { width: 42px; height: 24px; border-radius: 12px; }
 html[data-skin="gnome"] .sw span { width: 20px; height: 20px; }
 html[data-skin="gnome"] .sw[aria-checked="true"] span { transform: translateX(18px); }
 
+/* The one keycap: an outline in the ink of what it stands in. In a button, a field, a row, a line. */
 kbd {
-  font: 500 12px/1 var(--f-ui);
+  font: 500 11px/1 var(--f-ui);
   display: inline-flex;
+  flex: none;
   align-items: center;
   justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 5px;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 24%, transparent);
+  white-space: nowrap;
+  color: var(--ink2);
+}
+kbd + kbd { margin-left: 3px; }
+.btn > kbd { margin-left: 2px; }
+.btn > kbd + kbd { margin-left: -3px; } /* the button's own gap is between them */
+.btn:has(> kbd:last-child) { padding-right: 8px; }
+html[data-skin="gnome"] .btn:has(> kbd:last-child) { padding-right: 10px; }
+:is(.btn.pri, .toast) kbd { color: inherit; }
+/* The key itself, raised, where it is what the words are about: Shortcuts, setup, "Hold fn to talk",
+   the sheet of keys. */
+:is(.fr, .hold, .pane, .keysheet) > .keys kbd, :is(.pane .p, .ks-cols) .keys kbd {
   min-width: 28px;
   height: 24px;
   padding: 0 8px;
   border-radius: 7px;
+  font-size: 12px;
+  color: var(--ink1);
   background: var(--solid);
   box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.14), 0 1px 0 rgba(0, 0, 0, 0.14);
-  white-space: nowrap;
-  color: var(--ink1);
 }
-html[data-skin="gnome"] kbd { font-size: 13px; height: 26px; border-radius: 6px; }
+.ks-cols .keys kbd { min-width: 24px; background: color-mix(in srgb, var(--solid) 94%, var(--ink1)); } /* on a panel of its own colour, in the dark too */
 .keys { display: inline-flex; gap: 4px; flex: none; align-items: center; }
+.keys kbd + kbd { margin-left: 0; }
 .keys .how { font-size: 12px; color: var(--ink2); margin-left: 4px; }
 /* Keycaps in a line of text (the voice note keys under Voice notes and in Try it). */
 p .keys { vertical-align: middle; margin: 0 2px; }
@@ -667,16 +699,19 @@ html[data-skin="gnome"] .starts { padding: 12px; }
 .mem-b:hover { background: var(--hover); }
 .mem:first-child, .mem:first-child .mem-b { border-top-left-radius: 14px; border-top-right-radius: 14px; }
 .mem:last-child, .mem:last-child .mem-b { border-bottom-left-radius: 14px; border-bottom-right-radius: 14px; }
-.mem .check { margin: 10px 0 0 13px; } /* 18 drawn, 24 to hit */
+.mem .check { margin: 10px 0 0 13px; }
 .mem .check + .mem-b { padding-left: 9px; }
-/* The to-do list's choices, over what it was read from. */
-.aside-row.todo-show { margin: 0; }
-.todo-show + .note { margin-bottom: 12px; }
+/* The to-do list: what is due across the page, then yours beside what you wait for. */
+.todo-show .seg { justify-self: start; }
+.todo-due { grid-column: 1 / -1; }
+.memory > .todo-due:first-child > .sh:first-child { margin-top: 20px; }
 .mem.done .say { color: var(--ink2); text-decoration: line-through; }
 html[data-skin="gnome"] .mem-b { padding: 12px; }
 html[data-skin="gnome"] .mem .check { margin: 10px 0 0 9px; }
-.check { appearance: none; -webkit-appearance: none; box-sizing: border-box; flex: none; width: 24px; height: 24px; margin: 0; border: 3px solid transparent; border-radius: 8px; background: var(--solid) center / 12px no-repeat padding-box; box-shadow: inset 0 0 0 1.5px var(--ink3); }
-.check:checked { background-color: var(--acc); box-shadow: none; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%230E2C2E' stroke-width='3.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 12.5 4.5 4.5L19 7'/%3E%3C/svg%3E"); }
+/* The one checkbox: 18 drawn, 24 to hit, its middle on that of the first line beside it. .box is the
+   same where it only says how a thing is (a write-up in History). */
+.check, .summary .box { appearance: none; -webkit-appearance: none; box-sizing: border-box; flex: none; width: 24px; height: 24px; margin: calc((1lh - 24px) / 2) -3px; border: 3px solid transparent; border-radius: 8px; background: var(--solid) center / 12px no-repeat padding-box; box-shadow: inset 0 0 0 1.5px var(--ink3); }
+.check:checked, .summary .box.on { background-color: var(--acc); box-shadow: none; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%230E2C2E' stroke-width='3.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 12.5 4.5 4.5L19 7'/%3E%3C/svg%3E"); }
 
 /* An empty place that says what will be there, and the one way to get it. */
 .teach { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 16px; padding: 14px 16px; }
@@ -786,10 +821,10 @@ html[data-skin="gnome"] .pick .s { font-size: 13px; line-height: 18px; }
 }
 .rehearse::placeholder, .starts input::placeholder { color: var(--ink2); opacity: 1; }
 .rehearse:focus-visible { outline: 2px solid var(--accInk); outline-offset: 1px; }
-.pane .p kbd { height: 21px; transition: background-color var(--t-press) var(--ease); }
+.pane .p .keys kbd { height: 21px; transition: background-color var(--t-press) var(--ease); }
 /* In a line of text a keycap is as tall as the line lets it be, and the line keeps its height. */
 .pane .p .keys { margin-block: -4px; vertical-align: baseline; }
-.keys.lit kbd { background: var(--acc); color: var(--accOn); }
+.pane .p .keys.lit kbd { background: var(--acc); color: var(--accOn); }
 .went-wrong { margin-top: 18px; }
 .went-wrong > p { margin: 0; line-height: 20px; }
 .went-wrong .err { font-weight: 500; }
@@ -932,16 +967,14 @@ select.field.sel { width: auto; max-width: 100%; height: 28px; text-overflow: el
 .summary p { margin: 4px 0; line-height: 1.5; }
 .summary ul { margin: 4px 0; padding-left: 20px; }
 .summary li { margin: 2px 0; line-height: 1.45; }
-.summary li.todo { list-style: none; margin-left: -20px; display: flex; gap: 8px; align-items: baseline; }
-.summary .box { flex: none; width: 12px; height: 12px; border: 1.5px solid var(--ink2); border-radius: 3px; transform: translateY(1px); }
-.summary .box.on { background: var(--accInk); border-color: var(--accInk); }
+.summary li.todo { list-style: none; margin-left: -20px; display: flex; gap: 8px; align-items: flex-start; }
 
 /* ---------- Meetings ---------- */
 
 /* Its heading is first only in the panel that hides it, and follows the page's lead: it keeps its
    gap, as the Insights columns' headings do. */
-[data-region="ask-panel"] > .sh:first-child, [data-region="project-names"] > .sh:first-child, [data-region="talk-key"] > .sh:first-child { margin-top: 28px; }
-html[data-skin="gnome"] [data-region="ask-panel"] > .sh:first-child, html[data-skin="gnome"] [data-region="project-names"] > .sh:first-child, html[data-skin="gnome"] [data-region="talk-key"] > .sh:first-child { margin-top: 24px; }
+[data-region="ask-panel"] > .sh:first-child, [data-region="project-names"] > .sh:first-child { margin-top: 28px; }
+html[data-skin="gnome"] [data-region="ask-panel"] > .sh:first-child, html[data-skin="gnome"] [data-region="project-names"] > .sh:first-child { margin-top: 24px; }
 
 /* Ask about your meetings: the question on one line with its button; the answer reads as notes
    do. Each citation is a small button named by its moment ("12:43 Priya"): the line itself shows
@@ -1133,9 +1166,7 @@ html[data-skin="gnome"] .addform textarea.field { height: 36px; min-height: 36px
 .dict.snips .row:has(select) { align-items: center; }
 .snips .x { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 4.6em; overflow: hidden; }
 
-/* ---------- Settings: one 620 pt form on K1 ---------- */
-
-.form { max-width: 620px; }
+/* ---------- Forms: the talk key, modes, and Settings' own ---------- */
 .talk-key { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 12px 16px; }
 .talk-key .field { flex: 1 1 160px; width: auto; }
 .talk-key select.field { flex: 0 1 200px; }
@@ -1157,6 +1188,12 @@ html[data-skin="gnome"] .addform textarea.field { height: 36px; min-height: 36px
 
 /* Modes: a card for each, with what it does to one sentence */
 .mode-n { margin-right: 8px; font-weight: var(--ui-strong) !important; display: inline !important; }
+.mode-cards { grid-template-columns: repeat(auto-fit, minmax(min(100%, 370px), 1fr)); gap: 12px 20px; align-items: stretch; }
+.mode-cards > .grp { display: flex; flex-direction: column; margin-top: 0; }
+.mode-cards .mode-ex { flex: 1; align-content: start; } /* where each is used stands on one line across a row */
+.mode-h { row-gap: 2px; }
+.mode-h > .s { grid-column: 1 / -1; }
+.mode-cards > .open { grid-column: 1 / -1; }
 .mode-b { display: inline-block; margin-right: 6px; padding: 0 7px; border-radius: 8px; font-size: 11px; line-height: 16px; background: var(--hover); color: var(--ink2); }
 .mode .fr .acts { margin: 0; flex-wrap: nowrap; }
 .mode .fr select[data-input="mode-app"] { width: 180px; }
@@ -1324,8 +1361,7 @@ html[data-skin="gnome"][data-side="open"] .sidebar { display: flex; position: fi
 .addform.missp + .missp { box-shadow: inset 0 1px 0 var(--hair); }
 .missp fieldset { min-width: 0; margin: 0; padding: 0; border: 0; display: grid; gap: 4px; }
 .missp legend { padding: 0; font-size: 11.5px; line-height: 16px; color: var(--ink2); }
-.addform.missp .form-tick { display: flex; gap: 8px; align-items: baseline; font-size: 13px; line-height: 20px; color: var(--ink); }
-.missp .form-tick input { margin: -2px -3px; align-self: start; }
+.addform.missp .form-tick { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; line-height: 20px; color: var(--ink); }
 .missp .form-tick .s { font-size: 11.5px; color: var(--ink2); }
 .missp details { font-size: 13px; line-height: 20px; }
 .missp details > .form-tick { margin-top: 4px; }
@@ -1394,11 +1430,12 @@ html[data-skin="gnome"] .move-left summary .s { font-size: 13px; }
 
 /* ---------- A day (day.js) ---------- */
 
-.day-page { max-width: 1040px; }
-.day-head { display: flex; align-items: center; gap: 16px; margin: 4px 0 20px; }
-.day-head > div { flex: 1; min-width: 0; }
-.day-head h2 { margin: 0; font-family: var(--display, inherit); font-size: 26px; line-height: 32px; font-weight: 600; letter-spacing: -0.01em; }
-.day-head p { margin: 2px 0 0; color: var(--ink2); }
+/* The title, and what the page is for at its top right. */
+.day-head { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px 16px; margin: 0 0 24px; }
+.day-head > div { flex: 1 1 220px; min-width: 0; }
+.day-head h2 { margin: 0 0 2px; font: 600 34px/38px var(--f-disp); letter-spacing: -0.02em; }
+html[data-skin="gnome"] .day-head h2 { font-size: 30px; line-height: 35px; }
+.day-head p { margin: 0; font-size: 15px; line-height: 22px; color: var(--ink2); }
 .day-go { display: flex; gap: 2px; }
 .day-go .flip { transform: scaleX(-1); }
 .day-cols { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 32px; align-items: start; }
@@ -1431,8 +1468,7 @@ html[data-skin="gnome"] .move-left summary .s { font-size: 13px; }
 .day-up h3 { margin: 0; font-size: 15px; line-height: 20px; font-weight: 600; }
 .day-up h4 { margin: 16px 0 4px; font-size: 12px; line-height: 16px; font-weight: 600; color: var(--ink2); }
 .day-up ul { list-style: none; margin: 0; padding: 0; }
-.day-up label { display: flex; gap: 8px; padding: 4px 0; line-height: 20px; }
-.day-up label .check { flex: none; margin: 0 -3px; }
+.day-up label { display: flex; align-items: flex-start; gap: 8px; padding: 4px 0; line-height: 20px; }
 .day-from { margin-top: 8px; color: var(--ink2); font-size: 12px; line-height: 16px; }
 h4 + ul > .day-from:first-child { margin-top: 0; }
 .day-go .icon-btn:disabled { opacity: 0.35; }
@@ -1447,10 +1483,8 @@ h4 + ul > .day-from:first-child { margin-top: 0; }
 
 .year { display: grid; grid-template-columns: minmax(0, 448px) minmax(260px, 320px); gap: 40px; align-items: start; }
 .year-pic canvas { display: block; width: 100%; height: auto; border-radius: 16px; box-shadow: 0 0 0 1px var(--hair), 0 12px 32px rgba(14, 44, 46, 0.14); }
-.year .big { margin: 0; }
-.year .lead { margin: 4px 0 16px; }
+.year-up h4 { margin-top: 0; }
 .year-up label b { font-weight: 600; }
-.year .acts { display: flex; align-items: center; gap: 12px; margin: 20px 0 12px; }
 @media (max-width: 900px) { .year { grid-template-columns: minmax(0, 1fr); gap: 24px; } .year-pic { max-width: 448px; } }
 
 
@@ -1533,8 +1567,6 @@ html[data-skin="gnome"] .facts { font-size: 13px; }
 .it-bar .btn.pri { margin-right: 4px; padding: 0 8px 0 12px; }
 .it-bar .btn { flex: none; }
 .it-bar .end { margin-left: auto; }
-.it-bar kbd, .it-menu kbd, html[data-skin="gnome"] :is(.it-bar, .it-menu) kbd { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 5px; font-size: 11px; color: var(--ink2); background: none; box-shadow: inset 0 0 0 1px var(--hair); }
-.it-bar .pri kbd, html[data-skin="gnome"] .it-bar .pri kbd { color: var(--accOn); box-shadow: inset 0 0 0 1px rgba(14, 44, 46, 0.28); }
 html[data-skin="gnome"] .it-bar .btn { height: 32px; padding: 0 10px; font-size: 13.5px; font-weight: 600; }
 
 .it-more { position: absolute; right: 8px; bottom: 52px; z-index: 6; width: min(440px, calc(100% - 16px)); max-height: calc(100% - 64px); overflow-y: auto; padding: 6px 16px; border-radius: 14px; background: var(--solid); box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.18), 0 16px 40px -12px rgba(0, 0, 0, 0.35); }
@@ -1593,7 +1625,7 @@ html[data-skin="gnome"] .it-menu button { height: 32px; font-size: 14px; }
 html[data-skin] .sw[aria-checked="true"] { background: var(--on); }
 
 /* The list stays put while the pane scrolls. */
-.set { display: grid; grid-template-columns: 172px minmax(0, 620px); column-gap: 28px; align-items: start; }
+.set { display: grid; grid-template-columns: 172px minmax(0, 1fr); column-gap: 28px; align-items: start; }
 .set-side { position: sticky; top: 12px; display: grid; gap: 12px; }
 .set-pick { display: none; }
 .set-find { position: relative; display: flex; align-items: center; height: 28px; padding: 0 5px 0 8px; gap: 6px; border-radius: 8px; background: var(--solid); box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.14), 0 1px 2px rgba(0, 0, 0, 0.06); }
@@ -1603,7 +1635,6 @@ html[data-skin] .sw[aria-checked="true"] { background: var(--on); }
 .set-find:focus-within { outline: 2px solid var(--accInk); outline-offset: 1px; }
 .set-find:focus-within .set-key, .set-find:has(input:not(:placeholder-shown)) .set-key { display: none; }
 .set-key { display: flex; gap: 2px; }
-html[data-skin] .set-key kbd { min-width: 18px; height: 18px; padding: 0 4px; font-size: 11px; line-height: 1; border-radius: 5px; }
 .set-find .set-clear { display: none; width: 20px; height: 20px; border-radius: 50%; }
 .set-find .set-clear svg { width: 12px; height: 12px; }
 .set-find:has(input:not(:placeholder-shown)) .set-clear { display: grid; }
@@ -1634,8 +1665,7 @@ html[data-skin] .set-key kbd { min-width: 18px; height: 18px; padding: 0 4px; fo
 .grp > [data-row]:first-child { border-top-left-radius: 14px; border-top-right-radius: 14px; }
 .grp > [data-row]:last-child { border-bottom-left-radius: 14px; border-bottom-right-radius: 14px; }
 
-html[data-skin="gnome"] .set { grid-template-columns: 190px minmax(0, 620px); }
-html[data-skin="gnome"] .set-key kbd { min-width: 20px; height: 20px; font-size: 12px; }
+html[data-skin="gnome"] .set { grid-template-columns: 190px minmax(0, 1fr); }
 html[data-skin="gnome"] .set-find { height: 34px; border-radius: 9px; background: var(--hover); box-shadow: none; }
 html[data-skin="gnome"] .set-item { height: 36px; border-radius: 9px; padding: 0 10px; }
 html[data-skin="gnome"] .set-t { line-height: 34px; }
@@ -1646,10 +1676,8 @@ html[data-skin="gnome"] .set-t { line-height: 34px; }
 html[data-skin="mac"] .set-body form.addform .pop, html[data-skin="mac"] .set-body form.xform .pop { height: 28px; }
 .set-body .addform + .fr { box-shadow: inset 0 1px 0 var(--hair); }
 
-/* Shortcuts: ⌃ in the middle of its cap, and the spoken edits last. */
+/* ⌃ in the middle of its cap. */
 kbd .ctl { position: relative; top: 2px; }
-[data-region="spoken-edits"] > .sh:first-child { margin-top: 28px; }
-html[data-skin="gnome"] [data-region="spoken-edits"] > .sh:first-child { margin-top: 24px; }
 
 /* Where there is no room for both, the list is a menu over the pane. */
 @container settings (max-width: 660px) {
@@ -1662,7 +1690,6 @@ html[data-skin="gnome"] [data-region="spoken-edits"] > .sh:first-child { margin-
   .set-none .set-t { display: block; }
 }
 .page:has(> .set) { container: settings / inline-size; }
-html[data-skin="gnome"] .page:has(> .set) { max-width: 902px; }
 
 
 /* ---------- the palette (⌘K) and the sheet of keys (?) ---------- */
@@ -1710,8 +1737,6 @@ html[data-aside] .toast { z-index: 60; }
 .pal-row[aria-selected="true"] :is(.pal-d, .pal-a) { color: var(--ink2); }
 .pal-row mark { background: none; color: var(--accInk); font-weight: var(--ui-strong); }
 .pal-row.del .pal-n, .pal-row.del > svg:first-child { color: var(--danger); }
-/* A cap on a panel of its own colour, in the dark too. */
-.pal-row kbd, .keysheet kbd { background: color-mix(in srgb, var(--solid) 94%, var(--ink1)); min-width: 22px; height: 20px; padding: 0 6px; border-radius: 5px; font-size: 11.5px; }
 .pal-row .keys, .keysheet .keys { gap: 3px; }
 .pal-row > svg.pal-c { width: 14px; height: 14px; color: var(--ink3); }
 .pal-note { margin: 0; padding: 11px 20px; box-shadow: inset 0 1px 0 var(--hair); color: var(--ink2); }
@@ -1755,13 +1780,11 @@ html[data-aside] .toast { z-index: 60; }
    the page is wide enough the write-up and the transcript stand side by side, each scrolling by
    itself. A voice's colour is --who. */
 .page[data-layout="meeting"] { height: 100%; }
-html[data-skin="gnome"] .page[data-layout="meeting"] { max-width: 1600px; }
 .mt { container: meeting / inline-size; height: 100%; display: flex; flex-direction: column; gap: 12px; }
 .mt-bar { flex: none; display: flex; align-items: center; gap: 8px; }
 .mt-bar > [data-region="mt-tabs"] { flex: none; }
 .mt-bar > [data-region="mt-tabs"]:empty { display: none; }
 .mt-bar .seg button { display: inline-flex; align-items: center; gap: 7px; }
-html[data-skin] .mt-bar .seg kbd, html[data-skin] .mt-q kbd { min-width: 0; height: 16px; padding: 0 5px; border-radius: 4px; font-size: 10.5px; background: none; box-shadow: inset 0 0 0 1px var(--hair); color: var(--ink2); }
 .mt-find { flex: 0 1 240px; min-width: 120px; margin-left: auto; }
 .mt-find[hidden] + .mt-acts { margin-left: auto; }
 .mt-acts { flex: none; display: flex; gap: 8px; }
@@ -1779,7 +1802,7 @@ html[data-skin] .mt-bar .seg kbd, html[data-skin] .mt-q kbd { min-width: 0; heig
 .mt-q .icon-btn { width: 20px; height: 20px; border-radius: 10px; }
 .mt-q .icon-btn svg { width: 13px; height: 13px; }
 .mt-q .icon-btn:disabled { opacity: 0.4; }
-html[data-skin] .mt-q kbd { margin-right: 6px; }
+.mt-q kbd { margin-right: 6px; }
 
 .mt-sheet { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; padding: 28px 32px 32px; border-radius: 16px; background: var(--pane); box-shadow: 0 16px 40px -20px rgba(0, 0, 0, 0.4), 0 1px 2px rgba(0, 0, 0, 0.06); }
 html[data-skin="gnome"] .mt-sheet { border-radius: 12px; box-shadow: var(--cardsh); }
@@ -1897,7 +1920,6 @@ button.lane-n:hover { background: var(--hover); }
 .who-name .offer { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; }
 .who-name .offer small, .who-name .hint { font-size: 12px; line-height: 16px; color: var(--ink2); }
 .who-card > .note { margin: 6px 0 0; }
-.who-card .note kbd { min-width: 0; height: 18px; padding: 0 5px; border-radius: 5px; font-size: 11px; }
 
 /* The player. A message stays clear of it. */
 body:has(.mt .listen) .toast { bottom: 96px; }
@@ -1958,7 +1980,7 @@ body:has(.mt .listen) .toast { bottom: 96px; }
 /* Its glow is brightest where the names are. */
 @media (prefers-color-scheme: dark) { .sidebar { --ink2: #e3e9e7; --sel: rgba(133, 206, 209, 0.1); } }
 .nav-find:hover { background: var(--sel); color: var(--ink1); }
-.nav-find kbd.k { margin-left: auto; }
+.nav-find kbd { margin-left: auto; }
 html[data-skin="gnome"] .nav-find { height: 36px; padding: 0 9px 0 12px; gap: 12px; border-radius: 9px; }
 .nav-item .count { min-width: 18px; height: 18px; padding: 0 6px; border-radius: 9px; line-height: 18px; text-align: center; font-size: 11.5px; font-weight: var(--ui-strong); color: var(--ink1); background: var(--sel); }
 .side-foot { order: 1; margin-top: auto; padding: 8px 10px; }
@@ -1966,10 +1988,6 @@ html[data-skin="gnome"] .nav-find { height: 36px; padding: 0 9px 0 12px; gap: 12
 .sidebar:has(.side-foot:not([hidden])) .nav-item.end { margin-top: 0; }
 .side-foot[hidden] { display: none; }
 
-/* A key inside a button, or a field: smaller than one in a line of text. */
-kbd.k { min-width: 18px; height: 18px; padding: 0 5px; margin-left: 2px; border-radius: 5px; font-size: 11px; line-height: 18px; font-weight: 500; color: inherit; background: color-mix(in srgb, currentColor 9%, transparent); box-shadow: none; }
-.btn:has(> kbd.k) { padding-right: 6px; }
-html[data-skin="gnome"] .btn:has(> kbd.k) { padding-right: 9px; }
 .sh .link { line-height: 16px; }
 .sh-links { display: inline-flex; align-items: baseline; gap: 16px; }
 
@@ -2064,8 +2082,6 @@ html[data-skin="gnome"] .ch-x, html[data-skin="gnome"] .ch-y b { font-size: 12px
 .wfield .btn { height: 40px; padding: 0 18px; border-radius: 10px; }
 .wsay { margin: 8px 0 0; min-height: 20px; line-height: 20px; font-size: 12.5px; color: var(--ink2); text-wrap: pretty; }
 .wsay b { color: var(--ink1); font-weight: var(--ui-strong); }
-:is(.wsay, .words, .wlist, .edit, .sh .aside) kbd { min-width: 20px; height: 18px; padding: 0 5px; margin: 0 1px; border-radius: 5px; font-size: 11px; vertical-align: 1px; }
-.btn.pri kbd { background: rgba(255, 255, 255, 0.55); color: var(--accOn); box-shadow: none; }
 .wlist { margin-top: 12px; }
 .wlist ul { list-style: none; margin: 0 0 12px; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; max-height: 240px; overflow-y: auto; }
 .wlist li { padding: 3px 9px; border-radius: 7px; background: var(--sel); line-height: 18px; overflow-wrap: anywhere; }
@@ -2139,7 +2155,6 @@ html[data-skin="gnome"] .edit .field { font-size: 14.5px; }
 .out .where > * { justify-self: start; max-width: 100%; }
 .out .where > .field { width: 360px; }
 .oline { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; line-height: 20px; }
-.oline .check { margin: 0 -3px; }
 .oline .s { display: block; }
 .out .size { padding-top: 12px; border-top: 1px solid var(--hair); font-variant-numeric: tabular-nums; }
 .out .open { line-height: 20px; color: var(--ink2); max-width: 72ch; }
@@ -2153,7 +2168,6 @@ html[data-skin="gnome"] .edit .field { font-size: 14.5px; }
 .bring b { font-weight: var(--ui-strong); }
 .bring .word-h { margin-left: 6px; }
 .bring .s { display: block; }
-.out kbd { min-width: 20px; height: 18px; padding: 0 5px; border-radius: 5px; font-size: 11px; }
 @media (max-width: 719px) { .out .where { grid-template-columns: minmax(0, 1fr); gap: 4px; } }
 
 
@@ -2192,7 +2206,6 @@ html[data-skin="gnome"] .summary.proofs { margin-right: -8px; }
 .proof .pf-l, .proof .pf-tm { font-size: 12px; color: var(--ink2); font-variant-numeric: tabular-nums; }
 .proof .pf-l { margin-bottom: 4px; }
 .proof .pf-f { display: flex; align-items: center; gap: 8px; font-size: 12.5px; }
-.proof .pf-f kbd { height: 18px; min-width: 18px; padding: 0 5px; font-size: 11px; line-height: 18px; }
 .pf-p + .pf-p { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--hair); }
 .pf-x { display: grid; place-items: center; width: 22px; height: 22px; margin: 0 -4px 0 auto; padding: 0; border: 0; border-radius: 11px; background: none; color: var(--ink2); }
 .pf-x:hover { background: var(--hover); color: var(--ink1); }
@@ -2213,7 +2226,6 @@ html[data-skin="gnome"] .summary.proofs { margin-right: -8px; }
 html[data-skin="gnome"] .mem > .check ~ .proof { margin-left: 42px; flex-basis: calc(100% - 54px); }
 
 /* The to-do list: its groups, the older ones folded under each, and its keys. */
-.todo-show .btn kbd { height: 18px; min-width: 18px; margin-left: 2px; padding: 0 5px; font-size: 11px; line-height: 18px; }
 .mem-more { box-shadow: inset 0 1px 0 var(--hair); }
 .mem-more:first-child { box-shadow: none; }
 .mem-more button { display: flex; align-items: center; gap: 6px; width: 100%; padding: 10px 16px; border: 0; border-radius: inherit; background: none; color: var(--ink2); font: inherit; font-size: 12.5px; text-align: left; }
@@ -2226,7 +2238,7 @@ html[data-skin="gnome"] .mem > .check ~ .proof { margin-left: 42px; flex-basis: 
 .mem-more + .mem { box-shadow: inset 0 1px 0 var(--hair); }
 .todo-keys { display: flex; flex-wrap: wrap; gap: 6px 18px; }
 .todo-keys span { display: inline-flex; align-items: center; gap: 5px; }
-.todo-keys kbd { height: 18px; min-width: 18px; padding: 0 5px; font-size: 11px; line-height: 18px; }
+.todo-keys kbd + kbd { margin-left: -2px; }
 html[data-skin="gnome"] .mem-more button { padding: 10px 12px; font-size: 13.5px; }
 
 
@@ -2245,8 +2257,7 @@ html[data-panel] .pal-list:has(.pal-row) { flex: 1; }
 html[data-panel] .pal-note { box-shadow: none; }
 html[data-panel] .pal-rows { flex: 0 1 auto; max-height: none; }
 html[data-panel] .pal-row { min-height: 36px; }
-html[data-panel] .pal-a, .pp-line kbd { color: var(--ink2); }
-html[data-panel] .pal-row .keys kbd { min-width: 30px; color: var(--ink2); background: none; box-shadow: none; font-size: 12px; }
+html[data-panel] .pal-a { color: var(--ink2); }
 .pp-strip { flex: none; padding: 0 6px 6px; }
 .pp-line { display: flex; align-items: center; gap: 12px; min-height: 40px; padding: 0 6px 0 10px; border-radius: 8px; background: var(--hover); font-size: 13.5px; line-height: 18px; font-variant-numeric: tabular-nums; }
 .pp-line + .pp-line { margin-top: 4px; }
@@ -2264,11 +2275,7 @@ html[data-panel] .pal-row .keys kbd { min-width: 30px; color: var(--ink2); backg
 .pp-foot .btn.pri { flex: 0 1 auto; margin-right: auto; padding: 0 8px 0 12px; }
 .pp-foot .btn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pp-line .btn { flex: none; height: 28px; padding: 0 8px 0 12px; font-size: 13px; }
-:is(.pp-foot, .pp-line) kbd { flex: none; min-width: 18px; height: 18px; margin-left: 2px; padding: 0 5px; border-radius: 5px; font-size: 11px; color: var(--ink2); background: none; box-shadow: inset 0 0 0 1px var(--hair); }
-.pp-foot .pri kbd { color: var(--accOn); box-shadow: inset 0 0 0 1px rgba(14, 44, 46, 0.28); }
 html[data-skin="gnome"] :is(.pp-foot, .pp-line) .btn { height: 30px; padding: 0 8px; font-size: 13px; font-weight: 600; }
-html[data-skin="gnome"] :is(.pp-foot, .pp-line) kbd { height: 18px; font-size: 11px; }
-html[data-skin="gnome"] .pp-line kbd { color: var(--ink1); }
 /* A recording shown whole, or an answer: over the list, between the field and the keys. */
 .pp-sheet { position: absolute; inset: 52px 0 45px; padding: 16px 24px 24px; overflow-y: auto; background: var(--solid); border-top: 1px solid var(--hair); }
 .pp-sheet:focus-visible { outline: none; }
@@ -2297,7 +2304,6 @@ html[data-skin="gnome"] .toast:not([data-tone="error"]) { background: linear-gra
 .toast .undo:hover { background: color-mix(in srgb, currentColor 24%, transparent); }
 .toast .undo:active { transform: scale(0.97); }
 .toast .undo:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
-html[data-skin] .toast .undo kbd { min-width: 0; height: 18px; padding: 0 6px; border-radius: 9px; font-size: 11.5px; letter-spacing: 0.04em; color: inherit; background: none; box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 36%, transparent); }
 
 
 
@@ -2382,13 +2388,10 @@ html[data-skin] .toast .undo kbd { min-width: 0; height: 18px; padding: 0 6px; b
 @media (min-width: 600px) { .lk-foot { flex-wrap: nowrap; } }
 .lk-move { display: inline-flex; }
 .lk-move .btn + .btn { padding-left: 0; }
-:is(.lk-foot, .lk-head) kbd, .lk-k { flex: none; min-width: 18px; height: 18px; margin-left: 2px; padding: 0 5px; border-radius: 5px; font-size: 11px; color: var(--ink2); background: none; box-shadow: inset 0 0 0 1px var(--hair); }
 .lk-head .btn { align-self: center; margin: -4px 0; }
 .lk-head .btn:last-child { margin-right: -8px; }
 .lk-k { margin-left: 8px; }
-.lk-foot .pri kbd { color: var(--accOn); box-shadow: inset 0 0 0 1px rgba(14, 44, 46, 0.28); }
 html[data-skin="gnome"] :is(.lk-foot, .lk-head) .btn { height: 28px; padding: 0 7px; font-size: 13px; }
-html[data-skin="gnome"] :is(.lk-foot, .lk-head) kbd, html[data-skin="gnome"] .lk-k { min-width: 18px; height: 20px; padding: 0 5px; font-size: 12px; }
 html[data-skin="gnome"] .lk-move .btn + .btn { padding-left: 0; }
 html[data-look], html[data-look] body { background: transparent; }
 html[data-look] :is(.ground, .app, .pal-out) { display: none; }
@@ -2400,11 +2403,9 @@ html[data-look] .lk-box { inset: 0; width: auto; max-height: none; transform: no
 .nsh { margin: 14px 0 0; }
 .nsh .seg { max-width: 100%; }
 .nsh .seg button { display: inline-flex; align-items: center; gap: 6px; padding: 0 8px 0 10px; }
-.nsh .seg kbd, html[data-skin="gnome"] .nsh .seg kbd { min-width: 0; height: 15px; padding: 0 4px; border-radius: 4px; font-size: 10.5px; line-height: 15px; font-weight: 400; color: var(--ink2); background: none; box-shadow: inset 0 0 0 1px var(--hair); }
 .nsh .seg button[aria-pressed="true"] { font-weight: 500; } /* as wide as the others: nothing moves */
 html[data-skin="gnome"] .nsh .seg button[aria-pressed="true"] { font-weight: 600; }
 .nsh .seg [aria-busy="true"] { color: var(--ink1); }
-.nsh .seg kbd { flex: none; }
 @container card (max-width: 480px) {
   html[data-skin] .nsh .seg button { gap: 4px; padding-left: 7px; padding-right: 6px; }
   html[data-skin] .nsh .seg kbd { padding: 0; box-shadow: none; }
@@ -2431,7 +2432,6 @@ html[data-skin] .it-card .nsh + .txt, html[data-skin] .nsh-text .txt { margin-to
 .txt[class*="nsh-"] li + li { margin-top: 5px; }
 .txt[class*="nsh-"] li::marker { color: var(--ink2); }
 
-html[data-skin] .nsh .seg button[aria-pressed="true"] kbd, html[data-skin] .nsh .seg button[aria-checked="true"] kbd { color: inherit; }
 
 /* ---------- Your own lines in a write-up (typed.js) ----------
    What was typed during the call stands as typed: a pen before it, in full ink and a heavier weight.
@@ -2453,7 +2453,6 @@ span.ty-at { color: var(--ink2); font-size: 12px; font-variant-numeric: tabular-
 .summary.typed li.ty > ul > li { margin-top: 2px; margin-bottom: 2px; }
 .summary.typed li.ty > ul > li:not(.todo) { list-style: none; }
 .why.ty-says { display: flex; align-items: baseline; gap: 7px; margin: 0 0 14px; }
-html[data-skin] .ty-says kbd { height: 18px; min-width: 18px; margin: 0 2px; padding: 0 5px; font-size: 11px; line-height: 18px; }
 .summary.typed li.ty > ul > li.todo { margin-left: 0; }
 
 
@@ -2525,14 +2524,9 @@ html[data-skin="gnome"] .due-in { font-size: 13px; }
 .sh-foot { flex: none; display: grid; gap: 10px; padding: 14px 24px 20px; border-top: 1px solid var(--hair); }
 .sh-foot .note { margin: 0; max-width: none; }
 .sh-foot .acts { margin: 0; flex-wrap: wrap; }
-.sh-foot kbd, .it-more .send-row kbd { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 5px; font-size: 11px; color: var(--ink2); background: none; box-shadow: inset 0 0 0 1px var(--hair); }
-.sh-foot .pri kbd { color: var(--accOn); box-shadow: inset 0 0 0 1px rgba(14, 44, 46, 0.28); }
-html[data-skin="gnome"] .sh-foot kbd { height: 18px; font-size: 11px; }
 .sh-to { display: flex; align-items: center; gap: 8px; font-size: 13px; line-height: 18px; }
-.sh-to input { flex: none; margin: 0; accent-color: var(--accInk); }
 .sh-more { margin-left: auto; }
 .sh-more .link { font-size: 13px; }
-.mt-acts .btn kbd { min-width: 0; height: 16px; padding: 0 5px; border-radius: 4px; font-size: 10.5px; background: none; box-shadow: inset 0 0 0 1px var(--hair); color: var(--ink2); }
 @media (max-width: 640px) {
   .sh-paper.marks::before { right: 0; }
   .marks .sh-b { display: block; padding-right: 32px; }

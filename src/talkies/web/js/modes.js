@@ -42,14 +42,14 @@ function modesPage() {
   if (!view) return `<p class="empty">${S.offline ? "Talkies isn’t running." : "Loading…"}</p>`;
   const defaults = view.modes.map((m) => `<option value="${esc(m.name)}"${m.name === view.default ? " selected" : ""}>${esc(m.name)}</option>`).join("");
   const [label, detail] = OPTIONS.default_mode;
-  return `<div class="form modes">
-    <p class="lead">${esc(view.order)}</p>
+  return `<div class="modes">
+    <div class="head"><p class="lead">${esc(view.order)}</p><span class="acts"><button type="button" class="btn pri" data-action="mode-new">New mode</button></span></div>
     <div class="grp" style="margin-top:16px">
       <div class="fr"><span><b>${esc(label)}</b><span class="s">${esc(detail)}</span></span><select class="pop" data-input="mode-default" aria-label="${esc(label)}">${defaults}</select></div>
     </div>
-    <div class="sh"><h2>Your modes</h2><button type="button" class="link" data-action="mode-new">New mode</button></div>
-    ${view.modes.map((mode) => modeCard(mode, view)).join("")}
-    <p class="note">Copy a mode to change it. ${esc(view.with_a_transform)}</p>
+    <div class="sh"><h2>Your modes</h2></div>
+    <div class="cols-2 mode-cards">${view.modes.map((mode) => modeCard(mode, view)).join("")}</div>
+    <p class="note">${esc(view.with_a_transform)}</p>
     <p class="note">${modeKeysNote()} In a terminal, <code>talkies mode</code> lists these and <code>talkies mode Exact</code> picks one for the next dictation.</p></div>`;
 }
 
@@ -65,11 +65,11 @@ function modeCard(mode, view) {
   const said = open && !mode.built_in
     ? `<input class="field" data-input="mode-text" data-key="name" maxlength="${view.limits.name}" value="${esc(modeTyped(mode, "name"))}" aria-label="Name" autocomplete="off" spellcheck="false">`
     : `<b class="mode-n">${esc(mode.name)}</b>`;
-  return `<section class="grp mode" aria-label="${esc(mode.name)}">
-    <div class="fr"><span>${said}${badges.map((b) => `<span class="mode-b">${b}</span>`).join("")}<span class="s">${esc(modeAbout(mode))}</span></span>
+  return `<section class="grp mode${open ? " open" : ""}" aria-label="${esc(mode.name)}">
+    <div class="fr mode-h"><span>${said}${badges.map((b) => `<span class="mode-b">${b}</span>`).join("")}</span>
       <span class="acts">${
         mode.name === view.default && !view.next ? "" : `<button type="button" class="btn" data-action="mode-next" data-name="${esc(next ? "" : mode.name)}">${next ? "Don’t use next" : "Use next"}</button>`
-      }<button type="button" class="btn" data-action="mode-open" data-name="${esc(mode.name)}" aria-expanded="${open}">${open ? "Done" : "Change"}</button></span></div>
+      }<button type="button" class="btn" data-action="mode-open" data-name="${esc(mode.name)}" aria-expanded="${open}">${open ? "Done" : "Change"}</button></span><span class="s">${esc(modeAbout(mode))}</span></div>
     ${mode.trouble ? `<p class="mode-t" role="status">${esc(mode.trouble)}</p>` : ""}
     <dl class="mode-ex"><div><dt>You say</dt><dd>${esc(view.example)}</dd></div><div><dt>It writes</dt><dd>${esc(mode.after)}${modeModelNote(mode)}</dd></div></dl>
     ${open ? modeRows(mode, view) : modeWhere(mode)}
@@ -140,13 +140,12 @@ function modePlaces(mode) {
 
 function modeWhere(mode) {
   const places = modePlaces(mode);
+  const now = places.length ? `Used in ${listed(places)}` : mode.name === S.modes?.default ? "Used when no other mode is" : mode.key ? "Used when you hold its shortcut" : "Used when you pick it";
   if (mode.name === "Exact" && !mode.kinds.includes("code")) {
     // Not how it comes: in dictations to a terminal, what Everyday leaves out is mostly clutter.
-    const now = places.length ? `Used in ${listed(places)}` : "Used when you pick it";
     return `<div class="fr"><span><span class="s">${esc(now)}</span></span><span class="acts">${mode.key ? `<span class="keys">${caps(mode.key)}</span>` : ""}<button type="button" class="btn" data-action="mode-terminals">Use in terminals and code editors</button></span></div>`;
   }
-  if (!places.length && !mode.key) return "";
-  return `<div class="fr"><span><span class="s">${places.length ? `Used in ${esc(listed(places))}` : "Has a shortcut"}</span></span>${mode.key ? `<span class="keys">${caps(mode.key)}</span>` : "<span></span>"}</div>`;
+  return `<div class="fr"><span><span class="s">${esc(now)}</span></span>${mode.key ? `<span class="keys">${caps(mode.key)}</span>` : "<span></span>"}</div>`;
 }
 
 function listed(words) {

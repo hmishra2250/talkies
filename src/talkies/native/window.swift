@@ -154,7 +154,7 @@ struct Status: Equatable {
 }
 
 // The page's own toolbar controls, as it describes them (toolSpec in web/js): a search field
-// with an optional filter pull-down, or a segmented range.
+// with an optional filter pull-down and a button, or a segmented range.
 struct Tools: Equatable {
     var kind = ""
     var action = ""
@@ -164,6 +164,8 @@ struct Tools: Equatable {
     var filterAction = ""
     var filterValue = ""
     var filterOptions: [[String]] = []
+    var buttonCommand = ""
+    var buttonLabel = ""
 
     init() {}
 
@@ -184,6 +186,10 @@ struct Tools: Equatable {
             filterAction = text(filter["action"])
             filterValue = text(filter["value"])
             filterOptions = pairs(filter["options"])
+        }
+        if let button = body["button"] as? [String: Any] {
+            buttonCommand = text(button["command"])
+            buttonLabel = text(button["label"])
         }
     }
 }
@@ -958,6 +964,34 @@ struct FilterTool: View {
     }
 }
 
+// What else the page does ("Transcribe a file…"): one of the window's commands. Its symbol alone
+// where the window is narrow.
+struct CommandTool: View {
+    @EnvironmentObject var bridge: Bridge
+    let command: String
+    let label: String
+    let folded: Bool
+
+    var body: some View {
+        Button {
+            bridge.command(command)
+        } label: {
+            HStack(spacing: 7) {
+                Image(systemName: "waveform.badge.plus").foregroundStyle(Ink.secondary)
+                if !folded { Text(label).font(Typeface.font(12.5, weight: 500)) }
+            }
+            .foregroundStyle(Ink.primary)
+            .padding(.horizontal, 12)
+            .frame(height: 30)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .help(label)
+        .accessibilityLabel(label)
+    }
+}
+
 struct RangeTool: View {
     @EnvironmentObject var bridge: Bridge
 
@@ -1120,6 +1154,11 @@ struct PageTools: View {
                 SearchTool(folded: folded).modifier(Capsuled())
                 if !tools.filterOptions.isEmpty {
                     FilterTool().padding(.horizontal, 12).frame(height: 30).modifier(Capsuled())
+                }
+                if !tools.buttonCommand.isEmpty {
+                    CommandTool(
+                        command: tools.buttonCommand, label: tools.buttonLabel, folded: folded
+                    ).modifier(Capsuled())
                 }
             } else if tools.kind == "range", !tools.options.isEmpty {
                 RangeTool()

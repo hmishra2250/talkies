@@ -84,8 +84,13 @@ all-caps labels.
 
 ## 4. Space, shape, elevation
 
-- **Spacing**: 4-pt scale `4 8 12 16 24 32 48 64`. Content column max 720px + 48px gutters; at the
-  ~960×680 native size that leaves about 650px of text, roughly 66 characters of serif.
+- **Spacing**: 4-pt scale `4 8 12 16 24 32 48 64`.
+- **One frame**: every page runs from the same left edge to the same right edge, and none has a width
+  of its own. A wide window gives columns (`.cols-2`, `.flow-2`), not longer lines: running text
+  keeps its measure (up to 88 characters). On GNOME one clamp, 1264px, holds every page.
+- **The page's main action** is at the top right, in the accent, and there is one accent on a page.
+  Where what is chosen has its own main action (Copy, in History), the page's is a quiet button,
+  last in the toolbar.
 - **Radii** reflect hierarchy: key caps 6, controls and nav 8, segmented thumb 7 inside a 9 track,
   grouped lists, entries and banners 12, the pill and toast fully round.
 - **Elevation**: flat by default. `shadow-1` (1px) for controls and grouped lists, `shadow-2` for
@@ -132,8 +137,13 @@ shows a static waveform.
   Entries are grouped under Today, Yesterday, weekday or date.
 - **Editor**: inline serif textarea; Save (primary), Discard, ⌘↩ and Esc.
 - **Audio player**: round play/pause button; a progress line appears while playing.
-- **Key caps**: `.cap` (inline) and `.cap-lg` (shortcut list). macOS glyphs: fn, ⌃, ⌥, ⌘, ⇧,
-  "right ⌥" and so on. Linux names: Right Ctrl, Super.
+- **Key caps**: one, an outline in the ink of what it stands in, 18px high, for a key in a button, a
+  field or a row. Raised only where the key itself is the subject: Shortcuts, setup, "Hold fn to
+  talk", the `?` sheet. macOS glyphs: fn, ⌃, ⌥, ⌘, ⇧, "right ⌥" and so on. Linux names: Right Ctrl,
+  Super.
+- **Checkbox**: one (`.check`), 18px drawn and 24 to hit, its middle on that of the first line beside
+  it: To-dos, Home, Your day, Your year, sharing, and a meeting's notes, where a to-do is ticked in
+  its place.
 - **Shortcuts page**: the gesture vocabulary (hold to dictate, hands-free, cancel, paste last, copy
   last; Linux shows double-tap and the overlay Cancel), followed by the Talk key card (preset
   picker, raw binding with detect and clear, Save key).

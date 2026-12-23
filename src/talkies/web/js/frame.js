@@ -58,7 +58,7 @@ function renderNav() {
   const counts = navCounts();
   nativeSync();
   // What can be done from anywhere, and its key, seen before it is needed.
-  const find = `<button type="button" class="nav-find" data-action="palette" aria-haspopup="dialog">${svg("search")}<span>Find or do</span><kbd class="k">${mac() ? "⌘K" : "Ctrl K"}</kbd></button>`;
+  const find = `<button type="button" class="nav-find" data-action="palette" aria-haspopup="dialog">${svg("search")}<span>Find or do</span><kbd>${mac() ? "⌘K" : "Ctrl K"}</kbd></button>`;
   draw(nodes.nav, find + NAV.map(
     ([key, , icon, gap]) =>
       `<button type="button" class="nav-item${key === "settings" ? " end" : ""}${gap ? " gap" : ""}" data-page="${key}"${
@@ -151,6 +151,7 @@ function toolSpec() {
       placeholder: "Search what you said",
       value: S.hist.query,
       filter: { action: "hist-filter", options: histFilters(), value: shownFilter() },
+      button: { action: "file-choose", command: "file", label: "Transcribe a file…", icon: "file" },
     };
   }
   if (S.page === "dictionary") return { kind: "search", action: "dict-query", placeholder: "Search dictionary", value: S.dictQuery };
@@ -170,6 +171,11 @@ function filterTool(filter) {
   return `<span class="${mac() ? "gcap" : "dd"}">${svg("filter")}<span>${esc(label)}</span>${svg("down", "", "chev")}${select}</span>`;
 }
 
+// What else the page does, last in the row: a quiet button, as what is chosen on the page has the accent.
+function buttonTool({ action, label, icon }) {
+  return `<button type="button" class="${mac() ? "gcap" : "btn"} tb-do" data-action="${action}" aria-label="${esc(label)}" title="${esc(label)}">${svg(icon)}<span>${esc(label)}</span></button>`;
+}
+
 function rangeTool(spec) {
   return seg(spec.action, spec.options, spec.value);
 }
@@ -186,7 +192,7 @@ function renderTools() {
   else if (spec.kind === "range") nodes.tools.innerHTML = rangeTool(spec);
   else {
     const field = nodes.tools.querySelector(`[data-input="${spec.action}"]`);
-    if (!field) nodes.tools.innerHTML = `${searchTool(spec)}<span data-region="filter"></span>`;
+    if (!field) nodes.tools.innerHTML = `${searchTool(spec)}<span data-region="filter"></span>${spec.button ? buttonTool(spec.button) : ""}`;
     const slot = nodes.tools.querySelector('[data-region="filter"]');
     if (slot) draw(slot, spec.filter ? filterTool(spec.filter) : "");
   }

@@ -53,7 +53,7 @@ function dayWritten({ first, days } = S.day) {
 const dayTime = (iso) => new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 
 function mountDay() {
-  nodes.page.innerHTML = '<div class="day-page"><div data-region="day-head"></div><div class="day-cols"><div data-region="day-items"></div><aside data-region="day-update" aria-label="Update to copy"></aside></div></div>';
+  nodes.page.innerHTML = '<div data-region="day-head"></div><div class="day-cols"><div data-region="day-items"></div><aside data-region="day-update" aria-label="Update to copy"></aside></div>';
 }
 
 function updateDay() {
@@ -67,7 +67,7 @@ function updateDay() {
   const earlier = day.before && (day.days === 1 ? day.before : shiftDay(day.first, -day.days));
   const later = last < day.today && day.after && (day.days === 1 ? day.after : shiftDay(day.first, day.days));
   const spans = [[1, "Day"], [7, "7 days"]].map(([value, label]) => `<button type="button" data-action="day-span" data-value="${value}" data-focus="day-span-${value}" aria-pressed="${value === day.days}">${label}</button>`);
-  paint("day-head", `<div class="day-head"><div><h2>${esc(dayName())}</h2><p>${esc(dayWritten())}${day.words ? `, ${fmt(day.words)} ${plural(day.words, "word")} dictated` : ""}</p></div><span class="day-go">${arrow(earlier, "back", "Earlier", "←")}${arrow(later, "next", "Later", "→")}</span><span class="seg flat" role="group" aria-label="How long">${spans.join("")}</span></div>`);
+  paint("day-head", `<div class="day-head"><div><h2>${esc(dayName())}</h2><p>${esc(dayWritten())}${day.words ? `, ${fmt(day.words)} ${plural(day.words, "word")} dictated` : ""}</p></div><span class="day-go">${arrow(earlier, "back", "Earlier", "←")}${arrow(later, "next", "Later", "→")}</span><span class="seg flat" role="group" aria-label="How long">${spans.join("")}</span><button type="button" class="btn pri" data-action="day-copy" data-focus="day-copy"${dayText(day) ? "" : " disabled"}>Copy as an update${caps(["C"], true)}</button></div>`);
   paint("day-items", dayItems(day));
   paint("day-update", dayUpdate(day));
 }
@@ -149,10 +149,9 @@ function dayUpdate(day) {
     });
     return rows.length ? `<h4>${esc(title)}</h4><ul>${rows.join("")}</ul>` : "";
   }).join("");
-  const text = dayText(day);
   const more = day.update.more ? `<p class="note">${fmt(day.update.more)} older ${plural(day.update.more, "to-do")} ${day.update.more === 1 ? "is" : "are"} under <button type="button" class="link" data-page-link="todos">To-dos</button>.</p>` : "";
   const none = `<p class="note">${day.items.length ? "No meeting of the day has decisions written up. Add what you said with the plus beside it." : "There is nothing to say about it."}</p>`;
-  return `<div class="grp pad day-up"><h3>Update</h3>${parts || none}${more}<div class="acts"><button type="button" class="btn pri" data-action="day-copy"${text ? "" : " disabled"}>Copy as an update <kbd>C</kbd></button></div></div>`;
+  return `<div class="grp pad day-up"><h3>Update</h3>${parts || none}${more}</div>`;
 }
 
 async function copyDay() {

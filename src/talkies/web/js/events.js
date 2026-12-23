@@ -216,6 +216,9 @@ async function onClick(event) {
     case "hist-kind":
       await setHistFilter(target.dataset.value);
       break;
+    case "hist-all":
+      await showEverything();
+      break;
     case "hist-look":
       return lookFor(target.dataset.query);
     case "hist-more":
@@ -725,6 +728,9 @@ function onChange(event) {
   }
   if (event.target.dataset.input === "home-tick") {
     tickAction(event.target);
+    return;
+  } else if (event.target.dataset.input === "note-tick") {
+    tickNote(event.target);
     return;
   } else if (event.target.dataset.input === "day-line") {
     const { key, id } = event.target.dataset;

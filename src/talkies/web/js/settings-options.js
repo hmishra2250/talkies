@@ -112,7 +112,7 @@ const OPTIONS = {
   typing_wpm: ["Your typing speed", "Time saved is worked out from this", [[20, "20 wpm"], [30, "30 wpm"], [40, "40 wpm, about average"], [50, "50 wpm"], [60, "60 wpm"], [80, "80 wpm"], [100, "100 wpm"]]],
   dictation_text: ["How dictations are transcribed", "In one go, fewer words are misheard", [["whole", "In one go when you let go"], ["pieces", "Joined from parts transcribed as you speak"], ["pauses", "In one go at each pause, ready when you let go; uses more battery"]], "For dictations over 12 seconds. When one go would take over 0.3 seconds longer, the text is joined from parts all the same."],
   // Drawn by the Modes page, with the modes there are.
-  default_mode: ["Default mode", "For every dictation nothing else chose a mode for", ""],
+  default_mode: ["Default mode", "Used when no other mode is", ""],
   max_dictation_minutes: ["Stops a dictation after", "So a stuck key can’t record for ever", [[5, "5 minutes"], [10, "10 minutes"], [20, "20 minutes"], [30, "30 minutes"], [60, "1 hour"], [0, "No limit"]]],
   finish_when_quiet: ["Finishes when you stop talking", "Hands-free only. A ring on the pill empties first; speak and it fills", [["off", "No, I finish it myself"], ["short", "After 2.5 seconds, short"], ["normal", "After 3.5 seconds, normal"], ["long", "After 6 seconds, long"]], "It listens for a voice, so a fan or a keyboard doesn’t keep it on. Nothing is sent unless you say “press enter”. Voice notes, meetings and answers to an agent go on until you end them."],
   other_sound: ["Other sound while you dictate", "Put back afterwards. For voice notes too, never meetings", [["leave", "Leave it"], ["lower", "Turn it down"], ["mute", "Mute it"], ["pause", "Pause music, mute the rest"]]],

@@ -163,7 +163,7 @@ function settingsPage() {
       <select class="pop set-pick" data-input="set-pick" aria-label="Pane">${pick}</select>
       <nav class="set-nav" data-region="set-nav" aria-label="${pageLabel("settings")}">${settingsNav()}</nav>
     </div>
-    <div class="set-body form" data-region="set-body">${settingsBody()}</div>
+    <div class="set-body" data-region="set-body">${settingsBody()}</div>
   </div>`;
 }
 

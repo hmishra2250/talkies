@@ -28,7 +28,7 @@ async function loadThings() {
 }
 
 function mountThings() {
-  nodes.page.innerHTML = '<div class="form"><div data-region="things-where"></div><div data-region="things-out"></div><div data-region="things-in"></div></div>';
+  nodes.page.innerHTML = '<div data-region="things-where"></div><div data-region="things-out"></div><div data-region="things-in"></div>';
 }
 
 function updateThings() {

@@ -127,7 +127,7 @@ function shareHtml() {
     view.private ? `${mail.no}. Copy stays on ${where()}.` : mail.no ? `${mail.no}.` : mail.fits ? "Email opens a new message in your mail program, for you to send." : "Too long for a new message: Email copies it and opens an empty one, to paste it into.",
   ].filter(Boolean);
   const to = !mail.no && mail.to.length
-    ? `<label class="sh-to"><input type="checkbox" data-share-to data-focus="share-to"${sharing.to ? " checked" : ""}><span>Address the email to ${esc(shareNames(mail.to))}, from your calendar</span></label>`
+    ? `<label class="sh-to"><input type="checkbox" class="check" data-share-to data-focus="share-to"${sharing.to ? " checked" : ""}><span>Address the email to ${esc(shareNames(mail.to))}, from your calendar</span></label>`
     : "";
   return `${top}<div class="sh-opts"><div class="acts" role="group" aria-label="What goes in">${chips}</div>${name}</div>
     <div class="sh-desk" data-part="desk">${sharePaper(view)}</div>

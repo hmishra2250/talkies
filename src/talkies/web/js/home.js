@@ -17,11 +17,11 @@ function mountPage() {
     // GNOME keeps search and the filter in the page, above the list and the pane.
     nodes.page.innerHTML = mac()
       ? lists
-      : `<div class="tools-row">${searchTool(toolSpec())}<span data-region="filter"></span></div><div class="cols">${lists}</div>`;
+      : `<div class="tools-row">${searchTool(toolSpec())}<span data-region="filter"></span>${buttonTool(toolSpec().button)}</div><div class="cols">${lists}</div>`;
   } else if (S.page === "dictionary") {
     mountDictionary();
   } else if (S.page === "shortcuts") {
-    nodes.page.innerHTML = `<div class="form"><div data-region="keys"></div><div data-region="talk-key"></div><div data-region="spoken-edits"></div></div>`;
+    nodes.page.innerHTML = `<div class="flow-2"><div data-region="keys"></div><div data-region="talk-key"></div><div data-region="spoken-edits"></div></div>`;
   } else if (S.page === "meetings") {
     mountMeetings();
     return;
@@ -185,8 +185,8 @@ function nextMeeting(next, tag = "h2") {
   const at = `data-uid="${esc(next.uid)}" data-start="${esc(next.start)}"`;
   const line = next.line ? `<button type="button" class="owe" data-action="open-item" data-id="${Number(next.line.meeting_id)}" title="Open the meeting this is from">${esc(next.line.text)}</button>` : "";
   const join = next.call
-    ? `<button type="button" class="btn pri" data-action="home-next" data-join="1" ${at}>Join and record<kbd class="k">J</kbd></button><button type="button" class="btn" data-action="home-next" ${at}>Only record</button>`
-    : `<button type="button" class="btn pri" data-action="home-next" ${at}>Record it<kbd class="k">J</kbd></button>`;
+    ? `<button type="button" class="btn pri" data-action="home-next" data-join="1" ${at}>Join and record<kbd>J</kbd></button><button type="button" class="btn" data-action="home-next" ${at}>Only record</button>`
+    : `<button type="button" class="btn pri" data-action="home-next" ${at}>Record it<kbd>J</kbd></button>`;
   return `<${tag} class="${tag === "h2" ? "big" : "mid"}">${esc(next.title || "Your next meeting")} ${startsIn(next.start)}</${tag}>
     <p class="lead">${esc(`${timeLabel(next.start)} to ${timeLabel(next.end)}${who}`)}</p>${line}<div class="acts home-acts">${join}</div>`;
 }
@@ -384,7 +384,7 @@ function homeRecent() {
     const day = dayLabel(item.created_at);
     const when = day === "Today" ? timeLabel(item.created_at) : day === "Yesterday" ? `yesterday at ${timeLabel(item.created_at)}` : whenLong(item.created_at);
     const done = homeCopied === item.id;
-    return `<li class="mem"><button type="button" class="mem-b" data-action="open-item" data-id="${item.id}"><span class="say">${esc(firstWords(text, 100))}</span><span class="app-n">${esc([appName(item), when].filter(Boolean).join(", "))}</span></button><button type="button" class="btn copy-b" data-action="home-copy" data-id="${item.id}" data-focus="home-copy-${i}" aria-label="${done ? "Copied" : `Copy: ${esc(text.slice(0, 80))}`}">${done ? `${svg("check")}Copied` : `Copy<kbd class="k">${i + 1}</kbd>`}</button></li>`;
+    return `<li class="mem"><button type="button" class="mem-b" data-action="open-item" data-id="${item.id}"><span class="say">${esc(firstWords(text, 100))}</span><span class="app-n">${esc([appName(item), when].filter(Boolean).join(", "))}</span></button><button type="button" class="btn copy-b" data-action="home-copy" data-id="${item.id}" data-focus="home-copy-${i}" aria-label="${done ? "Copied" : `Copy: ${esc(text.slice(0, 80))}`}">${done ? `${svg("check")}Copied` : `Copy<kbd>${i + 1}</kbd>`}</button></li>`;
   });
   return `<div class="sh"><h2>Last dictations</h2><span class="sh-links"><button type="button" class="link" data-page-link="day">Your day</button><button type="button" class="link" data-page-link="history">Show all</button></span></div><div class="memory said"><ul class="grp">${rows.join("")}</ul></div>`;
 }

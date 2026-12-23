@@ -29,7 +29,7 @@ function updateHistory() {
     return;
   }
   if (!S.hist.items.length) {
-    draw(list, `${above}${nothingHere()}<p class="lead">${chooseFileButton()}</p>`);
+    draw(list, `${above}${nothingHere()}`);
     paintFiles();
     draw(detail, "", { now: true });
     return;
@@ -294,7 +294,10 @@ function readAsDay() {
 function nothingHere() {
   if (!S.hist.query && S.hist.filter === "all") return `<p class="lead">Nothing yet. Hold ${esc(talkKey())} and speak, and your words land here.</p>`;
   const held = (S.hist.query && S.hist.held) || [];
-  if (!held.length) return '<p class="lead">Nothing matches.</p>';
+  if (!held.length) {
+    const said = S.hist.query ? `Nothing has “${esc(S.hist.query)}”${S.hist.filter === "all" ? "" : " among these"}.` : "Nothing of this kind.";
+    return `<p class="lead">${said}</p><button type="button" class="btn show-all" data-action="hist-all">Show everything</button>`;
+  }
   const several = held.length > 2 || held.some((part) => part.anywhere) ? "all of that" : "both words";
   const quoted = (word) => (/\s/.test(word) ? `"${word}"` : word);
   const rows = held.map(({ words, count, anywhere }) => {
@@ -303,6 +306,14 @@ function nothingHere() {
     return `<li>${count ? `<button type="button" class="link" data-action="hist-look" data-query="${esc(query)}">${said}</button>` : `<span>${said}</span>`}<span class="num">${count ? `${fmt(count)} ${plural(count, "result")}` : "nothing"}</span></li>`;
   });
   return `<p class="lead">Nothing has ${several}.</p><ul class="held">${rows.join("")}</ul>`;
+}
+
+// Out of a search or a filter that found nothing.
+function showEverything() {
+  S.hist.query = "";
+  const field = document.querySelector('[data-input="hist-query"]');
+  if (field) field.value = "";
+  return setHistFilter("all");
 }
 
 function lookFor(query) {
