@@ -201,11 +201,14 @@ def test_a_meeting_gets_half_of_the_time(talkies) -> None:
         talkies.active = None
 
 
-def test_slow_models_get_shorter_pieces(talkies, monkeypatch) -> None:
+def test_pieces_are_long_only_where_the_model_is_quick(talkies, monkeypatch) -> None:
+    monkeypatch.setattr(files, "SLOW_SECONDS", 30.0)
+    finished(talkies, add(talkies))
+    assert talkies.transcriber.asked[0] <= 12.0 < max(talkies.transcriber.asked)
+    talkies.transcriber.asked.clear()
     monkeypatch.setattr(files, "SLOW_SECONDS", 0.0)
     finished(talkies, add(talkies))
-    assert talkies.transcriber.asked[0] > 12.0
-    assert max(talkies.transcriber.asked[1:]) <= 12.0
+    assert max(talkies.transcriber.asked) <= 12.0
 
 
 def test_cancelling_leaves_nothing(talkies) -> None:

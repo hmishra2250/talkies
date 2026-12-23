@@ -56,13 +56,13 @@ BLOCK_BYTES = 1024 * 1024
 STALL_SECONDS = 60.0  # a file announced and not sent, or stopped half way, is given up
 KEPT_JOBS = 30  # finished ones listed until dismissed, the oldest dropped first
 
-# Each piece ends at the quietest moment of its last 4 s, as a meeting's do (live.py). Longer
-# pieces give the recogniser more to go on. Where one takes longer than SLOW_SECONDS (a model
-# on a processor, not on a GPU), they are the length a meeting's live transcript uses, so that
-# a dictation never waits long for one.
-PIECE_SECONDS = (20.0, 25.0)  # (enough for a piece, the most)
+# Each piece ends at the quietest moment of its last 4 s, as a meeting's do (live.py). The first
+# are the length a meeting's live transcript uses. Where the model takes them quickly (on a GPU),
+# the rest are longer, which gives it more to go on; where one takes more than SLOW_SECONDS (on a
+# processor) they stay short, so that a dictation never waits long for one.
+PIECE_SECONDS = (10.0, 12.0)  # (enough for a piece, the most)
+LONG_PIECE_SECONDS = (20.0, 25.0)
 SLOW_SECONDS = 1.5
-SLOW_PIECE_SECONDS = (10.0, 12.0)
 READ_SECONDS = 60.0  # read from the WAV at a time
 TURN_SECONDS = 0.05  # how often a file looks whether it may go on
 REST_MAX_SECONDS = 10.0
@@ -445,8 +445,9 @@ class _Transcript(LiveTranscript):
         waited, clock = self.waited, time.monotonic()
         super()._transcribe_chunk(chunk, start)
         self._last = time.monotonic() - clock - (self.waited - waited)
-        if self._last > SLOW_SECONDS:
-            self.chunk_seconds, self.max_chunk_seconds = SLOW_PIECE_SECONDS
+        quick = self._last * LONG_PIECE_SECONDS[1] / max(len(chunk) / self.rate, 1.0)
+        length = LONG_PIECE_SECONDS if quick <= SLOW_SECONDS else PIECE_SECONDS
+        self.chunk_seconds, self.max_chunk_seconds = length
         self.jobs.service._last_model_activity = time.monotonic()
         self._estimate()
 
