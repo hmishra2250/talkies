@@ -816,8 +816,10 @@ and then from words that are no English word and come back in several spellings.
 once it came up in three dictations on two days. A form made of ordinary words ("read is" for Redis)
 is not ticked: added, it changes those words everywhere. "Click up" and "open code" can be a tool or
 just words, so they are offered once you have said them three times, and ticked only where the words
-before them show that you mean the tool: "in click up", not "to click up". A name that is always
-heard as the same ordinary word can't be found this way, nor can ticket numbers.
+before them show that you mean the tool: "in click up", not "to click up". The same goes for
+"codecs", which may be Codex. A brand or a person near a tool's name (Jennings, for Jenkins) is
+never ticked for you. A name that is always heard as the same ordinary word can't be found this way,
+nor can ticket numbers.
 
 This reads your dictations and voice notes in History, on this computer: never meetings, private or
 discarded items, or what was brought over from another app. It looks when you open the page and,
