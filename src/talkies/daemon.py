@@ -40,6 +40,7 @@ from . import (
     macos_notify,
     macos_pasteboard,
     macos_window,
+    modes,
     name_cues,
     nano,
     notefile,
@@ -151,6 +152,7 @@ from .recording import (
     Typed,
 )
 from .recording_health import inspect_audio
+from .service_modes import KEY_PREFIX, ServiceModes
 from .store import (
     EMPTY_WAV_BYTES,
     TranscriptStore,
@@ -178,6 +180,7 @@ from .transcriber import (
     AUTO_LANGUAGE,
     compute_type_choices,
     device_choices,
+    in_language,
     make_transcriber,
     resolve_model,
 )
@@ -248,6 +251,7 @@ KEPT_ON_RETRY = (
     # differs marks the write-up as made before the transcript was corrected.
     "summary_basis",
     "private",
+    "dictation_mode",  # what it is cleaned as, this time and the next (modes.of_row)
     "chat_thread",  # the meeting's chat goes on with the new transcript
     # A new transcription has no names for the voices: the ones given stay (and go back on
     # the lines, when the new transcript is labelled by speaker too).
@@ -786,6 +790,7 @@ class TalkiesService:
         self.hotkeys: HotkeyListener | None = None
         self._last_paste: LastPaste | None = None
         self._typed: Typed | None = None  # what a spoken edit would change
+        self.modes = ServiceModes(self)
         # A call the calendar confirms counts sooner (meetings.MeetingWatcher.confirm).
         self.meeting_watcher = MeetingWatcher(
             confirm=lambda signal: self._calendar_match(signal) is not None
@@ -1294,6 +1299,9 @@ class TalkiesService:
                 {"name": name, "key": self.config.transform_keys.get(name, "")}
                 for name in self.config.named_transforms
             ],
+            # The dictation's mode, and the one picked for the next ("" for neither).
+            "dictation_mode": active.chosen.mode.name if active and active.chosen else "",
+            "next_mode": self.modes.picked,
             # A model is editing text: the menu and pill offer Cancel.
             "editing": bool(self._edits),
             # With the hold key held, records a voice note (Fn+N); Linux has a shortcut instead.
@@ -1327,9 +1335,11 @@ class TalkiesService:
         *,
         hands_free: bool = False,
         transform: str | None = None,
+        dictation_mode: str | None = None,
         event: calendars.Match | None = None,
     ) -> dict[str, Any]:
-        """Start recording. ``event``: the calendar event a meeting is (Join's), named at once."""
+        """Start recording. ``event``: the calendar event a meeting is (Join's), named at once.
+        ``dictation_mode``: the mode whose shortcut is held, or that a client asks for."""
 
         if mode not in VALID_MODES:
             raise ValueError(f"Unknown mode: {mode}")
@@ -1339,6 +1349,10 @@ class TalkiesService:
             held = find_transform(transform, self.config.named_transforms)
             if mode != "dictation" or held is None:
                 raise ValueError(f"No transform called {transform}")
+        if dictation_mode is not None:
+            dictation_mode = self.modes.find(dictation_mode).name
+            if mode != "dictation":
+                raise ValueError("Only a dictation has a mode")
         if self.active:
             raise RuntimeError(f"Already recording a {self.active.mode}")
         if self._speech_pending:
@@ -1363,6 +1377,12 @@ class TalkiesService:
             self._record_with_default_microphone(destination, mode, microphone)
         if mode == "meeting" and getattr(self.recorder, "system_source", None) == "tap":
             self._check_system_audio_permission()
+        self._edit_watch.set()  # the last dictation's field: one last look, then no more
+        typed = mode in {"dictation", "command"}  # the result goes into the app in front
+        target_window_id = self.injector.capture_target() if typed else None
+        app_name = window_app_name(target_window_id) if typed else None
+        # Settled here, as the key goes down, whatever is in front when it is let go.
+        chosen = self.modes.choose(app_name, dictation_mode) if mode == "dictation" else None
         live = None
         # A voice note goes with meetings while dictation is on the experimental Nano.
         pinned = mode == "meeting" or (mode == "note" and self._nano_dictation())
@@ -1376,6 +1396,9 @@ class TalkiesService:
         if notice:
             LOG.warning("Meeting model: %s", notice)
             notify("Transcribing this meeting with dictation’s model", notice, urgency="normal")
+        if chosen is not None and chosen.mode.language:
+            told = in_language(engine, chosen.mode.language)
+            pinned, engine = told is not engine, told
         transcribe_samples = getattr(engine, "transcribe_samples", None)
         # transcribe_samples takes 16 kHz audio; at other rates the file is transcribed at stop.
         # Dictations too: a long one is mostly transcribed by the time the key is released, so
@@ -1410,12 +1433,11 @@ class TalkiesService:
             except OSError as exc:  # the meeting still records; its voices are told apart after
                 LOG.warning("Couldn't tell the call's voices apart live: %s", exc)
                 speakers = None
-        self._edit_watch.set()  # the last dictation's field: one last look, then no more
-        typed = mode in {"dictation", "command"}  # the result goes into the app in front
-        target_window_id = self.injector.capture_target() if typed else None
         seen = (
             context.capture(target_window_id, ocr=IS_MACOS and self.config.behavior.screen_ocr)
-            if mode == "dictation" and self.config.behavior.context_awareness
+            if chosen is not None
+            and self.config.behavior.context_awareness
+            and chosen.mode.profile(self.config).context_awareness  # Exact never looks
             else None
         )
         call = self.meeting_watcher.current  # read once: the watcher thread may clear it
@@ -1425,11 +1447,7 @@ class TalkiesService:
             started_at=started_at,
             path=destination,
             target_window_id=target_window_id,
-            app_name=window_app_name(target_window_id)
-            if typed
-            else call.app
-            if mode == "meeting" and call
-            else None,
+            app_name=app_name if typed else call.app if mode == "meeting" and call else None,
             # Notes and meetings keep going until stopped, like hands-free dictation.
             hands_free=hands_free or mode not in {"dictation", "command"},
             live=live,
@@ -1437,10 +1455,12 @@ class TalkiesService:
             known_voices=known,
             context=seen,
             transform=held,
+            chosen=chosen,
             sample_rate=self.config.audio.sample_rate,
             channels=self.config.audio.channels,
             # A meeting keeps the model it started with, dictation's too (a download may replace
-            # that one meanwhile); a dictation or note reads dictation's again at the stop.
+            # that one meanwhile), as does a dictation whose mode told the model its language;
+            # any other dictation or a note reads dictation's again at the stop.
             transcriber=engine if pinned else None,
             model_notice=notice,
         )
@@ -2317,8 +2337,16 @@ class TalkiesService:
         message = (
             active.warning
             or {"note": "Voice note", "meeting": meeting}.get(active.mode)
-            # A transform's shortcut held: the pill names it, so the user knows what follows.
-            or (active.transform[0] if active.transform else None)
+            # A transform's shortcut held, or a mode that isn't the default: the pill names it,
+            # so the user knows what follows.
+            or " · ".join(
+                name
+                for name in (
+                    active.transform[0] if active.transform else "",
+                    self.modes.label(active.chosen),
+                )
+                if name
+            )
             or ("Hands-free" if active.hands_free else "Listening")
         )
         return {"kind": kind, "message": message, "started_at": active.started_at.timestamp()}
@@ -2350,7 +2378,8 @@ class TalkiesService:
         pill only: never logged, never saved.
         """
 
-        transcribe = getattr(self.transcriber, "transcribe_samples", None)
+        transcriber = active.transcriber or self.transcriber
+        transcribe = getattr(transcriber, "transcribe_samples", None)
         if (
             active.mode != "dictation"
             or not self.config.behavior.live_words
@@ -2359,7 +2388,6 @@ class TalkiesService:
             or not overlay_running()
         ):
             return
-        transcriber = self.transcriber
 
         def show(text: str) -> None:
             publish({"kind": PARTIAL_KIND, "text": partial_tail(text)})
@@ -2532,6 +2560,8 @@ class TalkiesService:
         active.target_window_id = None
         active.app_name = None
         active.context = None
+        self.modes.give_back(active.chosen)
+        active.chosen = active.transcriber = None  # a note has no mode, nor a mode's language
         active.warning = None  # "Stopping in 10 s" was the dictation's limit
         self._write_sidecar(active)
         publish(self._recording_state())
@@ -2564,12 +2594,16 @@ class TalkiesService:
         active = self.active
         if active.mode == "command":
             return self._finish_command(active, cancelled=cancelled)
+        if cancelled:
+            self.modes.give_back(active.chosen)
         try:
             return self._finish_recording(active, cancelled=cancelled)
         except Exception as exc:
             # Capture, decoding and post-processing can all fail. Once the writer has
             # stopped, make surviving audio visible immediately, without waiting for
             # a daemon restart or scanning other (possibly live) recordings.
+            if self.active is not active and not active.path.is_file():
+                self.modes.give_back(active.chosen)  # let go at once: nothing was recorded
             if self.active is active or active.history_saved or not active.path.is_file():
                 raise
             if active.path.stat().st_size <= EMPTY_WAV_BYTES:
@@ -2617,6 +2651,7 @@ class TalkiesService:
             "error": message,
             **({"notes": active.notes.strip()} if active.notes.strip() else {}),
             **({"private": True} if active.private else {}),
+            **modes.kept(active.chosen),  # Retry in History cleans it as it would have been
             **({"calendar": active.calendar} if active.calendar else {}),
             **({"chat_thread": active.chat_thread} if active.chat_thread else {}),
             **({"inputs_ended": endings} if (endings := self._input_endings()) else {}),
@@ -2847,8 +2882,9 @@ class TalkiesService:
         asks for it (no model is asked anything then).
 
         One rewrite at most, the first of: the transform whose shortcut was held while it was
-        said; the instruction saved for its app (Rewrite by app); the Polished cleanup level.
-        The last two are ``profile``'s, a dictation's as Settings has it when there is none.
+        said; its mode's own instruction; the instruction saved for its app (Rewrite by app);
+        the Polished cleanup level or mode. All but the first are ``profile``'s, a dictation's
+        as Settings has it when there is none.
         """
 
         behavior = self.config.behavior
@@ -2859,6 +2895,9 @@ class TalkiesService:
             app = app_name or ""
             extra: dict[str, Any] = {"kind": "transform", "name": name}
             label = name
+        elif profile.rewrite is not None:
+            app, (label, saved) = app_name or "", profile.rewrite
+            extra = {"kind": "mode", "name": label}
         elif not polish and (match := instruction or instruction_for(app_name, profile.transforms)):
             app, saved = match
             extra = {}
@@ -3044,8 +3083,14 @@ class TalkiesService:
             text, record = original, {**record, "undone": True}
         elif action == "retry":
             kind = record.get("kind")
-            held = None
-            if kind == "transform":
+            held = own = None
+            if kind == "mode":
+                # The mode's instruction as it is now, or as it was if it has none any more.
+                name = str(record.get("name") or "")
+                now = modes.find(name, self.modes.all())
+                match = (name, (now and now.instruction) or str(record.get("instruction") or ""))
+                own = CleanupProfile(rewrite=match)
+            elif kind == "transform":
                 # The transform as it is now, or as it was if it has since been removed.
                 held = find_transform(str(record.get("name") or ""), self.config.named_transforms)
                 held = held or (str(record.get("name") or ""), str(record.get("instruction") or ""))
@@ -3061,10 +3106,11 @@ class TalkiesService:
             result = self._rewrite_for_app(
                 row.get("app_name"),
                 original,
-                instruction=match if kind not in {"transform", "polish"} else None,
+                instruction=match if kind not in {"transform", "polish", "mode"} else None,
                 transform=held,
                 polish=kind == "polish",
                 announce=False,
+                profile=own,
             )
             assert result is not None
             if result.fallback:
@@ -3161,7 +3207,8 @@ class TalkiesService:
 
     def _apply_transform_keys(self) -> None:
         """The shortcuts the hotkey listener reacts to: each transform's that has one, checked
-        as Settings checks it (config.toml may have anything), the rest dropped and logged."""
+        as Settings checks it (config.toml may have anything), the rest dropped and logged; then
+        the modes'."""
 
         accepted: dict[str, str] = {}
         for name, key in self.config.transform_keys.items():
@@ -3174,7 +3221,7 @@ class TalkiesService:
         self.config.transform_keys = accepted
         setter = getattr(self.hotkeys, "set_shortcuts", None)
         if setter is not None:
-            setter(dict(accepted))
+            setter({**accepted, **self.modes.shortcuts(accepted)})
 
     def _transform_later(self, name: str, edit: _Edit) -> None:
         """transform_selection on its own thread, once the request that asked for it (which
@@ -3430,6 +3477,8 @@ class TalkiesService:
         compared = self._compared.pop((transcript_id, model), None) if model else None
         # A meeting goes through the model chosen for meetings, as when it was recorded.
         engine, notice = self._engine_for(item)
+        if chosen := modes.of_row(json.loads(str(item.get("metadata_json") or "{}")), self.config):
+            engine = in_language(engine, chosen.mode.language)
         if compared is not None:
             raw_text, metadata = compared
         elif model and model != self._name_of(engine):
@@ -3466,10 +3515,18 @@ class TalkiesService:
         return self._save_retranscription(item, path, raw_text, text, metadata)
 
     def _clean_retranscription(self, item: dict[str, Any], raw_text: str) -> str:
-        profile = CleanupProfile.from_config(self.config, item["mode"])
-        text = self._normalised(raw_text, profile, app_name=item.get("app_name"))
+        """As it was cleaned the first time: in its mode, with the settings of now."""
+
+        chosen = modes.of_row(json.loads(str(item.get("metadata_json") or "{}")), self.config)
+        profile = modes.of_recording(chosen, self.config, item["mode"])
+        return self._cleaned(raw_text, profile, app_name=item.get("app_name"))
+
+    def _cleaned(self, raw_text: str, profile: CleanupProfile, *, app_name: str | None) -> str:
+        """All of ``profile``'s cleanup but the model's, for text that isn't being dictated."""
+
+        text = self._normalised(raw_text, profile, app_name=app_name)
         if profile.press_enter_command:
-            text, _submit = take_submit_command(text)  # a retry never presses keys
+            text, _submit = take_submit_command(text)  # never presses keys
         if profile.snippets:
             # After the command, as in a dictation: a snippet's own words stay as saved.
             text = apply_snippets(text, profile.snippets)
@@ -6184,6 +6241,8 @@ class TalkiesService:
                         "or http://localhost:<port>/v1"
                     )
                 value = value.rstrip("/")
+            if key == "default_mode":
+                value = self.modes.find(value or modes.EVERYDAY).name
             if key == "note_key":
                 value = value.lower()
                 if value and not (value.isascii() and value.isalnum()):
@@ -6666,6 +6725,18 @@ class TalkiesService:
             # Settings' Reset: the pill forgets where it was dragged to (a pill that is up moves).
             reset_pill_position()
             return {"ok": True}
+        if command == "modes":
+            return self.modes.view()
+        if command == "pick_mode":
+            # Outside the lock: picked for the next while the last is still being transcribed.
+            try:
+                return self.modes.pick(
+                    request.get("name"),
+                    publish=publish,
+                    again_clears=request.get("source") == "hotkey",
+                )
+            except ValueError as exc:
+                return {"ok": False, "error": str(exc)}
         if command == "live_panel":
             # Control+Command+L (the Mac's event tap): the menu bar app shows or hides its panel.
             return toggle_live_panel(self.dashboard_url)
@@ -6864,6 +6935,9 @@ class TalkiesService:
                     str(request.get("mode", "dictation")),
                     hands_free=bool(request.get("hands_free")),
                     transform=str(request["transform"]) if request.get("transform") else None,
+                    dictation_mode=str(request["dictation_mode"])
+                    if request.get("dictation_mode")
+                    else None,
                 )
             if command == "transform":
                 name = str(request.get("name") or "")
@@ -6894,6 +6968,16 @@ class TalkiesService:
                     previous=str(request.get("previous") or "") or None,
                     adding=bool(request.get("adding")),
                 )
+            if command == "set_mode":
+                fields = request.get("fields")
+                return self.modes.update(
+                    str(request.get("name") or ""),
+                    dict(fields) if isinstance(fields, dict) else {},
+                    previous=str(request.get("previous") or ""),
+                    adding=bool(request.get("adding")),
+                )
+            if command == "remove_mode":
+                return self.modes.update(str(request.get("name") or ""), None)
             if command == "remove_named_transform":
                 return self.update_named_transform(str(request.get("name", "")), None)
             if command == "record_meeting":
@@ -6987,7 +7071,7 @@ class TalkiesService:
                 # A second start while something records (a menu, a shortcut): not a fault.
                 LOG.info("Request refused: %s (%s)", command, exc)
                 return {"ok": False, "error": str(exc)}
-            if command == "set_option" and isinstance(exc, ValueError):
+            if command in {"set_option", "set_mode", "remove_mode"} and isinstance(exc, ValueError):
                 # A value Settings checks and refuses (out of range, not on this computer): the
                 # window shows why; nothing went wrong in the service.
                 LOG.info("Setting refused: %s", exc)
@@ -7197,10 +7281,17 @@ class Daemon:
 
         def callback(action: str) -> None:
             kind, _, name = action.partition(":")
+            mode_name = name.removeprefix(KEY_PREFIX) if name.startswith(KEY_PREFIX) else None
+            if kind == "transform_tap" and mode_name is not None:
+                # A mode's shortcut tapped: that mode for the next dictation.
+                self.service.handle({"command": "pick_mode", "name": mode_name, "source": "hotkey"})
+                return
             if kind == "transform_start":
-                # A transform's shortcut held: dictate, then the transform rewrites it.
+                # A transform's shortcut held: dictate, then the transform rewrites it. A mode's:
+                # dictate in that mode.
+                held = {"transform": name} if mode_name is None else {"dictation_mode": mode_name}
                 response = self.service.handle(
-                    {"command": "start", "mode": "dictation", "transform": name, "source": "hotkey"}
+                    {"command": "start", "mode": "dictation", **held, "source": "hotkey"}
                 )
                 held_started[0] = bool(response.get("ok"))
                 if not held_started[0] and listener:

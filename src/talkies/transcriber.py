@@ -460,6 +460,11 @@ class WhisperOnGpu:
             return None
         return self._words
 
+    def in_language(self, language: str) -> Any:
+        """See the function: the model that took over, if one did, may not be told a language."""
+
+        return _InLanguage(self, language, self._run)
+
     def _words(self, samples: Any, *, careful: bool = False) -> list[tuple[Any, ...]]:
         return self._run(lambda engine: engine.transcribe_words(samples, careful=careful))
 
@@ -637,11 +642,18 @@ class Transcriber:
                 )
                 self._device, self._compute_type = "cpu", "int8"
 
-    def transcribe(self, audio_path: Path) -> tuple[str, dict[str, object]]:
+    def in_language(self, language: str) -> Any:
+        return _InLanguage(self, language)
+
+    def transcribe(
+        self, audio_path: Path, *, language: str | None = None
+    ) -> tuple[str, dict[str, object]]:
+        """``language``: this recording's, in place of the one in Settings."""
+
         self.load()
         assert self._model is not None
         try:
-            return self._transcribe(audio_path)
+            return self._transcribe(audio_path, language)
         except Exception as exc:
             if self._device != "cuda" or not self._cpu_fallback:
                 raise TranscriptionError(f"Transcription failed: {exc}") from exc
@@ -650,7 +662,7 @@ class Transcriber:
             self.config = on_cpu(self.config)
             self.load()
             try:
-                return self._transcribe(audio_path)
+                return self._transcribe(audio_path, language)
             except Exception as retry_exc:
                 raise TranscriptionError(f"Transcription failed: {retry_exc}") from retry_exc
 
@@ -660,7 +672,9 @@ class Transcriber:
         with self._inference_lock:
             self._model = None
 
-    def transcribe_samples(self, samples: Any) -> list[tuple[float, float, str]]:
+    def transcribe_samples(
+        self, samples: Any, *, language: str | None = None
+    ) -> list[tuple[float, float, str]]:
         """Transcribe mono float32 samples at 16 kHz into (start, end, text) segments.
 
         Used for live transcription while a meeting or note is still recording.
@@ -675,7 +689,7 @@ class Transcriber:
             # noise in 4 of 16 non-speech clips against 1: that fix waits on a guard for it.
             segments, _info = self._model.transcribe(
                 samples,
-                language=whisper_language(self.config.language),
+                language=whisper_language(language or self.config.language),
                 beam_size=self.config.beam_size,
                 vad_filter=self.config.vad_filter,
                 initial_prompt=self.config.initial_prompt or None,
@@ -688,16 +702,18 @@ class Transcriber:
                 for segment in heard
             ]
 
-    def _transcribe(self, audio_path: Path) -> tuple[str, dict[str, object]]:
+    def _transcribe(self, audio_path: Path, language: str | None) -> tuple[str, dict[str, object]]:
         assert self._model is not None
         with self._inference_lock:
-            return self._transcribe_locked(audio_path)
+            return self._transcribe_locked(audio_path, language)
 
-    def _transcribe_locked(self, audio_path: Path) -> tuple[str, dict[str, object]]:
+    def _transcribe_locked(
+        self, audio_path: Path, language: str | None
+    ) -> tuple[str, dict[str, object]]:
         assert self._model is not None
         segments, info = self._model.transcribe(
             str(audio_path),
-            language=whisper_language(self.config.language),
+            language=whisper_language(language or self.config.language),
             beam_size=self.config.beam_size,
             vad_filter=self.config.vad_filter,
             initial_prompt=self.config.initial_prompt or None,
@@ -718,6 +734,36 @@ class Transcriber:
         if dropped:
             metadata["dropped"] = dropped
         return text.strip(), metadata
+
+
+def in_language(engine: Any, language: str) -> Any:
+    """``engine``, for one recording in ``language`` whatever Settings says; as it is for a model
+    that hears the language itself (Parakeet v3, Qwen3-ASR) or knows only one."""
+
+    told = getattr(engine, "in_language", None)
+    return told(language) if language and told is not None else engine
+
+
+class _InLanguage:
+    """A Whisper with one recording's language. Everything else (loaded, config, ...) is the
+    Whisper's own; ``run`` calls it as its owner would (WhisperOnGpu, which may hand over)."""
+
+    def __init__(self, engine: Any, language: str, run: Any = None) -> None:
+        self._engine = engine
+        self._language = language
+        self._run = run or (lambda call: call(engine))
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._engine, name)
+
+    def transcribe(self, audio_path: Path) -> tuple[str, dict[str, object]]:
+        return self._run(lambda engine: engine.transcribe(audio_path, **self._told(engine)))
+
+    def transcribe_samples(self, samples: Any) -> list[tuple[float, float, str]]:
+        return self._run(lambda engine: engine.transcribe_samples(samples, **self._told(engine)))
+
+    def _told(self, engine: Any) -> dict[str, str]:
+        return {"language": self._language} if isinstance(engine, Transcriber) else {}
 
 
 def keep_heard(segments: list[Any]) -> tuple[list[Any], list[str]]:

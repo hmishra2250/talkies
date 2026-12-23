@@ -12,7 +12,7 @@ can't, the Standard text is pasted.
 its switches: they show as the level they match, or as Custom.
 
 ``CleanupProfile`` is all of these choices for one recording, as the stages that clean it take
-them (finishing.py).
+them (finishing.py). A dictation's are its mode's (modes.py).
 """
 
 from __future__ import annotations
@@ -110,6 +110,7 @@ class CleanupProfile:
     snippets: dict[str, str] = field(default_factory=dict)
     styles: dict[str, str] | None = None  # None: no style, whatever the app
     transforms: dict[str, str] = field(default_factory=dict)  # app -> its instruction
+    rewrite: tuple[str, str] | None = None  # a mode's (name, instruction), whatever the app
 
     @classmethod
     def from_config(cls, config: Any, mode: str) -> CleanupProfile:
@@ -133,3 +134,7 @@ class CleanupProfile:
             styles=config.styles if dictation else None,
             transforms=config.transforms if dictation else {},
         )
+
+
+# As spoken: the profile of the Exact mode (modes.py), before the user's dictionary is added.
+EXACT = CleanupProfile(context_awareness=False)

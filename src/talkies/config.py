@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .cleanup import LEVEL_SWITCHES
+from .cleanup import CLEANUP_SWITCHES, LEVEL_SWITCHES, LEVELS
 from .platform import IS_MACOS
 
 # macOS mirrors Wispr Flow: hold Fn (Globe). MacBook keyboards have no Right Control.
@@ -233,6 +233,9 @@ class BehaviorConfig:
     # come), "polished" (standard, then the edit provider smooths it), or "custom" (the
     # switches as the user set them). Empty: whichever level the switches match (see cleanup.py).
     cleanup_level: str = ""
+    # The mode a dictation uses when no shortcut, pick or app says another (modes.choose):
+    # "Everyday" is how the settings here clean one. A name that is no mode's means Everyday.
+    default_mode: str = "Everyday"
     # Let AI assistants using Talkies' MCP server (``talkies mcp``) rename a meeting's speakers
     # and add to its typed notes. Off: the server only reads. Never for a private or discarded
     # meeting, and always through the daemon (mcp.py).
@@ -319,7 +322,24 @@ TEXTS: dict[str, int] = {
     "shadow_model": 500,
     "note_key": 1,
     "initial_prompt": 1000,
+    "default_mode": 40,
 }
+# A mode's own settings (its line in [modes]; modes.py), by kind as the settings above are:
+# parts of the cleanup it has on or off whatever its level says,
+MODE_SWITCHES = (
+    *CLEANUP_SWITCHES,
+    "spoken_commands",
+    "spoken_edits",
+    "press_enter_command",
+    "snippets",
+    "styles",
+)
+# one of a few values (its level: as Settings has the cleanup, as spoken, or one of the levels),
+MODE_CHOICES: dict[str, tuple[str, ...]] = {"level": ("settings", "exact", *LEVELS)}
+# a line of text, at most this long,
+MODE_TEXTS: dict[str, int] = {"instruction": 500, "language": 10, "key": 60}
+# and lists: the apps it applies in, by name and by kind (text.CATEGORIES, but for "other").
+MODE_LISTS = ("apps", "kinds")
 # The table each switch, choice and text above is in, when it isn't [behavior] (a number's is
 # in NUMBERS). [audio] applies at the next recording; [transcription] reloads the speech model
 # between recordings (daemon.TalkiesService._speech_changed).
@@ -397,6 +417,9 @@ class Config:
     named_transforms: dict[str, str] = field(default_factory=lambda: dict(DEFAULT_NAMED_TRANSFORMS))
     # Transform name -> its shortcut, in the hold key's key names ("Control+Alt+f"); optional.
     transform_keys: dict[str, str] = field(default_factory=dict)
+    # Mode name -> its settings, as config.toml has them (modes.py reads them): the modes the
+    # user made, and where the built-in ones apply once that has been said.
+    modes: dict[str, dict[str, Any]] = field(default_factory=dict)
     window: WindowConfig = field(default_factory=WindowConfig)
 
 
@@ -538,6 +561,8 @@ shadow_model = ""
 # A level sets the six cleanup switches above (they apply only with "custom"); empty follows
 # the switches.
 cleanup_level = ""
+# The mode a dictation uses unless its shortcut, your pick or the app says another ([modes]).
+default_mode = "Everyday"
 
 [window]
 # The colour behind the window: "rich" (the shoreline gradient), "subtle" or "off".
@@ -558,6 +583,13 @@ background = "rich"
 "Make it shorter" = "Make this shorter and clearer, keeping every fact."
 
 [transform_keys]
+
+# Modes: ways to dictate. Everyday is the settings above, Exact writes what you said, and Polished
+# has a model smooth it. A mode applies in its apps, and in its kinds of app: "messages", "email"
+# or "code" (terminals, code editors and coding agents). Add your own, one line each, such as:
+# "Client email" = {{ level = "polished", apps = ["Mail"], key = "Control+Alt+e" }}
+[modes]
+"Exact" = {{ kinds = ["code"] }}
 
 [styles]
 # How dictations read in each kind of app: "as-said", "formal", "casual" (no final full stop)
@@ -623,6 +655,11 @@ def load_config(path: Path | None = None) -> Config:
         for name, binding in _section(raw, "transform_keys").items()
         if str(binding).strip()
     }
+    modes = {
+        " ".join(str(name).split()): dict(mode)
+        for name, mode in _section(raw, "modes").items()
+        if str(name).strip() and isinstance(mode, dict)
+    }
     background = _section(raw, "window").get("background")
     # Files from before these settings keep what they meant: the system default microphone,
     # and no field reads for someone who turned context off (DEFAULT_CONFIG names both).
@@ -642,6 +679,8 @@ def load_config(path: Path | None = None) -> Config:
     for key in ("shadow_model", "shadow_llama_server"):
         if not isinstance(getattr(behavior_config, key), str):
             setattr(behavior_config, key, "")
+    if not isinstance(behavior_config.default_mode, str):
+        behavior_config.default_mode = BehaviorConfig().default_mode
     return Config(
         audio=AudioConfig(**{k: v for k, v in audio.items() if k in AudioConfig.__annotations__}),
         transcription=TranscriptionConfig(
@@ -658,6 +697,7 @@ def load_config(path: Path | None = None) -> Config:
         transforms=transforms,
         named_transforms=named,
         transform_keys={name: key for name, key in keys.items() if name in named},
+        modes=modes,
         window=WindowConfig(background=background if background in BACKGROUNDS else "rich"),
     )
 
@@ -826,6 +866,22 @@ def save_named_transforms(
     _atomic_write_toml(path, updated)
 
 
+def save_modes(modes: dict[str, dict[str, Any]], path: Path | None = None) -> None:
+    """The [modes] table, one line per mode. A mode written by hand as a table of its own
+    ([modes."Client email"]) becomes a line like the others."""
+
+    path = path or config_dir() / "config.toml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    original = path.read_text(encoding="utf-8") if path.exists() else DEFAULT_CONFIG
+    while own := re.search(_header(r"modes[ \t]*\.[^\n\]]+"), original):
+        after = re.search(_ANY_SECTION, original[own.end() :])
+        end = own.end() + after.start() if after else len(original)
+        comments = re.search(_LAST_COMMENTS, original[own.end() : end]) if after else None
+        about_next = comments.group(0) if comments else ""
+        original = original[: own.start()] + about_next + original[end:]
+    _atomic_write_toml(path, _with_table(original, "modes", modes))
+
+
 def _header(name: str) -> str:
     """A table's header line, which TOML lets carry spaces and a comment ("[a] # note")."""
     return rf"(?m)^[ \t]*\[[ \t]*{name}[ \t]*\][ \t]*(?:#[^\n]*)?$"
@@ -833,6 +889,8 @@ def _header(name: str) -> str:
 
 # Any header, the next table's or an array of tables' ("[[servers]]").
 _ANY_SECTION = _header(r"\[?[^\n\]]+\]?")
+# The comment lines a table's text ends with, which are about the table after it.
+_LAST_COMMENTS = r"(?m)(?:^[ \t]*#[^\n]*\n)+\Z"
 
 
 def _save_table(name: str, values: dict[str, str], path: Path | None = None) -> None:
@@ -844,13 +902,26 @@ def _save_table(name: str, values: dict[str, str], path: Path | None = None) -> 
     _atomic_write_toml(path, _with_table(original, name, values))
 
 
-def _with_table(original: str, name: str, values: dict[str, str]) -> str:
-    """The file's text with its [name] table of string pairs replaced (or added)."""
+def _toml(value: Any) -> str:
+    """A value as TOML on one line. JSON's strings (line breaks as \\n included), numbers,
+    booleans and lists are TOML's; a table is written inline."""
+
+    if isinstance(value, dict):
+        pairs = ", ".join(f"{_toml_key(key)} = {_toml(inner)}" for key, inner in value.items())
+        return f"{{ {pairs} }}" if pairs else "{}"
+    return json.dumps(value, ensure_ascii=False, default=str)
+
+
+def _toml_key(key: str) -> str:
+    return key if re.fullmatch(r"[A-Za-z0-9_-]+", key) else json.dumps(key, ensure_ascii=False)
+
+
+def _with_table(original: str, name: str, values: dict[str, Any]) -> str:
+    """The file's text with its [name] table of strings (or inline tables) replaced or added."""
 
     section = re.search(_header(re.escape(name)), original)
-    # JSON strings are valid TOML basic strings, line breaks (\n) included.
     lines = "".join(
-        f"{json.dumps(source, ensure_ascii=False)} = {json.dumps(target, ensure_ascii=False)}\n"
+        f"{json.dumps(source, ensure_ascii=False)} = {_toml(target)}\n"
         for source, target in sorted(values.items(), key=lambda pair: pair[0].casefold())
     )
     if section:
@@ -860,7 +931,7 @@ def _with_table(original: str, name: str, values: dict[str, str]) -> str:
         rest = original[end:]
         if next_section:
             before = original[section.end() : end]
-            comments = re.search(r"(?:^[ \t]*#[^\n]*\n)+\Z", before, re.M)
+            comments = re.search(_LAST_COMMENTS, before)
             if comments:
                 rest = comments.group(0) + rest
             rest = "\n" + rest
