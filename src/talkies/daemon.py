@@ -172,6 +172,7 @@ from .overlay import (
 )
 from .platform import IS_MACOS
 from .project_folder import FrontProject
+from .project_terms import WrittenBefore
 from .project_words import ProjectWords
 from .recording import (
     MIC_SILENT,
@@ -283,6 +284,7 @@ KEPT_ON_RETRY = (
     "summary_basis",
     "private",
     "dictation_mode",  # what it is cleaned as, this time and the next (modes.of_row)
+    "project_words",  # and the names it is spelled with (ProjectWords.written_before)
     "chat_thread",  # the meeting's chat goes on with the new transcript
     "pauses",
     "file",  # the file it was made from (files.py)
@@ -3934,16 +3936,30 @@ class TalkiesService:
         return self._save_retranscription(item, path, raw_text, text, metadata)
 
     def _clean_retranscription(self, item: dict[str, Any], raw_text: str) -> str:
-        """As it was cleaned the first time: in its mode, with the settings of now."""
+        """As it was cleaned the first time: in its mode, with the settings of now, and with the
+        names of the project it was dictated into, which isn't read again."""
 
-        chosen = modes.of_row(json.loads(str(item.get("metadata_json") or "{}")), self.config)
+        metadata = json.loads(str(item.get("metadata_json") or "{}"))
+        chosen = modes.of_row(metadata, self.config)
         profile = modes.of_recording(chosen, self.config, item["mode"])
-        return self._cleaned(raw_text, profile, app_name=item.get("app_name"))
+        before = None
+        if profile.project_names:
+            before = self.project_words.written_before(
+                metadata.get("project_words"), str(item.get("text") or "")
+            )
+        return self._cleaned(raw_text, profile, app_name=item.get("app_name"), before=before)
 
-    def _cleaned(self, raw_text: str, profile: CleanupProfile, *, app_name: str | None) -> str:
+    def _cleaned(
+        self,
+        raw_text: str,
+        profile: CleanupProfile,
+        *,
+        app_name: str | None,
+        before: WrittenBefore | None = None,
+    ) -> str:
         """All of ``profile``'s cleanup but the model's, for text that isn't being dictated."""
 
-        text = self._normalised(raw_text, profile, app_name=app_name)
+        text = self._normalised(raw_text, profile, app_name=app_name, before=before)
         if profile.press_enter_command:
             text, _submit = take_submit_command(text)  # never presses keys
         if profile.snippets:
@@ -3959,11 +3975,12 @@ class TalkiesService:
         app_name: str | None,
         context: list[str] | None = None,
         front: FrontProject | None = None,
+        before: WrittenBefore | None = None,
         changed: list[tuple[str, str]] | None = None,
     ) -> str:
         """What was recognised, cleaned as ``profile`` says; its snippets come later, once a
         closing "press enter" is off. The names written as the project in ``front`` spells them
-        are added to ``changed``."""
+        are added to ``changed``; without one, those written ``before`` are written again."""
 
         return normalize_text(
             raw_text,
@@ -3990,6 +4007,7 @@ class TalkiesService:
             mentions=profile.file_mentions,
             leave=self.config.project_words_off,
             changed=changed,
+            before=before,
         )
 
     @staticmethod

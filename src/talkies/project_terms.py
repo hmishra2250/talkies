@@ -383,6 +383,85 @@ def apply_project_terms(
     return "".join(out) + text[position:]
 
 
+@dataclass(frozen=True, slots=True)
+class WrittenBefore:
+    """The names a dictation was spelled with, for when it is transcribed again: ``pairs`` of what
+    was heard and what was written for it, and its ``text`` as it reads now."""
+
+    pairs: tuple[tuple[str, str], ...]
+    text: str = ""
+
+
+def _alone(pattern: str) -> str:
+    """``pattern`` where it is no part of a longer word, path or address."""
+
+    return rf"(?<![\w./@-])(?:{pattern})(?![\w/@-]|\.\w)"
+
+
+def _as_heard(key: str) -> str:
+    return r"\s+".join(map(re.escape, key.split()))
+
+
+def apply_written_before(
+    text: str,
+    before: WrittenBefore,
+    *,
+    keep: Iterable[str] = (),
+    leave: Iterable[str] = (),
+    mentions: bool = False,
+) -> str:
+    """The names of ``before`` written again where the text has the same words. The project isn't
+    looked at: it may be closed, moved or no longer allowed. The rest is as in
+    apply_project_terms().
+
+    Words that ``before.text`` has both ways ("the order total", and the function order_total) are
+    written as there, one by one; and not at all when their number differs."""
+
+    kept = {word.casefold() for word in keep}
+    left = {" ".join(_LETTERS.findall(phrase.casefold())) for phrase in leave}
+    names: dict[str, str] = {}
+    for heard, written in before.pairs:
+        key = " ".join(heard.casefold().split())
+        off = " ".join(_LETTERS.findall(key)) in left or key in kept
+        if key and not off and (mentions or not written.startswith("@")):
+            names[key] = written if names.get(key, written) == written else ""
+    names = {key: written for key, written in names.items() if written}
+    if not names:
+        return text
+    was_written = {
+        key: [
+            match["name"] is not None
+            for match in re.finditer(
+                f"(?P<name>{_alone(re.escape(written))})|(?i:{_alone(_as_heard(key))})", before.text
+            )
+        ]
+        for key, written in names.items()
+    }
+    longest_first = sorted(names, key=len, reverse=True)
+    any_of_them = re.compile(_alone("|".join(map(_as_heard, longest_first))), re.I)
+    found = [
+        (match, " ".join(match.group().casefold().split())) for match in any_of_them.finditer(text)
+    ]
+    out: list[str] = []
+    position = 0
+    seen: dict[str, int] = {}
+    for match, key in found:
+        written, then = names[key], was_written[key]
+        nth = seen[key] = seen.get(key, -1) + 1
+        said = sum(other == key for _, other in found)
+        both_ways = True in then and False in then
+        if both_ways and (len(then) != said or not then[nth]):
+            continue
+        if match.group() == written:
+            continue
+        lead = text[position : match.start()]
+        # "Look at file auth provider" was heard with its own "at".
+        own_at = written.startswith("@") and _LOOKED.search(lead) is not None
+        out.append(lead + ("at " if own_at else "") + written)
+        position = match.end()
+    return "".join(out) + text[position:]
+
+
 def _key_of(words: list[_Heard]) -> str:
     joined = [word.key + (word.join if word.join in "./" else "") for word in words[:-1]]
     return "".join(joined) + words[-1].key

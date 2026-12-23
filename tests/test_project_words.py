@@ -291,3 +291,48 @@ def test_a_dictation_is_spelled_as_the_project_and_the_change_kept(home, monkeyp
         }
     )
     assert dictate()[0] == "open auth provider.tsx, thanks"
+
+
+def test_transcribed_again_it_keeps_the_names_without_a_look_at_the_project(
+    home, monkeypatch
+) -> None:
+    instance = service(home, monkeypatch)
+    shop = repository(home / "Dev/shop", "src/AuthProvider.tsx", "src/cart_totals.py")
+    monkeypatch.setattr(project_folder, "working_directory", lambda *_: shop / "src")
+    monkeypatch.setattr(project_folder, "window_title", lambda *_: "")
+    said = "open auth provider dot tsx and cart totals dot py"
+    monkeypatch.setattr(instance.transcriber, "transcribe", lambda _: (said, {}))
+    instance.config.behavior.spoken_code = True
+    names = {"command": "project_names"}
+    instance.handle({**names, "do": "folder", "folder": "~/Dev", "rule": "names"})
+    instance.handle({"command": "start", "mode": "dictation"})
+    instance.active.project.result(timeout=20)
+    done = instance.handle({"command": "stop"})
+    assert done["text"] == "open AuthProvider.tsx and cart_totals.py"
+
+    monkeypatch.setattr(instance.project_words, "find", lambda *_: pytest.fail("looked"))
+    monkeypatch.setattr(instance.project_words.names, "get", lambda *_, **__: pytest.fail("read"))
+
+    def again(said: str) -> tuple[str, list]:
+        monkeypatch.setattr(instance.transcriber, "transcribe", lambda _: (said, {}))
+        request = {"command": "retry_transcript", "transcript_id": done["transcript_id"]}
+        assert instance.handle(request)["ok"]
+        row = instance.store.get(done["transcript_id"])
+        return row["text"], json.loads(row["metadata_json"])["project_words"]
+
+    noted = [["auth provider.tsx", "AuthProvider.tsx"], ["cart totals.py", "cart_totals.py"]]
+    better = f"please {said}"
+    assert again(better) == ("please open AuthProvider.tsx and cart_totals.py", noted)
+    # One of them misheard this time: the note stays, so that the next time has it again.
+    worse = better.replace("cart", "card")
+    assert again(worse) == ("please open AuthProvider.tsx and card totals.py", noted)
+    assert again(better) == ("please open AuthProvider.tsx and cart_totals.py", noted)
+
+    heard, written = noted[1]
+    instance.handle({**names, "do": "leave", "heard": heard, "written": written})
+    assert again(better) == ("please open AuthProvider.tsx and cart totals.py", noted)
+    instance.handle({**names, "do": "leave", "heard": heard, "written": None})
+    assert again(better) == ("please open AuthProvider.tsx and cart_totals.py", noted)
+
+    instance.handle({**names, "do": "folder", "folder": "~/Dev", "rule": "never"})
+    assert again(better) == ("please open auth provider.tsx and cart totals.py", noted)
