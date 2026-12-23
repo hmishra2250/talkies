@@ -28,6 +28,16 @@ function chatFocus() {
   return box ? { start: box.selectionStart, end: box.selectionEnd } : null;
 }
 
+// Nobody can answer: what to do about it, in the window's own words, since the service's always
+// call the page Settings. Its reason for a private meeting names no page and is shown as it is.
+function chatNobody(shown) {
+  if (!shown.unavailable || shown.private) return shown.unavailable || "";
+  const page = pageLabel("settings");
+  return (S.settings?.notes_provider || "local") === "local"
+    ? `To chat about a meeting, run Ollama or LM Studio on ${where()}, or choose Claude Code or Codex for meeting notes in ${page}.`
+    : `The CLI chosen for meeting notes isn’t installed. Choose another in ${page} to chat about meetings.`;
+}
+
 function chatWho() {
   const c = S.chat;
   if (c.unavailable) return c.unavailable;
@@ -139,7 +149,7 @@ async function loadChat() {
       consent: shown.consent || "",
       consentFor: shown.consent ? shown.provider || "" : S.chat.consentFor,
       history_note: shown.history_note || "",
-      unavailable: shown.unavailable || "",
+      unavailable: chatNobody(shown),
       private: Boolean(shown.private),
     });
     // Asked in another window, or before this one was opened: follow it until it is answered.

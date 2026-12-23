@@ -8,8 +8,9 @@ import os
 import sqlite3
 import stat
 import time
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import import_profiles as profiles
 import pytest
@@ -576,6 +577,23 @@ def test_audio_is_copied_only_when_chosen_and_only_if_it_would_be_kept(
     assert len(list(copied.parent.iterdir())) == 1
     importers.undo("superwhisper", config, store)
     assert not copied.exists()
+
+
+def test_a_recording_older_than_its_kind_is_kept_is_not_copied(
+    tmp_path: Path, store: TranscriptStore
+) -> None:
+    config = Config()
+    recording = tmp_path / "output.wav"
+    recording.write_bytes(wav())
+    for mode in ("dictation", "note", "meeting"):
+        old = SimpleNamespace(
+            audio=recording, mode=mode, created_at=datetime.now().astimezone() - timedelta(days=40)
+        )
+        setattr(config.behavior, f"keep_{mode}_audio", True)
+        setattr(config.behavior, f"{mode}_audio_retention_days", 0)
+        assert move._audio_bytes(old, config.behavior) == len(wav())
+        setattr(config.behavior, f"{mode}_audio_retention_days", 30)
+        assert move._audio_bytes(old, config.behavior) == 0
 
 
 def test_values_no_one_could_type_are_cleaned_or_left(store: TranscriptStore, tmp_path) -> None:

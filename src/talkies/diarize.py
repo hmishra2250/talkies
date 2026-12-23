@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import Any
 
 from . import outbound
-from .platform import python_command
+from .platform import give_way, python_command
 
 LOG = logging.getLogger(__name__)
 
@@ -1580,6 +1580,5 @@ if __name__ == "__main__":
     logging.basicConfig(level=logging.WARNING, format=f"{CHILD_LOG} %(levelname)s %(message)s")
     for pool in THREAD_POOLS:  # before numpy is loaded (see ``child_environment``)
         os.environ.setdefault(pool, "1")
-    if hasattr(os, "nice"):
-        os.nice(NICENESS)
+    give_way(NICENESS)
     raise SystemExit(main())

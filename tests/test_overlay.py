@@ -372,6 +372,25 @@ def test_a_note_on_the_paste_is_not_taken_for_where_it_went() -> None:
         }
     )
     assert (rewritten.text, rewritten.detail) == ("Rewritten for Slack", "")
+    missing = _content(
+        {
+            "kind": "done",
+            "message": "10 words",
+            "detail": "Words may be missing",
+            "action": "undo_paste",
+        }
+    )
+    assert (missing.shape, missing.text, missing.control) == (
+        "pasted",
+        "Words may be missing",
+        "hint",
+    )
+    copied = _content({"kind": "done", "message": "Copied", "detail": "Words may be missing"})
+    assert (copied.shape, copied.text, copied.detail) == (
+        "copied",
+        "Copied",
+        "Words may be missing",
+    )
     copied = _content(
         {"kind": "done", "message": "Copied as spoken", "detail": "No local model running"}
     )

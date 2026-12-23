@@ -12,8 +12,9 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from test_heard import recorded
 
-from talkies import engine_process, outbound, speech_model, transcriber
+from talkies import chunks, engine_process, heard, outbound, speech_model, transcriber
 from talkies.config import TranscriptionConfig
 from talkies.engine_process import EngineProcess
 from talkies.transcriber import ModelUnavailableError, TranscriptionError
@@ -100,6 +101,45 @@ def test_it_answers_as_the_engine_in_the_child_does(engine) -> None:
     assert one.transcribe_samples(np.ones(8000)) == [(0.0, 0.5, "float32 8000.0")]
     assert one.transcribe_words(np.ones(8)) == [(0.0, 1.0, "quick", [0.25]), (1.0, 2.0, "b", None)]
     assert one.transcribe_words(np.ones(8), careful=True)[0][2] == "careful"
+
+
+def _vowels(seconds: float) -> np.ndarray:
+    """Something like "aya": the overtones of a voice, loudest where a mouth lets them through."""
+
+    at = np.arange(round(seconds * 16000)) / 16000
+    pitch = 120 + 12 * np.sin(2 * np.pi * 2.5 * at)
+    turns = 2 * np.pi * np.cumsum(pitch) / 16000
+    second = 1500 + 500 * np.sin(2 * np.pi * 2 * at)  # moves, as the tongue does
+    voice = np.zeros(len(at))
+    for overtone in range(1, 30):
+        heard = overtone * pitch
+        loud = sum(1 / (1 + ((heard - mid) / 90) ** 2) for mid in (650, second, 2600))
+        voice += loud * np.sin(overtone * turns)
+    voice *= 0.6 - 0.4 * np.cos(2 * np.pi * 4 * at)
+    return (voice / np.sqrt((voice**2).mean())).astype(np.float32)
+
+
+def test_the_child_looks_for_speech_with_the_voice_detector(engine, monkeypatch, tmp_path) -> None:
+    """Loaded there and not here: a word too quiet to stand out is told from the key's click."""
+
+    monkeypatch.setattr("talkies.live.find_speech", lambda *_: pytest.fail("loaded here"))
+    one = engine()
+    room = np.random.default_rng(3).normal(0, 0.0003, 16000).astype(np.float32)
+    word, click = room.copy(), room.copy()
+    word[4000:13600] += 0.001 * _vowels(0.6)
+    click[8000:8400] += 0.02
+    assert heard.longest_sound(word, 16000) < heard.LASTS  # the rule alone would miss it
+    assert not heard.nothing_said(recorded(tmp_path / "word.wav", word), one)
+    assert heard.nothing_said(recorded(tmp_path / "click.wav", click), one)
+    assert one.speech(word, 48000) == []  # a rate it can't take
+    assert transcriber.in_language(one, "de").speech(click, 16000) == []
+
+
+def test_the_child_says_how_likely_speech_is_as_it_would_be_said_here(engine) -> None:
+    sound = np.concatenate((np.zeros(8000), 0.1 * _vowels(1.0))).astype(np.float32)
+    here, there = chunks.speech_chances(sound), engine().speech_chances(sound)
+    assert len(there) == -(-len(sound) // chunks.FRAME)
+    assert there == pytest.approx(here, abs=0.001)
 
 
 def test_an_engine_without_word_times_has_none(engine) -> None:

@@ -428,8 +428,10 @@ def test_a_modes_prompt_is_read_for_what_it_asks(prompt) -> None:
 
 
 def test_how_often_an_unseen_prompt_is_misread() -> None:
-    # Set three was written after the rules, by someone who hadn't seen them, and no rule has
-    # been changed for it: the number to believe. 24 only format, 26 ask for something new.
+    # A model wrote and labelled all three sets. The third came after the rules of 70c767e, from
+    # one that hadn't seen them, and was scored once: 7 of 50 is the number to believe for that
+    # commit only. Patterns have been taken out since with an eye on it, so it is no longer
+    # unseen. 24 only format, 26 ask for something new.
     found = [misread(prompt) for prompt in PROMPTS if prompt["set"] == "three"]
     assert len(found) == 50
     assert found.count("open") <= 1  # and that one still stops an answer
@@ -455,6 +457,124 @@ def test_how_often_an_unseen_prompt_is_misread() -> None:
 )
 def test_where_it_is_about_tidying_only_an_order_frees_the_model(instruction, free) -> None:
     assert contract_for(instruction).free is free
+
+
+ASSISTANT = """# Ask at the cursor
+
+You are a helpful assistant. What I say is a question or a request for you, and your answer is pasted where I'm typing.
+
+- Answer the question directly. If I ask for a text, write it.
+- Keep it under 60 words.
+- Never repeat my question.
+- Never start with "Sure" or "Certainly".
+- No headings and no bold.
+
+## Example
+
+Me: how many minutes in a day
+You: 1,440"""  # noqa: E501
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "um how many grams are there in a a kilogram and a half",
+        "is a tomato a fruit or a vegetable",
+        "tell Rohan politely that I can't come to the 4 pm meeting because the train is late",
+    ],
+)
+def test_a_model_that_gives_back_its_instruction_is_held(said) -> None:
+    # What Qwen3.5 2B made of these three (December 2026): the prompt, and the words in tags.
+    whole = f"{ASSISTANT}\n\n<dictation>\n{said}\n</dictation>"
+    for repeat in (whole, ASSISTANT[:200], f"1,500 grams.\n\n{ASSISTANT}"):
+        for contract in (FREE, REWORD):
+            verdict = check(said, repeat, contract, instruction=ASSISTANT)
+            assert (verdict.code, verdict.reason) == ("instruction", "It repeated the instruction")
+    assert check(
+        said, "It is 1,500 grams, a fruit, or a late train.", FREE, instruction=ASSISTANT
+    ).ok
+
+
+def test_a_model_that_thinks_aloud_about_its_instruction_is_held() -> None:
+    # As LFM2.5 2.6B did five times: a short one whole, or a long one's opening.
+    said = "the parcel you sent arrived with a broken lid can you send another one"
+    short = "Answer the question or carry out the request I dictate. Give me only the result."
+    opening = ASSISTANT.split("\n\n")[1]
+    for instruction, given in ((short, short), (ASSISTANT, opening)):
+        aloud = (
+            f'The user wants a direct answer. The instruction says: "{given}" So I should reply.'
+        )
+        assert check(said, aloud, FREE, instruction=instruction).code == "instruction"
+
+
+SIGNED = "Kind regards,\nMira Okafor\nQuayside Ferries, Pier 4"
+NOTICE = (
+    "This message is confidential and meant only for the person it is addressed to. If you have "
+    "received it by mistake, please tell us, delete it and do not pass it on to anybody else. "
+    "Quayside Ferries is not liable for changes made after sending."
+)
+OPENING = (
+    "Thank you for writing to Quayside Ferries. We answer every message within two working days, "
+    "and in the summer it may take a little longer. Please keep your booking number at hand when "
+    "you call us."
+)
+
+
+@pytest.mark.parametrize(
+    ("instruction", "written"),
+    [
+        (
+            f"Write this as a mail. End with:\n\n{SIGNED}\n\n{NOTICE}",
+            f"{{}}\n\n{SIGNED}\n\n{NOTICE}",
+        ),
+        (f"Fix the punctuation. End with: {NOTICE}", f"{{}}\n\n{NOTICE}"),
+        (f'Make it polite and end it with "{NOTICE}"', f"{{}}\n\n{NOTICE}"),
+        (f"Ending: {NOTICE}", f"{{}} {NOTICE}"),
+        (f"You are my mail assistant. Tidy this. End with: {NOTICE}", f"{{}}\n\n{NOTICE}"),
+        (f"Make it polite. Start with this paragraph:\n\n{OPENING}", f"{OPENING}\n\n{{}}"),
+        (f"{OPENING}\n\nPut this above what I say, and tidy that.", f"{OPENING}\n\n{{}}"),
+        (f"{OPENING}\n\n[what I say, tidied]\n\n{NOTICE}", f"{OPENING}\n\n{{}}\n\n{NOTICE}"),
+    ],
+)
+def test_a_text_the_instruction_gives_to_write_out_is_no_repeat(instruction, written) -> None:
+    said = "the ferry on Friday leaves at nine instead of ten because of the tide"
+    tidied = "The ferry on Friday leaves at nine instead of ten because of the tide."
+    edits = edits_for(instruction)
+    for contract in (FREE, edits):
+        verdict = check(said, written.format(tidied), contract, instruction=instruction)
+        assert verdict.ok, verdict
+    # Beside it, what was said is checked as ever.
+    for wrong, code in ((tidied.replace("nine", "eight"), "number"), ("", "instruction")):
+        assert check(said, written.format(wrong), edits, instruction=instruction).code == code
+    # And the whole instruction is still a repeat.
+    assert check(said, instruction, FREE, instruction=instruction).code == "instruction"
+
+
+def test_a_few_words_in_common_with_the_instruction_are_no_repeat() -> None:
+    said, short = "thank Farah for the projector", "Write a short, friendly reply to the message."
+    assert check(said, short, FREE, instruction=short).code == "instruction"
+    assert check(said, "Here is a short, friendly reply: thanks!", FREE, instruction=short).ok
+    assert check(said, "Write a reply", FREE, instruction="Write a reply").ok  # too few to tell
+    # An instruction that was itself dictated.
+    assert check(ASSISTANT, f"{ASSISTANT}.", FREE, instruction=ASSISTANT).ok
+    # With nothing selected, Command Mode writes what it was told: the words are the user's.
+    note = "please excuse any mistakes in this message because it was dictated"
+    assert judge(note, "", note.capitalize())[1].ok
+
+
+@pytest.mark.parametrize(
+    ("said", "edit"),
+    [
+        ("whats the difference between them", "What's the difference between them?"),
+        ("whos coming on Friday", "Who's coming on Friday?"),
+        ("wheres the key", "Where's the key?"),
+        ("hows the new place", "How's the new place?"),
+        ("whens the next train", "When's the next train?"),
+    ],
+)
+def test_a_question_without_its_apostrophe_is_one(said, edit) -> None:
+    assert check(said, edit).ok, check(said, edit)
+    assert check(said, "It's fine.").code == "question"
 
 
 def test_an_instruction_the_user_says_only_edits_is_never_free() -> None:

@@ -575,6 +575,9 @@ def cpu_threads(configured: int = 0) -> int:
     return max(4, min(8, (os.cpu_count() or 4) - 2))
 
 
+SAMPLE_RATE = 16000
+
+
 class TranscriptionError(RuntimeError):
     pass
 
@@ -645,14 +648,15 @@ class Transcriber:
             self._source = source
             whisper_tokenizer(source, offline=offline)
             try:
-                self._model = WhisperModel(
+                model = WhisperModel(
                     source,
                     device=device,
                     compute_type=compute_type,
                     cpu_threads=cpu_threads(self.config.cpu_threads),
                     local_files_only=offline,
                 )
-                self._device, self._compute_type = device, compute_type
+                self._first_run(model, device)
+                self._model, self._device, self._compute_type = model, device, compute_type
             except Exception:
                 if device == "cpu" or not self._cpu_fallback:
                     raise
@@ -665,6 +669,28 @@ class Transcriber:
                     local_files_only=offline,
                 )
                 self._device, self._compute_type = "cpu", "int8"
+
+    def _first_run(self, model: Any, device: str) -> None:
+        """Transcribe a second of silence, as Parakeet does on loading. The first run is slow
+        (a GPU sets its kernels up, the voice detector loads): better while the user is still
+        speaking than once they let go. A GPU that loads the model but can't run it (no cuDNN)
+        fails here, in time for the CPU to take over."""
+
+        import numpy as np
+
+        # With the detector on, no silence is transcribed (with the language on automatic, the
+        # encoder still runs once, to say which it is). On a CPU the model's own first run is no
+        # slower than the next, and would only make loading longer.
+        runs = [False] if device == "cuda" else []
+        for detector in [*runs, *([True] if self.config.vad_filter else [])]:
+            segments, _info = model.transcribe(
+                np.zeros(SAMPLE_RATE, dtype=np.float32),
+                language=whisper_language(self.config.language),
+                beam_size=self.config.beam_size,
+                vad_filter=detector,
+            )
+            for _segment in segments:
+                pass
 
     def in_language(self, language: str) -> Any:
         return InLanguage(self, language)

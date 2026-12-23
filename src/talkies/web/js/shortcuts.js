@@ -58,7 +58,7 @@ function updateShortcuts() {
       <div class="talk-key">
         ${
           presets.length
-            ? `<select class="field" data-input="preset" aria-label="Choose a key"><option value="">Choose a key</option>${presets
+            ? `<select class="field sel" data-input="preset" aria-label="Choose a key"><option value="">Choose a key</option>${presets
                 .map((p) => (typeof p === "string" ? [p, p] : [p.binding, p.label || p.binding]))
                 .map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`)
                 .join("")}</select>`

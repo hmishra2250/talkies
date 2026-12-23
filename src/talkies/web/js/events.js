@@ -60,9 +60,8 @@ async function onClick(event) {
     case "reading-back":
       goBack();
       break;
-    case "home-range":
     case "insight-range":
-      await setRange(action, Number(target.dataset.value));
+      await setRange(Number(target.dataset.value));
       break;
     case "write-up":
       await writeUp(target);
@@ -565,6 +564,7 @@ async function onClick(event) {
       await saveKey(target);
       break;
     default:
+      if (!(await keepAction(action))) await setupAction(action, target);
       break;
   }
 }
@@ -584,6 +584,9 @@ function onInput(event) {
     typeMeetingNotes(event.target.value);
   } else if (kind === "ask-meetings") {
     S.askMtg.question = event.target.value;
+  } else if (kind === "setup-try") {
+    S.trial.text = event.target.value;
+    grow(event.target);
   } else if (kind === "chat-q") {
     S.chat.draft = event.target.value;
   } else if (kind === "xform-text") {
@@ -619,6 +622,15 @@ function onInput(event) {
 }
 
 function onChange(event) {
+  if (keepChange(event.target)) return;
+  if (event.target.dataset.input === "home-tick") {
+    tickAction(event.target);
+    return;
+  }
+  if (event.target.dataset.input === "setup-key") {
+    setTalkKey(event.target.value);
+    return;
+  }
   if (event.target.dataset.input === "hist-filter") {
     setHistFilter(event.target.value);
     return;
@@ -752,6 +764,11 @@ function onChange(event) {
 }
 
 async function onSubmit(event) {
+  if (event.target.closest('[data-form="home-ask"]')) {
+    event.preventDefault();
+    await askFromHome();
+    return;
+  }
   if (event.target.closest('[data-form="ask-meetings"]')) {
     event.preventDefault();
     await askMeetings();

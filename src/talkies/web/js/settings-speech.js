@@ -41,18 +41,6 @@ function speechRows(speech, service, loaded) {
     text: modelText(choice),
   }));
   const chosenModel = models.find((choice) => choice.value === speech.model);
-  const microphones = speech.microphones || [];
-  const auto = speech.automatic;
-  const micChoices = microphones.map((choice) => ({
-    value: choice.value,
-    text: choice.value === "auto" && auto ? `Automatic (${auto.label})` : MIC_KINDS[choice.kind] ? `${choice.label} (${MIC_KINDS[choice.kind]})` : choice.label,
-  }));
-  const microphone = speech.microphone_missing ? "default" : speech.microphone;
-  const micDetail = speech.microphone_missing
-    ? `${speech.microphone} isn’t connected. Talkies uses the system default until it is.`
-    : speech.microphone === "auto" && auto
-      ? `Using ${auto.label}: ${auto.reason}`
-      : "Used from the next recording, whenever it’s connected";
   const fr = (label, detail, control, tone = "") =>
     `<div class="fr"><span><b>${esc(label)}</b>${detail ? `<span class="s${tone}">${esc(detail)}</span>` : ""}</span>${control}</div>`;
   const rows = [
@@ -71,8 +59,27 @@ function speechRows(speech, service, loaded) {
     rows.push(speechDownloadRow(download));
   }
   if (speech.pending && service.state === "recording") rows.push(fr("Applies when this recording ends", "", "<span></span>"));
-  rows.push(fr("Microphone", micDetail, pick("speech-microphone", "Microphone", micChoices, microphone), speech.microphone_missing ? " warn" : ""));
+  rows.push(fr("Microphone", microphoneDetail(speech), pick("speech-microphone", "Microphone", microphoneChoices(speech), microphoneNow(speech)), speech.microphone_missing ? " warn" : ""));
   return rows;
+}
+
+// The microphone picker's parts, for Settings and for setup's own step.
+function microphoneChoices(speech) {
+  const auto = speech.automatic;
+  return (speech.microphones || []).map((choice) => ({
+    value: choice.value,
+    text: choice.value === "auto" && auto ? `Automatic (${auto.label})` : MIC_KINDS[choice.kind] ? `${choice.label} (${MIC_KINDS[choice.kind]})` : choice.label,
+  }));
+}
+
+function microphoneNow(speech) {
+  return speech.microphone_missing ? "default" : speech.microphone;
+}
+
+function microphoneDetail(speech) {
+  if (speech.microphone_missing) return `${speech.microphone} isn’t connected. Talkies uses the system default until it is.`;
+  const auto = speech.automatic;
+  return speech.microphone === "auto" && auto ? `Using ${auto.label}: ${auto.reason}` : "Used from the next recording, whenever it’s connected";
 }
 
 /* "Record it if it’s in my calendar" needs the calendar: without it every call is only offered, and
@@ -181,7 +188,7 @@ function speechDownloadRow(download, retry = "model-download") {
     download.state === "loading"
       ? "Downloaded. Getting it ready…"
       : `${fmt(megabytes(download.done))}${download.total ? ` of ${fmt(megabytes(download.total))} MB` : " MB"}, ${percent}%`;
-  return `<div class="fr"><span><b>Downloading ${esc(name)}</b><span class="s" aria-live="polite">${esc(detail)}</span><span class="meter" role="progressbar" aria-label="Speech model download" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}"><i style="width:${percent}%"></i></span></span><span></span></div>`;
+  return `<div class="fr"><span><b>Downloading ${esc(name)}</b><span class="s">${esc(detail)}</span><span class="meter" role="progressbar" aria-label="Speech model download" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}"><i style="width:${percent}%"></i></span></span><span></span></div>`;
 }
 
 async function loadSpeech() {
@@ -190,7 +197,7 @@ async function loadSpeech() {
   } catch {
     S.speech = null; /* an older service: the model as text */
   }
-  if (S.page === "settings") updatePage();
+  if (S.page === "settings" || region("setup")) updatePage();
 }
 
 function chooseSpeech(key, value) {
@@ -206,6 +213,7 @@ function chooseSpeech(key, value) {
 
 async function saveSpeech(key, value, { download = false } = {}) {
   S.speechPending = null;
+  if (key === "microphone") Object.assign(S, { meter: null, micHeard: false }); // setup tests it afresh
   const before = S.speech?.model;
   try {
     const response = await sendJson("/api/options", "POST", { key, value });

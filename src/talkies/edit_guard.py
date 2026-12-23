@@ -519,6 +519,7 @@ def _added(code: str, text: str) -> Verdict:
 
 ANSWERED = "It answered instead of editing"
 REPLIED = "It replied instead of editing"
+REPEATED = "It repeated the instruction"
 OBEYED = "It did what you said to write"
 FORMATTED = "The edit added formatting"
 TRANSLATED = "It changed the language"
@@ -569,11 +570,12 @@ _FAR_TOO_LONG = 4
 def judge(instruction: str, text: str, answer: str) -> tuple[str, Verdict]:
     """An edit the user asked for of text they selected (Command Mode, a transform): the answer
     without the model's own marks, and whether it may replace the selection. With nothing
-    selected, or code, only a refusal is stopped."""
+    selected only a refusal is stopped; with code, the instruction given back too."""
 
     contract = FREE if not text.strip() or is_code(text) else contract_for(instruction)
     answer = unmarked(text or answer, answer, contract)
-    return answer, check(text, answer, contract, instruction=instruction)
+    # With nothing selected, what was said is the instruction, and may be what is to be written.
+    return answer, check(text, answer, contract, instruction=instruction if text.strip() else "")
 
 
 def check(
@@ -589,6 +591,11 @@ def check(
         return Verdict(False, "empty", TOO_LITTLE)
     if edit.strip() == said.strip():
         return GOOD
+    rest = _beside_what_was_given(instruction, edit, f"{said}\n{heard}")
+    if rest is None or not (contract.free or re.search(r"\w", rest)):
+        return Verdict(False, "instruction", REPEATED)
+    if not contract.free:
+        edit = rest
     if not contract.free and len(edit) > _FAR_TOO_LONG * contract.longest * len(said) + 600:
         # A model stuck in a loop, or thinking aloud: its length says so without reading it.
         return Verdict(False, "length", TOO_MUCH)
@@ -599,6 +606,58 @@ def check(
         if verdict is not None:
             return verdict
     return GOOD
+
+
+# As many of the instruction's words in a row are no accident; nor is all of a shorter one, if it
+# has more than a few.
+_A_RUN, _TOO_FEW = 25, 8
+# How a prompt begins, or goes on after its heading: nobody asks for that to be written out.
+_TO_THE_MODEL = re.compile(
+    r"\A(?:[^\n]*\n\s*)?\W*(?P<you>you(?: are|['’]re) (?:an?|the|my)|your (?:job|task|role) is"
+    r"|act as)\b",
+    re.IGNORECASE,
+)
+
+
+def _beside_what_was_given(instruction: str, edit: str, said: str) -> str | None:
+    """The edit without the passages it has from the instruction, or None if what it gives back
+    is the instruction itself, as small models do with a long one.
+
+    An instruction may hold text to be written out: "End with:" and a notice of forty words. To
+    write that, a model leaves out the words that ask for it. One that repeats its instruction
+    leaves out nothing, or begins with who it was told to be. What was dictated too is the
+    speaker's."""
+
+    told, wrote, spoken = (list(re.finditer(r"\w+", text)) for text in (instruction, edit, said))
+    run = min(len(told), _A_RUN)
+    if run < _TOO_FEW or len(wrote) < run:
+        return edit
+
+    def runs(words: list[re.Match[str]]) -> list[tuple[str, ...]]:
+        keys = [word[0].casefold() for word in words]
+        return [tuple(keys[at : at + run]) for at in range(len(keys) - run + 1)]
+
+    asked, written = runs(told), runs(wrote)
+    both = set(asked) & set(written)
+    if not both or not (both := both - set(runs(spoken))):
+        return edit
+
+    def places(of: list[tuple[str, ...]]) -> set[int]:
+        return {at + n for at, words in enumerate(of) if words in both for n in range(run)}
+
+    again = places(asked)
+    opening = _TO_THE_MODEL.match(instruction)
+    if len(again) == len(told) or (
+        opening and any(told[at].start() == opening.start("you") for at in again)
+    ):
+        return None
+    rest = list(edit)
+    given = places(written)
+    for at in given:
+        # With what stands between two of its words.
+        end = wrote[at + 1].start() if at + 1 in given else wrote[at].end()
+        rest[wrote[at].start() : end] = " " * (end - wrote[at].start())
+    return "".join(rest)
 
 
 # ---- the steps, in the order a fault is told --------------------------------------------------

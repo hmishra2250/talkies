@@ -10,6 +10,7 @@ pill says that it didn't open. No microphone is held open beforehand to save the
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import threading
 import time
@@ -107,6 +108,11 @@ class Hearing:
         if kept:
             self._kept = growing_wav(self._active)
             self._kept.new(last=0.01)  # all of it counts as read
+        # Other sound is quiet for the recording, not for this. Last: the pause is to be shown,
+        # and what was said kept, whatever comes of it.
+        if self._told and self._active.mode != "meeting":
+            with contextlib.suppress(RuntimeError):  # no thread to be had: see stop_capture
+                self._service.speakers.restore()
 
     def resume(self, microphone: str) -> None:
         """Capturing goes on, and the wait for sound begins again: a headset may take seconds."""
@@ -143,16 +149,22 @@ class Hearing:
         )
         behavior = service.config.behavior
         if self._told:  # going on after a pause
+            self._hush()
             self._publish(service._recording_state())
             return
-        if active.mode != "meeting":
+        if active.mode != "meeting" and behavior.sound_cues:
             # In order on one thread: the cue is heard before the speakers go quiet.
-            if behavior.sound_cues:
-                service.speakers.play("start")
-            if behavior.other_sound != hush.LEAVE:
-                service.speakers.hush(behavior.other_sound)
+            service.speakers.play("start")
+        self._hush()
         self._publish(service._recording_state())
         self._notify(*self._said, urgency="low")
+
+    def _hush(self) -> None:
+        """Quiet other sound, as the user chose. Never for a meeting: the call is that sound."""
+
+        chosen = self._service.config.behavior.other_sound
+        if self._active.mode != "meeting" and chosen != hush.LEAVE:
+            self._service.speakers.hush(chosen)
 
     def _slow(self) -> None:
         # Listing the microphones takes a moment, and the first sound mustn't wait for it.

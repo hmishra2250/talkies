@@ -220,6 +220,11 @@ class Worker:
             errors.seek(0)
             return errors.read()[-2000:].decode("utf-8", "replace").strip().rpartition("\n")[2]
 
+    def idle(self, seconds: float) -> bool:
+        """The process is there, and was not used for so long."""
+
+        return self.running and time.monotonic() - self.used >= seconds
+
     def close(self, *, unused_for: float = 0.0) -> None:
         """End the process, unless it was used in the last ``unused_for`` seconds. One in the
         middle of a request is left to it when only unused ones are to end."""
@@ -228,7 +233,7 @@ class Worker:
             if not self._lock.acquire(blocking=False):
                 return
             try:
-                if self.running and time.monotonic() - self.used >= unused_for:
+                if self.idle(unused_for):
                     self._end()
             finally:
                 self._lock.release()
@@ -347,10 +352,14 @@ class Meaning:
 
         if self.ready(look=True):
             return False
-        started = self.download.start(LABEL, self.look_now)
+        started = self.download.start(LABEL, self._fetched)
         if started:
             LOG.info("Downloading %s to find meetings by meaning, as asked", LABEL)
         return started
+
+    def _fetched(self) -> None:
+        self.look_now()
+        self.ready(look=True)
 
     def switched(self, on: bool) -> None:
         """The setting was turned on (read what is there) or off (keep nothing)."""
@@ -373,7 +382,7 @@ class Meaning:
         older, seconds = self.left_out
         return {
             "on": self.wanted(),
-            "ready": self.ready(),
+            "ready": self._ready,  # as last looked: this is asked every second or two
             "days": DAYS,
             "older": older,
             "older_seconds": seconds,
@@ -389,35 +398,54 @@ class Meaning:
         return self._thread is not None and self._thread.is_alive()
 
     def tick(self) -> None:
-        """Now and then, from the service's loop: build what is missing, let go of the model."""
+        """Now and then, from the service's loop, which also takes the shortcuts' requests: it
+        only looks at the clock here. A thread of its own asks the database, which may be slow
+        or held by another program, and waits for the model's process to end."""
 
-        if not self.building:
-            self.worker.close(unused_for=KEEP_SECONDS)
+        if self.building:
+            return
         now = time.monotonic()
-        if self.building or now - self._looked < LOOK_SECONDS or now < self._rest_until:
+        # With the setting off the model is looked for once, for Settings to know.
+        asked = self.wanted() or self._checked == float("-inf")
+        look = asked and now - self._looked >= LOOK_SECONDS and now >= self._rest_until
+        if not look and not self.worker.idle(KEEP_SECONDS):
             return
-        on, ready = self.wanted(), self.ready()
-        self._looked = now
-        if not on or not ready or self.busy():
-            return
-        older = self.older()
-        self.waiting = len(
-            waiting := self.store.without_vectors(MODEL, days=None if older else DAYS)
+        if look:
+            self._looked = now
+        self._stop.clear()
+        self._thread = threading.Thread(
+            target=self._work, args=(look,), name="talkies-meaning", daemon=True
         )
+        self._thread.start()
+
+    def _work(self, look: bool) -> None:
+        """On the module's own thread: let go of the model, or find what is missing and read it."""
+
+        try:
+            self.worker.close(unused_for=KEEP_SECONDS)
+            if look and self.ready() and self.wanted() and not self.busy():
+                self._look()
+        except Exception as exc:  # noqa: BLE001 - Ask works by words without it
+            LOG.warning("Reading meetings for their meaning stopped: %s", exc)
+            self._rest_until = time.monotonic() + REST_SECONDS
+
+    def _look(self) -> None:
+        now, mains = time.monotonic(), self.mains()
+        if self.on_battery and not mains and now - self._counted < COUNT_SECONDS:
+            return  # counted lately, and nothing is read before it is plugged in
+        older = self.older()
+        waiting = self.store.without_vectors(MODEL, days=None if older else DAYS)
+        self.waiting = len(waiting)
         if older:
-            self.left_out = (0, 0.0)
+            self.left_out, self._counted = (0, 0.0), now
         elif now - self._counted >= COUNT_SECONDS:
             self.left_out, self._counted = self.store.older_without_vectors(MODEL, DAYS), now
-        self.on_battery = bool(waiting) and not self.mains()
-        if waiting and not self.on_battery:
-            self._stop.clear()
-            self._thread = threading.Thread(
-                target=self._build, args=(waiting,), name="talkies-meaning", daemon=True
-            )
-            self._thread.start()
+        self.on_battery = bool(waiting) and not mains
+        if waiting and mains:
+            self._build(waiting)
 
     def wait(self, timeout: float | None = None) -> bool:
-        """Wait for the building under way, if any; whether it is over."""
+        """Wait for the work under way, if any; whether it is over."""
 
         if self._thread is not None:
             self._thread.join(timeout)
@@ -436,9 +464,6 @@ class Meaning:
                     return
                 read += 1
                 self.waiting = max(0, self.waiting - 1)
-        except Exception as exc:  # noqa: BLE001 - Ask works by words without it
-            LOG.warning("Reading meetings for their meaning stopped: %s", exc)
-            self._rest_until = time.monotonic() + REST_SECONDS
         finally:
             if read:
                 took = time.monotonic() - began
@@ -461,6 +486,8 @@ class Meaning:
                     return False
             if self._stop.is_set() or not self.wanted() or not self.mains():
                 return False  # unplugged: this meeting is read again, from its start, on mains
+            if not self.store.may_ask(meeting_id):
+                return True  # deleted, discarded or made private while it was read
             batch = texts[at : at + BATCH]
             began = time.monotonic()
             found.append(self.worker.ask({"lines": batch}, timeout=REPLY_SECONDS, count=len(batch)))

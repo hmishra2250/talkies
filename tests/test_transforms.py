@@ -321,6 +321,14 @@ def test_a_model_asked_for_an_answer_is_not_told_never_to_give_one() -> None:
     ]
 
 
+def test_an_instruction_given_back_is_not_pasted() -> None:
+    assistant = "You are a helpful assistant. Answer my question in one short sentence."
+    said = "What is the capital of France?"
+    result = rewrite(said, "Notes", assistant, find=found, ask=lambda *_a, **_k: assistant)
+    assert (result.text, result.fallback) == (said, "It repeated the instruction")
+    assert result.held and result.metadata["proposed"] == assistant
+
+
 def test_the_check_can_be_turned_off() -> None:
     result = _rewritten("is it ready", "Yes, it is ready.", guard=False)
     assert result.text == "Yes, it is ready." and not result.held

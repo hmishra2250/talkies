@@ -30,6 +30,7 @@ from ..config import (
     state_dir,
     write_private_file,
 )
+from ..retention import DAYS
 from ..store import as_imported
 from ..text import style_for
 from . import aqua, dictionary_file, handy, macwhisper, superwhisper, to_modes, voiceink, wispr
@@ -247,7 +248,7 @@ def _audio_bytes(item: Item, behavior: Any) -> int:
 
     if item.audio is None or not getattr(behavior, f"keep_{item.mode}_audio"):
         return 0
-    days = behavior.dictation_audio_retention_days if item.mode == "dictation" else 0
+    days = getattr(behavior, DAYS[item.mode])
     if days and item.created_at < datetime.now().astimezone() - timedelta(days=days):
         return 0
     try:
