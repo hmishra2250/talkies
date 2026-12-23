@@ -10,13 +10,14 @@ from pathlib import Path
 import numpy as np
 import pytest
 from test_live import tone
-from test_service import LiveTranscriber, _all_speech, service
+from test_service import LiveTranscriber, Sense, _all_speech, service
 
 from talkies import pauses
 from talkies.audio import AudioError, AudioRecorder
 from talkies.capture import wav_header
 from talkies.config import AudioConfig
 from talkies.live import LiveTranscript, Segment, copy_text, format_segments
+from talkies.meetings import MeetingWatcher
 from talkies.pauses import Pauses
 from talkies.wavparts import JOIN_SECONDS
 
@@ -425,10 +426,21 @@ def test_nothing_is_called_silent_while_paused_or_because_of_it(recording) -> No
 
 
 def test_a_meeting_whose_call_ends_while_paused_is_saved(recording) -> None:
+    sense = Sense()
+    recording.meeting_watcher = MeetingWatcher(
+        sense=sense, holds=lambda _call: False, clock=lambda: 0.0, start_after=0, end_after=0
+    )
+    assert recording.check_meetings().kind == "started"
     recording.handle({"command": "pause"})
-    recording._auto_stop()
+    recording.check_meetings()
+    assert recording.active is not None  # the call goes on, and so does the pause
+    sense.on = False
+    recording.check_meetings()  # gone: noticed
+    recording.check_meetings()
     assert recording.active is None
-    assert recording.store.search(limit=1)[0]["status"] == "saved"
+    row = recording.store.search(limit=1)[0]
+    assert row["status"] == "saved" and row["duration_seconds"] < 60
+    assert len(json.loads(row["metadata_json"])["pauses"]) == 1
 
 
 def test_a_crash_after_a_pause_loses_neither_part(recording) -> None:
