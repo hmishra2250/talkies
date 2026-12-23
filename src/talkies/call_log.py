@@ -78,7 +78,8 @@ class CallLog:
 
     def decided(self, app: str, what: str, why: str = "") -> None:
         """What was done about a call that counts: "offered", "recording" (by Talkies),
-        "waiting" (it will record once Talkies is free) or "ignored", and why."""
+        "waiting" (it will record once Talkies is free), "failed" (it couldn't, and tries
+        again) or "ignored", and why."""
 
         with self._lock:
             entry = self._current(app)

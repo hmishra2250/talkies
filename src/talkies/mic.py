@@ -58,6 +58,7 @@ class MicrophoneRefused(AudioError):
     """macOS doesn't let Talkies use the microphone; the message says where to change that."""
 
     title = "Talkies can’t use the microphone"
+    pill = "Allow microphone"
 
 
 def helper_path() -> Path:
