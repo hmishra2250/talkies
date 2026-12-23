@@ -10,8 +10,9 @@ for that one dictation, and nothing is stored, logged or sent. Password fields a
 
 AT-SPI comes from PyGObject (``gi``, Atspi 2.0), which Talkies' own Python usually lacks, so
 this file runs as a helper under the system Python (python3-gi and gir1.2-atspi-2.0, as on
-Ubuntu by default), the way linux_tray.py does: it imports only the standard library, gi and
-field_watch.py. A helper per dictation also keeps a slow or hung app from stalling the service.
+Ubuntu by default), the way linux_tray.py does: it imports only the standard library, gi,
+field_watch.py and atspi_bus.py (why not libatspi itself is said there). A helper per dictation
+also keeps a slow or hung app from stalling the service.
 
     python3 -I linux_context.py read     # prints the parts as a JSON list
     python3 -I linux_context.py watch    # stdin: {"pasted": ...}, then "stop"; prints regions
@@ -259,12 +260,9 @@ def watch_edits(
 
 
 def _atspi() -> Any:
-    import gi
+    from talkies import atspi_bus
 
-    gi.require_version("Atspi", "2.0")
-    from gi.repository import Atspi
-
-    return Atspi
+    return atspi_bus.load()
 
 
 def _role(element: Any) -> str:
