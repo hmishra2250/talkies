@@ -7,8 +7,8 @@ import json
 import types
 
 import pytest
+from test_clipboard_restore import RICH
 from test_delivery_place import CLASSES, LONG, _mac, _moving
-from test_edit_targeting import RICH
 from test_landing import Desk
 from test_overlapping import START, STOP, dictate, eventually
 from test_overlapping import talkies as talkies

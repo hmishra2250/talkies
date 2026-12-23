@@ -3,6 +3,11 @@ an invented desktop answers each D-Bus call as at-spi2-core documents it."""
 
 from __future__ import annotations
 
+import io
+import json
+import subprocess
+import sys
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -128,3 +133,133 @@ def test_a_password_isnt_read_over_the_bus_either(monkeypatch) -> None:
 def test_states_past_the_first_word_are_told_apart() -> None:
     states = atspi_bus.States([1 << 7, 1 << 8])
     assert [n for n in range(64) if states.contains(n)] == [7, 40]
+
+
+# ---- a helper that stays for a whole paste -------------------------------------------------------
+
+
+def _stay(*asked: list[str], between=None) -> list[tuple[int, object]]:
+    """What a staying helper answers, one question after another; ``between`` runs before each."""
+
+    def lines():
+        for number, args in enumerate(asked):
+            if between is not None:
+                between(number)
+            yield json.dumps(args) + "\n"
+
+    out = io.StringIO()
+    assert linux_context.stay_here(lines(), out) == 0
+    answers = [json.loads(line) for line in out.getvalue().splitlines()]
+    return [(one["code"], json.loads(one["out"] or "null")) for one in answers]
+
+
+@pytest.fixture(autouse=True)
+def nothing_seen_yet(monkeypatch) -> None:
+    monkeypatch.setattr(linux_context, "_seen", {})
+
+
+def test_a_staying_helper_says_at_once_whether_the_keyboard_is_still_there(monkeypatch) -> None:
+    desk = _desktop(monkeypatch)
+    focus, still = ["focus", "--pid", "40"], ["still"]
+    asked: list[int] = []
+
+    def between(number: int) -> None:
+        asked.append(len(desk.asked))
+        if number == 4:  # another tab of the same window
+            desk.nodes[":1.4", "/body"]["states"] = (7,)
+
+    answers = _stay(still, focus, still, focus, still, focus, between=between)
+    assert answers[0] == (0, None)  # nothing was read yet
+    assert answers[1] == answers[3] and answers[1][1]["field"] == ":1.4/body"
+    assert answers[2] == (0, True) and answers[4] == (0, False)
+    assert "field" not in answers[5][1]  # looked for afresh, and nothing has the keyboard
+    # Two or three questions to the app, not a walk through its window.
+    assert asked[3] - asked[2] <= 3 and asked[4] - asked[3] < asked[2] - asked[1]
+
+
+def test_a_staying_helper_notices_another_window_in_front(monkeypatch) -> None:
+    desk = _desktop(monkeypatch)
+    focus, around = ["focus", "--pid", "40"], ["around", "--pid", "40"]
+
+    def between(number: int) -> None:
+        if number == 2:
+            desk.nodes[":1.4", "/w"]["states"] = (25,)
+
+    answers = _stay(focus, around, ["still"], around, between=between)
+    assert answers[1:] == [(0, ["Ask ", " about it"]), (0, False), (0, None)]
+
+
+# In linux_context.py's place, under this Python: counts what it is asked.
+STAND_IN = """
+import json, sys, time
+for number, line in enumerate(sys.stdin):
+    args = json.loads(line)
+    if args[0] == "read":
+        time.sleep(60)  # an app that doesn't answer
+    said = "true" if args[0] == "still" else json.dumps({"field": args[-1], "asked": number})
+    print(json.dumps({"code": 0, "out": said}), flush=True)
+"""
+
+
+@pytest.fixture
+def started(monkeypatch, tmp_path) -> list[subprocess.Popen]:
+    script = tmp_path / "helper.py"
+    script.write_text(STAND_IN)
+    monkeypatch.setattr(linux_context, "helper_python", lambda: sys.executable)
+    begun: list[subprocess.Popen] = []
+
+    def helper_command(python: str, action: str) -> list[str]:
+        assert action == "stay"
+        return [python, "-I", str(script)]
+
+    def popen(*args, **how) -> subprocess.Popen:
+        begun.append(subprocess.Popen(*args, **how))
+        return begun[-1]
+
+    monkeypatch.setattr(linux_context, "helper_command", helper_command)
+    monkeypatch.setattr(linux_context.Helper.__init__, "__defaults__", (popen,))
+    return begun
+
+
+def test_one_helper_answers_for_the_whole_paste_and_ends_with_it(started) -> None:
+    with linux_context.staying():
+        assert linux_context.still_there() is None and started == []  # nothing read: not begun
+        first, second = (linux_context.focus(pid=pid) for pid in (40, 41))
+        with linux_context.staying():  # a paste within going back
+            assert linux_context.still_there() is True
+    assert (first["asked"], second["asked"]) == (0, 1) and second["field"] == "41"
+    assert len(started) == 1 and started[0].wait(10) == 0
+    assert linux_context.still_there() is None
+
+
+def test_a_helper_stuck_in_an_app_is_ended_and_the_next_question_starts_another(started) -> None:
+    with linux_context.staying():
+        first = linux_context.focus(pid=40)
+        assert linux_context.read(timeout=0.2) == []
+        assert started[0].wait(10) != 0
+        assert linux_context.focus(pid=40)["asked"] == first["asked"] == 0
+        started[1].kill()
+        started[1].wait(10)
+        assert linux_context.focus(pid=40) is None  # it had ended: not known
+        assert linux_context.focus(pid=40)["asked"] == 0
+    assert len(started) == 3 and started[2].wait(10) == 0
+
+
+def test_another_thread_has_a_helper_of_its_own(started, monkeypatch) -> None:
+    """A dictation starting meanwhile reads the screen on its own thread."""
+
+    ran: list[list[str]] = []
+
+    def run(command, **_how):
+        ran.append(command)
+        return SimpleNamespace(returncode=0, stdout='["Plan"]')
+
+    monkeypatch.setattr(
+        linux_context, "helper_command", lambda python, action: [python, "-I", "x", action]
+    )
+    with linux_context.staying():
+        found: list = []
+        thread = threading.Thread(target=lambda: found.append(linux_context.read(run=run)))
+        thread.start()
+        thread.join(10)
+    assert found == [["Plan"]] and len(ran) == 1 and started == []

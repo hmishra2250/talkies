@@ -166,6 +166,38 @@ def _x11(monkeypatch, *, window_class: str = "gedit"):
     return types.SimpleNamespace(x11=x11, atspi=atspi, pasted=pasted)
 
 
+@pytest.mark.parametrize(
+    ("seen", "keys", "left"),
+    [
+        ([True, True], 1, b"older copy"),
+        ([None, None], 1, b"older copy"),  # an app that can't be read (a terminal) is as before
+        ([False], 0, b"older copy"),  # another tab, since the field was read: not pasted there
+        ([True, False], 1, b"hello"),  # as the key was pressed: either may have had it
+    ],
+)
+def test_an_x11_field_left_at_the_last_moment(monkeypatch, seen, keys, left) -> None:
+    desk = _x11(monkeypatch)
+    paster = injector.TextInjector(restore_delay_ms=0)
+    start = paster.capture_place("10")
+    asked = iter(seen)
+    monkeypatch.setattr(injector, "_left_the_field", lambda: next(asked) is False)
+    if False not in seen:
+        paster.inject("hello", target_window_id="10", only_in=start)
+    else:
+        with pytest.raises(injector.InjectionError) as caught:
+            paster.inject("hello", target_window_id="10", only_in=start)
+        assert isinstance(caught.value, injector.NotWhereStarted) is (keys == 0)
+        assert keys == 0 or str(caught.value) == injector.PASTE_UNCERTAIN
+    assert len(desk.pasted) == keys and desk.x11.text() == left
+
+
+def test_a_dictation_that_follows_you_isnt_held_to_a_field(monkeypatch) -> None:
+    desk = _x11(monkeypatch)
+    monkeypatch.setattr(injector, "_left_the_field", lambda: pytest.fail("not asked for"))
+    injector.TextInjector(restore_delay_ms=0).inject("hello", target_window_id="10")
+    assert desk.pasted == ["hello"]
+
+
 def test_an_x11_dictation_is_not_pasted_into_another_field(monkeypatch) -> None:
     desk = _x11(monkeypatch)
     paster = injector.TextInjector(restore_delay_ms=0)
