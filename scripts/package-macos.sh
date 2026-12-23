@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Build dist/Talkies-<build>-arm64.dmg: one self-contained Talkies.app, with its own Python,
 # the Talkies window and the meeting audio helper inside, for a Mac with nothing else installed.
+# Without a Developer ID to sign with, it is signed ad hoc and named ...-arm64-adhoc.dmg.
 # <build> is the version and the commit built (scripts/build-id.sh: 0.1.0+412.g1a2b3c4d5); the
 # app's Info.plist carries it as TalkiesBuild, and the commit count as CFBundleVersion.
 #
@@ -28,12 +29,14 @@ PYTHON_HOME=""
 # Meetings' system audio tap needs macOS 14.2; the window needs 14.0.
 MIN_MACOS="14.2"
 OFFLINE=(--offline)
+KEYCHAIN=""
 
 usage() {
-  sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
   printf '\nOptions:\n'
   printf '  --sign IDENTITY      codesign identity (default "-": ad hoc)\n'
   printf '  --notarize PROFILE   notarize and staple with this notarytool keychain profile\n'
+  printf '  --keychain PATH      the keychain holding both, when it is not the login keychain\n'
   printf '  --ffmpeg PATH        bundle this self-contained (static) ffmpeg\n'
   printf '  --python DIR         the relocatable CPython 3.12 to embed\n'
   printf '  --min-macos VERSION  oldest macOS to support (default 14.2): picks the wheels\n'
@@ -44,6 +47,7 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --sign) SIGN_ID="${2:?--sign needs an identity}"; shift 2 ;;
     --notarize) NOTARY_PROFILE="${2:?--notarize needs a keychain profile}"; shift 2 ;;
+    --keychain) KEYCHAIN="${2:?--keychain needs a path}"; shift 2 ;;
     --ffmpeg) FFMPEG="${2:?--ffmpeg needs a path}"; shift 2 ;;
     --python) PYTHON_HOME="${2:?--python needs a directory}"; shift 2 ;;
     --min-macos) MIN_MACOS="${2:?--min-macos needs a version}"; shift 2 ;;
@@ -88,7 +92,8 @@ STAGE="$BUILD/dmg"
 APP="$STAGE/Talkies.app"
 BUILD_ID="$("$REPO_ROOT/scripts/build-id.sh")"
 BUILD_NUMBER="$("$REPO_ROOT/scripts/build-id.sh" --number)"
-DMG="$DIST/Talkies-$BUILD_ID-arm64.dmg"
+# An ad hoc build says so in its name, and Talkies never updates itself to one (updater.ASSETS).
+DMG="$DIST/Talkies-$BUILD_ID-arm64$([[ "$SIGN_ID" != - ]] || echo -adhoc).dmg"
 PYREL="Contents/Resources/python"
 PYBIN="$PYREL/bin/python$PY_VERSION"
 
@@ -268,6 +273,7 @@ if [[ "$SIGN_ID" == - ]]; then
   SIGN=(codesign --force --sign - --timestamp=none --options runtime)
 else
   SIGN=(codesign --force --sign "$SIGN_ID" --timestamp --options runtime)
+  [[ -z "$KEYCHAIN" ]] || SIGN+=(--keychain "$KEYCHAIN")
 fi
 # Every Mach-O file outside the nested window app: executables get the entitlements, libraries
 # (and Python extension modules) only the signature.
@@ -307,10 +313,12 @@ step "Verifying the signature"
 codesign --verify --strict --deep --verbose=2 "$APP"
 spctl -a -vv -t exec "$APP" 2>&1 || printf '(Gatekeeper rejects ad hoc signatures; expected unless notarized)\n'
 
+NOTARIZE=(xcrun notarytool submit --keychain-profile "$NOTARY_PROFILE" --wait --timeout 45m)
+[[ -z "$KEYCHAIN" ]] || NOTARIZE+=(--keychain "$KEYCHAIN")
 if [[ -n "$NOTARY_PROFILE" ]]; then
   step "Notarizing Talkies.app"
   ditto -c -k --keepParent "$APP" "$BUILD/Talkies.zip"
-  xcrun notarytool submit "$BUILD/Talkies.zip" --keychain-profile "$NOTARY_PROFILE" --wait
+  "${NOTARIZE[@]}" "$BUILD/Talkies.zip"
   xcrun stapler staple "$APP"
 fi
 
@@ -322,11 +330,11 @@ rm -f "$DMG"
 hdiutil create -quiet -volname "Talkies $VERSION" -srcfolder "$STAGE" -fs HFS+ \
   -format ULMO -ov "$DMG"
 if [[ "$SIGN_ID" != - ]]; then
-  codesign --force --sign "$SIGN_ID" --timestamp "$DMG"
+  codesign --force --sign "$SIGN_ID" --timestamp ${KEYCHAIN:+--keychain "$KEYCHAIN"} "$DMG"
 fi
 if [[ -n "$NOTARY_PROFILE" ]]; then
   step "Notarizing the disk image"
-  xcrun notarytool submit "$DMG" --keychain-profile "$NOTARY_PROFILE" --wait
+  "${NOTARIZE[@]}" "$DMG"
   xcrun stapler staple "$DMG"
   spctl -a -vv -t open --context context:primary-signature "$DMG" || true
 fi
