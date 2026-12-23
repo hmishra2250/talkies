@@ -45,7 +45,7 @@ function updateHistory() {
   list.hidden = Boolean(page);
   detail.hidden = narrow() && !page;
   const notes = notesOnly();
-  const above = notes ? noteTop() : `<div data-region="files"></div>${failureKinds()}`;
+  const above = notes ? noteTop() : `<div data-region="files"></div>${failureKinds()}${discardedNote()}`;
   if (!S.hist.loaded) {
     draw(list, `${above}<p class="empty">Loading…</p>`);
     draw(detail, "", { now: true });
@@ -57,7 +57,8 @@ function updateHistory() {
     return;
   }
   if (!S.hist.items.length) {
-    draw(list, `${above}${nothingHere()}${notes ? noteFoot() : `<p class="lead">${chooseFileButton()}</p>`}`);
+    const file = S.hist.query || S.hist.filter !== "all" ? "" : `<p class="lead">${chooseFileButton()}</p>`;
+    draw(list, `${above}${nothingHere()}${notes ? noteFoot() : file + discardedEnd()}`);
     paintFiles();
     draw(detail, "", { now: true });
     return;
@@ -82,10 +83,10 @@ function updateHistory() {
     groups
       .map(
         ([label, items], i) =>
-          `${found ? "" : `<div class="day">${esc(label)}${i || notes ? "" : chooseFileButton()}</div>`}<div class="grp" role="listbox" aria-label="${esc(label)}">${items.map(row).join("")}</div>`,
+          `${found ? "" : `<div class="day">${esc(label)}${i || notes || S.hist.filter === DISCARDED ? "" : chooseFileButton()}</div>`}<div class="grp" role="listbox" aria-label="${esc(label)}">${items.map(row).join("")}</div>`,
       )
       .join("") +
-    (S.hist.hasMore ? '<button type="button" class="btn older" data-action="hist-more">Show older</button>' : "") +
+    (S.hist.hasMore ? '<button type="button" class="btn older" data-action="hist-more">Show older</button>' : notes ? "" : discardedEnd()) +
     (notes ? foldedAway(gone, row, { all: !S.hist.hasMore, role: ' role="listbox" aria-label="Discarded"' }) + noteFoot() : ""),
   );
   markRows();
@@ -345,7 +346,7 @@ function lookFor(query) {
 
 function histRow(item, { selectable = false, stop = false, dated = !selectable } = {}) {
   const failed = item.status === "failed";
-  const text = failed ? recoveryTitle(item) : compact(item.said || item.text) || "No speech";
+  const text = failed ? recoveryTitle(item) : inLine(item.said || item.text) || "No speech";
   // A word the dictionary corrected is underlined here as in the pane.
   const diff = !failed && item.raw_text && !item.metadata?.source && !rewritten(item) ? fixesIn(item) : null;
   const begins = diff && diff.pairs.length ? diff.html : esc(text);
@@ -359,7 +360,7 @@ function histRow(item, { selectable = false, stop = false, dated = !selectable }
   else if (where === "invited") line = `Invited: ${markFound(item.found.passage)}`;
   else if (where === "notes" || (where === "words" && failed)) line = markFound(item.found.passage);
   const length = item.duration_seconds ? ` · ${fmtSeconds(item.duration_seconds)}` : "";
-  const app = `${appName(item)}${failed && item.audio_path ? " · recording saved" : ""}${failed && item.metadata?.recovery?.reason === "no_output" ? ` · ${recoverySignal(item)}` : ""}${item.status === "cancelled" ? ", discarded" : ""}${shadowDiffers(item) ? " · shadow differs" : ""}${item.mode === "command" && item.metadata?.guard ? " · not pasted" : ""}${length}`;
+  const app = `${appName(item)}${failed && item.audio_path ? " · recording saved" : ""}${failed && item.metadata?.recovery?.reason === "no_output" ? ` · ${recoverySignal(item)}` : ""}${item.status === "cancelled" && S.hist.filter !== DISCARDED ? ", discarded" : ""}${shadowDiffers(item) ? " · shadow differs" : ""}${item.mode === "command" && item.metadata?.guard ? " · not pasted" : ""}${length}`;
   const when = dated && dayLabel(item.created_at) !== "Today" ? shortWhen(item.created_at) : timeLabel(item.created_at);
   if (selectable && notesOnly()) return noteRow(item, { html, line, when, stop });
   const words = item.mode === "meeting" ? meetingWords(item, html, line) : `<span class="say">${html}</span><span class="app-n">${esc(app)}</span>${line ? `<span class="begins found">${line}</span>` : ""}`;
@@ -480,7 +481,7 @@ function detailCard(item) {
     ? `<form class="askq title-form" data-form="title"><input class="field" name="title" data-input="title-text" maxlength="120" value="${esc(S.titleEdit.text)}" aria-label="Title" placeholder="${esc(appName({ ...item, metadata: {} }))}" autocomplete="off" spellcheck="true"><button type="submit" class="btn pri">Save</button><button type="button" class="btn" data-action="title-cancel">Cancel</button></form>`
     : `<div class="dh">${itemIcon(item)}<b>${esc(appName(item))}${item.mode === "meeting" ? ` <button type="button" class="link" data-action="open-item" data-id="${item.id}">Open</button>` : titled ? ` <button type="button" class="link" data-action="title-edit">Rename</button>` : ""}</b><span>${esc(whenLong(item.created_at))}</span></div>`;
   const card = (html) => `<div class="it-card"><div class="det" tabindex="-1" data-focus="det">${head}${html}</div>${itemBar(item)}</div>`;
-  const discarded = item.status === "cancelled" ? `<p class="why">Discarded: it no longer counts in your stats, and Ask and AI assistants leave it out. Restore brings it back.</p>${deleteCard(item)}` : "";
+  const discarded = item.status === "cancelled" ? `${S.hist.filter === DISCARDED ? "" : '<p class="why">Discarded: it no longer counts in your stats, and Ask and AI assistants leave it out. Restore brings it back.</p>'}${deleteCard(item)}` : "";
   const busy = S.busy.has(item.id);
   if (S.editing) {
     return card(`<textarea class="field" data-input="draft" aria-label="Transcript text">${esc(S.draft?.id === item.id ? S.draft.text : item.text)}</textarea>`);
@@ -610,6 +611,7 @@ function audioMissing(item) {
 // The words that differ from what was heard. ``said``: the text without what was copied while
 // talking, whose numbers in the sentence are no corrections either (while_talking.py).
 function fixesIn(item) {
+  if (item.metadata?.cues) return null; // under headings, in the list's order: other words than were heard
   const diff = wordDiff(item.raw_text, item.said || item.text);
   if (!diff || !item.said) return diff;
   const numbers = String.raw`(?:\[\d\][^\s<]*\s?)+`;

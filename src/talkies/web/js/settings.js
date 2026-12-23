@@ -74,6 +74,7 @@ const PANE_GROUPS = {
       ["How it is written", c.sw("written")],
       ["What you can tell it", c.sw("say")],
       ["Names and fixes", c.sw("names")],
+      ["When you dictate code", c.sw("code")],
       shadow && ["A second opinion", shadow[1], shadow[2]],
     ];
   },

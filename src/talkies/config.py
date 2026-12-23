@@ -496,6 +496,8 @@ MODE_CHOICES: dict[str, tuple[str, ...]] = {
 MODE_TEXTS: dict[str, int] = {"instruction": 4_000, "language": 10, "key": 60}
 # and lists: the apps it applies in, by name and by kind (text.CATEGORIES, but for "other").
 MODE_LISTS = ("apps", "kinds")
+# Its cue words (cues.py): a list too, or one line of words between commas.
+MODE_CUES = "cues"
 # The table each switch, choice and text above is in, when it isn't [behavior] (a number's is
 # in NUMBERS). [audio] applies at the next recording; [transcription] reloads the speech model
 # between recordings (daemon.TalkiesService._speech_changed).
@@ -816,6 +818,7 @@ default_mode = "Everyday"
 # "Client email" = {{ level = "polished", apps = ["Mail"], key = "Control+Alt+e" }}
 # "Exact" = {{ kinds = ["code"] }}
 # "Ask" = {{ instruction = "Answer my question in two sentences.", writes = "new" }}
+# "Brief" = {{ cues = ["Goal", "What I see", "Leave alone", "Done when"] }}
 [modes]
 
 [window]

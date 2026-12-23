@@ -14,12 +14,18 @@ function appKeys(binding) {
   const yours = [];
   const correct = correctCaps();
   if (correct) after.push(["Correct the last dictation", "Say the right word, and only that is changed; or what to do: “make that a list”. In a terminal, the corrected text is copied for you to paste", correct]);
+  // The modes with cue words (cues.py), whose list Tab goes through.
+  const cued = listed((S.modes?.modes || []).filter((mode) => mode.cues?.length).map((mode) => mode.name));
   if (mac()) {
     talk.push(
       ["Hands-free", `Keeps listening until you press ${describeBinding(binding)} again`, caps([first, "space"])],
       ...(S.settings?.switches?.return_finishes ? [
         ["Finish and send", "Hands-free: ends it, pastes it and presses Return", caps(["↩"], true)],
         ["Finish and paste", "Hands-free: ends it and only pastes it", caps(["⇧", "↩"], true)],
+      ] : []),
+      ...(cued ? [
+        ["Next cue", `Hands-free in ${cued}: goes to its next cue word. Or say “next” after a pause`, caps(["⇥"], true)],
+        ["Back one cue", "What you say is added to what is there", caps(["⇧", "⇥"], true)],
       ] : []),
       ...(noteKeys() ? [["Voice note", `Kept in Voice notes, never pasted; ${describeBinding(binding)} saves it`, caps(noteKeys())]] : []),
       ...(S.hotkey?.pause_key ? [["Pause", "Hands-free, in a voice note or a meeting: the microphone is off until you press it again", command(S.hotkey.pause_key)]] : []),
@@ -39,6 +45,7 @@ function appKeys(binding) {
     talk.push(
       ["Hands-free", "Keeps listening until you press it again", caps(binding), "twice"],
       ["Voice note", "Kept in Voice notes, never pasted; press it again to save it", caps(noteKeys(), true)],
+      ...(cued ? [["Next cue", `Hands-free in ${cued}: say “next” after a pause, or give the command talkies cue a shortcut in GNOME’s keyboard settings`, ""]] : []),
       ["Cancel", "Run talkies cancel in a terminal, or give that command a shortcut in GNOME’s keyboard settings; the recording stays in History", ""],
     );
   }

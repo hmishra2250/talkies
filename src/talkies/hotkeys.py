@@ -868,6 +868,8 @@ class HotkeyListener:
         self.resting: Callable[[], bool] = lambda: False
         # Whether Return ends the dictation being recorded, and isn't the app's (Mac).
         self.returns: Callable[[], bool] = lambda: False
+        # Whether a mode's cue words are up, which Tab goes through (cues.py; the Mac only).
+        self.cued: Callable[[], bool] = lambda: False
         # Whether two places wait to be chosen between on the pill, which 1 and 2 do (Mac).
         self.choice_up: Callable[[], bool] = lambda: False
         # Whether something is being read aloud, which Esc stops (Mac).

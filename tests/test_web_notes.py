@@ -223,3 +223,29 @@ return { some, searched: pageSubtitle(), limit: H.requests.find((r) => r.path ==
     assert result["some"] == ["3+ notes", True]
     assert result["searched"] == "3+ notes"  # all there are, not what was found
     assert "limit=100" in result["limit"]
+
+
+def test_several_notes_are_discarded_here_and_history_hears_of_it(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        NOTES
+        + """
+await open("notes");
+S.lists.history.stale = false;
+S.multi = new Set([5, 3]);
+await discardAction("bulk-discard");
+const folded = keptAndGone(S.hist.items).gone.map((one) => one.id);
+const asked = H.requests.filter((r) => r.path === "/api/history" && r.query.includes("mode=note"));
+const out = { folded, page: S.page, chosen: S.sel, stale: S.lists.history.stale,
+  told: asked.some((r) => r.query.includes("discarded")),
+  end: list().innerHTML.includes("gone-end") };
+await takeBack("undo");
+await H.settle();
+return { ...out, back: keptAndGone(S.hist.items).kept.map((one) => one.id) };
+""",
+    )
+    # They are folded under the rest, so the page asks for them too, and has no second way there.
+    assert result["folded"] == [5, 4, 3] and result["page"] == "notes"
+    assert result["chosen"] == 2 and result["stale"]
+    assert not result["told"] and not result["end"]
+    assert result["back"] == [5, 3, 2]

@@ -152,7 +152,7 @@ async function setStatus(item, status) {
   const was = item.status; // one that failed goes back to being tried again
   await withBusy(item, async () => {
     await putStatus(item.id, status);
-    const [said, undone] = status === "cancelled" ? ["Discarded. It no longer counts in your stats or in Ask.", "Restored"] : ["Restored", "Discarded again"];
+    const [said, undone] = status === "cancelled" ? [S.page === "history" ? "Discarded. It’s kept under Discarded until you delete it." : "Discarded. It no longer counts in your stats or in Ask.", "Restored"] : ["Restored", "Discarded again"];
     did({ item: item.id, said, undone, back: () => putStatus(item.id, was), again: () => putStatus(item.id, status) });
     if (status === "cancelled" && S.page === "notes") passOver(item.id);
     // A call thrown away is out of sight: back to the list, which it has left.
@@ -166,8 +166,10 @@ async function deleteItem(item) {
     const response = await sendJson(`/api/transcripts/${item.id}/delete`, "POST", {});
     S.deleting = null;
     cannot("It was deleted permanently, which can’t be undone");
-    S.hist.items = S.hist.items.filter((candidate) => candidate.id !== item.id);
-    if (S.sel === item.id) S.sel = inSight()[0]?.id ?? null;
+    const rows = inSight();
+    const at = rows.findIndex((one) => one.id === item.id);
+    if (S.sel === item.id) S.sel = (rows[at + 1] || rows[at - 1] || rows.find((one) => one.id !== item.id))?.id ?? null;
+    S.hist.items = S.hist.items.filter((one) => one.id !== item.id);
     if (S.meeting?.id === item.id && S.page === "meeting") leaveMeeting();
     S.insights.clear();
     // Meetings and Voice notes list it too: they load afresh when next shown.

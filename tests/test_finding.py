@@ -65,6 +65,18 @@ def test_a_row_carries_what_it_shows_and_not_the_transcript(store) -> None:
     assert len(row["begins"]) <= finding.BEGINS_CHARS + 1
 
 
+def test_a_word_comes_before_one_that_only_holds_it(store) -> None:
+    lease = _save(store, 1, "Renew the lease in March")
+    please = _save(store, 2, "Send it over, please")
+    signed = _save(store, 1, "The lease is signed", "note")
+    asked = _save(store, 2, "Could you please call", "note")
+
+    found = finding.find(store, "lease")
+
+    assert [row["id"] for row in found["said"]] == [lease, please]
+    assert [row["id"] for row in found["titled"]] == [signed, asked]
+
+
 def test_dictations_come_newest_first_and_the_rest_are_counted(store) -> None:
     ids = [_save(store, day, f"harbour {day}") for day in range(9)]
     _save(store, 10, "harbour, thrown away", status="cancelled")

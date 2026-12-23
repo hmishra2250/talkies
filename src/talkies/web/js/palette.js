@@ -28,7 +28,7 @@
 const PALETTE_WAIT_MS = 60; // typing goes on for this long before recordings are looked through
 
 function makePalette(host, source) {
-  const p = { open: false, typed: "", step: null, now: [], found: [], note: "", last: null, chosen: "", settled: true, held: false, turn: 0, timer: 0 };
+  const p = { open: false, typed: "", step: null, now: [], guesses: [], found: [], note: "", last: null, chosen: "", settled: true, held: false, turn: 0, timer: 0 };
   const part = (name) => host.querySelector(`[data-part="${name}"]`);
   const text = (value) => (value && typeof value === "object" ? value.html : esc(value || ""));
   const rows = () => [...p.now, ...p.found, ...(p.last ? [p.last] : [])];
@@ -96,7 +96,10 @@ function makePalette(host, source) {
       draw();
       return;
     }
-    p.now = source.now(typed);
+    const now = source.now(typed);
+    // "price" is nearly "process": such a guess goes under the recordings that do say it.
+    p.guesses = now.filter((row) => row.guess);
+    p.now = now.filter((row) => !row.guess);
     p.last = typed ? source.last(typed) : null;
     p.settled = !typed;
     p.note = "";
@@ -114,7 +117,8 @@ function makePalette(host, source) {
       if (turn !== p.turn) return; // typed on since: a stale answer
       // One of the earlier rows, chosen by hand meanwhile, is still what Return takes.
       const kept = p.found.find((row) => row.id === p.chosen && !answer.rows.some((one) => one.id === row.id));
-      p.found = kept ? [{ ...kept, head: answer.rows[0]?.head || kept.head }, ...answer.rows] : answer.rows;
+      const found = kept ? [{ ...kept, head: answer.rows[0]?.head || kept.head }, ...answer.rows] : answer.rows;
+      p.found = [...found, ...p.guesses.filter((row) => row.id !== kept?.id).map((row) => (found.length ? { ...row, head: "Perhaps you mean" } : row))];
       p.settled = true;
       p.note = answer.note || (rows().length ? "" : "Nothing matches.");
       draw();
@@ -128,8 +132,9 @@ function makePalette(host, source) {
     const detail = row.detail ? `<span class="pal-d">${text(row.detail)}</span>` : "";
     const aside = row.aside ? `<span class="pal-a">${text(row.aside)}</span>` : "";
     const keys = row.keys ? `<span class="keys">${row.keys}</span>` : "";
+    const hint = row.hint ? `<span class="pal-k">${text(row.hint)}</span>` : "";
     const mark = row.checked ? svg("check", "", "pal-c") : has ? svg("next", "", "pal-c") : "";
-    return `${head ? `<div class="pal-h" role="presentation">${esc(head)}</div>` : ""}<div class="pal-row${row.tone ? ` ${row.tone}` : ""}" role="option" id="pal-${at}" data-row="${esc(row.id)}" aria-selected="false">${row.icon?.html || svg(row.icon || "search")}<span class="pal-t">${name}${detail}</span>${aside}${keys}${mark}</div>`;
+    return `${head ? `<div class="pal-h" role="presentation">${esc(head)}</div>` : ""}<div class="pal-row${row.tone ? ` ${row.tone}` : ""}" role="option" id="pal-${at}" data-row="${esc(row.id)}" aria-selected="false">${row.icon?.html || svg(row.icon || "search")}<span class="pal-t">${name}${detail}</span>${hint}${aside}${keys}${mark}</div>`;
   }
 
   // Each part is only drawn again when it changes: a row stays under the mouse that presses it.

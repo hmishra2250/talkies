@@ -26,6 +26,10 @@ function typesText(el) {
   return !["checkbox", "radio", "range", "button", "submit", "file"].includes(el.type);
 }
 
+// Whether ⌘Z is for the typing in it. A field just emptied by what it did ("Kowalczyk" added) has
+// none of its own, and gives the key to the window.
+const undoesTyping = (el) => typesText(el) && !(el.dataset?.fresh && !el.value);
+
 // The same control in another drawing of the page: by what its data attributes and name say.
 function sameControl(root, el) {
   const quoted = (value) => `"${String(value).replace(/["\\]/g, "\\$&")}"`;

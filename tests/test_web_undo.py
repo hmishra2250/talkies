@@ -88,7 +88,7 @@ return seen;
 """,
     )
     assert result == [
-        "Discarded. It no longer counts in your stats or in Ask.",
+        "Discarded. It’s kept under Discarded until you delete it.",
         "cancelled",
         "Moved 2 items to Clients",
         [7, 7, None],
@@ -97,7 +97,7 @@ return seen;
         "Restored",
         "pasted",  # as it was, not only "saved"
         "Nothing to undo",
-        "Discarded. It no longer counts in your stats or in Ask.",
+        "Discarded. It’s kept under Discarded until you delete it.",
         "cancelled",
         "Moved 2 items to Clients",
         [7, 7, None],
@@ -194,9 +194,10 @@ def test_after_a_final_deletion_nothing_older_is_taken_back(tmp_path: Path) -> N
         HISTORY
         + """
 await setStatus(knownItem(2), "cancelled");
-await setStatus(knownItem(1), "cancelled");
+const last = knownItem(1);
+await setStatus(last, "cancelled");
 S.deleting = 1;
-await deleteItem(knownItem(1));
+await deleteItem(last);
 const steps = TAKEN.done.length;
 return { steps, said: await undo(), other: status(2) };
 """,

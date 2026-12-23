@@ -90,7 +90,7 @@ function drawWordField(focus = "") {
   box.innerHTML = `<form class="wfield" data-form="dict"><span class="wfield-f${parts ? " two" : ""}">${
     parts
       ? `${field("heard", parts.heard, "When it hears", "When it hears")}<span class="arrow" aria-hidden="true">→</span>${field("write", parts.write, "It writes", "It writes")}`
-      : field("text", text, "Add a word, or what is heard, an arrow and what is meant", "Add a word, or heard → meant")
+      : field("text", text, "Add a word or a name", "Add a word or a name")
   }</span><button type="submit" class="btn pri">Add</button></form>`;
   if (focus) {
     const input = box.querySelector(`[name="${focus}"]`);
@@ -110,13 +110,13 @@ function updateWordState() {
   const there = word && wordThere(word);
   let line = parts
     ? `${keyCap("↵")} adds it. ${keyCap("esc")} puts it back in one field.`
-    : `${keyCap("↵")} adds it. Type ${keyCap("-&gt;")} or press ${keyCap(cmd(), "↵")} to say what is heard, then what is meant. Paste a list to add it all.`;
+    : `${keyCap("↵")} adds it. Does Talkies hear it as something else? ${keyCap(cmd(), "↵")} lets you say what. Paste a list to add it all.`;
   if (word?.long) line = "That is too long for a word: up to 100 letters heard, and 200 written.";
   else if (there?.how === "there") line = `<b>${esc(there.write)}</b> is already in your dictionary. ${wordShow(there.write)}`;
   else if (there) {
     const now = sameWord(there.entry.phrase, there.write) ? `It is there as <b>${esc(there.write)}</b>.` : `“${esc(there.entry.phrase)}” is written <b>${esc(there.write)}</b> now.`;
     line = `${now} <button type="button" class="link" data-action="word-instead">Write ${esc(word.write)} instead</button>`;
-  } else if (said && !word) line = `${said} ${line}`;
+  } else if (said && !word) line = said;
   paint("dict-state", `<p class="wsay" role="status">${line}</p>`);
 }
 
@@ -159,6 +159,8 @@ function joinWord() {
 function clearWordField(said = "") {
   Object.assign(S.words, { text: "", parts: null, said });
   drawWordField("text");
+  const field = said && region("dict-add")?.querySelector('[name="text"]');
+  if (field) field.dataset.fresh = "1"; // undoesTyping
 }
 
 // Every change of the dictionary from this page: all of it is saved, or none.
@@ -606,6 +608,7 @@ function wordKey(event) {
   if (kind === "word-text") {
     if (key === "Enter" && command && S.words.text.trim() && !holdsList(S.words.text)) return done(splitWord);
     if (key === "Escape" && S.words.text) return done(() => (clearWordField(), updateWordState()));
+    if (key === "Escape") return done(() => target.blur());
   } else if (kind === "word-heard" || kind === "word-write") {
     if (key === "Escape" || (key === "Backspace" && kind === "word-write" && !target.value)) return done(joinWord);
   } else if (kind === "snip-trigger" && key === "Enter") {

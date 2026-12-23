@@ -19,6 +19,7 @@ from . import modes, templates, words
 from .cleanup import CLEANUP_SWITCHES, CUSTOM, LEVEL_SWITCHES, level_of
 from .config import (
     MODE_CHOICES,
+    MODE_CUES,
     MODE_LISTS,
     MODE_SWITCHES,
     MODE_TEXTS,
@@ -183,9 +184,11 @@ class _Bring:
 
         table = mode.table()
         built_in = modes.find(name, modes.BUILT_IN) is not None
-        keys = MODE_LISTS if built_in else (*MODE_LISTS, *MODE_SWITCHES, *MODE_CHOICES, *MODE_TEXTS)
+        own = (*MODE_SWITCHES, *MODE_CHOICES, *MODE_TEXTS, MODE_CUES)
+        keys = MODE_LISTS if built_in else (*MODE_LISTS, *own)
         # What the file doesn't say is as in a mode that says nothing, not as it is here.
         plain = {"level": "settings", "writes": "", "instruction": "", "language": "", "key": ""}
+        plain[MODE_CUES] = ""
         fields = {key: table.get(key, [] if key in MODE_LISTS else plain.get(key)) for key in keys}
         others = [
             other

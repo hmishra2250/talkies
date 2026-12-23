@@ -87,7 +87,12 @@ function pageSubtitle() {
   if (item) return whenLong(item.created_at);
   if (S.page === "meeting") return titleAway && S.meeting?.item ? appName(S.meeting.item) : "";
   if (S.page === "home") return new Date().toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
-  if (S.page === "history") return S.count ? `${fmt(S.count)} ${plural(S.count, "transcript")}` : "";
+  if (S.page === "history") {
+    const gone = S.stats?.by_status?.cancelled || 0;
+    const kept = (S.count || 0) - gone;
+    if (S.hist.filter === DISCARDED) return gone ? `${fmt(gone)} discarded` : "";
+    return kept > 0 ? `${fmt(kept)} ${plural(kept, "transcript")}` : "";
+  }
   if (S.page === "insights") {
     const data = S.insights.get(S.insightDays);
     return data ? `${dayMonth(data.since)} to ${dayMonth(data.until)}` : "";
@@ -123,6 +128,7 @@ function histFilters() {
     // Then each folder, and what is in none: the toolbar's one pull-down, Mac and GNOME alike.
     ...S.folders.map((f) => [`folder:${f.id}`, `${f.name} (${fmt(f.count)})`]),
     ...(S.folders.length ? [["folder:none", "Not in a folder"]] : []),
+    [DISCARDED, "Discarded"],
   ];
 }
 

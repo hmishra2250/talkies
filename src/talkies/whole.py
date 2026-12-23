@@ -108,13 +108,16 @@ class Pace:
         self._engine: tuple[str, str] | None = None
         self._recent: deque[tuple[float, float]] = deque(maxlen=RECENT)
 
-    def timed(self, engine: Any) -> SegmentTranscriber:
-        """``engine.transcribe_samples``, each pass noted (but not one that loads the model)."""
+    def timed(self, engine: Any, *, words: bool = False) -> SegmentTranscriber:
+        """``engine.transcribe_samples``, each pass noted (but not one that loads the model).
+        ``words``: with when each word was said, from a model that says."""
+
+        with_words = getattr(engine, "transcribe_words", None) if words else None
 
         def transcribe(samples: Any) -> list[tuple[float, float, str]]:
             loaded = bool(engine.loaded)
             began = time.monotonic()
-            found = engine.transcribe_samples(samples)
+            found = (with_words or engine.transcribe_samples)(samples)
             if loaded:
                 self.note(engine, len(samples) / 16000, time.monotonic() - began)
             return found

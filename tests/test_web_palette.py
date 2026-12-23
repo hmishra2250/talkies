@@ -99,6 +99,9 @@ for (const text of all) {
   typed(text);
   first[text] = ids()[0] || "";
 }
+typed("updats"); // nearly a name: under what was said, once that is known
+await H.advance(1000);
+first.later = ids()[0];
 return first;
 """,
     )
@@ -108,7 +111,8 @@ return first;
         "insights": "page insights",
         "vocabulary": "word",
         "rvn": "note",  # Record a Voice Note
-        "updats": "updates",
+        "updats": "",
+        "later": "updates",
         "pric": "",  # on its way to "price": not taken for a slip in "privacy"
         "zzzz": "",
     }
@@ -450,3 +454,34 @@ return { shown, detail: row.detail, keys: PALETTE.lit().keys, inList };
     assert result["detail"] == "Settings, General"
     assert ">F<" in result["keys"]
     assert result["inList"] == ["Up and down", "Fix a word"]
+
+
+def test_what_was_said_is_copied_from_the_palette(tmp_path: Path) -> None:
+    result = palette(
+        tmp_path,
+        """
+const row = { id: 9, mode: "dictation", title: "", created_at: new Date().toISOString(),
+  begins: "The retry runs three times", app_name: "Slack" };
+H.routes["/api/find"] = () => ({ ok: true, titled: [], said: [row], total: 1 });
+mod("k");
+await H.advance(0);
+typed("retry");
+await H.advance(1000);
+const event = (more) => ({ metaKey: true, key: "c",
+  target: { selectionStart: 5, selectionEnd: 5 }, ...more });
+const lit = { copies: 9 };
+const chosen = copyFound(event({ target: { selectionStart: 0, selectionEnd: 5 } }), lit);
+const other = copyFound(event({}), { id: "page home" });
+const copied = copyFound(event({}), lit);
+await H.advance(0);
+return { chosen, other, copied, open: PALETTE.isOpen(),
+  sent: H.requests.filter((r) => r.path.endsWith("/paste")).map((r) => r.path) };
+""",
+    )
+    assert result == {
+        "chosen": False,  # words chosen in the field are copied by the field
+        "other": False,
+        "copied": True,
+        "open": False,
+        "sent": ["/api/transcripts/9/paste"],
+    }

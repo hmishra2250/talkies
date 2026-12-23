@@ -68,7 +68,7 @@ async function takeBack(way) {
 // For the Mac window's Edit menu: false where a field of the page has the cursor, whose own typing
 // it is then to take back.
 function undoFromMenu(way) {
-  if (typesText(document.activeElement)) return false;
+  if (undoesTyping(document.activeElement)) return false;
   takeBack(way);
   return true;
 }
@@ -80,9 +80,10 @@ async function showStep(step) {
   if (step.page !== S.page && hasUnsavedWork()) return;
   if (ids.length && ["history", "notes", "meeting"].includes(step.page)) {
     if (S.page === "meeting" && S.meeting?.id === ids[0]) return updatePage();
-    const here = ids.length > 1 ? onList() && S.page === step.page : onList() && S.hist.items.some((item) => item.id === ids[0]);
+    const here = onList() && S.page === step.page && (ids.length > 1 || S.hist.items.some((item) => item.id === ids[0]));
     if (!here) return openItem(ids[0]);
-    if (ids.length > 1) S.multi = new Set(ids);
+    const listed = ids.filter((id) => S.hist.items.some((item) => item.id === id));
+    if (ids.length > 1) S.multi = new Set(listed.length > 1 ? listed : []);
     else if (S.sel !== ids[0]) showItem(ids[0]);
     updateHistory();
     if (document.activeElement === document.body) focusRow();
@@ -102,6 +103,7 @@ async function showStep(step) {
 async function putStatus(id, status) {
   const { item } = await sendJson(`/api/transcripts/${id}/status`, "POST", { status });
   replaceEverywhere(item);
+  await settleList(item);
   S.insights.clear();
   loadStats(); // not waited for: the way back is there at once
 }
@@ -208,7 +210,7 @@ function didSnippets(before, { said, undone }, options) {
 /* Modes: what one change did to all of them, as an app given to one mode leaves the mode that had
    it, and another level starts from its own switches. */
 
-const MODE_KEPT = ["level", "instruction", "language", "writes", "key", "kinds", "apps"];
+const MODE_KEPT = ["level", "instruction", "language", "writes", "cues", "key", "kinds", "apps"];
 const MODE_WHERE = ["key", "kinds", "apps"]; // all that can change in one that comes with Talkies
 
 function modeChange(now, then) {

@@ -47,8 +47,13 @@
   same pages on both.
 - **Made for talking to coding agents.** In a project you allow, "auth provider dot tsx" is written
   `AuthProvider.tsx`, as that project spells it. "Port eighty eighty" is port 8080. The Exact mode
-  writes "dash dash dry run" as `--dry-run` and leaves out nothing but "um" and "uh". An assistant
-  such as Claude Code can read your meetings through [MCP](docs/mcp.md), if you connect it.
+  writes "dash dash dry run" as `--dry-run` and leaves out nothing but "um" and "uh". Copy a line
+  while you talk and it goes in below your words; think aloud for two minutes, and
+  [look it over](docs/guide.md#look-it-over) before the agent gets it. ⌃⌘J goes to the agent that
+  has waited longest for you. An assistant such as Claude Code can read your meetings through
+  [MCP](docs/mcp.md), if you connect it.
+- **You can hear that it's true.** Every decision and to-do in a write-up plays the moment it rests
+  on, and one nothing was found for says so.
 - **More than dictation.** Voice notes, meetings with who-said-what, questions answered from your
   past meetings, write-ups, a personal dictionary, and per-app styles.
 
@@ -60,9 +65,10 @@
 
 ### History
 
-Search everything you said, replay the audio, fix a word, copy it again. Search ignores case and
-accents: "elodie" finds Élodie, "strasse" finds Straße. A dictation rewritten for its app shows
-what you actually said, with a button to use that instead.
+Search everything you said, replay it, fix a word, copy it again, all from the keyboard. Search
+takes words in any order, other forms of them ("pricing" finds "price") and plain days
+("tuesday"). ⌘K finds a recording, a setting or a command from any page, and on a Mac ⌃⌘K does so
+from any app. ⌘Z takes back what you did.
 
 </td>
 <td width="50%" valign="top">
@@ -70,10 +76,10 @@ what you actually said, with a button to use that instead.
 ### Meetings with speakers
 
 Record a Zoom, Teams or Meet call without a bot. The transcript appears live; afterwards the
-people on the call are told apart by voice, on this computer, and you name them once. If you
-turn it on, your calendar names the meeting, offers to join and record it a minute before,
-offers the invitees as names, and briefs you beforehand on earlier meetings' decisions and open
-action items.
+people on the call are told apart by voice, on this computer, and you name them once. The words
+light up as you listen, and each voice has its own lane. If you turn it on, your calendar names
+the meeting, offers to join and record it a minute before, and briefs you beforehand on earlier
+decisions and open to-dos.
 
 </td>
 </tr>
@@ -86,9 +92,10 @@ action items.
 
 ### Write-ups
 
-A summary, decisions and action items from a template (general, standup, 1:1, interview,
-customer call, or one you write), by a model on your computer, or by Claude Code or Codex if you
-choose them. File meetings in folders and send the notes to Slack, Notion or a webhook.
+A summary, decisions and to-dos from a template (general, standup, 1:1, interview, customer call,
+or one you write), by a model on your computer, or by Claude Code or Codex if you choose them.
+Press a line to hear where it was said. To-dos know when they are due ("by Thursday"). **Share**
+shows the notes as the other person will read them: copy, email, or a PDF on a Mac.
 
 </td>
 <td valign="top">
@@ -111,8 +118,9 @@ it remembers what you asked.
 ### Dictionary
 
 Names and terms spelled your way: "post gress" becomes PostgreSQL, and a name close to one of
-yours is fixed. Fix a misheard name in History, or right where you dictated it, and Talkies
-offers to add it. Snippets turn a phrase into saved text.
+yours is fixed. Hold Shift with the talk key and say the right word: only that is changed. Fix a
+misheard name where you dictated it, and Talkies offers to add it. Snippets turn a phrase into
+saved text.
 
 </td>
 <td valign="top">
@@ -135,19 +143,19 @@ what it counted. All computed from your own history, on your computer.
 ### Voice notes
 
 Press a shortcut, think out loud, press it again. The note is kept as Markdown and audio, and
-never pasted anywhere.
+never pasted anywhere. Read it as you said it, tidied, as a list, a message, or a prompt for an
+agent.
 
 </td>
 <td valign="top">
 
 ### Settings
 
-Speech model, language and microphone (Automatic picks a headset over the built-in one); one
-cleanup level (None, Light, Standard, Polished, or Custom for each switch); meeting detection,
-speaker separation and who writes up meetings; who edits text; your calendar; how long audio is
-kept; style and rewrite by app; transforms with their shortcuts; under Advanced, the recorder,
-sample rate and how the speech model runs. Every setting is here, and applies at once, or from
-the next recording for the recorder and the speech model.
+Nine panes in plain words, and a search that knows other names for things ("um" finds how much to
+clean up). Speech model, language and microphone; one cleanup level (None, Light, Standard,
+Polished, or Custom for each switch); meetings and who writes them up; who edits text; your
+calendar; how long audio is kept; style and rewrite by app. Every setting is here, and applies at
+once, or from the next recording for the recorder and the speech model.
 
 </td>
 </tr>
@@ -157,7 +165,9 @@ the next recording for the recorder and the speech model.
 </tr>
 </table>
 
-Also: [Command Mode](docs/guide.md#command-mode) (select text, say what to do with it),
+Also: **Your day**, **Your year** and **Your things** on [Home](docs/guide.md#home),
+[cue words](docs/guide.md#cue-words) (speak through a short list, pasted under its headings),
+[Command Mode](docs/guide.md#command-mode) (select text, say what to do with it),
 [transforms](docs/guide.md#transforms) (named rewrites on a shortcut, such as "Make it formal"),
 [file transcription to text or subtitles](docs/guide.md#transcribe-files),
 [import from Superwhisper, Wispr Flow and four other apps](docs/guide.md#coming-from-another-app),
@@ -462,6 +472,7 @@ talkies start | stop    # start dictation; stop, transcribe, and paste
 talkies cancel          # stop without pasting; keep the transcript in history
 talkies pause | resume  # pause a meeting, voice note or hands-free dictation, and go on
 talkies mode NAME       # dictate next in a mode, such as Exact (no name lists them)
+talkies cue [back]      # hands-free in a mode with cue words: the next one, or the one before
 talkies undo            # paste the most recent cancelled dictation
 talkies note            # start/stop a voice note
 talkies meeting         # start/stop a meeting (microphone + speakers)

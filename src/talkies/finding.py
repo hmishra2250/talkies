@@ -9,6 +9,7 @@ dictations, newest first. What was discarded is left out; History still finds it
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 from . import found
@@ -67,14 +68,21 @@ def find(store: Any, typed: str) -> dict[str, Any]:
     among = {"about": True, "include_discarded": False, "mode": "dictation", "limit": SAID * 10}
     for row in store.search(looked=looked, **among):
         said.setdefault(fold(str(row.get("text") or "")), row)
+    # "lease" is a word, and only a part of "please": those that say the word come first.
+    whole = sorted(said.values(), key=lambda row: not _begins_a_word(row, looked.words))
     # As History counts them, which is where "Show all" leads.
     total = len(store.search(looked=looked, about=True, brief=True))
     return {
         "titled": titled,
-        "said": [_row(row, looked.words, started) for row in list(said.values())[:SAID]],
+        "said": [_row(row, looked.words, started) for row in whole[:SAID]],
         "total": total,
         **({"day": day} if day else {}),
     }
+
+
+def _begins_a_word(row: dict[str, Any], words: tuple[str, ...]) -> bool:
+    text = fold(str(row.get("text") or ""))
+    return all(re.search(rf"(?<!\w){re.escape(fold(word))}", text) for word in words)
 
 
 def _titled(store: Any, looked: Looking, most: int, started: bool) -> list[dict[str, Any]]:
@@ -96,9 +104,12 @@ def _titled(store: Any, looked: Looking, most: int, started: bool) -> list[dict[
         return not words or not all(word in title for word in words)
 
     newest = sorted(long, key=lambda ident: titles.get(ident, ("", ""))[1], reverse=True)
-    first = sorted(newest, key=not_called)[:most]
-    rows = {int(row["id"]): row for row in store.search(ids=first, limit=most)} if first else {}
-    return [_row(rows[ident], looked.words, started) for ident in first if ident in rows]
+    first = sorted(newest, key=not_called)[: most * 3]
+    read = store.search(ids=first, limit=len(first)) if first else []
+    rows = {int(row["id"]): row for row in read}
+    there = [ident for ident in first if ident in rows]
+    there.sort(key=lambda i: not_called(i) and not _begins_a_word(rows[i], looked.words))
+    return [_row(rows[ident], looked.words, started) for ident in there[:most]]
 
 
 def by_id(store: Any, ids: list[int]) -> dict[str, Any]:
@@ -130,7 +141,9 @@ def _row(row: dict[str, Any], words: tuple[str, ...], started: bool = False) -> 
         where = found.found_all(whole, words)
     if started:
         where = found.to_word_ends(where)
-    begins = " ".join(text[: BEGINS_CHARS * 2].split())
+    # A heading, as cue words are pasted (cues.py), reads "Goal: ..." in a line.
+    begins = re.sub(r"(?m)^#{1,6} +(.+)$", r"\1:", text[: BEGINS_CHARS * 2])
+    begins = " ".join(begins.split())
     if len(begins) > BEGINS_CHARS:
         begins = begins[:BEGINS_CHARS].rsplit(" ", 1)[0] + "…"
     return {

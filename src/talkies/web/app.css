@@ -1472,6 +1472,12 @@ html[data-skin="gnome"] .page[data-layout="split"] .day { margin-bottom: 8px; }
 .kinds { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 16px; }
 .kinds .num { margin-left: 3px; font-variant-numeric: tabular-nums; opacity: 0.8; }
 
+/* What was discarded: a line above its own list, and one at the end of any other. */
+.gone-note { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 16px; }
+.gone-note .note { margin: 0; }
+.gone-note .btn { flex: none; }
+.gone-end { margin: 16px 0 0; padding-left: 16px; font-variant-numeric: tabular-nums; }
+
 /* A row, 52 high: the app, what was said, where and how long, and when. */
 .row.it { position: relative; isolation: isolate; grid-template-columns: 20px minmax(0, 1fr) auto; align-items: start; column-gap: 12px; min-height: 52px; padding: 8px 14px 9px 16px; }
 .row.it::before { content: ""; position: absolute; inset: 1px 4px; z-index: -1; border-radius: 8px; }
@@ -1708,6 +1714,8 @@ html[data-aside] .toast { z-index: 60; }
 .pal-d { flex: 1 1 0; min-width: 0; font-size: 12.5px; color: var(--ink3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pal-a { flex: none; font-size: 12px; color: var(--ink3); font-variant-numeric: tabular-nums; }
 .pal-row[aria-selected="true"] :is(.pal-d, .pal-a) { color: var(--ink2); }
+.pal-k { display: none; flex: none; align-items: center; gap: 3px; font-size: 12px; color: var(--ink2); }
+.pal-row[aria-selected="true"] .pal-k { display: flex; }
 .pal-row mark { background: none; color: var(--accInk); font-weight: var(--ui-strong); }
 .pal-row.del .pal-n, .pal-row.del > svg:first-child { color: var(--danger); }
 /* A cap on a panel of its own colour, in the dark too. */
@@ -2582,3 +2590,9 @@ html[data-skin] .nsh .seg button.cant { font-weight: 400; color: var(--ink3); }
   html[data-skin="gnome"] .nsh .seg button.cant { color: color-mix(in srgb, var(--ink2) 70%, var(--ink3)); }
 }
 .nsh-need { margin: 12px 0 0; }
+
+/* ---- Modes: cue words, typed or chosen from a list ------------------------------------------- */
+
+.mode-cues { display: flex; gap: 8px; align-items: center; }
+.mode-cues .field { flex: 1; min-width: 0; }
+.mode-cues .pop { flex: none; }

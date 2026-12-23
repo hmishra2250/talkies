@@ -353,6 +353,7 @@ async function onClick(event) {
       if (item) S.deleting = item.id;
       target.closest("details")?.removeAttribute("open");
       updateHistory();
+      nodes.page.querySelector('[data-action="delete-confirm"]')?.focus();
       break;
     case "delete-cancel":
       S.deleting = null;
@@ -360,6 +361,7 @@ async function onClick(event) {
       break;
     case "delete-confirm":
       if (item && S.deleting === item.id) await deleteItem(item);
+      if (onList()) focusRow(); // the button that had the keyboard is gone
       break;
     case "retry":
       if (item) await retry(item);
@@ -570,6 +572,7 @@ async function onClick(event) {
     case "multi-clear":
       S.multi.clear();
       S.newFolder = null;
+      S.wiping = null;
       updateHistory();
       break;
     case "new-folder-cancel":
@@ -650,7 +653,7 @@ async function onClick(event) {
       await saveKey(target);
       break;
     default:
-      if ((await homeAction(action, target)) || (await insightAction(action, target)) || (await answererAction(action))) break;
+      if ((await homeAction(action, target)) || (await insightAction(action, target)) || (await answererAction(action)) || (await discardAction(action))) break;
       if (!(await keepAction(action)) && !(await wordAction(action, target)) && !(await thingsAction(action, target))) await setupAction(action, target);
       break;
   }

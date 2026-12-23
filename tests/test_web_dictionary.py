@@ -83,7 +83,9 @@ return { how, added, there, written, sent };
 """,
     )
     assert (
-        "adds it" in result["how"] and "-&gt;" in result["how"] and "Paste a list" in result["how"]
+        "adds it" in result["how"]
+        and "hear it as" in result["how"]
+        and "Paste a list" in result["how"]
     )
     assert result["sent"] == [{"set": {"Okta": "Okta"}}]
     assert result["added"]["text"] == "" and "Added <b>Okta</b>" in result["added"]["under"]

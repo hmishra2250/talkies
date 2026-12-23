@@ -578,6 +578,7 @@ def _read_actions(handle: OverlayHandle) -> None:
 #   started_at    epoch seconds when the recording began (live kinds), else 0.0
 #   key           the shortcut that does what the button does (paused only, where there is one)
 #   ring          whether it ends by itself, which a ring round the microphone shows (handsfree)
+#   next          the cue after the present one, which is the message (handsfree; cues.py)
 #   target        the app the words will go to: its name, its icon's file, and a note where there
 #                 is one (live kinds; whereto.py)
 #   hint          how to answer (question only); its message is the question, its detail who asks
@@ -741,6 +742,7 @@ def _normalise_state(state: OverlayState) -> dict[str, Any]:
             else {}
         ),
         **({"ring": True} if kind == "handsfree" and state.get("ring") else {}),
+        **({"next": str(state["next"])} if kind == "handsfree" and "next" in state else {}),
         **_target(state, kind),
         **({"key": str(state["key"])} if kind == "paused" and state.get("key") else {}),
         **second_pill.kept(state, kind),
@@ -848,6 +850,7 @@ class PillContent:
     glyph: str = ""  # "pencil" in place of the microphone (second_pill.py)
     struck: int = 0  # how many of the text's first characters are struck through
     ring: bool = False  # round the microphone: it ends by itself (Ring)
+    cued: bool = False  # the text is a cue to speak to, and the detail the one after it
     target: str = ""  # the file of the icon of the app the words will go to
     target_name: str = ""  # and what it is called, for who can't see it
     target_note: str = ""  # what is to be known about that place: its icon is then faint
@@ -898,8 +901,9 @@ def pill_content(
         text = message if custom or labels else ""
         if labels and not custom:
             text = "Listening"
-        clock = kind == "handsfree" or custom
-        detail = ""
+        cued = "next" in state  # one cue bright and the next one dim, in place of the clock
+        clock = (kind == "handsfree" or custom) and not cued
+        detail = state["next"] if cued else ""
         # Esc cancels a dictation and the talk key stops it; the pill only offers Stop when
         # there is no key held down to let go of (hands-free).
         action = "stop" if kind == "handsfree" else ""
@@ -969,7 +973,11 @@ def pill_content(
         second=state["second_action"],
         second_text=_PILL_SECOND_TEXT.get(state["second_action"], ""),
         max_width=PILL_HELD_MAX_WIDTH
-        if held or kind == "agent" or state["second_action"] or action == "use_return"
+        if held
+        or kind == "agent"
+        or state["second_action"]
+        or action == "use_return"
+        or "next" in state
         else PILL_WORDS_MAX_WIDTH
         if words or target.get("note")
         else PILL_MAX_WIDTH,
@@ -977,6 +985,7 @@ def pill_content(
         side_name=_PILL_CONTROL_NAMES.get(state["side"], ""),
         control_key=state.get("key", "") if control == "chip" else "",
         ring=bool(state.get("ring")),
+        cued="next" in state,
         target=target.get("icon", ""),
         target_name=target.get("name", ""),
         target_note=target.get("note", ""),
@@ -1892,6 +1901,8 @@ def _run_overlay(state_queue: Any, action_queue: Any) -> None:
         return max(_OSD_BUTTON, button_font.measure(text) + 2 * _OSD_BUTTON_PAD)
 
     def meta_text(state: dict[str, Any]) -> str:
+        if "next" in state:
+            return str(state["next"])  # the cue after this one, in place of the clock
         if state["kind"] in LIVE_KINDS:
             return clock_text(time.time() - clock_base)
         return str(state["detail"])
@@ -1989,7 +2000,8 @@ def _run_overlay(state_queue: Any, action_queue: Any) -> None:
                 # The microphone as measured, while it is reported; else a speech-like motion.
                 live_level = heard["level"] if now - heard["at"] < 0.5 else _osd_level(now)
                 canvas.coords(item, x0, y, x0 + max(1.0, span * live_level), y)
-            canvas.itemconfigure("meta", text=clock_text(now - clock_base))
+            if "next" not in current:
+                canvas.itemconfigure("meta", text=clock_text(now - clock_base))
         if kind == "work" or kind in LIVE_KINDS:
             frame_after_id = root.after(_OSD_FRAME_MS, animate)
 
