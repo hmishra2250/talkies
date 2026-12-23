@@ -415,7 +415,7 @@ class FakeMac:
         monkeypatch.setattr(injector, "_mac_restore_pasteboard", self.restore)
         self.count = 0
 
-    def write(self, text: str) -> bool:
+    def write(self, text: str, *, temporary: bool = False) -> bool:
         self.writes.append(text)
         self.clipboard = text
         self.count += 1

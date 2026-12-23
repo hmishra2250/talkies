@@ -45,6 +45,7 @@ from . import (
     hearing,
     importers,
     keylayout,
+    landing,
     languages,
     live_speakers,
     macos_notify,
@@ -136,6 +137,7 @@ from .injector import (
     EditRefused,
     FocusChanged,
     InjectionError,
+    NotWhereStarted,
     TextInjector,
     UndoByHand,
     window_app_name,
@@ -430,7 +432,9 @@ IN_PERSON_WINDOW = timedelta(minutes=2)
 BRIEF_LEAD = timedelta(minutes=5)
 # The overlay offers Undo for this long after a paste (it hides after 1.5 s).
 UNDO_PASTE_SECONDS = 10.0
+START_WAIT_SECONDS = 2.0  # at most, before a paste: for a recording that is just starting
 PILL_BACK_SECONDS = 1.5  # after this, a recording's pill comes back from under an error
+NOT_PASTED = {"kind": "quiet", "message": "Not pasted", "detail": "Saved in history"}
 FAILED_AGAIN_SECONDS = 60.0  # a job of the loop that goes on failing is logged this often
 _NOTIFICATION_ID: str | None = None
 _NOTIFICATION_LOCK = threading.Lock()
@@ -875,6 +879,10 @@ class TalkiesService:
         self.injector = TextInjector(
             restore_clipboard=self.config.behavior.restore_clipboard,
             restore_delay_ms=self.config.behavior.clipboard_restore_delay_ms,
+            readable_terminals=self.config.behavior.readable_terminals,
+            restores_later=True,
+            marks_passing=True,
+            on_unasked=self._paste_unasked,
         )
         self.store = TranscriptStore()
         self._separating: set[int] = set()  # meetings whose voices are being told apart now
@@ -919,6 +927,7 @@ class TalkiesService:
         )
         self._last_paste: LastPaste | None = None
         self._typed: Typed | None = None  # what a spoken edit would change
+        self._held: landing.Held | None = None  # a dictation the pill asks where to paste
         self.modes = ServiceModes(self)
         # A call the calendar confirms counts sooner (meetings.MeetingWatcher.confirm).
         self.meeting_watcher = MeetingWatcher.with_signs(
@@ -1775,6 +1784,16 @@ class TalkiesService:
             and chosen.mode.profile(self.config).context_awareness  # Exact never looks
             else None
         )
+        # The field it starts in, for "Only paste where I started" and for a bare "press enter".
+        # On Linux reading it starts a process, so only when it decides where the text goes.
+        checked = self.config.behavior.paste_where != landing.FOLLOW or (
+            IS_MACOS and self.config.behavior.press_enter_command
+        )
+        began_in = (
+            landing.note_start(self.injector, target_window_id)
+            if mode == "dictation" and checked and question is None
+            else None
+        )
         call = self.meeting_watcher.current  # read once: the watcher thread may clear it
         self._detected_recording = False  # record_meeting sets it for the detector's recordings
         recording = ActiveRecording(
@@ -1789,6 +1808,7 @@ class TalkiesService:
             speakers=speakers,
             known_voices=known,
             context=seen,
+            place=began_in,
             transform=held,
             chosen=chosen,
             question=question,
@@ -1852,6 +1872,7 @@ class TalkiesService:
                     # words the model never saw. Stopped at the end, nothing sent.
                     self.active.destination = _UNREAD
         self._last_paste = None
+        self._held = None  # the pill now shows this recording; that one stays in History
         self._last_model_activity = time.monotonic()
         self.warm_model_in_background()
         labels = {
@@ -3021,6 +3042,7 @@ class TalkiesService:
         active.target_window_id = None
         active.app_name = None
         active.context = None
+        active.place = None
         self.modes.give_back(active.chosen)
         active.chosen = active.transcriber = None  # a note has no mode, nor a mode's language
         self.questions.release(active.question)  # a note answers nobody: it is asked again
@@ -3050,6 +3072,97 @@ class TalkiesService:
         self._typed = None
         self._say_now({"kind": "quiet", "message": "Paste undone"})
         return {"ok": True, "transcript_id": last.transcript_id}
+
+    def _paste_unasked(self, sent: float, on_clipboard: bool) -> None:
+        """No app asked for the text of the paste made at ``sent`` (monotonic): nothing had the
+        keyboard that takes text, or something else was copied before the app looked, and was
+        pasted instead (the text isn't ``on_clipboard`` then). (X11 can tell.)"""
+
+        last = self._last_paste
+        if last is not None and last.at >= sent:
+            # Undo now, or a spoken edit, would change something else.
+            self._last_paste = self._typed = None
+            if last.transcript_id is not None:
+                self.store.set_delivery(last.transcript_id, "failed")
+        detail = "The words are on the clipboard"
+        if not on_clipboard:
+            detail = "Something else was copied just then"
+        notify("Couldn’t paste", f"Saved in History. {detail}", urgency="critical")
+        self._say({"kind": "error", "message": "Couldn’t paste", "detail": detail})
+
+    def paste_held(self, *, back: bool = False) -> dict[str, Any]:
+        """The held pill's Paste here, or with ``back`` its Go back and paste."""
+
+        held, self._held = self._held, None  # a second click finds nothing to paste again
+        if held is None:
+            return {"ok": False, "error": "Nothing is waiting to be pasted"}
+        discarded = {"kind": "quiet", "message": "Not pasted", "detail": "It was discarded"}
+        if self._thrown_away(held):
+            self._say_now(discarded)
+            return {"ok": False, "error": "It was discarded"}
+        try:
+            landing.paste_held(self.injector, held, back=back)
+        except NotWhereStarted as exc:
+            if self._thrown_away(held):  # meanwhile: nothing left to ask about
+                self._say_now(discarded)
+                return {"ok": False, "error": "It was discarded"}
+            held.verdict = exc.verdict
+            with self._pill_lock:
+                asking = self.active is None and self._held is None
+                if asking:
+                    self._held = held
+                    # Back in the app, but not seen to be in the field: only the user can say now.
+                    publish(landing.held_pill(held, can_return=False if back else None))
+            if not asking:  # a dictation begun meanwhile has the pill: this one stays in History
+                self._say_now(NOT_PASTED)
+            return {"ok": False, "error": str(exc), "status": "held" if asking else "saved"}
+        except InjectionError as exc:
+            LOG.warning("Injection failed: %s", exc)
+            self.store.set_delivery(held.transcript_id, "failed")
+            failed = {"kind": "error", "message": "Couldn’t paste", "detail": "Saved in history"}
+            self._say_now(failed)
+            notify("Couldn’t paste", f"Saved in History. {exc}", urgency="critical")
+            return {"ok": False, "error": str(exc), "status": "failed"}
+        self.store.set_delivery(held.transcript_id, "pasted")
+        finishing.remember_paste(self, held.text, held.transcript_id)
+        into = self._last_paste.target if self._last_paste else None
+        app = window_app_name(into)
+        self._watch_edits(held.text, held.transcript_id, app, into)
+        label = app_label(app)
+        self._say_now(
+            {
+                "kind": "done",
+                "message": words_label(len(held.text.split())),
+                "detail": f"→ {label}" if label else "",
+                "action": "undo_paste",
+            }
+        )
+        return {"ok": True, "transcript_id": held.transcript_id, "status": "pasted"}
+
+    def _thrown_away(self, held: landing.Held) -> bool:
+        """Whether a held dictation was discarded, or deleted, in History since."""
+
+        row = self.store.get(held.transcript_id)
+        return row is None or row.get("status") == "cancelled"
+
+    def drop_held(self, transcript_id: int) -> None:
+        """An item was discarded or deleted in History: the pill doesn't ask about it any more."""
+
+        held = self._held
+        if held is None or held.transcript_id != transcript_id:
+            return
+        self._held = None
+        if pill_kind() == "held":  # else it shows something else by now
+            publish({"status": "hidden"})
+
+    def leave_held(self) -> dict[str, Any]:
+        """Esc on the held pill: the words stay in History, and the pill goes."""
+
+        held, self._held = self._held, None
+        if held is None:
+            return {"ok": False, "error": "Nothing is waiting to be pasted"}
+        self._say_now(NOT_PASTED)
+        return {"ok": True, "transcript_id": held.transcript_id}
 
     def _release_hotkey(self) -> None:
         """Keep the hold-key state machine in step when something else ends a recording."""
@@ -3137,6 +3250,24 @@ class TalkiesService:
             raise
         finally:
             self._let_go(active, cancelled=run.cancelled)
+
+    def newer(self, active: ActiveRecording) -> list[ActiveRecording]:
+        """The dictations and commands begun after ``active``, which is being finished. One that
+        is starting is waited for, a moment: which app it is for is known only then."""
+
+        settled = self._capture_lock.acquire(timeout=START_WAIT_SECONDS)
+        try:
+            queued = list(self._finishing)
+            after = queued[queued.index(active) + 1 :] if active in queued else []
+            now = self.active if self.active is not active else None
+            return [
+                later
+                for later in (*after, now)
+                if later is not None and later.mode in {"dictation", "command"}
+            ]
+        finally:
+            if settled:
+                self._capture_lock.release()
 
     def _let_go(self, active: ActiveRecording, *, cancelled: bool) -> None:
         """Nothing more is done with a recording, however it ended."""
@@ -5745,6 +5876,7 @@ class TalkiesService:
                 self._deleting.discard(transcript_id)
         if deleted is None:
             raise ValueError("It was restored meanwhile, so it wasn't deleted")
+        self.drop_held(transcript_id)
         for key in [key for key in self._compared if key[0] == transcript_id]:
             self._compared.pop(key, None)  # its id may be given to the next recording
         left = notefile.delete_meeting_assets(deleted, in_use=self.store.files_in_use())
@@ -7163,6 +7295,8 @@ class TalkiesService:
             self.speakers.prepare()
         if key == "restore_clipboard":
             self.injector.restore_clipboard = value
+        if key == "readable_terminals":
+            self.injector.readable_terminals = value
         if key == "search_by_meaning":
             self.meaning.switched(value)
         if key == "search_by_meaning_older":
@@ -8147,6 +8281,10 @@ class TalkiesService:
                 return self._end()
             if command == "undo_paste":
                 return self.undo_paste()
+            if command in {"paste_here", "paste_back"}:
+                return self.paste_held(back=command == "paste_back")
+            if command == "leave_held":
+                return self.leave_held()
             if command == "undo":
                 return self.undo_cancel(
                     int(request["transcript_id"]) if request.get("transcript_id") else None
@@ -8495,6 +8633,7 @@ class Daemon:
             # Transforms' shortcuts, on whichever listener this is (Mac tap, X11, evdev).
             self.service._apply_transform_keys()
             self.hotkeys.question_up = self.service.questions.up
+            self.hotkeys.held_up = lambda: pill_kind() == "held"
             # A dictation can be ready to paste while the talk key is held for the next one.
             self.service.injector.wait_for_keys = self.hotkeys.wait_for_release
             self.hotkeys.start()
@@ -8752,6 +8891,7 @@ class Daemon:
                         self.running = False
         finally:
             self._finish_active_recording()
+            self.service.injector.settle()  # the user's clipboard, after a paste just made
             self._stop_companions()
             self.service.speakers.restore().result(timeout=10)
             path.unlink(missing_ok=True)

@@ -466,6 +466,26 @@ def test_the_line_under_a_question_says_what_the_keys_do() -> None:
     assert questions.how_to_answer("Fn", listening=False, mac=True) == "Start a dictation to answer"
 
 
+def test_an_answer_is_never_held_or_sent_to_an_app_it_names(talkies, pill, monkeypatch) -> None:
+    behavior = talkies.config.behavior
+    behavior.paste_where, behavior.voice_routing, behavior.fit_cursor = "ask", True, True
+    monkeypatch.setattr("talkies.apps.available", lambda: True)
+    monkeypatch.setattr("talkies.apps.running", lambda: {"Slack": "88"})
+    monkeypatch.setattr(talkies.injector, "inject", lambda *_a, **_k: pytest.fail("pasted"))
+    asked = read(talkies, pill)
+    done = dictate(talkies, "Type in Slack, not here")
+    assert done["status"] != "held" and talkies._held is None
+    assert after(talkies, asked)["answer"] == "Type in Slack, not here"
+
+
+def test_a_question_waits_until_a_held_dictation_has_been_placed(talkies, pill) -> None:
+    pill.publish({"kind": "held", "message": "“On my way”", "auto_hide_ms": 60_000})
+    asked = ask(talkies)
+    pill.now += 5
+    after(talkies, asked)
+    assert pill.kind() == "held" and not talkies.questions.up()
+
+
 @pytest.mark.parametrize(("key", "value"), [("mcp_ask_by_voice", False), ("never_send", True)])
 def test_turned_off_while_the_answer_is_transcribed_the_agent_gets_no_words(
     talkies, pill, key, value

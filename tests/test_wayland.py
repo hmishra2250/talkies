@@ -524,8 +524,9 @@ class FakeWayland:
             raise wayland.HelperError("Remote interaction was not allowed", "refused")
         self.pressed.append(combo)
 
-    def set(self, text):
+    def set(self, text, *, temporary=False):
         self.sets.append(text)
+        self.marked = temporary
         self.clipboard = ("text", text)
 
     def restore(self, saved, expect=None):
@@ -554,6 +555,58 @@ def test_wayland_paste_without_a_known_target_still_pastes(monkeypatch) -> None:
     assert fake.pressed == ["ctrl+v", "return"]
 
 
+class HintPortal:
+    """The desktop portal's clipboard, as the helper sees it."""
+
+    def __init__(self, takes_the_mark: bool = True) -> None:
+        self.offer: dict[str, bytes] = {"text/plain;charset=utf-8": b"before"}
+        self.own, self.takes_the_mark = False, takes_the_mark
+        self.offers: list[dict[str, bytes]] = []
+
+    def set_clipboard(self, offer) -> None:
+        if not self.takes_the_mark and "x-kde-passwordManagerHint" in offer:
+            raise wayland_helper.PortalError("Invalid type")
+        self.offer, self.own = dict(offer), True
+        self.offers.append(self.offer)
+
+    def get_clipboard_all(self):
+        return dict(self.offer)
+
+
+@pytest.mark.parametrize("takes_the_mark", [True, False])
+def test_a_dictation_passing_through_is_marked_for_clipboard_managers(
+    monkeypatch, takes_the_mark
+) -> None:
+    fake = FakeWayland(["wayland:7:gedit"])
+    real = (wayland.clipboard_get, wayland.clipboard_set, wayland.clipboard_restore)
+    fake.install(monkeypatch)
+    for name, function in zip(
+        ("clipboard_get", "clipboard_set", "clipboard_restore"), real, strict=True
+    ):
+        monkeypatch.setattr(wayland, name, function)
+    monkeypatch.delenv("DISPLAY", raising=False)
+    portal = HintPortal(takes_the_mark)
+
+    class Helper:
+        def request(self, op, timeout=None, **fields):
+            reply = wayland_helper.handle(portal, SimpleNamespace(), {"op": op, **fields})
+            if not reply.get("ok"):
+                raise wayland.HelperError(reply["error"], reply["kind"])
+            return reply
+
+    monkeypatch.setattr(wayland, "helper", lambda: Helper())
+    injector.TextInjector().inject("On my way.", target_window_id="wayland:7:gedit")
+    dictated, back = portal.offers
+    assert dictated["text/plain"] == b"On my way."
+    assert dictated.get("x-kde-passwordManagerHint") == (b"secret" if takes_the_mark else None)
+    # The user's own copy comes back over it, and without the mark.
+    assert back["text/plain"] == b"before" and "x-kde-passwordManagerHint" not in back
+
+    # Copied on purpose: an ordinary copy, for the clipboard's history too.
+    injector.TextInjector().inject("Keep this", paste=False)
+    assert "x-kde-passwordManagerHint" not in portal.offers[-1]
+
+
 def test_wayland_focus_change_blocks_return_and_commands(monkeypatch) -> None:
     fake = FakeWayland(["wayland:8:firefox"]).install(monkeypatch)
     assert (
@@ -564,14 +617,15 @@ def test_wayland_focus_change_blocks_return_and_commands(monkeypatch) -> None:
     fake = FakeWayland(["wayland:8:firefox"]).install(monkeypatch)
     with pytest.raises(injector.FocusChanged):
         injector.TextInjector().inject("Hi", target_window_id="wayland:7:gedit", same_target=True)
-    assert fake.pressed == [] and fake.sets == ["Hi"]  # left on the clipboard
+    # Left on the clipboard, the second time as a copy like any other.
+    assert fake.pressed == [] and fake.sets == ["Hi", "Hi"] and fake.marked is False
 
 
 def test_wayland_refusal_leaves_the_text_on_the_clipboard(monkeypatch) -> None:
     fake = FakeWayland(["wayland:7:gedit"], refuse=True).install(monkeypatch)
     with pytest.raises(injector.PasteNotAllowed, match="on the clipboard"):
         injector.TextInjector().inject("Hi", target_window_id="wayland:7:gedit")
-    assert fake.sets == ["Hi"]  # not restored over
+    assert fake.sets == ["Hi", "Hi"] and fake.marked is False  # not restored over, nor marked
 
 
 def test_wayland_copy_only_does_not_press(monkeypatch) -> None:

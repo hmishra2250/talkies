@@ -1150,6 +1150,17 @@ class TranscriptStore:
             )
         return self.get(transcript_id) if result.rowcount else None
 
+    def set_delivery(self, transcript_id: int, status: str) -> bool:
+        """How a paste went ("pasted", "failed"), unless the item was discarded or deleted in
+        History meanwhile: that stands. In one step, so that no discard comes in between."""
+
+        with self._connect() as connection:
+            result = connection.execute(
+                "UPDATE transcripts SET status = ? WHERE id = ? AND status != 'cancelled'",
+                (status, transcript_id),
+            )
+        return bool(result.rowcount)
+
     def delete_discarded(self, transcript_id: int) -> dict[str, object] | None:
         """Delete a discarded item's row and its voice samples, in one transaction; the row as
         it was, for its files to be removed (notefile.delete_meeting_assets). None, and nothing
