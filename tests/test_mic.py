@@ -315,13 +315,21 @@ def test_what_was_lost_is_known_after_the_stop_and_only_of_that_recording(helper
 # ---- without the helper -------------------------------------------------------------------------
 
 
+def _listening(recorder):
+    """The microphone helper's process, once it is open."""
+
+    source = recorder.process.sources[0]
+    assert source.opened(30)
+    return source._source.process
+
+
 def test_a_pause_ends_the_helper_and_resuming_starts_another_on_the_same_file(
     helper, tmp_path
 ) -> None:
     recorder = helper(_counting())
     path = tmp_path / "voice.wav"
     recorder.start(path)
-    first = recorder.process.sources[0].process
+    first = _listening(recorder)
     _held(path, 0.3)
     before = recorder.pause()
     assert first.poll() is not None  # nothing listens
@@ -329,7 +337,7 @@ def test_a_pause_ends_the_helper_and_resuming_starts_another_on_the_same_file(
     time.sleep(0.2)
     assert path.stat().st_size == size
     recorder.resume()
-    second = recorder.process.sources[0].process
+    second = _listening(recorder)
     assert second.pid != first.pid
     _until(lambda: path.stat().st_size > size + 9600)
     samples = _samples(recorder.stop())[:, 0].astype(int)
@@ -424,12 +432,12 @@ def test_a_paused_call_has_no_helper_running_and_its_sides_line_up_again_after(
     recorder = _meeting(tmp_path, monkeypatch, helper, _counting(0.3), _counting())
     path = tmp_path / "call.wav"
     recorder.start(path, include_system_audio=True)
-    first = [recorder.process.sources[0].process, recorder.system_tap]
+    first = [_listening(recorder), recorder.system_tap]
     _held(path, 0.6, channels=2)
     before = round(recorder.pause() * 16000)
     assert [process.poll() is not None for process in first] == [True, True]
     recorder.resume()
-    second = [recorder.process.sources[0].process, recorder.system_tap]
+    second = [_listening(recorder), recorder.system_tap]
     assert not {process.pid for process in second} & {process.pid for process in first}
     _until(lambda: recorder.heard[1].began and systap.began(recorder.system_tap))
     apart = (recorder.heard[1].began - systap.began(recorder.system_tap)) * 16000
