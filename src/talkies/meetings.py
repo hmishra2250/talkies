@@ -13,7 +13,8 @@ Generic browser streams can use their own X11 window titles when xprop is availa
 Google Meet home/help titles do not establish a call. On macOS explicit lobby and
 ended-call controls override a room title; control discovery is bounded and local.
 A muted Mac browser can also count while its output is running, provided its room
-window exposes an explicit active-call control. Native app output alone never counts.
+window exposes an explicit active-call control. A call app's output alone never counts, unless
+its meeting window is open too (Zoom, joined muted).
 
 The watcher debounces: a call app must hold the microphone for a few seconds before it counts
 as a meeting (fewer when the calendar says a meeting on that app is under way). It is over as
@@ -22,7 +23,8 @@ call_signs.py), and only after a long wait when all that is known is that it let
 microphone, so a mute toggle or a device switch doesn't end it. While the app of the current
 call still records from the microphone, the call goes on: a browser's Meet tab only shows in its
 window's title while it is the front tab, and switching to the inbox for a minute doesn't end
-the call. A different call app taking over does not keep the current call going: it ends, and the new one starts.
+the call. A different call app taking over does not keep the current call going: it ends, and
+the new one starts.
 """
 
 from __future__ import annotations
