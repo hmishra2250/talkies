@@ -403,9 +403,9 @@ def _single_words(
         ]
         if near:
             best = max(near, key=lambda pair: _alike(letters, pair[0]))
-            # "Webook" is a webhook sooner than Webpack.
-            tool = source[best[1]] == TOOL
-            if not tool or _alike(letters, best[0]) > _like_a_trade_word(letters):
+            # "Webook" is a webhook sooner than Webpack. "Codecs" is no opcodes misspelled.
+            sure = source[best[1]] != TOOL or heard in NEAR_A_TOOL
+            if sure or _alike(letters, best[0]) > _like_a_trade_word(letters):
                 forms[best[1]][heard] = use
 
 
