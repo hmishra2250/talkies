@@ -19,7 +19,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
-from . import cleanup, gnome_window, notefile, shadow
+from . import cleanup, gnome_window, notefile, retention, shadow
 from .calendars import masked
 from .config import option_values, switch_values
 from .llm import notes_providers
@@ -516,6 +516,8 @@ class _DashboardContext:
             ],
             "apps": self.store.dictated_apps() if hasattr(self.store, "dictated_apps") else [],
             "transform_timeout": getattr(behavior, "transform_timeout_seconds", None),
+            # What to keep, as the preset those switches and numbers of days amount to.
+            "retention": retention.current(behavior),
             # Settings with a value (meeting detection, retention, the notes model, ...).
             "options": option_values(config),
             # The recorders, devices and compute types this computer has (the rest of CHOICES

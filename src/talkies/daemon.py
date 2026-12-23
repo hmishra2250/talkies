@@ -42,6 +42,7 @@ from . import (
     name_cues,
     nano,
     notefile,
+    retention,
     shadow,
     speech_model,
     systap,
@@ -867,7 +868,9 @@ class TalkiesService:
             restore_delay_ms=self.config.behavior.clipboard_restore_delay_ms,
         )
         self.store = TranscriptStore()
-        self.store.prune_audio(self.config.behavior.dictation_audio_retention_days)
+        self._separating: set[int] = set()  # meetings whose voices are being told apart now
+        self._retrying: set[int] = set()  # recordings being transcribed again
+        self._prune_audio()
         recovered = self.store.recover_orphaned_audio(data_dir() / "recordings")
         if recovered:
             LOG.warning("Recovered %d untranscribed recording(s) into history", len(recovered))
@@ -897,7 +900,6 @@ class TalkiesService:
         self.speakers = Speakers(state_dir() / "muted.json", data_dir() / "sounds")
         self._detected_recording = False  # the current meeting recording was started by detection
         self._writing_up: set[int] = set()  # meetings being written up now
-        self._separating: set[int] = set()  # meetings whose voices are being told apart now
         self._writing_lock = threading.Lock()
         # Making a saved meeting private and handing it to a cloud CLI take turns: a send checks
         # privacy and registers how to cancel itself under this lock (_send_gate), and
@@ -933,9 +935,8 @@ class TalkiesService:
         # A meeting's voices are read, changed and saved whole by naming one and by telling
         # them apart: one at a time, or the later would save the voices the earlier replaced.
         self._voices_lock = threading.RLock()
-        # Recordings being transcribed again, and ones being deleted permanently (under
-        # _writing_lock): one never runs while the other does.
-        self._retrying: set[int] = set()
+        # Recordings being deleted permanently, and ones being transcribed again (_retrying),
+        # under _writing_lock: one never runs while the other does.
         self._deleting: set[int] = set()
         # The speech model: downloaded or not (looked up now and then), and its download.
         self.download = speech_model.Download()
@@ -1359,8 +1360,15 @@ class TalkiesService:
     def prune_audio_if_due(self, now: float | None = None) -> None:
         current_time = now if now is not None else time.monotonic()
         if current_time - self._last_audio_prune >= 3600:
-            self.store.prune_audio(self.config.behavior.dictation_audio_retention_days)
+            self._prune_audio()
             self._last_audio_prune = current_time
+
+    def _prune_audio(self) -> None:
+        """Delete the audio kept longer than Settings says, for each kind of recording."""
+
+        for mode, key in retention.DAYS.items():
+            days = getattr(self.config.behavior, key)
+            self.store.prune_audio(days, mode, busy=self._separating | self._retrying)
 
     def status(self) -> dict[str, Any]:
         active = self.active
@@ -6753,7 +6761,7 @@ class TalkiesService:
             return {"ok": True, "key": key, "value": value, "pending": self.active is not None}
         if key == "clipboard_restore_delay_ms":
             self.injector.restore_delay_ms = value
-        if key == "dictation_audio_retention_days":
+        if key in retention.DAYS.values():
             self._last_audio_prune = float("-inf")  # the service's loop prunes in a moment
         if key == "meeting_detection" and value != "auto":
             # A call waiting to be recorded: now it isn't, unless calendar meetings are

@@ -97,8 +97,12 @@ class BehaviorConfig:
     clipboard_restore_delay_ms: int = 350
     keep_dictation_audio: bool = True
     dictation_audio_retention_days: int = 14
+    # Voice note and meeting audio is kept until these many days have passed; 0 keeps it always.
+    # The text stays, and one that failed keeps its audio (retention.py has the three together).
     keep_note_audio: bool = True
+    note_audio_retention_days: int = 0
     keep_meeting_audio: bool = True
+    meeting_audio_retention_days: int = 0
     # Transcribe meetings and voice notes while they record (live view, MCP, fast stop).
     live_transcription: bool = True
     # When a call app (Zoom, Teams, Meet in a browser, ...) uses the microphone:
@@ -301,6 +305,8 @@ CHOICES: dict[str, tuple[str | int, ...]] = {
 # A number: (section, int or float, lowest, highest).
 NUMBERS: dict[str, tuple[str, type, float, float]] = {
     "dictation_audio_retention_days": ("behavior", int, 0, 3650),
+    "note_audio_retention_days": ("behavior", int, 0, 3650),
+    "meeting_audio_retention_days": ("behavior", int, 0, 3650),
     "max_dictation_minutes": ("behavior", int, 0, 240),
     "typing_wpm": ("behavior", int, 10, 200),
     "clipboard_restore_delay_ms": ("behavior", int, 0, 5000),
@@ -442,7 +448,10 @@ clipboard_restore_delay_ms = 350
 keep_dictation_audio = true
 dictation_audio_retention_days = 14
 keep_note_audio = true
+# Days to keep voice note and meeting audio; 0 keeps it always. The text stays.
+note_audio_retention_days = 0
 keep_meeting_audio = true
+meeting_audio_retention_days = 0
 live_transcription = true
 # "zoom_meet" records Zoom and Google Meet and offers other calls.
 # "notify" offers to record a call that starts, "auto" records it, "off" ignores calls.
