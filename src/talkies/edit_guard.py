@@ -279,6 +279,12 @@ _FENCE = re.compile(r"```|~~~")
 _HEADING = re.compile(r"^\s{0,3}#{1,6}\s+\S", re.MULTILINE)
 _BOLD = re.compile(r"\*\*[^*\n]+\*\*|__[^_\n]+__|(?<![\w*])\*[^*\s][^*\n]*\*(?![\w*])")
 _BULLET = re.compile(r"^[ \t]*(?:[-*•–]|\d{1,2}[.)])\s+\S", re.MULTILINE)
+# "First tent pegs, second a gas canister": a list already, said aloud.
+_COUNTED = re.compile(
+    r"\b(?:first|second|third|fourth|number (?:one|two|three)|pehla|pehli|doosra|doosri|teesra"
+    r"|teesri)\b|पहला|पहली|दूसरा|दूसरी|तीसरा|तीसरी",
+    re.IGNORECASE,
+)
 _EMOJI = re.compile("[\U0001f300-\U0001faff\u2600-\u27bf\u2b50\u2b55\u2705\u274c]")
 _SCRIPTS = (
     ("Hindi", re.compile("[\u0900-\u097f]")),
@@ -342,6 +348,9 @@ class _Comparison:
         self.instruction = Reading(instruction) if instruction else None
         self.known = [r for r in (self.said, self.heard, self.instruction) if r is not None]
         self.cues = self._cues(self.said)
+        if len(self.edit.negations) >= len(self.said.negations):
+            # Every "नहीं" is still there: none of them was a change of mind.
+            self.cues = [cue for cue in self.cues if not self._only_denies(cue)]
         self.sentence = self._sentences(self.said)
 
     # -- self-corrections
@@ -363,6 +372,9 @@ class _Comparison:
             if index < len(starts):
                 cues.append(_Cue(match.lastgroup or "weak", index, end))
         return cues
+
+    def _only_denies(self, cue: _Cue) -> bool:
+        return cue.kind == "weak" and self.said.tokens[cue.at].key in NEGATIONS
 
     @staticmethod
     def _sentences(reading: Reading) -> list[int]:
@@ -493,8 +505,10 @@ class _Comparison:
     def has_word(self, key: str, readings: list[Reading], *, near: bool = True) -> bool:
         """Whether a word was said, in any of its forms, joined or split."""
 
-        root = stem(key)
+        root, unit = stem(key), UNITS.get(key)
         for reading in readings:
+            if unit is not None and unit in reading.units:
+                return True  # "milliseconds" as "ms"
             if key in reading.keys or root in reading.stems:
                 return True
             if len(key) > 3 and _squash(key) in reading.squashed:
@@ -696,7 +710,12 @@ def _structure(both: _Comparison, contract: Contract) -> Verdict | None:
     if not contract.layout:
         if any(pattern.search(edit) and not pattern.search(said) for pattern in (_HEADING, _BOLD)):
             return Verdict(False, "format", FORMATTED)
-        if contract.own_words and len(_BULLET.findall(edit)) > len(_BULLET.findall(said)) + 1:
+        counted = len({word.casefold() for word in _COUNTED.findall(said)}) > 1
+        if (
+            contract.own_words
+            and not counted
+            and len(_BULLET.findall(edit)) > len(_BULLET.findall(said)) + 1
+        ):
             return Verdict(False, "format", FORMATTED)
     if not contract.emoji and set(_EMOJI.findall(edit)) - set(_EMOJI.findall(said)):
         return Verdict(False, "format", FORMATTED)
@@ -1193,10 +1212,10 @@ def _people(reading: Reading) -> set[str]:
 def _meaning(both: _Comparison, contract: Contract) -> Verdict | None:
     """Words that turn a sentence round: opposites, who it is about, how certain it is."""
 
-    if contract.translate or contract.change_facts or contract.lose_facts:
+    if contract.translate or contract.change_facts:
         return None
     said, edit = both.said, both.edit
-    for a, b in OPPOSITES:
+    for a, b in _TURNED if contract.lose_facts else OPPOSITES:
         if a not in said.stems and b not in said.stems:
             continue
         for one, two in ((a, b), (b, a)):
@@ -1209,7 +1228,13 @@ def _meaning(both: _Comparison, contract: Contract) -> Verdict | None:
                     False, "meaning", f"It changed {_quote(_shown(said, one))} to "
                     f"{_quote(_shown(edit, two))}",
                 )  # fmt: skip
+    if contract.lose_facts:
+        return None
     if not contract.own_words:
+        # "Maybe by the end of March" is no promise, however it is worded.
+        doubt = [key for key in said.keys if CARE.get(key) == "might" and key not in CARE_LOOSE]
+        if doubt and not edit.keys & _DOUBT:
+            return _lost("meaning", min(doubt))
         return None
     for a, b in OPPOSITES:
         # "Before the deploy, not after it" the other way round.
@@ -1231,6 +1256,8 @@ def _meaning(both: _Comparison, contract: Contract) -> Verdict | None:
             return Verdict(False, "meaning", f"It changed {_quote(gone[0])} to {_quote(key)}")
     before = {CARE[key]: key for key in said.keys if key in CARE}
     after = {CARE[key]: key for key in edit.keys if key in CARE}
+    if "maybes" in edit.keys:
+        after["might"] = "maybes"
     for group, key in before.items():
         if group in after or key in CARE_LOOSE:
             continue
@@ -1247,6 +1274,32 @@ def _meaning(both: _Comparison, contract: Contract) -> Verdict | None:
 
 # Pairs a politer wording may swap: "can" for "could", "will" for "would".
 _POLITE = frozenset({("can", "could"), ("will", "could"), ("over", "under"), ("up", "down")})
+
+
+# What a summary may not turn round either: "removed the retry" as "Add retry".
+_TURNED = tuple(
+    pair
+    for pair in OPPOSITES
+    if set(pair)
+    & {
+        stem(word)
+        for word in listed(
+            "add enable increase raise accept approve allow lock merge show install open"
+        )
+    }
+)
+_DOUBT = (
+    frozenset(word for word, group in CARE.items() if group == "might")
+    | word_set(
+        """
+        if hope hoping hopefully aim aiming expect expected plan planning should would can try
+        trying unsure uncertain tentative tentatively subject depending depends provided potential
+        possible possibility unlikely seem seems appear appears believe think unconfirmed agar
+        whether chance estimate estimated
+    """
+    )
+    | {fold("अगर"), fold("संभव"), fold("उम्मीद"), fold("संभावना")}
+)
 
 
 def _really(both: _Comparison, root: str, edit: Reading) -> bool:
@@ -1291,6 +1344,17 @@ def _words(both: _Comparison, contract: Contract) -> Verdict | None:
         kept = sum(both.has_word(fact.key, [both.edit]) for fact in said)
         if kept < 0.2 * len(said):
             return Verdict(False, "words", TOO_LITTLE)
+    if contract.name == "list":
+        # Laid out, not cut: an item left out is lost.
+        gone = [
+            fact
+            for fact in said
+            if both.said.tokens[fact.at].key not in LIGHT
+            and not both.has_word(both.said.tokens[fact.at].key, [both.edit])
+            and not both.taken_back(fact.at, "word")
+        ]
+        if _run(gone, said) >= 3:
+            return _lost("words", _span(both.said, gone, said))
     return None
 
 
@@ -1328,7 +1392,23 @@ def _own_words(
         return _lost("words", _span(both.said, missing, said))
     if new and missing:
         return _added("words", new[0].text)
-    return _swapped(both)
+    return _swapped(both) or _reordered(both)
+
+
+def _reordered(both: _Comparison) -> Verdict | None:
+    """ "I told Fatima" as "Fatima told me": every word was said, in another order. A correction
+    ("ask Rohan, no wait, ask Farah to...") is where a tidy edit has to move words."""
+
+    if any(cue.kind != "weak" for cue in both.cues):
+        return None
+    said, edit = both.said.order, both.edit.order
+    times, kept = Counter(said), Counter(edit)
+    place = {word: at for at, word in enumerate(edit)}
+    once = [word for word in said if times[word] == 1 == kept[word]]
+    for one, two in pairwise(once):
+        if place[one] > place[two]:
+            return Verdict(False, "order of facts", f"It moved {_quote(_shown(both.edit, two))}")
+    return None
 
 
 # Said nowhere, these make a request of a remark ("asking for my mother", "please ask my mother").

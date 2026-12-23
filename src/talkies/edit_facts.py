@@ -288,6 +288,25 @@ _WHOLE = {fold(word): value for value, word in enumerate(listed(_HINDI))} | {
     "solah": 16, "satrah": 17, "atharah": 18, "unnis": 19, "bees": 20, "pachees": 25,
     "pachis": 25, "tees": 30, "chalis": 40, "chaalis": 40, "pachas": 50, "pachaas": 50,
     "saath": 60, "sattar": 70, "assi": 80, "nabbe": 90,
+} | {
+    word: value
+    for value, words in enumerate(
+        listed("""
+        ikkis/ikkees bais/baees teis/teyis chaubis/chaubees pachchis/pachchees chhabbis/chabbis
+        sattais/sattaees atthais/athais untis/unatis tees ikattis/iktis battis/battees taintis
+        chautis/chauntis paintis/paintees chhattis/chattis saintis/saintees adtis/artis
+        untalis/unchalis chalees iktalis bayalis taintalis/tetalis chauvalis/chawalis
+        paintalis/pentalis chhiyalis saintalis adtalis unchas pachaas ikyavan/ikyawan bavan/bawan
+        tirpan/trepan chauvan/chauwan pachpan chhappan/chappan sattavan/sattawan atthavan/atthawan
+        unsath saath iksath basath/basat tirsath chaunsath painsath chhiyasath sadsath adsath
+        unhattar sattar ikhattar bahattar tihattar chauhattar pachhattar chhihattar satattar
+        athattar unnasi/unasi assi ikyasi bayasi tirasi chaurasi pachasi chhiyasi satasi athasi
+        navasi/nawasi nabbe ikyanve banve/baanve tiranve chauranve pachanve/pachaanve chhiyanve
+        sattanve atthanve ninyanve/ninyanbe
+        """),
+        21,
+    )
+    for word in words.split("/")
 }  # fmt: skip
 _SCALES = {
     "hundred": 100, "sau": 100, fold("सौ"): 100, "thousand": 1000, "hazaar": 1000, "hazar": 1000,
@@ -307,7 +326,7 @@ _HALVES = {"sadhe": 0.5, "saadhe": 0.5, fold("साढ़े"): 0.5, "sava": 0.
 _PLUS_HALF = {"dedh": "1.5", fold("डेढ़"): "1.5", "dhai": "2.5", "dhaai": "2.5", fold("ढाई"): "2.5"}
 _STARTS_NUMBER = frozenset(
     (*_SMALL, *_ORDINALS, *_WHOLE, *_SCALES, *_HALVES, *_PLUS_HALF)
-) | word_set("half quarter double triple point")
+) | word_set("half quarter double triple point a an")
 
 CURRENCY = {
     "$": "$", "dollar": "$", "dollars": "$", "usd": "$", "bucks": "$", "buck": "$",
@@ -718,6 +737,8 @@ class Reading:
         """The number that begins at ``start``, however it is said, and where it ends."""
 
         key = self._key(start)
+        if (spoken := self._hour_and_a_half(start)) is not None:
+            return spoken
         if key in _HALVES or (
             (key, self._key(start + 1))
             in {("half", "past"), ("quarter", "past"), ("quarter", "to")}
@@ -727,6 +748,8 @@ class Reading:
             return None, start + 1
         if key == "point":
             return self._decimal(start)
+        if key in {"a", "an"}:
+            return None, start + 1
         groups: list[tuple[str, set[str]]] = []  # each figure said, and other ways to read it
         total, current, last = Decimal(0), None, ""
         also: set[str] = set()
@@ -844,6 +867,24 @@ class Reading:
             )
         return self._made(start, at, readings, parts, sure)
 
+    def _hour_and_a_half(self, start: int) -> tuple[Number, int] | None:
+        """ "An hour and a half" is 1.5 or 90 minutes; "half an hour" is 0.5 or 30."""
+
+        keys = tuple(self._key(at) for at in range(start, start + 5))
+        if keys[0] in {"a", "an"} and keys[1] in UNITS and keys[2:] == ("and", "a", "half"):
+            many, unit, end = Decimal("1.5"), keys[1], start + 5
+        elif keys[0] == "half" and keys[1] in {"a", "an"} and keys[2] in UNITS:
+            many, unit, end = Decimal("0.5"), keys[2], start + 3
+        elif keys[0] == "half" and UNITS.get(keys[1]) == "hour":
+            many, unit, end = Decimal("0.5"), keys[1], start + 2
+        else:
+            return None
+        readings = {_plain(many)}
+        if UNITS[unit] in {"hour", "minute"}:
+            readings.add(_plain(many * 60))
+        text = " ".join(token.text for token in self.tokens[start:end])
+        return Number(frozenset(readings), (_plain(many),), start, text, True, ""), end
+
     def _decimal(self, start: int) -> tuple[Number | None, int]:
         """ "Point two percent" is 0.2; "point two on the agenda" is only 2."""
 
@@ -922,6 +963,31 @@ class Reading:
     @cached_property
     def stems(self) -> frozenset[str]:
         return frozenset(stem(key) for key in self.keys)
+
+    @cached_property
+    def units(self) -> frozenset[str]:
+        return frozenset(UNITS[key] for key in self.keys if key in UNITS)
+
+    @cached_property
+    def order(self) -> list[str]:
+        """The stems of its content words as they come, those inside identifiers too. Numbers and
+        "not" are compared in their own ways, and "नहीं" may come before or after its verb."""
+
+        found = []
+        for at, token in enumerate(self.tokens):
+            if at in self.number_at or token.key in NEGATIONS:
+                continue
+            parts = (
+                re.split(r"[\W_]+|(?<=[a-z])(?=[A-Z])", token.text)
+                if token.kind in {"code", "path"}
+                else [token.key] if token.kind == "word" else []
+            )  # fmt: skip
+            found += [
+                stem(fold(part))
+                for part in parts
+                if len(part) > 2 and fold(part) not in FUNCTION and fold(part) not in FILLER
+            ]
+        return found
 
     @cached_property
     def pieces(self) -> frozenset[str]:

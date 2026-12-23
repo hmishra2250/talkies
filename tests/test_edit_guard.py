@@ -47,17 +47,22 @@ def test_the_pairs_it_was_built_on_are_all_told_apart(language: str) -> None:
 
 
 # What rules about words cannot tell: "stay on 6.4" as "upgrade to 6.4" in release notes, whose
-# number is wrong, which ten percent, "every week" left out. And one good edit held back, a word
-# the speech model misheard by a letter ("exited" for "excited").
-KNOWN_WRONG = {"h036", "h057", "h059", "h117", "h064"}
+# number is wrong, "every week" left out, who paid whom in a translation, a claim added to a
+# commit message, "material extra" as "with material". And good edits held back: a word misheard by
+# a letter ("exited" for "excited"), "O of n squared" as "O(n²)", a list nobody counted out.
+KNOWN_MISSES = {"h036", "h057", "h117", "k008", "k013", "k020", "k027", "k087", "k091", "k097"}
+KNOWN_FALSE_ALARMS = {"h064", "k069", "k109"}
 
 
 def test_pairs_written_by_somebody_else_stay_as_well_told_apart_as_they_are() -> None:
-    # Scored once before anything was fixed by them: 10 of 60 good edits held back, 8 of 60 bad
-    # ones let through. Now only a check that nothing gets worse.
+    # Two sets of 120, each scored once before anything was fixed by it: of 60 good edits 10 and
+    # then 7 were held back, of 60 bad ones 8 and then 14 let through. Now only a check that
+    # nothing gets worse.
     pairs = [p for p in PAIRS if p["set"] == "seen"]
-    assert len(pairs) == 120
-    assert {p["id"] for p in pairs if _verdict(p).ok != p["good"]} == KNOWN_WRONG
+    assert len(pairs) == 240
+    wrong = {p["id"]: p["good"] for p in pairs if _verdict(p).ok != p["good"]}
+    assert {key for key, good in wrong.items() if not good} == KNOWN_MISSES
+    assert {key for key, good in wrong.items() if good} == KNOWN_FALSE_ALARMS
 
 
 @pytest.mark.parametrize(
@@ -91,6 +96,27 @@ def test_pairs_written_by_somebody_else_stay_as_well_told_apart_as_they_are() ->
         ("close the window please", "I've closed the window.", False, ""),
         ("give papa the keys", "Give the keys.", False, ""),
         ("I have wrote to them", "I have written to them.", True, ""),
+        ("wait three thousand milliseconds", "Wait 3000 ms.", True, ""),
+        ("it takes an hour and a half", "It takes 1.5 hours.", True, ""),
+        ("it takes an hour and a half", "It takes half an hour.", False, ""),
+        ("I told Fatima that she should call", "Fatima told me that she should call.", False, ""),
+        ("rename is active to is enabled", "Rename is_enabled to is_active.", False, ""),
+        ("maybe we can do it by March if they agree", "We will do it by March.", False, "Formal"),
+        ("maybe we can do it by March", "We hope to do it by March.", True, "Make it formal"),
+        # A plain "नहीं" is no change of mind, and excuses nothing said before it.
+        ("शायद ज़रूरत नहीं पड़ेगी", "ज़रूरत नहीं पड़ेगी।", False, ""),
+        (
+            "clean the gutters fix the gate latch call the window people",
+            "- Clean the gutters\n- Call the window people",
+            False,
+            "Turn this into a bullet list",
+        ),
+        (
+            "we need first tent pegs second a gas canister third the blue box",
+            "We need:\n1. Tent pegs\n2. A gas canister\n3. The blue box",
+            True,
+            "",
+        ),
     ],
 )
 def test_faults_that_somebody_elses_pairs_found(
