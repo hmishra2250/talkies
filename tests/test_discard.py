@@ -9,11 +9,15 @@ from pathlib import Path
 
 import pytest
 from test_ask import FakeProvider, _asking, _meeting
+from test_destinations import Recorder
+from test_destinations import server as server  # noqa: PLC0414 - the fixture
 from test_mcp import call
-from test_service import service
+from test_service import FakeCloudProvider, _live_meeting, _wait_written, service
 
-from talkies import notefile
+from talkies import destinations, notefile
+from talkies.ask import CHANGED
 from talkies.config import data_dir
+from talkies.daemon import DISCARDED_REFUSAL
 from talkies.dashboard import _DashboardContext
 from talkies.store import TranscriptStore, recording_sidecar, write_note, write_sidecar
 
@@ -223,3 +227,145 @@ def test_the_latest_meeting_for_an_assistant_is_never_a_discarded_one(
     context = instance.handle({"command": "meeting_context"})
     assert context["ok"] and "Kept meeting" in context["text"]
     assert "Discarded meeting" not in context["text"] and kept
+
+
+# Discarded while something was about to be sent: it isn't ---------------------------------------
+
+
+def _cloud_write_up(tmp_path: Path, monkeypatch, provider: FakeCloudProvider):  # noqa: ANN202
+    """A service with a meeting saved and Claude Code to write it up; what the pill said."""
+
+    states: list[dict[str, object]] = []
+    monkeypatch.setattr("talkies.daemon.publish", states.append)
+    instance = _live_meeting(tmp_path, monkeypatch)
+    meeting = int(instance.handle({"command": "stop"})["transcript_id"])
+    monkeypatch.setattr("talkies.daemon.cli_provider", lambda *_a, **_k: provider)
+    instance.config.behavior.notes_provider = "claude-cli"
+    return instance, meeting, states
+
+
+def _summary(instance, meeting: int) -> object:  # noqa: ANN001
+    return json.loads(instance.store.get(meeting)["metadata_json"]).get("summary")
+
+
+def test_ask_sends_nothing_when_a_meeting_is_discarded_as_the_cli_starts(
+    tmp_path: Path, monkeypatch
+) -> None:
+    provider = FakeProvider()
+    instance = _asking(tmp_path, monkeypatch, provider)
+    _meeting(instance, "The launch date is 3 March.")
+    gone = _meeting(instance, "The launch date is 4 March, off the record.")
+    provider.on_start = lambda: instance.store.set_status(gone, "cancelled")
+    refused = instance.handle({"command": "ask_meetings", "question": "launch date"})
+    assert refused["ok"] is False and refused["error"] == CHANGED
+    assert provider.calls == []
+
+
+def test_a_meeting_discarded_as_the_cli_starts_is_not_written_up(
+    tmp_path: Path, monkeypatch
+) -> None:
+    provider = FakeCloudProvider(on_start=lambda: instance.store.set_status(meeting, "cancelled"))
+    instance, meeting, states = _cloud_write_up(tmp_path, monkeypatch, provider)
+    assert instance.handle({"command": "write_up", "transcript_id": meeting})["ok"]
+    _wait_written(instance)
+    assert provider.prompts == [] and _summary(instance, meeting) is None
+    assert states[-1]["kind"] == "error" and states[-1]["detail"] == DISCARDED_REFUSAL
+
+
+def test_writing_a_meeting_up_again_stops_when_it_is_discarded(tmp_path: Path, monkeypatch) -> None:
+    provider = FakeCloudProvider()
+    instance, meeting, _states = _cloud_write_up(tmp_path, monkeypatch, provider)
+    assert instance.handle({"command": "write_up", "transcript_id": meeting})["ok"]
+    _wait_written(instance)
+    provider.on_start = lambda: instance.store.set_status(meeting, "cancelled")
+    assert instance.handle({"command": "write_up", "transcript_id": meeting})["ok"]
+    _wait_written(instance)
+    assert len(provider.prompts) == 1 and _summary(instance, meeting) == "- note 1"
+
+
+def test_a_meeting_discarded_between_two_parts_stops_before_the_next(
+    tmp_path: Path, monkeypatch
+) -> None:
+    provider = FakeCloudProvider(lambda _calls: instance.store.set_status(meeting, "cancelled"))
+    provider.window_chars = 60
+    instance, meeting, _states = _cloud_write_up(tmp_path, monkeypatch, provider)
+    segments = [
+        {"start": i * 60.0, "end": i * 60.0 + 5, "text": f"point number {i}", "speaker": "you"}
+        for i in range(6)
+    ]
+    instance.store.update_metadata(meeting, {"segments": segments})
+    assert instance.handle({"command": "write_up", "transcript_id": meeting})["ok"]
+    _wait_written(instance)
+    assert len(provider.prompts) == 1 and _summary(instance, meeting) is None
+
+
+def test_a_discarded_meeting_goes_to_no_assistant_until_it_is_restored(
+    tmp_path: Path, monkeypatch
+) -> None:
+    provider = FakeCloudProvider()
+    instance, meeting, states = _cloud_write_up(tmp_path, monkeypatch, provider)
+    opened: list[str] = []
+    monkeypatch.setattr("talkies.daemon.open_target", opened.append)
+    instance.injector.value = ""
+    instance.store.set_status(meeting, "cancelled")
+    states.clear()
+    for request in (
+        {"command": "write_up"},
+        {"command": "write_up", "assistant": "claude"},
+        {"command": "meeting_context"},
+        {"command": "paste_context"},
+    ):
+        refused = instance.handle({**request, "transcript_id": meeting})
+        assert refused["ok"] is False and refused["error"] == DISCARDED_REFUSAL, request
+    assert provider.prompts == [] and opened == [] and instance.injector.value == ""
+    assert not any("sent" in str(state.get("message")).lower() for state in states)
+    instance.store.set_status(meeting, "saved")
+    assert instance.handle({"command": "write_up", "transcript_id": meeting})["ok"]
+    _wait_written(instance)
+    assert len(provider.prompts) == 1
+
+
+def test_a_write_up_of_a_meeting_discarded_meanwhile_is_not_sent_on(
+    tmp_path: Path, monkeypatch, server: Recorder
+) -> None:
+    # Handed over before it was discarded, so written; then not sent to Slack, Notion or a hook.
+    provider = FakeCloudProvider(
+        while_sending=lambda: instance.store.set_status(meeting, "cancelled")
+    )
+    instance, meeting, _states = _cloud_write_up(tmp_path, monkeypatch, provider)
+    hook = destinations.save({"kind": "webhook", "name": "n8n", "url": f"{server.url}/hook/q9"})
+    destinations.set_auto(hook.id, True, ["notes", "transcript"])
+    assert instance.handle({"command": "write_up", "transcript_id": meeting})["ok"]
+    _wait_written(instance)
+    assert _summary(instance, meeting) == "- note 1" and server.requests == []
+
+
+@pytest.mark.parametrize("auto", [True, False])
+def test_a_send_stops_before_its_next_request_once_the_meeting_is_discarded(
+    tmp_path: Path, monkeypatch, server: Recorder, auto: bool
+) -> None:
+    instance, meeting, _states = _cloud_write_up(tmp_path, monkeypatch, FakeCloudProvider())
+    hook = destinations.save({"kind": "webhook", "name": "n8n", "url": f"{server.url}/hook/q9"})
+    seen = instance.send_preview(meeting, hook.id, ["transcript"])["preview"]["fingerprint"]
+    deliver = destinations.deliver
+
+    def discarded(outgoing, **options):  # noqa: ANN001, ANN003, ANN202
+        instance.store.set_status(meeting, "cancelled")
+        return deliver(outgoing, **options)
+
+    monkeypatch.setattr(destinations, "deliver", discarded)
+    result = instance.send_to(meeting, hook.id, ["transcript"], fingerprint=seen, auto=auto)
+    assert result["ok"] is False and "discarded" in result["error"]
+    assert server.requests == []
+
+
+def test_a_discarded_meeting_can_still_be_sent_by_hand(
+    tmp_path: Path, monkeypatch, server: Recorder
+) -> None:
+    # Pressing Send on it, with what goes in view, is a choice made after discarding it.
+    instance, meeting, _states = _cloud_write_up(tmp_path, monkeypatch, FakeCloudProvider())
+    hook = destinations.save({"kind": "webhook", "name": "n8n", "url": f"{server.url}/hook/q9"})
+    instance.store.set_status(meeting, "cancelled")
+    seen = instance.send_preview(meeting, hook.id, ["transcript"])["preview"]["fingerprint"]
+    assert instance.send_to(meeting, hook.id, ["transcript"], fingerprint=seen)["ok"]
+    assert len(server.requests) == 1

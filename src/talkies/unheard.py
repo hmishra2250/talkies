@@ -12,7 +12,7 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
-from .live import find_speech
+from .live import find_speech, wav_data_offset
 
 LOG = logging.getLogger(__name__)
 
@@ -23,17 +23,29 @@ SLOW = 1.5
 WORTH_SAYING = 1.0  # seconds of speech without words from which some may be missing
 
 
+def _length(path: Path) -> float | None:
+    """Seconds a recording lasts, by its header; None for a file that isn't a 16-bit WAV."""
+
+    with path.open("rb") as handle:
+        found = wav_data_offset(handle.read(4096))
+    if found is None:
+        return None
+    offset, channels, rate = found
+    return max(0, path.stat().st_size - offset) / (2 * channels * rate)
+
+
 def missing(path: Path, heard: str) -> bool:
     """Whether the recording at ``path`` holds clearly more speech than the words ``heard`` in
     it. False when that can't be told (no voice detector, a file that can't be read)."""
 
-    from faster_whisper.audio import decode_audio
-
     said = len(heard.split()) / SLOW
     try:
+        seconds = _length(path)
+        if seconds is not None and seconds - said < WORTH_SAYING:
+            return False  # too short to hold more: a command alone waits for nothing to load
+        from faster_whisper.audio import decode_audio
+
         mono = decode_audio(str(path), sampling_rate=RATE)
-        if len(mono) / RATE - said < WORTH_SAYING:
-            return False  # too short to hold more: a command alone doesn't wait for the detector
         speech = sum(end - start for start, end in find_speech(mono, RATE))
     except Exception:  # noqa: BLE001 - the command is done as it was asked
         LOG.warning("Couldn't look for speech without words in a recording", exc_info=True)

@@ -13,7 +13,7 @@ function writeUpRow(id, { live = false, privateOnly = false } = {}) {
   const writing = id != null && S.writing.includes(id);
   const at = id != null ? ` data-id="${id}"` : "";
   // The model that writes them here: on this computer, or a subscription CLI (never for a
-  // private meeting, which the service refuses to send anyway).
+  // private or discarded meeting, which the service refuses to send anyway).
   const cloud = Boolean(S.notesModel?.cloud);
   const named = cloud ? S.notesModel.server : mac() ? "This Mac" : "This computer";
   const title = cloud ? `${S.notesModel.model} via ${S.notesModel.server}: sends the transcript to ${S.notesModel.destination}` : `${S.notesModel?.model} via ${S.notesModel?.server}`;
