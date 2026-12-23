@@ -15,7 +15,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from . import build, client, gnome_window, update_flow
+from . import build, client, gnome_window, uninstall, update_flow
 from .companion import ASSISTANTS, PRESETS
 from .config import (
     ensure_user_dirs,
@@ -728,6 +728,7 @@ NO_SETUP = {
     "build-app",
     "tray",
     "update",
+    "uninstall",
 }
 MODELS_SIZE = "about 1.6 GB"  # Parakeet (int8), Whisper small.en, the voice models, Nemotron
 NEMOTRON_SIZE = "about 400 MB"
@@ -1184,6 +1185,7 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers.add_parser("mcp", help="serve Talkies to an AI assistant over MCP (stdio)")
     subparsers.add_parser("restart", help="restart the background daemon")
     update_flow.add_parser(subparsers)
+    uninstall.add_parser(subparsers)
     subparsers.add_parser("daemon", help=argparse.SUPPRESS)
     subparsers.add_parser("tray", help="show Talkies' icon and menu in the top bar (Linux)")
     app = subparsers.add_parser("app", help="run the Talkies menu bar app (macOS)")
@@ -1332,6 +1334,8 @@ def main(argv: list[str] | None = None) -> int:
         return doctor()
     if args.command == "update":
         return update_flow.command(args)
+    if args.command == "uninstall":
+        return uninstall.command(args)
     if args.command == "download-model":
         return _download_model(args.model or load_config().transcription.model)
     if args.command == "dashboard":

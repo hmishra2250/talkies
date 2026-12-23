@@ -113,8 +113,8 @@ def test_first_run_skips_the_service_setup_and_mcp(monkeypatch) -> None:
     cli, calls = _first_run_fakes(monkeypatch, "first")
     for command in ("daemon", "setup", "install", "mcp", "download-model", "doctor", "tray"):
         assert cli._first_run(command) is None
-    for command in ("update",):
-        assert cli._first_run(command) is None
+    for command in ("update", "uninstall"):
+        assert cli._first_run(command) is None  # neither starts what the user is leaving
     assert calls == []
 
 
