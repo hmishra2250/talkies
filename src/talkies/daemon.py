@@ -8648,7 +8648,8 @@ class TalkiesService:
                     if source in ("hotkey", "limit", "menu", "dashboard", "auto")
                     else "client",
                 )
-            if ends_recording and request.get("source") != "hotkey":
+            # Only for a recording it ends: Stop clicked twice, the keys may hold the next one.
+            if ends_recording and self.active and request.get("source") != "hotkey":
                 self._release_hotkey()
             if (
                 command in {"stop", "cancel"}
