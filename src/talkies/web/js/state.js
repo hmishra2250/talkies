@@ -2,6 +2,10 @@
 
 /* ---------- state ---------- */
 
+// A list with the item shown beside it: History's, or that of Voice notes. ``sel``: the one shown,
+// while the other list is open.
+const newList = (filter) => ({ items: [], filter, query: "", recoveryCounts: null, hasMore: false, next: null, loaded: false, stale: false, error: "", sel: null });
+
 const S = {
   page: "home",
   service: null,
@@ -30,7 +34,8 @@ const S = {
   step: "",
   trial: null, // the rehearsal: { phase, item, text, ... }
   keep: { ask: null, days: 0, asked: false }, // what to keep: a choice waiting for its confirm
-  hist: { items: [], filter: "all", query: "", recoveryCounts: null, hasMore: false, next: null, loaded: false, stale: false, error: "" },
+  lists: { history: newList("all"), notes: newList("note") },
+  hist: null, // the one of them that is open, or was last (useList, history.js); sel is chosen in it
   sel: null,
   // The line of the item shown that a citation opened it at: { id, start, end, speaker, quote,
   // kind, fresh }, "fresh" until it has been scrolled to.
@@ -47,6 +52,8 @@ const S = {
   // The Send to panel of the item shown: where, which parts, what would go, and how it went.
   send: null, // { id, destination, parts: [], preview, loading, busy, error }
   titleEdit: null, // { id, text }: a meeting or note being renamed
+  further: null, // the short note whose write-up and chat were asked for (notes.js)
+  thrownOpen: false, // what was discarded, folded under a list, is unfolded
   more: false, // More, the sheet over the shown item's bar, is open
   editing: false,
   draft: null, // { id, text }: the correction being typed, kept across redraws of its textarea
@@ -69,7 +76,6 @@ const S = {
   busy: new Set(),
   files: [], // audio and video files being transcribed (/api/files)
   addingFiles: 0, // how many this window is sending: closing it would cut them off
-  notes: null,
   dictQuery: "",
   peaks: new Map(),
   playing: null,
@@ -140,6 +146,7 @@ const S = {
   calAddress: "", // Settings' calendar address as typed, before saving
   optDraft: {}, // Settings' text fields (the notes model's address, ...) as typed, before saving
 };
+S.hist = S.lists.history;
 
 function go(page) {
   if (window.location.hash !== `#${page}`) {
@@ -160,11 +167,12 @@ function route() {
   S.page = opened ? "meeting" : looked ? "history" : NAV.some((n) => n[0] === key) || key === "live" || OTHER_PAGES.includes(key) ? key : "home";
   if (opened) meetingAt(Number(opened[1]));
   if (looked) openLook(Number(looked[1]));
+  useList(S.page);
   S.editing = false;
   S.clearing = false;
   // An item opened from another page (Home's Recent, a meeting) opens as its own page when the
   // window is narrow; Back returns to where it was opened.
-  S.reading = Boolean(S.arriving) && S.page === "history" && narrow();
+  S.reading = Boolean(S.arriving) && onList() && narrow();
   S.backTo = S.reading ? S.arriving : S.page === "left" ? (from === "home" ? "home" : "settings") : "";
   S.arriving = "";
   if (S.page !== "home") {
@@ -195,8 +203,7 @@ async function refreshAll() {
 // What the pages keep once fetched, forgotten so each loads afresh when next shown.
 function forgetLoaded() {
   S.insights.clear();
-  S.notes = null;
-  S.hist.stale = true;
+  staleLists();
   S.meetings = null;
   S.notesModel = undefined;
 }
@@ -213,10 +220,9 @@ async function poll() {
   await loadStats();
   if (before !== null && S.count !== before) {
     S.insights.clear();
-    S.notes = null;
     // Every list is out of date, not just this page's: History and Meetings load afresh
     // when next opened (History kept showing the morning's dictations under Home's new ones).
-    S.hist.stale = true;
+    staleLists();
     S.meetings = null;
     await load(S.page, { fresh: true });
   }
@@ -230,13 +236,11 @@ async function load(page, { fresh = false } = {}) {
       await Promise.all([loadInsights(7), loadRecent(), loadRecall(), loadSetup(), loadLeft(), S.service?.state === "recording" ? loadLive() : null, loadNotesModel()]);
     } else if (page === "insights") {
       await Promise.all([loadInsights(S.insightDays), loadMisspelled()]);
-    } else if (page === "history") {
+    } else if (page === "history" || page === "notes") {
       const stale = !S.hist.loaded || fresh || S.hist.stale;
       S.again = null; // a mode, or who edits text, may have changed on another page
       S.hist.stale = false;
       await Promise.all([loadNotesModel(), loadFolders(), loadDestinations(), loadFiles(), stale ? loadHistory({ reset: true }) : null]);
-    } else if (page === "notes") {
-      if (!S.notes || fresh) await loadNotes();
     } else if (page === "meetings") {
       await Promise.all([loadLive(), loadNotesModel(), !S.meetings || fresh ? loadMeetings() : null]);
     } else if (page === "live") {

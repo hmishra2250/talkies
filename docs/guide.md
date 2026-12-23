@@ -1370,7 +1370,7 @@ whole, and Talkies says which file still has it.
 
 **Copy** puts saved text on the clipboard; paste it into the desired application. **Discard** (⌫)
 takes an item out of the list. It is kept under **Discarded**, in the list's filter and in a line at
-its end, until you restore it or delete it for good. It no longer counts in your stats (Home and
+its end (on **Voice notes**, folded under the rest), until you restore it or delete it for good. It no longer counts in your stats (Home and
 Insights), and Ask about your meetings, MCP and the dictionary's counts leave it out; its files
 stay. To discard several, choose them with ⌘-click or Shift-click (Ctrl-click on Linux) and press ⌫;
 **Discard everything I dictated today** is in ⌘K. A discarded

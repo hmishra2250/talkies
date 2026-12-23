@@ -1,6 +1,33 @@
 "use strict";
 
-/* History: fix and reuse */
+/* History: fix and reuse. And Voice notes, which is the same list and pane of the notes alone
+   (notes.js): each page has its list, what it was searched for and the item chosen in it (S.lists),
+   and S.hist and S.sel are those of the page that is open, or was last. */
+
+const onList = () => Object.hasOwn(S.lists, S.page);
+const notesOnly = () => S.hist === S.lists.notes;
+const everyList = () => [...Object.values(S.lists).map((list) => list.items), S.meetings || []];
+
+function useList(page) {
+  const list = S.lists[page];
+  if (!list || list === S.hist) return;
+  S.hist.sel = S.sel;
+  S.hist = list;
+  S.sel = S.anchor = list.sel;
+  S.multi.clear();
+}
+
+// Each is loaded afresh when it is next opened.
+function staleLists() {
+  for (const list of Object.values(S.lists)) list.stale = true;
+}
+
+// The items with a row to go to, in its order: not the discarded notes while they are folded away.
+function inSight() {
+  if (!notesOnly()) return S.hist.items;
+  const { kept, gone } = keptAndGone(S.hist.items);
+  return S.thrownOpen ? [...kept, ...gone] : kept;
+}
 
 function updateHistory() {
   if (S.page === "meeting") {
@@ -11,40 +38,44 @@ function updateHistory() {
   const detail = region("detail");
   if (!list) return;
   const filterSlot = region("filter");
-  if (filterSlot) draw(filterSlot, filterTool(toolSpec()?.filter || { action: "hist-filter", options: histFilters(), value: shownFilter() }));
+  if (filterSlot && S.page === "history") draw(filterSlot, filterTool(listTools().filter));
   renderTools();
   const item = S.hist.items.find((candidate) => candidate.id === S.sel);
   const page = narrow() && S.reading && item;
   list.hidden = Boolean(page);
   detail.hidden = narrow() && !page;
-  const above = `<div data-region="files"></div>${failureKinds()}${discardedNote()}`;
+  const notes = notesOnly();
+  const above = notes ? noteTop() : `<div data-region="files"></div>${failureKinds()}${discardedNote()}`;
   if (!S.hist.loaded) {
     draw(list, `${above}<p class="empty">Loading…</p>`);
     draw(detail, "", { now: true });
     return;
   }
   if (S.hist.error) {
-    draw(list, `<p class="empty">Couldn’t load history: ${esc(S.hist.error)}</p>`);
+    draw(list, `${notes ? above : ""}<p class="empty">Couldn’t load ${notes ? "your voice notes" : "history"}: ${esc(S.hist.error)}</p>`);
     draw(detail, "", { now: true });
     return;
   }
   if (!S.hist.items.length) {
-    draw(list, `${above}${nothingHere()}${S.hist.query || S.hist.filter !== "all" ? "" : `<p class="lead">${chooseFileButton()}</p>`}${discardedEnd()}`);
+    const file = S.hist.query || S.hist.filter !== "all" ? "" : `<p class="lead">${chooseFileButton()}</p>`;
+    draw(list, `${above}${nothingHere()}${notes ? noteFoot() : file + discardedEnd()}`);
     paintFiles();
     draw(detail, "", { now: true });
     return;
   }
-  const stop = (item || S.hist.items[0]).id; // the row that Tab comes to
+  const { kept, gone } = notes ? keptAndGone(S.hist.items) : { kept: S.hist.items, gone: [] };
+  const stop = (item || inSight()[0])?.id; // the row that Tab comes to
   // What a search found is one list, each row with its day: a heading for every one of them
   // would leave room for half as many.
   const found = Boolean(S.hist.query);
   const oneDay = found && new Set(S.hist.items.map((entry) => isoDay(new Date(entry.created_at)))).size === 1; // then the time tells them apart
   const groups = [];
-  for (const entry of S.hist.items) {
+  for (const entry of kept) {
     const label = found ? "Found" : dayLabel(entry.created_at);
     if (!groups.length || groups[groups.length - 1][0] !== label) groups.push([label, []]);
     groups[groups.length - 1][1].push(entry);
   }
+  const row = (entry) => histRow(entry, { selectable: true, stop: entry.id === stop, dated: found && (notes || !oneDay) });
   draw(
     list,
     above +
@@ -52,12 +83,11 @@ function updateHistory() {
     groups
       .map(
         ([label, items], i) =>
-          `${found ? "" : `<div class="day">${esc(label)}${i || S.hist.filter === DISCARDED ? "" : chooseFileButton()}</div>`}<div class="grp" role="listbox" aria-label="${esc(label)}">${items
-            .map((entry) => histRow(entry, { selectable: true, stop: entry.id === stop, dated: found && !oneDay }))
-            .join("")}</div>`,
+          `${found ? "" : `<div class="day">${esc(label)}${i || notes || S.hist.filter === DISCARDED ? "" : chooseFileButton()}</div>`}<div class="grp" role="listbox" aria-label="${esc(label)}">${items.map(row).join("")}</div>`,
       )
       .join("") +
-    (S.hist.hasMore ? '<button type="button" class="btn older" data-action="hist-more">Show older</button>' : discardedEnd()),
+    (S.hist.hasMore ? '<button type="button" class="btn older" data-action="hist-more">Show older</button>' : notes ? "" : discardedEnd()) +
+    (notes ? foldedAway(gone, row, { all: !S.hist.hasMore, role: ' role="listbox" aria-label="Discarded"' }) + noteFoot() : ""),
   );
   markRows();
   paintFiles();
@@ -154,7 +184,7 @@ function chooseRow(id) {
   openMeeting(item, S.at?.id === id ? S.at : null);
 }
 
-const listRows = () => [...region("list").querySelectorAll('[data-action="select"]')];
+const listRows = () => [...region("list").querySelectorAll('[data-action="select"]')].filter((row) => !row.closest?.("details:not([open])"));
 
 function markRows() {
   const rows = listRows();
@@ -219,7 +249,7 @@ async function loadOlder() {
   olderAsked = true;
   try {
     await loadHistory({ append: true });
-    if (S.page === "history") updateHistory();
+    if (onList()) updateHistory();
   } finally {
     olderAsked = false;
   }
@@ -262,7 +292,7 @@ function showMoment(detail, reading = false) {
   S.at.fresh = false;
 }
 
-// While History is searched, the item shown opens where the words were found (found.py). One
+// While the list is searched, the item shown opens where the words were found (found.py). One
 // already there stays as the reader has scrolled it.
 function showFound(item) {
   if (!S.hist.query) {
@@ -292,6 +322,7 @@ function readAsDay() {
 
 // A search that found nothing says which of its words is the rare one, and looks for the others.
 function nothingHere() {
+  if (notesOnly() && !S.hist.query) return '<p class="lead">No voice notes yet. Record one, and it is here to read, copy or hand on.</p>';
   if (!S.hist.query && S.hist.filter === "all") return `<p class="lead">Nothing yet. Hold ${esc(talkKey())} and speak, and your words land here.</p>`;
   const held = (S.hist.query && S.hist.held) || [];
   if (!held.length) return '<p class="lead">Nothing matches.</p>';
@@ -331,6 +362,7 @@ function histRow(item, { selectable = false, stop = false, dated = !selectable }
   const length = item.duration_seconds ? ` · ${fmtSeconds(item.duration_seconds)}` : "";
   const app = `${appName(item)}${failed && item.audio_path ? " · recording saved" : ""}${failed && item.metadata?.recovery?.reason === "no_output" ? ` · ${recoverySignal(item)}` : ""}${item.status === "cancelled" && S.hist.filter !== DISCARDED ? ", discarded" : ""}${shadowDiffers(item) ? " · shadow differs" : ""}${item.mode === "command" && item.metadata?.guard ? " · not pasted" : ""}${length}`;
   const when = dated && dayLabel(item.created_at) !== "Today" ? shortWhen(item.created_at) : timeLabel(item.created_at);
+  if (selectable && notesOnly()) return noteRow(item, { html, line, when, stop });
   const words = item.mode === "meeting" ? meetingWords(item, html, line) : `<span class="say">${html}</span><span class="app-n">${esc(app)}</span>${line ? `<span class="begins found">${line}</span>` : ""}`;
   const attrs = selectable
     ? `data-action="select" data-id="${item.id}" draggable="true" role="option" aria-selected="${S.multi.size ? S.multi.has(item.id) : item.id === S.sel}" tabindex="${stop ? 0 : -1}"`
@@ -512,8 +544,7 @@ function detailCard(item) {
   return card(`${shapesRow(item)}${fileNote(item)}${above}${text}${shape ? "" : lookLine(item)}${segments.length ? "" : pausesNote(item)}${inputsEnded(item)}${audioMissing(item)}${discarded}${callParts(item)}${note}${projectNote(item)}${learnedCard(item)}
     ${player(item)}${factsLine(item)}${item.metadata?.model_notice ? `<p class="why">${esc(item.metadata.model_notice)}.</p>` : ""}${compareCard(item)}${shadowCard(item)}
     ${long ? sendShown(item) : ""}
-    ${long && (!kept || localNotes()) ? writeUpRow(item.id, { privateOnly: kept }) : ""}
-    ${long && item.status !== "cancelled" && item.text ? chatPanel({ transcript_id: item.id }) : ""}`);
+    ${long ? goFurther(item, kept) : ""}`);
 }
 
 // "10 words, 143 a minute, 4 s, Parakeet v3": what there is to know of how it was made.

@@ -19,10 +19,10 @@ function shownItem() {
   return S.hist.items.find((candidate) => candidate.id === S.sel) || null;
 }
 
-const showsItem = () => S.page === "history" || S.page === "meeting";
+const showsItem = () => onList() || S.page === "meeting";
 
 function knownItem(id) {
-  const lists = [S.meeting?.item ? [S.meeting.item] : [], S.hist.items, S.meetings || [], S.notes || []];
+  const lists = [S.meeting?.item ? [S.meeting.item] : [], ...everyList()];
   for (const list of lists) {
     const found = list.find((item) => item.id === id);
     if (found) return found;

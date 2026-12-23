@@ -9,12 +9,14 @@ const answering = { found: null, busy: "", error: "", say: "", timer: null };
 // Known to be nobody. While it isn't known yet, the box is shown as ever.
 const nobodyAnswers = () => S.notesModel === null;
 
+const needLine = (why, button) => `<div class="need"><span>${esc(why)}</span>${button}</div>`;
+
 function needModel() {
   // One chosen in Settings that is no longer installed is told apart from never having had any.
   const chosen = S.settings?.notes_provider || "local";
   const name = (S.settings?.notes_providers || []).find((one) => one.id === chosen)?.name || "What you chose";
   const why = chosen === "local" ? `Asking needs a model on ${where()}` : `${name} isn’t installed any more, so nothing answers`;
-  return `<div class="need"><span>${esc(why)}</span><button type="button" class="btn" data-action="answerers-open" data-focus="answerers-open">Set it up</button></div>`;
+  return needLine(why, '<button type="button" class="btn" data-action="answerers-open" data-focus="answerers-open">Set it up</button>');
 }
 
 const answererSheet = document.querySelector("#answerers");

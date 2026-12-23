@@ -78,9 +78,10 @@ function undoFromMenu(way) {
 async function showStep(step) {
   const ids = step.items || (step.item == null ? [] : [step.item]);
   if (step.page !== S.page && hasUnsavedWork()) return;
-  if (ids.length && ["history", "meeting"].includes(step.page)) {
+  if (ids.length && ["history", "notes", "meeting"].includes(step.page)) {
     if (S.page === "meeting" && S.meeting?.id === ids[0]) return updatePage();
-    if (S.page !== "history" || (ids.length === 1 && !S.hist.items.some((item) => item.id === ids[0]))) return openItem(ids[0]);
+    const here = onList() && S.page === step.page && (ids.length > 1 || S.hist.items.some((item) => item.id === ids[0]));
+    if (!here) return openItem(ids[0]);
     const listed = ids.filter((id) => S.hist.items.some((item) => item.id === id));
     if (ids.length > 1) S.multi = new Set(listed.length > 1 ? listed : []);
     else if (S.sel !== ids[0]) showItem(ids[0]);
@@ -109,8 +110,6 @@ async function putStatus(id, status) {
 
 function replaceEverywhere(item) {
   replaceItem(item);
-  const at = (S.notes || []).findIndex((one) => one.id === item.id);
-  if (at >= 0) S.notes[at] = item;
 }
 
 // A text replaced: the service kept the one before (taking_back.py), and each time gives the key
@@ -145,7 +144,7 @@ async function fileItems(places) {
 function filedAs(ids, folderId) {
   const name = S.folders.find((folder) => folder.id === folderId)?.name || null;
   const wanted = new Set(ids);
-  for (const item of new Set([...S.hist.items, ...(S.meetings || []), ...(S.notes || []), ...(S.meeting?.item ? [S.meeting.item] : [])])) {
+  for (const item of new Set([...everyList().flat(), ...(S.meeting?.item ? [S.meeting.item] : [])])) {
     if (wanted.has(item.id)) Object.assign(item, { folder_id: folderId, folder: name });
   }
 }
@@ -155,13 +154,13 @@ const placesOf = (ids) => new Map(ids.map((id) => [id, knownItem(id)?.folder_id 
 async function sendFolder(body) {
   const response = await sendJson("/api/folders", "POST", body);
   S.folders = response.folders || S.folders;
-  S.hist.stale = true;
+  staleLists();
   return response;
 }
 
 // A folder that comes and goes with what was in it.
 async function removeFolder(folder) {
-  if (S.hist.filter === `folder:${folder.id}`) S.hist.filter = "all";
+  if (S.lists.history.filter === `folder:${folder.id}`) S.lists.history.filter = "all";
   const { held = [], moved = 0 } = await sendFolder({ action: "delete", id: folder.id });
   filedAs(held, null);
   return { held, moved };

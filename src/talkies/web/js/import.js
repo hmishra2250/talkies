@@ -165,8 +165,7 @@ function moved(response, done) {
   if (response.settings) S.settings = response.settings;
   Object.assign(m, { found: null, undoing: "", done });
   cannot(`What came from another app is taken out in ${pageLabel("settings")}, with Remove`);
-  S.hist.stale = true;
-  S.notes = null;
+  staleLists();
   S.meetings = null;
   refreshAfterMove();
 }

@@ -591,7 +591,7 @@ H.routes["/api/health"] = () => ({ ok: true, service: health, build: "b1" });
 H.routes["/api/history"] = () => ({ ok: true, items: notes });
 go("notes");
 await H.advance(0);
-const idle = nodes.page.innerHTML;
+const idle = region("list").innerHTML;
 // The service records the note once the button asks it to.
 H.routes["/api/note/start"] = () => {
   const started_at = new Date(Date.now() - 65000).toISOString();
@@ -600,7 +600,7 @@ H.routes["/api/note/start"] = () => {
 };
 await click({ action: "note-start" });
 await H.advance(0);
-const recording = nodes.page.innerHTML;
+const recording = region("list").innerHTML;
 // Stop waits for the transcript; the saved note comes back at the top.
 H.routes["/api/note/stop"] = () => {
   health = { state: "idle" };
@@ -609,7 +609,7 @@ H.routes["/api/note/stop"] = () => {
 };
 await click({ action: "note-stop" });
 await H.advance(0);
-const saved = nodes.page.innerHTML;
+const saved = region("list").innerHTML;
 return {
   idle, recording, saved, toast: nodes.toast.textContent,
   posts: H.requests.filter((r) => r.method === "POST").map((r) => r.path),
@@ -643,16 +643,16 @@ H.routes["/api/history"] = () => ({ ok: true, items: notes });
 await poll();
 go("notes");
 await H.advance(0);
-const empty = nodes.page.innerHTML;
+const empty = region("list").innerHTML;
 health = { state: "idle", busy: true };  // fn pressed: the note is being transcribed
 await poll();
-const saving = nodes.page.innerHTML;
+const saving = region("list").innerHTML;
 health = { state: "idle", busy: false };
 notes = [note(1, "remember the keys")];
 count = 1;
 await poll();
 await H.advance(0);
-return { empty, saving, saved: nodes.page.innerHTML };
+return { empty, saving, saved: region("list").innerHTML };
 """,
     )
     assert "Stop and save" in result["empty"]
@@ -670,7 +670,7 @@ H.routes["/api/health"] = () => ({ ok: true, service: { state: "recording", mode
 await poll();
 go("notes");
 await H.advance(0);
-return nodes.page.innerHTML;
+return region("list").innerHTML;
 """,
     )
     assert re.search(r'data-action="note-start" disabled', str(result))
@@ -681,7 +681,7 @@ def test_the_note_keys_are_shown_on_linux_and_where_they_are_listed(tmp_path: Pa
 H.routes["/api/setup"] = () => ({ ok: true, state: "done", steps: [], access: [] });
 go("notes");
 await H.advance(0);
-const notes = nodes.page.innerHTML;
+const notes = region("list").innerHTML;
 go("shortcuts");
 await H.advance(0);
 const shortcuts = nodes.page.querySelector('[data-region="keys"]').innerHTML;
@@ -711,7 +711,7 @@ const moved = caps(noteKeys());
 S.hotkey = { binding: "Fn", note_key: "" };
 go("notes");
 await H.advance(0);
-return { moved, off: nodes.page.innerHTML };
+return { moved, off: region("list").innerHTML };
 """,
     )
     assert result["moved"] == "<kbd>right ⌥</kbd><kbd>J</kbd>"

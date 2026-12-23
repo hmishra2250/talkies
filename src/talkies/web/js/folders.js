@@ -35,7 +35,7 @@ function selectMany(id, range) {
   if (!S.multi.size && S.sel != null) S.multi.add(S.sel);
   const from = S.anchor ?? S.sel;
   if (range && from != null) {
-    const ids = S.hist.items.map((item) => item.id);
+    const ids = inSight().map((item) => item.id);
     const [a, b] = [ids.indexOf(from), ids.indexOf(id)].sort((x, y) => x - y);
     if (a >= 0) ids.slice(a, b + 1).forEach((each) => S.multi.add(each));
   } else {

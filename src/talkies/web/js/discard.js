@@ -11,13 +11,15 @@ const isGone = (item) => item.status === "cancelled";
 
 const belongsHere = (item) => isGone(item) === (S.hist.filter === DISCARDED);
 
-// After an item's status changed: out of the list, with the next one chosen, or back into it.
+// After an item's status changed: out of the list, with the next one chosen, or back into it. The
+// list of Voice notes keeps it, folded under the rest (passOver()).
 async function settleList(item) {
+  for (const list of Object.values(S.lists)) if (list !== S.hist) list.stale = true;
   if (!S.hist.loaded) return;
   const at = S.hist.items.findIndex((one) => one.id === item.id);
   if (at < 0) {
     S.hist.stale = true;
-    if (S.page === "history" && belongsHere(item)) await loadHistory();
+    if (onList() && (notesOnly() ? item.mode === "note" : belongsHere(item))) await loadHistory();
     return;
   }
   if (belongsHere(item) || S.page !== "history") return;
@@ -78,9 +80,9 @@ async function putMany(places) {
   }
   S.multi.clear();
   S.insights.clear();
-  S.hist.stale = true;
+  staleLists();
   loadStats();
-  if (S.page === "history") await loadHistory({ reset: true });
+  if (onList()) await loadHistory({ reset: true });
 }
 
 // Those as they were, for the way back.
@@ -101,7 +103,7 @@ async function statusOfMany(items, status) {
   } catch (error) {
     showToast(error.message, "error");
   }
-  if (S.page === "history") updateHistory();
+  if (onList()) updateHistory();
 }
 
 // One without words comes back as what it was: a recording to try again.
@@ -159,7 +161,8 @@ async function wipe() {
     }
   }
   cannot("They were deleted permanently, which can’t be undone");
-  Object.assign(S, { wiping: null, meetings: null, notes: null, recent: null });
+  Object.assign(S, { wiping: null, meetings: null, recent: null });
+  staleLists();
   S.multi.clear();
   S.insights.clear();
   loadStats();
