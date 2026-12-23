@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from . import outbound
-from .platform import give_way
+from .platform import give_way, numpy_on_one_thread
 
 DIMENSIONS = 256
 QUESTION = "task: search result | query: "
@@ -119,5 +119,6 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    numpy_on_one_thread()
     outbound.stay_here()  # it reads meetings
     raise SystemExit(main())

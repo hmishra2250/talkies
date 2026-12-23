@@ -45,7 +45,7 @@ from typing import Any, BinaryIO
 from . import chunks, outbound, parakeet, speech_model, transcriber
 from .config import TranscriptionConfig
 from .live import find_speech
-from .platform import python_command
+from .platform import numpy_on_one_thread, python_command
 from .transcriber import ModelUnavailableError, TranscriptionError
 
 LOG = logging.getLogger(__name__)
@@ -398,6 +398,7 @@ def _answer(
 
 def main() -> int:
     logging.basicConfig(level=logging.INFO, format=LOG_FORMAT)
+    numpy_on_one_thread()
     outbound.guard()  # until serve knows whether the model is here
     # Ctrl-C in a terminal reaches the whole group; the service ends this by closing its input.
     signal.signal(signal.SIGINT, signal.SIG_IGN)

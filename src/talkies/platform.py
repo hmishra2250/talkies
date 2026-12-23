@@ -8,6 +8,7 @@ from pathlib import Path
 IS_MACOS = sys.platform == "darwin"
 # Linux on an Intel chip with two kinds of cores: the numbers of the slower ones, "16-27".
 SLOWER_CORES = Path("/sys/devices/cpu_atom/cpus")
+NUMPY_THREADS = "OPENBLAS_NUM_THREADS"  # how many numpy does its products with, read as it loads
 
 
 def python_command(module: str, *args: str, python: str | None = None) -> list[str]:
@@ -47,3 +48,20 @@ def give_way(niceness: int, *, cool: bool = False) -> None:
     if cool and len(cores := slower_cores()) >= 4:
         with contextlib.suppress(OSError):
             os.sched_setaffinity(0, cores)
+
+
+def numpy_on_one_thread() -> None:
+    """Load numpy with one thread, unless the user has said how many. Otherwise it starts one for
+    every core on Linux, and after each product, however small, they all stay awake for a while in
+    case another follows. Each process of Talkies calls this before anything else loads numpy.
+
+    The variable is taken back: a program of the user's that Talkies opens may use numpy too."""
+
+    if IS_MACOS or NUMPY_THREADS in os.environ or "numpy" in sys.modules:
+        return
+    os.environ[NUMPY_THREADS] = "1"
+    try:
+        with contextlib.suppress(ImportError):
+            import numpy  # noqa: F401
+    finally:
+        del os.environ[NUMPY_THREADS]

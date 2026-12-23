@@ -23,7 +23,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from .platform import give_way, python_command
+from .platform import give_way, numpy_on_one_thread, python_command
 
 LOG = logging.getLogger(__name__)
 
@@ -228,5 +228,6 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    numpy_on_one_thread()
     give_way(NICENESS)
     raise SystemExit(main())

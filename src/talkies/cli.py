@@ -43,7 +43,7 @@ from .install import (
 from .macos_bundle import default_app_path, running_bundle
 from .mcp_install import CLIENTS as MCP_CLIENTS
 from .overlay import clock_text
-from .platform import IS_MACOS, python_command
+from .platform import IS_MACOS, numpy_on_one_thread, python_command
 from .store import TranscriptStore
 from .writeup import DEFAULT_TEMPLATE
 
@@ -1381,6 +1381,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "daemon":
         # Before the service opens its history or makes a folder: all of it the owner's alone.
         os.umask(0o077)
+        numpy_on_one_thread()
         logging.basicConfig(
             level=logging.INFO,
             format="%(asctime)s %(levelname)s %(name)s: %(message)s",
