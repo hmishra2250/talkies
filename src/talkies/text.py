@@ -5,6 +5,7 @@ import unicodedata
 from pathlib import Path
 from typing import Any
 
+from .project_terms import Project, apply_project_terms
 from .spoken_code import write_code
 from .spoken_marks import keep_mentions, release
 
@@ -1437,6 +1438,9 @@ def _whole_word(source: str) -> str:
     return f"{start}{re.escape(source)}{end}"
 
 
+_CASED_NAME = re.compile(r"\b(?=\w*(?:[a-z0-9][A-Z]|_))\w+")
+
+
 def normalize_text(
     text: str,
     *,
@@ -1452,9 +1456,14 @@ def normalize_text(
     context: list[str] | None = None,
     code: bool = False,
     hesitations: bool = False,
+    project: Project | None = None,
+    mentions: bool = False,
+    directory: Path | None = None,
 ) -> str:
     """What was recognised, cleaned as the switches say. ``code`` writes code said aloud
-    (spoken_code.py); ``hesitations`` drops only "um" and "uh", where ``fillers`` is off."""
+    (spoken_code.py); ``hesitations`` drops only "um" and "uh", where ``fillers`` is off. Names
+    of the ``project`` in front are spelled as it does (project_terms.py), and with ``mentions``
+    "at file ..." is written as ``@path``, from ``directory``."""
 
     value = re.sub(r"[ \t]+", " ", text).strip()
     if tics and has_indic(value):
@@ -1473,8 +1482,11 @@ def normalize_text(
         value = apply_backtrack(value)
     if tics:
         value = remove_verbal_tics(value)
+    asked: set[str] = set()  # names whose case was said ("camel case created at"): they stay
     if code:
-        value = write_code(value)
+        heard = value
+        value = write_code(value, names=project)
+        asked = set(_CASED_NAME.findall(value)) - set(_CASED_NAME.findall(heard))
     if spoken_commands:
         # Which marks are only talked about is settled first, on the sentence as it was said.
         value = _write_layout(_write_marks(keep_mentions(value)))
@@ -1493,7 +1505,15 @@ def normalize_text(
     value = value.strip()
     if vocabulary:
         value = apply_vocabulary(value, vocabulary)
-    if context:  # after the user's own words, which win
+    if project is not None:  # after the user's own words, which win
+        value = apply_project_terms(
+            value,
+            project,
+            keep=(*(vocabulary or ()), *asked),
+            mentions=mentions,
+            directory=directory,
+        )
+    if context:
         value = apply_context(value, context, vocabulary=vocabulary)
     if style:
         value = apply_style(value, style)
