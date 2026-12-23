@@ -337,6 +337,20 @@ def test_a_provider_chosen_while_it_was_transcribed_gets_nothing(
     assert cli.sent == [] and talkies.store.get(key) == before
 
 
+def test_the_words_go_to_the_provider_that_was_checked(talkies, tmp_path, monkeypatch) -> None:
+    """Settings changed right after the check: another is not looked up for the sending."""
+
+    key = dictation(talkies, tmp_path)
+    named, other = FakeCLI(POEM), FakeCLI("Not this one.")
+    _use_cli(talkies, monkeypatch, named)
+    choices = [(True, named), (True, named)]  # for the button, and once it was transcribed
+    monkeypatch.setattr(
+        talkies, "_cloud_choice", lambda: choices.pop(0) if choices else (True, other)
+    )
+    assert press(talkies, key, "Poet", sends_to="Anthropic")["text"] == POEM
+    assert (len(named.sent), other.sent, choices) == (1, [], [])
+
+
 def test_the_words_of_an_item_discarded_meanwhile_go_to_no_model(
     talkies, tmp_path, monkeypatch
 ) -> None:

@@ -3519,10 +3519,12 @@ class TalkiesService:
         announce: bool = True,
         profile: CleanupProfile | None = None,
         item: tuple[int | None, str] | None = None,
+        told: str | None = None,
     ) -> Rewrite | None:
         """The dictation rewritten before it is pasted, by the edit provider; None when nothing
         asks for it (no model is asked anything then). ``item``: the dictation, for the record of
-        what left this computer (_left_item). Which rewrite: _rewrite_asked.
+        what left this computer (_left_item). ``told``: the company a page said the words would go
+        to ("" for none); it raises if another would get them. Which rewrite: _rewrite_asked.
         """
 
         behavior = self.config.behavior
@@ -3542,6 +3544,8 @@ class TalkiesService:
             LOG.info("Not rewritten: mode %s has too long an instruction", label)
             return Rewrite(text, {**record, "fallback": reason, "seconds": 0.0}, reason)
         chosen, cloud = self._cloud_choice()
+        if told is not None:
+            again.check_told(self._rewriter((chosen, cloud)), told)
         if chosen and cloud is None:
             # The CLI chosen in Settings has gone: never another destination in its place.
             program = CLI_PROVIDERS[behavior.edit_provider][1]
@@ -4355,7 +4359,6 @@ class TalkiesService:
                 raise RuntimeError(problem)
             if is_private(current):
                 raise ValueError(again.PRIVATE)
-            again.check_told(self._rewriter(), sends_to)
             rewrite = self._rewrite_for_app(
                 item.get("app_name"),
                 text,
@@ -4363,6 +4366,7 @@ class TalkiesService:
                 profile=profile,
                 announce=False,  # the window that asked says how it went
                 item=_left_item(item),
+                told=sends_to,
             )
             assert rewrite is not None
             if rewrite.fallback == CANCELLED:  # by the user: then nothing at all changes
@@ -4400,9 +4404,11 @@ class TalkiesService:
         while len(self._compared) > 8:
             self._compared.pop(next(iter(self._compared)))
 
-    def _rewriter(self) -> dict[str, str]:
+    def _rewriter(self, choice: tuple[bool, Any] | None = None) -> dict[str, str]:
+        """Who rewrites text now, as the window says it; or ``choice``, made just before."""
+
         program = CLI_PROVIDERS.get(self.config.behavior.edit_provider, ("", ""))[1]
-        return again.who(self._cloud_choice(), program)
+        return again.who(choice or self._cloud_choice(), program)
 
     def again_choices(self, transcript_id: int) -> dict[str, Any]:
         """What the window shows beside Transcribe again: whether it is offered, the modes, and
