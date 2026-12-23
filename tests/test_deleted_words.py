@@ -209,7 +209,9 @@ def test_no_mix_of_changes_leaves_an_old_word(store: TranscriptStore, seed: int)
     assert held <= _marks(store)
 
 
-def test_a_log_another_program_turned_on_is_turned_off_with_what_it_holds(tmp_path: Path) -> None:
+def test_a_log_another_program_turned_on_is_turned_off_with_what_it_holds(
+    tmp_path: Path, monkeypatch
+) -> None:
     """Talkies keeps no write-ahead log, where a deleted word would stay until SQLite empties it.
     Once turned on, by a tool that opened the history, one stays on."""
 
@@ -217,7 +219,16 @@ def test_a_log_another_program_turned_on_is_turned_off_with_what_it_holds(tmp_pa
     tool = sqlite3.connect(store.database)
     assert tool.execute("PRAGMA journal_mode = WAL").fetchone() == ("wal",)
     rows = [_save(store, item, count=700) for item in range(1, 4)]
-    TranscriptStore(store.database)  # the tool has it open: it stays on, and Talkies starts
+    tool.execute("BEGIN")  # and it reads: it stays on, and Talkies starts without waiting for it
+    tool.execute("SELECT count(*) FROM transcripts").fetchone()
+    waits, connect = [], sqlite3.connect
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            sqlite3, "connect", lambda *a, **kw: waits.append(kw["timeout"]) or connect(*a, **kw)
+        )
+        TranscriptStore(store.database)
+    assert waits[0] == 0
+    tool.rollback()
     assert tool.execute("PRAGMA journal_mode").fetchone() == ("wal",)
     tool.close()
     gc.collect()  # Talkies was started again

@@ -95,10 +95,13 @@ class TranscriptStore:
         self.database = database or state_dir() / "history.sqlite3"
         self.database.parent.mkdir(parents=True, exist_ok=True)
         # Talkies keeps no write-ahead log. A tool that opened the history may have turned one on:
-        # that lasts, and holds what is deleted until SQLite next empties it. Turned off again, or
-        # at the next start if that tool has the history open now.
-        with contextlib.suppress(sqlite3.OperationalError):
-            self._connect().execute("PRAGMA journal_mode = DELETE")
+        # that lasts, and holds what is deleted until SQLite next empties it. Turned off again; if
+        # another program has the history open now, that is left for the next start, unwaited for.
+        with (
+            contextlib.suppress(sqlite3.OperationalError),
+            contextlib.closing(sqlite3.connect(self.database, timeout=0)) as connection,
+        ):
+            connection.execute("PRAGMA journal_mode = DELETE")
         with self._connect() as connection:
             # All of it or none of it: a crash part way leaves the database as it was.
             connection.execute("BEGIN IMMEDIATE")

@@ -1312,10 +1312,11 @@ class TalkiesService:
         return not busy and not warming
 
     def _nothing_under_way(self) -> bool:
-        """Nothing is being recorded, transcribed, pasted, edited, written up or told apart."""
+        """Nothing is being recorded, transcribed, saved, pasted, edited, written up or told
+        apart, and no call is on, recorded or not."""
 
         others = self._writing_up or self._separating or self.files.busy
-        return self.idle and self._model_idle() and not others
+        return self.idle and self._model_idle() and not (others or self.meeting_watcher.sensing)
 
     def _close_retired(self) -> None:
         """Let go of replaced transcribers (v2 holds about 2 GB on the GPU) once they are idle:

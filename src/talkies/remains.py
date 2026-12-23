@@ -5,7 +5,8 @@ needs the room. They are cleared once, by writing the file anew without them. SQ
 one change (VACUUM): broken off by a recording, a crash or a power cut, the history is as it was.
 
 Nobody else can use the history meanwhile, so it waits until Talkies has had nothing to do for a
-while and gives up as soon as it has, to try again another day.
+while, on mains power, and gives up as soon as it has, to try again another day. It says nothing to
+the user either way: a line in the log.
 """
 
 from __future__ import annotations
@@ -15,26 +16,36 @@ import threading
 import time
 from collections.abc import Callable
 
+from .power import on_mains
 from .store import TranscriptStore
 
 LOG = logging.getLogger(__name__)
 
-QUIET_SECONDS = 300.0  # nothing recorded, transcribed or written up for this long
-AGAIN_SECONDS = 3600.0  # between looks at whether it is another day
+# Nothing recorded, transcribed or written up and no call for this long, also after the start.
+QUIET_SECONDS = 600.0
+AGAIN_SECONDS = 600.0  # between looks at whether it is plugged in, or another day
 
 
 class Remains:
-    def __init__(self, store: TranscriptStore, *, idle: Callable[[], bool]) -> None:
+    def __init__(
+        self,
+        store: TranscriptStore,
+        *,
+        idle: Callable[[], bool],
+        mains: Callable[[], bool] = on_mains,
+    ) -> None:
         self.store = store
-        self.idle = idle
+        self.idle = idle  # asked on the service's loop and often: it reads no file
+        self.mains = mains
         self._quiet_since = time.monotonic()
         self._next = float("-inf")
         self._ended = False
         self._thread: threading.Thread | None = None
 
     def tick(self) -> None:
-        """Now and then, from the service's loop: it only looks at the clock here, and a thread
-        of its own does the work."""
+        """Now and then, from the service's loop, which also takes the shortcuts' requests: it
+        only looks at the clock and at what the service is doing, and starts a thread. No file
+        and no database is opened here."""
 
         if self._ended or not self.store.has_remains:
             return
@@ -49,6 +60,8 @@ class Remains:
         self._thread.start()
 
     def _clear(self) -> None:
+        if not self.mains():
+            return  # looked at again in a while, not another day
         began = time.monotonic()
         try:
             given_up = self.store.clear_remains(lambda: self._ended or not self.idle())

@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import builtins
+import contextlib
+import io
+import os
 import re
 import resource
 import shutil
@@ -16,6 +20,7 @@ from pathlib import Path
 
 import pytest
 from test_deleted_words import _delete, _marks, _of, _save, sqlite_as_most_build_it  # noqa: F401
+from test_service import service
 
 from talkies import remains
 from talkies import store as store_module
@@ -69,7 +74,7 @@ def test_it_is_cleared_once_and_everything_else_stays(old: Path, monkeypatch) ->
     before = _rows(old)
     assert store.has_remains and _deleted(store)
 
-    job = Remains(store, idle=lambda: True)
+    job = Remains(store, idle=lambda: True, mains=lambda: True)
     job.tick()
     assert job.wait(30)
 
@@ -93,18 +98,71 @@ def test_it_waits_until_nothing_has_been_under_way_for_a_while(old: Path, monkey
     monkeypatch.setattr(remains.time, "monotonic", lambda: clock[0])
     store = TranscriptStore(old)
     monkeypatch.setattr(store, "clear_remains", lambda _stop: asked.append(clock[0]) or "no room")
-    job = Remains(store, idle=lambda: idle[0])
-    for second in range(0, 500, 10):  # a dictation at 200 s
-        clock[0], idle[0] = 1000.0 + second, second != 200
+    job = Remains(store, idle=lambda: idle[0], mains=lambda: True)
+    for second in range(0, 1100, 10):  # a dictation at 500 s: nor in the minutes after the start
+        clock[0], idle[0] = 1000.0 + second, second != 500
         job.tick()
         assert job.wait(30)
     assert not asked
-    clock[0] = 1000.0 + 500
+    clock[0] = 1000.0 + 1100
     job.tick()
-    assert job.wait(30) and asked == [1500.0]
+    assert job.wait(30) and asked == [2100.0]
     clock[0] += 60  # given up: not again at once
     job.tick()
     assert job.wait(30) and len(asked) == 1
+
+
+def test_on_a_battery_it_waits_for_the_charger_not_for_another_day(old: Path, monkeypatch) -> None:
+    clock, mains = [1000.0], [False]
+    monkeypatch.setattr(remains.time, "monotonic", lambda: clock[0])
+    store = TranscriptStore(old)
+    job = Remains(store, idle=lambda: True, mains=lambda: mains[0])
+    clock[0] += 600
+    job.tick()
+    assert job.wait(30) and store.has_remains and _deleted(store)
+    clock[0], mains[0] = clock[0] + 600, True
+    job.tick()
+    assert job.wait(30) and not store.has_remains and not _deleted(store)
+
+
+def test_on_the_services_loop_it_opens_no_file_and_no_database(tmp_path: Path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    clock, started = [time.monotonic()], []
+    instance.store.has_remains = True
+
+    class Thread:
+        def __init__(self, **said: object) -> None:
+            started.append(said["name"])
+
+        def start(self) -> None:
+            pass
+
+        def join(self, _timeout: float | None = None) -> None:
+            pass
+
+        def is_alive(self) -> bool:
+            return False
+
+    def opened(*args: object, **_kwargs: object) -> None:
+        raise AssertionError(f"opened on the loop: {args}")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(remains.threading, "Thread", Thread)
+        patch.setattr(remains.time, "monotonic", lambda: clock[0])
+        for owner, name in (
+            (sqlite3, "connect"),
+            (subprocess, "Popen"),
+            (builtins, "open"),
+            (io, "open"),
+            *((os, name) for name in ("open", "stat", "listdir", "scandir")),
+        ):
+            patch.setattr(owner, name, opened)
+        for _ in range(3):  # too soon, due, begun
+            instance.remains.tick()
+            clock[0] += remains.QUIET_SECONDS + 1
+        patch.setattr(instance, "active", object())
+        instance.remains.tick()
+    assert started == ["talkies-remains"] * 2
 
 
 def test_the_services_loop_never_waits_for_it(old: Path, monkeypatch) -> None:
@@ -119,7 +177,7 @@ def test_the_services_loop_never_waits_for_it(old: Path, monkeypatch) -> None:
         return ""
 
     monkeypatch.setattr(store, "clear_remains", held)
-    job = Remains(store, idle=lambda: True)
+    job = Remains(store, idle=lambda: True, mains=lambda: True)
     job.tick()
     assert began.wait(20) and not job.wait(0)
     job._next = float("-inf")
@@ -275,8 +333,6 @@ def _size(path: Path) -> int:
 
 
 def test_it_is_for_when_nothing_at_all_is_under_way(tmp_path: Path, monkeypatch) -> None:
-    from test_service import service
-
     instance = service(tmp_path, monkeypatch)
     assert instance.remains.idle()
     for busy in ("_writing_up", "_separating", "_retrying"):
@@ -285,8 +341,37 @@ def test_it_is_for_when_nothing_at_all_is_under_way(tmp_path: Path, monkeypatch)
         getattr(instance, busy).clear()
     with instance._operation_lock:
         assert not instance.remains.idle()
+    instance._finishing.append(object())  # stopped, and not saved yet
+    assert not instance.remains.idle()
+    instance._finishing.clear()
+    instance.meeting_watcher.current = object()  # a call, recorded or not
+    assert not instance.remains.idle()
+    instance.meeting_watcher.current = None
+    assert instance.remains.idle()
     monkeypatch.setattr(instance, "active", object())
     assert not instance.remains.idle()
+
+
+def test_a_dictation_that_can_never_be_saved_is_kept_as_its_recording(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Should the history stay locked for longer than a dictation waits for it. History comes
+    before the pasting, so nothing is pasted then; the next start brings the recording back."""
+
+    instance = service(tmp_path, monkeypatch)
+    monkeypatch.setattr(instance.store, "_waits", 0.1)
+    assert instance.handle({"command": "start"})["ok"]
+    holding = sqlite3.connect(instance.store.database)
+    holding.execute("BEGIN EXCLUSIVE")
+    with contextlib.suppress(sqlite3.OperationalError):
+        assert not instance.handle({"command": "stop"})["ok"]
+    holding.rollback()
+    holding.close()
+    assert instance.injector.value == "" and not instance.store.recent(5)
+    assert instance.recorder.path.is_file()
+
+    [kept] = service(tmp_path, monkeypatch).store.recent(5)
+    assert kept["status"] == "failed" and kept["audio_path"] == str(instance.recorder.path)
 
 
 def test_the_words_of_the_rows_are_all_that_is_left(old: Path) -> None:
