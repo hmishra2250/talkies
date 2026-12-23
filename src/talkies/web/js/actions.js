@@ -22,6 +22,8 @@ async function openItem(id, at = null) {
     }
   }
   S.sel = id;
+  const opened = S.hist.items.find((item) => item.id === id);
+  if (opened) wentToItem(opened);
   S.arriving = S.page === "history" ? "" : S.page;
   go("history");
 }

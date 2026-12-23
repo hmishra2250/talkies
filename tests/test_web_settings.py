@@ -287,8 +287,9 @@ return { first, again: nodes.page.innerHTML.includes('data-row="never_send"'),
   kept: Object.fromEntries(H.kept) };
 """,
     )
-    assert left == {"first": "general", "again": True, "kept": {"talkies.pane": "privacy"}}
-    monkeypatch.setenv("HARNESS_KEPT", json.dumps(left["kept"]))
+    kept = {"talkies.pane": left["kept"]["talkies.pane"]}  # and no other of the page's own
+    assert (left["first"], left["again"], kept) == ("general", True, {"talkies.pane": "privacy"})
+    monkeypatch.setenv("HARNESS_KEPT", json.dumps(kept))
     assert run_page(tmp_path, "return S.set.pane;") == "privacy"
     monkeypatch.setenv("HARNESS_KEPT", '{"talkies.pane": "gone"}')
     assert run_page(tmp_path, "return S.set.pane;") == "general"

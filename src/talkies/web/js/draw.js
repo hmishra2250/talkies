@@ -42,7 +42,7 @@ function sameControl(root, el) {
 
 // Whether a field in ``el`` has the focus and the new drawing has nothing else to say about it.
 function typingIn(el, html) {
-  const field = document.activeElement;
+  const field = heldFocus?.at || document.activeElement; // the palette borrows the cursor for a moment
   if (field === submitted || !typesText(field) || !el.contains?.(field)) return false;
   const next = document.createElement("template");
   next.innerHTML = html;

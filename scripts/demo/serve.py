@@ -327,6 +327,15 @@ def quiet() -> None:
 
     socket.socket.connect = local_only
 
+    # What the window's commands (⌘K) ask for: it neither listens, nor shows the live panel of
+    # the Talkies in the menu bar.
+    daemon.toggle_live_panel = lambda *_args: {"ok": True}
+
+    def deaf(self, *_args, **_kwargs):
+        raise RuntimeError("The demo doesn't listen")
+
+    daemon.TalkiesService._start_recorder = deaf
+
 
 def main() -> None:
     parser = argparse.ArgumentParser(

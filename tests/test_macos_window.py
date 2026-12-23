@@ -246,3 +246,30 @@ def test_the_pages_errors_reach_the_windows_log() -> None:
     source = macos_window._source().decode()
     assert "unhandledrejection" in source and "postMessage({ log:" in source
     assert 'NSLog("Talkies window page: %@"' in source
+
+
+def test_the_menus_ask_for_the_page_s_own_commands_on_the_keys_it_shows(tmp_path) -> None:
+    import re
+
+    from test_web_app import run_page
+
+    source = macos_window._source().decode()
+    known = run_page(
+        tmp_path,
+        "return Object.fromEntries(allCommands().map((one) => [one.id, one.keys || []]));",
+        search="?shell=native",
+    )
+    buttons = re.findall(
+        r'bridge\.command\("([^"]+)"\) \}\s*\.keyboardShortcut\("(.)"(, modifiers: [^)]*)?\)',
+        source,
+    )
+    assert len(buttons) == 7
+    for command, key, modifiers in buttons:
+        assert f"mod+{'shift+' if 'shift' in modifiers else ''}{key}" in known[command]
+    # The pages in the sidebar's order, and one key each in the whole window.
+    pages = re.findall(r'Section\(id: "(\w+)", title: "([^"]+)"', source)
+    for number, (page, _title) in enumerate(pages[:-1], start=1):
+        assert known[f"page {page}"] == [f"mod+{number}"]
+    assert known["page settings"] == ["mod+,"]
+    every = re.findall(r'keyboardShortcut\("(.)"', source)
+    assert len(every) == len(set(every))

@@ -112,6 +112,12 @@ shows the year that has just ended. With fewer than 30 days of talking it is **Y
 
 ### By keyboard, and with bigger text
 
+⌘K (Ctrl+K on Ubuntu) opens one field over any page. Type what you want to do, a setting's name, or
+words you said: ↑ and ↓ choose, Return does it, Esc closes it and puts the cursor back. With a model
+that writes your notes, its last row asks your meetings. In Talkies' own window ⌘1 to ⌘8 open the
+pages, ⌘, the settings, ⌘F searches the page and ⌘[ goes back; a browser keeps those keys for
+itself. `?` shows them all.
+
 A page can be drawn again while you use it, as a dictation arrives or a recording begins. The field
 you are typing or dictating in stays as it is until you leave it, and elsewhere the keyboard stays
 where it was.

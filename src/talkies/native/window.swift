@@ -192,6 +192,7 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
     @Published var gradient = "rich"
     @Published var back = false
     @Published var toast: Toast?
+    @Published var aside = false  // the palette or the sheet of keys is over the page
     @Published private(set) var textSize = TextSize.kept()
     let web: WKWebView
     var base = URL(string: "http://127.0.0.1:8765/")!
@@ -244,6 +245,7 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
     // used before can be another program's once it stops, and must not show under this window.
     func load() {
         ready = false
+        aside = false
         pending = nil  // this load shows `page`, the last one asked for
         loads += 1
         let attempt = loads
@@ -384,6 +386,17 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
             if !text.isEmpty { show(Toast(text: text, error: tone == "error")) }
             return
         }
+        // The palette (⌘K) opened or closed; or ⌘F, on a page whose search is in the toolbar.
+        if let aside = body["aside"] as? Bool {
+            self.aside = aside
+            if !aside, body["taken"] as? Bool != true { giveBack() }
+            lent = nil
+            return
+        }
+        if body["find"] as? Bool == true {
+            focusSearch()
+            return
+        }
         if !ready { tellFolded() }
         ready = true
         if let wanted = pending {
@@ -451,6 +464,46 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
         panel.beginSheetModal(for: window) { answer in
             completionHandler(answer == .OK ? panel.urls : nil)
         }
+    }
+
+    // A page from the menus. While the page is loading, it is where it will open.
+    func open(_ section: Section) {
+        if ready { command("page \(section.id)") } else { go(section.id) }
+    }
+
+    // A menu's command, by its name in the page's own table (web/js/commands.js), which the
+    // palette and the keys go by too. The page gets the keyboard with it.
+    func command(_ id: String) {
+        guard ready else { return }
+        if let window = web.window, window.firstResponder !== web {
+            if let editor = window.firstResponder as? NSTextView, editor.isFieldEditor,
+                let field = editor.delegate as? NSTextField
+            {
+                lent = (field, editor.selectedRange())
+            }
+            window.makeFirstResponder(web)
+        }
+        web.evaluateJavaScript("typeof talkiesCommand === 'function' && talkiesCommand('\(id)')")
+    }
+
+    // The toolbar's field the palette was opened from, and where the cursor was in it.
+    private var lent: (field: NSTextField, range: NSRange)?
+
+    private func giveBack() {
+        guard let lent, let window = lent.field.window else { return }
+        window.makeFirstResponder(lent.field)
+        lent.field.currentEditor()?.selectedRange = lent.range
+    }
+
+    private func focusSearch() {
+        guard let window = web.window, let top = window.contentView?.superview else { return }
+        func field(in view: NSView) -> NSTextField? {
+            if let field = view as? NSTextField, field.isEditable, !field.isHidden { return field }
+            for child in view.subviews { if let found = field(in: child) { return found } }
+            return nil
+        }
+        // The window's only text field of its own: every other is in the page.
+        if let search = field(in: top) { window.makeFirstResponder(search) }
     }
 
     // Back from an item opened as its own page in a narrow window.
@@ -900,6 +953,7 @@ struct RootView: View {
             .padding(.bottom, SidebarMetrics.bottom)
             .frame(maxHeight: .infinity, alignment: .top)
             .ignoresSafeArea(.container, edges: .vertical)
+            .opacity(bridge.aside ? asideOpacity : 1)
             .navigationSplitViewColumnWidth(min: side, ideal: side, max: max(280, side))
         } detail: {
             PageView(web: bridge.web)
@@ -908,7 +962,8 @@ struct RootView: View {
                 .toolbar {
                     PageToolbar(
                         title: bridge.title, subtitle: bridge.subtitle, tools: bridge.tools,
-                        folded: columns == .detailOnly, back: bridge.back, goBack: bridge.goBack)
+                        folded: columns == .detailOnly, back: bridge.back, aside: bridge.aside,
+                        goBack: bridge.goBack)
                 }
         }
         .modifier(GlassWindow())
@@ -932,12 +987,16 @@ struct RootView: View {
     }
 }
 
+// While the palette is over the page, the window's own parts step back as the page does (app.css).
+let asideOpacity = 0.32
+
 struct PageToolbar: ToolbarContent {
     let title: String
     let subtitle: String
     let tools: Tools
     let folded: Bool
     let back: Bool
+    let aside: Bool
     let goBack: () -> Void
 
     var body: some ToolbarContent {
@@ -947,12 +1006,12 @@ struct PageToolbar: ToolbarContent {
                 Button(action: goBack) { Image(systemName: "chevron.backward") }
                     .help("Back")
                     .accessibilityLabel("Back")
-                    .keyboardShortcut("[", modifiers: .command)
             }
         }
         // The title is type on the field, not a control: no glass behind it (macOS 26). With the
         // sidebar showing it starts on K1, 28 in from the sidebar's edge.
         let heading = ToolbarTitle(title: title, subtitle: subtitle)
+            .opacity(aside ? asideOpacity : 1)
             .padding(.leading, folded ? 0 : SidebarMetrics.titleInset)
         if #available(macOS 26, *) {
             ToolbarItem(placement: .navigation) { heading }.sharedBackgroundVisibility(.hidden)
@@ -962,10 +1021,10 @@ struct PageToolbar: ToolbarContent {
         }
         if !tools.kind.isEmpty {
             if #available(macOS 26, *) {
-                ToolbarItem(placement: .automatic) { PageTools(tools: tools, folded: folded) }
+                ToolbarItem(placement: .automatic) { PageTools(tools: tools, folded: folded, aside: aside) }
                     .sharedBackgroundVisibility(.hidden)
             } else {
-                ToolbarItem(placement: .automatic) { PageTools(tools: tools, folded: folded) }
+                ToolbarItem(placement: .automatic) { PageTools(tools: tools, folded: folded, aside: aside) }
             }
         }
     }
@@ -976,6 +1035,7 @@ struct PageToolbar: ToolbarContent {
 struct PageTools: View {
     let tools: Tools
     let folded: Bool
+    let aside: Bool
 
     var body: some View {
         HStack(spacing: 8) {
@@ -989,6 +1049,7 @@ struct PageTools: View {
             }
         }
         .padding(.trailing, SidebarMetrics.trailingInset)
+        .opacity(aside ? asideOpacity : 1)
         .fixedSize()
     }
 }
@@ -1118,7 +1179,40 @@ struct TalkiesWindowApp: App {
         .defaultSize(width: 1120, height: 720)
         .windowToolbarStyle(.unified)
         .commands {
-            CommandGroup(replacing: .newItem) {}
+            // The page answers these keys itself while it has the keyboard; from here they work
+            // with the cursor in the toolbar's search too, and can be found by reading the menus.
+            CommandGroup(replacing: .newItem) {
+                Button("New Voice Note") { bridge.command("note") }
+                    .keyboardShortcut("n")
+                Button("Record a Meeting") { bridge.command("meeting") }
+                    .keyboardShortcut("m", modifiers: [.command, .shift])
+                Button("Transcribe a File…") { bridge.command("file") }
+                    .keyboardShortcut("o")
+            }
+            CommandGroup(replacing: .appSettings) {
+                Button("Settings…") { bridge.open(settingsSection) }
+                    .keyboardShortcut(",")
+            }
+            CommandGroup(after: .pasteboard) {
+                Divider()
+                Button("Find…") { bridge.command("find") }
+                    .keyboardShortcut("f")
+            }
+            CommandMenu("Go") {
+                Button("Find a Command…") { bridge.command("palette") }
+                    .keyboardShortcut("k")
+                Button("Back") { bridge.command("back") }
+                    .keyboardShortcut("[")
+                Divider()
+                ForEach(Array(mainSections.enumerated()), id: \.element.id) { index, section in
+                    Button(section.title) { bridge.open(section) }
+                        .keyboardShortcut(KeyEquivalent(Character(String(index + 1))))
+                }
+            }
+            CommandGroup(replacing: .help) {
+                Button("Keyboard Shortcuts") { bridge.command("keys") }
+                    .keyboardShortcut("/")
+            }
             CommandGroup(after: .toolbar) {
                 Button("Bigger Text") { bridge.resizeText(by: 1) }
                     .keyboardShortcut("+", modifiers: .command)

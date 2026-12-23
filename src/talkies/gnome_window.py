@@ -607,6 +607,7 @@ class Bridge:
     # What the page may add for its own sub-pages and preferences (see receive()).
     title: str | None = None
     subtitle: str | None = None
+    aside: bool = False  # the palette or the sheet of keys is over the page
     back: bool = False
     gradient: str = "rich"
     started: bool = False
@@ -635,7 +636,7 @@ class Bridge:
 
     def load(self) -> None:
         self.started = True
-        self.ready = False
+        self.ready = self.aside = False
         # This load shows self.page, the last page asked for: a page queued for an earlier
         # load must not be replayed over it once the new page says it's ready.
         self.pending = None
@@ -668,6 +669,15 @@ class Bridge:
             return
         self.run(f"typeof go === 'function' && go({json.dumps(key)})")
 
+    def command(self, name: str) -> None:
+        """One of the page's commands (COMMAND_KEYS). While the page is loading only a page can be
+        asked for: it opens there."""
+
+        if self.ready:
+            self.run(f"typeof talkiesCommand === 'function' && talkiesCommand({json.dumps(name)})")
+        elif name.startswith("page "):
+            self.go(name.removeprefix("page "))
+
     def receive(self, body: object) -> None:
         """A message from the page: ``{page, counts, status}``, and optionally ``title``,
         ``subtitle`` and ``back`` (a sub-page such as a transcript's detail, with Back),
@@ -679,6 +689,11 @@ class Bridge:
         # page again with the key the new daemon wrote.
         if body.get("reload") is True:
             self.load()
+            return
+        # So does the palette's opening and closing ({aside}).
+        if "aside" in body:
+            self.aside = body.get("aside") is True
+            self.changed()
             return
         # A toast arrives on its own ({toast}, as window.swift reads it): it says nothing about
         # the page, so its absent title and back must not reset the sub-page's heading.
@@ -738,6 +753,24 @@ def _text(value: object) -> str | None:
 
 UNSAVED_WORK = "typeof hasUnsavedWork === 'function' && hasUnsavedWork()"
 GO_BACK = "typeof goBack === 'function' && goBack()"
+
+# The window's keys, by the names of the page's own table (web/js/commands.js), which the palette
+# and the sheet of keyboard shortcuts go by too. GTK hears a key before the page does.
+COMMAND_KEYS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+    ("find-command", "palette", ("<Control>k",)),
+    ("search", "find", ("<Control>f",)),
+    ("go-back", "back", ("<Control>bracketleft", "<Alt>Left")),
+    ("new-note", "note", ("<Control>n",)),
+    ("record-meeting", "meeting", ("<Control><Shift>m",)),
+    ("open-file", "file", ("<Control>o",)),
+    ("preferences", "page settings", ("<Control>comma",)),
+    ("shortcuts", "keys", ("<Control>question", "<Control>slash")),
+    *(
+        (f"page-{number}", f"page {key}", (f"<Control>{number}",))
+        for number, (key, _title, _icon) in enumerate(SECTIONS, start=1)
+    ),
+)
+ASIDE_OPACITY = 0.32  # the window's own parts, while the palette is over the page (app.css)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -1334,8 +1367,18 @@ def _application():  # noqa: C901 - the window is one piece of UI
                 action.connect("activate", handler)
                 self.add_action(action)
                 app.set_accels_for_action(f"win.{name}", keys)
+            for name, command, keys in COMMAND_KEYS:
+                action = Gio.SimpleAction.new(name, None)
+                action.connect("activate", self.on_command, command)
+                self.add_action(action)
+                app.set_accels_for_action(f"win.{name}", list(keys))
             self.restyle()
             self.refresh()
+
+        def on_command(self, _action, _parameter, command: str) -> None:
+            self.split.set_show_content(True)  # a narrow window may be showing its sidebar
+            self.web.grab_focus()  # its field takes what is typed next
+            self.bridge.command(command)
 
         # -- building
 
@@ -1344,6 +1387,10 @@ def _application():  # noqa: C901 - the window is one piece of UI
             name = Gtk.Label(label="Talkies", css_classes=["app-title"])
             header.pack_start(name)
             menu = Gio.Menu()
+            finding = Gio.Menu()
+            finding.append("Find a Command", "win.find-command")
+            finding.append("Keyboard Shortcuts", "win.shortcuts")
+            menu.append_section(None, finding)
             menu.append("Bigger Text", "win.bigger-text")
             menu.append("Smaller Text", "win.smaller-text")
             menu.append("Normal Text Size", "win.text-size")
@@ -1412,6 +1459,7 @@ def _application():  # noqa: C901 - the window is one piece of UI
             self.back_button.connect("clicked", lambda *_: self.bridge.run(GO_BACK))
             header.pack_start(self.sidebar_button)
             header.pack_start(self.back_button)
+            self.header = header
             view = Adw.ToolbarView(content=self.web)
             view.add_top_bar(header)
             self.content = Adw.NavigationPage(title="Home", tag="content", child=view)
@@ -1422,6 +1470,9 @@ def _application():  # noqa: C901 - the window is one piece of UI
         def refresh(self) -> None:
             bridge = self.bridge
             title, subtitle = bridge.heading()
+            opacity = ASIDE_OPACITY if bridge.aside else 1.0
+            for part in (self.split.get_sidebar(), self.header):
+                part.set_opacity(opacity)
             self.heading.set_title(title)
             self.heading.set_subtitle(subtitle)
             self.content.set_title(title)
