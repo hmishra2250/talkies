@@ -14,6 +14,7 @@ The full reference behind the [README](../README.md). Each section stands on its
 - [Coming from another app](#coming-from-another-app)
 - [Cancel, undo and corrections](#cancel-undo-and-corrections)
 - [Hindi and Hinglish](#hindi-and-hinglish)
+- [Transcribe again](#transcribe-again)
 - [Compare models and benchmark your voice](#compare-models-and-benchmark-your-voice)
 - [Meetings](#meetings)
 - [macOS](#macos)
@@ -141,11 +142,12 @@ transcribed, and Talkies records. The texts are finished one after another and p
 order you spoke them, each into the app in front when it is ready. While you speak the pill shows
 your recording; if an earlier one fails (its audio is in History), or words of it may be missing,
 it says so for a moment.
-Everything else (Command Mode, transforms, Undo, **Transcribe again**, a change in Settings) has to
-wait until the last one is done: until then Talkies says it is busy. A change that only keeps more
-on your computer never waits: **Never send anything** on, or editing and meeting notes no longer by
-Claude Code or Codex. It counts for the words being finished too, if they haven't left yet; what is
-being sent is stopped.
+Everything else (Command Mode, transforms, Undo, a change in Settings) has to wait until the last
+one is done: until then Talkies says it is busy. **Transcribe again** and a file you added wait by
+themselves: they let your dictations go first, and go on when the last one is pasted. A change that
+only keeps more on your computer never waits: **Never send anything** on, or editing and meeting
+notes no longer by Claude Code or Codex. It counts for the words being finished too, if they
+haven't left yet; what is being sent is stopped.
 
 On Linux, a text that is ready while you hold the talk key is pasted when you let go, if that key
 is a modifier such as Right Ctrl: pasting presses Ctrl+V, which the held key would change.
@@ -161,6 +163,69 @@ all on a standard Ubuntu desktop); without them Talkies uses a plainer Tk pill, 
 to move it (a click on its Stop or Undo still clicks): later pills on that screen come back to the
 same spot, after a restart or a change of resolution too. Double-click the pill, or use
 Settings › Pill › Reset, to put it back in its own place.
+
+### Where your words go
+
+A dictation is pasted where the keyboard is when it is ready, even if you moved while it was
+being transcribed. **Settings › Where your words go › If you move while it's transcribing**
+changes that (`behavior.paste_where`):
+
+- **Paste where I am now** (`"follow"`, the default).
+- **Ask me where** (`"ask"`): Talkies pastes only while the keyboard is still in the field you
+  started in. Otherwise nothing is pasted or put on the clipboard, and the pill shows the first
+  words with **Paste here** and **Go back and paste**. Leave it, or press Esc on macOS, and the
+  words are in History. The app you are in gets that Esc too. The pill goes after a minute, or
+  when you start another recording.
+- **Go back and paste** (`"return"`): Talkies brings the app and field you started in back to
+  the front, checks that it is there, and pastes. When it can't check, it asks as above. Whatever
+  you type as it goes back lands in that field too.
+
+Talkies compares the app, its window, the field and what the field is called, as the desktop's
+accessibility shows them, and in a terminal also the tmux pane. Two tabs of one app count as moved
+when they can be told apart. When they can't, the pill says "Couldn't check the field" and asks:
+it never takes that for a match, so an app that shows no fields to accessibility asks every time.
+Moving the cursor inside the field isn't leaving it. "Press enter" follows the same check: with
+either of the last two, Return is pressed only in the field you started in, and a dictation you
+place from the pill is never sent. On Wayland an app can't be brought to the front, so only
+**Paste here** is offered there. The plain pill used where GTK is missing has room for **Paste
+here** alone.
+
+If you begin another dictation in a second app while the first is still being transcribed, the
+first one's words never go into that second app, whichever of the three you chose. While you are
+there they are left on the clipboard and in History, and the pill says "Copied, not pasted". If
+you are anywhere else when they are ready, they go where you chose.
+
+When the words can't be pasted, Talkies says so instead of calling them pasted, and they are in
+History:
+
+- On a Mac without the Accessibility permission they are left on the clipboard as well.
+- While a Mac's screen is locked, nothing is pasted and the clipboard stays as it was.
+- On Linux with X11, when no app asks for the text after the paste key, the pill says "Couldn't
+  paste" and the words stay on the clipboard, unless you copied something else just then, which
+  stays instead. Plain xterm does this: it has no Ctrl+Shift+V unless you give it one. Talkies
+  can only tell when it puts your clipboard back afterwards.
+
+These are off until you turn them on:
+
+- **Fits your words around the cursor** (`behavior.fit_cursor`): in the middle of a sentence, a
+  dictation loses its capital and gains a space before it, and its full stop goes when the
+  sentence carries on after it. Only common words lose the capital: names and identifiers keep
+  theirs. The text either side of the cursor is read as it is pasted and isn't stored; where it
+  can't be read, in terminals and in Exact mode, nothing changes. History keeps the dictation as
+  it was.
+- **Keeps long dictations readable in coding agents** (`behavior.readable_terminals`): Claude Code
+  and Codex show a long paste as "[Pasted text]", which you can't check before sending. In a
+  terminal, a long dictation goes in as pieces of up to 700 characters, about a third of a second
+  apart. If the keyboard moves or something is copied between two pieces, the rest isn't pasted.
+- **Types in the app you name** (`behavior.voice_routing`): begin with "Type in Slack, ..." and
+  the rest goes to Slack, if it is open. Give your own names for apps in
+  `behavior.app_aliases`, for example `editor = Visual Studio Code, chat = Slack`. A name that no
+  open app has, or that two have, is typed as you said it. "Press enter" at the end doesn't press
+  Return in the app you named unless **Sends to the app you name too**
+  (`behavior.voice_routing_return`) is on, and never when the app wasn't found. Not on Wayland.
+
+In a terminal, line breaks go in as spaces unless Claude Code or Codex is what runs there: a shell
+takes a line break for Return.
 
 ### Which microphone
 
@@ -226,7 +291,10 @@ starts, and the music too if that is within 5 minutes.
   wrong, say "literal" first: "literal comma" is always the word.
 - End a dictation with "press enter" (or "hit return") to paste it and press Return, for example
   to send a chat message. "It closes when I press enter" and "the words press enter" are
-  sentences about the key: they are written, and nothing is sent.
+  sentences about the key: they are written, and nothing is sent. Where Talkies can read the
+  field, Return waits until your words are in it (up to a second and a half) and isn't pressed if
+  they don't appear. Where it can't, Return follows a short pause; under Xorg, only once an app
+  has asked for the text.
 - Now and then the speech model gives no words for what you said and hears only the "press enter",
   "never mind" or "delete that" after it. Then nothing is pressed, taken back or edited: the
   recording is kept in History, under **Needs retry**, even with "Keeps dictation audio" off.
@@ -522,8 +590,9 @@ while you speak works in every mode: the mode cleans your words, then the transf
 in place of the mode's own rewrite. A mode's own rewrite takes the place of
 [Rewrite by app](#rewrite-by-app), and Exact uses neither.
 
-History says which mode a dictation was made in when it wasn't Everyday, and **Transcribe again**
-uses that mode again, even if you have removed it since. Voice notes and meetings have no mode.
+History says which mode a dictation was made in when it wasn't Everyday, and
+[**Transcribe again**](#transcribe-again) starts on that mode, even if you have removed it since.
+Voice notes and meetings have no mode.
 
 Your own modes, and where the built-in ones apply, are in `config.toml`, one line each:
 
@@ -584,7 +653,9 @@ clipboard manager writing too), what is there isn't treated as the selection and
 When pasting, if something else is copied as Talkies puts its text on the clipboard, nothing is
 pasted (a paste could insert that copy instead). If the clipboard can't be read at all, nothing
 is pasted and the clipboard is left as it was (on Linux, also when the app holding it doesn't
-answer within 3 seconds). In both cases the text is in History.
+answer within 3 seconds). In both cases the text is in History. One gap remains: something you
+copy at the very moment Talkies takes the clipboard can be replaced by what was there before it.
+That happened in 2 of 340 trials on X11 that moved the keyboard and copied things at random.
 
 Talkies puts your clipboard back only when it can tell that what is there is still its own: the
 text it placed, or the text the copy keystroke left, with the same formats. Anything else stays,
@@ -723,6 +794,9 @@ its sound is kept or not as **Settings → Meetings** says for meetings.
   asks for at most 25 seconds of sound at once (12 where the model is slow), and for none from
   the moment you start to dictate until your words are pasted. While a meeting or voice note
   records, files take at most half of the time.
+- **One language.** A Whisper that is left to hear which language is spoken decides it once for a
+  file, where speech is first heard. In a file with two languages, the other may come out
+  translated or wrong.
 - **Limits.** A file can be 4 GB and six hours long. The whole file has to arrive before it is
   read, on a disk that keeps 1 GB free; the copy is deleted once its sound has been taken out
   (115 MB an hour). For a larger video, export only its sound first.
@@ -987,12 +1061,46 @@ English, are not run on a dictation with Devanagari in it, since a word said twi
 grammar in Hindi ("धीरे धीरे"). The Linux build is unit-tested; the measurements above are from
 a Mac.
 
+## Transcribe again
+
+A dictation or a voice note in History whose recording was kept has **Transcribe again**: Talkies
+hears the recording anew, with the speech model you use now. For a dictation, choose beside the
+button which mode it is written in; it starts on the one it was made in. This is how you get the
+exact words of a dictation that was tidied, or the tidy version of one made in Exact. Only the text
+in History changes (and the transcript in a voice note's file). Nothing is pasted, no key is
+pressed and no app is touched. Private and discarded items don't have the button.
+
+- **The text before is kept.** **Put it back** restores it, with its mode and your corrections, and
+  then the new one can be put back in turn. However many modes you try, the text kept is the one
+  from before the first try, or the last one you corrected yourself.
+- **Your own corrections** are replaced only after you confirm it on the page. If you correct or
+  discard the item while it is being transcribed, it stays as you left it. It also stays if its
+  recording is deleted meanwhile, because the time you keep dictations for is over.
+- **Rewrites run as when you dictate:** the mode's own, the one for the app, or the transform whose
+  shortcut you held, with the same check that the result is still what you said. The page says who
+  does it before you press the button, and the company your words go to if that is Claude Code or
+  Codex. With **Never send anything** on, nothing is sent.
+- **If the rewrite can't run,** or its result is held back, you get your words as spoken, and
+  History says why. If the text you have now is itself a rewrite, it stays, and **Use the words as
+  spoken** is a second button. If you cancel the rewrite, nothing changes.
+- **Dictation comes first.** The recording goes to the model in pieces of at most 25 seconds, and
+  none while you dictate, so the talk key records at once.
+- **One language,** as for [a file](#in-the-window), if a Whisper is left to hear which one you
+  speak. What is transcribed while you speak can change language as you do, so a long recording in
+  two languages may have been better the first time.
+
+A recording that failed has **Retry transcription** instead. An answer you gave to a coding agent
+can be transcribed again too, without a choice of mode and never rewritten; what the agent was
+given doesn't change.
+
 ## Compare models and benchmark your voice
 
 **Compare Models** in History runs a kept recording through another installed speech model
 (Parakeet v3, Whisper small.en, large-v3-turbo... whatever `talkies download-model` has fetched)
 and shows its text beside what was written, differences marked. **Use This Version** saves it;
-otherwise nothing changes. The second model loads beside the first, on its own thread, so
+otherwise nothing changes. The text before is kept with the item, and **Put it back** brings it
+back (for a dictation or a voice note, not a meeting). A text you corrected is replaced only after
+you confirm it. The second model loads beside the first, on its own thread, so
 dictation keeps working, and it is let go after a minute and a half unused.
 
 Corrected transcripts with retained audio can become benchmark pairs:
@@ -1678,7 +1786,10 @@ Useful defaults:
 | `behavior.spoken_code` | `false` | "Snake case user id", "dash dash force" and "src slash index dot ts" are written as `user_id`, `--force` and `src/index.ts` in dictations ([Spoken code](#spoken-code)). The Exact cleanup always does |
 | `behavior.spoken_numbers` | `true` | "Port eighty eighty" is written as port 8080 in dictations: versions, ports, line and issue numbers, model names and sizes ([Spoken code](#spoken-code)) |
 | `behavior.file_mentions` | `false` | "At file auth provider" is written as `@src/AuthProvider.tsx`, in projects whose names may be read ([Names from your projects](#names-from-your-projects)) |
-| `behavior.restore_clipboard`, `behavior.clipboard_restore_delay_ms` | `true`, `350` | Puts back what was on the clipboard after pasting, after this many milliseconds: every format it held (text with its formatting, an image, files), and not if you copied something else meanwhile. On Linux under Xorg, several formats at once need GTK 4 for the system Python (python3-gi, as Ubuntu has); without it the text alone goes back |
+| `behavior.paste_where` | `"follow"` | Where a dictation goes if you moved while it was transcribed: `"follow"` pastes where you are, `"ask"` only where you started and otherwise asks, `"return"` goes back there first ([Where your words go](#where-your-words-go)) |
+| `behavior.fit_cursor`, `behavior.readable_terminals` | `false` | Fits a dictation to the text around the cursor; pastes a long one into a terminal in readable pieces |
+| `behavior.voice_routing`, `behavior.voice_routing_return`, `behavior.app_aliases` | `false`, `false`, `""` | "Type in Slack, ..." goes to Slack; whether "press enter" at the end of one sends it there; your own names for apps |
+| `behavior.restore_clipboard`, `behavior.clipboard_restore_delay_ms` | `true`, `350` | Puts back what was on the clipboard after pasting, after this many milliseconds: every format it held (text with its formatting, an image, files), and not if you copied something else meanwhile. On Linux under Xorg, several formats at once need GTK 4 for the system Python (python3-gi, as Ubuntu has); without it the text alone goes back. A dictation passing through is marked for clipboard managers to leave out of their history, and on a Mac kept from your other devices; the marks are a convention, and an app that ignores them still sees it |
 | `behavior.keep_dictation_audio` | `true` | Keeps dictation audio for correction, replay, and benchmarks |
 | `behavior.dictation_audio_retention_days` | `14` | Prunes retained dictation audio after 14 days (not a failed or untranscribed one's); `0` for never. Settings says how many recordings a shorter time would delete the audio of, and waits for you; a number typed into `config.toml` doesn't: audio already older goes at the next `talkies restart` |
 | `behavior.keep_note_audio`, `behavior.keep_meeting_audio` | `true` | Keeps note and meeting audio; `false` keeps only the text |

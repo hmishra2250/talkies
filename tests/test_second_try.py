@@ -14,7 +14,7 @@ from test_heard import recorded
 from test_live import RATE, append, silence, tone, wav_header
 from test_service import FakeRecorder, FakeTranscriber, service
 
-from talkies import second_try, unheard, whole
+from talkies import again, second_try, unheard, whole
 from talkies.live import LiveTranscript
 
 PARAKEET = "parakeet-tdt-0.6b-v3"
@@ -347,12 +347,11 @@ def test_transcribing_again_changes_the_text_only_for_more_words(tmp_path, monke
     transcript_id = finished["transcript_id"]
     retry = {"command": "retry_transcript", "transcript_id": transcript_id}
 
+    said = list(states)
     engine.transcribe = lambda _path: ("fewer words", {"model": "p"})
     answer = instance.handle(retry)
-    assert (
-        not answer["ok"] and answer["error"] == "No more words were found. The text is unchanged."
-    )
-    assert states[-1]["message"] == "No more words"
+    assert answer["ok"] and answer["unchanged"] == again.NO_MORE_WORDS
+    assert states == said  # the window that asked says it, not the pill
     row = instance.store.get(transcript_id)
     assert row["text"] == finished["text"] and row["status"] == "pasted"
     assert json.loads(row["metadata_json"])["words_missing"]

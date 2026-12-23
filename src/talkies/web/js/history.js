@@ -65,6 +65,7 @@ function updateHistory() {
   const reading = same && document.activeElement?.matches?.(".at");
   detail.innerHTML = item ? detailCard(item) : "";
   updateChat(chatting);
+  loadAgain(item);
   // The pane fades in when it shows another item; a redraw of the same one leaves it as it was,
   // scrolled to where it was being read.
   const pane = same ? detail.querySelector(".det") : null;
@@ -222,10 +223,11 @@ function detailCard(item) {
   if (item.metadata?.transform) note += rewriteNote(item, busy);
   note += modeNote(item);
   if (item.metadata?.spoken_edit) note += spokenEditNote(item, busy);
+  note += earlierNote(item, busy);
   if (item.mode === "command" && item.metadata?.instruction) {
     note = `<p class="why">You said <b>“${esc(item.metadata.instruction)}”</b>${item.metadata.selection_chars ? ` to ${fmt(item.metadata.selection_chars)} selected characters` : ""}, and ${esc(item.metadata.model || "the local model")} wrote this.${item.metadata.guard ? ` It wasn’t pasted: ${heldReason(item.metadata.guard)}.` : uncheckedNote({ guessed: item.metadata.guessed, name: item.metadata.transform_name })}</p>`;
   }
-  note += missingNote(item, busy);
+  note += missingNote(item);
   // A meeting as said, line by line and by speaker, until the user edits its text.
   const segments = item.mode === "meeting" && !item.edited ? item.metadata?.segments || [] : [];
   const at = S.at?.id === item.id ? S.at : null;
@@ -244,7 +246,7 @@ function detailCard(item) {
     ${long && (!kept || localNotes()) ? writeUpRow(item.id, { privateOnly: kept }) : ""}
     ${long ? sendRow(item) : ""}
     ${long && !["failed", "cancelled"].includes(item.status) && item.text ? chatPanel({ transcript_id: item.id }) : ""}
-    ${long ? '<div style="height:16px"></div>' : ""}${player(item)}${compareCard(item)}
+    ${long ? '<div style="height:16px"></div>' : ""}${player(item)}${againRow(item, busy)}${compareCard(item)}
     ${folderRow([item.id], item.folder_id)}
     ${item.metadata?.model_notice ? `<p class="why">${esc(item.metadata.model_notice)}.</p>` : ""}
     <dl class="facts"><div><dt>Words</dt><dd>${fmt(item.words)}</dd></div><div><dt>Pace</dt><dd>${pace && pace < 400 ? `${pace} wpm` : "–"}</dd></div><div><dt>Length</dt><dd>${seconds ? fmtSeconds(seconds) : "–"}</dd></div><div><dt>Model</dt><dd class="model" title="${esc(model)}">${esc(modelName(model)).replace(/\S+/g, (word) => `<span>${word}</span>`)}</dd></div></dl>
@@ -280,17 +282,14 @@ function inputsEnded(item) {
 }
 
 // A dictation in which enough speech gave no words to say so (second_try.py, WORTH_SAYING), until
-// the user edits its text.
-function missingNote(item, busy) {
+// the user edits its text. Transcribe again is below, with the recording (againRow).
+function missingNote(item) {
   const seconds = item.metadata?.words_missing;
   if (item.mode !== "dictation" || item.edited || !(seconds > 0)) return "";
   const about = seconds < 1.5 ? "About a second" : `About ${Math.round(seconds)} seconds`;
   const held = item.metadata.send_held ? " That is why Return was not pressed after “press enter”." : "";
   const why = `${about} of speech gave no words, so some may be missing.${held}`;
-  if (!item.audio_path) return `<p class="why">${why} There is no recording to transcribe again.</p>`;
-  // Transcribed again it would be as spoken: not offered over a rewrite or an edit by voice.
-  if (rewritten(item) || item.metadata.spoken_edit) return `<p class="why">${why}</p>`;
-  return `<p class="why">${why}</p><div class="acts" style="margin:0 0 12px"><button type="button" class="btn" data-action="retry"${busy ? " disabled" : ""}>${busy ? "Transcribing…" : "Transcribe again"}</button></div>`;
+  return `<p class="why">${why}${item.audio_path ? "" : " There is no recording to transcribe again."}</p>`;
 }
 
 // Sound that never reached the file (shortfall.py): the words are those of the rest.
@@ -315,7 +314,7 @@ function rewriteNote(item, busy) {
   let buttons = again;
   if (t.fallback && t.guard) return heldCard(item, busy, again);
   if (t.fallback) {
-    what = `Pasted as spoken: ${esc(t.fallback.charAt(0).toLowerCase() + t.fallback.slice(1))}.`;
+    what = `${item.metadata.retried ? "Not rewritten" : "Pasted as spoken"}: ${esc(t.fallback.charAt(0).toLowerCase() + t.fallback.slice(1))}.`;
   } else if (t.undone) {
     what = `${t.kind === "polish" ? "Polished" : t.name ? `Rewritten by ${esc(t.name)}` : `Rewritten for ${app}`}, then put back as you said it.`;
   } else {
@@ -409,7 +408,7 @@ function compareCard(item) {
     const same = diff && !diff.changed;
     result = `<p class="note">${esc(c.model)} took ${c.seconds.toFixed(1)} s${c.loaded ? ", with loading" : ""}${same ? ", and heard the same words" : ""}.</p>
       <div class="txt" style="margin:0">${c.text ? (diff ? diff.html : esc(c.text)) : '<span class="dim">No speech</span>'}</div>
-      ${c.text && !same ? '<button type="button" class="btn pri" data-action="compare-use">Use this version</button>' : ""}`;
+      ${c.text && !same ? '<button type="button" class="btn pri" data-action="compare-use">Use this version</button>' : ""}${replaceCard(item, "compare-use")}`;
   }
   return `<div class="side-note"><p class="note">Transcribe this recording with another model, to compare. Nothing changes unless you choose it.</p>
     <div class="acts">${select}<button type="button" class="btn pri" data-action="compare-run"${c.busy ? " disabled" : ""}>${c.busy ? "Transcribing…" : "Transcribe"}</button><button type="button" class="btn" data-action="compare-close">Close</button></div>${result}</div>`;

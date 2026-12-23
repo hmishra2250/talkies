@@ -144,6 +144,7 @@ def test_every_state_carries_the_full_contract() -> None:
         "message",
         "detail",
         "action",
+        "second_action",
         "show_cancel",
         "auto_hide_ms",
         "started_at",

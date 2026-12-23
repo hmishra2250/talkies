@@ -38,6 +38,7 @@ GAP = 8  # the Mac's 6 pt
 MIN_WIDTH = 56  # Working: three dots
 MAX_WIDTH = 248  # results; the Mac's 200 pt
 WORDS_MAX_WIDTH = 392  # listening with the words so far; the Mac's 320 pt
+HELD_MAX_WIDTH = 564  # a held dictation with its two buttons; the Mac's 460 pt
 TEXT_PX = 14
 TEXT_WEIGHT = 600  # the label, as on the Mac
 QUIET_WEIGHT = 500  # the clock, Ctrl+Z and details
@@ -103,7 +104,7 @@ CONTROL_TEXT = {"undo_paste": "Ctrl+Z"}
 
 @dataclass(frozen=True, slots=True)
 class Part:
-    name: str  # mic, bars, dots, glyph, error, label, quiet, side, stop, chip
+    name: str  # mic, bars, dots, glyph, error, label, quiet, side, stop, chip, second
     x: int
     width: int
 
@@ -115,18 +116,22 @@ class Layout:
     label: str  # the label's text, cut to fit
     quiet: str  # the clock, Ctrl+Z or the detail ("" when not shown)
     control: Part | None  # what a click acts on
+    second: Part | None = None  # and a held pill's other chip
     side: Part | None = None  # the pause or resume button, before the stop button
 
     def part(self, name: str) -> Part | None:
         return next((part for part in self.parts if part.name == name), None)
 
     def hit(self, part: Part | None = None) -> tuple[int, int, int, int] | None:
-        """The control's hit area (x, y, w, h), or that of ``part`` (the side button): 28 px,
-        wider than the drawn control. Two round buttons' areas meet and don't overlap."""
+        """The control's hit area (x, y, w, h), or that of ``part`` (the side button, a held
+        pill's other chip): 28 px, wider than the drawn control. Two round buttons' areas meet
+        and don't overlap."""
 
         control = part or self.control
         if control is None:
             return None
+        if self.second is not None:  # two side by side: each only as wide as it is drawn
+            return control.x, (HEIGHT - HIT) // 2, control.width, HIT
         width = max(HIT, control.width + 8)
         left = max(0, control.x + control.width // 2 - width // 2)
         width = min(width, self.width - left)
@@ -169,6 +174,7 @@ def pill_layout(
     narrowest the words so far may be: the pill grows while they come, it doesn't twitch."""
 
     chip_text = content.control_text if content.control == "chip" else ""
+    held = content.shape == "held"
 
     def parts(detail: bool, label_width: int | None = None) -> list[tuple[str, int]]:
         found: list[tuple[str, int]] = []
@@ -193,6 +199,8 @@ def pill_layout(
             found.append(("stop", STOP))
         elif chip_text:
             found.append(("chip", math.ceil(measure_label(chip_text)) + 2 * CHIP_PAD))
+        if content.second:
+            found.append(("second", math.ceil(measure_label(content.second_text)) + 2 * CHIP_PAD))
         return found
 
     def row(found: list[tuple[str, int]]) -> Any:
@@ -205,11 +213,11 @@ def pill_layout(
             overhang=STOP_OVERHANG,
         )
 
-    limit = WORDS_MAX_WIDTH if content.partial else MAX_WIDTH
+    limit = HELD_MAX_WIDTH if held else WORDS_MAX_WIDTH if content.partial else MAX_WIDTH
     shows_detail = True
     found = parts(detail=True)
     laid = row(found)
-    if laid.width > limit and content.detail and not content.clock:
+    if laid.width > limit and content.detail and not content.clock and not held:
         shows_detail = False
         found = parts(detail=False)
         laid = row(found)
@@ -233,6 +241,7 @@ def pill_layout(
         label=label,
         quiet=shown_quiet,
         control=control,
+        second=next((part for part in placed if part.name == "second"), None),
         side=next((part for part in placed if part.name == "side"), None),
     )
 

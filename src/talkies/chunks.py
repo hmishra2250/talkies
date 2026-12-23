@@ -16,11 +16,14 @@ near the cut, the seam goes there.
 
 from __future__ import annotations
 
+import logging
 import math
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
+
+LOG = logging.getLogger(__name__)
 
 Chances = Callable[[Any], Any]  # as speech_chances
 
@@ -69,6 +72,85 @@ class Piece:
             self.start / SAMPLE_RATE < self.keep_from - 1e-9
             or self.end / SAMPLE_RATE > self.keep_to + 1e-9
         )
+
+
+def hear(
+    samples: Any,
+    recognise: Callable[[Any, bool], list[Result]],
+    timed: Callable[[], bool],
+    *,
+    careful: bool = False,
+    chances: Chances | None = None,
+) -> list[Result]:
+    """``samples`` of any length, heard a piece at a time and joined. A silent piece isn't asked
+    about, and speech a piece gave no words for is heard again by itself, carefully.
+
+    ``recognise`` hears one piece, carefully or not, and times it from its own start. ``timed``
+    says whether it gives word times. It is asked again after each piece, as a model can fail to:
+    all is then heard once more, in pieces that only meet, since without word times neither an
+    overlap nor a stretch heard again can be placed among the words. ``chances``: as in plan()."""
+
+    overlap = timed()
+    pieces = plan(samples, overlap=overlap, chances=chances)
+    if len(pieces) == 1:
+        return _from(0.0, recognise(samples, careful))
+    results: list[list[Result]] = []
+    for piece in pieces:
+        part = samples[piece.start : piece.end]
+        if silent(part):
+            results.append([])
+            continue
+        begin, end = piece.start / SAMPLE_RATE, piece.end / SAMPLE_RATE
+        found = _from(begin, recognise(part, careful))
+        gaps = holes(samples, begin, end, found) if timed() else []
+        for gap in gaps:
+            found += _heard_again(samples, recognise, *gap, chances)
+        if overlap and not timed():
+            return hear(samples, recognise, timed, careful=careful, chances=chances)
+        if gaps:
+            found = split_at(found, [start for start, _end in gaps])
+            found.sort(key=lambda result: result[3][0] if result[3] else result[0])
+        results.append(found)
+    return join(pieces, results)
+
+
+def _heard_again(
+    samples: Any,
+    recognise: Callable[[Any, bool], list[Result]],
+    start: float,
+    end: float,
+    chances: Chances | None = None,
+) -> list[Result]:
+    """The words of the hole from ``start`` to ``end`` (seconds). Carefully (with beam search,
+    where the model has it): decoded greedily again, the same audio is often skipped again."""
+
+    LOG.info("No words for %.1f s of speech; transcribing it again", end - start)
+    first = max(0, int((start - HOLE_PAD_SECONDS) * SAMPLE_RATE))
+    part = samples[first : int((end + HOLE_PAD_SECONDS) * SAMPLE_RATE)]
+    offset = first / SAMPLE_RATE
+    pieces = plan(part, HOLE_MAX_SECONDS, chances=chances)
+    results = []
+    for piece in pieces:
+        audio = part[piece.start : piece.end]
+        skip = len(pieces) > 1 and silent(audio)
+        shift = offset + piece.start / SAMPLE_RATE
+        results.append([] if skip else _from(shift, recognise(audio, True)))
+    timed_from_all = [
+        Piece(p.start, p.end, p.keep_from + offset, p.keep_to + offset) for p in pieces
+    ]
+    return within(join(timed_from_all, results), start, end)
+
+
+def _from(offset: float, results: list[Any]) -> list[Result]:
+    """A piece's results with words in them, timed from ``offset``. A model without word times
+    may leave their place out."""
+
+    moved: list[Result] = []
+    for start, end, text, *more in results:
+        if text.strip():
+            starts = [offset + time for time in more[0]] if more and more[0] else None
+            moved.append((offset + start, offset + end, text.strip(), starts))
+    return moved
 
 
 def plan(

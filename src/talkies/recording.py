@@ -23,7 +23,7 @@ SILENCE_CHECK_SECONDS = 2.5
 MIC_SILENT = "Microphone is silent"
 
 
-@dataclass(slots=True)
+@dataclass(slots=True, eq=False)  # one is itself, never another with the same fields
 class ActiveRecording:
     mode: str
     started_at: datetime
@@ -65,6 +65,8 @@ class ActiveRecording:
     chosen: Chosen | None = None
     question: Question | None = None  # a coding agent's, which this dictation answers
     context: Future[list[str]] | None = None  # dictation: what the window showed at the start
+    # A dictation: the field it started in (an injector.Destination), read as it started.
+    place: Future[Any] | None = None
     # Dictation: the project the terminal or editor works in (project_folder.FrontProject | None)
     project: Future[Any] | None = None
     calendar: dict[str, Any] | None = None  # the calendar event this meeting is (calendars.py)

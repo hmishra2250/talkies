@@ -1,3 +1,4 @@
+import itertools
 import subprocess
 
 import pytest
@@ -214,8 +215,8 @@ def test_mac_paste_kept_to_its_app_stops_when_another_came_to_the_front(monkeypa
     monkeypatch.setattr(macos, "read_clipboard", lambda: "previous")
     board = _FakeBoard([])
 
-    def pbcopy(text: str) -> bool:
-        writes.append(text)
+    def pbcopy(text: str, *, temporary: bool = False) -> bool:
+        writes.append((text, temporary))
         board.count += 1
         return True
 
@@ -226,7 +227,10 @@ def test_mac_paste_kept_to_its_app_stops_when_another_came_to_the_front(monkeypa
     instance = injector.TextInjector(restore_delay_ms=0)
     with pytest.raises(injector.FocusChanged, match="clipboard"):
         instance.inject("rewritten", target_window_id="42", same_target=True)
-    assert pastes == [] and writes == ["rewritten"]  # on the clipboard, not restored over
+    assert pastes == [] and writes == [
+        ("rewritten", True),
+        ("rewritten", False),  # left on the clipboard: an ordinary copy, not restored over
+    ]
 
 
 def test_copy_selection_on_linux_puts_a_copied_image_back(monkeypatch) -> None:
@@ -356,10 +360,10 @@ def test_mac_pasteboard_snapshot_keeps_every_type() -> None:
 
 
 def _x11(monkeypatch, windows: list[str]) -> list[list[str]]:
-    """X11 tools faked: each getactivewindow answers the next of ``windows``."""
+    """X11 tools faked: each getactivewindow answers the next of ``windows``, then the last."""
 
     commands: list[list[str]] = []
-    answers = iter(windows)
+    answers = itertools.chain(windows, itertools.repeat(windows[-1]))
     held = {"text": None}  # what xclip was last given: the clipboard
 
     def run(command, *, input_text=None):

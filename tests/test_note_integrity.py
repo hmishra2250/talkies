@@ -228,8 +228,11 @@ def test_correct_add_retry_write_up_rename_then_all_copies_agree(tmp_path, monke
     assert "Transfer $50." in path.read_text(encoding="utf-8")
     # 2. Add a personal section in an editor.
     path.write_text(path.read_text(encoding="utf-8") + "\n" + FOLLOW_UP, encoding="utf-8")
-    # 3. Transcribe again.
-    assert instance.handle({"command": "retry_transcript", "transcript_id": meeting})["ok"]
+    # 3. Transcribe again: asked first, as it replaces the correction.
+    again = {"command": "retry_transcript", "transcript_id": meeting}
+    assert not instance.handle(again)["ok"]
+    assert context.get(meeting)["text"] == corrected
+    assert instance.handle({**again, "replace_corrected": True})["ok"]
     # 4. Write it up.
     _local_writer(monkeypatch)
     assert instance.handle({"command": "write_up", "transcript_id": meeting})["ok"]
