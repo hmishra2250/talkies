@@ -23,6 +23,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from . import outbound
+
 DIMENSIONS = 256
 QUESTION = "task: search result | query: "
 LINE = "title: none | text: "
@@ -117,4 +119,5 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    outbound.stay_here()  # it reads meetings
     raise SystemExit(main())

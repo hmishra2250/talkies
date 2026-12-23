@@ -33,7 +33,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import IO, Any
 
-from . import speech_model
+from . import outbound, speech_model
 from .passages import Line, Passage, meeting_lines
 from .platform import python_command
 from .retrieval import Query
@@ -77,9 +77,12 @@ def model_path(*, offline: bool = True) -> Path:
 
     from huggingface_hub import snapshot_download
 
-    return Path(
-        snapshot_download(REPO, revision=REVISION, allow_patterns=FILES, local_files_only=offline)
-    )
+    with outbound.download("the model that finds meetings by meaning", offline=offline):
+        return Path(
+            snapshot_download(
+                REPO, revision=REVISION, allow_patterns=FILES, local_files_only=offline
+            )
+        )
 
 
 def downloaded() -> bool:

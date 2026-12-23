@@ -1665,7 +1665,7 @@ def test_compare_with_another_model_then_use_it(tmp_path: Path, monkeypatch) -> 
 def test_command_mode_rewrites_the_selection_with_a_local_model(
     tmp_path: Path, monkeypatch
 ) -> None:
-    from talkies.writeup import LocalModel
+    from talkies.writeup import LocalModel, command_prompt
 
     instance = service(tmp_path, monkeypatch)
     instance.injector.copy_selection = lambda: "hey can u send the doc"
@@ -1687,7 +1687,7 @@ def test_command_mode_rewrites_the_selection_with_a_local_model(
     assert done["ok"] and done["instruction"] == "Make this more formal."
     assert done["text"] == "Could you please send the document?"  # the fence is dropped
     assert instance.injector.value == "Could you please send the document?"  # pasted over it
-    assert asked[0][2] == "Instruction: Make this more formal.\n\nText:\nhey can u send the doc"
+    assert asked[0][2] == command_prompt("Make this more formal.", "hey can u send the doc")
     assert not recording.exists()  # the spoken instruction is not kept
     row = instance.store.get(done["transcript_id"])
     assert row["mode"] == "command" and row["status"] == "pasted"
@@ -1695,7 +1695,7 @@ def test_command_mode_rewrites_the_selection_with_a_local_model(
     assert metadata["instruction"] == "Make this more formal." and metadata["selection_chars"] == 22
 
 
-def _command_model(monkeypatch) -> list[str]:
+def _command_model(monkeypatch, answer: str) -> list[str]:
     from talkies.writeup import LocalModel
 
     asked: list[str] = []
@@ -1704,7 +1704,7 @@ def _command_model(monkeypatch) -> list[str]:
         lambda *_a: LocalModel("Ollama", "http://127.0.0.1:11434/v1", "qwen3"),
     )
     monkeypatch.setattr(
-        "talkies.daemon.chat", lambda _local, _system, prompt, **_k: asked.append(prompt) or "UP"
+        "talkies.daemon.chat", lambda _local, _system, prompt, **_k: asked.append(prompt) or answer
     )
     return asked
 
@@ -1717,7 +1717,7 @@ def test_command_mode_refuses_a_selection_longer_than_the_model_is_given(
     instance = service(tmp_path, monkeypatch)
     instance.injector.copy_selection = lambda: "a" * COMMAND_SELECTION_CHARS + "the tail"
     instance.transcriber.transcribe = lambda _path: ("Make this uppercase.", {})
-    asked = _command_model(monkeypatch)
+    asked = _command_model(monkeypatch, "A" * COMMAND_SELECTION_CHARS)
     instance.handle({"command": "start", "mode": "command"})
     done = instance.handle({"command": "stop"})
     # Cutting the selection would let the reply replace the tail the model never saw.
@@ -1729,7 +1729,7 @@ def test_command_mode_refuses_a_selection_longer_than_the_model_is_given(
     instance.injector.copy_selection = lambda: "a" * COMMAND_SELECTION_CHARS
     instance.handle({"command": "start", "mode": "command"})
     assert instance.handle({"command": "stop"})["ok"]
-    assert asked[0].endswith("a" * COMMAND_SELECTION_CHARS)
+    assert "a" * COMMAND_SELECTION_CHARS in asked[0]
 
 
 def test_command_mode_does_not_paste_into_an_app_that_came_to_the_front(
@@ -1741,13 +1741,13 @@ def test_command_mode_does_not_paste_into_an_app_that_came_to_the_front(
     instance.injector = RefusingInjector(FocusChanged(FOCUS_CHANGED))
     instance.injector.copy_selection = lambda: "hey can u send the doc"
     instance.transcriber.transcribe = lambda _path: ("Make this more formal.", {})
-    _command_model(monkeypatch)
+    _command_model(monkeypatch, "Could you send the document?")
     instance.handle({"command": "start", "mode": "command"})
     done = instance.handle({"command": "stop"})
     assert done["ok"] is False and "clipboard" in done["error"]
-    assert done["status"] == "saved" and done["text"] == "UP"
+    assert done["status"] == "saved" and done["text"] == "Could you send the document?"
     row = instance.store.get(done["transcript_id"])  # the result is kept in History
-    assert row["text"] == "UP" and row["status"] == "saved"
+    assert row["text"] == "Could you send the document?" and row["status"] == "saved"
 
     # The real paste asks the injector to keep to the app the command started in.
     instance = service(tmp_path, monkeypatch)
