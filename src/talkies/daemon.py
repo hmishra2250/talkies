@@ -99,7 +99,7 @@ from .config import (
     write_dashboard_token,
 )
 from .dashboard import DashboardHandle, start_dashboard
-from .edit_guard import KEPT, Verdict, judge
+from .edit_guard import KEPT, Verdict, contract_for, judge
 from .finishing import app_label, words_label
 from .hotkeys import HotkeyListener, XInputHotkeyListener
 from .ics import Event
@@ -3281,7 +3281,10 @@ class TalkiesService:
             return {"ok": False, "error": message}
         try:
             result, who = self._edit_text(
-                EDIT_SYSTEM, command_prompt(instruction, selection), label=name, edit=edit
+                EDIT_SYSTEM,
+                command_prompt(instruction, selection, answers=contract_for(instruction).free),
+                label=name,
+                edit=edit,
             )
         except EditCancelled:
             publish({"kind": "quiet", "message": "Cancelled", "detail": "Nothing changed"})
@@ -4325,7 +4328,9 @@ class TalkiesService:
         heard = time.perf_counter() - clock
         try:
             result, who = self._edit_text(
-                COMMAND_SYSTEM, command_prompt(instruction, selection), label="Working on it"
+                COMMAND_SYSTEM,
+                command_prompt(instruction, selection, answers=contract_for(instruction).free),
+                label="Working on it",
             )
         except EditCancelled:
             publish({"kind": "quiet", "message": "Cancelled", "detail": "Nothing changed"})

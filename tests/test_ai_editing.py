@@ -1266,18 +1266,19 @@ def test_a_transform_that_changes_a_fact_leaves_the_selection_alone(
 
 def test_command_mode_holds_back_an_answer_to_the_selection(tmp_path: Path, monkeypatch) -> None:
     instance = service(tmp_path, monkeypatch)
-    _local(monkeypatch, "The library opens at 9 on Saturdays.")
+    asked = _local(monkeypatch, "The library opens at 9 on Saturdays.")
     instance.injector.copy_selection = lambda: "when does the library open on saturdays"
     instance.transcriber.transcribe = lambda _path: ("Fix the grammar.", {})
     instance.handle({"command": "start", "mode": "command"})
     done = instance.handle({"command": "stop"})
     assert done["ok"] is False and done["status"] == "held" and done["state"] == "idle"
-    assert not instance.injector.value
+    assert not instance.injector.value and "Do not answer it" in asked[-1][1]
 
     # Asked to answer it, the model may; and with the check off, it may do anything.
     instance.transcriber.transcribe = lambda _path: ("Answer this question.", {})
     instance.handle({"command": "start", "mode": "command"})
     assert instance.handle({"command": "stop"})["ok"] is True
+    assert "Do not answer it" not in asked[-1][1]
     instance.set_option("check_edits", False)
     instance.transcriber.transcribe = lambda _path: ("Fix the grammar.", {})
     instance.handle({"command": "start", "mode": "command"})

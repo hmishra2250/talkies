@@ -127,7 +127,11 @@ _LANGUAGES = (
 )
 _WANTS = {
     # Something new is written: there is nothing to compare it with.
-    "free": r"answer|respond|reply to|write (?:a|the|me a) reply|continue|story|poem|haiku|joke"
+    # "Make this answer shorter" is an edit; "answer this" is not.
+    "free": r"(?<!this )(?<!that )(?<!the )(?<!my )(?<!your )(?<!our )answer|respond|reply to"
+    r"|(?:write|draft|compose|prepare|suggest|give) (?:\w+ ){0,3}?(?:reply|response|answer)"
+    r"|finish|complete (?:this|the|my|it)|jawaa?b|uttar|samjha(?:o|iye)|kavita|जवाब|उत्तर|कविता"
+    r"|समझाओ|समझाइए|continue|story|poem|haiku|joke"
     r"|lyrics|code|command|regex|sql|query|function|script|prompt|json|yaml|csv|xml|html"
     r"|pretend|act as|explain|define|brainstorm|suggest|ideas|calculate|solve|python|javascript",
     "translate": r"translat\w+|transliterat\w+|anuvaad|anuvad|अनुवाद"
@@ -157,6 +161,14 @@ _WANTS_RE = {
     want: re.compile(rf"(?<!\w)(?:{words})(?!\w)", re.IGNORECASE) for want, words in _WANTS.items()
 }
 
+# "What does this mean?", "Is this correct?": the instruction is a question about the text. "Can
+# you make it shorter?" asks for an edit, and so does "How about a shorter one?".
+_ASKS = re.compile(
+    r"\s*(?:what|who|whom|whose|why|when|where|which|how|is|are|was|were|does|did|should"
+    r"|do (?:i|we|you|they|these|those))\b(?! (?:about|if)\b)[^.?!\n]*\?*\s*",
+    re.IGNORECASE,
+)
+
 
 def contract_for(instruction: str) -> Contract:
     """The contract an instruction asks for: TIDY's rules, relaxed only where its words ask.
@@ -167,7 +179,7 @@ def contract_for(instruction: str) -> Contract:
 
     asked = _RULED_OUT.sub(" ", instruction or "")
     wants = {want for want, pattern in _WANTS_RE.items() if pattern.search(asked)}
-    if "free" in wants:
+    if "free" in wants or _ASKS.fullmatch(instruction or ""):
         return FREE
     if "tidy" in wants and not wants - {"tidy"} - ({"reword"} if _only_tidies(asked) else set()):
         return CORRECT

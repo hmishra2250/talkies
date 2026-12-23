@@ -126,6 +126,19 @@ def test_the_contract_is_read_from_the_instruction() -> None:
     assert contract_for("Turn this into a bullet list").layout
     assert contract_for("Summarise in one sentence").lose_facts
     assert contract_for("Replace Friday with Saturday").change_facts
+    # A question about the text, or a request for a reply to it, is not an edit of it.
+    for asks in (
+        "What does this mean?",
+        "is this correct",
+        "Draft a polite response",
+        "iska jawab likho",
+        "इसका जवाब लिखो",
+        "Finish this paragraph",
+    ):
+        assert contract_for(asks) == FREE, asks
+    assert contract_for("Can you make this answer shorter?").name == "shorten"
+    assert contract_for("How about a more formal one?") == REWORD
+    assert contract_for("Is this correct? If not, fix the grammar.") == CORRECT
     # What an instruction rules out is not what it asks for.
     shorter = contract_for("Make this shorter and clearer, keeping every fact.")
     assert shorter.name == "shorten" and not shorter.lose_facts
