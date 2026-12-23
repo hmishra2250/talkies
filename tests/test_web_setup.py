@@ -108,6 +108,24 @@ return { skipped, reopened, after: Boolean(region("setup")) };
     assert result["after"] is False
 
 
+def test_a_permission_for_some_apps_only_is_still_to_do(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        SETUP
+        + """
+setup.access[0].state = "allowed";
+setup.access[1] = { key: "accessibility", state: "limited", detail: "Pick <every> app." };
+setup.access[2].state = "allowed";
+await open();
+await step("access");
+return { status: part("status-access"), main: part("step-main"), done: done() };
+""",
+    )
+    assert "1 of 3 still needed" in result["status"] and "access" not in result["done"]
+    assert "Pick &lt;every&gt; app." in result["main"]
+    assert "Privacy_Accessibility" in result["main"]
+
+
 def test_after_a_restart_the_window_loads_the_page_again(tmp_path: Path) -> None:
     result = run_page(
         tmp_path,
@@ -322,6 +340,8 @@ return { missing, going, failed: part("step-main"), status: part("status-model")
 
 
 REHEARSAL = """
+setup.access[0].state = setup.access[1].state = "allowed";
+setup.talk_key.works = true;
 let heard = { status: "pasted", raw_text: "um let's move lunch", text: "Let's move lunch." };
 H.routes["/api/transcripts/7"] = () => ({ ok: true, item: { id: 7, metadata: {}, ...heard } });
 const dictate = async () => {
@@ -367,38 +387,111 @@ return { line, said, landed, next: { value: field().value, line: field().placeho
     assert result["next"]["value"] == "" and result["next"]["line"] != result["line"]
 
 
-def test_words_that_could_not_be_pasted_are_put_in_and_that_is_said(tmp_path: Path) -> None:
+RETRY = 'data-action="setup-retry"'
+
+
+@pytest.mark.parametrize(
+    ("heard", "leave", "expected"),
+    [
+        # macOS refused it: saved as failed, with its words.
+        ({"status": "failed"}, "", "The paste was blocked"),
+        # It went out and never came, though the cursor was in the box.
+        ({"status": "pasted"}, "", "The paste was blocked"),
+        ({"status": "pasted"}, "field().blur();", "The cursor wasn’t in the box"),
+    ],
+)
+def test_words_that_never_arrive_say_whether_the_paste_or_the_cursor(
+    tmp_path: Path, heard: dict, leave: str, expected: str
+) -> None:
+    result = run_page(
+        tmp_path,
+        SETUP
+        + REHEARSAL
+        + f"""
+heard = {{ ...heard, ...{json.dumps(heard)} }};
+live = {{ ...live, recording: "dictation" }};
+await H.advance(400);
+{leave}
+live = {{ ...live, recording: "", latest: 7 }};
+await H.advance(1500);
+const failed = {{ value: field().value, state: part("step-state"), steps: [...setup.steps] }};
+const line = field().placeholder;
+await click({{ action: "setup-retry" }});
+return {{ ...failed, same: field().placeholder === line, after: part("step-state"),
+  cleared: field().value }};
+""",
+    )
+    assert expected in result["state"] and result["state"].count(RETRY) == 1
+    assert "couldn’t write it down" not in result["state"]
+    assert result["steps"] == []  # a rehearsal that didn't work isn't ticked
+    blocked = "blocked" in expected
+    assert result["value"] == ("Let's move lunch." if blocked else "")
+    assert ('data-step="access"' in result["state"]) is blocked
+    assert result["same"] is True and result["after"] == "" and result["cleared"] == ""
+
+
+def test_a_second_paste_that_is_blocked_is_not_taken_for_the_first(tmp_path: Path) -> None:
     result = run_page(
         tmp_path,
         SETUP
         + REHEARSAL
         + """
+field().value = "What landed before.";
 await dictate();
 await H.advance(1000);
-return { value: field().value, state: part("step-state") };
+return part("step-state");
 """,
     )
-    assert result["value"] == "Let's move lunch."
-    assert "couldn’t paste" in result["state"] and "See what’s missing" in result["state"]
+    assert "The paste was blocked" in result
+
+
+def test_with_pasting_turned_off_the_words_are_put_in_and_that_is_fine(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        SETUP
+        + REHEARSAL
+        + """
+heard = { ...heard, status: "saved" };
+await dictate();
+await H.advance(1000);
+return { value: field().value, state: part("step-state"), steps: setup.steps };
+""",
+    )
+    assert result["value"] == "Let's move lunch." and result["steps"] == ["try"]
+    assert "Pasting is turned off" in result["state"] and RETRY not in result["state"]
+
+
+SPEECH = """
+H.routes["/api/speech"] = () => ({ ok: true, microphone: "Desk Mic", microphones: [
+  { value: "auto", label: "Automatic" }, { value: "Desk Mic", label: "Desk Mic" }] });
+"""
+
+
+def failed_with(signal: str, reason: str = "no_output") -> dict:
+    return {
+        "status": "failed",
+        "text": "",
+        "metadata": {"recovery": {"reason": reason, "signal": signal}},
+    }
 
 
 @pytest.mark.parametrize(
-    ("heard", "expected"),
+    ("heard", "expected", "names_microphone"),
     [
-        ({"status": "pasted", "text": "", "raw_text": ""}, "heard no words"),
-        (
-            {"status": "failed", "text": "", "metadata": {"recovery": {"reason": "no_output"}}},
-            "heard no words",
-        ),
-        ({"status": "failed", "text": "", "metadata": {}}, "The recording is in History"),
+        (failed_with("silent"), "The microphone was silent", True),
+        (failed_with("empty", "empty_capture"), "The microphone was silent", True),
+        (failed_with("present"), "heard sound, but no words", True),
+        (failed_with("present", "transcription_error"), "The recording is in History", False),
+        ({"status": "pasted", "text": "", "raw_text": ""}, "heard sound, but no words", True),
     ],
 )
-def test_a_dictation_that_did_not_work_says_what_to_do(
-    tmp_path: Path, heard: dict, expected: str
+def test_a_dictation_without_words_says_what_was_wrong(
+    tmp_path: Path, heard: dict, expected: str, names_microphone: bool
 ) -> None:
     result = run_page(
         tmp_path,
         SETUP
+        + SPEECH
         + REHEARSAL
         + f"""
 heard = {json.dumps(heard)};
@@ -407,26 +500,90 @@ await H.advance(1000);
 return {{ state: part("step-state"), steps: setup.steps, value: field().value }};
 """,
     )
-    assert expected in result["state"]
+    assert expected in result["state"] and result["state"].count(RETRY) == 1
+    assert ("Desk Mic</option>" in result["state"]) is names_microphone  # and another to choose
     assert result["steps"] == [] and result["value"] == ""
 
 
-def test_a_press_too_short_to_save_anything_says_so(tmp_path: Path) -> None:
+def test_a_silent_microphone_macos_keeps_from_talkies_leads_to_permissions(
+    tmp_path: Path,
+) -> None:
+    result = run_page(
+        tmp_path,
+        SETUP
+        + REHEARSAL
+        + f"""
+setup.access[2].state = "needed";
+await loadSetup();
+heard = {json.dumps(failed_with("silent"))};
+await dictate();
+await H.advance(1000);
+return part("step-state");
+""",
+    )
+    assert "macOS isn’t letting Talkies use it" in result and 'data-step="access"' in result
+
+
+def test_a_key_that_is_never_seen_is_said_after_a_while_and_only_then(tmp_path: Path) -> None:
     result = run_page(
         tmp_path,
         SETUP
         + REHEARSAL
         + """
-live = { ...live, recording: "dictation" };
+const early = part("step-state");
+S.trial.since = 1; // long ago
 await H.advance(400);
-live = { ...live, recording: "" };
-await H.advance(200);
-S.trial.idleAt = 1; // long ago
-await H.advance(200);
+const late = part("step-state");
+live = { ...live, key_down: true, key_presses: 1, recording: "dictation" };
+await H.advance(400);
+const pressed = part("step-state");
+live = { ...live, key_down: false, recording: "", latest: 7 };
+field().value = "Let's move lunch.";
+await H.advance(1000);
+return { early, late, pressed, landed: part("step-state") };
+""",
+    )
+    assert result["early"] == ""
+    assert "Talkies hasn’t seen fn" in result["late"] and result["late"].count(RETRY) == 1
+    assert 'data-step="key"' in result["late"]
+    assert "Listening" in result["pressed"] and "You said" in result["landed"]
+
+
+def test_a_key_that_cannot_be_heard_is_said_at_once(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        SETUP
+        + """
+await open();
+await step("try");
+await H.advance(400);
 return part("step-state");
 """,
     )
-    assert "heard no words" in result
+    assert "can’t hear your keys yet" in result and 'data-step="access"' in result
+    assert RETRY not in result  # nothing to try until it is allowed; the page sees that itself
+
+
+def test_a_press_too_short_to_record_anything_says_so(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        SETUP
+        + REHEARSAL
+        + """
+live = { ...live, key_down: true, key_presses: 1 };
+await H.advance(200);
+S.trial.idleAt = 1; // long ago, but the key is still down: a microphone slow to open
+await H.advance(200);
+const held = part("step-state");
+live = { ...live, key_down: false };
+await H.advance(200);
+S.trial.idleAt = 1;
+await H.advance(200);
+return { held, after: part("step-state") };
+""",
+    )
+    assert "Listening" in result["held"]
+    assert "Nothing was recorded" in result["after"] and "Hold it down" in result["after"]
 
 
 def test_a_dictation_into_another_app_is_ticked_off_and_leaves_the_field(tmp_path: Path) -> None:
@@ -444,6 +601,23 @@ return { main: part("step-main"), value: field().value, steps: setup.steps };
     )
     assert "It worked in Slack" in result["main"]
     assert result["value"] == "" and result["steps"] == ["try", "elsewhere"]
+
+
+def test_a_paste_blocked_in_another_app_is_not_ticked_off(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        SETUP
+        + REHEARSAL
+        + """
+document.hasFocus = () => false;
+heard = { status: "failed", text: "See you at three.", app_name: "Slack" };
+await dictate();
+await H.advance(1000);
+return { state: part("step-state"), value: field().value, steps: setup.steps };
+""",
+    )
+    assert "couldn’t paste them into Slack" in result["state"]
+    assert result["value"] == "" and result["steps"] == []
 
 
 # --- what to keep --------------------------------------------------------------------------------

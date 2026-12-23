@@ -12,6 +12,7 @@ const LIVE_MS = { microphone: 90, key: 90, try: 200 };
 const SETUP_STATUS_MS = 2000;
 const NOTHING_HEARD_MS = 2000;
 const PASTE_WAIT_MS = 700;
+const KEY_WAIT_MS = 12000; // on the rehearsal with no key seen: long enough to have read the line
 const WAVE_BARS = 44;
 
 // Read aloud in the rehearsal. Each shows one thing Talkies does with what it hears.
@@ -21,7 +22,7 @@ const LINES = [
   "Are we still on for tonight, question mark",
 ];
 
-const NO_TRIAL = { phase: "", latest: null, here: true, item: null, text: "", line: 0, elsewhere: null, byHand: false, idleAt: 0 };
+const NO_TRIAL = { phase: "", latest: null, here: true, item: null, text: "", line: 0, elsewhere: null, byHand: false, idleAt: 0, before: "", presses: null, since: 0 };
 
 // true: setup is on Home. false: the usual Home. null: not known yet.
 function settingUp() {
@@ -57,9 +58,12 @@ function setupSteps() {
 function stepDone(key) {
   const service = S.service || {};
   if (key === "model") return service.model_ready !== false && Boolean(S.service);
-  if (key === "access") return !S.setup?.talk_key?.needs_restart && (S.setup?.access || []).every((item) => item.state !== "needed");
+  if (key === "access") return !S.setup?.talk_key?.needs_restart && !(S.setup?.access || []).some(lacking);
   return Boolean(S.setup?.steps.includes(key));
 }
+
+// Not allowed, or allowed for some apps only (macOS 27.3's Choose Apps).
+const lacking = (item) => ["needed", "limited"].includes(item.state);
 
 function nextStep(after = "") {
   const keys = setupSteps().map(([key]) => key);
@@ -80,7 +84,7 @@ function stepStatus(key) {
   }
   if (key === "access") {
     const access = S.setup?.access || [];
-    const left = access.filter((item) => item.state === "needed").length;
+    const left = access.filter(lacking).length;
     if (!left) return [S.setup.talk_key?.needs_restart ? "Talkies needs a restart" : "Allowed"];
     return [`${left} of ${access.length} still needed`];
   }
@@ -265,6 +269,7 @@ function viewAccess() {
     const rows = access.map((item) => {
       const [label, detail, pane] = ACCESS[item.key] || [item.key, "", ""];
       if (item.state === "allowed") return row(label, esc(detail), allowed);
+      if (item.state === "limited") return row(label, `<span class="err">${esc(item.detail || "Allowed for some apps only")}</span>`, `<a class="btn" href="${PRIVACY}${pane}" data-focus="access-${item.key}" aria-label="Open ${esc(label)} settings">Open Settings</a>`);
       if (item.state === "unasked") return row(label, "macOS asks the first time Talkies listens", '<button type="button" class="btn" data-action="setup-step" data-step="microphone">Test it</button>');
       return row(label, esc(detail), `<a class="btn" href="${PRIVACY}${pane}" data-focus="access-${item.key}" aria-label="Open ${esc(label)} settings">Open Settings</a>`);
     });
@@ -327,7 +332,6 @@ async function restartTalkies() {
 function viewMicrophone() {
   const microphone = (S.setup?.access || []).find((item) => item.key === "microphone");
   const meter = S.meter || {};
-  const speech = S.speech;
   // macOS shows its own question when the microphone is first opened: only after a click.
   const waiting = microphone?.state === "unasked" && !S.micAsked;
   paint("step-lead", `<p class="p">The line moves when Talkies hears you. Nothing is recorded: the sound only moves the line, and only while this step is open.</p>`);
@@ -344,14 +348,15 @@ function viewMicrophone() {
   paint("step-state", state);
   if (S.micHeard) say("Talkies hears you");
   else if (meter.silent) say("Complete silence from this microphone");
-  paint(
-    "step-main",
-    speech
-      ? `<div class="pick"><select class="pop" data-input="speech-microphone" data-focus="microphone" aria-label="Microphone" aria-describedby="mic-why">${microphoneChoices(speech)
-          .map((choice) => `<option value="${esc(choice.value)}"${choice.value === microphoneNow(speech) ? " selected" : ""}>${esc(choice.text)}</option>`)
-          .join("")}</select><p class="s" id="mic-why">${esc(microphoneDetail(speech))}</p></div>`
-      : "",
-  );
+  paint("step-main", microphonePick());
+}
+
+// Which microphone Talkies uses, by name, and another to choose.
+function microphonePick() {
+  const speech = S.speech;
+  if (!speech) return "";
+  const choices = microphoneChoices(speech).map((choice) => `<option value="${esc(choice.value)}"${choice.value === microphoneNow(speech) ? " selected" : ""}>${esc(choice.text)}</option>`);
+  return `<div class="pick"><select class="pop" data-input="speech-microphone" data-focus="microphone" aria-label="Microphone" aria-describedby="mic-why">${choices.join("")}</select><p class="s" id="mic-why">${esc(microphoneDetail(speech))}</p></div>`;
 }
 
 // The last few seconds of the level, newest at the right, as the pill draws a dictation.
@@ -477,9 +482,11 @@ function tryState(trial) {
   }
   if (trial.phase === "listening") return '<p class="state">Listening. Let go when you’ve read it.</p>';
   if (trial.phase === "writing") return '<p class="state">Writing it down…</p>';
-  if (trial.phase === "nothing" || trial.phase === "failed") {
-    say(trial.phase === "nothing" ? "Talkies heard no words" : "That one didn’t work");
-    return `<div class="aside-row"><p class="err">${trial.phase === "nothing" ? "Talkies heard no words. Hold the key down the whole time you talk, and check the line moves under Microphone." : "Talkies recorded you but couldn’t write it down. The recording is in History, to try again."}</p>${trial.phase === "nothing" ? '<button type="button" class="btn" data-action="setup-step" data-step="microphone">Test the microphone</button>' : ""}</div>`;
+  const why = tryFailure(trial);
+  if (why) {
+    say(`${why.what} ${why.how}`);
+    return `<div class="went-wrong"><p class="err">${esc(why.what)}</p><p class="p">${esc(why.how)}</p>${why.pick ? microphonePick() : ""}</div>
+      <div class="acts">${why.waits ? "" : '<button type="button" class="btn" data-action="setup-retry" data-focus="again">Try again</button>'}${why.step ? `<button type="button" class="link" data-action="setup-step" data-step="${why.step}">${why.link}</button>` : ""}</div>`;
   }
   if (trial.phase === "landed" && trial.item) {
     const { raw_text: raw = "", text = "" } = trial.item;
@@ -488,10 +495,45 @@ function tryState(trial) {
     const heard = diff?.changed
       ? `<p class="heard">You said: ${diff.html}</p><p class="p dim">Talkies tidies as it writes. What it changed is always in History.</p>`
       : `<p class="heard">That’s what Talkies heard, word for word.</p>`;
-    const hand = trial.byHand ? `<p class="p dim">Talkies couldn’t paste, so this page put the words in for you.${setupSteps().some(([key]) => key === "access") ? ' <button type="button" class="link" data-action="setup-step" data-step="access">See what’s missing</button>' : ""}</p>` : "";
+    const hand = trial.byHand ? '<p class="p dim">Pasting is turned off in Settings, so your words are on the clipboard. This page put them in the box for you.</p>' : "";
     return `${heard}${hand}<div class="acts">${again}</div>`;
   }
   return "";
+}
+
+const keyIsDeaf = () => S.setup?.talk_key?.on === false || Boolean(S.setup && !S.setup.talk_key?.works);
+const accessLacks = () => setupSteps().some(([key]) => key === "access") && !stepDone("access");
+
+// Nothing landed in the box: what went wrong, what to do, and the step that mends it. The key, the
+// microphone and the paste each fail in their own way, and only one of them is ever to blame.
+function tryFailure(trial) {
+  const key = talkKey();
+  const lacks = accessLacks();
+  const permissions = { step: "access", link: mac() ? "Open Permissions" : "See what’s needed" };
+  const microphone = { step: "microphone", link: "Test the microphone" };
+  if (!trial.phase && !trial.item && keyIsDeaf()) {
+    if (S.setup.talk_key?.on === false) return { what: "The talk key is turned off.", how: `Turn it on under Keys in ${pageLabel("settings")}.`, waits: true };
+    return { what: "Talkies can’t hear your keys yet.", how: lacks ? "It has to be allowed first." : "The talk key step says what to do.", waits: true, ...(lacks ? permissions : { step: "key", link: "Open Talk key" }) };
+  }
+  switch (trial.phase) {
+    case "key":
+      return { what: `Talkies hasn’t seen ${key}.`, how: "If you pressed it, another app may be using it, or your keyboard may not have it. You can choose another key.", step: "key", link: "Test the talk key" };
+    case "short":
+      return { what: "Nothing was recorded.", how: `Talkies saw ${key}. Hold it down the whole time you talk.`, ...microphone };
+    case "silent":
+      if ((S.setup?.access || []).some((item) => item.key === "microphone" && item.state === "needed")) return { what: "The microphone was silent.", how: "macOS isn’t letting Talkies use it.", ...permissions };
+      return { what: "The microphone was silent.", how: "Talkies recorded, but no sound came from it. It may be muted, or the wrong one.", pick: true, ...microphone };
+    case "nothing":
+      return { what: "Talkies heard sound, but no words.", how: "Speak a little louder, or closer to this microphone.", pick: true, ...microphone };
+    case "blocked":
+      return { what: "The paste was blocked.", how: trial.here ? "Talkies wrote your words down but couldn’t paste them. This page put them in the box for you." : `Talkies wrote your words down but couldn’t paste them into ${appLabel(trial.item?.app_name) || "the other app"}. They’re in History.`, ...(setupSteps().some(([step]) => step === "access") ? permissions : {}) };
+    case "strayed":
+      return { what: "The cursor wasn’t in the box.", how: "Talkies pasted your words where the cursor was. Click into the box above, then talk." };
+    case "failed":
+      return { what: "Talkies couldn’t write it down.", how: "The recording is in History, where you can transcribe it again." };
+    default:
+      return null;
+  }
 }
 
 function tryElsewhere(trial) {
@@ -513,57 +555,94 @@ async function trialFinished(id) {
     return;
   }
   if (!item) return;
+  const words = compact(item.text);
   if (!trial.here) {
     trial.phase = trial.item ? "landed" : "";
-    if (item.status !== "failed" && compact(item.text)) {
+    if (words && item.status === "failed") {
+      trial.item = item;
+      trial.phase = "blocked";
+    } else if (words) {
       trial.elsewhere = item;
       markStep("try");
       markStep("elsewhere");
     }
     return;
   }
-  if (item.status === "failed" || !compact(item.text)) {
-    trial.phase = item.metadata?.recovery?.reason === "no_output" || item.status !== "failed" ? "nothing" : "failed";
+  if (!words) {
+    const { reason = "", signal = "" } = item.metadata?.recovery || {};
+    if (["silent", "empty"].includes(signal)) trial.phase = "silent";
+    else trial.phase = reason === "no_output" || item.status !== "failed" ? "nothing" : "failed";
     return;
   }
   trial.item = item;
-  trial.phase = "landed";
-  markStep("try");
-  // Pasted into the field as into any app. Where that failed the words are put there anyway, and
-  // the page says so.
-  await sleep(PASTE_WAIT_MS);
-  const field = nodes.page.querySelector('[data-input="setup-try"]');
-  if (field && !field.value.trim()) {
-    field.value = item.text;
-    trial.text = item.text;
-    trial.byHand = true;
+  // Pasted into the box as into any app: only what arrives there counts. A failed paste is saved
+  // as failed, with its words; one macOS drops is saved as pasted, and never comes.
+  const box = () => nodes.page.querySelector('[data-input="setup-try"]');
+  const arrived = () => !box() || box().value !== trial.before;
+  const inBox = document.activeElement === box();
+  if (item.status !== "failed" && !arrived()) await sleep(PASTE_WAIT_MS);
+  if (item.status !== "failed" && arrived()) {
+    trial.phase = "landed";
+    markStep("try");
+    return;
   }
+  if (item.status === "pasted" && !inBox) {
+    trial.phase = "strayed";
+    return;
+  }
+  if (box()) box().value = item.text;
+  trial.text = item.text;
+  trial.byHand = true;
+  trial.phase = item.status === "saved" ? "landed" : "blocked";
+  if (trial.phase === "landed") markStep("try"); // pasting is off: that is the user's choice
 }
 
 function followTrial(live) {
   const trial = S.trial;
   if (trial.latest === null && live.latest !== undefined) trial.latest = live.latest;
+  // A press that recorded something is accounted for.
+  if (live.recording || live.busy || live.latest > trial.latest) trial.presses = live.key_presses || 0;
   if (live.recording === "dictation") {
     if (trial.phase !== "listening") {
       trial.phase = "listening";
       trial.byHand = false;
       trial.idleAt = 0;
-      trial.here = typeof document.hasFocus !== "function" || document.hasFocus();
-      if (trial.here) nodes.page.querySelector('[data-input="setup-try"]')?.focus();
+      trial.here = pageHasFocus();
+      const field = nodes.page.querySelector('[data-input="setup-try"]');
+      trial.before = field?.value || "";
+      if (trial.here) field?.focus();
     }
   } else if (live.busy) {
     if (trial.phase === "listening") trial.phase = "writing";
   } else if (live.latest !== undefined && trial.latest !== null && live.latest > trial.latest) {
     trial.latest = live.latest;
     // Missed the recording itself (a very short one): who has the focus now says where it went.
-    if (!["listening", "writing"].includes(trial.phase)) trial.here = typeof document.hasFocus !== "function" || document.hasFocus();
+    if (!["listening", "writing"].includes(trial.phase)) trial.here = pageHasFocus();
     return trialFinished(live.latest);
   } else if (trial.phase === "listening" || trial.phase === "writing") {
-    trial.idleAt ||= Date.now();
-    if (Date.now() - trial.idleAt > NOTHING_HEARD_MS) trial.phase = trial.here ? "nothing" : trial.item ? "landed" : "";
+    if (live.key_down) trial.idleAt = 0; // still held: a microphone slow to open
+    else trial.idleAt ||= Date.now();
+    if (trial.idleAt && Date.now() - trial.idleAt > NOTHING_HEARD_MS) trial.phase = trial.here ? "short" : trial.item ? "landed" : "";
+  } else if (!trial.phase || trial.phase === "key") {
+    // Nothing yet: has the key been seen at all? Only while someone is here to press it.
+    trial.presses ??= live.key_presses || 0;
+    const ready = modelState(S.service || {}).state === "ready" && pageHasFocus() && !keyIsDeaf();
+    if (live.key_down || (live.key_presses || 0) > trial.presses) {
+      trial.phase = "listening"; // too short for this page to have seen it record
+      trial.before = nodes.page.querySelector('[data-input="setup-try"]')?.value || "";
+      trial.here = pageHasFocus();
+      trial.idleAt = 0;
+      trial.presses = live.key_presses || 0;
+    } else if (!ready) trial.since = 0;
+    else {
+      trial.since ||= Date.now();
+      if (Date.now() - trial.since > KEY_WAIT_MS) trial.phase = "key";
+    }
   }
   return null;
 }
+
+const pageHasFocus = () => typeof document.hasFocus !== "function" || document.hasFocus();
 
 /* ---------- the live parts ---------- */
 
@@ -738,9 +817,10 @@ async function setupAction(action, target) {
     case "setup-detect":
       await detectTalkKey(target);
       break;
+    case "setup-retry": // the same line once more
     case "setup-again": {
       const field = nodes.page.querySelector('[data-input="setup-try"]');
-      S.trial = { ...NO_TRIAL, latest: S.trial.latest, line: S.trial.line + 1, elsewhere: S.trial.elsewhere };
+      S.trial = { ...NO_TRIAL, latest: S.trial.latest, line: S.trial.line + (action === "setup-again" ? 1 : 0), elsewhere: S.trial.elsewhere };
       if (field) field.value = "";
       updateSetup();
       field?.focus();

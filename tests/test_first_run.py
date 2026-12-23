@@ -250,6 +250,43 @@ def test_recovery_leaves_a_recording_and_a_choice_alone() -> None:
     assert talkies.calls == []
 
 
+def test_a_listener_that_mends_itself_is_left_to_it() -> None:
+    allowed = [True, False]
+    talkies = stand_in(tap_state="off")
+    recovery = first_run.TalkKeyRecovery(lambda: tuple(allowed))
+    assert recovery.check(talkies, 0) is False and recovery.needs_restart is False
+    allowed[1] = True
+    recovery.check(talkies, 4)
+    assert recovery.needs_restart is False  # it may be taking it up this moment
+    recovery.check(talkies, 8)
+    assert recovery.needs_restart is True
+    talkies.hotkeys.tap_state = "working"
+    recovery.check(talkies, 12)
+    assert recovery.needs_restart is False and talkies.calls == []
+
+
+def test_a_permission_for_some_apps_only_is_not_shown_as_allowed(tmp_path, monkeypatch) -> None:
+    now = {
+        "microphone": "unknown",
+        "accessibility": "limited",
+        "input_monitoring": "missing",
+        "talk_key": "off",
+        "detail": "Pick Override System Protections.",
+    }
+    monkeypatch.setattr(first_run, "permission_state", lambda _listener: now)
+    monkeypatch.setattr(first_run, "IS_MACOS", True)
+    instance = service(tmp_path, monkeypatch)
+    pytest.importorskip("talkies.macos")
+    assert instance.first_run._access_rows() == [
+        {"key": "input_monitoring", "state": "needed"},
+        {"key": "accessibility", "state": "limited", "detail": now["detail"]},
+        {"key": "microphone", "state": "unasked"},
+    ]
+    now.update(accessibility="granted", input_monitoring="granted", microphone="denied")
+    states = [row["state"] for row in instance.first_run._access_rows()]
+    assert states == ["allowed", "allowed", "needed"]
+
+
 # --- how far the user got ----------------------------------------------------------------------
 
 

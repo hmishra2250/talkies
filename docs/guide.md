@@ -42,6 +42,9 @@ window and carry on later: it opens where you left off. **Settings → Setup** o
 - **What to keep.** See [below](#what-talkies-keeps).
 - **Try it.** Read a line aloud into a text field on the page. It shows what Talkies heard and
   what it tidied, lets you try another, and then ticks off your first dictation in another app.
+  If nothing arrives it says what failed: the key wasn't seen, the microphone was silent (with its
+  name, and another to choose), no words were heard, the cursor had left the field, or the paste
+  was blocked. **Try again** gives you the same line.
   These are ordinary dictations: they are in History, and deleted there like any other.
 
 Coming from another dictation app? The link under the steps opens

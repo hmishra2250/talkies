@@ -654,6 +654,7 @@ html[data-skin="gnome"] .teach { padding: 12px; }
 .home-foot .note { margin-top: 4px; font-size: inherit; line-height: inherit; }
 .home-words .link, .home-foot .note .link { font-size: inherit; }
 .setup-move { margin-top: 20px; }
+html .setup-move .link { font-size: inherit; }
 
 /* ---------- Setting up ---------- */
 
@@ -754,6 +755,10 @@ html[data-skin="gnome"] .pick .s { font-size: 13px; line-height: 18px; }
 /* In a line of text a keycap is as tall as the line lets it be, and the line keeps its height. */
 .pane .p .keys { margin-block: -4px; vertical-align: baseline; }
 .keys.lit kbd { background: var(--acc); color: var(--accOn); }
+.went-wrong { margin-top: 18px; }
+.went-wrong > p { margin: 0; line-height: 20px; }
+.went-wrong .err { font-weight: 500; }
+.went-wrong .pick { margin-top: 12px; }
 .heard { margin: 16px 0 0; font-size: 14px; line-height: 20px; }
 .heard + .p { margin-top: 2px; }
 .else { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--hair); }

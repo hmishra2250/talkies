@@ -91,6 +91,7 @@ class TalkKeyRecovery:
         self._access = access or access_now
         self._tried: tuple[bool, ...] | None = None
         self._checked = float("-inf")
+        self._deaf = False
         self.needs_restart = False
 
     def check(self, service: Any, now: float | None = None) -> bool:
@@ -102,6 +103,12 @@ class TalkKeyRecovery:
         self._checked = current
         listen_again = getattr(service, "listen_again", None)
         if listen_again is None or not service.config.behavior.hold_hotkey or service.active:
+            return False
+        if hasattr(service.hotkeys, "tap_state"):
+            # This listener takes up what is allowed by itself, within a look. If it is deaf at two
+            # in a row with everything allowed, only a new process may hear.
+            deaf = service.hotkeys.tap_state == "off" and all(self._access())
+            self.needs_restart, self._deaf = deaf and self._deaf, deaf
             return False
         if talk_key_works(service.hotkeys):
             self._tried, self.needs_restart = None, False
@@ -142,6 +149,31 @@ def access_now() -> tuple[bool, ...]:
 
         return (bool(readable_keyboards()),)
     return ()
+
+
+MAC_ACCESS = ("input_monitoring", "accessibility", "microphone")
+
+
+def mac_row(key: str, now: dict[str, str]) -> dict[str, str]:
+    """One permission of ``permission_state`` as the page lists it. An unknown microphone is
+    shown as one macOS will ask about: only a refusal is worth sending anyone to Settings for."""
+
+    state = now[key]
+    if state == "limited":  # for some apps only: ``detail`` says how to allow them all
+        return {"key": key, "state": "limited", "detail": now["detail"]}
+    if key == "microphone" and state in {"undetermined", "unknown"}:
+        return {"key": key, "state": "unasked"}
+    return {"key": key, "state": "allowed" if state == "granted" else "needed"}
+
+
+def permission_state(listener: Any) -> dict[str, str] | None:
+    """macOS's permissions as the running listener finds them (macos.permission_state), which
+    knows an allowance for some apps only. None from a Talkies that hasn't got it."""
+
+    from . import macos
+
+    ask = getattr(macos, "permission_state", None)
+    return ask(listener) if ask else None
 
 
 def microphone_access() -> str:
@@ -193,6 +225,8 @@ class FirstRun:
         if IS_MACOS:
             from .macos import permissions
 
+            if now := permission_state(self._service.hotkeys):
+                return [mac_row(key, now) for key in MAC_ACCESS]
             heard = {"granted": "allowed", "denied": "needed"}.get(microphone_access(), "unasked")
             allowed = permissions()
             return [
