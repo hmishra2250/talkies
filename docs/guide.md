@@ -120,11 +120,12 @@ as that project does: "auth provider dot tsx" is written `AuthProvider.tsx`, "th
 component" `UserProfile`, "the fix checkout redirect branch" `fix/checkout-redirect`, if they exist
 there.
 
-It asks first. The first time you dictate in a project, the Dictionary page asks once whether to
-use names from the folder it is in ("Use names from ~/Dev?"); you can allow the folder, that
-project only, or neither. Until then Talkies only looks whether there is a repository, and reads
-no names. What an allowed folder gives is the
-names git tracks: files, folders, branches, and the packages listed in `package.json`,
+It asks first. The first time you dictate in a project, a notification says that the Dictionary page
+has a question: whether to use names from the folder the project is in ("Use names from ~/Dev?").
+You can allow the folder, that project only, or neither. Until then Talkies only looks whether there
+is a repository, and reads no names. Projects in Documents, Desktop or Downloads are never asked
+about; add such a folder by hand on the same page. What an allowed folder gives is the names git
+tracks: files, folders, branches, and the packages listed in `package.json`,
 `pyproject.toml`, `Cargo.toml` or `requirements.txt`. **Those, and names inside the code**, chosen
 for a folder on the same page, is a second step: Talkies then opens the source files too, for the
 names of functions, classes and variables. Ignored files, links, `.env` and files that look as if
@@ -135,12 +136,13 @@ A phrase becomes a name only when it was clearly said as one (its ending, or a w
 "file", "component" or "function" beside it, or letters that make no English) and the project
 spells it one way only. "Update the user profile" stays English. History lists each name written
 under the dictation, with **Don't do this**: those words are then left as you say them, everywhere,
-until you remove that line on the Dictionary page.
+until you remove that line on the Dictionary page. The same page counts, from History on this
+computer, how many of the dictations made there had a name spelled for you.
 
 Talkies finds the folder from the program running in the terminal's front tab (or tmux's active
 pane), or from the title of the editor's window. Over ssh or in a container there are no names. On
-a Mac, a project in Documents, Desktop, Downloads or on another disk makes macOS ask too, once,
-when you allow it. **Writes files as @ mentions** (`behavior.file_mentions`; off by default) turns
+a Mac, a folder in Documents, Desktop, Downloads or on another disk makes macOS ask too, once,
+when you add it. **Writes files as @ mentions** (`behavior.file_mentions`; off by default) turns
 "look at file auth provider" into `look at @src/AuthProvider.tsx`, which coding agents open.
 
 In `config.toml` the folders are in `[project_folders]` and the words left alone in

@@ -366,6 +366,14 @@ class _DashboardContext:
             response = {**response, "settings": self.settings()}
         return response
 
+    def project_names(self, request: dict[str, Any]) -> dict[str, Any]:
+        """The service's answer about project names, with how often they were of use."""
+
+        answer = self.service_call({**request, "command": "project_names"})
+        if answer.get("ok") and hasattr(self.store, "project_word_counts"):
+            answer = {**answer, "used": self.store.project_word_counts()}
+        return answer
+
     def learned(self, before: str, after: str) -> list[dict[str, str]]:
         """Dictionary entries an edit suggests (see text.learn_corrections)."""
 
@@ -1147,9 +1155,7 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                     for key in ("do", "folder", "rule", "heard", "written")
                     if payload.get(key) is not None
                 }
-                self._send_json(
-                    self.server.context.service_call({**request, "command": "project_names"})
-                )
+                self._send_json(self.server.context.project_names(request))
                 return
             if parsed.path == "/api/learned/dismiss":
                 # A suggestion from a fix made in another app, answered: added, or not now.
@@ -1350,7 +1356,7 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/project-names":
             # The folders whose projects' names may be read, and the one to ask about.
-            self._send_json(context.service_call({"command": "project_names"}))
+            self._send_json(context.project_names({}))
             return
         if path == "/api/learned":
             # Dictionary entries suggested by fixes made where dictations were pasted.

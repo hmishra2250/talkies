@@ -710,6 +710,13 @@ async function onSubmit(event) {
     if (address && (await setCalendar("calendar_ics", address))) calendarForm.reset();
     return;
   }
+  const projectForm = event.target.closest('[data-form="project-folder"]');
+  if (projectForm) {
+    event.preventDefault();
+    const folder = String(new FormData(projectForm).get("folder") || "").trim();
+    if (folder && (await changeProjects({ do: "folder", folder, rule: "names" }, `Names from ${folder} are used from now on`))) projectForm.reset();
+    return;
+  }
   const snip = event.target.closest('[data-form="snip"]');
   if (snip) {
     event.preventDefault();

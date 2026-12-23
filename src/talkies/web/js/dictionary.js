@@ -73,18 +73,21 @@ async function loadProjects(revision) {
 }
 
 async function changeProjects(payload, done) {
+  let changed = false;
   try {
     S.projects = await sendJson("/api/project-names", "POST", payload);
     S.projectsRevision = S.projects.revision;
+    changed = true;
     if (done) showToast(done);
   } catch (error) {
     showToast(error.message);
   }
   if (S.page === "dictionary") updateDictionary();
   if (S.page === "history") updateHistory();
+  return changed;
 }
 
-const PROJECT_NAMES_READ = "the names of its files, folders, branches and packages, which stay on this computer";
+const PROJECT_NAMES_READ = "the names of its files, folders, branches and packages, and keeps them in a private file on this computer";
 
 function projectOffer() {
   const offer = S.projects?.offers?.[0];
@@ -98,11 +101,21 @@ function projectOffer() {
 function updateProjects() {
   const box = region("project-names");
   if (!box) return;
-  const folders = S.projects?.folders || [];
-  const off = S.projects?.off || [];
-  if (!folders.length && !off.length) {
+  if (!S.projects) {
     box.innerHTML = "";
     return;
+  }
+  const folders = S.projects.folders || [];
+  const off = S.projects.off || [];
+  // The form is drawn once, so that what is being typed in it stays.
+  if (!box.innerHTML.trim()) {
+    box.innerHTML = `<div class="sh"><h2>Names from your projects</h2></div>
+      <div data-region="project-list"></div>
+      <form class="grp addform" data-form="project-folder">
+        <label>Add a folder<input class="field" name="folder" maxlength="1000" required placeholder="~/Documents/work" autocomplete="off" spellcheck="false"></label>
+        <button type="submit" class="btn">Use its names</button>
+      </form>
+      <p class="note" data-region="project-note"></p>`;
   }
   const row = ({ folder, rule }) => {
     const choice = (value, label) => `<option value="${value}"${rule === value ? " selected" : ""}>${label}</option>`;
@@ -110,10 +123,15 @@ function updateProjects() {
   };
   const left = ({ heard, written }) =>
     `<div class="row"><span class="w">“${esc(heard)}”</span><span class="h">Left as you say it, not ${esc(written)}</span><button type="button" class="icon-btn" data-action="project-word" data-heard="${esc(heard)}" aria-label="Write ${esc(written)} again" title="Remove">${svg("x")}</button></div>`;
+  const list = folders.map(row).join("") + off.map(left).join("");
+  region("project-list").innerHTML = list ? `<div class="grp dict snips">${list}</div>` : "";
   const kept = S.projects.projects || 0;
-  box.innerHTML = `<div class="sh"><h2>Names from your projects</h2></div>
-    <div class="grp dict snips">${folders.map(row).join("")}${off.map(left).join("")}</div>
-    <p class="note">When you dictate into a terminal or editor working in one of these folders, names are spelled as that project spells them. They stay on this computer. ${kept ? `Names of ${fmt(kept)} ${plural(kept, "project")} are kept. <button type="button" class="link" data-action="project-clear">Delete them</button>` : ""}</p>`;
+  const used = S.projects.used || {};
+  region("project-note").innerHTML = [
+    "When you dictate into a terminal or editor working in one of these folders, names are spelled as that project spells them. They stay on this computer.",
+    kept ? `Names of ${fmt(kept)} ${plural(kept, "project")} are kept. <button type="button" class="link" data-action="project-clear">Delete them</button>` : "",
+    used.dictations ? `They spelled ${fmt(used.names)} ${plural(used.names, "word")} in ${fmt(used.spelled)} of the ${fmt(used.dictations)} ${plural(used.dictations, "dictation")} made there.` : "",
+  ].filter(Boolean).join(" ");
 }
 
 // In History: which words were written as one of the project's names, each to be left as said.

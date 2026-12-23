@@ -34,7 +34,8 @@ const before = region("project-names").innerHTML;
 H.answer = { offers: [], folders: [{ folder: "~/Dev", rule: "names" }], projects: 1 };
 click({ action: "project-folder", folder: "~/Dev", rule: "names" });
 await H.advance(0);
-const after = region("project-names").innerHTML;
+const after = region("project-list").innerHTML;
+const kept = region("project-note").innerHTML;
 onChange({ target: { dataset: { input: "project-rule", folder: "~/Dev" }, value: "code" } });
 await H.advance(0);
 click({ action: "project-folder", folder: "~/Dev" });
@@ -42,10 +43,10 @@ await H.advance(0);
 return {
   asked: asked.includes("Use names from ~/Dev?") && asked.includes("No names have been read yet"),
   choices: ["Use them", "Only shop", "Don’t use them"].every((label) => asked.includes(label)),
-  before,
+  before: before.includes('data-form="project-folder"') && !before.includes("~/Dev"),
   gone: region("app-learned").innerHTML.includes("Use names from"),
   listed: after.includes("~/Dev") && after.includes('value="names" selected'),
-  kept: after.includes("Names of 1 project are kept"),
+  kept: kept.includes("Names of 1 project are kept"),
   calls,
 };
 """,
@@ -53,7 +54,7 @@ return {
     assert result == {
         "asked": True,
         "choices": True,
-        "before": "",
+        "before": True,
         "gone": False,
         "listed": True,
         "kept": True,
@@ -92,7 +93,7 @@ return {
   dictionary: shown.includes("Talkies wrote <b>kubectl</b> where it heard “cube control”, from"),
   edited: shown.includes("oldName"),
   after: after.includes("Left as you say it from now on") && !after.includes("Don’t do this"),
-  listed: region("project-names").innerHTML.includes("Left as you say it, not AuthProvider"),
+  listed: region("project-list").innerHTML.includes("Left as you say it, not AuthProvider"),
   calls,
 };
 """,
@@ -106,3 +107,30 @@ return {
         "listed": True,
         "calls": [{"do": "leave", "heard": "auth provider", "written": "AuthProvider"}],
     }
+
+
+def test_a_folder_is_added_by_hand_and_the_counts_are_told(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        START
+        + """
+projects = { ...projects, offers: [], used: { dictations: 40, spelled: 9, names: 1 } };
+go("dictionary");
+await loadProjects(1);
+await H.advance(0);
+let cleared = 0;
+const form = { reset: () => { cleared += 1; } };
+globalThis.FormData = class { get() { return " ~/Documents/work "; } };
+const submit = () => onSubmit({
+  preventDefault() {},
+  target: { closest: (sel) => (sel === '[data-form="project-folder"]' ? form : null) },
+});
+await submit();
+H.routes["/api/project-names"] = () => ({ ok: false, error: "There is no such folder" });
+await submit();
+return { calls, cleared, told: region("project-note").innerHTML };
+""",
+    )
+    assert result["calls"] == [{"do": "folder", "folder": "~/Documents/work", "rule": "names"}]
+    assert result["cleared"] == 1  # what was refused stays in the field, to be corrected
+    assert "They spelled 1 word in 9 of the 40 dictations made there." in result["told"]

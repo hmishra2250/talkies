@@ -119,7 +119,23 @@ class TestAsking:
         monkeypatch.setattr(project_words, "git_root", lambda _: pytest.fail("looked"))
         words = Words(home)
         assert words.find(home / "Documents/work/shop/src") is None
-        assert words.status()["offers"][0]["folder"] == "~/Documents/work"
+        assert words.status()["offers"] == [] and words.times == 0
+
+    @pytest.mark.parametrize("where", ["Documents/work", "Desktop", "Downloads/x"])
+    def test_a_folder_that_holds_more_than_projects_is_added_by_hand(self, home, where) -> None:
+        words = Words(home)
+        shop = repository(home / where / "shop")
+        assert words.find(shop) is None
+        assert words.status()["offers"] == [] and words.times == 0
+        words.answer(f"~/{where}", "names")
+        assert "AuthProvider.tsx" in words.find(shop).texts
+
+    def test_a_folder_that_is_not_there_is_not_added(self, home: Path) -> None:
+        words = Words(home, **{"~/Gone": "names"})
+        with pytest.raises(ValueError, match="There is no folder ~/Developer"):
+            words.answer("~/Developer", "names")
+        words.answer("~/Gone", None)  # and one that has gone can be removed
+        assert words.rules == {}
 
     def test_allowing_reads_the_project_at_once(self, home: Path) -> None:
         words = Words(home)
@@ -207,8 +223,6 @@ def test_the_folder_asked_about(home: Path) -> None:
     for project, asked in (
         ("Dev/2026/shop", "~/Dev"),
         ("shop", "~/shop"),
-        ("Documents/work/shop", "~/Documents/work"),
-        ("Documents/shop", "~/Documents/shop"),
     ):
         assert shown(folder_to_offer(home / project)) == asked
     assert shown(folder_to_offer(Path("/srv/shop"))) == "/srv/shop"

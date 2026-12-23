@@ -1246,6 +1246,21 @@ class TranscriptStore:
             counts[term] = len(pattern.findall(corpus))
         return counts
 
+    def project_word_counts(self) -> dict[str, int]:
+        """How often a project's names were of use: the dictations made with a project's names at
+        hand, those with a name spelled from them, and how many names that was."""
+
+        with self._connect() as connection:
+            row = connection.execute(
+                f"""SELECT count(*), coalesce(sum(names > 0), 0), coalesce(sum(names), 0) FROM (
+                      SELECT json_array_length(metadata_json, '$.project_words') AS names
+                      FROM transcripts
+                      WHERE mode = 'dictation' AND json_valid(metadata_json)
+                        AND json_type(metadata_json, '$.project_words') = 'array'
+                        AND {self._NOT_DISCARDED})"""
+            ).fetchone()
+        return {"dictations": int(row[0]), "spelled": int(row[1]), "names": int(row[2])}
+
     def prune_audio(self, retention_days: int) -> int:
         """Delete dictation audio older than ``retention_days``, the text staying. Never the
         audio of one that failed (it can still be transcribed again; a recording recovered

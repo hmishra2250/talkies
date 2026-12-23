@@ -9,7 +9,8 @@ is a line of ``[project_folders]`` in config.toml, where the deepest folder that
 - ``"never"``: nothing, and it isn't asked about again.
 
 To ask, Talkies looks only at where the terminal works, which the system gives for any of the
-user's programs, and whether there is a ``.git`` there (and for a worktree, whose).
+user's programs, and whether there is a ``.git`` there (and for a worktree, whose). Documents,
+Desktop and Downloads are not asked about: a folder there is used once the user adds it by hand.
 A name the user said not to write is a line of ``[project_words_off]`` (what was said -> what was
 written for it): those words are left as they were said from then on.
 """
@@ -79,10 +80,16 @@ def folder_to_offer(project: Path, home: Path | None = None) -> Path:
     home = home or Path.home()
     if not project.is_relative_to(home) or project == home:
         return project
-    parts = project.relative_to(home).parts
-    # ~/Documents holds far more than projects, as do the others macOS guards: one folder deeper.
-    depth = 2 if parts[0] in ("Desktop", "Documents", "Downloads", "Library") else 1
-    return home.joinpath(*parts[:depth])
+    return home / project.relative_to(home).parts[0]
+
+
+def holds_more(directory: Path, home: Path | None = None) -> bool:
+    """Whether it is where people keep far more than projects, or macOS asks before it is read.
+    Nobody is asked about such a folder: the user can add one by hand."""
+
+    home = home or Path.home()
+    kept = ("Desktop", "Documents", "Downloads", "Library")
+    return asks_first(directory) or any(directory.is_relative_to(home / name) for name in kept)
 
 
 def shown(folder: Path | str, home: Path | None = None) -> str:
@@ -135,19 +142,18 @@ class ProjectWords:
         """The names of the project ``directory`` is in, if the user allows its folder."""
 
         # macOS counts looking into some folders as asking for them, and would put its own
-        # question up in the middle of a dictation: there the path alone has to do.
+        # question up in the middle of a dictation.
         folders = self._config().project_folders
         rule = rule_for(directory, folders)
-        if rule is None and asks_first(directory):
-            self._offer(directory)
+        if rule is None and holds_more(directory):
             return None
         root = git_root(directory) if rule != NEVER else None
         if root is None or root == Path.home():
             return None
         # The whole repository is read, so all of it must be in the folder allowed.
         rule = self._rule_of(root)
-        if rule is None:
-            self._offer(project_of(root))
+        if rule is None and not holds_more(project := project_of(root)):
+            self._offer(project)
         return self.names.get(root, code=rule == CODE) if rule in (NAMES, CODE) else None
 
     def _rule_of(self, root: Path) -> str | None:
@@ -233,6 +239,8 @@ class ProjectWords:
             raise ValueError(f"Not a choice for a folder: {rule}")
         if rule in (NAMES, CODE) and (path == Path.home() or path == Path(path.anchor)):
             raise ValueError("Choose a folder inside your home folder, not all of it")
+        if rule in (NAMES, CODE) and not path.is_dir():
+            raise ValueError(f"There is no folder {shown(path)}")
         folders = {
             kept: value
             for kept, value in self._config().project_folders.items()
