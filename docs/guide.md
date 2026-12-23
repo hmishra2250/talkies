@@ -147,7 +147,13 @@ Return**.
 
 If the microphone delivers silence (muted, or the wrong input device) for 2.5 seconds, the pill
 says "Microphone is silent" and a notification says where to look; it clears as soon as sound
-arrives.
+arrives. If the microphone goes while you speak (a headset that drops), the pill says "Mic stopped".
+What was heard until then is pasted or saved, and the pill says **Words may be missing**, unless you
+had finished by then (it went less than half a second before the end).
+
+If the disk fills up while you speak, the pill says "Disk full" and nothing more is recorded. At the
+end it says how much of the sound was kept, which is in History to transcribe once there is room. If
+History had no room for it either, it is there when Talkies next starts.
 
 ### Dictating again at once
 

@@ -1,0 +1,367 @@
+"""The sound of a recording ends before the user ends it. The microphone goes (a headset that
+drops): what was heard is pasted as ever, and the pill says that words may be missing. Or the disk
+is full: the pill says so, and how much of the sound there is."""
+
+from __future__ import annotations
+
+import errno
+import json
+import sqlite3
+import threading
+import time
+import wave
+
+import numpy as np
+import pytest
+from test_linux_pill import layout
+from test_service import _command_model, service
+
+from talkies import audio, capture
+from talkies.config import Config
+from talkies.daemon import TalkiesService
+
+LOW = "low"  # never shown on a Mac
+
+
+class Voice:
+    """Speaks in real time, until its microphone is ``gone``. ``quiet``: from when on nothing is
+    said; ``muted``: digital silence."""
+
+    def __init__(self, *, gone=None, quiet=None, muted=False) -> None:
+        self.began = time.monotonic()
+        self.gone, self.quiet, self.muted = gone or threading.Event(), quiet, muted
+        self.sent = 0
+
+    def read(self) -> bytes | None:
+        now = time.monotonic() - self.began
+        if self.gone.is_set():
+            return None
+        count = int(now * 16000) - self.sent
+        if count < 320:
+            return b""
+        at = np.arange(self.sent, self.sent + count) / 16000
+        self.sent += count
+        loud = 0.0 if self.muted else 0.3 if self.quiet is None or now < self.quiet else 0.002
+        return (32767 * loud * np.sin(2 * np.pi * 180 * at)).astype("<i2").tobytes()
+
+    def flush(self) -> bytes:
+        return self.read() or b""
+
+    def close(self) -> None: ...
+
+
+class Recorder(capture.PyAVRecorder):
+    voice: dict = {}
+
+    def _microphone(self, rate, channels):
+        voice = dict(self.voice)
+        return lambda: Voice(**voice)
+
+    def _speaker_side(self, include):
+        return ("the call", None) if include else (None, None)
+
+
+class Model:
+    loaded, backend = True, "fake"
+    said = "one two three"
+
+    def transcribe(self, path):
+        with wave.open(str(path)) as sound:
+            assert sound.getnframes()
+        return self.said, {"model": "fake"}
+
+
+@pytest.fixture
+def talkies(tmp_path, monkeypatch):
+    instance = service(tmp_path, monkeypatch)
+    monkeypatch.setattr(Recorder, "voice", {})
+    monkeypatch.setattr(capture, "DeviceSource", lambda *_a, **_k: Voice())  # the call
+    instance.recorder = Recorder(instance.config.audio)
+    instance.transcriber = Model()
+    instance.pills, instance.notices = [], []
+    monkeypatch.setattr("talkies.daemon.publish", instance.pills.append)
+    monkeypatch.setattr(
+        "talkies.daemon.notify",
+        lambda title, text="", urgency="normal", **_how: (
+            instance.notices.append((title, text)) if urgency != LOW else None
+        ),
+    )
+    monkeypatch.setattr("talkies.hearing.input_devices", lambda *_a, **_k: [])
+    monkeypatch.setattr("talkies.finishing.heard.nothing_said", lambda *_a, **_k: False)
+    return instance
+
+
+def record(
+    talkies, mode="dictation", *, gone=0.0, seconds=0.5, how="stop", then=None, room=True, **voice
+):
+    """Something is said for ``seconds``; then the microphone goes, ``gone`` seconds before the
+    end, or ``then`` happens. Talkies looks at the recording now and then, as ever."""
+
+    Recorder.voice = {"gone": threading.Event(), **voice}
+    assert talkies.handle({"command": "start", "mode": mode})["ok"]
+
+    path, rate = talkies.active.path, 64000 if mode == "meeting" else 32000
+
+    def wait(seconds: float) -> None:
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            time.sleep(0.05)
+            talkies.check_recording()
+
+    if room:  # a busy computer may take its time
+        assert eventually(lambda: path.stat().st_size > rate * seconds)
+        wait(0.05)
+    else:
+        wait(seconds)
+    if then is not None:
+        then()
+        wait(0.3)
+    if gone:
+        Recorder.voice["gone"].set()
+        wait(gone)
+    return talkies.handle({"command": how})
+
+
+def eventually(true, seconds: float = 10.0) -> bool:
+    end = time.monotonic() + seconds
+    while not (done := true()) and time.monotonic() < end:
+        time.sleep(0.02)
+    return done
+
+
+def said(talkies) -> tuple[str, str]:
+    pill = talkies.pills[-1]
+    return pill["message"], pill.get("detail", "")
+
+
+def kept(talkies, done) -> dict:
+    return json.loads(talkies.store.get(done["transcript_id"])["metadata_json"])
+
+
+# ---- the microphone goes -------------------------------------------------------------------------
+
+
+def test_a_dictation_whose_microphone_went_is_pasted_and_says_so(talkies) -> None:
+    done = record(talkies, gone=1.3)
+    assert done["status"] == "pasted" and talkies.injector.value == "one two three"
+    assert said(talkies) == ("3 words", "Words may be missing")
+    assert talkies.pills[-1]["kind"] == "done" and talkies.pills[-1]["action"] == "undo_paste"
+    assert kept(talkies, done)["audio_missing"]["missing_seconds"] > 0.5
+    # And while it records, once: not that the microphone is silent.
+    assert "Mic stopped" in [pill["message"] for pill in talkies.pills]
+    assert talkies.notices == [
+        (
+            "Your microphone stopped",
+            "Talkies has what you said until then. Say the rest again.",
+        )
+    ]
+
+
+def test_a_note_whose_microphone_went_is_saved_and_says_so(talkies) -> None:
+    done = record(talkies, "note", gone=1.3)
+    assert done["status"] == "saved" and done["text"]
+    assert said(talkies) == ("Words may be missing", "Note saved")
+
+
+def test_a_command_whose_microphone_went_is_done_and_says_so(talkies, monkeypatch) -> None:
+    _command_model(monkeypatch, "An answer.")
+    done = record(talkies, "command", gone=1.3)
+    assert done["ok"] and talkies.injector.value == "An answer."
+    assert said(talkies) == ("Words may be missing", "Typed")
+
+
+def test_a_meeting_goes_on_with_the_call_and_ends_as_ever(talkies) -> None:
+    done = record(talkies, "meeting", gone=1.3)
+    assert said(talkies)[0] == "Meeting saved" and "audio_missing" not in kept(talkies, done)
+    ((title, text),) = talkies.notices
+    assert title == "Your microphone stopped" and text.endswith("; the call kept recording.")
+
+
+def test_nothing_is_sent_or_edited_when_the_end_wasnt_heard(talkies) -> None:
+    record(talkies)
+    talkies.transcriber.said = "running late press enter"
+    record(talkies, gone=1.3)
+    assert said(talkies) == ("2 words", "Not sent: press Return")
+    assert talkies.injector.submitted == 0
+    talkies.transcriber.said = "press enter"
+    record(talkies, gone=1.3)
+    assert said(talkies)[0] == "Return not pressed" and talkies.injector.returns == 0
+
+
+@pytest.mark.parametrize("mode", ["dictation", "note"])
+@pytest.mark.parametrize(
+    "recorded",
+    [
+        {"gone": 0.05},  # let go just after the last word, as the headset went
+        {"seconds": 1.4, "quiet": 0.4},  # a pause in speech
+        {"seconds": 3.0, "muted": True},
+        {},
+        {"gone": 1.3, "how": "cancel"},
+    ],
+)
+def test_no_words_are_said_to_be_missing_when_none_are(talkies, mode, recorded) -> None:
+    done = record(talkies, mode, **recorded)
+    assert not [pill for pill in talkies.pills if "missing" in str(pill)]
+    assert not [notice for notice in talkies.notices if "missing" in str(notice)]
+    if "how" not in recorded:
+        assert done["ok"] and "audio_missing" not in kept(talkies, done)
+
+
+def test_the_end_of_a_long_recording_is_missed_too() -> None:
+    from talkies import shortfall
+
+    ended = [{"input": "microphone"}]
+    assert shortfall.missing(3600.0, 3590.0, endings=ended, stopped=True)
+    assert shortfall.missing(3600.0, 3599.7, endings=ended, stopped=True) is None
+
+
+# ---- the disk is full ----------------------------------------------------------------------------
+
+FULL = sqlite3.OperationalError("database or disk is full")
+NO_ROOM = "Nothing more is recorded. Talkies has what was said until then."
+
+
+@pytest.fixture
+def full(talkies, monkeypatch):
+    """Fills the disk, as far as a recording or History can tell."""
+
+    def no_room(*_a, **_k):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    def refuse(**_row):
+        raise FULL
+
+    def fill(*what: str) -> None:
+        if "sound" in what:
+            monkeypatch.setattr(capture.WavWriter, "write", no_room)
+        if "History" in what:
+            monkeypatch.setattr(talkies.store, "save", refuse)
+
+    return fill
+
+
+def pills_after(talkies, message: str) -> list[tuple[str, str]]:
+    at = [pill["message"] for pill in talkies.pills].index(message)
+    return [(pill["message"], pill.get("detail", "")) for pill in talkies.pills[at:]]
+
+
+@pytest.mark.parametrize("mode", ["dictation", "note", "meeting"])
+def test_a_disk_that_fills_up_is_named_and_what_is_kept_is_said(talkies, full, mode) -> None:
+    done = record(talkies, mode, seconds=1.0, then=lambda: full("sound"))
+    assert not done["ok"] and "of the first" in done["error"]
+    (row,) = talkies.store.search()
+    assert row["status"] == "failed" and row["duration_seconds"] >= 0.5
+    kept = "First 1 s kept" if row["duration_seconds"] < 1.5 else "First 2 s kept"
+    assert pills_after(talkies, "Disk full")[-1] == ("Disk full", kept)
+    assert "silent" not in str(talkies.pills) + str(talkies.notices)
+    first, last = talkies.notices
+    assert first == ("The disk is full", NO_ROOM)
+    assert last[0] == "The disk is full" and "transcribe it in History" in last[1]
+
+
+@pytest.mark.parametrize("mode", ["dictation", "note", "meeting"])
+def test_with_no_room_in_history_either_the_sound_comes_back(talkies, full, mode) -> None:
+    record(talkies, mode, then=lambda: full("sound", "History"))
+    message, detail = said(talkies)
+    assert message == "Disk full" and detail.startswith("First ") and detail.endswith(" s kept")
+    title, text = talkies.notices[-1]
+    assert title == "The disk is full"
+    assert text.startswith("Talkies kept the sound of the first ")
+    assert text.endswith("It will be in History when Talkies next starts and has room.")
+    (row,) = TalkiesService(Config()).store.search()
+    assert row["mode"] == mode and row["duration_seconds"] > 0.3
+
+
+@pytest.mark.parametrize("fails", ["the save", "the model"])
+def test_a_note_that_history_has_no_room_for_ends_the_pill(talkies, full, fails) -> None:
+    if fails == "the model":
+        talkies.transcriber.said = ""
+    done = record(talkies, "note", then=lambda: full("History"))
+    assert not done["ok"] and said(talkies) == ("Disk full", "Audio kept")
+    ((title, text),) = talkies.notices
+    assert title == "The disk is full" and "Talkies kept the sound. It will be in History" in text
+    assert "first" not in text  # all of it is there
+    (row,) = TalkiesService(Config()).store.search()
+    assert row["mode"] == "note"
+
+
+def test_a_disk_that_fills_up_after_a_pause_leaves_both_parts(talkies, full) -> None:
+    def pause_and_fill() -> None:
+        assert talkies.handle({"command": "pause"})["ok"]
+        assert talkies.handle({"command": "resume"})["ok"]
+        full("sound")
+
+    record(talkies, "note", then=pause_and_fill)
+    (row,) = talkies.store.search()
+    assert said(talkies)[0] == "Disk full" and row["duration_seconds"] >= 0.4
+
+
+def test_history_out_of_reach_for_another_reason_isnt_called_a_full_disk(talkies, monkeypatch):
+    def locked(**_row):
+        raise sqlite3.OperationalError("database is locked")
+
+    record(talkies, "note", then=lambda: monkeypatch.setattr(talkies.store, "save", locked))
+    assert said(talkies) == ("Not in History", "Audio kept")
+    ((title, text),) = talkies.notices
+    assert title == "Not in History" and text.startswith("Another program is using it. ")
+
+
+def test_a_command_with_no_room_for_its_sound_changes_nothing(talkies, full, monkeypatch) -> None:
+    asked = _command_model(monkeypatch, "An answer.")
+    done = record(talkies, "command", then=lambda: full("sound"))
+    assert not done["ok"] and asked == [] and talkies.injector.value == ""
+    assert said(talkies) == ("Disk full", "Nothing changed")
+    assert talkies.notices[-1] == ("The disk is full", "Make room on it, then try again.")
+    assert TalkiesService(Config()).store.search() == []
+
+
+def test_a_command_history_has_no_room_for_is_done(talkies, full, monkeypatch) -> None:
+    _command_model(monkeypatch, "An answer.")
+    done = record(talkies, "command", then=lambda: full("History"))
+    assert done["ok"] and talkies.injector.value == "An answer."
+    assert said(talkies) == ("Not in History", "Typed")
+    assert talkies.notices == [("Typed, but not in History", "The disk is full")]
+
+
+def test_a_disk_with_no_room_at_all(talkies, full, monkeypatch) -> None:
+    full("sound")
+    record(talkies, seconds=0.2, room=False)
+    assert said(talkies) == ("Disk full", "Nothing recorded")
+    record(talkies, "note", seconds=2.8, room=False)
+    assert said(talkies) == ("Disk full", "Nothing recorded")
+    assert "icrophone" not in str(talkies.notices)
+
+    def cant(*_a, **_k):
+        raise OSError(errno.ENOSPC, "No space left on device", "/a/path")
+
+    monkeypatch.setattr(capture.WavWriter, "__init__", cant)
+    assert not talkies.handle({"command": "start", "mode": "dictation"})["ok"]
+    assert said(talkies) == ("Can’t record", "Disk full")
+    assert talkies.notices[-1] == ("The disk is full", "Make room on it, then try again.")
+
+
+def test_what_ffmpeg_says_of_a_full_disk_is_heard() -> None:
+    recorder = audio.AudioRecorder(Config().audio)
+    recorder._watch = type("Watch", (), {"errors": ["size= 12kB time=00:00:01"]})()
+    assert not recorder.disk_full
+    recorder._watch.errors = ["av_interleaved_write_frame(): No space left on device"]
+    assert recorder.disk_full
+
+
+# ---- on the pill ---------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("pill", "shown"),
+    [
+        ({"kind": "live", "message": "Mic stopped", "side": "pause"}, "Mic stopped"),
+        ({"kind": "handsfree", "message": "Mic stopped", "side": "pause"}, "Mic stopped"),
+        (
+            {"kind": "done", "message": "Words may be missing", "detail": "Note saved"},
+            "Words may be missing",
+        ),
+        ({"kind": "handsfree", "message": "Disk full", "side": "pause"}, "Disk full"),
+    ],
+)
+def test_the_pill_has_room_for_it(pill, shown) -> None:
+    assert layout({**pill, "started_at": time.time()}, elapsed=65).label == shown

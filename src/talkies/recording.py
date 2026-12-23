@@ -21,6 +21,8 @@ from .shortfall import CaptureClock
 # while it records, and an entry in History when no audio was captured at all.
 SILENCE_CHECK_SECONDS = 2.5
 MIC_SILENT = "Microphone is silent"
+DISK_FULL = "Disk full"
+MIC_STOPPED = "Mic stopped"  # it ended by itself: a headset that dropped
 
 
 @dataclass(slots=True, eq=False)  # one is itself, never another with the same fields
@@ -54,6 +56,8 @@ class ActiveRecording:
     overlapped: bool = False  # recorded while another was being finished, or the other way round
     # The recorder's inputs that ended before it was stopped (capture.Capture.endings).
     endings: list[dict[str, Any]] = field(default_factory=list)
+    # Its microphone ended well before it was stopped, so its last words may be missing.
+    cut_short: bool = False
     recorded: float | None = None  # seconds recorded, measured when the recording stopped
     # How long it has been capturing, to compare with the audio's length (shortfall.py).
     clock: CaptureClock | None = None

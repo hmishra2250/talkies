@@ -185,12 +185,14 @@ from .overlay import (
     start_overlay,
     stop_overlay,
 )
-from .platform import IS_MACOS, settings_page
+from .platform import IS_MACOS, disk_full, settings_page
 from .project_folder import FrontProject
 from .project_terms import WrittenBefore
 from .project_words import ProjectWords
 from .recording import (
+    DISK_FULL,
     MIC_SILENT,
+    MIC_STOPPED,
     SILENCE_CHECK_SECONDS,
     ActiveRecording,
     LastPaste,
@@ -2141,13 +2143,13 @@ class TalkiesService:
             recording_sidecar(path).unlink(missing_ok=True)
             return False
         recording.let_go = True
-        self._save_failed_recording(
+        kept = self._save_failed_recording(
             recording,
             str(exc) or type(exc).__name__,
             error_type=type(exc).__name__,
             quietly="Can’t record",
         )
-        return True
+        return kept["transcript_id"] is not None
 
     def use_builtin_microphone(self) -> dict[str, Any]:
         """The pill's button while the microphone chosen is slow to open (hearing.py)."""
@@ -3170,7 +3172,23 @@ class TalkiesService:
             else:
                 LOG.info("Not stopped at its limit: %s", _in_short(ended.get("error")))
             return
+        if getattr(self.recorder, "disk_full", False):
+            # Neither the microphone nor the call is at fault, whatever the file looks like.
+            if active.warning != DISK_FULL:
+                active.warning = DISK_FULL
+                notify(
+                    "The disk is full",
+                    "Nothing more is recorded. Talkies has what was said until then.",
+                    urgency="critical",
+                )
+                publish(self._recording_state())
+            return
         warning = None
+        # Before it opened, hearing.py says so and looks for another.
+        opened = active.hearing is None or active.hearing.opened
+        refusal = getattr(self.recorder, "refusal", None)
+        if active.mode != "meeting" and opened and not refusal and self._microphone_stopped():
+            warning = MIC_STOPPED
         # A meeting writes nothing until the speaker capture runs too, so it gets longer.
         grace = SILENCE_CHECK_SECONDS * (2.4 if active.mode == "meeting" else 1.0)
         if elapsed >= grace:
@@ -3182,7 +3200,7 @@ class TalkiesService:
                 channels=channels,
             )
             stalled = written < (elapsed - grace + SILENCE_CHECK_SECONDS) * 0.4
-            if peak < SILENT_PEAK or stalled:
+            if warning is None and (peak < SILENT_PEAK or stalled):
                 warning = MIC_SILENT
             minute = int(elapsed // 60)
             if minute > active.progress_minute or (warning == MIC_SILENT) != (
@@ -3204,7 +3222,7 @@ class TalkiesService:
             if ending.get("input") != "microphone":
                 continue
             call_gone = any(other.get("input") == "call" for other in endings)
-            if refusal := getattr(self.recorder, "refusal", None):
+            if refusal:
                 # macOS asked as this recording began, and the answer was no.
                 active.silent_noticed = True
                 going_on = active.mode == "meeting" and not call_gone
@@ -3219,6 +3237,12 @@ class TalkiesService:
                     "Your microphone stopped",
                     f"Your microphone stopped at {_clock(ending.get('at'))}"
                     + ("." if call_gone else "; the call kept recording."),
+                    urgency="critical",
+                )
+            elif opened:
+                notify(
+                    "Your microphone stopped",
+                    "Talkies has what you said until then. Say the rest again.",
                     urgency="critical",
                 )
         if active.mode == "meeting":
@@ -3263,6 +3287,13 @@ class TalkiesService:
         if not isinstance(endings, list):
             return []
         return [dict(ending) for ending in list(endings) if isinstance(ending, dict)]
+
+    def _microphone_stopped(self) -> bool:
+        """Whether the microphone ended by itself, since the last pause if there was one."""
+
+        before = getattr(self.recorder, "_ended_before", 0)
+        endings = self._input_endings()[before:]
+        return any(ending.get("input") == "microphone" for ending in endings)
 
     def set_hands_free(self) -> dict[str, Any]:
         """The hold key was locked mid-recording: keep recording after it is released."""
@@ -3480,6 +3511,9 @@ class TalkiesService:
             def command() -> dict[str, Any]:
                 try:
                     return self._finish_command(active, path, clock, cancelled=cancelled)
+                except Exception as exc:
+                    self._say_nothing_done(exc)
+                    raise
                 finally:
                     self._finishing.remove(active)
 
@@ -3521,6 +3555,10 @@ class TalkiesService:
             return finishing.finish(run, capture)
         except Exception as exc:
             self._keep_failed(active, exc)
+            # Nothing to keep, or it is in History: the pill doesn't go on "Transcribing".
+            what = DISK_FULL if disk_full(exc) else "Something went wrong"
+            detail = "Saved in history" if active.history_saved else ""
+            self._say({"kind": "error", "message": what, "detail": detail})
             raise
         finally:
             self._let_go(active, cancelled=run.cancelled)
@@ -3566,11 +3604,20 @@ class TalkiesService:
         with contextlib.suppress(Exception):
             self._stop_speakers(active)
         LOG.warning("Capture failure id=%s at=%s", active.capture_id, _failure_site(exc))
-        self._save_failed_recording(
-            active, str(exc) or type(exc).__name__, error_type=type(exc).__name__
+        full = disk_full(exc)
+        why = "The disk is full" if full else str(exc) or type(exc).__name__
+        cut = full and active.failure_stage == "capture_error"
+        kept = self._save_failed_recording(
+            active,
+            why,
+            error_type=type(exc).__name__,
+            pill=DISK_FULL if full else None,
+            full=cut,
         )
+        if cut or kept["transcript_id"] is None:
+            raise RecordingSavedError(kept["error"]) from exc
         raise RecordingSavedError(
-            f"{exc}. Raw audio was kept in History. Retry transcription."
+            f"{why}. Raw audio was kept in History. Retry transcription."
         ) from exc
 
     @contextlib.contextmanager
@@ -3707,7 +3754,12 @@ class TalkiesService:
         error_type: str | None = None,
         quietly: str | None = None,
         pill: str | None = None,
+        full: bool = False,
     ) -> dict[str, Any]:
+        """A recording without its text, in History to be transcribed again, and the pill's last
+        word on it. ``full``: the disk filled up as it was recorded, so it is only the beginning.
+        When History can't be written either, the sound stays where the next start finds it."""
+
         path = active.path
         health = inspect_audio(path)
         empty = active.failure_stage == "empty_capture"
@@ -3736,20 +3788,27 @@ class TalkiesService:
             **({"pauses": active.pauses.gaps} if active.pauses.gaps else {}),
         }
         # Preserve the WAV and its sidecar until the transaction has committed.
-        key = self._put_in_history(
-            active,
-            metadata,
-            text="",
-            raw_text=raw_text,
-            audio_path=None if empty else path,
-            note_path=None,
-            status="failed",
-            duration_seconds=duration,
-        )
-        with contextlib.suppress(OSError):
-            recording_sidecar(path).unlink(missing_ok=True)
+        unsaved = None
+        try:
+            key = self._put_in_history(
+                active,
+                metadata,
+                text="",
+                raw_text=raw_text,
+                audio_path=None if empty else path,
+                note_path=None,
+                status="failed",
+                duration_seconds=duration,
+            )
+        except finishing.CANT_SAVE as exc:
+            key = active.transcript_id
+            if key is None:
+                unsaved = exc
+        if unsaved is None:
+            with contextlib.suppress(OSError):
+                recording_sidecar(path).unlink(missing_ok=True)
         LOG.warning(
-            "%s id=%s history=%d mode=%s reason=%s exception=%s "
+            "%s id=%s history=%s mode=%s reason=%s exception=%s "
             "wall_s=%s audio_s=%s bytes=%d signal=%s peak_dbfs=%s rms_dbfs=%s "
             "raw_words=%s hands_free=%s truncated=%s",
             "No audio captured" if empty else "Audio saved for retry",
@@ -3768,7 +3827,15 @@ class TalkiesService:
             active.hands_free,
             health.get("truncated"),
         )
-        if empty:
+        error = message if empty else f"{message}. Audio saved. Retry in History."
+        if empty and full:
+            path.unlink(missing_ok=True)
+            self._say({"kind": "error", "message": DISK_FULL, "detail": "Nothing recorded"})
+            error = "Nothing was recorded. Make room on it, then try again."
+            notify("The disk is full", error, urgency="critical")
+        elif not empty and (full or unsaved is not None):
+            error = self._say_kept(message, health["audio_seconds"], full, unsaved, quietly)
+        elif empty:
             path.unlink(missing_ok=True)
             self._say(
                 {"kind": "error", "message": "No audio captured", "detail": "Check microphone"}
@@ -3793,9 +3860,41 @@ class TalkiesService:
             "audio_path": None if empty else str(path),
             "note_path": None,
             "metadata": metadata,
-            "error": message if empty else f"{message}. Audio saved. Retry in History.",
+            "error": error,
             "status": "failed",
         }
+
+    def _say_kept(
+        self,
+        message: str,
+        seconds: float | None,
+        full: bool,
+        unsaved: Exception | None,
+        quietly: str | None,
+    ) -> str:
+        """What there is of a recording that the disk had no room for, or History: how much of the
+        sound, and where it is. Said on the pill and in a notification, and answered."""
+
+        title, pill, why = "The disk is full", DISK_FULL, ""
+        if unsaved is not None and not disk_full(unsaved):
+            why = finishing.why_unsaved(unsaved)
+            title = pill = "Not in History"
+            why = f"{why[:1].upper()}{why[1:]}. "
+        if message not in {title, str(unsaved)}:
+            why = f"{message}. {why}"
+        first = finishing.length_label(seconds) if full and seconds else ""
+        kept = "Talkies kept the sound" + (f" of the first {first}" if first else "")
+        room = " and has room" if title == "The disk is full" else ""
+        if unsaved is None:
+            text = f"{why}{kept}. Make room on the disk, then transcribe it in History."
+        else:
+            text = f"{why}{kept}. It will be in History when Talkies next starts{room}."
+        short = f"First {finishing.length_label(seconds, short=True)} kept" if first else ""
+        self._say(
+            {"kind": "error", "message": quietly or pill, "detail": short or "Audio kept"},
+        )
+        notify(title, text, urgency="critical")
+        return f"{title}. {text}"
 
     def _spoken_edit(
         self,
@@ -3828,10 +3927,13 @@ class TalkiesService:
         result = edits.apply(spoken, current, previous)
         if result is None:
             return None
-        if heard[2].get("words_missing") or unheard.missing(path, heard[1], active.transcriber):
-            # Said after speech that gave no words: not known to be about the dictation before.
+        unsure = heard[2].get("words_missing") or active.cut_short
+        if unsure or unheard.missing(path, heard[1], active.transcriber):
+            # Said after speech that gave no words, or not to its end: not known to be about the
+            # dictation before.
             active.failure_stage = "no_output"
-            what = "Not edited: some speech gave no words"
+            why = "the microphone stopped" if active.cut_short else "some speech gave no words"
+            what = f"Not edited: {why}"
             return self._save_failed_recording(active, what, raw_text=heard[1], pill="Not edited")
         response: dict[str, Any] = {
             "ok": True,
@@ -5731,7 +5833,12 @@ class TalkiesService:
         if active.clock is not None:
             active.clock.stop()
         try:
-            path = self.recorder.stop()
+            try:
+                path = self.recorder.stop()
+            except Exception as exc:
+                active.path.unlink(missing_ok=True)  # as ever: an instruction isn't kept
+                self._say_nothing_done(exc)
+                raise
             endings = self._input_endings()
             told = None if cancelled else notify
             shortfall.check(self, active, _wav_seconds(path), endings, told)
@@ -5742,6 +5849,12 @@ class TalkiesService:
             if active.live is not None:
                 active.live.cancel()
             self._stop_speakers(active)
+
+    def _say_nothing_done(self, exc: Exception) -> None:
+        """The pill's end for a command that went wrong. A notification says more (_failed)."""
+
+        what = DISK_FULL if disk_full(exc) else "Something went wrong"
+        self._say({"kind": "error", "message": what, "detail": "Nothing changed"})
 
     def _finish_command(
         self, active: ActiveRecording, path: Path, clock: float, *, cancelled: bool
@@ -5842,17 +5955,24 @@ class TalkiesService:
             "timing": timing,
             **({} if verdict.ok else {"guard": verdict.record()}),
         }
-        transcript_id = self.store.save(
-            mode="command",
-            text=result,
-            audio_path=None,
-            note_path=None,
-            metadata=metadata,
-            status="saved",
-            duration_seconds=(datetime.now().astimezone() - active.started_at).total_seconds(),
-            app_name=active.app_name,
-        )
-        outbound.saved(transcript_id, started_at=active.started_at, get=self.store.get)
+        transcript_id = unsaved = None
+        try:
+            transcript_id = self.store.save(
+                mode="command",
+                text=result,
+                audio_path=None,
+                note_path=None,
+                metadata=metadata,
+                status="saved",
+                duration_seconds=(datetime.now().astimezone() - active.started_at).total_seconds(),
+                app_name=active.app_name,
+            )
+        except finishing.CANT_SAVE as exc:
+            if not verdict.ok:
+                raise  # held back, to be found in History: there is nothing to paste
+            LOG.warning("Not in History id=%s: %s", active.capture_id, exc)
+            unsaved = finishing.why_unsaved(exc)
+        self._number_trips(active, transcript_id)
         if not verdict.ok:
             return {**empty, **self._kept_selection(verdict, result, transcript_id)}
         error = None
@@ -5877,18 +5997,22 @@ class TalkiesService:
                 **({"destination": destination} if destination is not None else {}),
             )
             if paste:
-                self.store.set_delivery(transcript_id, "pasted")
-            if paste or not self.config.behavior.paste:
-                detail = "Replaced" if selection else "Typed"
-                self._say({"kind": "done", "message": "Done", "detail": detail})
-            else:
-                self._say(
-                    {"kind": "done", "message": "Copied", "detail": "Paste it where you want"}
-                )
+                finishing.note_on_row(self.store.set_delivery, transcript_id, "pasted")
+            did, detail = "Done", "Replaced" if selection else "Typed"
+            if not paste and self.config.behavior.paste:
+                did, detail = "Copied", "Paste it where you want"
                 notify(
                     "The result is on the clipboard",
                     "The selection changed while the model worked, so nothing was replaced",
                 )
+            if active.cut_short:  # the instruction, before its end
+                did, detail = finishing.WORDS_MISSING, detail if paste else "Copied"
+            self._say({"kind": "done", "message": did, "detail": detail})
+            if unsaved is not None:
+                done = detail if paste else "Copied"
+                self._say({"kind": "error", "message": "Not in History", "detail": done})
+                why = f"{unsaved[:1].upper()}{unsaved[1:]}"
+                notify(f"{done}, but not in History", why, urgency="critical")
         except InjectionError as exc:
             error = str(exc)
             notify("Couldn’t paste the result", error, urgency="critical")
@@ -8927,9 +9051,12 @@ class TalkiesService:
                 return {"ok": False, "error": str(exc)}
         LOG.error("Request failed: %s", command, exc_info=exc)
         title = getattr(exc, "title", "Something went wrong")  # mic.MicrophoneRefused has one
-        notify(title, str(exc), urgency="critical")
+        text, detail = str(exc), getattr(exc, "pill", "")
+        if disk_full(exc):
+            title, text = "The disk is full", "Make room on it, then try again."
+            detail = detail or DISK_FULL
+        notify(title, text, urgency="critical")
         if starting:
-            detail = getattr(exc, "pill", "")
             self._say({"kind": "error", "message": "Can’t record", "detail": detail})
         return {"ok": False, "error": str(exc)}
 

@@ -56,8 +56,10 @@ from .injector import (
     NewerBeganThere,
     NotWhereStarted,
 )
+from .platform import disk_full
 from .project_words import ProjectWords
 from .recording import (
+    DISK_FULL,
     MIC_SILENT,
     SILENCE_CHECK_SECONDS,
     ActiveRecording,
@@ -246,13 +248,16 @@ def finish(run: Finish, capture: Capture) -> Response:
         return edited  # it changed the dictation before, or was kept because it couldn't safely
     words = expand(run, edited, profile)
     words = add_details(run, capture, words)
-    if words.submit and words.text.strip() and words.metadata.get("words_missing"):
+    some_missing = run.active.cut_short or words.metadata.get("words_missing")
+    if words.submit and words.text.strip() and some_missing:
         # Never sent with some of it missing: the user reads it and presses Return themselves.
         words = replace(words, submit=False).noting(submitted=False, send_held=True)
     if not words.text.strip() and not cancelled:
         if words.submit:  # only "press enter"
             if part_unheard(run, capture, words):
-                why = "Return not pressed: some speech gave no words"
+                cut = run.active.cut_short
+                why = "the microphone stopped" if cut else "some speech gave no words"
+                why = f"Return not pressed: {why}"
                 return keep_for_retry(run, words, why, pill="Return not pressed")
             return press_return_only(run, capture, words)
         if _withdrawn(run, words, profile):  # "... never mind"
@@ -267,7 +272,9 @@ def finish(run: Finish, capture: Capture) -> Response:
                 what = NOTHING_HEARD
             elif words.metadata.get("speech_without_words"):
                 what = "Speech was heard, but no words came back"
-            if run.active.warning == MIC_SILENT:
+            if run.active.cut_short:
+                what += ". The microphone stopped"
+            elif run.active.warning == MIC_SILENT:
                 what += ". Check the microphone input"
         return keep_for_retry(run, words, what)
     rewrite = rewrite_for_app(run, words, profile)
@@ -343,6 +350,7 @@ def stop_capture(run: Finish, *, at_once: bool = False) -> Capture | Response:
                         getattr(service.recorder, "refusal", None)
                         or "No audio captured. Check the microphone before recording again.",
                         error_type=type(exc).__name__,
+                        full=disk_full(exc),
                     )
                 _drop_empty_capture(run, recorded, size, exc)
         raise
@@ -392,6 +400,9 @@ def _drop_empty_capture(run: Finish, recorded: float, size: int, exc: Exception)
     )
     active.path.unlink(missing_ok=True)
     recording_sidecar(active.path).unlink(missing_ok=True)
+    if disk_full(exc):
+        run.publish({"kind": "error", "message": DISK_FULL, "detail": "Nothing recorded"})
+        return
     if refusal := getattr(run.service.recorder, "refusal", None):  # asked just now: no
         run.publish({"kind": "error", "message": "Couldn’t record", "detail": refusal})
         return
@@ -616,7 +627,11 @@ def part_unheard(run: Finish, capture: Capture, words: Words) -> bool:
     recording holds more than the command, and doing it would throw that away."""
 
     known = bool(words.metadata.get("words_missing"))  # from the pieces, as it was spoken
-    return known or unheard.missing(capture.path, words.raw, run.active.transcriber)
+    return (
+        run.active.cut_short
+        or known
+        or unheard.missing(capture.path, words.raw, run.active.transcriber)
+    )
 
 
 def keep_for_retry(run: Finish, words: Words, message: str, *, pill: str | None = None) -> Response:
@@ -870,7 +885,7 @@ def why_unsaved(exc: Exception | None, *, clearing: bool = False) -> str:
     said = str(exc).casefold()
     if "locked" in said or "busy" in said:
         return "Talkies was tidying up its History" if clearing else "another program is using it"
-    if "full" in said or "no space" in said:
+    if disk_full(exc):
         return "the disk is full"
     if "readonly" in said or "read-only" in said or isinstance(exc, PermissionError):
         return "its folder can’t be written to"
@@ -1189,6 +1204,8 @@ def announce(
             urgency="low",
         )
         label = "Note saved" if run.mode == "note" else "Meeting saved"
+        if run.active.cut_short:
+            label, count = WORDS_MISSING, label  # first: a detail goes when there is no room
         publish({"kind": "done", "message": label, "detail": count})
 
 
@@ -1249,7 +1266,7 @@ def _announce_dictation(
         # Said as an edit, but the text before can't be checked: pasted as said.
         fallback = f"Not edited: {refused[:1].lower()}{refused[1:]}"
     undo = {"action": "undo_paste"} if route.paste else {}
-    if words.metadata.get("words_missing"):
+    if run.active.cut_short or words.metadata.get("words_missing"):
         # Before a rewrite that didn't happen: History says that too, and there the words are all
         # there. It also offers to transcribe the recording again. That a message wasn't sent
         # comes before both; History says that it was held for the words.
@@ -1316,6 +1333,17 @@ def respond(run: Finish, words: Words, saved: Saved, delivery: Delivery) -> Resp
 
 def words_label(count: int) -> str:
     return "1 word" if count == 1 else f"{count} words"
+
+
+def length_label(seconds: float, *, short: bool = False) -> str:
+    """About how long: "2 seconds", "25 minutes"; ``short``, for the pill: "2 s", "25 min"."""
+
+    count, unit, brief = max(1, round(seconds)), "second", "s"
+    if count >= 90:
+        count, unit, brief = round(seconds / 60), "minute", "min"
+    if short:
+        return f"{count} {brief}"
+    return unit if count == 1 else f"{count} {unit}s"
 
 
 def app_label(name: str | None) -> str:

@@ -295,6 +295,8 @@ def last_word(service: TalkiesService, active: ActiveRecording) -> float:
 
     if active.hearing is not None and not active.hearing.opened:
         return 0.0
+    if service._microphone_stopped():
+        return 0.0  # no more of it comes
     keys = service.hotkeys
     took = edges.last_word(
         growing_wav(active), hurry=lambda: getattr(keys, "waiting", False) is True

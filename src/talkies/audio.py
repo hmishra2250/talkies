@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import functools
 import json
 import logging
@@ -18,7 +19,7 @@ from typing import Any, BinaryIO
 
 from . import meetings, systap, wavparts
 from .config import AudioConfig
-from .platform import IS_MACOS
+from .platform import IS_MACOS, disk_full
 
 LOG = logging.getLogger(__name__)
 
@@ -491,6 +492,7 @@ class AudioRecorder:
     # The inputs of this recording (or the last) that ended before it was stopped, in order:
     # {"input": "microphone" | "call", "at": ISO time, "error": str | None}.
     endings: list[dict] = field(default_factory=list)
+    full: Exception | None = None  # the disk filled up as it recorded: the rest isn't in the file
     _watch: _ErrorWatch | None = None  # reads ffmpeg's error output while it records
     paused: bool = False  # nothing is captured: resume() goes on in the same file, stop() ends it
     _call_too: bool = False  # the recording has the call's side, so the parts after a pause do
@@ -503,7 +505,7 @@ class AudioRecorder:
         if self.process is not None or self.paused:
             raise AudioError("A recording is already in progress")
         self._ended_before, self._appended = 0, False
-        self.endings = []
+        self.endings, self.full = [], None
         self._call_too = include_system_audio
         self._begin(destination)
 
@@ -624,6 +626,13 @@ class AudioRecorder:
                 )
         return monitor, tap
 
+    @property
+    def disk_full(self) -> bool:
+        """Whether nothing more is written, as the disk is full."""
+
+        errors = self._watch.errors if self._watch is not None else []
+        return self.full is not None or any(disk_full(AudioError(line)) for line in errors)
+
     def speaker_problem(self, *, every: float = 10.0) -> str | None:
         """Why the speaker side of a meeting is no longer recorded, or None while it is.
 
@@ -709,6 +718,11 @@ class AudioRecorder:
         destination = self.destination
         error = "" if self.paused else self._end()
         self.paused, self.destination = False, None
+        if self.full is not None:
+            if self._appended:
+                with contextlib.suppress(OSError):
+                    wavparts.end_part(destination)
+            raise self.full
         if self._appended:
             wavparts.end_part(destination)
         if not destination.exists() or destination.stat().st_size <= 44:
@@ -730,7 +744,10 @@ class AudioRecorder:
         self.process = None
         self.monitor = None
         self._watch = None
-        return "\n".join(watch.finish()).strip() if watch is not None else ""
+        error = "\n".join(watch.finish()).strip() if watch is not None else ""
+        if disk_full(AudioError(error)):
+            self.full = self.full or AudioError(error)
+        return error
 
 
 def _has_audio(path: Path) -> bool:
