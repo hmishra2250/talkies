@@ -82,7 +82,9 @@ version and the commit it was built from (`scripts/build-id.sh`: `0.1.0+412.g1a2
 runs:
 
 - its own Python 3.12, in `Contents/Resources/python`;
-- the Talkies window and the meeting audio helper, in `Contents/Helpers`.
+- Talkies' own programs, in `Contents/Helpers`: one for each Swift file in `src/talkies/native`.
+  That folder is the only list of them, and a build with one missing, unsigned or unable to start
+  fails (`scripts/build-mac-helpers.py --check`).
 
 The disk image is about 81 MB and the app about 377 MB once copied, half of it MLX's GPU
 kernels for Parakeet. The script leaves out what Talkies never runs (the dependencies' test
@@ -150,8 +152,8 @@ Talkies records the microphone through AVFoundation and, for meetings, the speak
 `TALKIES_RECORDER`; `"auto"` by default):
 
 - an `ffmpeg` process, when an `ffmpeg` executable is on `PATH`;
-- otherwise, in-process with PyAV (`capture.py`), whose wheel ships LGPL FFmpeg libraries
-  (without its GPL encoders, see above) with the AVFoundation input. It writes the same WAV the ffmpeg command writes.
+- otherwise, in-process with PyAV (`capture.py`), whose wheel ships LGPL FFmpeg libraries with
+  the AVFoundation input. It writes the same WAV the ffmpeg command writes.
 
 So a packaged app without an ffmpeg executable still records. Transcribing files does not use
 ffmpeg either; PyAV decodes those with its own LGPL libraries.
