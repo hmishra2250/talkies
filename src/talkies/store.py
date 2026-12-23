@@ -620,6 +620,12 @@ class TranscriptStore:
             allowed.update(row[0] for row in rows if not is_private({"metadata_json": row[1]}))
         return [meeting_id for meeting_id in meeting_ids if meeting_id in allowed]
 
+    def may_ask(self, meeting_id: int) -> bool:
+        """Whether Ask may read this meeting now."""
+
+        with self._connect() as connection:
+            return bool(self._may_ask(connection, [meeting_id]))
+
     # Of the last so many days; a row whose time can't be read counts as older.
     _SINCE = "coalesce(julianday(created_at), 0) >= julianday('now', ?)"
 
