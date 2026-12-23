@@ -7,6 +7,7 @@ function updateDictionary() {
   if (!list) return;
   const suggested = region("app-learned");
   if (suggested) suggested.innerHTML = projectOffer() + appLearnedCard();
+  updateMisspelled();
   updateProjects();
   const all = S.settings?.replacements || [];
   region("dict-cap").textContent = all.length ? `${fmt(all.length)} ${plural(all.length, "word")}` : "";
@@ -54,6 +55,60 @@ async function updateSnippet(trigger, expansion) {
     if (state) state.textContent = error.message;
     return false;
   }
+}
+
+/* Names that Talkies keeps misspelling (dictionary_offers.py): found in History, on this computer,
+   and offered as one short list. */
+
+async function loadMisspelled() {
+  if (S.misspelledLoading) return;
+  S.misspelledLoading = true;
+  try {
+    S.misspelled = await getJson("/api/misspelled");
+  } catch {
+    /* busy: the next status tries again */
+  } finally {
+    S.misspelledLoading = false;
+  }
+  if (S.page === "dictionary") updateMisspelled();
+}
+
+async function answerMisspelled(payload, done) {
+  try {
+    const response = await sendJson("/api/misspelled", "POST", payload);
+    S.misspelled = response;
+    S.settings = response.settings || S.settings;
+    if (done) showToast(done);
+  } catch (error) {
+    showToast(error.message);
+  }
+  if (S.page === "dictionary") updateDictionary();
+}
+
+function updateMisspelled() {
+  const box = region("misspelled");
+  if (!box) return;
+  const offers = S.misspelled?.offers || [];
+  // Drawn again only when the list has changed, so that what is typed or ticked in it stays.
+  const drawn = JSON.stringify(offers);
+  if (box.innerHTML && box.dataset.drawn === drawn) return;
+  box.dataset.drawn = drawn;
+  box.innerHTML = offers.length
+    ? `<div class="sh"><h2>Talkies keeps misspelling these</h2></div><div class="grp">${offers.map(misspelledForm).join("")}</div>
+      <p class="note">Found in your History, on this computer. Correct the spelling if it is wrong, and leave ticked what should be written so from now on. Nothing is added until you press Add.</p>`
+    : "";
+}
+
+function misspelledForm(offer) {
+  const forms = offer.forms
+    .map((form) => `<label class="tick"><input type="checkbox" name="form" value="${esc(form.written)}"${form.ordinary ? "" : " checked"}><span>“${esc(form.written)}” <span class="s">${fmt(form.count)}×${form.ordinary ? ", also ordinary words: ticked, they are changed everywhere" : ""}</span></span></label>`)
+    .join("");
+  const label = offer.source === "guess" ? "Is it spelled so?" : "Write";
+  return `<form class="addform missp" data-form="misspelled" data-offered="${esc(offer.name)}">
+    <label>${label}<input class="field" name="name" maxlength="200" required value="${esc(offer.name)}" autocomplete="off" spellcheck="false"></label>
+    <fieldset><legend>When it hears</legend>${forms}</fieldset>
+    <div class="acts"><button type="submit" class="btn pri">Add</button><button type="button" class="btn" data-action="misspelled-refuse" data-offered="${esc(offer.name)}">Not this one</button></div>
+  </form>`;
 }
 
 /* Project names (project_words.py): dictation into a terminal or editor spelled with the names of

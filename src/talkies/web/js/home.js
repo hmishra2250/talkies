@@ -22,6 +22,7 @@ function mountPage() {
     nodes.page.innerHTML = `
       ${mac() ? "" : `<div class="tools-row">${searchTool(toolSpec())}</div>`}
       <div data-region="app-learned"></div>
+      <div data-region="misspelled"></div>
       <div class="sh"><h2>Add a word</h2></div>
       <form class="grp addform" data-form="dict">
         <label>When it hears<input class="field" name="phrase" maxlength="100" placeholder="cube control (optional)" autocomplete="off" spellcheck="false"></label>

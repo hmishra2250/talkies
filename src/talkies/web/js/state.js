@@ -43,6 +43,9 @@ const S = {
   projects: null,
   projectsRevision: null,
   projectsLoading: false,
+  // The names that History shows in several spellings (/api/misspelled), and the list as drawn.
+  misspelled: null,
+  misspelledLoading: false,
   models: null, // { current, installed } speech models, loaded when first comparing
   compare: null, // { id, model, busy, text, seconds, error }
   busy: new Set(),
@@ -170,7 +173,7 @@ async function load(page, { fresh = false } = {}) {
     } else if (page === "live") {
       await Promise.all([loadLive(), !S.meetings || fresh ? loadMeetings() : null]);
     } else if (page === "dictionary") {
-      if (fresh) await loadSettings();
+      await Promise.all([fresh ? loadSettings() : null, loadMisspelled()]);
     } else if (page === "settings") {
       // Listed afresh each time Settings opens: a microphone plugged in since shows up, and a
       // setting changed elsewhere (the menu bar, another window, the CLI) shows as it is now.

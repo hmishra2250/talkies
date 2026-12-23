@@ -986,6 +986,16 @@ html[data-skin="gnome"][data-side="open"] .sidebar { display: flex; position: fi
 .addform.stack .form-state { margin: 0; }
 .addform.stack .acts { justify-content: flex-start; }
 .addform label .s.err { color: var(--danger); }
+/* A name Talkies keeps misspelling: its spelling, the forms with a tick each, and the answer. */
+.addform.missp { align-items: start; }
+.addform.missp + .missp { box-shadow: inset 0 1px 0 var(--hair); }
+.missp fieldset { min-width: 0; margin: 0; padding: 0; border: 0; display: grid; gap: 4px; }
+.missp legend { padding: 0; font-size: 11.5px; line-height: 16px; color: var(--ink2); }
+.addform.missp .tick { display: flex; gap: 8px; align-items: baseline; font-size: 13px; line-height: 20px; color: var(--ink); }
+.missp .tick .s { font-size: 11.5px; color: var(--ink2); }
+.missp .acts { margin: 20px 0 0; }
+html[data-skin="gnome"] .missp legend, html[data-skin="gnome"] .missp .tick .s { font-size: 13px; }
+html[data-skin="gnome"] .addform.missp .tick { font-size: 15px; }
 .tag { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 6px; font-size: 11px; line-height: 16px; color: var(--ink2); box-shadow: inset 0 0 0 1px var(--hair); vertical-align: 1px; }
 .form-state.err { color: var(--danger); }
 .folder-row { margin: 0 0 4px; }

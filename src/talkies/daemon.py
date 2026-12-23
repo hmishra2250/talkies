@@ -18,7 +18,7 @@ import threading
 import time
 import traceback
 from collections import Counter
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta
@@ -101,6 +101,7 @@ from .config import (
     write_dashboard_token,
 )
 from .dashboard import DashboardHandle, start_dashboard
+from .dictionary_offers import DictionaryOffers
 from .finishing import app_label, words_label
 from .hotkeys import HotkeyListener, XInputHotkeyListener
 from .ics import Event
@@ -133,6 +134,7 @@ from .llm import (
 from .llm.cli import find_cli
 from .media import Speakers
 from .meetings import MeetingEvent, MeetingSignal, MeetingWatcher
+from .misspelled import Dictated
 from .overlay import (
     LEVEL_KIND,
     PARTIAL_KIND,
@@ -871,6 +873,15 @@ class TalkiesService:
         self._learned_revision = 0  # changes with every change to the suggestions
         # The names of the project in front, for the folders the user allows (project_words.py).
         self.project_words = ProjectWords(lambda: self.config, self._ask_about_projects)
+        # Names that History shows in several spellings, to add to the dictionary in one go.
+        self.dictionary_offers = DictionaryOffers(
+            lambda: [Dictated(**row) for row in self.store.own_words()],
+            lambda: self.store.words_mark(),
+            lambda: self.config,
+            self.add_replacements,
+            self._tell_of_misspelled,
+            lambda: self.active is not None or self._operation_lock.locked(),
+        )
         # Shadow cleanup (shadow.py): a second editor's version of each pasted dictation, written
         # in the background and kept beside it. Off unless behavior.shadow_provider is set.
         self.shadow = shadow.ShadowCleanup(self.store, lambda: self.config.behavior)
@@ -1317,6 +1328,7 @@ class TalkiesService:
             "learned_revision": self._learned_revision,
             # The same for the folders to ask about, and those answered (project_words.py).
             "projects_revision": self.project_words.revision,
+            "misspelled_revision": self.dictionary_offers.revision,
             # Telling voices apart after a meeting: a quit now would lose it (an update waits).
             "separating": sorted(self._separating),
             # Shadow cleanup's worker: dictations waiting, and how many were dropped unasked.
@@ -6016,6 +6028,7 @@ class TalkiesService:
         previous watch looks once more and ends."""
 
         self._edit_watch.set()
+        self.dictionary_offers.after_dictation()
         if not self.config.behavior.learn_from_edits or not pasted.strip():
             return
         stop = threading.Event()
@@ -6101,6 +6114,13 @@ class TalkiesService:
             "folder’s file names it may use.",
         )
 
+    @staticmethod
+    def _tell_of_misspelled() -> None:
+        notify(
+            "Talkies keeps misspelling some words",
+            "Talkies › Dictionary lists them, to add the right spelling in one go.",
+        )
+
     def learned(self) -> dict[str, Any]:
         with self._learned_lock:
             return {"ok": True, "suggestions": [dict(item) for item in self._learned]}
@@ -6138,6 +6158,22 @@ class TalkiesService:
                 ]
                 self._learned_revision += 1
         return {"ok": True, "replacements": values}
+
+    def add_replacements(self, entries: Mapping[str, str]) -> None:
+        """Several words added to the dictionary at once, saved once: all of them or none."""
+
+        values = dict(self.config.replacements)
+        for phrase, replacement in entries.items():
+            phrase, replacement = phrase.strip(), replacement.strip()
+            if not phrase or len(phrase) > 100 or "\n" in phrase:
+                raise ValueError("Phrase must be 1–100 characters on one line")
+            if not replacement or len(replacement) > 200:
+                raise ValueError("Replacement must be 1–200 characters")
+            for existing in [kept for kept in values if kept.casefold() == phrase.casefold()]:
+                values.pop(existing)
+            values[phrase] = replacement
+        save_replacements(values)
+        self.config.replacements = values
 
     def _vocabulary(self) -> list[str] | None:
         """The user's words, spelled their way (Parakeet takes no vocabulary prompt)."""
@@ -7030,6 +7066,8 @@ class TalkiesService:
                 )
             if command == "project_names":
                 return self.project_words.command(request)
+            if command == "misspelled":
+                return self.dictionary_offers.command(request)
             if command == "learned":
                 return self.learned()
             if command == "dismiss_learned":

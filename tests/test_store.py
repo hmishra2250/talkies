@@ -628,3 +628,30 @@ def test_how_often_project_names_helped_is_counted_from_history(tmp_path: Path) 
     dictated({})  # not made in one
     dictated({"project_words": [pair]}, status="cancelled")
     assert store.project_word_counts() == {"dictations": 3, "spelled": 2, "names": 3}
+
+
+def test_own_words_leave_out_what_is_not_the_users_or_not_to_be_read(tmp_path: Path) -> None:
+    store = TranscriptStore(tmp_path / "history.sqlite3")
+    empty = store.words_mark()
+
+    def keep(text: str, *, mode: str = "dictation", **more) -> int:
+        given = {"audio_path": None, "note_path": None, "metadata": {}, **more}
+        return store.save(mode=mode, text=text, **given)
+
+    first = keep("Ask Priya", raw_text="Ask Kriya")
+    keep("A note", mode="note")
+    keep("What they said", mode="meeting")
+    keep("Private", metadata={"private": True})
+    keep("From another app", metadata={"source": "wispr-flow"})
+    keep("Discarded", status="cancelled")
+    keep("", status="failed")
+    assert [(row["heard"], row["text"], row["fixed"]) for row in store.own_words()] == [
+        ("Ask Kriya", "Ask Priya", False),
+        ("A note", "A note", False),
+    ]
+    assert [row["text"] for row in store.own_words(limit=1)] == ["A note"]
+    mark = store.words_mark()
+    assert mark != empty
+    store.update_text(first, "Ask Priya now")
+    assert store.words_mark() != mark
+    assert store.own_words()[0]["fixed"]

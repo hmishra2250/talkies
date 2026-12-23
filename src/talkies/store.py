@@ -1246,6 +1246,41 @@ class TranscriptStore:
             counts[term] = len(pattern.findall(corpus))
         return counts
 
+    # Dictations and voice notes that Talkies itself heard. Not a meeting, which is mostly other
+    # people's words, nor one brought over from another app, which misspells in its own way.
+    _OWN_WORDS = (
+        "mode IN ('dictation', 'note') AND status NOT IN ('failed', 'cancelled') "
+        "AND trim(coalesce(text, '')) != '' "
+        "AND (NOT json_valid(metadata_json) OR json_extract(metadata_json, '$.source') IS NULL)"
+    )
+
+    def own_words(self, limit: int = 5000) -> list[dict[str, object]]:
+        """The latest dictations and notes, oldest first, as heard and as they read now: what
+        the dictionary's suggestions are looked for in. Never a private or discarded one."""
+
+        with self._connect() as connection:
+            rows = connection.execute(
+                f"""SELECT raw_text, text, created_at, edited_at FROM transcripts
+                    WHERE {self._OWN_WORDS} AND {self._NOT_PRIVATE}
+                    ORDER BY id DESC LIMIT ?""",
+                (limit,),
+            ).fetchall()
+        return [
+            {"heard": raw or text, "text": text, "day": str(at)[:10], "fixed": bool(edited)}
+            for raw, text, at, edited in reversed(rows)
+        ]
+
+    def words_mark(self) -> tuple[object, ...]:
+        """Changes when there is something new in own_words(), without reading any text."""
+
+        with self._connect() as connection:
+            return tuple(
+                connection.execute(
+                    "SELECT count(*), max(id), max(edited_at) FROM transcripts "
+                    "WHERE mode IN ('dictation', 'note') AND status NOT IN ('failed', 'cancelled')"
+                ).fetchone()
+            )
+
     def project_word_counts(self) -> dict[str, int]:
         """How often a project's names were of use: the dictations made with a project's names at
         hand, those with a name spelled from them, and how many names that was."""

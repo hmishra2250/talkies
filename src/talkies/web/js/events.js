@@ -320,6 +320,9 @@ async function onClick(event) {
     case "live-voice-accept":
       await nameLiveVoice(target.dataset.voice, target.dataset.name, target.dataset.startedAt);
       break;
+    case "misspelled-refuse":
+      await answerMisspelled({ do: "refuse", offered: target.dataset.offered }, "");
+      break;
     case "project-folder":
       await changeProjects({ do: "folder", folder: target.dataset.folder, rule: target.dataset.rule ?? null }, {
         names: `Names from ${target.dataset.folder} are used from now on`,
@@ -708,6 +711,14 @@ async function onSubmit(event) {
     event.preventDefault();
     const address = String(new FormData(calendarForm).get("address") || "").trim();
     if (address && (await setCalendar("calendar_ics", address))) calendarForm.reset();
+    return;
+  }
+  const misspelled = event.target.closest('[data-form="misspelled"]');
+  if (misspelled) {
+    event.preventDefault();
+    const data = new FormData(misspelled);
+    const name = String(data.get("name") || "").trim();
+    if (name) await answerMisspelled({ do: "add", offered: misspelled.dataset.offered, name, forms: data.getAll("form").map(String) }, `Added ${name} to your dictionary`);
     return;
   }
   const projectForm = event.target.closest('[data-form="project-folder"]');
