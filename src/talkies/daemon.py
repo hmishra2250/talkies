@@ -32,6 +32,7 @@ from . import (
     ask,
     calendars,
     callwatch,
+    chunks,
     cleanup,
     context,
     destinations,
@@ -40,6 +41,7 @@ from . import (
     field_watch,
     files,
     finishing,
+    heard,
     hearing,
     importers,
     keylayout,
@@ -65,6 +67,7 @@ from . import (
     unheard,
     update_flow,
     wayland,
+    whole,
 )
 from . import brief as briefs
 from . import chat as meeting_chat
@@ -143,6 +146,7 @@ from .live import (
     copy_text,
     format_segments,
     speaker_label,
+    speech_finder,
     wav_data_offset,
 )
 from .llm import (
@@ -184,6 +188,8 @@ from .recording import (
     Typed,
 )
 from .recording_health import inspect_audio
+from .seams import joined
+from .second_try import Tries
 from .service_modes import KEY_PREFIX, ServiceModes
 from .store import (
     EMPTY_WAV_BYTES,
@@ -575,6 +581,7 @@ def _transcribe_again(
                     path,
                     words or samples,
                     fill_holes=_careful(transcriber),
+                    speech=speech_finder(transcriber),
                     by_channel=by_channel,
                     parts=[float(gap["at"]) for gap in previous.get("pauses") or []],
                 )
@@ -825,6 +832,16 @@ class MeetingEngine:
         words = getattr(current, "transcribe_words", None)
         return words(samples, careful=careful) if words else current.transcribe_samples(samples)
 
+    def speech(self, samples: Any, rate: int) -> list[tuple[float, float]]:
+        """Where there is speech, from the process of whichever model has the meeting now."""
+
+        self.load()
+        return speech_finder(self.current)(samples, rate)
+
+    def speech_chances(self, samples: Any) -> Any:
+        self.load()
+        return (getattr(self.current, "speech_chances", None) or chunks.speech_chances)(samples)
+
     def close(self) -> threading.Thread | None:
         """Lets go of the model made for meetings, never dictation's. As the engine's own close:
         a thread to wait for, when it ends on one."""
@@ -843,6 +860,7 @@ class TalkiesService:
         # Whisper on loading), so a better one arriving on disk is noticed once.
         self._resolved_model = resolve_model(self.config.transcription)
         self.transcriber = make_transcriber(self.config.transcription, fallback=True)
+        self._pace = whole.Pace()  # how long dictations have taken to transcribe lately
         # What the transcriber was built for (the model resolved, the language), and whether
         # Settings changed either since: applied between recordings, never during one.
         self._built_for = self._speech_key()
@@ -1409,8 +1427,17 @@ class TalkiesService:
             with self._warm_lock:
                 if not self._warm_again:
                     self._warming_thread = None  # the next ask starts a thread of its own
-                    return
+                    break
                 self._warm_again = False
+        # For a short, quiet dictation (heard.nothing_said). Not while one records: loading it
+        # holds up the other threads for moments, and a key could come late.
+        if (
+            self.transcriber.loaded
+            and getattr(self.transcriber, "speech", None) is None  # else its process is asked
+            and self.active is None
+            and self.config.audio.sample_rate == heard.DETECTOR_RATE
+        ):
+            heard.get_ready()
 
     def should_release_model(self, now: float | None = None) -> bool:
         """Whether the speech model has been idle for as long as Settings keeps it, with nothing
@@ -1689,14 +1716,18 @@ class TalkiesService:
             # A meeting's words keep their times, so lines can be split where the speaker changes.
             words = getattr(engine, "transcribe_words", None)
             meeting = mode == "meeting" and words is not None
-            live = LiveTranscript(
-                destination,
-                words if meeting else transcribe_samples,
-                fill_holes=_careful(engine) if meeting else None,
-                by_channel=mode == "meeting" and self._channels_apart(),
-                preview=transcribe_samples if mode == "meeting" else None,
-                poll_seconds=PREVIEW_POLL_SECONDS if mode == "meeting" else POLL_SECONDS,
-            )
+            if mode == "dictation":
+                live = self._live_dictation(destination, engine)
+            else:
+                live = LiveTranscript(
+                    destination,
+                    words if meeting else transcribe_samples,
+                    fill_holes=_careful(engine) if meeting else None,
+                    speech=speech_finder(engine),
+                    by_channel=mode == "meeting" and self._channels_apart(),
+                    preview=transcribe_samples if mode == "meeting" else None,
+                    poll_seconds=PREVIEW_POLL_SECONDS if mode == "meeting" else POLL_SECONDS,
+                )
             live.start()
         speakers, known = None, None
         if mode == "meeting" and live is not None and self._live_speakers_on():
@@ -1946,6 +1977,20 @@ class TalkiesService:
 
         return bool(self.config.behavior.separate_channels)
 
+    def _live_dictation(self, path: Path, engine: Any) -> LiveTranscript:
+        """What transcribes a dictation as it is spoken, and how its text is made up at the end."""
+
+        hear, tries = self._pace.timed(engine), Tries(engine)
+        if self.config.behavior.dictation_text == "pieces" or not whole.suits(engine):
+            return LiveTranscript(path, hear, tries=tries)
+        expected = functools.partial(self._pace.expected, engine)
+        way = self.config.behavior.dictation_text
+        if way == "whole" or way not in whole.choices():  # "pauses" on a Mac, set by hand
+            return whole.WholeTranscript(path, hear, expected, tries=tries)
+        return whole.ReadyAtPauses(
+            path, hear, expected, ready=lambda: bool(engine.loaded), tries=tries
+        )
+
     def _finish_live(self, active: ActiveRecording) -> tuple[str, dict[str, Any]] | None:
         """The live transcript, finished; None when there was none or it failed."""
 
@@ -1959,12 +2004,17 @@ class TalkiesService:
             LOG.warning("Live transcription failed (%s); transcribing the whole file", live.error)
             return None
         engine = active.transcriber or self.transcriber
+        way = getattr(live, "way", "pieces")
+        # The speech that has no words in the text: a hole in it (or all of it).
+        tries = getattr(live, "tries", None) if way != "whole" else None
         metadata = {
             "language": self.config.transcription.language,
             "duration": active.pauses.recorded(active.started_at),
             "model": self._name_of(engine),
             "backend": engine.backend,
             "live": True,
+            **({"way": way} if isinstance(live, whole.WholeTranscript) else {}),
+            **(tries.noted() if tries is not None else {}),
             **(
                 {"channels": "separate" if live.by_channel else "mixed"}
                 if active.mode == "meeting"
@@ -1972,7 +2022,10 @@ class TalkiesService:
             ),
             "segments": [segment.as_dict() for segment in segments],
         }
-        return " ".join(segment.text for segment in segments).strip(), metadata
+        # A meeting is read line by line; a dictation or note is one text.
+        texts = [segment.text for segment in segments]
+        names = vocabulary_terms(self.config.transcription.initial_prompt, self.config.replacements)
+        return joined(texts, live.seams if active.mode != "meeting" else (), names), metadata
 
     def _live_speakers_on(self) -> bool:
         """Whether a meeting's call is told apart while it records: with voices told apart
@@ -3218,6 +3271,8 @@ class TalkiesService:
         *,
         raw_text: str = "",
         error_type: str | None = None,
+        quietly: str | None = None,
+        pill: str | None = None,
     ) -> dict[str, Any]:
         path = active.path
         health = inspect_audio(path)
@@ -3291,8 +3346,11 @@ class TalkiesService:
                 "Check the microphone before recording again.",
                 urgency="critical",
             )
+        elif quietly:
+            self._say({"kind": "quiet", "message": quietly, "detail": "Audio saved"})
         else:
-            self._say({"kind": "error", "message": "Couldn’t transcribe", "detail": "Audio saved"})
+            what = pill or "Couldn’t transcribe"
+            self._say({"kind": "error", "message": what, "detail": "Audio saved"})
             notify("Audio saved", "Retry transcription in History.", urgency="normal")
         return {
             "ok": False,
@@ -3338,11 +3396,11 @@ class TalkiesService:
         result = edits.apply(spoken, current, previous)
         if result is None:
             return None
-        if unheard.missing(path, heard[1]):
+        if heard[2].get("words_missing") or unheard.missing(path, heard[1], active.transcriber):
             # Said after speech that gave no words: not known to be about the dictation before.
             active.failure_stage = "no_output"
             what = "Not edited: some speech gave no words"
-            return self._save_failed_recording(active, what, raw_text=heard[1])
+            return self._save_failed_recording(active, what, raw_text=heard[1], pill="Not edited")
         response: dict[str, Any] = {
             "ok": True,
             "state": "idle",
@@ -4213,6 +4271,14 @@ class TalkiesService:
             raise NoTranscriptError(
                 "No speech recognized. The recording and previous text are unchanged."
             )
+        previous = json.loads(str(item.get("metadata_json") or "{}"))
+        found, before = len(raw_text.split()), len(str(item.get("raw_text") or "").split())
+        same = model is None and self._name_of(engine) == previous.get("model")
+        if same and previous.get("words_missing") and found <= before:
+            # Asked for the words that were missing: a text with no more of them isn't better.
+            # Another model, chosen since, is asked for its own text.
+            self._say({"kind": "quiet", "message": "No more words", "detail": "Text unchanged"})
+            raise NoTranscriptError("No more words were found. The text is unchanged.")
         return self._save_retranscription(item, path, raw_text, text, metadata)
 
     def _clean_retranscription(self, item: dict[str, Any], raw_text: str) -> str:
@@ -7195,9 +7261,9 @@ class TalkiesService:
         return {"ok": True, "key": key, "value": value}
 
     def option_choices(self, key: str | None = None) -> Any:
-        """The recorders, devices and compute types this computer has, of config.CHOICES's
-        (the compute types for the device chosen); with ``key``, that one's, or None for a
-        setting whose choices are the same everywhere."""
+        """The recorders, devices, compute types and ways to transcribe a dictation this computer
+        has, of config.CHOICES's (the compute types for the device chosen); with ``key``, that
+        one's, or None for a setting whose choices are the same everywhere."""
 
         if key is not None:
             return self.option_choices().get(key)
@@ -7205,6 +7271,7 @@ class TalkiesService:
             "recorder": recorder_choices(),
             "device": device_choices(),
             "compute_type": compute_type_choices(self.config.transcription),
+            "dictation_text": whole.choices(),
         }
 
     def _set_speech(self, key: str, value: object) -> dict[str, Any]:

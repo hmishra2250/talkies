@@ -107,6 +107,28 @@ def test_a_cut_falls_in_a_pause_and_needs_no_overlap() -> None:
     assert pieces[0].end == pieces[1].start
 
 
+def test_the_speech_models_process_can_be_asked_where_there_is_speech(monkeypatch) -> None:
+    """The voice detector is then not loaded here, and its answer chooses the cut."""
+
+    from talkies import chunks
+
+    monkeypatch.setattr(chunks, "speech_chances", lambda _: pytest.fail("loaded here"))
+    asked = []
+
+    def chances(region):
+        asked.append(len(region) / RATE)
+        frames = np.ones(-(-len(region) // chunks.FRAME))
+        frames[60:80] = 0.0  # 1.9 to 2.6 s into what it is asked about: the only place unspoken
+        return frames
+
+    rng = np.random.default_rng(3)
+    steady = (0.05 * rng.standard_normal(40 * RATE)).astype(np.float32)
+    first, _second = chunks.plan(steady, chances=chances)
+    begins = 25.0 - asked[0]
+    assert len(asked) == 1 and asked[0] < 6.5  # only where a cut is looked for
+    assert begins + 1.9 < first.keep_to < begins + 2.6
+
+
 def test_without_a_pause_pieces_overlap_by_a_second() -> None:
     from talkies import chunks
 

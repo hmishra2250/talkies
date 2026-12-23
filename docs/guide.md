@@ -45,6 +45,22 @@ connected and can't be opened, the pill says "Microphone didn't open".
 If you let go of the key in the middle of a word, the recording goes on until the word is over, for
 at most 0.35 seconds. If you had stopped speaking, it ends at once.
 
+A recording of under 1.5 seconds in which no sound lasts as long as a word, and the voice detector
+hears no speech either (the talk key touched and let go), is not transcribed: nothing is pasted,
+and the pill says **Didn’t hear anything**. It stays in History, where **Retry transcription**
+takes it to the speech model all the same.
+
+Now and then Parakeet returns no words at all for ordinary speech. Where the voice detector hears
+speech in a dictation, Talkies then gives it the audio again a little differently, for up to about
+five seconds in all. If no words come back either way, the pill says so and the recording is kept
+in History.
+
+When one part of a dictation has a second of speech or more and gave no words, the rest is pasted
+and the pill says **Words may be missing**. History says how much speech it was. If the
+recording was kept (Settings, "Keeps dictation audio"), **Transcribe again** there goes over all of
+it, and the text changes only when more words come back. If you ended it with "press enter", the
+text is pasted but Return is not pressed, and the pill says **Not sent: press Return**.
+
 If the microphone delivers silence (muted, or the wrong input device) for 2.5 seconds, the pill
 says "Microphone is silent" and a notification says where to look; it clears as soon as sound
 arrives.
@@ -54,7 +70,8 @@ arrives.
 You don't have to wait for the text: press the key again while the last words are still being
 transcribed, and Talkies records. The texts are finished one after another and pasted in the
 order you spoke them, each into the app in front when it is ready. While you speak the pill shows
-your recording; if an earlier one fails, it says so for a moment, and the audio is in History.
+your recording; if an earlier one fails (its audio is in History), or words of it may be missing,
+it says so for a moment.
 Everything else (Command Mode, transforms, Undo, **Transcribe again**, a change in Settings) has to
 wait until the last one is done: until then Talkies says it is busy. A change that only keeps more
 on your computer never waits: **Never send anything** on, or editing and meeting notes no longer by
@@ -1595,6 +1612,7 @@ Useful defaults:
 | `behavior.other_sound` | `"leave"` | What happens to other sound while you dictate or record a note (not meetings): `"leave"`, `"lower"` (to a quarter of its volume), `"mute"`, or `"pause"` (pauses music, mutes the rest). See [Other sound](#other-sound). Replaces `mute_while_dictating`, which is still read when this isn't set |
 | `behavior.sound_cues` | `false` | A short tone when a dictation or note starts (before the speakers are muted) and stops |
 | `behavior.live_words` | `false` | The pill shows the words heard so far while you dictate; never logged or saved |
+| `behavior.dictation_text` | `"pieces"` | Where a dictation over 12 seconds gets its text. `"pieces"` joins what was transcribed as you spoke. `"whole"` transcribes the recording again in one go once you let go, if that is expected to add under 0.3 seconds to the wait, and joins the pieces otherwise; the log says which. `"pauses"`, on Linux only, also transcribes everything said so far (up to 25 seconds) at each pause, so that the text is ready if you let go without saying more; it sends the speech model about twice as much audio, which costs battery. In a comparison on real dictations the whole had fewer word errors than the pieces, with Whisper and with Parakeet, counted against another model's transcripts and not a person's. How long it makes you wait has not been measured yet, so it is off. Whisper and Parakeet only |
 | `behavior.typing_wpm` | `40` | Your typing speed in words a minute (10 to 200; Settings or Insights). Insights' time saved is, for each dictation with a measured length, the time to type its words at this speed less the time it took to say, never below zero. Voice notes and meetings are not counted |
 | `behavior.max_dictation_minutes` | `10` | A dictation stops and is transcribed after this long, with a countdown in its last 30 s, so a stuck key can't record forever (`0`: no limit; notes and meetings have none) |
 | `behavior.meeting_detection` | `"notify"` | When a call starts, `"zoom_meet"` records Zoom and Google Meet and offers the rest, `"notify"` offers to record it, `"auto"` records it (and offers FaceTime), `"calendar"` records the calls the calendar has a meeting for and offers the rest (as `"notify"` without the calendar), `"off"` |

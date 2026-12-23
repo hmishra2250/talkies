@@ -225,6 +225,7 @@ function detailCard(item) {
   if (item.mode === "command" && item.metadata?.instruction) {
     note = `<p class="why">You said <b>“${esc(item.metadata.instruction)}”</b>${item.metadata.selection_chars ? ` to ${fmt(item.metadata.selection_chars)} selected characters` : ""}, and ${esc(item.metadata.model || "the local model")} wrote this.${item.metadata.guard ? ` It wasn’t pasted: ${heldReason(item.metadata.guard)}.` : uncheckedNote({ guessed: item.metadata.guessed, name: item.metadata.transform_name })}</p>`;
   }
+  note += missingNote(item, busy);
   // A meeting as said, line by line and by speaker, until the user edits its text.
   const segments = item.mode === "meeting" && !item.edited ? item.metadata?.segments || [] : [];
   const at = S.at?.id === item.id ? S.at : null;
@@ -276,6 +277,20 @@ function inputsEnded(item) {
     }
     return `<p class="why">Your microphone stopped${esc(when)}${meeting && !gone.has("call") ? "; the call kept recording." : "."}</p>`;
   }).join("");
+}
+
+// A dictation in which enough speech gave no words to say so (second_try.py, WORTH_SAYING), until
+// the user edits its text.
+function missingNote(item, busy) {
+  const seconds = item.metadata?.words_missing;
+  if (item.mode !== "dictation" || item.edited || !(seconds > 0)) return "";
+  const about = seconds < 1.5 ? "About a second" : `About ${Math.round(seconds)} seconds`;
+  const held = item.metadata.send_held ? " That is why Return was not pressed after “press enter”." : "";
+  const why = `${about} of speech gave no words, so some may be missing.${held}`;
+  if (!item.audio_path) return `<p class="why">${why} There is no recording to transcribe again.</p>`;
+  // Transcribed again it would be as spoken: not offered over a rewrite or an edit by voice.
+  if (rewritten(item) || item.metadata.spoken_edit) return `<p class="why">${why}</p>`;
+  return `<p class="why">${why}</p><div class="acts" style="margin:0 0 12px"><button type="button" class="btn" data-action="retry"${busy ? " disabled" : ""}>${busy ? "Transcribing…" : "Transcribe again"}</button></div>`;
 }
 
 // Sound that never reached the file (shortfall.py): the words are those of the rest.

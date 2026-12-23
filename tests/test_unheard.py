@@ -28,7 +28,7 @@ def loud(mono: np.ndarray, rate: int) -> list[tuple[float, float]]:
 
 @pytest.fixture(autouse=True)
 def detector(monkeypatch) -> None:
-    monkeypatch.setattr(unheard, "find_speech", loud)
+    monkeypatch.setattr("talkies.live.find_speech", loud)
 
 
 @pytest.fixture
@@ -63,16 +63,16 @@ def dictate(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("said", "why"),
+    ("said", "why", "pill"),
     [
-        ("Press enter.", "Return not pressed: some speech gave no words"),
-        ("Delete that.", "Not edited: some speech gave no words"),
-        ("Change noon to one.", "Not edited: some speech gave no words"),
-        ("Never mind.", "Only part of what was said gave words"),
+        ("Press enter.", "Return not pressed: some speech gave no words", "Return not pressed"),
+        ("Delete that.", "Not edited: some speech gave no words", "Not edited"),
+        ("Change noon to one.", "Not edited: some speech gave no words", "Not edited"),
+        ("Never mind.", "Only part of what was said gave words", "Couldn’t transcribe"),
     ],
 )
 def test_a_command_after_speech_without_words_does_nothing_and_loses_nothing(
-    dictate, said, why
+    dictate, said, why, pill
 ) -> None:
     before = dictate(0, "Lunch at noon")["finished"]["transcript_id"]
     instance = dictate.instance
@@ -82,10 +82,7 @@ def test_a_command_after_speech_without_words_does_nothing_and_loses_nothing(
     row = instance.store.get(done["finished"]["transcript_id"])
     assert row["status"] == "failed" and row["audio_path"] == str(done["path"])
     assert row["raw_text"] == said and json.loads(row["metadata_json"])["error"] == why
-    assert (done["pill"]["message"], done["pill"]["detail"]) == (
-        "Couldn’t transcribe",
-        "Audio saved",
-    )
+    assert (done["pill"]["message"], done["pill"]["detail"]) == (pill, "Audio saved")
     # Neither the app nor the dictation before was touched.
     assert instance.injector.returns == 0 and instance.injector.field == field
     assert instance.store.get(before)["text"] == "Lunch at noon"
@@ -113,26 +110,30 @@ def test_without_a_voice_detector_the_command_is_done(dictate, monkeypatch) -> N
     def broken(_mono, _rate):
         raise RuntimeError("no detector")
 
-    monkeypatch.setattr(unheard, "find_speech", broken)
+    monkeypatch.setattr("talkies.live.find_speech", broken)
     done = dictate(8, "Press enter.")
     assert dictate.instance.injector.returns == 1 and not done["path"].exists()
 
 
-def test_a_command_alone_waits_for_nothing_to_load(dictate, monkeypatch, caplog) -> None:
+def test_a_command_alone_waits_for_nothing_to_load(dictate, monkeypatch) -> None:
     # Importing faster-whisper takes up to a second, the first time.
     monkeypatch.setitem(sys.modules, "faster_whisper.audio", None)
+    asked = []
+    monkeypatch.setattr(
+        "talkies.live.find_speech", lambda *given: asked.append(given) or loud(*given)
+    )
     dictate(0, "Press enter.")
-    assert dictate.instance.injector.returns == 1 and "look for speech" not in caplog.text
-    dictate(8, "Press enter.")
-    assert "look for speech" in caplog.text  # a longer one does look
+    assert dictate.instance.injector.returns == 1 and not asked
+    done = dictate(8, "Press enter.")
+    assert len(asked) == 1 and done["path"].exists()  # a longer one does look
 
 
 def test_how_much_speech_is_more_than_the_words_take(tmp_path) -> None:
     path = tmp_path / "a.wav"
     path.write_bytes(wav_header(1))
     append(path, tone(2.2))
-    assert not unheard.missing(path, "press enter")  # said slowly
+    assert not unheard.missing(path, "press enter", None)  # said slowly
     append(path, tone(0.4))
-    assert unheard.missing(path, "press enter")
-    assert not unheard.missing(tmp_path / "gone.wav", "press enter")
-    assert RATE == unheard.RATE
+    assert unheard.missing(path, "press enter", None)
+    assert not unheard.missing(tmp_path / "gone.wav", "press enter", None)
+    assert RATE == unheard.DETECTOR_RATE
