@@ -16,6 +16,7 @@ from test_web_app import NODE, run_page
 from talkies import cli, modes, speech_model
 from talkies.config import config_dir, load_config
 from talkies.dashboard import start_dashboard
+from talkies.service_modes import ServiceModes
 
 SAID = "Um, so we ship on Tuesday, no, Wednesday."
 CLEAN = "So we ship on Wednesday."
@@ -178,6 +179,38 @@ def test_a_modes_own_rewrite_comes_in_place_of_the_apps(talkies, monkeypatch) ->
     assert asked[-1].startswith("Instruction: Write a formal email\n")  # or as it last was
     assert talkies.handle({**again, "action": "undo"})["ok"]
     assert talkies.store.get(done["transcript_id"])["text"].startswith("So we ship on Wednesday")
+
+
+def test_an_instruction_too_long_is_not_used_and_says_so(talkies, monkeypatch, caplog) -> None:
+    """From config.toml, where nothing refuses it: never half of it, and never in silence."""
+
+    long = "Keep every name. " * 300
+    talkies.config.modes = {"Long": {"level": "light", "instruction": long}}
+    talkies.config.transforms = {"Slack": "Make it friendly"}
+    with caplog.at_level("WARNING"):
+        ServiceModes(talkies)
+    assert "Mode Long: Its rewrite is 5,099 characters" in caplog.text
+    assert "Keep every name" not in caplog.text
+    asked = _model(monkeypatch, "Rewritten")
+    done = _dictate(talkies, "Slack", dictation_mode="Long")
+    assert asked == [] and done["text"] and done["text"] != "Rewritten"
+    assert talkies.states[-1]["detail"] == modes.TOO_LONG
+    [shown] = [m for m in talkies.handle({"command": "modes"})["modes"] if m["name"] == "Long"]
+    assert "until you shorten it" in shown["trouble"] and shown["model"] == ""
+    assert shown["instruction"] == long.strip()
+    # Shortened, it is used.
+    _set(talkies, "Long", instruction="Keep\nevery name.")
+    assert _dictate(talkies, "Slack", dictation_mode="Long")["text"] == "Rewritten"
+    assert asked[-1].startswith("Instruction: Keep\nevery name.\n\nText:\n")
+
+
+def test_history_keeps_an_instruction_once(talkies, monkeypatch) -> None:
+    _set(talkies, "Client email", level="light", instruction="Write a short email")
+    _model(monkeypatch, "Dear client")
+    done = _dictate(talkies, dictation_mode="Client email")
+    row = json.loads(talkies.store.get(done["transcript_id"])["metadata_json"])
+    assert row["transform"]["instruction"] == "Write a short email"
+    assert "instruction" not in row["dictation_mode"]
 
 
 def test_a_rewrite_that_fails_leaves_the_words(talkies, monkeypatch) -> None:
@@ -510,6 +543,29 @@ return { first, open, next, posted: posted.map((request) => request.body) };
     assert copied["fields"]["level"] == "exact" and "kinds" not in copied["fields"]
     assert picked == {"name": "Exact"}
     assert offered == {"name": "Exact", "fields": {"kinds": ["code"]}}
+
+
+@pytest.mark.skipif(NODE is None, reason="node runs the window's script")
+def test_the_page_shows_a_long_instruction_in_full_only_when_open(tmp_path, talkies) -> None:
+    typed = "You write status updates.\n[Tone]\n" + "Plain words only. " * 60
+    _set(talkies, "Updates", level="light", instruction=typed)
+    talkies.config.modes["Long"] = {"instruction": "Keep every name. " * 300}
+    view = talkies.handle({"command": "modes"})
+    result = run_page(
+        tmp_path,
+        PAGE.replace("VIEW", json.dumps(view))
+        + """
+const first = nodes.page.innerHTML;
+await click({ action: "mode-open", name: "Updates" });
+return { first, open: nodes.page.innerHTML };
+""",
+    )
+    assert "then “You write status updates…”" in result["first"]
+    assert "Plain words only" not in result["first"] and "until you shorten it" in result["first"]
+    assert "You write status updates.\n[Tone]\nPlain words only." in result["open"]
+    # Pasted text is never cut by the browser: the service refuses it, and says how long it is.
+    row = result["open"].split('data-key="instruction"')[1].split("</textarea>")[0]
+    assert "maxlength" not in row and "suits Claude Code or Codex" in result["open"]
 
 
 @pytest.mark.skipif(NODE is None, reason="node runs the window's script")

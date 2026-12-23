@@ -336,8 +336,8 @@ MODE_SWITCHES = (
 )
 # one of a few values (its level: as Settings has the cleanup, as spoken, or one of the levels),
 MODE_CHOICES: dict[str, tuple[str, ...]] = {"level": ("settings", "exact", *LEVELS)}
-# a line of text, at most this long,
-MODE_TEXTS: dict[str, int] = {"instruction": 500, "language": 10, "key": 60}
+# text, at most this long (an instruction may have several lines, the others one),
+MODE_TEXTS: dict[str, int] = {"instruction": 4_000, "language": 10, "key": 60}
 # and lists: the apps it applies in, by name and by kind (text.CATEGORIES, but for "other").
 MODE_LISTS = ("apps", "kinds")
 # The table each switch, choice and text above is in, when it isn't [behavior] (a number's is
@@ -873,11 +873,11 @@ def save_modes(modes: dict[str, dict[str, Any]], path: Path | None = None) -> No
     path = path or config_dir() / "config.toml"
     path.parent.mkdir(parents=True, exist_ok=True)
     original = path.read_text(encoding="utf-8") if path.exists() else DEFAULT_CONFIG
-    while own := re.search(_header(r"modes[ \t]*\.[^\n\]]+"), original):
-        after = re.search(_ANY_SECTION, original[own.end() :])
+    while own := re.search(_header(r"modes[ \t]*\.[^\n\]]+"), plain := _plain(original)):
+        after = re.search(_ANY_SECTION, plain[own.end() :])
         end = own.end() + after.start() if after else len(original)
-        comments = re.search(_LAST_COMMENTS, original[own.end() : end]) if after else None
-        about_next = comments.group(0) if comments else ""
+        comments = re.search(_LAST_COMMENTS, plain[own.end() : end]) if after else None
+        about_next = original[end - len(comments.group(0)) : end] if comments else ""
         original = original[: own.start()] + about_next + original[end:]
     _atomic_write_toml(path, _with_table(original, "modes", modes))
 
@@ -891,6 +891,21 @@ def _header(name: str) -> str:
 _ANY_SECTION = _header(r"\[?[^\n\]]+\]?")
 # The comment lines a table's text ends with, which are about the table after it.
 _LAST_COMMENTS = r"(?m)(?:^[ \t]*#[^\n]*\n)+\Z"
+# Strings and comments, so that the quotes of one are never taken for another's.
+_STRINGS_AND_COMMENTS = re.compile(
+    r'"""(?:\\.|[^\\])*?"{3,5}|' r"'''.*?'{3,5}|" r'"(?:\\.|[^"\\\n])*"|' r"'[^'\n]*'|#[^\n]*",
+    re.DOTALL,
+)
+
+
+def _plain(text: str) -> str:
+    """The file's text, as long as it was, with every string of several lines blanked: a line
+    of someone's instruction such as "[Tone]" is no table's header."""
+
+    return _STRINGS_AND_COMMENTS.sub(
+        lambda found: "x" * len(found[0]) if found[0].startswith(('"""', "'''")) else found[0],
+        text,
+    )
 
 
 def _save_table(name: str, values: dict[str, str], path: Path | None = None) -> None:
@@ -919,19 +934,19 @@ def _toml_key(key: str) -> str:
 def _with_table(original: str, name: str, values: dict[str, Any]) -> str:
     """The file's text with its [name] table of strings (or inline tables) replaced or added."""
 
-    section = re.search(_header(re.escape(name)), original)
+    plain = _plain(original)
+    section = re.search(_header(re.escape(name)), plain)
     lines = "".join(
         f"{json.dumps(source, ensure_ascii=False)} = {_toml(target)}\n"
         for source, target in sorted(values.items(), key=lambda pair: pair[0].casefold())
     )
     if section:
-        next_section = re.search(_ANY_SECTION, original[section.end() :])
+        next_section = re.search(_ANY_SECTION, plain[section.end() :])
         end = section.end() + next_section.start() if next_section else len(original)
         # A blank line before the next table (its comments included), as the file had.
         rest = original[end:]
         if next_section:
-            before = original[section.end() : end]
-            comments = re.search(_LAST_COMMENTS, before)
+            comments = re.search(_LAST_COMMENTS, plain[section.end() : end])
             if comments:
                 rest = comments.group(0) + rest
             rest = "\n" + rest

@@ -301,7 +301,7 @@ def test_modes_round_trip_and_keep_what_a_newer_talkies_added(tmp_path: Path) ->
     assert modes.of(config)["By hand"].apps == ("Zed",)
     fields = {"instruction": 'Say "hi"\nand \\ go', "apps": ["Mail", "mail"], "backtrack": False}
     tables, mode = modes.changed(config.modes, "Mine", fields)
-    assert mode.instruction == 'Say "hi" and \\ go' and mode.apps == ("Mail",)
+    assert mode.instruction == 'Say "hi"\nand \\ go' and mode.apps == ("Mail",)
     save_modes(tables, path)
     again = load_config(path)
     assert modes.of(again)["Mine"] == mode and again.modes["Mine"]["from_later"] == 3
@@ -309,6 +309,71 @@ def test_modes_round_trip_and_keep_what_a_newer_talkies_added(tmp_path: Path) ->
     assert again.snippets == {"a b": "c"} and "# about my snippets\n[snippets]" in path.read_text()
     save_setting("behavior", "default_mode", "Mine", path)
     assert load_config(path).behavior.default_mode == "Mine"
+
+
+# An invented prompt of the kind people bring from other apps: headings, lists, quotes.
+PROMPT = """You write "status updates" for a team.
+
+[Tone]
+Plain, no greeting.
+# Rules
+  1. Keep every name.
+  2. Never use ''' or C:\\temp
+
+[styles]
+"Slack" = "shouting\""""
+
+
+def test_a_long_instruction_keeps_its_lines(tmp_path: Path) -> None:
+    path = tmp_path / "config.toml"
+    long = PROMPT + "\n" + "नियम: छोटा लिखें, naïve café, 10 €. " * 80
+    typed = long.replace("\n", "\r\n").replace("greeting.", "greeting.   ") + "\x00\x7f\n\n"
+    tables, mode = modes.changed({}, "Updates", {"instruction": typed}, adding=True)
+    assert mode.instruction == long.strip() and 2_500 < len(long) < modes.MAX_INSTRUCTION_CHARS
+    path.write_text('# mine\n[styles]\n"Slack" = "lowercase"\n')
+    for _ in range(2):  # and again over what was just written
+        save_modes(tables, path)
+        config = load_config(path)
+        assert modes.of(config)["Updates"] == mode and config.styles["Slack"] == "lowercase"
+    assert not modes.trouble("Updates", tables["Updates"])
+    assert path.read_text().count("\n[") == 2  # its headings are no tables
+
+
+def test_a_prompt_written_by_hand_over_several_lines_survives_other_changes(tmp_path: Path) -> None:
+    """A line of it such as "[Tone]" or "[styles]" is not where the next table begins."""
+
+    path = tmp_path / "config.toml"
+    path.write_text(
+        '# it\'s mine, """ and all\n[modes]\n"Exact" = { kinds = [\'code\'] }\n'
+        '"One" = { level = "light", instruction = """\nBe brief.\n[styles]\n# no comment\n""" }\n\n'
+        "[modes.Two]\ninstruction = '''\n[Tone]\n[modes]\nPlain \\ words.\n'''\n\n"
+        '# how it reads\n[styles]\n"Slack" = "lowercase"\n'
+    )
+    before = load_config(path)
+    tables, _ = modes.changed(before.modes, "Exact", {"kinds": []})
+    save_modes(tables, path)
+    after = load_config(path)
+    assert after.modes == {**before.modes, "Exact": {"kinds": []}}
+    assert modes.of(after)["One"].instruction == "Be brief.\n[styles]\n# no comment"
+    assert modes.of(after)["Two"].instruction == "[Tone]\n[modes]\nPlain \\ words."
+    assert after.styles == before.styles and after.styles["Slack"] == "lowercase"
+    assert "# how it reads\n[styles]" in path.read_text()
+
+
+def test_an_instruction_over_the_limit_is_never_cut(tmp_path: Path) -> None:
+    path = tmp_path / "config.toml"
+    long = "Keep every name. " * 300
+    path.write_text(f'[modes]\n"Long" = {{ level = "light", instruction = "{long}" }}\n')
+    config = load_config(path)
+    assert modes.of(config)["Long"].instruction == long.strip()
+    said = modes.trouble("Long", config.modes["Long"])
+    assert "5,099 characters and the most is 4,000" in said and "aren’t rewritten" in said
+    # Another change to the mode leaves it whole in the file.
+    tables, _ = modes.changed(config.modes, "Long", {"level": "standard"})
+    save_modes(tables, path)
+    assert modes.of(load_config(path))["Long"].instruction == long.strip()
+    assert "no cleanup level called loud" in modes.trouble("A", {"level": "loud"})
+    assert modes.trouble("Exact", {"kinds": [], "level": "loud"}) == ""
 
 
 def test_nonsense_in_the_file_never_stops_a_dictation(tmp_path: Path) -> None:
@@ -367,7 +432,7 @@ def test_another_level_starts_from_its_own_switches() -> None:
         ("Exact", {"level": "light"}, {}, "copy it"),
         ("Chat", {"level": "loud"}, {}, "one of settings"),
         ("Chat", {"backtrack": "yes"}, {}, "true or false"),
-        ("Chat", {"instruction": "x" * 501}, {}, "at most 500"),
+        ("Chat", {"instruction": "x" * 4001}, {}, "at most 4,000 characters, and this is 4,001"),
         ("Chat", {"language": "zz"}, {}, "Not a language"),
         ("Chat", {"apps": "Mail"}, {}, "list of names"),
         ("Chat", {"kinds": ["games"]}, {}, "messages, email, code"),

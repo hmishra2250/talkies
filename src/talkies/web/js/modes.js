@@ -68,6 +68,7 @@ function modeCard(mode, view) {
       <span class="acts">${
         mode.name === view.default && !view.next ? "" : `<button type="button" class="btn" data-action="mode-next" data-name="${esc(next ? "" : mode.name)}">${next ? "Don’t use next" : "Use next"}</button>`
       }<button type="button" class="btn" data-action="mode-open" data-name="${esc(mode.name)}" aria-expanded="${open}">${open ? "Done" : "Change"}</button></span></div>
+    ${mode.trouble ? `<p class="mode-t" role="status">${esc(mode.trouble)}</p>` : ""}
     <dl class="mode-ex"><div><dt>You say</dt><dd>${esc(view.example)}</dd></div><div><dt>It writes</dt><dd>${esc(mode.after)}${modeModelNote(mode)}</dd></div></dl>
     ${open ? modeRows(mode, view) : modeWhere(mode)}
   </section>`;
@@ -77,7 +78,23 @@ function modeAbout(mode) {
   if (MODE_ABOUT[mode.name] && mode.built_in) return MODE_ABOUT[mode.name];
   const level = MODE_LEVELS.find(([value]) => value === mode.level)?.[1] || "";
   const how = mode.level === "settings" ? "The cleanup in Settings" : `${level} cleanup`;
-  return [how, mode.instruction ? `then “${mode.instruction}”` : "", mode.language_name ? `in ${mode.language_name}` : ""].filter(Boolean).join(", ");
+  return [how, mode.instruction ? `then “${modeBrief(mode.instruction)}”` : "", mode.language_name ? `in ${mode.language_name}` : ""].filter(Boolean).join(", ");
+}
+
+// A long instruction by how it starts: all of it is in the card, once open.
+function modeBrief(text) {
+  const line = text.split("\n", 1)[0];
+  if (line === text && line.length <= 80) return text;
+  return `${(line.length > 80 ? line.slice(0, 80).replace(/\s+\S*$/, "") : line).replace(/[.,:;]+$/, "")}…`;
+}
+
+// Tall enough to read a long one, short enough to keep the card on the screen.
+function modeRewriteRow(mode) {
+  const typed = modeTyped(mode, "instruction");
+  const rows = Math.min(14, Math.max(2, typed.split("\n").reduce((n, line) => n + Math.ceil((line.length + 1) / 80), 0)));
+  const long = editor(S.settings || {}) ? "" : `. A long one suits Claude Code or Codex better than a small model on ${where()}`;
+  // No maxlength: the browser would cut a pasted instruction without a word.
+  return `<div class="fr wide"><span><b>Rewrite</b><span class="s">What a model should do with the words. Empty for none${long}</span></span><textarea class="field" data-input="mode-text" data-key="instruction" rows="${rows}" placeholder="Turn this into a short, friendly email" aria-label="Rewrite" spellcheck="true">${esc(typed)}</textarea></div>`;
 }
 
 // The example is what the cleanup makes of it; a model's part can't be shown without asking it.
@@ -147,7 +164,7 @@ function modeOwnRows(mode, view) {
   const rows = [
     `<div class="fr"><span><b>Cleanup</b><span class="s">Another level starts again from its own switches</span></span><select class="pop" data-input="mode-field" data-key="level" aria-label="Cleanup">${levels}</select></div>`,
     `<details class="mode-sw"${S.modeSwitches ? " open" : ""}><summary data-action="mode-switches">What it cleans up</summary>${switches.join("")}</details>`,
-    `<div class="fr wide"><span><b>Rewrite</b><span class="s">What a model should do with the words. Empty for none</span></span><textarea class="field" data-input="mode-text" data-key="instruction" maxlength="${view.limits.instruction}" rows="2" placeholder="Turn this into a short, friendly email" aria-label="Rewrite" spellcheck="true">${esc(modeTyped(mode, "instruction"))}</textarea></div>`,
+    modeRewriteRow(mode),
   ];
   if (view.languages.length) {
     const options = view.languages.map((l) => `<option value="${esc(l.code)}"${l.code === mode.language ? " selected" : ""}>${esc(l.name)}</option>`).join("");

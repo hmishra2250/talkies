@@ -32,6 +32,9 @@ class ServiceModes:
         self._service = service
         # Picked by hand for the next dictation. Memory only: a pick is about now.
         self.picked = ""
+        for name, table in service.config.modes.items():
+            if wrong := modes.trouble(name, table):
+                LOG.warning("Mode %s: %s", name, wrong)
 
     def all(self) -> dict[str, Mode]:
         return modes.of(self._service.config)
@@ -196,6 +199,7 @@ class ServiceModes:
             "apps": list(mode.apps),
             "kinds": list(mode.kinds),
             "key": mode.key,
+            "trouble": modes.trouble(mode.name, config.modes.get(mode.name, {})),
             # What the cleanup makes of the example, before any model has it.
             "after": self._service._cleaned(EXAMPLE, profile, app_name=None),
             "model": _model_part(profile),
@@ -217,4 +221,6 @@ class ServiceModes:
 def _model_part(profile: CleanupProfile) -> str:
     """What a model does after the cleanup shown: "rewrite", "polish" or nothing."""
 
-    return "rewrite" if profile.rewrite else "polish" if profile.polish else ""
+    if profile.rewrite:
+        return "rewrite" if len(profile.rewrite[1]) <= modes.MAX_INSTRUCTION_CHARS else ""
+    return "polish" if profile.polish else ""

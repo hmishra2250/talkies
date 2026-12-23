@@ -20,7 +20,7 @@ recording: changing apps while speaking doesn't change it. finishing.py turns it
 
 from __future__ import annotations
 
-import logging
+import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, fields, replace
 from typing import Any
@@ -33,10 +33,10 @@ from .injector import TERMINAL_APPS, TERMINAL_WINDOW_CLASSES
 from .text import APP_CATEGORIES
 from .wayland import WAYLAND_TERMINALS
 
-LOG = logging.getLogger(__name__)
-
 EVERYDAY, EXACT, POLISHED = "Everyday", "Exact", "Polished"
 MAX_NAME_CHARS = TEXTS["default_mode"]
+MAX_INSTRUCTION_CHARS = MODE_TEXTS["instruction"]
+TOO_LONG = "The mode’s rewrite is too long"  # the pill's, and History's
 MAX_MODES = 30
 MAX_APPS = 50
 
@@ -239,8 +239,10 @@ def kept(chosen: Chosen | None) -> dict[str, Any]:
     if chosen is None or chosen.mode.name == EVERYDAY:
         return {}
     mode = chosen.mode
-    # What it was, so that it can be used again once the user has removed it.
-    said = {} if mode.built_in else {key: v for key, v in mode.table().items() if key not in _WHERE}
+    # What it was, so that it can be used again once the user has removed it. Not its
+    # instruction, which may be long: the rewrite's own record has that (daemon._rewrite_for_app).
+    left_out = _WHERE | {"instruction"}
+    said = {} if mode.built_in else {k: v for k, v in mode.table().items() if k not in left_out}
     return {"dictation_mode": {"name": mode.name, "why": chosen.why, **said}}
 
 
@@ -275,7 +277,8 @@ def of(config: Any) -> dict[str, Mode]:
 
 def from_table(name: str, table: Mapping[str, Any]) -> Mode:
     """A mode from its line in config.toml, which may say anything: what Talkies doesn't know,
-    or can't be so, is left out and the rest used, since a dictation can't wait for it."""
+    or can't be so, is left out and the rest used, since a dictation can't wait for it. What the
+    user should hear of is ``trouble``'s to say."""
 
     built_in = find(name, BUILT_IN)
     apps, kinds = (
@@ -292,17 +295,32 @@ def from_table(name: str, table: Mapping[str, Any]) -> Mode:
     if built_in is not None:
         return replace(built_in, **where)
     level = table.get("level", "settings")
-    if level not in MODE_CHOICES["level"]:
-        LOG.warning("Mode %s: %r is not a level: using Settings’ cleanup", name, level)
-        level = "settings"
     return Mode(
         name,
-        level=level,
+        level=level if level in MODE_CHOICES["level"] else "settings",
         switches={k: table[k] for k in MODE_SWITCHES if isinstance(table.get(k), bool)},
-        instruction=_tidy(table.get("instruction"))[: MODE_TEXTS["instruction"]],
+        instruction=_lines(table.get("instruction")),
         language=_language(table.get("language")) or "",
         **where,
     )
+
+
+def trouble(name: str, table: Mapping[str, Any]) -> str:
+    """What of a mode's line in config.toml Talkies doesn't use, for the window and the log; ""
+    for nothing. An instruction over the limit is kept whole and not used: half of one can ask
+    for something else."""
+
+    if find(name, BUILT_IN) is not None:
+        return ""
+    said = []
+    if (level := table.get("level", "settings")) not in MODE_CHOICES["level"]:
+        said.append(f"There is no cleanup level called {level}, so it cleans as in Settings.")
+    if (size := len(_lines(table.get("instruction")))) > MAX_INSTRUCTION_CHARS:
+        said.append(
+            f"Its rewrite is {size:,} characters and the most is {MAX_INSTRUCTION_CHARS:,}, so "
+            "dictations aren’t rewritten until you shorten it."
+        )
+    return " ".join(said)
 
 
 def changed(
@@ -394,9 +412,10 @@ def _checked(fields: Mapping[str, Any], before: Mode) -> dict[str, Any]:
             if key == "kinds" and not set(out[key]) <= set(KINDS):
                 raise ValueError("Kinds of app: " + ", ".join(KINDS))
         elif key in MODE_TEXTS:
-            text = _tidy(value)
+            text = _lines(value) if key == "instruction" else _tidy(value)
             if len(text) > MODE_TEXTS[key]:
-                raise ValueError(f"The {key} must be at most {MODE_TEXTS[key]} characters")
+                most = f"at most {MODE_TEXTS[key]:,} characters, and this is {len(text):,}"
+                raise ValueError(f"The {key} must be {most}")
             if key == "language" and text and (text := _language(text) or "") == "":
                 raise ValueError("Not a language Talkies knows")
             out[key] = text
@@ -425,6 +444,15 @@ def _language(value: object) -> str | None:
 
 def _tidy(value: object) -> str:
     return " ".join(str(value or "").split())
+
+
+def _lines(value: object) -> str:
+    """An instruction as it was written, its line breaks and indents kept: a long one is a list
+    of rules. Only spaces that end a line, and characters that are no text, go."""
+
+    text = re.sub(r"\r\n?", "\n", str(value or ""))
+    text = re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", "", text)
+    return re.sub(r"[ \t]+$", "", text, flags=re.MULTILINE).strip()
 
 
 # ---- the offer ---------------------------------------------------------------------------------

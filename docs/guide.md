@@ -273,7 +273,9 @@ your default.
 Each mode's card shows one sentence before and after, cleaned by the same code as your
 dictations. A model's part isn't shown there. To make a mode of your own, copy one and change its
 name, apps, shortcut, cleanup level, any one switch, or its rewrite: an instruction for the model
-under Edit text with. With a Whisper that knows many languages, a mode can also have its own
+under [Edit text with](#who-edits-text), of up to 4,000 characters, with its line breaks kept. A
+long one suits Claude Code or Codex better than a small model on your computer; those two send
+the dictation away. With a Whisper that knows many languages, a mode can also have its own
 language; Parakeet and Qwen3-ASR hear the language for themselves.
 
 One rewrite at most is applied to a dictation. The shortcut of a [transform](#transforms) held
@@ -291,6 +293,9 @@ Your own modes, and where the built-in ones apply, are in `config.toml`, one lin
 "Exact" = { kinds = ["code"] }
 "Client email" = { level = "polished", apps = ["Mail"], key = "Control+Alt+e", instruction = "Write this as a short email" }
 ```
+
+An instruction over 4,000 characters there is never cut, since half of one can ask for something
+else. It isn't used, and the Modes page, `talkies mode`, the pill and the log say so.
 
 `level` is `"settings"` (the cleanup Settings has), `"exact"` or a cleanup level. A switch named
 as under `[behavior]`, or `snippets` or `styles`, changes that part only.

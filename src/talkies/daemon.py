@@ -2899,6 +2899,11 @@ class TalkiesService:
         elif profile.rewrite is not None:
             app, (label, saved) = app_name or "", profile.rewrite
             extra = {"kind": "mode", "name": label}
+            if len(saved) > modes.MAX_INSTRUCTION_CHARS:  # config.toml's: whole, or not at all
+                record = {"app": app, "instruction": saved, "original": text, **extra}
+                reason = modes.TOO_LONG
+                LOG.info("Not rewritten: mode %s has too long an instruction", label)
+                return Rewrite(text, {**record, "fallback": reason, "seconds": 0.0}, reason)
         elif not polish and (match := instruction or instruction_for(app_name, profile.transforms)):
             app, saved = match
             extra = {}

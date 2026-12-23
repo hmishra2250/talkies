@@ -1601,6 +1601,8 @@ def _mode(name: str, *, clear: bool = False, default: bool = False) -> int:
         ]
         said = ", ".join(mark for mark in marks if mark)
         print(f"  {entry['name']}" + (f"  ({said})" if said else ""))
+        if entry.get("trouble"):
+            print(f"      {entry['trouble']}")
     print(response.get("order") or "")
     return 0
 
