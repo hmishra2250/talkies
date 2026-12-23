@@ -80,7 +80,7 @@ return { shown: shown(), asked: H.requests.filter((r) => r.path === "/api/proofs
         ">Ship &lt;on&gt; Friday</span>" in shown and "<b>In short:</b> It works.</span>" in shown
     )
     # A line with nothing behind it isn't marked as such, nor is any card open.
-    assert "No source" not in shown and shown.count("<span>Source</span>") == 3
+    assert "No source found" not in shown and shown.count("<span>Source</span>") == 3
     assert 'class="proof"' not in shown
 
 
@@ -336,3 +336,25 @@ return { wide, playing, none: shown(), heard };
     )
     assert result["wide"] == "1" and result["heard"][0] == "play 61.5"
     assert 'class="proof"' not in result["playing"] and "No source found" in result["none"]
+
+
+def test_the_transcript_goes_along_and_a_promise_nobody_made_says_so(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        PAGE
+        + """
+one.metadata.segments = [{ start: 0, end: 60, text: "Before", speaker: "you" },
+  { start: 61, end: 70, text: "Let's ship on Friday.", speaker: "you" }];
+answer.lines[2].places[0].at = 64;
+await arrive();
+const page = shown();
+await press("proof", 2);
+return { page, heard, lines: listening.lines.length, on: lineAt(65) };
+""",
+    )
+    # The time beside the line is that of the words it rests on, and those are what is heard.
+    assert "<span>1:04</span>" in result["page"]
+    assert result["heard"][-1].startswith("play 6")
+    assert result["lines"] == 2 and result["on"] == 1
+    # "Buy a boat" is a decision nobody was heard making; a sentence of the summary isn't marked.
+    assert result["page"].count("<span>No source</span>") == 1

@@ -2322,3 +2322,6 @@ html[data-skin] .toast .undo kbd { min-width: 0; height: 18px; padding: 0 6px; b
 .tip .row { grid-template-columns: minmax(0, 1fr) auto; }
 .tip .step { max-width: 62ch; line-height: 20px; text-wrap: pretty; }
 @media (prefers-reduced-motion: reduce) { .did li { animation: none; } }
+/* A decision or a to-do with no source says so without being pointed at. */
+.proofs .pf .pf-b.none { opacity: 1; background: none; box-shadow: none; color: var(--ink2); font-weight: 400; }
+.proofs .pf .pf-b.none:hover, .proofs .pf .pf-b.none[aria-expanded="true"] { background: var(--sel); }

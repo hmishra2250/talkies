@@ -16,10 +16,16 @@ const proofsAsked = new Set();
 
 // Which line's passage is playing: audio.js plays it and stops it at its end. Moved elsewhere
 // meanwhile, on the recording's own bars or by another line's time, it plays on from there.
+// When the words were said that the line rests on: what led to them, a question perhaps, is in the
+// passage too, and is read there.
+const saidAt = (place) => place.at ?? place.start;
+
 async function playProof(item, place, key) {
   const passage = { id: item.id, key, begun: false };
   S.passage = passage;
-  await playPassage(item, place.start, place.end);
+  // With its lines, where they are on the page: the transcript goes along.
+  const open = S.page === "meeting" && S.meeting?.item?.id === item.id ? S.meeting.item : item;
+  await playPassage(open, saidAt(place), place.end);
   if (S.passage === passage && S.playing !== item.id) S.passage = null; // it couldn't be played
 }
 
@@ -98,12 +104,14 @@ function proofButton(id, n, { who = false, stop = true, words = "" } = {}) {
   const found = S.proofs.get(id);
   const [place] = found.lines[n].places;
   const key = passageKey(id, n, 0);
-  const time = place && place.start !== null ? fmtDur(place.start) : "";
+  const time = place && place.start !== null ? fmtDur(Math.floor(saidAt(place))) : "";
   const speaker = who && place ? place.speaker.replace(/^(?!Speaker \d)(\S+) .*$/, "$1") : ""; // the first name
-  const label = [time, speaker].filter(Boolean).join(" ") || "Source";
+  // A decision or a promise nobody can be heard making is told apart before it is passed on.
+  const unheard = !place && Boolean(found.lines[n].item);
+  const label = [time, speaker].filter(Boolean).join(" ") || (unheard ? "No source" : "Source");
   const name = `proof-${id}-${n}`;
   const named = words ? ` aria-labelledby="${words} ${name}"` : "";
-  return `<button type="button" class="pf-b${place ? "" : " bare"}" id="${name}" data-action="proof" data-id="${id}" data-n="${n}" data-focus="${name}" tabindex="${stop ? 0 : -1}"${place && wordsBeside(id) ? "" : ` aria-expanded="${isHeard(id, n)}"`}${named}>${proofIcon(found, place, key)}<span>${esc(label)}</span></button>`;
+  return `<button type="button" class="pf-b${place ? "" : unheard ? " none" : " bare"}" id="${name}" data-action="proof" data-id="${id}" data-n="${n}" data-focus="${name}" tabindex="${stop ? 0 : -1}"${place && wordsBeside(id) ? "" : ` aria-expanded="${isHeard(id, n)}"`}${named}>${proofIcon(found, place, key)}<span>${esc(label)}</span></button>`;
 }
 
 function proofCard(id, n) {

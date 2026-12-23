@@ -39,6 +39,7 @@ from .terms import SHORT, STOPWORDS, words
 MAX_PIECES = 6
 MAX_CHARS = 460
 MAX_SECONDS = 45.0
+LED_TO_SECONDS = 12.0  # of its speaker's own words, heard before the sentence that says it
 # "Just beside it": this many sentences before or after, if no further away than this in time.
 NEAR_PIECES = 3
 NEAR_SECONDS = 25.0
@@ -182,6 +183,7 @@ class Place:
     turns: tuple[Piece, ...]
     speaker: str = ""  # whose words carry it
     main: int = 0  # the sentence that holds the most of the line, by its place among the pieces
+    at: float | None = None  # when that one was said
 
     @property
     def start(self) -> float | None:
@@ -1299,8 +1301,28 @@ class Transcript:
                 else owner & self.speakers[at]
             )
         ]
-        main = max(theirs or carried, key=lambda at: carried[at])
-        return Place(tuple(turns), self.said[main].speaker, main)
+        # What was asked about names the thing, and the answer has the day: that is where it was
+        # settled. "My people keep asking for a date for single sign-on": "February is realistic."
+        exact = {
+            at: len(claim.facts.dates & self.facts[at].dates)
+            + sum(
+                self.facts[at].holds(number, claim.facts, claim.terms)
+                for number in claim.facts.numbers
+            )
+            for at in carried
+        }
+        settled = [at for at in carried if exact[at] and exact[at] == max(exact.values())]
+        main = max(theirs or settled or carried, key=lambda at: carried[at])
+        return Place(tuple(turns), self.said[main].speaker, main, _begins(turns, self.said[main]))
+
+
+def _begins(turns: list[Piece], main: Piece) -> float | None:
+    """Where to listen from: what its speaker said there, from the start unless that is long."""
+
+    if main.start is None:
+        return None
+    before = [turn.start for turn in turns if turn.start is not None and turn.start <= main.start]
+    return before[-1] if before and main.start - before[-1] <= LED_TO_SECONDS else main.start
 
 
 def _tells(key: str, plain: str) -> bool:
@@ -1501,6 +1523,7 @@ def _shown(place: Place, segments: list[tuple[float, float]]) -> dict[str, Any]:
     return {
         "start": start,
         "end": end,
+        **({"at": place.at} if place.at is not None else {}),
         "from": min((one[0] for one in in_them), default=start),
         "to": max((one[1] for one in in_them), default=end),
         "speaker": place.speaker,

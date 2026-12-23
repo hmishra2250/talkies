@@ -318,3 +318,20 @@ def test_a_new_name_or_write_up_is_looked_at_again() -> None:
 def test_what_is_missing_or_broken_gives_no_places(metadata: dict[str, Any]) -> None:
     row = {"id": 7, "mode": "meeting", "text": "", "metadata_json": json.dumps(metadata)}
     assert not any(line["places"] for line in proof.for_window(row)["lines"])
+
+
+def test_a_decision_is_heard_where_it_was_settled_not_where_it_was_asked() -> None:
+    said = [
+        proof.Piece("The other thing is single sign-on.", 52.0, 54.0, "Priya Raman"),
+        proof.Piece("My security people keep asking for a date.", 54.0, 57.0, "Priya Raman"),
+        proof.Piece("I had said January, but I don't want to rush it.", 58.0, 61.0, "You"),
+        proof.Piece("February is realistic.", 61.0, 63.0, "You"),
+        proof.Piece("February is fine.", 63.5, 65.0, "Priya Raman"),
+    ]
+    transcript = proof.Transcript(said, people={"Priya Raman"})
+    (place,) = transcript.prove(
+        "Single sign-on ships in February, not January", kind="decisions"
+    ).places
+    assert (place.start, place.at, place.speaker) == (52.0, 58.0, "You")
+    # What was asked is still in the passage, to be read.
+    assert place.turns[0].text.startswith("The other thing is single sign-on")
