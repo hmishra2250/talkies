@@ -220,6 +220,7 @@ function detailCard(item) {
   if (item.metadata?.transform) note += rewriteNote(item, busy);
   note += modeNote(item);
   if (item.metadata?.spoken_edit) note += spokenEditNote(item, busy);
+  note += earlierNote(item, busy);
   if (item.mode === "command" && item.metadata?.instruction) {
     note = `<p class="why">You said <b>“${esc(item.metadata.instruction)}”</b>${item.metadata.selection_chars ? ` to ${fmt(item.metadata.selection_chars)} selected characters` : ""}, and ${esc(item.metadata.model || "the local model")} wrote this.${item.metadata.guard ? ` It wasn’t pasted: ${heldReason(item.metadata.guard)}.` : uncheckedNote({ guessed: item.metadata.guessed, name: item.metadata.transform_name })}</p>`;
   }
@@ -340,6 +341,30 @@ function spokenEditNote(item, busy) {
   return `<p class="why">${what}</p>${undo}`;
 }
 
+// The user's own work: corrected by hand, or edited by voice (earlier_text.corrected).
+function corrected(item) {
+  const e = item.metadata?.spoken_edit;
+  return Boolean(item.edited || (e && !e.undone));
+}
+
+// Transcribed again: the text before is kept, and can be put back; then the new one is.
+function earlierNote(item, busy) {
+  const before = item.metadata?.before;
+  if (!before || item.status === "cancelled") return "";
+  const mode = before.mode ? ` It was made in ${esc(before.mode)}.` : "";
+  const said = before.newer
+    ? "This is the text from before the recording was transcribed again."
+    : `The recording was transcribed again. The text before is kept${before.corrected ? ", with your corrections" : ""}.${mode}`;
+  return `<p class="why">${said} <button type="button" class="link" data-action="put-back"${busy ? " disabled" : ""}>${before.newer ? "Use the new text" : "Put it back"}</button></p>${replaceCard(item, "put-back")}`;
+}
+
+// Asked in the page before a text the user corrected is replaced.
+function replaceCard(item, action) {
+  if (S.replacing?.id !== item.id || S.replacing.action !== action) return "";
+  const kept = item.mode === "meeting" ? "Yours can’t be put back afterwards." : "Yours is kept, and you can put it back.";
+  return `<div class="side-note" role="alertdialog" aria-label="Replace your text"><p class="note"><b>Replace the text you corrected?</b> ${kept}</p><div class="acts" style="margin:0"><button type="button" class="btn${item.mode === "meeting" ? " del" : ""}" data-action="replace-confirm"${S.busy.has(item.id) ? " disabled" : ""}>Replace it</button><button type="button" class="btn" data-action="replace-cancel">Cancel</button></div></div>`;
+}
+
 /* Shadow cleanup (shadow.py): a second editor's version of a pasted dictation, written in the
    background to compare with what was pasted. Nothing here changes the dictation. */
 function shadowOf(item) {
@@ -392,7 +417,7 @@ function compareCard(item) {
     const same = diff && !diff.changed;
     result = `<p class="note">${esc(c.model)} took ${c.seconds.toFixed(1)} s${c.loaded ? ", with loading" : ""}${same ? ", and heard the same words" : ""}.</p>
       <div class="txt" style="margin:0">${c.text ? (diff ? diff.html : esc(c.text)) : '<span class="dim">No speech</span>'}</div>
-      ${c.text && !same ? '<button type="button" class="btn pri" data-action="compare-use">Use this version</button>' : ""}`;
+      ${c.text && !same ? '<button type="button" class="btn pri" data-action="compare-use">Use this version</button>' : ""}${replaceCard(item, "compare-use")}`;
   }
   return `<div class="side-note"><p class="note">Transcribe this recording with another model, to compare. Nothing changes unless you choose it.</p>
     <div class="acts">${select}<button type="button" class="btn pri" data-action="compare-run"${c.busy ? " disabled" : ""}>${c.busy ? "Transcribing…" : "Transcribe"}</button><button type="button" class="btn" data-action="compare-close">Close</button></div>${result}</div>`;

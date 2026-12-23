@@ -113,6 +113,7 @@ const S = {
   trips: { who: "", items: [], more: false, loaded: false },
   clearing: false, // that page's Clear the record waits for its confirm
   deleting: null, // the discarded item whose Delete permanently waits for its confirm
+  replacing: null, // { id, action }: a corrected text, and what would replace it once agreed to
   optDraft: {}, // Settings' text fields (the notes model's address, ...) as typed, before saving
 };
 

@@ -1087,11 +1087,13 @@ class TranscriptStore:
         note_path: Path | None,
         keep: tuple[str, ...] = (),
         was: dict[str, object] | None = None,
+        edited_at: str | None = None,
     ) -> dict[str, object] | None:
         """A new transcription of a recording. ``keep``: metadata the user made (notes,
         Private...), taken from the row as it is now, not as it was when transcribing began.
         ``status``: None leaves it as it is now. ``was``: the row as it was when transcribing
-        began; if it has been discarded or its text changed since, nothing is saved (None)."""
+        began; if it has been discarded or its text changed since, nothing is saved (None).
+        ``edited_at``: when the user corrected this text, for one that is put back."""
 
         if status not in {None, "saved", "pasted", "cancelled", "failed"}:
             raise ValueError(f"Unknown transcript status: {status}")
@@ -1114,7 +1116,7 @@ class TranscriptStore:
             result = connection.execute(
                 """UPDATE transcripts
                    SET text = ?, raw_text = ?, metadata_json = ?, status = COALESCE(?, status),
-                       note_path = COALESCE(?, note_path), edited_at = NULL
+                       note_path = COALESCE(?, note_path), edited_at = ?
                    WHERE id = ?""",
                 (
                     text,
@@ -1122,6 +1124,7 @@ class TranscriptStore:
                     json.dumps(metadata, sort_keys=True),
                     status,
                     str(note_path) if note_path else None,
+                    edited_at,
                     transcript_id,
                 ),
             )

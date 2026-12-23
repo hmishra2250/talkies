@@ -36,6 +36,7 @@ from . import (
     context,
     destinations,
     diarize,
+    earlier_text,
     edits,
     field_watch,
     files,
@@ -295,6 +296,16 @@ KEPT_ON_RETRY = (
     "voices_error",
     # The calendar event the meeting was named after.
     "calendar",
+    # Where an imported item came from, and its mark (store.as_imported): undoing the import finds
+    # it, and sees that it has been worked on since.
+    "source",
+    "source_id",
+    "imported",
+    "imported_as",
+    # What was done with a dictation when it was made.
+    "answered_question",
+    "submitted",
+    "send_held",
 )
 PRIVATE_SEND_REFUSAL = (
     "This is private, so Talkies doesn't send it anywhere. Turn Private off to send it."
@@ -3838,10 +3849,13 @@ class TalkiesService:
             return True
         return True
 
-    def retry_transcript(self, transcript_id: int, model: str | None = None) -> dict[str, Any]:
+    def retry_transcript(
+        self, transcript_id: int, model: str | None = None, *, replace_corrected: bool = False
+    ) -> dict[str, Any]:
         """Transcribe a saved recording again, with the configured model or ``model``.
 
         With ``model``, a comparison already made with it is used as it is (no second wait).
+        ``replace_corrected``: the user has said that the text they corrected may be replaced.
         Outside the operation lock, so the talk key records at once: it asks the model for one
         piece at a time, and for none while a dictation is under way (turns.py). The window that
         asked says how it went, not the pill, which may be showing a dictation.
@@ -3856,7 +3870,7 @@ class TalkiesService:
         try:
             with self._retry_lock:
                 LOG.info("Retry started history=%d", transcript_id)
-                result = self._retry_transcript(transcript_id, model)
+                result = self._retry_transcript(transcript_id, model, replace_corrected)
             LOG.info("Retry saved history=%d", transcript_id)
             return result
         except Exception as exc:
@@ -3888,7 +3902,9 @@ class TalkiesService:
         self._last_model_activity = time.monotonic()
         turns.wait(self, last, lambda: None)
 
-    def _retry_transcript(self, transcript_id: int, model: str | None) -> dict[str, Any]:
+    def _retry_transcript(
+        self, transcript_id: int, model: str | None, replace_corrected: bool
+    ) -> dict[str, Any]:
         item = self.store.get(transcript_id)
         if not item:
             raise RuntimeError("Transcript not found")
@@ -3897,6 +3913,8 @@ class TalkiesService:
             raise RuntimeError("The audio for this transcript is no longer available")
         if item["status"] == "cancelled":
             raise RuntimeError("It was discarded: restore it to transcribe it again")
+        if not replace_corrected and item["status"] != "failed" and earlier_text.corrected(item):
+            raise ValueError(earlier_text.CORRECTED)
         compared = self._compared.pop((transcript_id, model), None) if model else None
         # A meeting goes through the model chosen for meetings, as when it was recorded.
         engine, notice = self._engine_for(item)
@@ -4054,7 +4072,16 @@ class TalkiesService:
             raise RuntimeError(problem)
         assert current is not None
         previous = json.loads(str(current.get("metadata_json") or "{}"))
+        if mode == "dictation" and (text, raw_text) == (current["text"], current["raw_text"]):
+            return {
+                "ok": True,
+                "transcript_id": transcript_id,
+                "text": text,
+                "item": current,
+                "unchanged": True,
+            }
         kept = {key: previous[key] for key in KEPT_ON_RETRY if key in previous}
+        before = earlier_text.replaced(current, KEPT_ON_RETRY)
         if metadata.get("segments"):
             segments = self._kept_segments(mode, raw_text, metadata["segments"])
             lines = files.with_side({**previous, "segments": segments})
@@ -4089,8 +4116,14 @@ class TalkiesService:
             transcript_id,
             text=text,
             raw_text=raw_text,
-            metadata={**metadata, **kept, "retried": True},
-            status="saved" if text else "failed",
+            metadata={
+                **metadata,
+                **kept,
+                "retried": True,
+                **({"before": before} if before else {}),
+            },
+            # Else as it is: one that was pasted was still pasted.
+            status="saved" if current["status"] == "failed" else None,
             note_path=note_path,
             keep=KEPT_ON_RETRY,
             was=item,
@@ -4108,6 +4141,45 @@ class TalkiesService:
             "transcript_id": transcript_id,
             "text": text,
             "item": updated,
+            **({"note_error": note_error} if note_error else {}),
+        }
+
+    def put_back_transcript(
+        self, transcript_id: int, *, replace_corrected: bool = False
+    ) -> dict[str, Any]:
+        """The text from before a recording was transcribed again, in History and in a voice note's
+        file; the one it has now is kept in its place (earlier_text.py)."""
+
+        with self._writing_lock:
+            if transcript_id in self._retrying | self._deleting:
+                raise RuntimeError("Talkies is still working on it: try again when that's done")
+        row = self.store.get(transcript_id)
+        if row is None:
+            raise RuntimeError("Transcript not found")
+        if row["status"] == "cancelled":
+            raise RuntimeError("It was discarded: restore it first")
+        back = earlier_text.put_back(row, KEPT_ON_RETRY)
+        if not replace_corrected and earlier_text.corrected(row):
+            raise ValueError(earlier_text.CORRECTED)
+        updated = self.store.update_transcription(
+            transcript_id,
+            text=back.text,
+            raw_text=back.raw_text,
+            metadata=back.metadata,
+            status=None,
+            note_path=None,
+            keep=tuple(key for key in KEPT_ON_RETRY if key not in earlier_text.WITH_THE_MODE),
+            was=row,
+            edited_at=back.edited_at,
+        )
+        if updated is None:
+            problem = _changed_since(row, self.store.get(transcript_id))
+            raise RuntimeError(problem or "It changed meanwhile, so its text was left as it is")
+        note_error = self._sync_note(transcript_id) if row["mode"] == "note" else ""
+        return {
+            "ok": True,
+            "transcript_id": transcript_id,
+            "text": back.text,
             **({"note_error": note_error} if note_error else {}),
         }
 
@@ -7230,6 +7302,11 @@ class TalkiesService:
             return self.send_to(transcript_id, destination_id, parts, fingerprint=fingerprint)
         if command == "delete_permanently":
             return self.delete_permanently(int(request.get("transcript_id") or 0))
+        if command == "put_back_transcript":
+            return self.put_back_transcript(
+                int(request["transcript_id"]),
+                replace_corrected=request.get("replace_corrected") is True,
+            )
         if command == "transform_transcript":
             # Outside the lock: the model may take seconds, and a dictation needn't wait.
             return self.transform_transcript(
@@ -7384,6 +7461,7 @@ class TalkiesService:
             "people",
             "forget_person",
             "transform_transcript",
+            "put_back_transcript",
             "send_preview",
             "send_to",
             "delete_permanently",
@@ -7405,6 +7483,7 @@ class TalkiesService:
                 return self.retry_transcript(
                     int(request["transcript_id"]),
                     str(request["model"]) if request.get("model") else None,
+                    replace_corrected=request.get("replace_corrected") is True,
                 )
             except Exception as exc:  # noqa: BLE001
                 return {"ok": False, "error": str(exc)}

@@ -224,16 +224,17 @@ async function onClick(event) {
       updateHistory();
       break;
     case "compare-use":
-      if (item && S.compare?.model) {
-        const model = S.compare.model;
-        await withBusy(item, async () => {
-          const response = await sendJson(`/api/transcripts/${item.id}/retry`, "POST", { model });
-          replaceItem(response.item);
-          S.compare = null;
-          S.insights.clear();
-          showToast(`Now using what ${model} heard`);
-        });
-      }
+      if (item && S.compare?.model) await replaceText(item, action);
+      break;
+    case "put-back":
+      if (item) await replaceText(item, action);
+      break;
+    case "replace-confirm":
+      if (item && S.replacing?.id === item.id) await replaceText(item, S.replacing.action, true);
+      break;
+    case "replace-cancel":
+      S.replacing = null;
+      updateHistory();
       break;
     case "app-learn-add":
     case "app-learn-dismiss":

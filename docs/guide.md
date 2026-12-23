@@ -859,7 +859,9 @@ a Mac.
 **Compare Models** in History runs a kept recording through another installed speech model
 (Parakeet v3, Whisper small.en, large-v3-turbo... whatever `talkies download-model` has fetched)
 and shows its text beside what was written, differences marked. **Use This Version** saves it;
-otherwise nothing changes. The second model loads beside the first, on its own thread, so
+otherwise nothing changes. The text before is kept with the item, and **Put it back** brings it
+back (for a dictation or a voice note, not a meeting). A text you corrected is replaced only after
+you confirm it. The second model loads beside the first, on its own thread, so
 dictation keeps working, and it is let go after a minute and a half unused.
 
 Corrected transcripts with retained audio can become benchmark pairs:

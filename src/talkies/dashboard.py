@@ -21,7 +21,17 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
-from . import cleanup, exports, files, gnome_window, notefile, outbound, pauses, shadow
+from . import (
+    cleanup,
+    earlier_text,
+    exports,
+    files,
+    gnome_window,
+    notefile,
+    outbound,
+    pauses,
+    shadow,
+)
 from .calendars import masked
 from .config import option_values, switch_values
 from .llm import notes_providers
@@ -63,6 +73,8 @@ MAX_BODY_BYTES = 64_000
 MAX_NOTES_BODY_BYTES = 700_000
 VALID_STATUSES = {"pasted", "saved", "cancelled", "failed"}
 VALID_MODES = {"dictation", "note", "meeting"}
+# What ends a transcript's path, POSTed: transcribed again, or the text before that put back.
+RETRY_COMMANDS = {"/retry": "retry_transcript", "/put-back": "put_back_transcript"}
 # The Meeting page's actions: POST path -> daemon command.
 MEETING_COMMANDS = {
     "/api/meeting/start": "record_meeting",
@@ -841,12 +853,19 @@ class _DashboardContext:
             )
         return response
 
-    def retry(self, transcript_id: int, model: str | None = None) -> dict[str, object]:
+    def retry(
+        self, command: str, transcript_id: int, payload: dict[str, object]
+    ) -> dict[str, object]:
+        """Transcribe a recording again (``command`` retry_transcript), or put back the text from
+        before that (put_back_transcript); the item as it is then."""
+
         if not hasattr(self.target, "handle"):
             raise DashboardError(HTTPStatus.NOT_IMPLEMENTED, "Retry requires the Talkies service")
-        request: dict[str, object] = {"command": "retry_transcript", "transcript_id": transcript_id}
-        if model:
-            request["model"] = model
+        request: dict[str, object] = {"command": command, "transcript_id": transcript_id}
+        if payload.get("model") and command == "retry_transcript":
+            request["model"] = str(payload["model"])
+        if payload.get("replace_corrected") is True:
+            request["replace_corrected"] = True
         response = self.target.handle(request)
         if not isinstance(response, dict):
             raise DashboardError(
@@ -861,6 +880,8 @@ class _DashboardContext:
         item = self.get(transcript_id)
         if response.get("note_error"):
             item["note_error"] = str(response["note_error"])
+        if response.get("unchanged"):
+            item["unchanged"] = True
         return item
 
     def update_replacement(self, phrase: str, replacement: str | None) -> dict[str, object]:
@@ -1257,12 +1278,13 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                         request[key] = payload[key]
                 self._send_json(self.server.context.command(request))
                 return
-            if parsed.path.endswith("/retry"):
-                transcript_id = self._transcript_id(parsed.path.removesuffix("/retry"))
-                model = self._read_json().get("model") if self._has_body() else None
-                item = self.server.context.retry(transcript_id, str(model) if model else None)
-                self._send_json({"ok": True, "item": item})
-                return
+            for end, command in RETRY_COMMANDS.items():
+                if parsed.path.endswith(end):
+                    transcript_id = self._transcript_id(parsed.path.removesuffix(end))
+                    payload = self._read_json() if self._has_body() else {}
+                    item = self.server.context.retry(command, transcript_id, payload)
+                    self._send_json({"ok": True, "item": item})
+                    return
             if parsed.path.endswith("/transform"):
                 transcript_id = self._transcript_id(parsed.path.removesuffix("/transform"))
                 action = str(self._read_json().get("action") or "")
@@ -1732,13 +1754,15 @@ def _bounded_int(value: str, *, default: int, lower: int, upper: int) -> int:
 
 
 def _for_window(metadata: dict[str, object]) -> dict[str, object]:
-    """Metadata without what the window never shows (word times and voiceprints), its lines
-    marked where the recording was paused."""
+    """Metadata without what the window never shows (word times, voiceprints, the text a new
+    transcription replaced), its lines marked where the recording was paused."""
 
     segments, voices = metadata.get("segments"), metadata.get("voices")
-    if not isinstance(segments, list) and not isinstance(voices, dict):
+    if not isinstance(segments, list) and not isinstance(voices, dict) and "before" not in metadata:
         return metadata
     out = dict(metadata)
+    if "before" in metadata:
+        out["before"] = earlier_text.for_window(metadata["before"])
     if isinstance(segments, list):
         lines = [
             {k: v for k, v in s.items() if k != "words"} if isinstance(s, dict) else s
