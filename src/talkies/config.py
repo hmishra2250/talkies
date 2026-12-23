@@ -53,8 +53,9 @@ class AudioConfig:
     microphone: str = "auto"
     sample_rate: int = 16000
     channels: int = 1
-    # "auto": the ffmpeg binary where there is one, else (macOS) PyAV in-process. "ffmpeg" or
-    # "pyav" picks one; the TALKIES_RECORDER environment variable overrides this.
+    # "auto": the ffmpeg program on Linux, Talkies' own microphone helper on a Mac (mic.py).
+    # "ffmpeg" or "pyav" picks one (on a Mac, ffmpeg loses about a tenth of the sound); the
+    # TALKIES_RECORDER environment variable overrides this.
     recorder: str = "auto"
 
 
@@ -107,6 +108,10 @@ class BehaviorConfig:
     # "calendar" records the calls the calendar confirms (an event under way whose call link is
     # that app's) as "auto" does and offers the rest; with the calendar off, as "notify".
     meeting_detection: str = "notify"
+    # Calls recorded by themselves whatever ``meeting_detection`` says (unless it is "off"):
+    # their names, with commas ("Zoom, Google Meet"). Empty until the user names one here or
+    # says yes to "Always record Zoom calls" on the pill, offered once (callwatch.py).
+    always_record: str = ""
     # A meeting recording running when its call ends stops then, however it was started.
     stop_with_call: bool = True
     # The live panel (a small window over the call: the live transcript and the meeting's
@@ -187,9 +192,11 @@ class BehaviorConfig:
     # Words from the dictionary and the glossary are spelled the user's way when the transcript
     # nearly has them ("PostgresQL", "type script"); see text.apply_vocabulary.
     spell_vocabulary: bool = True
-    # Mute the speakers while dictating or recording a note (not a meeting), then unmute. Off
-    # by default: a call or music shouldn't cut out each time someone dictates.
-    mute_while_dictating: bool = False
+    # What becomes of other sound while dictating or recording a note (not a meeting), until it
+    # ends: one of OTHER_SOUND (see hush.py). "leave" by default: a call or music shouldn't cut
+    # out each time someone dictates. A file from when there was only mute_while_dictating
+    # keeps what that said.
+    other_sound: str = "leave"
     # A short tone when a dictation or note starts and stops (not meetings: the call would hear it).
     sound_cues: bool = False
     # The pill shows the words heard so far while you dictate (the pasted text is still the
@@ -243,6 +250,9 @@ class BehaviorConfig:
     # and add to its typed notes. Off: the server only reads. Never for a private or discarded
     # meeting, and always through the daemon (mcp.py).
     mcp_allow_changes: bool = False
+    # Ask GitHub once a day whether there is a newer Talkies, and say so when there is
+    # (updater.py). Off: Talkies asks only when the user does. Nothing is ever downloaded unasked.
+    check_for_updates: bool = False
     # Let coding agents using that server ask one question at a time, shown on the pill and
     # answered by holding the talk key (questions.py). Off: the tool isn't there.
     mcp_ask_by_voice: bool = False
@@ -250,6 +260,10 @@ class BehaviorConfig:
     # reading through MCP, no calendar address, no download, no link opened. Every process reads
     # it from config.toml as something is about to leave (outbound.never).
     never_send: bool = False
+    # How long a line stays in the record of what left this computer (ledger.py), in days from
+    # when it was last added to. 0: always. The record holds no words, and lines that went by
+    # themselves would weaken what it is for, so that is how Talkies comes.
+    left_retention_days: int = 0
 
 
 # behavior.shadow_provider's values (shadow.py): off, then who writes the shadow version.
@@ -285,7 +299,6 @@ SWITCHES = (
     "context_awareness",
     "learn_from_edits",
     "screen_ocr",
-    "mute_while_dictating",
     "sound_cues",
     "keep_dictation_audio",
     "keep_note_audio",
@@ -299,15 +312,19 @@ SWITCHES = (
     "vad_filter",
     "offline",
     "mcp_allow_changes",
+    "check_for_updates",
     "mcp_ask_by_voice",
     "never_send",
 )
+# behavior.other_sound's values: leave it, turn it down, mute it, pause players and mute the rest.
+OTHER_SOUND = ("leave", "lower", "mute", "pause")
 # One of a few values. speaker_separation's are diarize.METHODS (config doesn't import it);
 # recorder's are audio.RECORDERS and "auto". Which of the recorders, devices and compute types
 # this computer has is the service's to say (TalkiesService.option_choices).
 CHOICES: dict[str, tuple[str | int, ...]] = {
     "meeting_detection": ("notify", "calendar", "auto", "zoom_meet", "off"),
     "speaker_separation": ("auto", "nemotron", "classic"),
+    "other_sound": OTHER_SOUND,
     "recorder": ("auto", "ffmpeg", "pyav"),
     "sample_rate": (16000, 22050, 32000, 44100, 48000),
     "channels": (1, 2),
@@ -317,6 +334,7 @@ CHOICES: dict[str, tuple[str | int, ...]] = {
 # A number: (section, int or float, lowest, highest).
 NUMBERS: dict[str, tuple[str, type, float, float]] = {
     "dictation_audio_retention_days": ("behavior", int, 0, 3650),
+    "left_retention_days": ("behavior", int, 0, 3650),
     "max_dictation_minutes": ("behavior", int, 0, 240),
     "typing_wpm": ("behavior", int, 10, 200),
     "clipboard_restore_delay_ms": ("behavior", int, 0, 5000),
@@ -328,6 +346,7 @@ NUMBERS: dict[str, tuple[str, type, float, float]] = {
 }
 # A line of text, at most this long.
 TEXTS: dict[str, int] = {
+    "always_record": 200,
     "notes_model_url": 300,
     "notes_model": 200,
     "notes_provider_model": 200,
@@ -486,6 +505,8 @@ live_transcription = true
 # "calendar" records calls your calendar has a meeting for and offers the others (needs
 # calendar_names; without it, as "notify").
 meeting_detection = "notify"
+# Calls to record by themselves whatever is chosen above: "Zoom, Google Meet".
+always_record = ""
 # Stop a meeting recording when the call it records ends (when calls are detected).
 stop_with_call = true
 # Open the live panel (the live transcript and the meeting's chat, over the call) when a
@@ -546,8 +567,9 @@ learn_from_edits = true
 # On a Mac, read an app's window from the screen when it shows no text otherwise (needs the
 # Screen Recording permission; the picture is never kept).
 screen_ocr = false
-# Mute the speakers while you dictate or record a note (not meetings); unmuted afterwards.
-mute_while_dictating = false
+# Other sound while you dictate or record a note (not meetings): "leave" it, "lower" it, "mute"
+# it, or "pause" music and mute the rest. Put back as it was afterwards.
+other_sound = "leave"
 # A short tone when a dictation or note starts and stops.
 sound_cues = false
 # Show the words heard so far in the pill while you dictate.
@@ -574,10 +596,15 @@ check_edits = true
 # Anthropic or OpenAI. Private dictations and meetings never have one.
 shadow_provider = ""
 shadow_model = ""
+# Ask GitHub once a day whether there is a newer Talkies. Off, Talkies asks only when you do
+# (Settings, Updates, or `talkies update`). Nothing is downloaded either way until you say so.
+check_for_updates = false
 # Nothing leaves this computer while this is true, whatever else is chosen here: no Claude Code
 # or Codex, no send to Slack, Notion or a webhook, no assistant reading through MCP, no calendar
 # address, no download. What has left is listed in the window under "What left this computer".
 never_send = false
+# Days a line stays in that list; 0 keeps them all. The list says since when it counts.
+left_retention_days = 0
 # How much dictations are cleaned up: "none", "light", "standard", "polished" or "custom".
 # A level sets the six cleanup switches above (they apply only with "custom"); empty follows
 # the switches.
@@ -688,6 +715,8 @@ def load_config(path: Path | None = None) -> Config:
     audio = {"microphone": "default", **audio}
     if behavior.get("context_awareness") is False:
         behavior = {"learn_from_edits": False, **behavior}
+    if "other_sound" not in behavior and behavior.get("mute_while_dictating") is True:
+        behavior = {**behavior, "other_sound": "mute"}
     behavior_config = BehaviorConfig(
         **{k: v for k, v in behavior.items() if k in BehaviorConfig.__annotations__}
     )
@@ -698,6 +727,8 @@ def load_config(path: Path | None = None) -> Config:
     # A shadow provider this Talkies doesn't know (a typo, a newer one) is off, never a guess.
     if behavior_config.shadow_provider not in SHADOW_PROVIDERS:
         behavior_config.shadow_provider = ""
+    if behavior_config.other_sound not in OTHER_SOUND:
+        behavior_config.other_sound = "leave"
     for key in ("shadow_model", "shadow_llama_server"):
         if not isinstance(getattr(behavior_config, key), str):
             setattr(behavior_config, key, "")

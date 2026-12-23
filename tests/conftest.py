@@ -11,14 +11,25 @@ from talkies import (
     cli,
     daemon,
     gnome_window,
+    hush,
     injector,
     install,
+    keylayout,
+    macos,
     macos_notify,
     media,
     outbound,
     qwen,
     speech_model,
 )
+
+
+def pytest_configure(config):
+    """The window's tests run its scripts in node and skip without it: fine on a desk, but in CI
+    a green run would then say nothing about the window."""
+
+    if os.environ.get("CI") and shutil.which("node") is None:
+        pytest.exit("CI needs node: the window's tests would all be skipped", returncode=3)
 
 
 @pytest.fixture(autouse=True)
@@ -106,6 +117,32 @@ def no_real_mute(monkeypatch):
     monkeypatch.setattr(media, "_run", refuse)
     monkeypatch.setattr(media, "_spawn", refuse)
     monkeypatch.setattr(media, "_mac_sound", refuse)
+    monkeypatch.setattr(hush, "MacOutputs", lambda: refuse(["Core Audio"]))
+
+
+@pytest.fixture(autouse=True)
+def us_keyboard(monkeypatch):
+    """Never read the keyboard layout of the machine running the tests: a US one."""
+
+    us = keylayout.KeyLayout(read=lambda: dict(keylayout.US_KEYS))
+    monkeypatch.setattr(keylayout, "current", us)
+
+
+@pytest.fixture(autouse=True)
+def no_real_keys_or_app_switches(monkeypatch):
+    """Never press a key on the Mac running the tests, nor bring one of its apps forward: a key
+    no app wants makes it beep, and one that an app does want is worse."""
+
+    def refuse(*_args, **_kwargs):
+        raise AssertionError("tests must not press real keys or switch apps")
+
+    for module, name in (
+        (macos, "_send_command_key"),
+        (injector, "_press_mac_key"),
+        (injector, "_press_mac_arrow"),
+        (injector, "_post_mac_copy"),
+    ):
+        monkeypatch.setattr(module, name, refuse)
 
 
 @pytest.fixture(autouse=True)

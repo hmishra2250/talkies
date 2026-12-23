@@ -14,7 +14,6 @@ const SWITCHES = [
   ["context_awareness", "Spells names as they appear on screen", "Reads the window you’re dictating into; nothing is stored", "dictate"],
   ["screen_ocr", "Reads the screen when an app shows no text", "For names in apps Accessibility can’t read. Needs Screen Recording; the picture is read on this Mac and never kept", "dictate"],
   ["learn_from_edits", "Learns from your fixes", "Fix a dictation where you dictated it, and Talkies offers to add the word to your dictionary; only the dictation is compared", "dictate"],
-  ["mute_while_dictating", "Mutes the speakers while you dictate", "And while you record a voice note", "dictate"],
   ["sound_cues", "Plays a tone when recording starts and stops", "", "dictate"],
   ["live_words", "Shows words as you speak", "In the pill while you hold the key; what’s pasted is the final transcription", "dictate"],
   ["check_edits", "Checks each edit before it’s pasted", "If the model answers you, does what you said, or changes a name, a number or a “not”, your own words are pasted. History keeps its version", "editing"],
@@ -32,6 +31,7 @@ const SWITCHES = [
   ["never_send", "Never send anything", "Stops every way out: write-ups, edits and answers by Claude or Codex, Slack, Notion and webhooks, assistants reading from Talkies, handing a meeting to an app, calendar addresses, and downloads. Dictation works as before", "privacy"],
   ["restore_clipboard", "Puts back what was on the clipboard", "After pasting a dictation", "advanced"],
   ["mcp_allow_changes", "Lets AI assistants rename speakers and add notes", "Through Talkies’ MCP server (talkies mcp), in Claude Code, Codex and others. Never in private or discarded meetings. When off, assistants can only read", "advanced"],
+  ["check_for_updates", "Checks for updates once a day", "Asks GitHub which releases there are, and tells you when there is a newer Talkies. GitHub sees this computer’s network address, as any website does; nothing about you or your recordings is sent. Nothing is downloaded until you click", "updates"],
   ["mcp_ask_by_voice", "Lets AI assistants ask you a question by voice", "Through the same server. The pill shows the question and who asks: hold the talk key to answer, or decline. Your answer goes to that assistant and is not pasted. Talkies never starts listening by itself", "advanced"],
   ["vad_filter", "Skips silence before Whisper transcribes", "Whisper makes up fewer words in long pauses. Parakeet finds the speech itself", "speech"],
   ["offline", "Never goes online to transcribe", "When off, a speech model that isn’t downloaded may be fetched as it loads. Download works either way", "speech"],
@@ -73,9 +73,13 @@ const OPTIONS = {
   // Drawn by the Modes page, with the modes there are.
   default_mode: ["Default mode", "For every dictation nothing else chose a mode for", ""],
   max_dictation_minutes: ["Stops a dictation after", "A stuck key can’t record for ever", [[5, "5 minutes"], [10, "10 minutes"], [20, "20 minutes"], [30, "30 minutes"], [60, "1 hour"], [0, "No limit"]]],
+  other_sound: ["Other sound while you dictate", "Put back as it was after. Voice notes too, never meetings", [["leave", "Leave it"], ["lower", "Turn it down"], ["mute", "Mute it"], ["pause", "Pause music, mute the rest"]]],
   note_key: ["Voice note key", "Held with the talk key, records a voice note", [["", "None"], ..."abcdefghijklmnopqrstuvwxyz".split("").map((k) => [k, k.toUpperCase()])]],
   dictation_audio_retention_days: ["Keeps it for", "Older dictation audio is deleted; the text stays", [[1, "1 day"], [7, "1 week"], [14, "2 weeks"], [30, "1 month"], [90, "3 months"], [365, "1 year"], [0, "Always"]]],
-  meeting_detection: ["When a call starts", "Zoom, Teams, FaceTime, Meet and other calls using the microphone", [["notify", "Offer to record it"], ["calendar", "Record it if it’s in my calendar"], ["zoom_meet", "Record Zoom and Google Meet, ask for others"], ["auto", "Record all detected calls"], ["off", "Do nothing"]]],
+  // Drawn by the page of what left (ledger.js).
+  left_retention_days: ["Keeps each line for", "Older lines are removed for good. A new choice takes effect within the hour", [[0, "Always"], [365, "1 year"], [90, "90 days"], [30, "30 days"]]],
+  meeting_detection: ["When a call starts", "Zoom, Teams, FaceTime, Meet and other calls using the microphone", [["notify", "Offer to record it"], ["calendar", "Record it if it’s in my calendar"], ["zoom_meet", "Record Zoom and Google Meet, ask for others"], ["auto", "Record all calls, ask for FaceTime"], ["off", "Do nothing"]]],
+  always_record: ["Always record these calls", "Whatever the choice above, unless it is Do nothing. Names with commas between; empty for none", "Zoom, Google Meet"],
   speaker_separation: ["How voices are told apart", "Automatic uses Nemotron once it’s downloaded", [["auto", "Automatic"], ["nemotron", "Nemotron"], ["classic", "Classic (pyannote)"]]],
   transform_timeout_seconds: ["Waits for the rewrite", "Then pastes what you said as it is", [[2, "2 seconds"], [4, "4 seconds"], [6, "6 seconds"], [10, "10 seconds"], [20, "20 seconds"]]],
   cloud_edit_timeout_seconds: ["Waits for the rewrite", "Claude Code or Codex; then pastes what you said as it is", [[10, "10 seconds"], [20, "20 seconds"], [30, "30 seconds"], [60, "1 minute"], [120, "2 minutes"]]],
@@ -87,7 +91,7 @@ const OPTIONS = {
   notes_provider_model: ["Model", "Empty uses the subscription’s default", "sonnet"],
   clipboard_restore_delay_ms: ["Restores the clipboard after", "Longer if a slow app pastes what was there before", [[150, "0.15 seconds"], [350, "0.35 seconds"], [750, "0.75 seconds"], [1500, "1.5 seconds"]]],
   model_idle_timeout_seconds: ["Releases the speech model after", "Its memory is freed when idle; the next dictation waits for it to load", [[300, minutes(5)], [1800, minutes(30)], [7200, minutes(120)], [0, "Never"]]],
-  recorder: ["Records with", "Automatic uses the ffmpeg program where there is one, else the recorder built into Talkies. Applies at the next recording", [["auto", "Automatic"], ["ffmpeg", "ffmpeg program"], ["pyav", "Built-in recorder (PyAV)"]]],
+  recorder: ["Records with", "Automatic uses the ffmpeg program. Applies at the next recording", [["auto", "Automatic"], ["ffmpeg", "ffmpeg program"], ["pyav", "Built-in recorder (PyAV)"]]],
   sample_rate: ["Sample rate", "The speech models hear 16 kHz; other rates turn off live transcription. Applies at the next recording", [[16000, "16 kHz"], [22050, "22.05 kHz"], [32000, "32 kHz"], [44100, "44.1 kHz"], [48000, "48 kHz"]]],
   channels: ["Microphone channels", "Meetings always record two, you and the call. Applies at the next recording", [[1, "Mono"], [2, "Stereo"]]],
   device: ["Runs Whisper on", "Automatic uses the NVIDIA GPU. Reloads the speech model between recordings", [["auto", "Automatic"], ["cpu", "CPU"], ["cuda", "NVIDIA GPU (CUDA)"]]],
@@ -97,7 +101,14 @@ const OPTIONS = {
   initial_prompt: ["Whisper prompt", "Words Whisper should expect. Parakeet takes no prompt; words after “Glossary:” are also spelled your way. Reloads the speech model between recordings", "Glossary: Talkies, Kubernetes."],
 };
 // On a Mac, Parakeet runs on the GPU with MLX: the CPU threads are Whisper's alone.
-const MAC_OPTION_DETAILS = { cpu_threads: "For Whisper; Parakeet runs on the GPU. Automatic leaves two cores free. Reloads the speech model between recordings" };
+const MAC_OPTION_DETAILS = {
+  recorder: "Automatic is Talkies’ own microphone helper, which keeps every sample. Applies at the next recording",
+  cpu_threads: "For Whisper; Parakeet runs on the GPU. Automatic leaves two cores free. Reloads the speech model between recordings",
+};
+// Said under a choice that costs something here, while it is chosen.
+const MAC_OPTION_WARNINGS = {
+  recorder: { ffmpeg: "On a Mac the ffmpeg program loses about a tenth of what you say. Choose Automatic unless you are testing it." },
+};
 
 // ``offered``: the values this computer has for some (settings.choices). A setting with only
 // one is left out, unless what is chosen isn't one of them (a config from another computer):
@@ -111,6 +122,7 @@ function optionRows(options, keys, offered = {}) {
       if (mac() && MAC_OPTION_DETAILS[key]) detail = MAC_OPTION_DETAILS[key];
       if (here(key) && Array.isArray(choices)) choices = choices.filter(([v]) => here(key).includes(v));
       const value = options[key];
+      const warning = mac() ? MAC_OPTION_WARNINGS[key]?.[value] : "";
       let control;
       if (Array.isArray(choices)) {
         const named = OPTIONS[key][2].find?.(([v]) => String(v) === String(value))?.[1];
@@ -123,7 +135,7 @@ function optionRows(options, keys, offered = {}) {
         const typed = key in S.optDraft ? S.optDraft[key] : value || "";
         control = `<input class="field" data-input="option-text" data-key="${key}" value="${esc(typed)}" placeholder="${esc(choices)}" aria-label="${esc(label)}" spellcheck="false" autocomplete="off">`;
       }
-      return `<div class="fr"><span><b>${esc(label)}</b>${detail ? `<span class="s">${esc(detail)}</span>` : ""}</span>${control}</div>`;
+      return `<div class="fr"><span><b>${esc(label)}</b>${detail ? `<span class="s">${esc(detail)}</span>` : ""}</span>${control}</div>${warning ? `<p class="why">${esc(warning)}</p>` : ""}`;
     });
 }
 

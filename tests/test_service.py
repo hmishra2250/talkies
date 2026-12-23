@@ -12,6 +12,7 @@ import pytest
 from talkies.audio import AudioError
 from talkies.config import Config, config_dir, load_config
 from talkies.daemon import TalkiesService
+from talkies.injector import UndoByHand
 
 
 class FakeRecorder:
@@ -483,6 +484,30 @@ class OneWordTranscriber(FakeTranscriber):
         return "hello", {"model": "fake"}
 
 
+@pytest.mark.parametrize(
+    ("mode", "cancelled", "read"),
+    [("dictation", False, True), ("dictation", True, False), ("note", False, False)],
+)
+def test_the_keyboard_layout_is_read_as_the_key_goes_up(
+    tmp_path: Path, monkeypatch, mode, cancelled, read
+) -> None:
+    """Long after its start, a dictation's paste would wait for a new reading: the
+    transcription hides it instead."""
+
+    from talkies import daemon, keylayout
+
+    instance = service(tmp_path, monkeypatch)
+    instance.start(mode)
+    heard = instance.transcriber.transcribe
+    seen = []
+    layout = SimpleNamespace(prepare=lambda: seen.append("read"))
+    monkeypatch.setattr(keylayout, "current", layout)
+    monkeypatch.setattr(daemon, "IS_MACOS", True)
+    instance.transcriber.transcribe = lambda *a, **k: seen.append("transcribe") or heard(*a, **k)
+    instance.stop(cancelled=cancelled)
+    assert seen[:1] == (["read"] if read else ["transcribe"])
+
+
 class RefusingInjector(FakeInjector):
     def __init__(self, error: Exception) -> None:
         super().__init__()
@@ -603,6 +628,21 @@ def test_undo_paste_only_soon_after_and_in_the_same_app(tmp_path: Path, monkeypa
     moved = instance.handle({"command": "undo_paste"})
     assert moved["ok"] is False and "not in front" in moved["error"]
     assert instance.injector.undos == 1
+
+
+def test_an_undo_that_pressed_nothing_says_so_on_the_pill(tmp_path: Path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    states = overlay_states(monkeypatch)
+    instance.handle({"command": "start", "mode": "dictation"})
+    instance.handle({"command": "stop"})
+
+    def undo() -> None:
+        raise UndoByHand("⌘Z")
+
+    monkeypatch.setattr(instance.injector, "undo", undo)
+    refused = instance.handle({"command": "undo_paste"})
+    assert refused["ok"] is False and "Press ⌘Z yourself" in refused["error"]
+    assert states[-1] == {"kind": "error", "message": "Couldn’t undo", "detail": "Press ⌘Z"}
 
 
 def test_failed_transcription_shows_an_error_with_audio_kept(tmp_path: Path, monkeypatch) -> None:
@@ -1421,10 +1461,10 @@ def test_snippets_expand_in_dictation_but_not_meetings(tmp_path: Path, monkeypat
 
 def test_speakers_are_muted_for_dictation_but_not_meetings(tmp_path: Path, monkeypatch) -> None:
     instance = service(tmp_path, monkeypatch)
-    assert instance.config.behavior.mute_while_dictating is False  # off unless chosen
-    instance.config.behavior.mute_while_dictating = True
+    assert instance.config.behavior.other_sound == "leave"  # nothing unless chosen
+    instance.config.behavior.other_sound = "mute"
     calls: list[str] = []
-    instance.speakers.mute = lambda: calls.append("mute")
+    instance.speakers.hush = calls.append
     instance.speakers.restore = lambda: calls.append("restore")
     instance.handle({"command": "start", "mode": "dictation"})
     assert calls == ["mute"]
@@ -1433,17 +1473,17 @@ def test_speakers_are_muted_for_dictation_but_not_meetings(tmp_path: Path, monke
     instance.handle({"command": "start", "mode": "meeting"})
     instance.handle({"command": "stop"})
     assert calls == ["mute", "restore", "restore"]
-    instance.config.behavior.mute_while_dictating = False
+    instance.config.behavior.other_sound = "leave"
     instance.handle({"command": "start", "mode": "note"})
     assert calls.count("mute") == 1
 
 
 def test_cues_frame_the_mute_and_skip_meetings(tmp_path: Path, monkeypatch) -> None:
     instance = service(tmp_path, monkeypatch)
-    instance.config.behavior.mute_while_dictating = True
+    instance.config.behavior.other_sound = "mute"
     calls: list[str] = []
     instance.speakers.play = lambda cue: calls.append(cue)
-    instance.speakers.mute = lambda: calls.append("mute")
+    instance.speakers.hush = calls.append
     instance.speakers.restore = lambda: calls.append("restore")
     instance.config.behavior.sound_cues = True
     instance.handle({"command": "start", "mode": "dictation"})
@@ -1469,6 +1509,25 @@ def test_switches_apply_now_and_are_saved(tmp_path: Path, monkeypatch) -> None:
     assert saved.remove_fillers is False and saved.sound_cues is True
     assert not instance.handle({"command": "set_option", "key": "hold_key", "value": True})["ok"]
     assert not instance.handle({"command": "set_option", "key": "paste", "value": "yes"})["ok"]
+
+
+def test_other_sound_is_chosen_in_settings_and_put_back_when_it_changes(
+    tmp_path: Path, monkeypatch
+) -> None:
+    instance = service(tmp_path, monkeypatch)
+    calls: list[str] = []
+    instance.speakers.hush = calls.append
+    instance.speakers.restore = lambda: calls.append("restore")
+    for value in ("pause", "lower"):
+        assert instance.handle({"command": "set_option", "key": "other_sound", "value": value})[
+            "ok"
+        ]
+        assert load_config(config_dir() / "config.toml").behavior.other_sound == value
+        instance.handle({"command": "start", "mode": "dictation"})
+        instance.handle({"command": "cancel"})
+    assert calls[:2] == ["restore", "pause"] and "lower" in calls and calls[-1] == "restore"
+    wrong = instance.handle({"command": "set_option", "key": "other_sound", "value": "louder"})
+    assert not wrong["ok"] and "leave, lower, mute, pause" in wrong["error"]
 
 
 def _write_mono(path: Path, seconds: float, amplitude: int) -> None:
@@ -3586,6 +3645,29 @@ def test_a_failed_transcription_stores_the_recording_length(tmp_path: Path, monk
     assert 1.0 <= failed["duration_seconds"] < 1.2
 
 
+@pytest.mark.parametrize("mode", ["meeting", "note"])
+def test_a_no_to_the_microphone_question_is_said_while_it_records(
+    tmp_path: Path, monkeypatch, mode: str
+) -> None:
+    instance = service(tmp_path, monkeypatch)
+    notes: list[tuple[str, str]] = []
+    monkeypatch.setattr("talkies.daemon.publish", lambda _event: None)
+    monkeypatch.setattr(
+        "talkies.daemon.notify", lambda title, body="", **_k: notes.append((title, body))
+    )
+    instance.recorder.endings = []
+    instance.handle({"command": "start", "mode": mode})
+    begun = instance.active.started_at.timestamp()
+    instance.recorder.refusal = "Not allowed. Turn it on in Settings."
+    instance.recorder.endings.append({"input": "microphone", "at": None, "error": "refused"})
+    instance.check_recording(now=begun + 2.0)
+    instance.check_recording(now=begun + 3.0)
+    said = [body for title, body in notes if title == "Talkies can’t use the microphone"]
+    going_on = " The call is still being recorded." if mode == "meeting" else ""
+    assert said == ["Not allowed. Turn it on in Settings." + going_on]
+    assert not [title for title, _ in notes if title == "Your microphone stopped"]
+
+
 def test_a_meeting_says_when_the_microphone_stopped(tmp_path: Path, monkeypatch) -> None:
     from datetime import datetime
 
@@ -3892,6 +3974,21 @@ def test_zoom_meet_limits_automatic_recording_to_selected_apps(
     else:
         assert instance.active is None
         assert states[-1]["action"] == "record_meeting"
+
+
+def test_auto_offers_a_facetime_call_and_records_the_others(tmp_path: Path, monkeypatch) -> None:
+    from talkies.meetings import MeetingSignal
+
+    states = []
+    monkeypatch.setattr("talkies.daemon.publish", states.append)
+    instance, sense = _detecting(tmp_path, monkeypatch, "auto")
+    sense.signal = MeetingSignal("FaceTime", "com.apple.avconferenced", 780)
+    instance.check_meetings()
+    assert instance.active is None  # a call from family is not recorded unasked
+    assert states[-1]["message"] == "FaceTime call"
+    assert states[-1]["action"] == "record_meeting"
+    instance.start("meeting")
+    assert instance.active.mode == "meeting"  # asked for: recorded like any other
 
 
 def test_switching_to_zoom_meet_drops_a_pending_unrelated_call(tmp_path, monkeypatch):
