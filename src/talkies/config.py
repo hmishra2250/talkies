@@ -192,9 +192,11 @@ class BehaviorConfig:
     # Words from the dictionary and the glossary are spelled the user's way when the transcript
     # nearly has them ("PostgresQL", "type script"); see text.apply_vocabulary.
     spell_vocabulary: bool = True
-    # Mute the speakers while dictating or recording a note (not a meeting), then unmute. Off
-    # by default: a call or music shouldn't cut out each time someone dictates.
-    mute_while_dictating: bool = False
+    # What becomes of other sound while dictating or recording a note (not a meeting), until it
+    # ends: one of OTHER_SOUND (see hush.py). "leave" by default: a call or music shouldn't cut
+    # out each time someone dictates. A file from when there was only mute_while_dictating
+    # keeps what that said.
+    other_sound: str = "leave"
     # A short tone when a dictation or note starts and stops (not meetings: the call would hear it).
     sound_cues: bool = False
     # The pill shows the words heard so far while you dictate (the pasted text is still the
@@ -293,7 +295,6 @@ SWITCHES = (
     "context_awareness",
     "learn_from_edits",
     "screen_ocr",
-    "mute_while_dictating",
     "sound_cues",
     "keep_dictation_audio",
     "keep_note_audio",
@@ -311,12 +312,15 @@ SWITCHES = (
     "mcp_ask_by_voice",
     "never_send",
 )
+# behavior.other_sound's values: leave it, turn it down, mute it, pause players and mute the rest.
+OTHER_SOUND = ("leave", "lower", "mute", "pause")
 # One of a few values. speaker_separation's are diarize.METHODS (config doesn't import it);
 # recorder's are audio.RECORDERS and "auto". Which of the recorders, devices and compute types
 # this computer has is the service's to say (TalkiesService.option_choices).
 CHOICES: dict[str, tuple[str | int, ...]] = {
     "meeting_detection": ("notify", "calendar", "auto", "zoom_meet", "off"),
     "speaker_separation": ("auto", "nemotron", "classic"),
+    "other_sound": OTHER_SOUND,
     "recorder": ("auto", "ffmpeg", "pyav"),
     "sample_rate": (16000, 22050, 32000, 44100, 48000),
     "channels": (1, 2),
@@ -558,8 +562,9 @@ learn_from_edits = true
 # On a Mac, read an app's window from the screen when it shows no text otherwise (needs the
 # Screen Recording permission; the picture is never kept).
 screen_ocr = false
-# Mute the speakers while you dictate or record a note (not meetings); unmuted afterwards.
-mute_while_dictating = false
+# Other sound while you dictate or record a note (not meetings): "leave" it, "lower" it, "mute"
+# it, or "pause" music and mute the rest. Put back as it was afterwards.
+other_sound = "leave"
 # A short tone when a dictation or note starts and stops.
 sound_cues = false
 # Show the words heard so far in the pill while you dictate.
@@ -703,6 +708,8 @@ def load_config(path: Path | None = None) -> Config:
     audio = {"microphone": "default", **audio}
     if behavior.get("context_awareness") is False:
         behavior = {"learn_from_edits": False, **behavior}
+    if "other_sound" not in behavior and behavior.get("mute_while_dictating") is True:
+        behavior = {**behavior, "other_sound": "mute"}
     behavior_config = BehaviorConfig(
         **{k: v for k, v in behavior.items() if k in BehaviorConfig.__annotations__}
     )
@@ -713,6 +720,8 @@ def load_config(path: Path | None = None) -> Config:
     # A shadow provider this Talkies doesn't know (a typo, a newer one) is off, never a guess.
     if behavior_config.shadow_provider not in SHADOW_PROVIDERS:
         behavior_config.shadow_provider = ""
+    if behavior_config.other_sound not in OTHER_SOUND:
+        behavior_config.other_sound = "leave"
     for key in ("shadow_model", "shadow_llama_server"):
         if not isinstance(getattr(behavior_config, key), str):
             setattr(behavior_config, key, "")

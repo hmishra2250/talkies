@@ -37,8 +37,11 @@ from . import (
     diarize,
     edits,
     field_watch,
+    files,
     finishing,
+    hush,
     importers,
+    keylayout,
     languages,
     live_speakers,
     macos_notify,
@@ -120,6 +123,7 @@ from .injector import (
     FocusChanged,
     InjectionError,
     TextInjector,
+    UndoByHand,
     window_app_name,
 )
 from .key_watch import KeyWatch
@@ -269,6 +273,7 @@ KEPT_ON_RETRY = (
     "private",
     "dictation_mode",  # what it is cleaned as, this time and the next (modes.of_row)
     "chat_thread",  # the meeting's chat goes on with the new transcript
+    "file",  # the file it was made from (files.py)
     # A new transcription has no names for the voices: the ones given stay (and go back on
     # the lines, when the new transcript is labelled by speaker too).
     "voices",
@@ -914,6 +919,8 @@ class TalkiesService:
         self._ranking = threading.Lock()
         # The daemon's: turns the hold-key listener on or off (Settings, behavior.hold_hotkey).
         self.hold_hotkey_changed: Callable[[bool], None] | None = None
+        # Audio and video files added in the window.
+        self.files = files.FileJobs(self, data_dir() / "added-files")
         # Dictionary entries suggested by fixes made where a dictation was pasted (field_watch.py),
         # waiting for the user: {"heard", "written", "transcript_id", "app"}. Memory only.
         self._learned: list[dict[str, Any]] = []
@@ -1325,7 +1332,7 @@ class TalkiesService:
         # operation lock and _finishing say that a transcription is on its way.
         if not self._model_idle() or self._finishing:
             return False
-        if self._writing_up or self._separating:
+        if self._writing_up or self._separating or self.files.busy:
             return False
         if self.questions.waiting:
             return False  # a coding agent's question: its answer is about to need the model
@@ -1650,8 +1657,8 @@ class TalkiesService:
             # In order on one thread: the cue is heard before the speakers go quiet.
             if self.config.behavior.sound_cues:
                 self.speakers.play("start")
-            if self.config.behavior.mute_while_dictating:
-                self.speakers.mute()
+            if self.config.behavior.other_sound != hush.LEAVE:
+                self.speakers.hush(self.config.behavior.other_sound)
         labels = {
             "dictation": (
                 f"Listening for {held[0]}…" if held else "Listening…",
@@ -2775,7 +2782,12 @@ class TalkiesService:
         if last.target and current != last.target:
             # Undo in another app would undo something the person did not dictate.
             return {"ok": False, "error": "The app that received the paste is not in front"}
-        self.injector.undo()
+        try:
+            self.injector.undo()
+        except InjectionError as exc:  # nothing was pressed, and the pill's button has gone
+            by_hand = f"Press {exc.shortcut}" if isinstance(exc, UndoByHand) else ""
+            publish({"kind": "error", "message": "Couldn’t undo", "detail": by_hand})
+            return {"ok": False, "error": str(exc)}
         self._last_paste = None
         self._typed = None
         publish({"kind": "quiet", "message": "Paste undone"})
@@ -2791,6 +2803,8 @@ class TalkiesService:
         if not self.active:
             raise RuntimeError("Nothing is being recorded")
         active = self.active
+        if IS_MACOS and not cancelled and active.mode in {"dictation", "command"}:
+            keylayout.current.prepare()  # for the paste, while the words are transcribed
         if active.mode == "command":
             return self._finish_command(active, cancelled=cancelled)
         if cancelled:
@@ -3902,7 +3916,9 @@ class TalkiesService:
         kept = {key: previous[key] for key in KEPT_ON_RETRY if key in previous}
         if metadata.get("segments"):
             segments = self._kept_segments(mode, raw_text, metadata["segments"])
-            metadata = {**metadata, "segments": _carry_voices(segments, previous.get("segments"))}
+            lines = files.with_side({**previous, "segments": segments})
+            lines = _carry_voices(lines, files.with_side(previous))
+            metadata = {**metadata, "segments": files.without_side(previous, lines)}
             if not segments:
                 del metadata["segments"]
         if kept.get("summary") and not kept.get("summary_basis"):
@@ -4437,7 +4453,7 @@ class TalkiesService:
         try:
             # People in the room share the microphone: told apart only once the user's own
             # voice is known (from dictations), so the user is never mistaken for one of them.
-            you = self._your_voice()
+            you = None if self._from_file(transcript_id) else self._your_voice()
             # One process, the call first: two at once each loaded the models and fought
             # over the cores (see diarize.run_channels).
             channels = (1, 0) if you is not None else (1,)
@@ -4481,6 +4497,12 @@ class TalkiesService:
             )
             return {"ok": False, "error": str(exc)}
 
+    def _from_file(self, transcript_id: int) -> bool:
+        """Whether a transcript is of a file the user added: one track, nobody's side of it."""
+
+        row = self.store.get(transcript_id) or {}
+        return bool(json.loads(str(row.get("metadata_json") or "{}")).get("file"))
+
     def _label_voices(
         self,
         transcript_id: int,
@@ -4508,7 +4530,7 @@ class TalkiesService:
             return {"ok": False, "error": "The meeting was deleted"}
         metadata = json.loads(str(row.get("metadata_json") or "{}"))
         previous = metadata.get("voices") or {}
-        before = metadata.get("segments") or []
+        before = files.with_side(metadata)
         segments, voices = diarize.label(before, result)
         kept_room: dict[str, Any] = {}
         if room is not None:
@@ -4538,6 +4560,7 @@ class TalkiesService:
             voices = diarize.recognise(voices, known)
             recognised = {key for key, value in voices.items() if value.get("named_by") == "voice"}
             self._learn_voices(transcript_id, voices, named=recognised | carried)
+        segments = files.without_side(metadata, segments)
         hints = self._voice_hints({**metadata, "segments": segments, "voices": voices}, known=known)
         seconds = round(time.perf_counter() - clock, 2)
         self.store.update_metadata(
@@ -4900,16 +4923,21 @@ class TalkiesService:
                 return []
         return self._clean_segments(segments)
 
+    def _shown_segments(
+        self, row: dict[str, Any], metadata: dict[str, Any]
+    ) -> list[dict[str, Any]]:
+        """A saved transcript's timed lines as they are read or handed over. None once the user
+        has edited the text: then it is as they left it, not as first heard."""
+
+        if row.get("edited_at"):
+            return []
+        return self._kept_segments(
+            str(row["mode"]), str(row.get("raw_text") or ""), metadata.get("segments") or []
+        )
+
     def _row_context(self, row: dict[str, Any], **options: Any) -> MeetingContext:
         metadata = json.loads(str(row.get("metadata_json") or "{}"))
-        # A transcript the user edited is handed over as they left it, not as first heard.
-        segments = (
-            []
-            if row.get("edited_at")
-            else self._kept_segments(
-                str(row["mode"]), str(row.get("raw_text") or ""), metadata.get("segments") or []
-            )
-        )
+        segments = self._shown_segments(row, metadata)
         context = build_context(
             segments,
             started_at=datetime.fromisoformat(str(row["created_at"])).astimezone(),
@@ -4926,13 +4954,7 @@ class TalkiesService:
         """Prompts for notes on each part of a saved meeting too long for ``max_chars``."""
 
         metadata = json.loads(str(row.get("metadata_json") or "{}"))
-        segments = (
-            []
-            if row.get("edited_at")
-            else self._kept_segments(
-                str(row["mode"]), str(row.get("raw_text") or ""), metadata.get("segments") or []
-            )
-        )
+        segments = self._shown_segments(row, metadata)
         return part_prompts(
             segments,
             started_at=datetime.fromisoformat(str(row["created_at"])).astimezone(),
@@ -5681,13 +5703,7 @@ class TalkiesService:
         spoke and when; as the user left it if they edited it."""
 
         metadata = json.loads(str(row.get("metadata_json") or "{}"))
-        segments = (
-            []
-            if row.get("edited_at")
-            else self._kept_segments(
-                str(row["mode"]), str(row.get("raw_text") or ""), metadata.get("segments") or []
-            )
-        )
+        segments = self._shown_segments(row, metadata)
         return format_segments(segments, metadata.get("voices")) if segments else str(row["text"])
 
     def ask_meetings(self, question: str, *, preview: bool = False) -> dict[str, Any]:
@@ -5791,13 +5807,7 @@ class TalkiesService:
             )
         row = self.store.get(int(target["id"])) or target
         metadata = json.loads(str(row.get("metadata_json") or "{}"))
-        segments = (
-            []
-            if row.get("edited_at")
-            else self._kept_segments(
-                str(row["mode"]), str(row.get("raw_text") or ""), metadata.get("segments") or []
-            )
-        )
+        segments = self._shown_segments(row, metadata)
         return meeting_chat.MeetingView(
             title=meeting_title(row),
             started_at=datetime.fromisoformat(str(row["created_at"])).astimezone(),
@@ -6471,8 +6481,6 @@ class TalkiesService:
             self.config.behavior.cleanup_level = cleanup.CUSTOM
         if key == "never_send" and value:
             outbound.stop_all()  # what is being sent now, too
-        if key == "mute_while_dictating" and not value:
-            self.speakers.restore()
         if key == "sound_cues" and value:
             self.speakers.prepare()
         if key == "restore_clipboard":
@@ -6557,6 +6565,8 @@ class TalkiesService:
             return {"ok": True, "key": key, "value": value, "pending": self.active is not None}
         if key == "clipboard_restore_delay_ms":
             self.injector.restore_delay_ms = value
+        if key == "other_sound":
+            self.speakers.restore()  # what a dictation under way did; the next does as chosen
         if key == "dictation_audio_retention_days":
             self._last_audio_prune = float("-inf")  # the service's loop prunes in a moment
         if key == "meeting_detection" and value != "auto":
@@ -7204,7 +7214,13 @@ class TalkiesService:
                 # The installer is about to quit Talkies: agree only when nothing is under way,
                 # and from then on refuse new recordings, so none starts in the gap between
                 # this answer and the quit (one did, and was cut off).
-                if self.active or self._writing_up or self._separating or self.download.running:
+                if (
+                    self.active
+                    or self._writing_up
+                    or self._separating
+                    or self.files.busy
+                    or self.download.running
+                ):
                     return {"ok": True, "held": False}
                 self._held_until = time.monotonic() + UPDATE_HOLD_SECONDS
                 return {"ok": True, "held": True}
@@ -7569,6 +7585,7 @@ class Daemon:
         if self.dashboard:
             self.dashboard.shutdown()
             self.dashboard = None
+        self.service.files.close()
         self.service.shadow.close()  # llama-server, if the shadow cleanup started it
         stop_overlay()
 
@@ -7721,6 +7738,20 @@ class Daemon:
             LOG.warning("Client disconnected before the reply: %s", exc)
         return response
 
+    def _open_dashboard(self) -> None:
+        """Serve the window, which can add files from then on: what a crash left of the last
+        ones goes first."""
+
+        self.service.files.clear_leftovers()
+        try:
+            token = secrets.token_urlsafe(32)  # a new key each launch
+            write_dashboard_token(token)
+            self.dashboard = start_dashboard(self.service, background=True, token=token)
+            self.service.dashboard_url = self.dashboard.url
+            write_dashboard_port(self.dashboard.server.server_address[1])
+        except OSError:
+            LOG.exception("Could not start the local dashboard")
+
     def serve(self) -> None:
         # Everything the daemon writes from here (history, recordings, notes, voiceprints,
         # logs) is the owner's alone, and what an older Talkies left readable is repaired.
@@ -7771,14 +7802,7 @@ class Daemon:
         self.service.hold_hotkey_changed = self._hold_hotkey_changed
         self.key_watch.start()
         self._hold_hotkey_changed(True)
-        try:
-            token = secrets.token_urlsafe(32)  # a new key each launch
-            write_dashboard_token(token)
-            self.dashboard = start_dashboard(self.service, background=True, token=token)
-            self.service.dashboard_url = self.dashboard.url
-            write_dashboard_port(self.dashboard.server.server_address[1])
-        except OSError:
-            LOG.exception("Could not start the local dashboard")
+        self._open_dashboard()
         # A mute left behind by a crash or a forced quit.
         self.service.speakers.restore()
         try:  # and voices it was still telling apart

@@ -1576,10 +1576,14 @@ def write_note(
     notes: str = "",
     calendar: dict[str, Any] | None = None,
     model: str | None = None,
+    title: str = "",
+    file: str = "",
 ) -> Path:
+    """``title`` and ``file``: those of a file added in the window, which wasn't recorded now."""
+
     directory = data_dir() / ("meetings" if mode == "meeting" else "notes")
     stamp = started_at.astimezone().strftime("%Y-%m-%d_%H-%M-%S")
-    title = "Meeting transcript" if mode == "meeting" else "Voice note"
+    title = title or ("Meeting transcript" if mode == "meeting" else "Voice note")
     event_title = " ".join(str((calendar or {}).get("title") or "").split())
     if mode == "meeting" and event_title:
         title = event_title  # named after the calendar event it was
@@ -1598,9 +1602,10 @@ def write_note(
         directory,
         f"{stamp}-{mode}",
         f"# {title}\n\n"
-        f"- Recorded: {started_at.astimezone().isoformat(timespec='seconds')}\n"
-        f"{invited_line}"
-        f"{audio_line}"
+        f"- {'Added' if file else 'Recorded'}: "
+        f"{started_at.astimezone().isoformat(timespec='seconds')}\n"
+        + (f"- File: {file}\n" if file else "")
+        + f"{invited_line}{audio_line}"
         f"{model_line}\n"
         # Typed notes are escaped like the transcript: a "## " line in them is not a section.
         + (f"## My notes\n\n{notefile.transcript_body(notes.strip())}\n\n" if notes.strip() else "")

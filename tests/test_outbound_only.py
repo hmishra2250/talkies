@@ -124,13 +124,13 @@ MAY_START = {
     ("companion.py", "open"): "open_target, whose callers are checked above",
     ("companion.py", "xdg-open"): "open_target, whose callers are checked above",
     ("companion.py", "gio"): "open_target, whose callers are checked above",
+    ("hush.py", "osascript"): "the sound output's mute, and pausing the players on this Mac",
     ("install.py", "open"): "Talkies.app",
     ("macos.py", "open"): "System Settings",
     ("macos.py", "osascript"): "a notification, on this Mac",
     ("macos_window.py", "open"): "Talkies' own window",
     ("mcp_install.py", "claude"): "`claude mcp add` and `remove`, which the user typed a command "
     "for: they change Claude Code's own settings and carry no words",
-    ("media.py", "osascript"): "mutes the speakers",
     ("project_names.py", "git"): "lists a repository's files and branches with no protocol "
     "allowed (protocol.allow=never) and no hook run, so it can't fetch",
     ("updater.py", "open"): "the new Talkies.app",
@@ -337,6 +337,7 @@ def test_what_stays_here_passes(source) -> None:
 # Programs of Talkies' own that run on the system's Python for GTK, or read another app's files:
 # they load no library that could connect by itself, and what they do is read above.
 NO_GUARD = {
+    "decode.py",  # it lets FFmpeg open files only (protocol_whitelist)
     "eds_calendar.py", "gnome_window.py", "gtk_pill.py", "importers/wispr.py", "keylayout.py",
     "linux_clipboard.py", "linux_context.py", "linux_tray.py", "wayland_helper.py", "wispr.py",
 }  # fmt: skip

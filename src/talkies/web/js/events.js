@@ -236,6 +236,19 @@ async function onClick(event) {
       S.learned = null;
       updateHistory();
       break;
+    case "file-choose":
+      nodes.filePick.click();
+      break;
+    case "file-cancel":
+      await cancelFile(target.dataset.file);
+      break;
+    case "file-open":
+      await openFile(target.dataset.file);
+      break;
+    case "save-as":
+      target.closest("details")?.removeAttribute("open");
+      if (item) await saveAs(item, target.dataset.format);
+      break;
     case "discard":
     case "restore":
       S.deleting = null;

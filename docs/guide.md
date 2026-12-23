@@ -85,6 +85,23 @@ and half a second are missing, the log and the recording in History say how much
 notification says so the first time. Time paused, the moment a microphone takes to open and a
 microphone that was unplugged don't count.
 
+### Other sound
+
+**Settings → While you dictate → Other sound while you dictate** says what happens to music, videos
+and calls while you dictate or record a voice note. It never applies to a meeting recording.
+
+- **Leave it** (the default).
+- **Turn it down**, to a quarter of its volume.
+- **Mute it**.
+- **Pause music, mute the rest.** On a Mac this pauses Music, TV and Spotify; macOS asks once
+  whether Talkies may control each. On Linux it pauses every player the desktop knows, browsers
+  included. A video in a Mac browser can't be paused reliably, so it is muted instead.
+
+Afterwards everything is as it was: the same volume on the same output, unmuted only if Talkies
+muted it, and only the players Talkies paused play again. If you change the volume yourself
+meanwhile, yours stays. After a crash the volume and the mute are put back when Talkies next
+starts, and the music too if that is within 5 minutes.
+
 ### Spoken commands
 
 - Say "new line" or "new paragraph" to control layout, and punctuation by name where you want it:
@@ -472,8 +489,37 @@ process is ended).
 
 ## Transcribe files
 
+### In the window
+
+Drop audio or video on the window, or choose **Transcribe a file…** at the top of History: MP3,
+M4A, WAV, MP4, MOV, MKV, WebM and most others. History shows how far each file has got, with a
+time left once a few seconds of it have been measured, and **Cancel**. Several files take turns.
+When one is done it is in History under its file name, with its words, its sound, a Markdown note
+and the people speaking told apart, so it can be named, searched, written up and asked about like
+a meeting. It counts as one: assistants you connected can read it unless you make it Private, and
+its sound is kept or not as **Settings → Meetings** says for meetings.
+
+- **Dictation comes first.** The speech model works on one stretch of sound at a time. A file
+  asks for at most 25 seconds of sound at once (12 where the model is slow), and for none from
+  the moment you start to dictate until your words are pasted. While a meeting or voice note
+  records, files take at most half of the time.
+- **Limits.** A file can be 4 GB and six hours long. The whole file has to arrive before it is
+  read, on a disk that keeps 1 GB free; the copy is deleted once its sound has been taken out
+  (115 MB an hour). For a larger video, export only its sound first.
+- **Nothing half done is kept.** A cancelled or failed file leaves nothing behind, and neither
+  does one under way when Talkies quits: add it again.
+- The file goes from the window to the Talkies service on the same computer, and no further.
+
+**Save as…** below a meeting, voice note or file saves its transcript as text, Markdown (with the
+write-up and your notes), or SRT or WebVTT subtitles. The people speaking are named when there is
+more than one. Subtitles need the times of the words, so they aren't offered once you have edited
+the text.
+
+### In a terminal
+
 `talkies transcribe` turns audio or video files (WAV, MP3, M4A, MP4, MOV, MKV, WebM: anything
-ffmpeg reads) into text or subtitles with the same local model, without the network:
+ffmpeg reads) into text or subtitles with the same local model, without the network, and without
+adding them to History:
 
 ```bash
 talkies transcribe interview.m4a                 # text on stdout
@@ -1141,7 +1187,9 @@ The defaults match Wispr Flow:
 
 Pasting, copying and undoing press the key that types V, C or Z in the keyboard layout in use, so
 they work in Dvorak, Colemak, AZERTY, Bépo and Turkish F as on a US keyboard, and so do the
-Control+Command shortcuts above. "Dvorak - QWERTY ⌘" keeps its QWERTY keys for them.
+Control+Command shortcuts above. "Dvorak - QWERTY ⌘" keeps its QWERTY keys for them. When Talkies
+can't tell which key is Z, it presses nothing and asks you to undo yourself: a wrong key there
+could close the window.
 
 A lone fn press goes to Talkies, not to macOS, so the emoji picker or dictation set under
 System Settings → Keyboard → "Press 🌐 key to" does not open while you dictate. If you prefer
@@ -1324,7 +1372,7 @@ Useful defaults:
 | `behavior.learn_from_edits` | `true` | A dictation fixed where it was pasted suggests dictionary entries (see [Cancel, undo and corrections](#cancel-undo-and-corrections)) |
 | `behavior.screen_ocr` | `false` | macOS: read an app's window with Vision when Accessibility shows no text; needs Screen Recording (see [Screen context](#screen-context)) |
 | `behavior.spoken_lists` | `true` | "First, milk. Second, eggs." (or "number one…", "one, … two, …") becomes a numbered list, and "bullet point …" a bulleted one |
-| `behavior.mute_while_dictating` | `false` | Mutes the speakers while you dictate or record a note (not meetings), and unmutes them after, unless they were already muted |
+| `behavior.other_sound` | `"leave"` | What happens to other sound while you dictate or record a note (not meetings): `"leave"`, `"lower"` (to a quarter of its volume), `"mute"`, or `"pause"` (pauses music, mutes the rest). See [Other sound](#other-sound). Replaces `mute_while_dictating`, which is still read when this isn't set |
 | `behavior.sound_cues` | `false` | A short tone when a dictation or note starts (before the speakers are muted) and stops |
 | `behavior.live_words` | `false` | The pill shows the words heard so far while you dictate; never logged or saved |
 | `behavior.typing_wpm` | `40` | Your typing speed in words a minute (10 to 200; Settings or Insights). Insights' time saved is, for each dictation with a measured length, the time to type its words at this speed less the time it took to say, never below zero. Voice notes and meetings are not counted |
@@ -1406,6 +1454,7 @@ Whisper `small.en`. Set `transcription.model = "whisper:small.en"` to use Whispe
 | What was imported, for Remove | `~/.local/state/talkies/imports.json` |
 | The record of what left this computer (0600, without the words) | `~/.local/state/talkies/left.sqlite3` |
 | Dictation, note and meeting audio | `~/.local/share/talkies/` |
+| Files being transcribed, until their sound is taken out | `~/.local/share/talkies/added-files/` |
 | Voice notes (Markdown) | `~/.local/share/talkies/notes/` |
 | Meeting transcripts (Markdown) | `~/.local/share/talkies/meetings/` |
 | Speech and voice models | `~/.cache/huggingface/` |

@@ -10,8 +10,13 @@ them under Command.
 The input source calls must run on a process's main thread (macOS ends a process that makes
 them elsewhere), and a process without an event loop keeps seeing the layout it started with.
 The daemon would break both rules, so a child process reads the layout: this module, run by
-name, answers in about 60 ms. A reading is taken in the background as a dictation starts, and
-used by the paste after it.
+name, answers in about 60 ms, and in several times that on a busy Mac. So it is read in the
+background, as a dictation starts and again as its key goes up, which the transcription hides;
+a paste hardly waits for it.
+
+Undo is stricter (``key_now``): it reads the layout at that moment, as the user may have
+switched since the last reading, and never guesses. A wrong key for paste types a letter or
+does nothing; a wrong one for undo can close the window.
 """
 
 from __future__ import annotations
@@ -28,13 +33,15 @@ from .platform import python_command
 
 LOG = logging.getLogger(__name__)
 
-# Where these letters are on a US keyboard (Carbon's kVK_ANSI_*): the answer when the layout
-# can't be read or has no such letter.
+# Where these letters are on a US keyboard (Carbon's kVK_ANSI_*): the answer for paste and copy
+# when the layout can't be read or has no such letter, never for undo.
 US_KEYS = {"c": 8, "l": 37, "m": 46, "v": 9, "z": 6}
 LETTER_KEYS = range(51)  # the main block: every letter in every layout is on one of these
 FRESH_SECONDS = 60.0  # a dictation's reading serves its paste, the undo, the next few
 RECENT_SECONDS = 5.0  # don't read again in the background sooner than this
 READ_TIMEOUT_SECONDS = 1.5
+# A paste or copy waits this long for a reading under way, then presses what the last one said.
+PATIENCE_SECONDS = 0.15
 
 
 def letters_by_key(translate: Callable[[int], str | None]) -> dict[str, int]:
@@ -70,39 +77,59 @@ class KeyLayout:
     ) -> None:
         self._read, self._clock = read, clock
         self._lock = threading.Lock()  # one reading at a time; the others wait for its answer
+        self._starting = threading.Lock()  # held only to look at, or start, the thread
+        self._reader: threading.Thread | None = None  # the background's, the last one started
         self._letters: dict[str, int] = {}
         self._read_at: float | None = None
 
     def _age(self) -> float:
         return float("inf") if self._read_at is None else self._clock() - self._read_at
 
-    def _refresh(self, older_than: float) -> None:
+    def _refresh(self, older_than: float) -> bool:
+        """Read the layout unless a reading is recent enough; False when it couldn't be read."""
+
         with self._lock:
             if self._age() <= older_than:
-                return
+                return True
             try:
                 self._letters = self._read()
+                return True
             except (OSError, ValueError, AttributeError, subprocess.SubprocessError) as exc:
                 # What was read before is still the best guess, and US keys without one.
                 LOG.warning("Could not read the keyboard layout: %s", exc)
-            self._read_at = self._clock()
+                return False
+            finally:
+                self._read_at = self._clock()
 
-    def prepare(self) -> threading.Thread | None:
-        """Read the layout in the background, unless that was done a moment ago."""
+    def prepare(self, older_than: float = RECENT_SECONDS) -> threading.Thread | None:
+        """Read the layout in the background, unless that was done a moment ago. The thread that
+        is reading it, which may be an earlier call's."""
 
-        if self._age() <= RECENT_SECONDS:
-            return None
-        thread = threading.Thread(
-            target=self._refresh, args=(RECENT_SECONDS,), name="talkies-keylayout", daemon=True
-        )
-        thread.start()
-        return thread
+        with self._starting:
+            if self._reader is not None and self._reader.is_alive():
+                return self._reader
+            if self._age() <= older_than:
+                return None
+            self._reader = threading.Thread(
+                target=self._refresh, args=(older_than,), name="talkies-keylayout", daemon=True
+            )
+            self._reader.start()
+            return self._reader
 
     def key(self, letter: str) -> int:
-        """The key code that types ``letter`` with Command held, now."""
+        """The key code that types ``letter`` with Command held, for a paste or a copy: from a
+        reading under way if it is done in a moment, else from the last one. Before the first
+        there is no last one, and a US keyboard's key would be a guess: then it waits."""
 
-        self._refresh(FRESH_SECONDS)
+        if reading := self.prepare(FRESH_SECONDS):
+            reading.join(PATIENCE_SECONDS if self._letters else None)
         return self._letters.get(letter, US_KEYS[letter])
+
+    def key_now(self, letter: str) -> int | None:
+        """The key that types ``letter`` with Command in a reading made now, or None: the layout
+        can't be read, or has no such letter. No last reading and no US keyboard stands in."""
+
+        return self._letters.get(letter) if self._refresh(float("-inf")) else None
 
     def letter(self, code: int) -> str | None:
         """The letter key ``code`` types with Command, from the last reading: never waits, as

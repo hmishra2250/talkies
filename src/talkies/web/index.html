@@ -33,6 +33,8 @@
       </main>
     </div>
     <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+    <div class="drop" id="drop" hidden><p>Drop to transcribe<span>Audio or video. It stays on this computer.</span></p></div>
+    <input type="file" id="filePick" accept="audio/*,video/*,.mkv,.flac,.opus,.ogg,.m4b,.caf,.amr,.wma,.ts" multiple hidden aria-label="Audio or video files to transcribe" />
     <audio id="player" preload="none"></audio>
     <!-- Plain scripts sharing one scope, in this order: helpers that tables use as they load come first, boot.js last. -->
     <script src="js/core.js"></script>
@@ -46,6 +48,7 @@
     <script src="js/send.js"></script>
     <script src="js/folders.js"></script>
     <script src="js/writeups.js"></script>
+    <script src="js/files.js"></script>
     <script src="js/notes.js"></script>
     <script src="js/meetings.js"></script>
     <script src="js/ask.js"></script>
