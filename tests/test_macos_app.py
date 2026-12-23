@@ -6,6 +6,7 @@ sign a real bundle only run on macOS.
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -74,6 +75,28 @@ def test_fingerprint_tracks_launcher_and_plist() -> None:
     assert macos_bundle.fingerprint(plist, source) == same
     assert macos_bundle.fingerprint(plist, macos_bundle.launcher_source("/b")) != same
     assert macos_bundle.fingerprint(macos_bundle.info_plist(python="/b"), source) != same
+
+
+def test_an_update_leaves_the_app_and_so_its_permissions_alone(tmp_path, monkeypatch) -> None:
+    """macOS knows an app signed ad hoc by its signature: signed again for a new version, it had
+    lost the microphone, the talk key and pasting."""
+
+    launcher = macos_bundle.launcher_source("/a")
+    plist = macos_bundle.info_plist(version="0.1.0", python="/a")  # as 0.1.0 built it
+    built = macos_bundle.fingerprint(
+        plist, launcher, macos_bundle.icon_digest(macos_bundle.icon_source())
+    )
+    app = tmp_path / "Talkies.app"
+    (app / "Contents/Resources").mkdir(parents=True)
+    (app / "Contents/Resources/talkies-build.json").write_text(json.dumps({"fingerprint": built}))
+    signed: list[str] = []
+    monkeypatch.setattr(macos_bundle, "_signature_valid", lambda _app: True)
+    monkeypatch.setattr(macos_bundle, "_compile_launcher", lambda *_a: signed.append("again"))
+    monkeypatch.setattr(macos_bundle, "write_icns", lambda *_a: None)
+    monkeypatch.setattr(
+        macos_bundle.subprocess, "run", lambda *_a, **_k: SimpleNamespace(returncode=0)
+    )
+    assert macos_bundle.build_app(app, python="/a", register=False) == app and signed == []
 
 
 def test_icon_comes_from_the_packaged_asset_and_is_fingerprinted(tmp_path) -> None:

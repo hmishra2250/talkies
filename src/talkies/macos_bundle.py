@@ -37,6 +37,10 @@ MICROPHONE_USAGE = (
 # Bumped whenever the generated launcher or icon changes in a way the fingerprint cannot see.
 _BUILD_SCHEMA = 1
 _FINGERPRINT_FILE = "talkies-build.json"
+# The version in the Info.plist of an app built on the user's own Mac, whatever Talkies' own is.
+# Such an app is signed ad hoc, over that file too, and macOS knows it by that signature alone:
+# a new version there took the microphone, the talk key and pasting from it with each update.
+BUILT_HERE_VERSION = "0.1.0"
 
 
 def default_app_path() -> Path:
@@ -450,7 +454,9 @@ def build_app(
     app = (destination or default_app_path()).expanduser()
     python = python or launcher_python()
     source = launcher_source(python)
-    plist = info_plist(python=python, bundle_id=bundle_id, environment=environment)
+    plist = info_plist(
+        version=BUILT_HERE_VERSION, python=python, bundle_id=bundle_id, environment=environment
+    )
     icon = icon_source()
     stamp = fingerprint(plist, source, icon_digest(icon))
     if not force and app.exists() and _existing_fingerprint(app) == stamp and _signature_valid(app):
