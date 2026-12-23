@@ -29,6 +29,7 @@ from . import retrieval
 from .live import _clock
 from .llm import ProviderError
 from .passages import Line, Passage, meeting_lines, note_lines, passages, row_metadata
+from .platform import settings_page
 from .retrieval import Finder, Query
 from .store import TranscriptStore, has_recording, meeting_title
 
@@ -442,7 +443,8 @@ def ask_meetings(
     request = fit(question, found, provider.window_chars if provider else SHOWN_WINDOW)
     if not request.chosen:
         raise ValueError(
-            "The model's window is too small to ask about meetings: choose another in Settings"
+            "The model's window is too small to ask about meetings: choose another in "
+            + settings_page()
         )
     meetings, lines = request.meetings(), request.lines()
     refs = {meeting_id: ref for ref, meeting_id in meetings.items()}

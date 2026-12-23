@@ -30,6 +30,7 @@ The full reference behind the [README](../README.md). Each section stands on its
 
 A new Talkies opens on its setup, on Home. Do the steps in any order, skip them all, or close the
 window and carry on later: it opens where you left off. **Settings → Setup** opens it again.
+(The settings page is called Preferences in the GNOME window, as in its other apps.)
 
 - **Speech model.** The size, then the progress as it downloads. The other steps don't wait for it.
 - **Permissions** (on a Mac), or **Keyboard and pasting** (on Wayland; Xorg needs nothing). Each
@@ -484,8 +485,8 @@ said** and **Rewrite again**.
 
 The main dictation flow is press-and-hold with a configurable key:
 
-1. Open the window's **Shortcuts** page (or **Settings → Hotkey**) and select **Capture key
-   press** (or choose another key). Press the desired key when prompted, then select **Save**.
+1. Open the window's **Shortcuts** page and press **Detect key…**, then the key you want to use,
+   then **Save**. You can also type the key's name.
 2. Hold the selected key and speak; release it to transcribe and paste.
 3. Double-tap the selected key to lock recording hands-free, then tap it again to stop.
 

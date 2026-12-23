@@ -44,6 +44,7 @@ from typing import Any, TypeVar
 
 from . import ledger
 from .config import config_dir
+from .platform import settings_page
 
 LOG = logging.getLogger(__name__)
 T = TypeVar("T")
@@ -56,7 +57,6 @@ FETCHED = "fetched"  # nothing of yours: a model, a calendar, an update
 OPENED = "opened"  # nothing of yours: a link, opened in your browser
 YOURS = (SENT, HANDED, READ)
 
-SWITCH = "“Never send anything” is on (Settings, Privacy)"
 _REFUSALS = {
     SENT: "Not sent: {switch}",
     HANDED: "Not handed over: {switch}",
@@ -127,8 +127,14 @@ def never() -> bool:
     return on
 
 
+def switch() -> str:
+    """What stopped a trip, and where to change it."""
+
+    return f"“Never send anything” is on ({settings_page()}, Privacy)"
+
+
 def refusal(kind: str) -> str:
-    return _REFUSALS.get(kind, _REFUSALS[SENT]).format(switch=SWITCH)
+    return _REFUSALS.get(kind, _REFUSALS[SENT]).format(switch=switch())
 
 
 def check(trip: Trip) -> None:

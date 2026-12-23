@@ -130,7 +130,7 @@ def _trip(where: Source, why: str) -> Iterator[None]:
     except outbound.NotRecorded as exc:
         raise UpdateError(str(exc)) from None
     except outbound.Blocked:
-        raise UpdateError(f"GitHub wasn’t asked: {outbound.SWITCH}") from None
+        raise UpdateError(f"GitHub wasn’t asked: {outbound.switch()}") from None
 
 
 @contextlib.contextmanager

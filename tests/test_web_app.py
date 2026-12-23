@@ -1664,6 +1664,31 @@ def test_only_page_label_names_the_settings_page() -> None:
     ]
 
 
+def test_the_talk_keys_note_names_the_button_beside_it(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        """
+S.hotkey = { binding: "Alt_R", available: true, recommendation: "Fn",
+  recommendation_reason: "Fn matches Wispr Flow." };
+go("shortcuts");
+await H.advance(0);
+S.hotkey = { binding: "Alt_R", available: true, recommendation: "Fn",
+  recommendation_reason: "Fn matches Wispr Flow." };
+paintCapture();
+const button = region("talk-key").innerHTML.match(/data-action="capture">([^<]+)</)?.[1];
+const note = region("key-state").textContent;
+S.hotkey = { ...S.hotkey, available: false, recommendation_reason: "Allow Input Monitoring." };
+paintCapture();
+return { button, note, off: region("key-state").textContent };
+""",
+    )
+    assert result["button"] and result["note"] == (
+        f"Suggested: Fn. Fn matches Wispr Flow. Press {result['button']}, then the key you want "
+        "to use."
+    )
+    assert result["off"] == "Allow Input Monitoring."  # nothing can be detected then
+
+
 def test_while_a_meeting_records_it_comes_before_the_question_about_past_ones(
     tmp_path: Path,
 ) -> None:

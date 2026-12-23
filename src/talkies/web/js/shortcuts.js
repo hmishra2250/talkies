@@ -65,7 +65,7 @@ function updateShortcuts() {
             : ""
         }
         <input class="field" data-input="binding" aria-label="Key binding" value="${esc(binding)}" autocomplete="off" spellcheck="false">
-        <button type="button" class="btn" data-action="capture">Detect key…</button>
+        <button type="button" class="btn" data-action="capture">${DETECT_KEY}</button>
         <button type="button" class="btn pri" data-action="save-key">Save</button>
       </div></div>
       <p class="form-state" data-region="key-state" role="status"></p>`;
@@ -93,6 +93,9 @@ function spokenEdits() {
     <p class="note">${state} Say one on its own, within 2 minutes of a dictation and into the same app; “that” or “this” alike, in English. Talkies first checks that what it pasted is still just before the cursor, and never edits in a terminal; if it can’t, your words go in as you said them.</p>`;
 }
 
+// The button that takes a key as it is pressed, named here alone: the note below points at it.
+const DETECT_KEY = "Detect key…";
+
 function paintCapture() {
   const state = region("key-state");
   if (!state) return;
@@ -102,6 +105,6 @@ function paintCapture() {
     (info.available === false && info.recommendation_reason
       ? info.recommendation_reason
       : info.recommendation && info.recommendation !== info.binding
-        ? `Suggested: ${info.recommendation}. ${info.recommendation_reason || ""}`.trim()
+        ? [`Suggested: ${info.recommendation}.`, info.recommendation_reason, `Press ${DETECT_KEY}, then the key you want to use.`].filter(Boolean).join(" ")
         : "");
 }
