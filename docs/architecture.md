@@ -180,7 +180,8 @@ login item dev.talkies.login (/usr/bin/open -g -a Talkies.app)
   disk). An audit hook in the service, the CLI, the MCP server and the helpers that see audio
   refuses connections past this computer that no open line covers (Python's own sockets; compiled
   code can't be watched this way), and `tests/test_outbound_only.py` fails when a module gains a
-  way out that doesn't go through it. A line names its recording by when it started, before there
+  way out that doesn't go through it. The speech model's own process (`engine_process.py`) goes
+  further: once its model is on disk it may not connect at all (`outbound.stay_here`). A line names its recording by when it started, before there
   is a row in History, so it stands when the save fails (`outbound.saved`, `outbound.lost`). The
   record is its own file, not a table in History, so that neither a lock on it nor damage to it
   can hold up saving a dictation.
