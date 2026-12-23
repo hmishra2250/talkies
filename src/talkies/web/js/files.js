@@ -196,7 +196,7 @@ function fileNote(item) {
 }
 
 function saveFormats(item) {
-  const timed = !item.edited && item.metadata?.segments?.length;
+  const timed = !shapeShown(item) && !item.edited && item.metadata?.segments?.length;
   return [["txt", "Text"], ["md", "Markdown"], ...(timed ? [["srt", "Subtitles, SRT"], ["vtt", "Subtitles, WebVTT"]] : [])];
 }
 
@@ -209,7 +209,7 @@ function saveAsMenu(item) {
 
 async function saveAs(item, format) {
   try {
-    const file = await getJson(`/api/transcripts/${item.id}/export?format=${format}`);
+    const file = await getJson(`/api/transcripts/${item.id}/export?format=${format}${shapeShown(item) ? `&shape=${shapeShown(item)}` : ""}`);
     saveText(file.name, file.text);
   } catch (error) {
     showToast(error.message, "error");

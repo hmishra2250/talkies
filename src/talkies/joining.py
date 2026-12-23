@@ -28,7 +28,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from . import brief
+from . import brief, typed
 from .diarize import combined, similarity
 from .live import wav_data_offset
 from .meetings import MEET_APP, MEET_ROOM, MeetingSignal
@@ -232,6 +232,8 @@ def merged(
     notes = [str(m.get("notes") or "").strip() for m in (one, two)]
     if any(notes):
         out["notes"] = "\n\n".join(note for note in notes if note)
+        if typed.known(times := typed.joined(one, two, offset)):
+            out[typed.KEPT] = times
     ended = [*(one.get("inputs_ended") or []), *(two.get("inputs_ended") or [])]
     if ended:
         out["inputs_ended"] = ended

@@ -2394,3 +2394,64 @@ html[data-look], html[data-look] body { background: transparent; }
 html[data-look] :is(.ground, .app, .pal-out) { display: none; }
 html[data-look] .lk-box { inset: 0; width: auto; max-height: none; transform: none; box-shadow: none; }
 @media (prefers-contrast: more) { .lk-list li[aria-selected="true"] { outline: 2px solid var(--accInk); outline-offset: -2px; } }
+
+
+/* ---------- One voice note, several shapes (shapes.js) ---------- */
+.nsh { margin: 14px 0 0; }
+.nsh .seg { max-width: 100%; }
+.nsh .seg button { display: inline-flex; align-items: center; gap: 6px; padding: 0 8px 0 10px; }
+.nsh .seg kbd, html[data-skin="gnome"] .nsh .seg kbd { min-width: 0; height: 15px; padding: 0 4px; border-radius: 4px; font-size: 10.5px; line-height: 15px; font-weight: 400; color: var(--ink2); background: none; box-shadow: inset 0 0 0 1px var(--hair); }
+.nsh .seg button[aria-pressed="true"] { font-weight: 500; } /* as wide as the others: nothing moves */
+html[data-skin="gnome"] .nsh .seg button[aria-pressed="true"] { font-weight: 600; }
+.nsh .seg [aria-busy="true"] { color: var(--ink1); }
+.nsh .seg kbd { flex: none; }
+@container card (max-width: 480px) {
+  html[data-skin] .nsh .seg button { gap: 4px; padding-left: 7px; padding-right: 6px; }
+  html[data-skin] .nsh .seg kbd { padding: 0; box-shadow: none; }
+}
+@container card (max-width: 540px) {
+  html[data-skin="gnome"] .nsh .seg button { gap: 4px; padding-left: 8px; padding-right: 7px; font-size: 13px; }
+  html[data-skin="gnome"] .nsh .seg kbd { padding: 0; box-shadow: none; }
+}
+@container card (max-width: 420px) { html[data-skin] .nsh .seg { height: auto; border-radius: 14px; flex-wrap: wrap; } html[data-skin] .nsh .seg button { min-height: 24px; } }
+.sheet .lead + .grp { margin-top: 16px; }
+.nsh-say { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; min-height: 28px; margin: 10px 0 0; font-size: 12.5px; line-height: 18px; color: var(--ink2); }
+.nsh-say.lit { color: var(--ink1); }
+.nsh-card { margin: 12px 0 0; padding: 12px 14px 14px; border-radius: 10px; background: var(--hover); font-size: 13px; line-height: 19px; }
+.nsh-card > p { margin: 0; max-width: 62ch; }
+.nsh-card > .acts { margin: 12px 0 0; }
+.nsh-held .txt { margin: 10px 0 0; padding-left: 12px; border-left: 2px solid var(--hair); font-size: 15px; line-height: 23px; }
+.nsh-text .stale { margin: 14px 0 -4px; }
+html[data-skin] .it-card .nsh + .txt, html[data-skin] .nsh-text .txt { margin-top: 16px; }
+.txt[class*="nsh-"] { white-space: normal; }
+.txt[class*="nsh-"] > * { margin: 0; }
+.txt[class*="nsh-"] > * + * { margin-top: 12px; }
+.txt[class*="nsh-"] ul { padding-left: 18px; }
+.txt[class*="nsh-"] li { padding-left: 2px; }
+.txt[class*="nsh-"] li + li { margin-top: 5px; }
+.txt[class*="nsh-"] li::marker { color: var(--ink2); }
+
+html[data-skin] .nsh .seg button[aria-pressed="true"] kbd, html[data-skin] .nsh .seg button[aria-checked="true"] kbd { color: inherit; }
+
+/* ---------- Your own lines in a write-up (typed.js) ----------
+   What was typed during the call stands as typed: a pen before it, in full ink and a heavier weight.
+   What the model wrote about it is indented under it, beside a thin line, and all the model's words
+   are in the quieter ink. The time a line was typed is always there, as nothing says to point at it. */
+.summary.typed { color: var(--ink2); }
+.summary.typed h4, .summary.typed .proof { color: var(--ink1); }
+.summary.typed li.ty { list-style: none; margin-top: 8px; margin-bottom: 8px; }
+.summary.typed ul:has(> li.ty) { --ty-in: 20px; }
+.ty-w { position: relative; display: flex; align-items: baseline; gap: 7px; margin-left: calc(-1 * var(--ty-in, 0px)); }
+.ty-pen { flex: none; width: 13px; height: 13px; color: var(--accInk); transform: translateY(2px); }
+.ty-w .ty-t { flex: 0 1 auto; min-width: 0; color: var(--ink1); font-weight: 600; overflow-wrap: anywhere; white-space: pre-wrap; }
+.ty-w .ty-at { flex: none; }
+span.ty-at { color: var(--ink2); font-size: 12px; font-variant-numeric: tabular-nums; }
+.pf-b.ty-at { vertical-align: 0; }
+.ty-t + .pf-b.ty-at { margin-left: 6px; }
+.ty-w .ty-t + .pf-b.ty-at { margin-left: 0; }
+.summary.typed li.ty > ul { margin: 2px 0 0; padding-left: 14px; border-left: 2px solid var(--hair); }
+.summary.typed li.ty > ul > li { margin-top: 2px; margin-bottom: 2px; }
+.summary.typed li.ty > ul > li:not(.todo) { list-style: none; }
+.why.ty-says { display: flex; align-items: baseline; gap: 7px; margin: 0 0 14px; }
+html[data-skin] .ty-says kbd { height: 18px; min-width: 18px; margin: 0 2px; padding: 0 5px; font-size: 11px; line-height: 18px; }
+.summary.typed li.ty > ul > li.todo { margin-left: 0; }

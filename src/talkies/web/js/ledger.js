@@ -96,6 +96,7 @@ const WHY = {
   chat: "To answer in a meeting’s chat",
   edit: "To edit text you selected",
   rewrite: "To rewrite a dictation",
+  shape: "To write a voice note another way",
   shadow: "To clean up a dictation a second time",
   send_to: "Send to",
   model: "A download",
@@ -252,9 +253,9 @@ function leftPage() {
     }
     <div class="sh"><h2>What this can’t see</h2></div>
     <ul class="note limits">
-      <li>What an assistant does next. One that reads a transcript through MCP, or an app you put a meeting into, can send it on; Talkies records that it was given, and no more.</li>
+      <li>What an assistant does next. One you let read Talkies (Claude Code, Codex), or an app you put a meeting into, can send it on; Talkies records that it was given, and no more.</li>
       <li>What you dictate into an app, paste or copy yourself, and files Talkies saves in a folder that another program syncs.</li>
-      <li>Other programs on ${where()} that read Talkies’ own files or run its terminal commands.</li>
+      <li>Other programs on ${where()} that open Talkies’ own files, or run Talkies from a terminal.</li>
       <li>${before}</li>
     </ul>
     ${keepingGroup(left)}

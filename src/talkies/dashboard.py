@@ -35,7 +35,9 @@ from . import (
     pauses,
     retention,
     shadow,
+    shapes,
     things,
+    typed,
     while_talking,
     window_home,
     word_times,
@@ -86,6 +88,8 @@ VALID_STATUSES = {"pasted", "saved", "cancelled", "failed"}
 VALID_MODES = {"dictation", "note", "meeting"}
 # What ends a transcript's path, POSTed: transcribed again, or the text before that put back.
 RETRY_COMMANDS = {"/retry": "retry_transcript", "/put-back": "put_back_transcript"}
+# A voice note's shape: taken though it was held back, or no longer waited for (shapes.py).
+SHAPE_STEPS = {"use": "shape_use", "stop": "shape_stop"}
 # The Meeting page's actions: POST path -> daemon command.
 MEETING_COMMANDS = {
     "/api/meeting/start": "record_meeting",
@@ -541,15 +545,17 @@ class _DashboardContext:
             raise DashboardError(HTTPStatus.NOT_IMPLEMENTED, "This needs the Talkies service")
         return jobs
 
-    def export(self, transcript_id: int, fmt: str) -> dict[str, object]:
+    def export(self, transcript_id: int, fmt: str, shape: str = "") -> dict[str, object]:
         if not hasattr(self.target, "_shown_segments"):
             raise DashboardError(HTTPStatus.NOT_IMPLEMENTED, "This needs the Talkies service")
         row = self.store.get(transcript_id)
         if row is None:
             raise DashboardError(HTTPStatus.NOT_FOUND, "Transcript not found")
         try:
+            if shape:  # a voice note as the window shows it
+                row = shapes.as_row(row, shape)
             text = exports.for_window(self.target, row, fmt)
-        except exports.ExportError as exc:
+        except (exports.ExportError, ValueError) as exc:
             raise DashboardError(HTTPStatus.BAD_REQUEST, str(exc)) from exc
         return {"ok": True, "name": exports.file_name(row, fmt), "text": text}
 
@@ -1475,6 +1481,7 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                     "index",
                     "start",
                     "end",
+                    "ago",
                 ):
                     if payload.get(key) is not None:
                         request[key] = payload[key]
@@ -1492,6 +1499,22 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                 action = str(self._read_json().get("action") or "")
                 item = self.server.context.transform(transcript_id, action)
                 self._send_json({"ok": True, "item": item})
+                return
+            if parsed.path.startswith("/api/transcripts/") and parsed.path.endswith("/shape"):
+                # A voice note another way (shapes.py): written or, where it is kept, given.
+                transcript_id = self._transcript_id(parsed.path.removesuffix("/shape"))
+                payload = self._read_json()
+                request = {
+                    "command": SHAPE_STEPS.get(str(payload.get("do") or ""), "shape_note"),
+                    "transcript_id": transcript_id,
+                    **{
+                        k: payload[k]
+                        for k in ("shape", "sends_to", "shown", "again")
+                        if k in payload
+                    },
+                }
+                response = self.server.context.service_call(request)
+                self._send_json({**response, "item": self.server.context.get(transcript_id)})
                 return
             if parsed.path.endswith("/compare"):
                 transcript_id = self._transcript_id(parsed.path.removesuffix("/compare"))
@@ -1571,7 +1594,10 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                 transcript_id = self._transcript_id(parsed.path.removesuffix("/paste"))
                 what = self._read_json().get("what") if self._has_body() else None
                 result = self.server.context.repaste(
-                    transcript_id, str(what) if what in {"notes", "mine", "shadow"} else "text"
+                    transcript_id,
+                    str(what)
+                    if what in {"notes", "mine", "shadow"} or str(what).startswith("shape:")
+                    else "text",
                 )
                 self._send_json({"ok": True, "result": result})
                 return
@@ -1838,6 +1864,9 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
         if path == "/api/files":
             self._send_json(context.files().listing())
             return
+        if path == "/api/shapes":
+            self._send_json(context.service_call({"command": "note_shapes"}))
+            return
         if path == "/api/app-icon":
             picture = app_icons.icon(_first(query, "name") or "")
             if picture is None:  # nothing went wrong: the window draws a letter
@@ -1850,7 +1879,8 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
             # As a file to save: {"name", "text"}, not the file itself, as a link the browser
             # follows by itself couldn't carry the key.
             key = self._transcript_id(path.removesuffix("/export"))
-            self._send_json(context.export(key, _first(query, "format") or "txt"))
+            shape = _first(query, "shape") or ""
+            self._send_json(context.export(key, _first(query, "format") or "txt", shape))
             return
         if path.startswith("/api/transcripts/") and path.endswith("/again"):
             key = self._transcript_id(path.removesuffix("/again"))
@@ -2035,6 +2065,9 @@ def _normalise_transcript(row: dict[str, object]) -> dict[str, object]:
     note_path = row.get("note_path")
     # Without what was copied while it was said, which is nobody's words (while_talking.py).
     said = while_talking.split(text, parsed.get("copied"))[0]
+    if shapes.KEPT in metadata:  # each with whether the note has changed since
+        metadata = {**metadata, shapes.KEPT: shapes.kept(row, parsed)}
+    mine = typed.for_window(parsed) if parsed.get("notes") else []
     return {
         "id": int(row.get("id") or 0),
         "created_at": str(row.get("created_at") or ""),
@@ -2044,6 +2077,8 @@ def _normalise_transcript(row: dict[str, object]) -> dict[str, object]:
         "audio_path": str(audio_path) if audio_path else None,
         "note_path": str(note_path) if note_path else None,
         "metadata": metadata,
+        # The user's own lines, when each was typed and where it stands in the write-up.
+        **({"typed": mine} if mine else {}),
         "words": _word_count(said),
         **({"said": said} if said != text else {}),
         "duration_seconds": _duration_seconds(row, metadata),

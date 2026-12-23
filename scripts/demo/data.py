@@ -127,6 +127,47 @@ RAMBLE = [
     ("Don't change any code before I've read the plan.", 0.3),
 ]
 
+# What the made-up model says (serve.py, --model): (how the note begins, what is asked) -> answer.
+SHAPES = {
+    ("So thinking about search", "Tidy this voice note"): (
+        "When I look for something I said, I almost never remember the words. I remember where I "
+        "was and roughly when. So the first thing should be the time and the app, and then the "
+        "words.\n\nIf I type a name it should show me the person, not every line where the name "
+        "comes up.\n\nIt should be instant. If I have to press Return it has already lost."
+    ),
+    ("So thinking about search", "as a list"): (
+        "- I almost never remember the words, I remember where I was and roughly when\n"
+        "- First the time and the app, and then the words\n"
+        "- If I type a name, show the person, not every line where the name comes up\n"
+        "- Instant: if I have to press Return it has already lost"
+    ),
+    ("So thinking about search", "as a message"): (
+        "I've been thinking about search. When I look for something I said, I almost never "
+        "remember the words, I remember where I was and roughly when. So I'd like it to show the "
+        "time and the app first, and then the words.\n\nIf I type a name, it should show me the "
+        "person, not every line where the name comes up. And it should be instant: if I have to "
+        "press Return, it has already lost."
+    ),
+    ("So thinking about search", "coding agent"): (
+        "Change the search page so that I find something I said by where I was and roughly when, "
+        "as I almost never remember the words.\n\n"
+        "- Show the time and the app first, and then the words\n"
+        "- If I type a name, show the person, not every line where the name comes up\n"
+        "- It should be instant: results must not wait for Return"
+    ),
+    ("Okay I think I understand it now", "as a message"): (
+        "I understand the sync bug now. The lease expires while the upload is still running, so "
+        "a second worker picks it up after 30 seconds. That's why we only see it with big files. "
+        "The fix is to renew the lease from the upload loop, not from a timer."
+    ),
+    ("Okay I think I understand it now", "coding agent"): (
+        "Fix the sync queue so that the lease is renewed from the upload loop, not from a "
+        "timer.\n\n"
+        "- The lease expires while the upload is still running, so a second worker picks it up\n"
+        "- We only see it with big files"
+    ),
+}
+
 NOTES = [
     (
         "What I want from the search page",
@@ -230,7 +271,8 @@ MEETINGS = [
         "hour": 15,
         "folder": "Pilot",
         "voices": {"them-1": PRIYA},
-        "notes": "- 9 of 12 still use it daily\n- ask for the export numbers\n- she wants a date for SSO",
+        "notes": "- 9 of 12 still use it daily\n- she wants a date for SSO\n- export numbers by Thu",
+        "typed": [2, 8, 15],  # the line of the call each was typed at
         "summary": """**In short:** The pilot is going well: nine of twelve people use it every day. The importer is what slows new people down, and Priya needs a date for single sign-on before her team can roll it out.
 
 **Decisions**
@@ -317,7 +359,8 @@ MEETINGS = [
         "hour": 10,
         "folder": "Team",
         "voices": {"them-1": LEO, "them-2": INES, "them-3": MAYA},
-        "notes": "Leo out Mon + Tue\nIncident review → Wed",
+        "notes": "Leo out Mon + Tue\nbeta closes Friday\nIncident review → Wed\nsupport mail over Christmas??",
+        "typed": [0, 8, 11, 13],
         "summary": """**In short:** The launch stays on January 20 if the sync fix lands this week. Ines shows the new onboarding on Thursday. The team stops accepting new requests for the beta on Friday.
 
 **Decisions**

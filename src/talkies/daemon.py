@@ -74,6 +74,7 @@ from . import (
     roman,
     second_key,
     shadow,
+    shapes,
     shortfall,
     speech_model,
     stepback,
@@ -81,6 +82,7 @@ from . import (
     systap,
     terminals,
     turns,
+    typed,
     unheard,
     update_flow,
     wayland,
@@ -144,7 +146,7 @@ from .config import (
 )
 from .dashboard import DashboardHandle, start_dashboard
 from .dictionary_offers import DictionaryOffers
-from .edit_contract import contract_for
+from .edit_contract import Contract, contract_for
 from .edit_guard import KEPT, UNCHECKED, Verdict, judge
 from .engine_process import make_transcriber
 from .finishing import app_label, words_label
@@ -268,6 +270,7 @@ from .transforms import (
     cloud_editor,
     find_transform,
     instruction_for,
+    model_here,
     rewrite,
     run_cancellable,
     timeout_seconds,
@@ -311,6 +314,7 @@ PARTIAL_WRITE_UP = (
 # Metadata the user made, kept when a recording is transcribed again.
 KEPT_ON_RETRY = (
     "notes",
+    "note_times",  # when each of their lines was typed (typed.py)
     "inputs_ended",  # how it was recorded, which a new transcription doesn't change
     "audio_missing",
     "call_ended",  # and how its call ended, and the call it may be the rest of (callwatch.py)
@@ -330,6 +334,7 @@ KEPT_ON_RETRY = (
     "chat_thread",  # the meeting's chat goes on with the new transcript
     "pauses",
     "file",  # the file it was made from (files.py)
+    "shapes",  # each knows the text it was written from (shapes.py)
     # A new transcription has no names for the voices: the ones given stay (and go back on
     # the lines, when the new transcript is labelled by speaker too).
     "voices",
@@ -1151,6 +1156,7 @@ class TalkiesService:
         # waiting for the user: {"heard", "written", "transcript_id", "app"}. Memory only.
         self.second = second_key.SecondKey(self)  # corrections of the last dictation
         self.reader = readback.Reader(self)
+        self.shapes = shapes.Shapes(self)
         self._learned: list[dict[str, Any]] = []
         self._learned_lock = threading.Lock()
         self._edit_watch = threading.Event()  # set: the current watch looks once more and ends
@@ -3944,6 +3950,7 @@ class TalkiesService:
             "recovery": recovery,
             "error": message,
             **({"notes": active.notes.strip()} if active.notes.strip() else {}),
+            **({typed.KEPT: active.note_times} if typed.known(active.note_times) else {}),
             **({"private": True} if active.private else {}),
             **modes.kept(active.chosen),  # Retry in History cleans it as it would have been
             **({"calendar": active.calendar} if active.calendar else {}),
@@ -4233,12 +4240,15 @@ class TalkiesService:
         item: tuple[int | None, str] | None = None,
         told: str | None = None,
         keep: tuple[str, ...] = (),
+        contract: Contract | None = None,
+        edit: _Edit | None = None,
     ) -> Rewrite | None:
         """The dictation rewritten before it is pasted, by the edit provider; None when nothing
         asks for it (no model is asked anything then). ``item``: the dictation, for the record of
         what left this computer (_left_item). ``told``: the company a page said the words would go
         to ("" for none); it raises if another would get them. Which rewrite: _rewrite_asked.
         ``keep``: numbers in the text that have to come back in it (while_talking.markers).
+        ``contract`` and ``edit``: a voice note's shape (shapes.py), and how it is stopped.
         """
 
         behavior = self.config.behavior
@@ -4278,6 +4288,7 @@ class TalkiesService:
             label,
             detail=app_label(app_name or app),
             announce=announce,
+            edit=edit,
             cloud=cloud is not None,
         ) as edit:
             result = rewrite(
@@ -4293,13 +4304,17 @@ class TalkiesService:
                 cloud=cloud,
                 cancel=edit.cancel,
                 gate=outbound.about(
-                    edit.gate, "rewrite", words=outbound.words(text), items=[item] if item else []
+                    edit.gate,
+                    "shape" if contract else "rewrite",
+                    words=outbound.words(text),
+                    items=[item] if item else [],
                 ),
                 system=EDIT_SYSTEM if explicit else TRANSFORM_SYSTEM,
                 record=extra,
                 guard=behavior.check_edits,
                 writes=str(extra.get("writes") or ""),
                 keep=keep,
+                contract=contract,
             )
         if result.fallback:
             why = result.metadata.get("error") or result.fallback
@@ -4421,6 +4436,17 @@ class TalkiesService:
             edits = [edit for edit in self._edits if edit.allowed is not None]
         for edit in edits:
             edit.stop()
+
+    def new_edit(self) -> _Edit:
+        """An edit whose Stop is asked for before the model begins (shapes.py)."""
+
+        return _Edit()
+
+    def local_editor(self) -> str:
+        """The model on this computer that would edit text now, "" when none runs."""
+
+        behavior = self.config.behavior
+        return model_here(find_model, behavior.notes_model_url, behavior.notes_model)
 
     def _edit_text(
         self,
@@ -5471,6 +5497,16 @@ class TalkiesService:
             )
         return count
 
+    def _typed_at(self, recording: ActiveRecording, ago: Any) -> float | None:
+        """How far into ``recording`` a line begun ``ago`` seconds since was begun, as a place in
+        its file. None once it has been stopped: nothing was being said then."""
+
+        if recording is not self.active:
+            return None
+        since = float(ago) if isinstance(ago, int | float) and 0 <= ago <= 3600 else 0.0
+        at = recording.pauses.recorded(recording.started_at) + recording.pauses.joins
+        return round(max(0.0, at - (0.0 if recording.pauses.since else since)), 1)
+
     def _write_sidecar(self, recording: ActiveRecording) -> None:
         """Private and the typed notes beside a meeting or note being recorded, so a quit or a
         crash before it is saved doesn't recover it without them. One at a time, each reading what
@@ -5486,6 +5522,7 @@ class TalkiesService:
                     notes=recording.notes,
                     chat_thread=recording.chat_thread,
                     pauses=recording.pauses.gaps,
+                    note_times=recording.note_times if typed.known(recording.note_times) else None,
                 )
         except OSError as exc:  # recovered without one, it is kept private
             LOG.warning("Couldn't note what the recording was set to: %s", exc)
@@ -5690,7 +5727,9 @@ class TalkiesService:
                 raise ValueError(
                     f"Notes are limited to {MEETING_NOTES_CHARS:,} characters; this was not added"
                 )
-            self.store.update_metadata(transcript_id, {"notes": combined})
+            # Not a line of the user's: the write-up doesn't show it as one.
+            times = typed.timed(notes, metadata.get(typed.KEPT), combined, typed.ASSISTANT)
+            self.store.update_metadata(transcript_id, {"notes": combined, typed.KEPT: times})
             note_error = ""
             if path is not None:
                 try:
@@ -7932,12 +7971,14 @@ class TalkiesService:
 
     def copy_transcript(self, transcript_id: int, what: str = "text") -> dict[str, Any]:
         """Put a transcript, a meeting's written notes (``what="notes"``), what the user noted
-        in it (``what="mine"``) or a dictation's shadow version (``what="shadow"``) on the
-        clipboard."""
+        in it (``what="mine"``), a dictation's shadow version (``what="shadow"``) or a voice
+        note's shape (``what="shape:list"``) on the clipboard."""
 
         item = self.store.get(transcript_id)
         if what in {"notes", "mine"}:
             metadata = json.loads(item["metadata_json"] or "{}") if item else {}
+            # The write-up alone: notes copied are notes for other people, and what the user typed
+            # for themselves during the call (typed.py) is copied only when that is asked for.
             text = str(metadata.get("summary" if what == "notes" else "notes") or "").strip()
             if not text:
                 raise ValueError(
@@ -7951,6 +7992,8 @@ class TalkiesService:
             text = record.get("text") if isinstance(record.get("text"), str) else ""
             if not text.strip():
                 raise ValueError("This dictation has no shadow version")
+        elif what.startswith("shape:"):
+            text = shapes.text_of(item, what.removeprefix("shape:"))
         else:
             if not item or not str(item["text"]):
                 raise ValueError("Transcript is unavailable or empty")
@@ -9026,6 +9069,8 @@ class TalkiesService:
                         "error": f"Notes are limited to {MEETING_NOTES_CHARS:,} characters; "
                         "these were not saved",
                     }
+                now = typed.ASSISTANT if appending else self._typed_at(target, request.get("ago"))
+                target.note_times = typed.timed(target.notes, target.note_times, text, now)
                 target.notes = text
                 self._write_sidecar(target)
             return {"ok": True, "chars": len(text)}
@@ -9121,6 +9166,12 @@ class TalkiesService:
             try:
                 return self.set_option(str(request["key"]), request.get("value"))
             except (ValueError, RuntimeError, OSError) as exc:
+                return {"ok": False, "error": str(exc)}
+        if command in shapes.COMMANDS:
+            # Outside the operation lock: a model may take a minute, and dictation goes on.
+            try:
+                return self.shapes.handle(request)
+            except (KeyError, TypeError, ValueError, RuntimeError, OSError) as exc:
                 return {"ok": False, "error": str(exc)}
         if command in readback.COMMANDS:
             # Outside the operation lock: Stop means now, whatever else is under way.
@@ -9388,7 +9439,9 @@ class TalkiesService:
                 what = request.get("what")
                 return self.copy_transcript(
                     int(request["transcript_id"]),
-                    str(what) if what in {"notes", "mine", "shadow"} else "text",
+                    str(what)
+                    if what in {"notes", "mine", "shadow"} or str(what).startswith("shape:")
+                    else "text",
                 )
             if command == "project_names":
                 return self.project_words.command(request)

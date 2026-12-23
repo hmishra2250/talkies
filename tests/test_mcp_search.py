@@ -104,7 +104,7 @@ def test_a_voice_note_by_its_notes_alone(store, kept) -> None:
         (note, "write_up")
     ]
     assert [item["match"]["where"] for item in _items(store, "quay")] == ["notes"]
-    assert _items(store, "pier") == []  # the window shows a voice note without a title
+    assert [item["match"]["where"] for item in _items(store, "pier")] == ["title"]
 
 
 def test_what_is_kept_and_what_is_read_are_found_together(store) -> None:

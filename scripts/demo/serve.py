@@ -291,6 +291,12 @@ def fill(store, recordings: Path, *, big: int = 0) -> None:
             "model": "parakeet-tdt-0.6b-v3",
             **({"title": call["title"]} if call["title"] else {}),
             **({"notes": call["notes"]} if call["notes"] else {}),
+            # Each typed as the line of the call it is about came to its end.
+            **(
+                {"note_times": [round(seconds[at][1] - 1.5, 1) for at in call["typed"]]}
+                if call.get("typed")
+                else {}
+            ),
             **({"voice_hints": call["hints"]} if call.get("hints") else {}),
             **(
                 {
@@ -528,6 +534,31 @@ def quiet() -> None:
 
     daemon.TalkiesService._start_recorder = deaf
 
+    # A model that runs on this computer is somebody's: the demo asks none (see made_up_model).
+    daemon.find_model = lambda *_args, **_kwargs: None
+
+
+def made_up_model() -> None:
+    """--model: one that "runs on this computer" and has written the invented voice notes another
+    way beforehand (data.SHAPES). It takes two seconds, as a real one would take longer."""
+
+    import data
+
+    from talkies import daemon
+    from talkies.writeup import LocalModel
+
+    def chat(_local, _system, prompt, **_kwargs) -> str:
+        time.sleep(2)
+        for (begins, asked), answer in data.SHAPES.items():
+            if begins in prompt and asked in prompt.split("<", 1)[0]:
+                return answer
+        raise OSError("The demo's model has only what it was given")
+
+    daemon.find_model = lambda *_args, **_kwargs: LocalModel(
+        "Ollama", "http://127.0.0.1:11434/v1", "gemma-4-e4b"
+    )
+    daemon.chat = chat
+
 
 def expect_a_call(service) -> None:
     """A calendar with one call in it, always eleven minutes from now, with people who were in an
@@ -571,6 +602,7 @@ def main() -> None:
     parser.add_argument("--empty", action="store_true", help="a Talkies nobody has used yet")
     parser.add_argument("--big", type=int, default=0, metavar="N", help="with this many dictations")
     parser.add_argument("--call", action="store_true", help="with a call soon in the calendar")
+    parser.add_argument("--model", action="store_true", help="with a made-up model that writes")
     parser.add_argument("--setup", action="store_true", help="leave first-run setup to be done")
     given = parser.parse_args()
     home = given.home.resolve()
@@ -601,6 +633,8 @@ def main() -> None:
         service.first_run.progress.mark(step=None, state="done")
     if given.call:
         expect_a_call(service)
+    if given.model:
+        made_up_model()
     handle = start_dashboard(service, port=given.port, token="demo")
     service.dashboard_url = handle.url
     print(

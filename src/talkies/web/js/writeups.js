@@ -22,7 +22,7 @@ function writeUpRow(id, { live = false, privateOnly = false } = {}) {
     : "";
   // Nothing may be sent: neither is offered. Else it is said that they are given the transcript.
   const shut = Boolean(S.settings?.switches?.never_send);
-  const handoff = privateOnly || shut ? "" : `<span class="note">${local ? "or, sending the transcript, with" : "with"}</span>${[["claude", "Claude", "Anthropic"], ["chatgpt", "ChatGPT", "OpenAI"]]
+  const handoff = privateOnly || shut ? "" : `<span class="note">${local ? "or, sending the transcript, with" : "by sending the transcript to"}</span>${[["claude", "Claude", "Anthropic"], ["chatgpt", "ChatGPT", "OpenAI"]]
     .map(([key, label, company]) => `<button type="button" class="btn" data-action="write-up" data-with="${key}"${at} title="Gives ${company} the whole transcript">${label}</button>`)
     .join("")}`;
   if (!local && !handoff) return shut && !privateOnly ? `<div class="writeup"><span class="note">Notes need a model on ${where()}, as “Never send anything” is on.</span><button type="button" class="btn" data-action="answerers-open" data-focus="answerers-open">Set it up</button></div>` : "";
@@ -35,8 +35,9 @@ function localNotes() {
 }
 
 /* A little Markdown, for write-ups: headings, bold, bullets and checklists. Escaped first.
-   ``unit``: draws the words of a line in its own way (proof.js), with what goes under them. */
-function markdown(text, unit = null) {
+   ``unit``: draws the words of a line in its own way (proof.js), with what goes under them.
+   ``group``: the user's own lines a list item stands under (typed.js), "" for none. */
+function markdown(text, unit = null, group = null) {
   const inline = (line) => esc(line).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>");
   const out = [];
   let list = false;
@@ -48,7 +49,9 @@ function markdown(text, unit = null) {
       list = true;
       const box = item[1] === undefined ? "" : `<span class="box${item[1] === " " ? "" : " on"}"></span>`;
       const own = unit?.(at, item[2], inline);
-      out.push(`<li${box ? ' class="todo"' : ""}>${box}${own ? `<div class="pf-in">${own.words}${own.card}</div>` : inline(item[2])}</li>`);
+      const drawn = `<li${box ? ' class="todo"' : ""}>${box}${own ? `<div class="pf-in">${own.words}${own.card}</div>` : inline(item[2])}</li>`;
+      const above = group?.(at);
+      out.push(above ? `<li class="ty">${above}<ul>${drawn}</ul></li>` : drawn);
       continue;
     }
     if (list) out.push("</ul>");

@@ -40,6 +40,7 @@ class ActiveRecording:
     words: LiveWords | None = None  # a dictation's words so far, for the pill (live_words)
     copies: Any = None  # a dictation: what is copied while it records (while_talking.Copies)
     notes: str = ""  # what the user typed on the Meeting page while it recorded
+    note_times: list[Any] = field(default_factory=list)  # and when, line by line (typed.py)
     private: bool = False  # never handed to an AI assistant (Ask, paste, MCP, write-up handoff)
     warning: str | None = None  # shown on the pill instead of "Listening" (silent microphone)
     silent_noticed: bool = False  # the silent-microphone notification was shown

@@ -38,10 +38,11 @@ def found(item: dict[str, Any], query: str) -> dict[str, Any] | None:
     if not needle:
         return None
     metadata = item["metadata"]
-    if item["mode"] == "meeting":
+    if item["mode"] in ("meeting", "note"):
         called = title(metadata)
         if spot := fold_find(called, query):
             return {"where": "title", "passage": _parts(called, *spot)}
+    if item["mode"] == "meeting":
         for name in names(metadata):
             if spot := fold_find(name, query):
                 spoke = _first_said(item, name)
