@@ -15,7 +15,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from . import build, client, gnome_window
+from . import build, client, gnome_window, outbound
 from .companion import ASSISTANTS, PRESETS
 from .config import (
     ensure_user_dirs,
@@ -322,6 +322,18 @@ def _listening(path: Path) -> bool | None:
     return False
 
 
+def ask_running(request: dict[str, Any]) -> dict[str, Any]:
+    """``send_request`` for a command that only reports (``only_reads``): a Talkies that isn't
+    running is said to be, and never started. Starting it listens to the keyboard and loads a
+    speech model, which nobody asks for by asking how things are."""
+
+    response = send_request(request, autostart=False)
+    if response.get("unreachable"):
+        message = "Talkies isn't running. `talkies dashboard` opens it."
+        response = {**response, "error": message, "not_running": True}
+    return response
+
+
 def print_response(response: dict[str, Any], *, quiet: bool = False) -> int:
     if quiet:
         return 0 if response.get("ok") else 1
@@ -334,7 +346,8 @@ def print_response(response: dict[str, Any], *, quiet: bool = False) -> int:
     if response.get("note_path"):
         print(f"Saved: {response['note_path']}", file=sys.stderr)
     if not response.get("ok"):
-        print(f"talkies: {response.get('error', 'unknown error')}", file=sys.stderr)
+        prefix = "" if response.get("not_running") else "talkies: "
+        print(f"{prefix}{response.get('error', 'unknown error')}", file=sys.stderr)
         return 1
     return 0
 
@@ -615,6 +628,17 @@ def _clock(seconds: float) -> str:
     )
 
 
+def _fetch_model(model: str) -> int:
+    """``_download_model``, saying so when "Never send anything" (or an unwritable record of
+    what left this computer) stops it."""
+
+    try:
+        return _download_model(model)
+    except outbound.Blocked as exc:
+        print(f"talkies: {exc}", file=sys.stderr)
+        return 1
+
+
 def _download_model(model: str) -> int:
     """Download a model for offline use. "auto" fetches the default for the configured
     language (Parakeet v3 where it runs) and the Whisper model that stands in for it if
@@ -735,6 +759,27 @@ MODELS_SIZE = "about 1.6 GB"  # Parakeet (int8), Whisper small.en, the voice mod
 NEMOTRON_SIZE = "about 400 MB"
 
 
+def only_reads(args: argparse.Namespace) -> bool:
+    """Whether a command only reports. Such a command never starts Talkies (``ask_running``).
+    It skips ``_first_run`` too: setting Talkies up for this user starts it, and restarting it
+    after an upgrade would end a recording."""
+
+    command, action = args.command, getattr(args, "action", None)
+    return (
+        command in {"status", "history"}
+        or (command == "folders" and action in {None, "list"})
+        or (command == "templates" and action in {None, "list", "show"})
+        or (command == "mode" and not (args.clear or args.default or " ".join(args.name).strip()))
+        or (command == "transform" and not " ".join(args.name).strip())
+        or (command == "speakers" and not (args.name or args.again or args.forget is not None))
+        or (command == "chat" and args.show)
+        or (command == "context" and args.print)
+        or (command == "calendar" and not args.allow)
+        or (command == "import" and not (args.apply or args.undo))
+        or (command == "export-dictionary" and args.output is None)
+    )
+
+
 def _terminal(command: list[str]) -> list[str] | None:
     """``command`` in a new terminal window, so a setup opened from the app grid shows its
     download's progress."""
@@ -824,7 +869,7 @@ def setup(*, open_window: bool = False, hotkey: str = HOTKEY, models: bool = Tru
     if models:
         print(f"1. The speech models ({MODELS_SIZE}). They stay on this computer.")
         try:
-            downloaded = _download_model("auto")
+            downloaded = _fetch_model("auto")
         except Exception as exc:  # the network, the disk, the model hub: say so and go on
             print(f"   Couldn't download them: {exc}")
             downloaded = 1
@@ -920,6 +965,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="toggle Command Mode: say what to do with the selected text (needs a local model)",
     )
     subparsers.add_parser("meeting", help="toggle a microphone + speaker meeting recording")
+    mode = subparsers.add_parser(
+        "mode",
+        help="list the modes, or pick one for the next dictation, such as Exact",
+    )
+    mode.add_argument("name", nargs="*", help="the mode's name (see Modes in the window)")
+    which = mode.add_mutually_exclusive_group()
+    which.add_argument("--clear", action="store_true", help="take back the mode picked")
+    which.add_argument("--default", action="store_true", help="make it the default from now on")
     transform = subparsers.add_parser(
         "transform",
         help='rewrite the selected text with a saved transform, such as "Fix grammar"; '
@@ -1194,8 +1247,9 @@ def build_parser() -> argparse.ArgumentParser:
     connect = mcp_do.add_parser(
         "install",
         help="connect Claude Code, Claude Desktop, Codex or Cursor to Talkies",
-        description="Adds Talkies to the assistant's own list of MCP servers, and keeps a copy "
-        "of the file it changes beside it. Nothing else in the file is touched.",
+        description="Adds Talkies to the assistant's own list of MCP servers. It shows the exact "
+        "change and asks before making it, and keeps a copy of the file beside it. Nothing else "
+        "in the file is touched.",
     )
     connect.add_argument("client", choices=list(MCP_CLIENTS), help="which assistant")
     connect_how = connect.add_mutually_exclusive_group()
@@ -1203,6 +1257,9 @@ def build_parser() -> argparse.ArgumentParser:
         "--print", action="store_true", help="show what to add, and change nothing"
     )
     connect_how.add_argument("--remove", action="store_true", help="disconnect it again")
+    connect.add_argument(
+        "--yes", action="store_true", help="make the change without asking (it is still shown)"
+    )
     waiting = subparsers.add_parser(
         "agent-waiting",
         help="for a coding agent's hook: notify that it needs you (see docs/agent-loop.md)",
@@ -1285,7 +1342,9 @@ def _show_app_window() -> bool:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    stop = _first_run(args.command)
+    outbound.guard()  # nothing connects off this computer unrecorded, from here on
+    ending = args.command in {"stop", "cancel"}  # with nothing running, there is nothing to end
+    stop = None if ending or only_reads(args) else _first_run(args.command)
     if stop is not None:
         return stop
     if args.command == "setup":
@@ -1354,7 +1413,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "doctor":
         return doctor()
     if args.command == "download-model":
-        return _download_model(args.model or load_config().transcription.model)
+        return _fetch_model(args.model or load_config().transcription.model)
     if args.command == "dashboard":
         if IS_MACOS and args.live_panel and not args.no_open:
             # The menu bar app holds the panel (macos_live_panel.py): ask it, as ⌃⌘L does.
@@ -1415,7 +1474,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.mcp_command == "install":
             from . import mcp_install
 
-            return mcp_install.run(args.client, printing=args.print, removing=args.remove)
+            return mcp_install.run(
+                args.client, printing=args.print, removing=args.remove, yes=args.yes
+            )
         from .mcp import serve
 
         return serve()
@@ -1443,6 +1504,17 @@ def main(argv: list[str] | None = None) -> int:
         return _shadow(args)
     if args.command == "templates":
         return _templates(args)
+    if args.command == "status":
+        response = ask_running({"command": "status"})
+        if response.get("not_running"):
+            print(response["error"])  # on stdout: it is the answer
+            return 1
+        return print_response(response)
+    if ending:
+        response = ask_running({"command": args.command})
+        if response.get("not_running"):
+            response["error"] = f"Talkies isn't running, so there is nothing to {args.command}."
+        return print_response(response)
     request: dict[str, Any]
     if args.command in {None, "toggle"}:
         request = {"command": "toggle", "mode": "dictation"}
@@ -1455,7 +1527,7 @@ def main(argv: list[str] | None = None) -> int:
     elif args.command == "context":
         options = {"minutes": args.minutes, "preset": args.preset}
         if args.print:
-            response = send_request({"command": "meeting_context", **options})
+            response = ask_running({"command": "meeting_context", **options})
             if response.get("ok"):
                 print(response["text"], end="")
                 return 0
@@ -1466,6 +1538,8 @@ def main(argv: list[str] | None = None) -> int:
         return _speakers(args)
     elif args.command == "chat":
         return _chat(args)
+    elif args.command == "mode":
+        return _mode(" ".join(args.name), clear=args.clear, default=args.default)
     elif args.command == "transform":
         return _transform(" ".join(args.name))
     elif args.command == "calendar":
@@ -1543,7 +1617,10 @@ def _chat(args: argparse.Namespace) -> int:
         return 2
     which: dict[str, Any] = {"transcript_id": args.meeting} if args.meeting is not None else {}
     if args.show or args.clear:
-        response = send_request({"command": "chat_clear" if args.clear else "chat_thread", **which})
+        if args.clear:
+            response = send_request({"command": "chat_clear", **which})
+        else:
+            response = ask_running({"command": "chat_thread", **which})
         if not response.get("ok"):
             return print_response(response, quiet=False)
         if args.clear:
@@ -1593,6 +1670,51 @@ def _chat(args: argparse.Namespace) -> int:
     return 0
 
 
+def _mode(name: str, *, clear: bool = False, default: bool = False) -> int:
+    """`talkies mode NAME` picks a mode for the next dictation; `talkies mode` lists them."""
+
+    name = name.strip()
+    if default and not name:
+        print("Name the mode to make the default: talkies mode Exact --default", file=sys.stderr)
+        return 2
+    if clear and name:
+        print("--clear takes no name: talkies mode --clear", file=sys.stderr)
+        return 2
+    if name or clear:
+        request = (
+            {"command": "set_option", "key": "default_mode", "value": name}
+            if default
+            else {"command": "pick_mode", "name": name}
+        )
+        response = send_request(request)
+        if not response.get("ok"):
+            return print_response(response, quiet=False)
+        if default:
+            print(f"{response.get('value') or name} is the default from now on.")
+        elif clear:
+            print("No mode picked: the app in front, or the default, chooses.")
+        else:
+            print(f"{response.get('next') or name} for your next dictation.")
+        return 0
+    response = ask_running({"command": "modes"})
+    if not response.get("ok"):
+        return print_response(response, quiet=False)
+    for entry in response.get("modes") or []:
+        marks = [
+            "default" if entry["name"] == response.get("default") else "",
+            "next dictation" if entry["name"] == response.get("next") else "",
+            *(f"{kind} apps" for kind in entry.get("kinds") or []),
+            *(entry.get("apps") or []),
+            entry.get("key") or "",
+        ]
+        said = ", ".join(mark for mark in marks if mark)
+        print(f"  {entry['name']}" + (f"  ({said})" if said else ""))
+        if entry.get("trouble"):
+            print(f"      {entry['trouble']}")
+    print(response.get("order") or "")
+    return 0
+
+
 def _transform(name: str) -> int:
     """`talkies transform NAME` rewrites the selection; `talkies transform` lists them."""
 
@@ -1607,7 +1729,7 @@ def _transform(name: str) -> int:
             "when the model answers. talkies cancel stops it."
         )
         return 0
-    response = send_request({"command": "status"})
+    response = ask_running({"command": "status"})
     if not response.get("ok"):
         return print_response(response, quiet=False)
     transforms = response.get("transforms") or []
@@ -1640,7 +1762,7 @@ def _speakers(args: argparse.Namespace) -> int:
             print(f"Forgot {args.forget.strip()}'s voice; meetings keep the name.")
         return _people(response)
     if args.people:
-        return _people(send_request({"command": "people"}))
+        return _people(ask_running({"command": "people"}))
     meeting = {"transcript_id": args.transcript_id} if args.transcript_id else {}
     if args.again:
         response = send_request({"command": "separate_voices", **meeting})
@@ -1663,7 +1785,7 @@ def _speakers(args: argparse.Namespace) -> int:
         if not response.get("ok"):
             return print_response(response, quiet=False)
     if not args.name:
-        response = send_request({"command": "voices", **meeting})
+        response = ask_running({"command": "voices", **meeting})
     if not response.get("ok"):
         return print_response(response, quiet=False)
     status = response.get("status")
@@ -1859,7 +1981,7 @@ def _calendar(args: argparse.Namespace) -> int:
             return 0
         return print_response(response, quiet=False)
     if args.next:
-        response = send_request({"command": "calendar_next"})
+        response = ask_running({"command": "calendar_next"})
         if not response.get("ok"):
             return print_response(response, quiet=False)
         upcoming = response.get("next")
@@ -1880,7 +2002,7 @@ def _calendar(args: argparse.Namespace) -> int:
             for meeting in brief.get("meetings") or []:
                 print(f"  Meeting {meeting['id']}: {meeting['title']} ({meeting['why']})")
         return 0
-    response = send_request({"command": "calendar_status"})
+    response = ask_running({"command": "calendar_status"})
     if not response.get("ok"):
         return print_response(response, quiet=False)
     source = (

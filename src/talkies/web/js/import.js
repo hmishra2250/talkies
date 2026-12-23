@@ -17,6 +17,8 @@ const MOVE_WHAT = {
 };
 
 const moveCount = (kind, n) => `${fmt(n)} ${plural(n, MOVE_ONE[kind] || kind)}`;
+const moveCounts = (counts) => Object.keys(MOVE_ONE).filter((kind) => counts?.[kind]).map((kind) => moveCount(kind, counts[kind])).join(", ");
+const moveWorkedOn = (counts) => moveCounts(counts).replace(/, ([^,]*)$/, " and $1");
 const moveSize = (bytes) => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${fmt(Math.max(1, Math.round(bytes / 1e6)))} MB`);
 
 function moveGroup() {
@@ -28,7 +30,7 @@ function moveGroup() {
       `<div class="fr"><span><b>Words, replacements and past transcripts</b><span class="s">From ${names}. Looks for their folders by name and opens nothing until you choose</span></span><button type="button" class="btn" data-action="move-look"${m.busy ? " disabled" : ""}>${m.busy ? "Looking…" : "Look for apps"}</button></div>`,
     ];
   } else {
-    const shown = m.apps.filter((app) => app.found || app.imported);
+    const shown = m.apps.filter((app) => app.found || app.imported || moveWorkedOn(app.worked_on));
     rows = shown.flatMap((app) => (m.found?.app === app.key ? movePreviewRows(m) : m.undoing === app.key ? [moveUndoRow(app, m)] : [moveAppRow(app, m)]));
     if (!shown.length) rows.push(`<div class="fr"><span><b>None of them is on this computer</b><span class="s">Talkies looked for ${names}</span></span><button type="button" class="btn" data-action="move-look">Look again</button></div>`);
   }
@@ -40,17 +42,27 @@ function moveGroup() {
 
 function moveAppRow(app, m) {
   const busy = m.busy === app.key;
+  const counting = m.busy === `count ${app.key}`;
   const at = app.imported ? new Date(app.imported.at) : null;
   const when = at && !Number.isNaN(at.getTime()) ? `Imported ${at.toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" })}` : app.imported ? "Imported" : "";
-  const here = app.found ? when || "Found on this computer" : `${when}. No longer on this computer`;
+  // What Remove left, because the user has worked on it: deleted only when they ask for that.
+  const left = app.imported ? "" : moveWorkedOn(app.worked_on);
+  const here = [app.found ? when || "Found on this computer" : `${when ? `${when}. ` : ""}No longer on this computer`, left ? `Still in History: ${left} you’ve worked on` : ""].filter(Boolean).join(". ");
   const look = app.found ? `<button type="button" class="btn" data-action="move-preview" data-app="${esc(app.key)}"${m.busy ? " disabled" : ""}>${busy ? "Reading…" : app.imported ? "Look for more" : "See what it has"}</button>` : "";
-  const undo = app.imported ? `<button type="button" class="btn" data-action="move-undo" data-app="${esc(app.key)}"${m.busy ? " disabled" : ""}>Remove…</button>` : "";
+  const undo = app.imported ? `<button type="button" class="btn" data-action="move-undo" data-app="${esc(app.key)}"${m.busy ? " disabled" : ""}>${counting ? "Checking…" : "Remove…"}</button>` : left ? `<button type="button" class="btn" data-action="move-undo" data-app="${esc(app.key)}"${m.busy ? " disabled" : ""}>${counting ? "Checking…" : "Delete those…"}</button>` : "";
   return `<div class="fr"><span><b>${esc(app.name)}</b><span class="s">${esc(here)}</span></span><span class="acts" style="margin:0">${look}${undo}</span></div>`;
 }
 
+/* Remove takes out what is as it was imported. What the user has worked on since stays, and
+   deleting that is a question of its own, asked once the rest has gone. */
 function moveUndoRow(app, m) {
   const busy = m.busy === app.key;
-  return `<div class="fr" role="alertdialog" aria-label="Remove what was imported"><span><b>Remove what came from ${esc(app.name)}?</b><span class="s">Its words and transcripts leave Talkies, with anything you’ve added to those transcripts. Dictionary entries you’ve changed since stay, and ${esc(app.name)} isn’t touched</span></span><span class="acts" style="margin:0"><button type="button" class="btn del" data-action="move-undo-yes" data-app="${esc(app.key)}"${busy ? " disabled" : ""}>${busy ? "Removing…" : "Remove"}</button><button type="button" class="btn" data-action="move-cancel"${busy ? " disabled" : ""}>Cancel</button></span></div>`;
+  const name = esc(app.name);
+  const mine = moveWorkedOn(app.worked_on);
+  const [title, about, verb, doing] = app.imported
+    ? [`Remove what came from ${name}?`, `Its words and transcripts leave Talkies.${mine ? ` What you’ve worked on since stays in History: ${mine}.` : ""} Dictionary entries you’ve changed since stay too, and ${name} isn’t touched`, "Remove", "Removing…"]
+    : [`Delete ${mine} you’ve worked on?`, `From ${name}, with your corrections, titles, notes and write-ups. This can’t be undone`, "Delete", "Deleting…"];
+  return `<div class="fr" role="alertdialog" aria-label="${title}"><span><b>${title}</b><span class="s">${about}</span></span><span class="acts" style="margin:0"><button type="button" class="btn del" data-action="move-undo-yes" data-app="${esc(app.key)}"${app.imported ? "" : ' data-worked="1"'}${busy ? " disabled" : ""}>${busy ? doing : verb}</button><button type="button" class="btn" data-action="move-cancel"${busy ? " disabled" : ""}>Cancel</button></span></div>`;
 }
 
 function movePreviewRows(m) {
@@ -76,7 +88,7 @@ function movePreviewRows(m) {
   }
   const some = fresh.some((kind) => kind.key !== "audio" && m.on[kind.key]);
   const go = fresh.length ? `<button type="button" class="btn pri" data-action="move-apply"${busy || !some ? " disabled" : ""}>${busy ? "Importing…" : "Import"}</button>` : "";
-  rows.push(`<div class="fr"><span class="s">${fresh.length ? "You can take it all out again from here" : ""}</span><span class="acts" style="margin:0">${go}<button type="button" class="btn" data-action="move-cancel"${busy ? " disabled" : ""}>${fresh.length ? "Cancel" : "Close"}</button></span></div>`);
+  rows.push(`<div class="fr"><span class="s">${fresh.length ? "You can take it out again from here" : ""}</span><span class="acts" style="margin:0">${go}<button type="button" class="btn" data-action="move-cancel"${busy ? " disabled" : ""}>${fresh.length ? "Cancel" : "Close"}</button></span></div>`);
   return rows;
 }
 
@@ -123,19 +135,26 @@ async function moveAction(action, target) {
     Object.assign(m, { found: null, undoing: "", error: "" });
     updatePage();
   } else if (action === "move-undo") {
-    Object.assign(m, { found: null, undoing: key, error: "", done: "" });
-    updatePage();
+    // What the user has worked on is counted now, for the question to say: the list doesn't.
+    await moveAsk(`count ${key}`, moveSend("worked_on", key), (response) => {
+      const app = m.apps.find((one) => one.key === key);
+      app.worked_on = response.worked_on;
+      const some = app.imported || moveWorkedOn(app.worked_on);
+      Object.assign(m, { found: null, undoing: some ? key : "", done: some ? "" : `Nothing from ${response.name} that you’ve worked on is left.` });
+    });
   } else if (action === "move-apply") {
     const kinds = m.found.kinds.filter((kind) => kind.new && m.on[kind.key]).map((kind) => kind.key);
     await moveAsk(m.found.app, moveSend("apply", m.found.app, { kinds }), (response) => {
-      const added = Object.keys(MOVE_ONE).filter((kind) => response.added[kind]).map((kind) => moveCount(kind, response.added[kind]));
-      moved(response, `Imported from ${response.name}: ${added.join(", ") || "nothing new"}.`);
+      moved(response, `Imported from ${response.name}: ${moveCounts(response.added) || "nothing new"}.`);
     });
   } else if (action === "move-undo-yes") {
-    await moveAsk(key, moveSend("undo", key), (response) => {
+    const worked = Boolean(target.dataset.worked);
+    await moveAsk(key, moveSend("undo", key, worked ? { worked_on: true } : {}), (response) => {
       const { settings, history } = response.removed;
+      if (worked) return moved(response, `Deleted what you’d worked on from ${response.name}: ${fmt(history)} from History.`);
+      const mine = moveWorkedOn(response.worked_on);
       const kept = response.kept ? ` Kept ${fmt(response.kept)} you’ve changed or use.` : "";
-      moved(response, `Removed what came from ${response.name}: ${fmt(settings)} from the dictionary and settings, ${fmt(history)} from History.${kept}`);
+      moved(response, `Removed what came from ${response.name}: ${fmt(settings)} from the dictionary and settings, ${fmt(history)} from History.${kept}${mine ? ` Still in History: ${mine} you’ve worked on.` : ""}`);
     });
   }
 }

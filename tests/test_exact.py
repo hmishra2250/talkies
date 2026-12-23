@@ -90,7 +90,8 @@ def test_it_decides_every_cleanup_switch_and_names_no_other_field() -> None:
     names = {f.name for f in fields(CleanupProfile)}
     assert set(CLEANUP_SWITCHES) <= set(EXACT) <= names
     # Left as the user has them: their own words, and a key press.
-    assert names - set(EXACT) == {"replacements", "press_enter_command", "file_mentions"}
+    kept = {"replacements", "press_enter_command", "file_mentions", "language"}
+    assert names - set(EXACT) == kept | {"rewrite"}  # a mode's own, and Exact has none
 
 
 def test_code_said_aloud_is_a_switch_of_its_own_and_off() -> None:

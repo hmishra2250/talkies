@@ -147,7 +147,7 @@ class TestOrdinaryWords:
         """Ticked, it would write "Roland" for "Rolla and"."""
 
         lines = ("Ask Rowland again.", "Then Rowland said so.")
-        beside = ("Ask Rolla and them again.", "Then Rolla and Marta said so.")
+        beside = ("Then ask Rolla and you again.", "Then Rolla and Marta said so.")
         (offer,) = find(said(*lines, *beside), {"Roland": "Roland"}, ["Roland"])
         assert [(form.written, form.count, form.ordinary) for form in offer.forms] == [
             ("Rowland", 2, False),

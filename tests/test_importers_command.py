@@ -142,6 +142,46 @@ def test_a_running_service_imports_into_the_settings_it_is_using(
     assert instance.store.recent(5) == []
 
 
+def test_the_command_says_what_stays_and_how_to_delete_it(home: Path, no_service, capsys) -> None:
+    profiles.superwhisper(home / "superwhisper")
+    assert cli.main(["import", "superwhisper", "--apply"]) == 0
+    store = TranscriptStore()
+    meeting = next(row for row in store.recent(9) if row["mode"] == "meeting")
+    store.update_metadata(meeting["id"], {"notes": "Ring back."})
+    capsys.readouterr()
+    assert cli.main(["import", "superwhisper", "--undo"]) == 0
+    said = capsys.readouterr().out
+    assert "2 from History" in said and "Still in History: 1 meeting you’ve worked on" in said
+    assert "talkies import superwhisper --undo --worked-on" in said
+    assert store.get(meeting["id"]) is not None
+    assert cli.main(["import", "superwhisper", "--worked-on"]) == 1
+    assert "goes with --undo" in capsys.readouterr().err
+    assert cli.main(["import", "superwhisper", "--undo", "--worked-on"]) == 0
+    assert "1 from History" in capsys.readouterr().out and store.get(meeting["id"]) is None
+
+
+def test_the_service_leaves_a_meeting_worked_on_and_its_write_up_alone(
+    home: Path, tmp_path: Path, monkeypatch
+) -> None:
+    instance = service(tmp_path, monkeypatch)
+    profiles.superwhisper(home / "superwhisper")
+    request = {"command": "import", "app": "superwhisper"}
+    instance.handle({**request, "action": "apply", "kinds": ["dictations", "meetings"]})
+    meeting = next(row for row in instance.store.recent(5) if row["mode"] == "meeting")
+    instance.store.update_metadata(meeting["id"], {"notes": "Ring back."})
+    stopped = []
+    instance._writing_up.add(meeting["id"])  # it stays, so it needn't be waited for
+    instance._sending[meeting["id"]] = {lambda: stopped.append(1)}
+    done = instance.handle({**request, "action": "undo"})
+    assert done["removed"]["history"] == 2 and done["worked_on"] == {"meetings": 1}
+    assert stopped == [] and instance.store.get(meeting["id"]) is not None
+    refused = instance.handle({**request, "action": "undo", "worked_on": True})
+    assert not refused["ok"] and "still working" in refused["error"]
+    instance._writing_up.clear()
+    done = instance.handle({**request, "action": "undo", "worked_on": True})
+    assert done["removed"]["history"] == 1 and stopped == [1]
+
+
 def test_the_service_refuses_to_remove_what_it_is_working_on(
     home: Path, tmp_path: Path, monkeypatch
 ) -> None:
