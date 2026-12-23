@@ -4,6 +4,8 @@ restarted."""
 
 from __future__ import annotations
 
+import os
+import pwd
 import threading
 from pathlib import Path
 from types import SimpleNamespace
@@ -193,8 +195,12 @@ def test_setup_while_talkies_is_busy_leaves_the_restart_to_be_done(
     monkeypatch.setattr(cli, "install_tray", lambda: None)
     monkeypatch.setattr(cli.sys.stdin, "isatty", lambda: False, raising=False)
 
+    unit = Path.home() / ".config/systemd/user/talkies.service"
+    # Not the one of whoever runs the tests (conftest.py): it was written over once.
+    assert Path(pwd.getpwuid(os.getuid()).pw_dir) not in unit.parents[3:4]
     talkies.handle({"command": "start", "mode": "dictation"})
     assert cli._first_run("dashboard") is None
+    assert unit.exists()
     assert "restart" not in ran and talkies.active
     assert "The new version starts once" in capsys.readouterr().err
     assert cli._first_run("dashboard") is None

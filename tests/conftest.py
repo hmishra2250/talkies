@@ -3,6 +3,7 @@ import os
 import shutil
 import socket
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -26,6 +27,13 @@ from talkies import (
     qwen,
     speech_model,
 )
+
+_REAL_HOME = Path.home()
+_DOWNLOADED = {
+    "HF_HOME": ".cache/huggingface",
+    "UV_CACHE_DIR": ".cache/uv",
+    "UV_PYTHON_INSTALL_DIR": ".local/share/uv/python",
+}
 
 
 def pytest_configure(config):
@@ -80,6 +88,14 @@ def private_user_folders(monkeypatch, tmp_path_factory):
         folder = root / name.lower()
         folder.mkdir()
         monkeypatch.setenv(name, str(folder))
+    # Nor anything else in the home folder: a test of the setup wrote its service file over the
+    # real ~/.config/systemd/user/talkies.service, and the next login would have started the
+    # test's copy of Talkies. What was downloaded there is still found.
+    for name, place in _DOWNLOADED.items():
+        monkeypatch.setenv(name, os.environ.get(name) or str(_REAL_HOME / place))
+    home = root / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
     # Without this the socket is in the state folder: a test that asks a running service to end
     # must never find the one in use here.
     monkeypatch.delenv("XDG_RUNTIME_DIR", raising=False)
