@@ -505,12 +505,14 @@ def _read_actions(handle: OverlayHandle) -> None:
 #   message       the bold label ("Listening", "42 words", "Didn't catch that")
 #   detail        muted meta text ("→ Mail"); live kinds show their own m:ss clock instead
 #   action        "" or a daemon command sent back verbatim when the button is pressed
-#   second_action another command, offered beside it ("" for none; only a held pill has one)
+#   second_action another command, offered beside it ("" for none; only a held pill has one, and
+#                 a paused dictation's)
 #   side          "" | pause | resume: a second, round button before the first, sent back the same
-#                 way (a meeting or voice note can be paused; a dictation can't)
+#                 way (what records without a key held can be paused)
 #   show_cancel   True iff action is cancel or stop (kept for older renderers)
 #   auto_hide_ms  hide after this long; 0 keeps the overlay up until the next state
 #   started_at    epoch seconds when the recording began (live kinds), else 0.0
+#   key           the shortcut that does what the button does (paused only, where there is one)
 #   hint          how to answer (question only); its message is the question, its detail who asks
 KINDS = (
     "live",
@@ -537,6 +539,7 @@ ACTIONS = (
     "always_record",
     "decline_question",
     "use_builtin_mic",
+    "resume",
 )
 SIDES = ("", "pause", "resume")
 LIVE_KINDS = frozenset({"live", "handsfree"})
@@ -619,7 +622,7 @@ def _normalise_state(state: OverlayState) -> dict[str, Any]:
         action = _KIND_ACTIONS.get(kind, "")
 
     second = str(state.get("second_action") or "")
-    second = second if kind == "held" and action and second in ACTIONS else ""
+    second = second if kind in {"held", "paused"} and action and second in ACTIONS else ""
 
     auto_hide = state.get("auto_hide_ms")
     if auto_hide is None:
@@ -644,6 +647,7 @@ def _normalise_state(state: OverlayState) -> dict[str, Any]:
         "auto_hide_ms": max(0, int(auto_hide)),
         "started_at": started_at if kind in LIVE_KINDS else 0.0,
         **({"hint": str(state.get("hint") or "")} if kind == "question" else {}),
+        **({"key": str(state["key"])} if kind == "paused" and state.get("key") else {}),
     }
 
 
@@ -664,7 +668,10 @@ def _default_message(status: str) -> str:
 # a check with where the words went, Copied a clipboard, an error a coral dot and plain words.
 # Text appears only when it says something the symbol cannot ("Voice note", "Zoom call").
 
-PILL_SHAPES = ("listening", "working", "pasted", "copied", "check", "error", "plain", "held")
+PILL_SHAPES = (
+    *("listening", "working", "pasted", "copied", "check", "error", "plain", "held"),
+    "resting",  # paused: the bars lie flat, and grey
+)
 # How the pill's one control is drawn: a round stop button, a quiet key hint (⌘Z), a small
 # capsule with a word in it, or nothing.
 PILL_CONTROLS = ("", "stop", "hint", "chip")
@@ -689,7 +696,9 @@ _PILL_CONTROL_TEXT = {
     "paste_back": "Go back and paste",
     "decline_question": "Decline",
     "use_builtin_mic": "Built-in",
+    "resume": "Go on",
 }
+_PILL_SECOND_TEXT = {**_PILL_CONTROL_TEXT, "stop": "Finish"}
 _PILL_CONTROL_NAMES = {
     "stop": "Stop",
     "pause": "Pause",
@@ -725,6 +734,7 @@ class PillContent:
     max_width: int = PILL_MAX_WIDTH
     side: str = ""  # one of SIDES: the round button before the stop button
     side_name: str = ""  # its accessible name
+    control_key: str = ""  # the chip's shortcut, written after its word
 
     @property
     def live(self) -> bool:
@@ -798,6 +808,8 @@ def pill_content(
             shape = "copied"
         else:
             shape = "check"
+    elif kind == "paused":
+        shape = "resting"
     elif held:
         shape = "held"  # words only, and why: cut to fit, where a detail would be dropped
     elif kind == "error" or message.casefold() in _PILL_MISSES:
@@ -828,14 +840,15 @@ def pill_content(
         auto_hide_ms=state["auto_hide_ms"],
         partial=bool(words),
         second=state["second_action"],
-        second_text=_PILL_CONTROL_TEXT.get(state["second_action"], ""),
+        second_text=_PILL_SECOND_TEXT.get(state["second_action"], ""),
         max_width=PILL_HELD_MAX_WIDTH
-        if held
+        if held or state["second_action"]
         else PILL_WORDS_MAX_WIDTH
         if words
         else PILL_MAX_WIDTH,
         side=state["side"],
         side_name=_PILL_CONTROL_NAMES.get(state["side"], ""),
+        control_key=state.get("key", "") if control == "chip" else "",
     )
 
 
@@ -1892,6 +1905,9 @@ def _run_overlay(state_queue: Any, action_queue: Any) -> None:
             return
         if card:
             card[1]()
+        if state["kind"] == "paused" and state["second_action"]:
+            # This pill has no room for two words: the round buttons a voice note has.
+            state = {**state, "action": "stop", "second_action": "", "side": "resume"}
         cancel_hide()
         stop_animation()
         if state["status"] == "hidden":

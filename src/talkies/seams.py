@@ -15,9 +15,61 @@ the text tells those from the many that go on.
 from __future__ import annotations
 
 from collections.abc import Collection, Iterable, Sequence
+from typing import Any
+
+from .cursor_fit import _lower_first, _mid_sentence
+from .wavparts import JOIN_SECONDS
 
 _ABBREVIATIONS = "etc eg ie am pm vs mr mrs ms dr st approx dept inc ltd co jr sr fig"
 ABBREVIATIONS = frozenset(_ABBREVIATIONS.split())
+# Words no sentence ends with: a full stop after one is only where the recording was paused. Left
+# out are those that now and then do end one: "how it is", "for a while", "I don't want to".
+_UNFINISHED_WORDS = (
+    "a an and because between but every if my of or our than the their unless whereas whether "
+    "which whose your"
+)
+_UNFINISHED = frozenset(_UNFINISHED_WORDS.split())
+
+
+def after_pauses(segments: Sequence[Any], gaps: Any, names: Iterable[str] = ()) -> list[str]:
+    """The texts of ``segments``, those a pause (pauses.py) fell between made to read as one: a
+    sentence left in the middle goes on, without the full stop the model put after "and the" and
+    without a capital. A sentence that was finished, and the next one, stay as they are."""
+
+    texts = [segment.text.strip() for segment in segments]
+    keep = frozenset(part.casefold() for name in names for part in (name, *name.split()))
+    for gap in gaps or ():
+        at = float(gap.get("at") or 0.0)
+        middle = at + JOIN_SECONDS / 2
+        after = next((n for n, s in enumerate(segments) if texts[n] and s.start >= middle), None)
+        if not at or after is None:
+            continue
+        before = next((n for n in range(after - 1, -1, -1) if texts[n]), None)
+        if before is None or segments[before].end > at + JOIN_SECONDS:
+            continue  # transcribed in one go, across the pause: it reads as it should
+        said = texts[before]
+        last = said.split()[-1]
+        if last.endswith(".") and last[:-1].casefold() in _UNFINISHED:
+            said = texts[before] = said[:-1]
+        if _mid_sentence(said):
+            texts[after] = _small(texts[after], keep)
+    return texts
+
+
+def _small(text: str, keep: frozenset[str]) -> str:
+    """``text`` going on in the middle of a sentence: with a small letter, unless its first word
+    may be a name, or was written with more than its first letter large."""
+
+    lowered = _lower_first(text, keep)
+    if lowered != text or not text:
+        return lowered
+    from . import text as words  # reads the system's word list, where there is one
+
+    first = text.split()[0].rstrip(",.;:!?…")
+    if not first.isalpha() or not first.istitle() or first.casefold() in {"i", *keep}:
+        return text
+    ordinary = words.common_word(first) and first.casefold() not in words._LISTED_NAMES
+    return text[0].lower() + text[1:] if ordinary else text
 
 
 def joined(texts: Sequence[str], seams: Collection[int], names: Iterable[str] = ()) -> str:

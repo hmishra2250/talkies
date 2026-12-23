@@ -33,9 +33,13 @@ from .platform import python_command
 
 LOG = logging.getLogger(__name__)
 
-# Where these letters are on a US keyboard (Carbon's kVK_ANSI_*): the answer for paste and copy
-# when the layout can't be read or has no such letter, never for undo.
-US_KEYS = {"c": 8, "l": 37, "m": 46, "v": 9, "z": 6}
+# Where the letters are on a US keyboard (Carbon's kVK_ANSI_*): the answer for paste and copy, and
+# for Talkies' own shortcuts, when the layout can't be read or has no such letter, never for undo.
+US_KEYS = {
+    **{"a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9, "b": 11},
+    **{"q": 12, "w": 13, "e": 14, "r": 15, "y": 16, "t": 17, "o": 31, "u": 32, "i": 34, "p": 35},
+    **{"l": 37, "j": 38, "k": 40, "n": 45, "m": 46},
+}
 LETTER_KEYS = range(51)  # the main block: every letter in every layout is on one of these
 FRESH_SECONDS = 60.0  # a dictation's reading serves its paste, the undo, the next few
 RECENT_SECONDS = 5.0  # don't read again in the background sooner than this

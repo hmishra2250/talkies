@@ -806,6 +806,10 @@ class HotkeyListener:
         self.question_up: Callable[[], bool] = lambda: False
         # Whether a dictation waits on the pill to be pasted, which Esc leaves in History (Mac).
         self.held_up: Callable[[], bool] = lambda: False
+        # Whether what is being recorded can be paused, so that the pause key is Talkies' (Mac);
+        # and whether it is paused: the user is busy elsewhere, and Esc is the app's.
+        self.pausable: Callable[[], bool] = lambda: False
+        self.resting: Callable[[], bool] = lambda: False
 
     @property
     def running(self) -> bool:

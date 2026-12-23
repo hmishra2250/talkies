@@ -105,6 +105,7 @@ const OPTIONS = {
   max_dictation_minutes: ["Stops a dictation after", "A stuck key can’t record for ever", [[5, "5 minutes"], [10, "10 minutes"], [20, "20 minutes"], [30, "30 minutes"], [60, "1 hour"], [0, "No limit"]]],
   other_sound: ["Other sound while you dictate", "Put back as it was after. Voice notes too, never meetings", [["leave", "Leave it"], ["lower", "Turn it down"], ["mute", "Mute it"], ["pause", "Pause music, mute the rest"]]],
   note_key: ["Voice note key", "Held with the talk key, records a voice note", [["", "None"], ..."abcdefghijklmnopqrstuvwxyz".split("").map((k) => [k, k.toUpperCase()])]],
+  pause_key: ["Pause key", "With Control and Command, pauses a hands-free dictation, a voice note or a meeting, and goes on with it", [["", "None"], ..."abdefghijknopqrstuwxyz".split("").map((k) => [k, `⌃⌘${k.toUpperCase()}`])]],
   talk_button: ["Talk with a mouse button", "Held as the talk key is; both work", [["off", "None"], ["back", "Back button"], ["forward", "Forward button"]]],
   dictation_audio_retention_days: ["Keeps dictation audio for", "Older audio is deleted; the text stays", RETENTION_DAYS],
   note_audio_retention_days: ["Keeps voice note audio for", "Older audio is deleted; the text stays", RETENTION_DAYS],

@@ -140,6 +140,10 @@ MENU_TEXT: dict[str, tuple[str, str]] = {
     "hands_free": ("Listening hands-free", "Listening hands-free. Press {key} to finish."),
     "note": ("Recording a voice note", "Recording a voice note…"),
     "meeting": ("Recording a meeting", "Recording a meeting…"),
+    "paused_dictation": (
+        "Dictation paused",
+        "Dictation paused. Your words are kept. Press {key} to finish.",
+    ),
     "paused_note": ("Voice note paused", "Voice note paused. Nothing is being recorded."),
     "paused_meeting": ("Meeting paused", "Meeting paused. Nothing is being recorded."),
     "transcribing": ("Transcribing", "Transcribing…"),
@@ -181,6 +185,7 @@ class MenuState:
     needs_permission: bool = False
     elapsed: str = ""  # m:ss recorded so far, shown after the title
     paused: bool = False  # recording, but capturing nothing until it is resumed
+    pausable: bool = False  # it can be paused, or gone on with
 
     @property
     def icon(self) -> str:
@@ -256,6 +261,7 @@ def menu_state(
             else elapsed_label(status.get("started_at"), now, away=float(status.get("away") or 0)),
             recording=True,
             paused=paused,
+            pausable=mode in {"note", "meeting"} or bool(status.get("can_pause")),
             available=True,
             mode=mode,
         )
@@ -862,10 +868,12 @@ def menu_items(
     if state.recording:
         verb = "Stop and Paste" if state.mode == "dictation" else "Stop and Save"
         add(verb, "primary:", enabled=usable)
-        if state.mode in {"note", "meeting"}:
+        if state.pausable:
             add(
                 "Resume Recording" if state.paused else "Pause Recording",
                 "togglePause:",
+                key=str(status.get("pause_key") or ""),
+                modifiers="ctrl+cmd",
                 enabled=usable,
             )
         add("Cancel Recording", "cancelRecording:", key="\x1b", modifiers="none", enabled=usable)

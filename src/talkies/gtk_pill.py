@@ -288,8 +288,9 @@ def paint(cr: Any, view: View, type_: Type) -> None:
         if part.name == "mic":
             _glyph(cr, "mic", part.x)
         elif part.name == "bars":
-            cr.set_source_rgba(*lp.BARS_COLOUR)
-            for index, bar in enumerate(view.bars):
+            resting = content.shape == "resting"
+            cr.set_source_rgba(*(lp.REST if resting else lp.BARS_COLOUR))
+            for index, bar in enumerate(lp.BAR_FLAT if resting else view.bars):
                 x = part.x + index * (lp.BAR_W + lp.BAR_GAP)
                 _rounded(cr, x, mid - bar / 2, lp.BAR_W, bar, lp.BAR_W / 2)
                 cr.fill()

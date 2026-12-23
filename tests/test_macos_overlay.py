@@ -413,3 +413,37 @@ def test_a_voice_note_straight_after_the_hold_key_is_not_cut_off(monkeypatch) ->
     finally:
         controller.hide()
         pump(0.3)
+
+
+def test_a_paused_dictation_lies_flat_and_offers_to_go_on_and_to_finish(controller) -> None:
+    state = {
+        **{"kind": "paused", "message": "Paused", "detail": "0:42"},
+        **{"action": "resume", "second_action": "stop"},
+    }
+    _render(controller, state)
+    heights = {bar.frame().size.height for bar in controller.bars.bars}
+    assert heights == {mo.BAR_FLAT}
+    assert not controller.bars_view.isHidden() and controller.mic.isHidden()
+    assert controller.label.stringValue() == "Paused"
+    assert controller.quiet.stringValue() == "0:42"
+    assert controller.chip_label.stringValue() == "Go on"
+    assert controller.second_label.stringValue() == "Finish"
+    assert (controller.target.pending, controller.second_target.pending) == ("resume", "stop")
+    first, second = controller.button.frame(), controller.second_button.frame()
+    assert first.origin.x + first.size.width <= second.origin.x
+    _render(controller, {**state, "key": "⌃⌘P"})  # where the keys are heard, the button says so
+    assert controller.chip_label.stringValue() == "Go on ⌃⌘P"
+    # Going on, the bars are the microphone's again.
+    _render(controller, {"kind": "handsfree", "message": "Hands-free", "started_at": time.time()})
+    assert len({bar.frame().size.height for bar in controller.bars.bars}) > 1
+
+
+def test_the_five_minute_reminder_is_never_cut(controller) -> None:
+    state = {
+        **{"kind": "paused", "message": "Still paused. Your words are safe.", "detail": "12:42"},
+        **{"action": "resume", "second_action": "stop"},
+    }
+    assert _render(controller, state) <= ov.PILL_HELD_MAX_WIDTH
+    label = controller.label
+    assert label.frame().size.width >= label.fittingSize().width - 0.5
+    assert not controller.quiet.isHidden()

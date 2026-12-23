@@ -295,6 +295,21 @@ These are off until you turn them on:
 In a terminal, line breaks go in as spaces unless Claude Code or Codex is what runs there: a shell
 takes a line break for Return.
 
+### Pausing a dictation
+
+Recording hands-free, you can stop to think. The pause button on the pill, **⌃⌘P** on a Mac,
+**Pause Recording** in the menu or `talkies pause` closes the microphone: the system's own
+microphone light goes out. The pill says Paused, with the time recorded, **Go on** and **Finish**.
+Go on with the same key or button and speak once the pill shows the bars again; Finish, or the talk
+key, pastes all of it as one text. A sentence you stopped in the middle of goes on without a full
+stop or a capital where you paused. While it is paused, Esc belongs to the app you are in.
+
+Nothing said is thrown away. After five minutes the pill says "Still paused. Your words are safe.",
+and it stays so for as long as you like; if Talkies quits meanwhile, the recording is in History
+when it starts again. The time limit for dictations counts only the time recorded. Dictating with
+the key held there is no pause: letting go ends it. Another letter for the key, or none, is chosen
+in Settings, Keys (`behavior.pause_key`). The same key pauses a voice note or a meeting.
+
 ### Which microphone
 
 Settings › Microphone lists the microphones connected, best for dictation first, and offers
@@ -1749,6 +1764,7 @@ The defaults match Wispr Flow:
 | **fn+Space** | Hands-free: keep talking without holding anything; press **fn** to finish |
 | **Esc** while recording | Cancel: nothing is pasted, the transcript is kept in history |
 | **fn+N** | Record a voice note: it is never pasted, and is saved under Voice notes; press **fn** (or **fn+N**) to save it |
+| **Control+Command+P** while recording hands-free, a voice note or a meeting | Pause: the microphone is closed; again to go on |
 | **Control+Command+V** | Paste the last transcript again |
 | **Control+Command+C** | Copy the last transcript |
 | **Control+Command+M** | Paste the meeting so far |
@@ -1942,6 +1958,7 @@ Useful defaults:
 | `behavior.hold_hotkey` | `true` | Listens for the talk key (`xinput` on Xorg, the keyboards' device files on Wayland, the event tap on a Mac, which also hears the Control+Command shortcuts: off turns those off too) |
 | `behavior.talk_button` | `"off"` | A mouse's side button that talks as the hold key does, beside it: `"back"`, `"forward"` or `"off"` (Settings, Keys) |
 | `behavior.note_key` | `"n"` | macOS: held with the talk key, records a voice note; `""` for none |
+| `behavior.pause_key` | `"p"` | macOS: with Control and Command, pauses a hands-free dictation, a voice note or a meeting, and goes on with it; `""` for none |
 | `behavior.spoken_commands` | `true` | "Comma", "full stop", "question mark" and "new line" are written as marks (not in meetings) |
 | `behavior.spoken_code` | `false` | "Snake case user id", "dash dash force" and "src slash index dot ts" are written as `user_id`, `--force` and `src/index.ts` in dictations ([Spoken code](#spoken-code)). The Exact cleanup always does |
 | `behavior.spoken_numbers` | `true` | "Port eighty eighty" is written as port 8080 in dictations: versions, ports, line and issue numbers, model names and sizes ([Spoken code](#spoken-code)) |
@@ -2117,7 +2134,7 @@ talkies cancel          # stop without pasting; keep the transcript in history
 talkies undo            # paste the most recent cancelled dictation
 talkies note            # start/stop a voice note; save Markdown + audio (Ctrl+Super+N on GNOME)
 talkies meeting         # start/stop mic + default speaker capture
-talkies pause           # pause a meeting or voice note: nothing is captured
+talkies pause           # pause a meeting, voice note or hands-free dictation: nothing is captured
 talkies resume          # go on recording it
 talkies context         # paste the meeting so far into the focused app (--copy, --print)
 talkies ask claude      # open Claude (or chatgpt) with the meeting and a request (--preset)

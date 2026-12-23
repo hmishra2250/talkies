@@ -255,6 +255,9 @@ class BehaviorConfig:
     # On a Mac, this key pressed with the hold key held records a voice note (Fn+N), and again
     # saves it. Empty turns the chord off. Linux has a desktop shortcut instead (Ctrl+Super+N).
     note_key: str = "n"
+    # On a Mac, Control and Command with this key pause what is being recorded without a key held,
+    # and go on with it. Empty for none.
+    pause_key: str = "p"
     # A mouse's side button that talks as the hold key does, beside it: "back", "forward" or
     # "off" (hotkeys.TALK_BUTTONS). The app in front doesn't get the click, except on Wayland.
     talk_button: str = "off"
@@ -414,6 +417,7 @@ TEXTS: dict[str, int] = {
     "edit_provider_model": 200,
     "shadow_model": 500,
     "note_key": 1,
+    "pause_key": 1,
     "initial_prompt": 1000,
     "default_mode": 40,
 }
@@ -691,6 +695,8 @@ hold_key = "{DEFAULT_HOLD_KEY}"
 hold_hotkey = true
 # On a Mac, the hold key and this key record a voice note, and again save it ("" for none).
 note_key = "n"
+# On a Mac, Control + Command + this key pauses a recording, and goes on with it ("" for none).
+pause_key = "p"
 # A mouse's side button that talks as the hold key does: "back", "forward" or "off".
 talk_button = "off"
 # Seconds a rewrite by app (below) may take before the dictation is pasted as spoken.

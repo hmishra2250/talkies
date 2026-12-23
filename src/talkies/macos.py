@@ -41,6 +41,7 @@ DEFAULT_MAC_HOLD_KEY = "Fn"
 DEFAULT_MAC_LOCK_KEY = "space"
 DEFAULT_MAC_CANCEL_KEY = "Escape"
 DEFAULT_MAC_NOTE_KEY = "n"
+DEFAULT_MAC_PAUSE_KEY = "p"  # with Control and Command
 
 # macOS virtual keycodes (Carbon kVK_*) mapped to X11-style names, so bindings keep the same
 # vocabulary and validation on both platforms. Unlisted keys are reported as keycode:N.
@@ -290,6 +291,7 @@ class MacHotkeyListener(HotkeyListener):
         lock_key: str | None = DEFAULT_MAC_LOCK_KEY,
         cancel_key: str | None = DEFAULT_MAC_CANCEL_KEY,
         note_key: str | None = DEFAULT_MAC_NOTE_KEY,
+        pause_key: str | None = DEFAULT_MAC_PAUSE_KEY,
         shortcuts: dict[str, str] | None = None,
         talk_button: str | None = None,
     ) -> None:
@@ -329,6 +331,7 @@ class MacHotkeyListener(HotkeyListener):
         self._lock_keycode = _key_keycode(lock_key) if lock_key else None
         self._cancel_keycode = _key_keycode(cancel_key) if cancel_key else None
         self._note_keycode = note_keycode
+        self._pause_letter = pause_key  # with Control and Command, while something can be paused
         self._shortcuts = dict(MAC_COMMAND_SHORTCUTS if shortcuts is None else shortcuts)
         # Transforms' shortcuts: keycode -> the modifier flags it is one with (swallowed, so
         # the app in front never sees them).
@@ -395,6 +398,11 @@ class MacHotkeyListener(HotkeyListener):
             self.machine.note_key = key or None
             self._note_keycode = keycode
 
+    def set_pause_key(self, key: str | None) -> None:
+        """The letter that pauses, or goes on, with Control and Command; None: none."""
+
+        self._pause_letter = key
+
     def _interrupt(self) -> None:
         if self._tap_run_loop is not None:
             import Quartz
@@ -459,6 +467,8 @@ class MacHotkeyListener(HotkeyListener):
             return True
         if event_type == _KEY_DOWN:
             if self._capture_state != "waiting":
+                if keycode == self._cancel_keycode and self.recording and self.resting():
+                    return False  # paused, the user is busy in the app: Esc is its own
                 if not autorepeat and keycode == self._cancel_keycode and self.recording:
                     # Like Wispr Flow: Esc during dictation cancels it and is not passed on,
                     # so it cannot also close a dialog or clear a field in the target app.
@@ -687,7 +697,10 @@ class MacHotkeyListener(HotkeyListener):
             return None
         # Read again for the next press: the layout may have been switched since the last one.
         keylayout.current.prepare()
-        return self._shortcuts.get(keylayout.current.letter(keycode) or "")
+        letter = keylayout.current.letter(keycode) or ""
+        if letter and letter == self._pause_letter:
+            return "toggle_pause" if self.pausable() else None
+        return self._shortcuts.get(letter)
 
     # ---- the tap itself ------------------------------------------------------------
 

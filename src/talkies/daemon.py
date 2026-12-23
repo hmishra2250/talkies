@@ -201,7 +201,7 @@ from .recording import (
     Typed,
 )
 from .recording_health import inspect_audio
-from .seams import joined
+from .seams import after_pauses, joined
 from .second_try import Tries
 from .service_modes import KEY_PREFIX, ServiceModes
 from .store import (
@@ -731,7 +731,7 @@ CAPTURE_COMMANDS = frozenset(
 # Anything else may (a chat's answer, a recording transcribed again), and is answered from a thread
 # of its own: `talkies toggle`, the menu's Stop and the look at how long a recording runs all wait
 # for this one.
-ANSWERED_IN_TURN = CAPTURE_COMMANDS | {"pause", "resume", "shutdown"}
+ANSWERED_IN_TURN = CAPTURE_COMMANDS | {"pause", "resume", "toggle_pause", "shutdown"}
 # How long that thread waits for a client to send its request, or to take an answer from it: they
 # send it as they connect. One that is slower is read, and answered, on a thread.
 AT_ONCE_SECONDS = 0.25
@@ -1696,6 +1696,7 @@ class TalkiesService:
             # A meeting or note can be paused. Its clock shows the time since it started less the
             # seconds away, and stands at the seconds recorded while it is paused.
             "paused": bool(active and active.pauses.since),
+            "can_pause": pauses.can_pause(active),
             "away": round(active.pauses.away(), 1) if active else 0.0,
             "recorded": round(active.pauses.recorded(active.started_at), 1) if active else None,
             "model": self._model_name,
@@ -1725,6 +1726,7 @@ class TalkiesService:
             "editing": bool(self._edits),
             # With the hold key held, records a voice note (Fn+N); Linux has a shortcut instead.
             "note_key": self.config.behavior.note_key if IS_MACOS else None,
+            "pause_key": self.config.behavior.pause_key if IS_MACOS else None,
             "meeting_detected": (
                 self.meeting_watcher.current.app if self.meeting_watcher.current else None
             ),
@@ -2324,6 +2326,8 @@ class TalkiesService:
         # A meeting is read line by line; a dictation or note is one text.
         texts = [segment.text for segment in segments]
         names = vocabulary_terms(self.config.transcription.initial_prompt, self.config.replacements)
+        if active.mode == "dictation":  # one text, however often it was paused
+            texts = after_pauses(segments, active.pauses.gaps, names)
         return joined(texts, live.seams if active.mode != "meeting" else (), names), metadata
 
     def _live_speakers_on(self) -> bool:
@@ -3050,7 +3054,8 @@ class TalkiesService:
         assert active is not None
         if active.pauses.since is not None:
             clock = clock_text(active.pauses.recorded(active.started_at))
-            return {"kind": "paused", "message": "Paused", "detail": clock, "side": "resume"}
+            letter = self.config.behavior.pause_key if IS_MACOS and self.hotkeys else ""
+            return pauses.pill(active, clock, f"⌃⌘{letter.upper()}" if letter else "")
         if active.hearing is not None and active.hearing.waiting:
             return active.hearing.pill(active.warning)
         kind = "handsfree" if active.hands_free else "live"
@@ -3073,7 +3078,7 @@ class TalkiesService:
         )
         # The pill's clock counts from here: the time recorded, without the pauses.
         started_at = active.started_at.timestamp() + active.pauses.away()
-        side = "pause" if active.mode in pauses.PAUSABLE else ""
+        side = "pause" if pauses.can_pause(active) else ""
         return {"kind": kind, "message": message, "started_at": started_at, "side": side}
 
     def _start_level_meter(self, active: ActiveRecording) -> None:
@@ -3155,7 +3160,7 @@ class TalkiesService:
             return
         current = now if now is not None else time.time()
         if active.pauses.since is not None:  # nothing is captured, so there is nothing to check
-            pauses.remind(active, current, notify)
+            pauses.remind(active, current, notify, lambda: publish(self._recording_state()))
             return
         elapsed = current - active.started_at.timestamp() - active.pauses.away()
         limit = self.config.behavior.max_dictation_minutes * 60
@@ -4523,7 +4528,10 @@ class TalkiesService:
         if IS_MACOS:
             from .macos import MAC_RESERVED_SHORTCUTS, mac_knows_key
 
-            for command, binding in MAC_RESERVED_SHORTCUTS.items():
+            reserved = dict(MAC_RESERVED_SHORTCUTS)
+            if pause_key := self.config.behavior.pause_key:
+                reserved["Pause or go on"] = f"Control+Super+{pause_key}"
+            for command, binding in reserved.items():
                 taken[command if command not in taken else f"{command} (Talkies)"] = binding
             known = mac_knows_key
         return check_shortcut(key, hold_key=self.config.behavior.hold_key, taken=taken, known=known)
@@ -7977,6 +7985,23 @@ class TalkiesService:
             return now in shadow.CLI_IDS and value in set(SHADOW_PROVIDERS) - set(shadow.CLI_IDS)
         return False
 
+    def _new_pause_key(self, value: str) -> str:
+        """The letter that pauses with ⌃⌘, checked and in use; "" for none."""
+
+        from .macos import MAC_COMMAND_SHORTCUTS
+
+        if value and not (value.isascii() and value.isalnum()):
+            raise ValueError("The pause key is a letter or a digit")
+        if value in MAC_COMMAND_SHORTCUTS:
+            raise ValueError(f"⌃⌘{value.upper()} already does something else in Talkies")
+        used = {binding.casefold() for binding in self.config.transform_keys.values()}
+        if value and f"control+super+{value}" in used:
+            raise ValueError(f"⌃⌘{value.upper()} is a transform’s shortcut")
+        setter = getattr(self.hotkeys, "set_pause_key", None)
+        if setter is not None:
+            setter(value or None)
+        return value
+
     def _set_value(self, key: str, value: object) -> dict[str, Any]:
         """A setting with a value (config.CHOICES, NUMBERS, TEXTS): checked, saved, and used
         from now on."""
@@ -8034,6 +8059,8 @@ class TalkiesService:
                 setter = getattr(self.hotkeys, "set_note_key", None)
                 if setter is not None:
                     setter(value or None)  # raises for a key the Mac's tap can't name
+            if key == "pause_key":
+                value = self._new_pause_key(value.lower())
         for name, setting in {key: value, **also}.items():
             save_setting(section, name, setting)
             setattr(getattr(self.config, section), name, setting)
@@ -8335,6 +8362,7 @@ class TalkiesService:
             return {
                 "binding": self.config.behavior.hold_key,
                 "note_key": self.config.behavior.note_key,
+                "pause_key": self.config.behavior.pause_key,
                 "talk_button_reaches_apps": bool(listener and listener.talk_button_reaches_apps),
                 "available": running,
                 "presets": [
@@ -8612,12 +8640,14 @@ class TalkiesService:
                 return self.copy_live(request)
             except ValueError as exc:
                 return {"ok": False, "error": str(exc)}
-        if command in {"pause", "resume"}:
+        if command in {"pause", "resume", "toggle_pause"}:
             # Outside the operation lock too: a pause means now, whatever else is under way.
             try:
                 with self._capture_lock:
                     if command == "pause":
                         return pauses.pause(self, publish)
+                    if command == "toggle_pause":
+                        return pauses.toggle(self, publish, notify)
                     return pauses.resume(self, publish, notify)
             except (ValueError, RuntimeError, OSError) as exc:
                 return {"ok": False, "error": str(exc)}
@@ -9359,6 +9389,10 @@ class Daemon:
             self.service._apply_transform_keys()
             self.hotkeys.question_up = self.service.questions.up
             self.hotkeys.held_up = lambda: pill_kind() == "held"
+            if (set_pause_key := getattr(self.hotkeys, "set_pause_key", None)) is not None:
+                set_pause_key(self.service.config.behavior.pause_key or None)
+            self.hotkeys.pausable = lambda: pauses.can_pause(self.service.active)
+            self.hotkeys.resting = lambda: pauses.is_paused(self.service.active)
             # A dictation can be ready to paste while the talk key is held for the next one.
             self.service.injector.wait_for_keys = self.hotkeys.wait_for_release
             self.hotkeys.start()
