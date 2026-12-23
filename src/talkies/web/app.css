@@ -258,7 +258,7 @@ html[data-skin="gnome"] .side-foot span { font-size: 13px; line-height: 18px; pa
   user-select: none;
 }
 .ttl { display: flex; flex-direction: column; justify-content: center; min-width: 0; }
-.ttl h1 { margin: 0; font-size: 15px; line-height: 19px; font-weight: var(--ui-strong); white-space: nowrap; }
+.ttl h1 { margin: 0; font-size: 15px; line-height: 19px; font-weight: var(--ui-strong); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ttl span { font-size: 11px; line-height: 14px; color: var(--ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tools { margin-left: auto; display: flex; gap: 8px; align-items: center; }
 .icon-btn.tb-btn { display: none; }
@@ -456,8 +456,12 @@ html[data-skin="gnome"] .btn.icon { width: 34px; padding: 0; }
 }
 .gcap svg { width: 13px; height: 13px; color: var(--ink2); }
 .gcap .chev { width: 10px; height: 10px; margin-left: 2px; }
+/* Where the window is narrow the search gives way, not the title or the filter beside it. */
+.tools:has(> .srch) { flex: 0 999 auto; min-width: 0; padding-left: 12px; }
+.tools > [data-region="filter"] { flex: none; }
+.tools > .srch { flex: 0 1 220px; min-width: 60px; }
 .gcap.srch { width: 220px; color: var(--ink2); font-weight: 400; }
-.gcap input { flex: 1; height: 100%; border: 0; outline: 0; background: none; color: var(--ink1); padding: 0; font-size: 12.5px; }
+.gcap input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: none; color: var(--ink1); padding: 0; font-size: 12.5px; }
 .gcap input::placeholder { color: var(--ink2); }
 .gcap:focus-within { outline: 2px solid var(--accInk); outline-offset: 2px; }
 .gcap:has(select:focus-visible) { outline: 2px solid var(--accInk); outline-offset: 2px; }
@@ -479,6 +483,7 @@ html[data-skin="gnome"] .seg button[aria-pressed="true"] { background: var(--grp
 
 /* GNOME keeps search and the filter in the page, on the clamp's edges. */
 .tools-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; margin-bottom: 20px; }
+.tools-row > :only-child { grid-column: 1 / -1; }
 .search, .dd { position: relative; height: 36px; border-radius: 9px; background: var(--hover); display: flex; align-items: center; gap: 8px; padding: 0 12px; color: var(--ink2); }
 .search input { flex: 1; height: 100%; border: 0; outline: 0; background: none; color: var(--ink1); padding: 0; }
 .search input::placeholder { color: var(--ink2); }
@@ -712,12 +717,15 @@ html[data-skin="gnome"] .facts dd { font-size: 14.5px; }
 .facts dd.model { white-space: normal; }
 .facts dd.model span { white-space: nowrap; } /* a word kept whole: "large-v3-turbo", not "large-v3-" */
 .det .acts { margin-top: 0; }
+.det .send-row { margin-top: 8px; }
+.det .player + .folder-row { margin-top: 12px; }
 .det .sect { margin: 16px 0 8px; font-size: 13px; line-height: 16px; font-weight: var(--ui-strong); }
 .det .sect:first-child { margin-top: 0; }
 
 .side-note { margin: 0 0 16px; padding: 12px 0; border-top: 1px solid var(--hair); display: grid; gap: 8px; justify-items: start; }
 .side-note .note { margin: 0; }
 .learn-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; }
+.learn-row > .btn, .learn-row > .acts { flex: none; }
 .learn-row .s { display: block; font-size: 11.5px; line-height: 16px; color: var(--ink2); }
 html[data-skin="gnome"] .learn-row .s { font-size: 13px; line-height: 18px; }
 .writeup { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 12px; }
@@ -737,8 +745,8 @@ select.field.sel { width: auto; max-width: 100%; height: 28px; text-overflow: el
 
 /* Its heading is first only in the panel that hides it, and follows the page's lead: it keeps its
    gap, as the Insights columns' headings do. */
-[data-region="ask-panel"] > .sh:first-child { margin-top: 28px; }
-html[data-skin="gnome"] [data-region="ask-panel"] > .sh:first-child { margin-top: 24px; }
+[data-region="ask-panel"] > .sh:first-child, [data-region="project-names"] > .sh:first-child { margin-top: 28px; }
+html[data-skin="gnome"] [data-region="ask-panel"] > .sh:first-child, html[data-skin="gnome"] [data-region="project-names"] > .sh:first-child { margin-top: 24px; }
 
 /* Ask about your meetings: the question on one line with its button; the answer reads as notes
    do. Each citation is a small button named by its moment ("12:43 Priya"): the line itself shows
@@ -921,6 +929,9 @@ html[data-skin="gnome"] .addform textarea.field { height: 36px; min-height: 36px
 .dict .u { text-align: right; color: var(--ink2); font-variant-numeric: tabular-nums; }
 .dict .icon-btn { width: 28px; height: 28px; }
 .dict.snips .row { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) 28px; align-items: start; }
+[data-region="project-list"]:not(:empty) + .grp, [data-region="snips"] > .grp { margin-top: 12px; }
+.dict.snips .icon-btn { margin-block: -4px; } /* in the middle of the first line */
+.dict.snips .row:has(select) { align-items: center; }
 .snips .x { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 4.6em; overflow: hidden; }
 
 /* ---------- Settings: one 620 pt form on K1 ---------- */
@@ -964,7 +975,7 @@ html[data-skin="gnome"] .addform textarea.field { height: 36px; min-height: 36px
 .mode .keyrow { display: flex; gap: 8px; align-items: center; }
 .mode .keyrow .field { width: 150px; }
 .mode .fr.wide { grid-template-columns: minmax(0, 1fr); row-gap: 8px; }
-.mode .fr.wide textarea.field { width: 100%; height: auto; min-height: 48px; }
+.mode .fr.wide textarea.field { width: 100%; height: auto; min-height: 48px; max-height: 300px; field-sizing: content; }
 .mode-sw { box-shadow: inset 0 1px 0 var(--hair); }
 .mode-sw + .fr { box-shadow: inset 0 1px 0 var(--hair); }
 .mode-sw summary { padding: 12px 16px; cursor: default; }
@@ -1036,7 +1047,11 @@ html[data-skin="mac"][data-side="open"]:not([data-shell="native"]) .sidebar {
   html[data-skin="gnome"] .page { padding: 8px 12px 24px; }
   html[data-skin="gnome"] .addform { grid-template-columns: minmax(0, 1fr); }
   html[data-skin="gnome"] .dict .row { grid-template-columns: minmax(0, 1fr) auto 28px; }
-  html[data-skin="gnome"] .dict .h { display: none; }
+  html[data-skin="gnome"] .dict .h, html[data-skin="gnome"] .dict .hdr > :nth-child(2) { display: none; }
+  html[data-skin="gnome"] .dict.snips .row { grid-template-columns: minmax(0, 1fr) 28px; row-gap: 6px; }
+  html[data-skin="gnome"] .dict.snips .row > :nth-child(2) { grid-area: 2 / 1 / auto / -1; }
+  html[data-skin="gnome"] .dict.snips .h { display: block; }
+  html[data-skin="gnome"] .dict.snips .icon-btn { grid-area: 1 / 2; }
 }
 html[data-skin="gnome"][data-side="open"] .sidebar { display: flex; position: fixed; inset: 0 auto 0 0; width: 280px; z-index: 20; background: var(--flat); box-shadow: 0 0 40px rgba(0, 0, 0, 0.35); }
 /* Phone width: the list alone; a row opens its own page, with Back. */
@@ -1049,7 +1064,13 @@ html[data-skin="gnome"][data-side="open"] .sidebar { display: flex; position: fi
   .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .addform { grid-template-columns: minmax(0, 1fr); }
   .dict .row { grid-template-columns: minmax(0, 1fr) auto 28px; }
-  .dict .h { display: none; }
+  /* A word without what it is heard as; a snippet or a project's folder with its text or choice
+     under it. */
+  .dict .h, .dict .hdr > :nth-child(2) { display: none; }
+  .dict.snips .row { grid-template-columns: minmax(0, 1fr) 28px; row-gap: 6px; }
+  .dict.snips .row > :nth-child(2) { grid-area: 2 / 1 / auto / -1; }
+  .dict.snips .h { display: block; }
+  .dict.snips .icon-btn { grid-area: 1 / 2; }
   .mtg { grid-template-columns: minmax(0, 1fr); }
 }
 
