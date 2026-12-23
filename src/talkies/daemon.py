@@ -1769,7 +1769,7 @@ class TalkiesService:
             "panel_key": self.panel.key if IS_MACOS else None,
             "agent_key": self.agent_letter() if IS_MACOS else None,
             # The dictation the pill offers to look over: its card is made ready (macos_look.py).
-            "look": self.look.offered,
+            "look": self.look.near,
             "meeting_detected": (
                 self.meeting_watcher.current.app if self.meeting_watcher.current else None
             ),

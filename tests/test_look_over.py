@@ -83,6 +83,18 @@ def test_a_long_hands_free_dictation_is_pasted_and_the_pill_offers_to_look_it_ov
     assert desk.opened == [done["transcript_id"]]
 
 
+def test_its_page_is_kept_ready_only_while_it_can_be_asked_for(desk, monkeypatch) -> None:
+    done = dictate(desk)
+    assert desk.status()["look"] == done["transcript_id"]
+    desk.look._until = 0.0  # the pill has gone
+    assert desk.status()["look"] is None
+    desk.config.behavior.look_over = "always"
+    waits = dictate(desk)
+    assert desk.status()["look"] == waits["transcript_id"]  # until it is pasted or left
+    desk.handle({"command": "look_leave"})
+    assert desk.status()["look"] is None
+
+
 @pytest.mark.parametrize(
     "how", [{"seconds": 40}, {"hands_free": False}], ids=["a short one", "with the key held"]
 )

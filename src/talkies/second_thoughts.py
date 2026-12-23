@@ -41,6 +41,7 @@ _PLACED = re.compile(
     rf"^(?:and |so |but |then |well )*(?:{_USE} )?(?P<new>[^,.;:!?…]+)", re.IGNORECASE
 )
 _INSTEAD = re.compile(rf"\b{_USE} (?P<new>[^,.;:!?…]+?),? instead\b(?! of)", re.IGNORECASE)
+_HEADING = re.compile(r"\s*(?:the|now|okay)\b[^,.;:!?…]*[.:]\s*$", re.IGNORECASE)  # "The ad."
 _CORRECTED = re.compile(
     rf"\s*(?:(?:actually|hmm|wait|no|sorry|okay|so)[, .…]+)+{_USE} (?P<new>[^,.;:!?…]+)",
     re.IGNORECASE,
@@ -110,6 +111,10 @@ def _spoken_of(old: str, before: str) -> str:
     head = telling[-1]
     stem = head[:-1] if len(head) > 4 and head.endswith("s") else head
     if re.search(rf"(?<![\w]){re.escape(stem)}\w{{0,2}}(?![\w])", folded) is None:
+        return ""
+    # "I stop for three days. Not one day, three": nobody had said one.
+    heard = set(_WORD.findall(folded))
+    if any(word in _COUNTED and word not in heard for word in telling[:-1]):
         return ""
     return old
 
@@ -196,7 +201,7 @@ def _beside(line: str, match: re.Match[str], following: str) -> str:
         new = _phrase(re.sub(r"^(?:and|so|but|then|well|no)\s+", "", said, flags=re.I))
         if new and not _CUE.search(clause):  # "So on second thought, not an index."
             return new
-    if re.fullmatch(r"[\s.!…]*", after) and following:
+    if re.fullmatch(r"[\s.!…]*", after) and following and not _HEADING.match(following):
         placed = _PLACED.match(following.strip())
         if placed and (new := _phrase(placed["new"])) and _names_a_thing(placed.group(), new):
             old = _telling(_phrase(match["old"]))

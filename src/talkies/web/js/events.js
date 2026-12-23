@@ -31,7 +31,7 @@ async function onClick(event) {
       await readOut(item);
       break;
     case "look-over":
-      if (item) await openLook(item.id);
+      if (item) await openLook(item.id, { copy: true });
       break;
     case "reconnect":
       await refreshAll();

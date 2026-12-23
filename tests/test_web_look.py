@@ -127,15 +127,14 @@ def test_escape_leaves_it_and_the_line_leads_to_the_change_of_mind(tmp_path: Pat
 def test_in_the_window_it_is_copied_and_the_sheet_closes(tmp_path: Path) -> None:
     seen = look(
         tmp_path,
-        """view.way = "copy";
-        await openLook(7);
+        """await openLook(7, { copy: true });
         const main = foot().split("|")[0];
         const open = lookOpen();
         await lookUse();
         return [main, open, lookOpen(), posts()];""",
         card=False,
     )
-    sent = {"transcript_id": 7, "stamp": "abc", "order": [[0], [1], [2]]}
+    sent = {"transcript_id": 7, "stamp": "abc", "order": [[0], [1], [2]], "copy": True}
     assert seen[:3] == ["Copy", True, False]
     assert sent in seen[3]
 

@@ -18,6 +18,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import time
 from collections.abc import Callable, Sequence
 from concurrent.futures import Future
 from typing import TYPE_CHECKING, Any
@@ -51,7 +52,8 @@ class LookOver:
     def __init__(self, service: TalkiesService) -> None:
         self._service = service
         self._from = Panel(service)  # the app it was opened over, and pasting there
-        self.offered: int | None = None  # the recording the pill offers now, or that waits
+        self.offered: int | None = None  # the last the pill offered, or that waits
+        self._until = 0.0  # when the offer is over (time.monotonic)
 
     # ---- after a dictation (finishing.py) --------------------------------------------------------
 
@@ -82,6 +84,7 @@ class LookOver:
         if not (self.shows and self.suits(run, words)):
             return {}
         self.offered = saved.transcript_id
+        self._until = time.monotonic() + OFFER_MS / 1000 + 1
         return {"second_action": "look_over", "auto_hide_ms": OFFER_MS}
 
     def held(
@@ -115,6 +118,14 @@ class LookOver:
             }
         )
         self.open()
+
+    @property
+    def near(self) -> int | None:
+        """The recording whose card may be asked for any moment, for the menu bar app to have its
+        page ready (macos_look.py). Polled: nothing here may take long."""
+
+        waits = self._held(self.offered) is not None
+        return self.offered if waits or time.monotonic() < self._until else None
 
     @property
     def shows(self) -> bool:
@@ -205,7 +216,7 @@ class LookOver:
         if request.get("copy") or way == "copy":
             self._from._copy(text, private)
             self._done(held)
-            if transcript_id == offered:  # from the card, which has gone
+            if transcript_id == offered and not request.get("copy"):  # the card, which has gone
                 typed = self._service._typed
                 there = typed is not None and typed.transcript_id == transcript_id
                 self._say("done", "Copied", THERE_TWICE if there else "Copied")

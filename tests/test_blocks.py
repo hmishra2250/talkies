@@ -96,3 +96,5 @@ def test_a_change_of_mind_is_told_in_the_words_of_both() -> None:
 def test_a_plain_no_or_not_is_no_change_of_mind() -> None:
     assert told("Don't touch the server. It should not be slow, and there is no rush.") == []
     assert told("Not once, because once happens all the time.") == []
+    assert told("If it hurts I stop for three days. Not one day, three.") == []
+    assert told("We need a senior person. So not a senior. The ad. Say the salary.") == []

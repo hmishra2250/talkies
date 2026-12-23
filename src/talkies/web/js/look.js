@@ -197,7 +197,7 @@ async function lookPlay() {
 async function lookUse() {
   const order = lookKept().map((row) => row.of);
   if (!order.length || L.busy) return;
-  const what = { transcript_id: L.view.id, stamp: L.view.stamp, order };
+  const what = { transcript_id: L.view.id, stamp: L.view.stamp, order, ...(L.view.way === "copy" && !lookView ? { copy: true } : {}) };
   stopAudio();
   if (lookShell({ look: "paste", ...what })) return;
   L.busy = true;
@@ -271,7 +271,8 @@ function lookShellHtml() {
   </div>`;
 }
 
-async function openLook(id) {
+// From History (``copy``) it is only copied: the window itself is in front, not the app.
+async function openLook(id, { copy = false } = {}) {
   L.asked += 1;
   const asked = L.asked;
   if (!lookOpen()) L.back = document.activeElement;
@@ -284,6 +285,7 @@ async function openLook(id) {
     return;
   }
   if (asked !== L.asked) return;
+  if (copy) Object.assign(view, { way: "copy", waits: false });
   Object.assign(L, { view, rows: view.blocks.map((_block, n) => ({ of: [n], out: false })), at: 0, before: [], busy: false });
   lookHost.innerHTML = lookShellHtml();
   lookHost.hidden = false;
