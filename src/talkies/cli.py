@@ -1349,7 +1349,8 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     outbound.guard()  # nothing connects off this computer unrecorded, from here on
     ending = args.command in {"stop", "cancel"}  # with nothing running, there is nothing to end
-    stop = None if ending or only_reads(args) else _first_run(args.command)
+    pausing = args.command in {"pause", "resume"}  # nor to pause
+    stop = None if ending or pausing or only_reads(args) else _first_run(args.command)
     if stop is not None:
         return stop
     if args.command == "setup":
@@ -1610,7 +1611,9 @@ def _pause(command: str) -> int:
     """`talkies pause` and `talkies resume`. Neither starts Talkies: there would be nothing
     to pause."""
 
-    response = send_request({"command": command}, autostart=False)
+    response = ask_running({"command": command})
+    if response.get("not_running"):
+        response["error"] = f"Talkies isn't running, so there is nothing to {command}."
     if not response.get("ok"):
         return print_response(response, quiet=False)
     recorded = clock_text(float(response.get("recorded") or 0.0))
