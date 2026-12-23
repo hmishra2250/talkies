@@ -725,8 +725,9 @@ ANSWERED_IN_TURN = CAPTURE_COMMANDS | {"pause", "resume", "shutdown"}
 AT_ONCE_SECONDS = 0.25
 REQUEST_SECONDS = 10.0  # for the rest of a request, there
 ANSWER_SECONDS = 60.0  # for an answer to be taken, there
-ANSWERS_AT_ONCE = 32  # how many threads: a script gone wild is told that Talkies is busy
-SHUTDOWN_SECONDS = 25.0  # how long shutdown waits for what is being done: `restart` gives it 30
+# How many are answered at once, and how many read: a script gone wild is told that Talkies is busy.
+# What is ANSWERED_IN_TURN never counts, nor does the wait for the text of a recording.
+ANSWERS_AT_ONCE = 32
 LAST_ANSWERS_SECONDS = 2.0  # what Talkies gives the answers under way as it ends
 BUSY = "Talkies is busy"
 UPDATE_HOLD_SECONDS = 60.0  # how long an installer's hold refuses new recordings, at most
@@ -8783,7 +8784,9 @@ class Daemon:
         self.hotkeys: HotkeyListener | None = None
         self.key_watch = KeyWatch(self._listening)
         self._failed_at: dict[str, float] = {}  # the loop's jobs that failed, when last logged
-        self._answering: set[threading.Thread] = set()  # only the loop's thread adds to it
+        # The threads that answer requests, and what each is at: "reading" the request,
+        # "answering" it, or "ending" a recording. Only the loop's thread adds to them.
+        self._answering: dict[threading.Thread, str] = {}
 
     def _listening(self) -> bool | None:
         """Whether the talk key is listened for; None when Settings has it off."""
@@ -9087,22 +9090,26 @@ class Daemon:
             LOG.warning("Client disconnected before sending a request: %s", exc)
             return {}
         answer: Any
-        begun = False
+        doing = "answering"
         if not whole:
+            doing = "reading"
 
             def answer(own: socket.socket) -> Any:
                 sent, whole = self._read_request(own, payload, REQUEST_SECONDS)
                 if not whole:
                     return {"ok": False, "error": "The request didn't come within its time"}
-                return self.service.begin(json.loads(sent.decode("utf-8")))
+                request = json.loads(sent.decode("utf-8"))
+                doing = "ending" if request.get("command") in ANSWERED_IN_TURN else "answering"
+                if not self._room_for(doing):
+                    return {"ok": False, "error": BUSY}
+                self._answering[threading.current_thread()] = doing
+                return self.service.begin(request)
 
         else:
             try:
                 request = json.loads(payload.decode("utf-8"))
                 if request.get("command") in ANSWERED_IN_TURN:
-                    done, begun = self.service.begin(request), True
-                    if request["command"] == "shutdown" and not done.get("shutdown"):
-                        done = functools.partial(self._shut_down, request)
+                    done, doing = self.service.begin(request), "ending"
                     answer = (lambda *_own: done()) if callable(done) else done
                 else:
 
@@ -9112,10 +9119,11 @@ class Daemon:
             except Exception as exc:
                 answer = {"ok": False, "error": f"Invalid request: {exc}"}
         if callable(answer):
-            if self._answer_apart(connection, answer, always=begun):
+            if self._room_for(doing) and self._answer_apart(connection, answer, doing):
                 return {}
-            # No thread for it. The words of a recording that has ended are waited for even so.
-            answer = self._waited_for(answer) if begun else {"ok": False, "error": BUSY}
+            # The words of a recording that has ended are waited for even without a thread.
+            ended = doing == "ending"
+            answer = self._waited_for(answer) if ended else {"ok": False, "error": BUSY}
         connection.settimeout(AT_ONCE_SECONDS)
         self._reply(connection, answer)
         return answer
@@ -9141,13 +9149,14 @@ class Daemon:
             payload += chunk
         return payload, True
 
-    def _answer_apart(self, connection: socket.socket, answer: Any, *, always: bool) -> bool:
-        """Have a thread wait for ``answer`` and send it. False if there can be none: too many
-        are at it (but for one that is ``always`` answered), or the computer has no more."""
+    def _room_for(self, doing: str) -> bool:
+        """Whether one more request can be read or answered; a recording can always be ended."""
 
-        if not always and len(self._answering) >= ANSWERS_AT_ONCE:
-            LOG.debug("Refused a request: %d are being answered", len(self._answering))
-            return False
+        return doing == "ending" or list(self._answering.values()).count(doing) < ANSWERS_AT_ONCE
+
+    def _answer_apart(self, connection: socket.socket, answer: Any, doing: str) -> bool:
+        """Have a thread wait for ``answer`` and send it. False if the computer has none."""
+
         try:
             own = connection.dup()  # the caller closes its own
         except OSError as exc:
@@ -9163,14 +9172,14 @@ class Daemon:
                 if response.get("shutdown"):
                     self.running = False
             finally:
-                self._answering.discard(threading.current_thread())
+                self._answering.pop(threading.current_thread(), None)
 
         thread = threading.Thread(target=later, name="talkies-reply", daemon=True)
-        self._answering.add(thread)
+        self._answering[thread] = doing
         try:
             thread.start()
         except RuntimeError as exc:
-            self._answering.discard(thread)
+            self._answering.pop(thread, None)
             own.close()
             LOG.warning("No thread for a request: %s", exc)
             return False
@@ -9186,16 +9195,6 @@ class Daemon:
             return answer() if callable(answer) else answer
         except Exception as exc:
             return {"ok": False, "error": f"Invalid request: {exc}"}
-
-    def _shut_down(self, request: dict[str, Any]) -> dict[str, Any]:
-        """Shutdown asked for while something is being done: once that is, or refused in the end."""
-
-        until = time.monotonic() + SHUTDOWN_SECONDS
-        while True:
-            answer = self.service.begin(request)
-            if answer.get("shutdown") or time.monotonic() >= until:
-                return answer
-            time.sleep(0.1)
 
     def _let_answers_go(self) -> None:
         """At the end, a moment for what is about to be answered. A model still at work is left:
