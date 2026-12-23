@@ -652,8 +652,9 @@ class Transcriber:
 
         self.load()
         assert self._model is not None
+        asked = (audio_path, language) if language else (audio_path,)
         try:
-            return self._transcribe(audio_path, language)
+            return self._transcribe(*asked)
         except Exception as exc:
             if self._device != "cuda" or not self._cpu_fallback:
                 raise TranscriptionError(f"Transcription failed: {exc}") from exc
@@ -662,7 +663,7 @@ class Transcriber:
             self.config = on_cpu(self.config)
             self.load()
             try:
-                return self._transcribe(audio_path, language)
+                return self._transcribe(*asked)
             except Exception as retry_exc:
                 raise TranscriptionError(f"Transcription failed: {retry_exc}") from retry_exc
 
@@ -702,7 +703,9 @@ class Transcriber:
                 for segment in heard
             ]
 
-    def _transcribe(self, audio_path: Path, language: str | None) -> tuple[str, dict[str, object]]:
+    def _transcribe(
+        self, audio_path: Path, language: str | None = None
+    ) -> tuple[str, dict[str, object]]:
         assert self._model is not None
         with self._inference_lock:
             return self._transcribe_locked(audio_path, language)

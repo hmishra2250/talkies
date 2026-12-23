@@ -564,6 +564,13 @@ cleanup_level = ""
 # The mode a dictation uses unless its shortcut, your pick or the app says another ([modes]).
 default_mode = "Everyday"
 
+# Modes: ways to dictate. Everyday is the settings above, Exact writes what you said, and Polished
+# has a model smooth it. A mode applies in its apps, and in its kinds of app: "messages", "email"
+# or "code" (terminals, code editors and coding agents). Add your own, one line each, such as:
+# "Client email" = {{ level = "polished", apps = ["Mail"], key = "Control+Alt+e" }}
+[modes]
+"Exact" = {{ kinds = ["code"] }}
+
 [window]
 # The colour behind the window: "rich" (the shoreline gradient), "subtle" or "off".
 background = "rich"
@@ -583,13 +590,6 @@ background = "rich"
 "Make it shorter" = "Make this shorter and clearer, keeping every fact."
 
 [transform_keys]
-
-# Modes: ways to dictate. Everyday is the settings above, Exact writes what you said, and Polished
-# has a model smooth it. A mode applies in its apps, and in its kinds of app: "messages", "email"
-# or "code" (terminals, code editors and coding agents). Add your own, one line each, such as:
-# "Client email" = {{ level = "polished", apps = ["Mail"], key = "Control+Alt+e" }}
-[modes]
-"Exact" = {{ kinds = ["code"] }}
 
 [styles]
 # How dictations read in each kind of app: "as-said", "formal", "casual" (no final full stop)

@@ -201,6 +201,17 @@ def test_a_transform_held_rewrites_what_the_mode_cleaned(talkies, monkeypatch) -
     assert _kept(talkies, done)["name"] == "Client email"
 
 
+def test_exact_still_presses_return_when_asked_at_the_end(talkies) -> None:
+    """A key press, not cleanup: as Settings has it."""
+
+    talkies.transcriber.transcribe = lambda _path: ("um git status press enter", {"model": "fake"})
+    assert _dictate(talkies, dictation_mode="Exact")["text"] == "um git status"
+    assert talkies.injector.submitted == 1
+    talkies.config.behavior.press_enter_command = False
+    done = _dictate(talkies, dictation_mode="Exact")
+    assert done["text"] == "um git status press enter" and talkies.injector.submitted == 1
+
+
 def test_exact_asks_no_model(talkies, monkeypatch) -> None:
     talkies.config.transforms = {"Slack": "Make it friendly"}
     talkies.config.behavior.cleanup_level = "polished"

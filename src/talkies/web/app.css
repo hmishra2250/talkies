@@ -897,9 +897,11 @@ html[data-skin="gnome"] .addform textarea.field { height: 36px; min-height: 36px
 
 /* Modes: a card for each, with what it does to one sentence */
 .mode-offer { margin-bottom: 20px; }
+.head + .mode-offer { margin: 20px 0 0; }
 .mode-n { margin-right: 8px; font-weight: var(--ui-strong) !important; display: inline !important; }
 .mode-b { display: inline-block; margin-right: 6px; padding: 0 7px; border-radius: 8px; font-size: 11px; line-height: 16px; background: var(--hover); color: var(--ink2); }
 .mode .fr .acts { margin: 0; flex-wrap: nowrap; }
+.mode .fr select[data-input="mode-app"] { width: 180px; }
 .mode-ex { margin: 0; padding: 10px 16px; display: grid; gap: 6px; box-shadow: inset 0 1px 0 var(--hair); }
 .mode-ex + .fr, .mode-ex + .form-state { box-shadow: inset 0 1px 0 var(--hair); }
 .mode-ex div { display: grid; grid-template-columns: 64px minmax(0, 1fr); column-gap: 12px; }
@@ -921,8 +923,8 @@ html[data-skin="gnome"] .addform textarea.field { height: 36px; min-height: 36px
 .mode > .form-state:not(:empty) { padding-bottom: 12px; margin-top: 0; }
 html[data-skin="gnome"] .mode-ex, html[data-skin="gnome"] .mode-sw summary, html[data-skin="gnome"] .mode > .form-state { padding-left: 12px; padding-right: 12px; }
 @media (max-width: 639px) {
-  .mode .fr { grid-template-columns: minmax(0, 1fr); row-gap: 8px; }
-  .mode .fr > .sw { justify-self: start; }
+  .mode .fr, .mode-offer .fr { grid-template-columns: minmax(0, 1fr); row-gap: 8px; }
+  .mode-sw .fr { grid-template-columns: minmax(0, 1fr) auto; }
 }
 html[data-skin="gnome"] .addform.xform textarea.field { min-height: 56px; }
 

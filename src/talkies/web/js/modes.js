@@ -134,7 +134,9 @@ function modeTaken(mode) {
 function modeOwnRows(mode, view) {
   const levels = MODE_LEVELS.map(([value, label]) => `<option value="${value}"${value === mode.level ? " selected" : ""}>${label}</option>`).join("");
   const settings = S.settings?.switches || {};
+  const order = (key) => SWITCHES.findIndex((spec) => spec[0] === key) + 1 || SWITCHES.length + 1; // as in Settings
   const switches = Object.keys(mode.switches)
+    .sort((a, b) => order(a) - order(b))
     // Reading the window is off in Settings: a mode can't turn it on.
     .filter((key) => key !== "context_awareness" || settings.context_awareness !== false)
     .map((key) => {
