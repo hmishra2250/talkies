@@ -172,3 +172,57 @@ def test_a_noun_is_no_mark_and_no_list(said: str) -> None:
 @pytest.mark.parametrize(("said", "written"), MARKS_WRITTEN.items())
 def test_a_mark_said_as_a_command_is_still_written(said: str, written: str) -> None:
     assert normalize_text(said, **EVERYDAY) == written
+
+
+# ---- a word said twice, in Hindi written in Roman letters ----------------------------------------
+
+DOUBLED_KEPT = (
+    "Har user ko do do licence dena hai.",
+    "Do do minute ka gap rakho between the retries.",
+    "Yaar kabhi kabhi the build fails without any reason.",
+    "Ek ek karke sab services restart karo.",
+    "Run the migrations ek ek karke, not in parallel.",
+    "Dheere dheere the queue drains, so don't restart the worker.",
+    "Woh baar baar wahi error deta hai.",
+    "Create alag alag tables for each tenant.",
+    "Thoda thoda karke migrate karo, ek saath nahi.",
+    "Jaldi jaldi review kar do, Priya is waiting.",
+    "Saath saath docs bhi update kar dena.",
+    "Kya kya change kiya in the last commit?",
+    "Please check kaun kaun se tests fail ho rahe hain.",
+    "Jo jo log aa rahe hain unko mail bhejo.",
+    "Chhota chhota kaam pehle khatam karo.",
+    "Bade bade files ko ignore karo.",
+    "Maine abhi abhi deploy kiya hai.",
+    "Woh ghar ghar jaake bolta hai.",
+    "Roz roz yahi problem hoti hai.",
+    "Kahin kahin purana naam reh gaya hai.",
+    "Sab log apna apna laptop le aana.",
+    "Haan haan, main kar dunga.",
+    "Nahi nahi, don't delete the staging DB.",
+    "Are are, yeh kya ho gaya?",
+    "Bhai log log in nahi kar pa rahe.",
+    "Teen teen baar try karo, phir batao.",
+    "Woh so so hai, ha ha, theek hai.",
+    # And in English, to say it louder.
+    "It has been a long long time, and it's much much better now.",
+)
+DOUBLED_TIDIED = {
+    "Can you do do the review today?": "Can you do the review today?",
+    "The tests are are green.": "The tests are green.",
+    "Do do it again.": "Do it again.",
+    "Open the the file.": "Open the file.",
+    "Kal the the build fail ho gaya.": "Kal the build fail ho gaya.",
+    "Check the log log file.": "Check the log file.",
+    "The bar bar is hidden.": "The bar is hidden.",
+}
+
+
+@pytest.mark.parametrize("said", DOUBLED_KEPT)
+def test_a_word_doubled_on_purpose_stays_doubled(said: str) -> None:
+    assert normalize_text(said, **EVERYDAY) == said
+
+
+@pytest.mark.parametrize(("said", "written"), DOUBLED_TIDIED.items())
+def test_a_stumble_in_an_english_sentence_is_said_once(said: str, written: str) -> None:
+    assert normalize_text(said, **EVERYDAY) == written
