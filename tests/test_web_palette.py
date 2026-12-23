@@ -431,7 +431,7 @@ globalThis.settingRows = () => [
   { id: "background", title: "Background", detail: "Behind the pages", paneName: "General" },
 ];
 globalThis.keyName = (key) => key.toUpperCase();
-globalThis.itemCommands = () => [{ action: "edit", key: "f" }];
+globalThis.itemCommands = () => [{ action: "edit", name: "Fix a word", key: "f" }];
 S.page = "history";
 S.hist.items = [{ id: 7, mode: "dictation", status: "pasted", text: "hello", metadata: {} }];
 S.sel = 7;
@@ -441,10 +441,12 @@ const row = PALETTE.rows().find((one) => one.id === "setting background");
 PALETTE.take(row);
 mod("k");
 typed("fix a word");
-return { shown, detail: row.detail, keys: PALETTE.lit().keys };
+const inList = Object.fromEntries(sheetGroups())["In a list"].map(([name]) => name);
+return { shown, detail: row.detail, keys: PALETTE.lit().keys, inList };
 """,
     )
     assert isinstance(result, dict)
     assert result["shown"] == ["background"]
     assert result["detail"] == "Settings, General"
     assert ">F<" in result["keys"]
+    assert result["inList"] == ["Up and down", "Fix a word"]

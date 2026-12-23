@@ -342,6 +342,13 @@ async function learn() {
 
 /* ---------- the sheet of keys (?) ---------- */
 
+// What a list's keys do to the item one is on, as the list itself has them (item.js).
+function listKeys() {
+  if (typeof itemCommands !== "function") return [["Open", caps(["↩"], true)]];
+  const any = { id: 0, mode: "dictation", status: "pasted", text: "words", audio_path: "a recording", metadata: {} };
+  return itemCommands(any).filter((one) => one.key).map((one) => [one.name, caps([keyName(one.key)], true)]);
+}
+
 // The keys of the table, in the order they are learnt, and those that only the service or one
 // list listens for.
 function sheetGroups() {
@@ -361,7 +368,7 @@ function sheetGroups() {
     ]],
     ["In this window", [...first, ...here.filter((command) => !first.includes(command))].map(row)],
     ["Pages", all.filter((command) => command.page && usableKeys(command).length).map(row)],
-    ["In a list", [["Up and down", caps(["↑", "↓"], true)], ["Open", caps(["↩"], true)]]],
+    ["In a list", [["Up and down", caps(["↑", "↓"], true)], ...listKeys()]],
     ["While you fix a word", [["Save", caps([mac() ? "⌘" : "Ctrl", "↩"], true)], ["Leave it as it was", caps(["Escape"])]]],
   ].filter(([, rows]) => rows.length);
 }
