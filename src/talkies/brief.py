@@ -40,17 +40,19 @@ _ACTIONS = re.compile(
     r"(?:action (?:items?|points?|plan|list)|actions?|next (?:steps?|actions?)|follow[- ]?ups?"
     r"|to[- ]?dos?|tasks?|commitments?|assignments?|deliverables?)"
     rf"(?: (?:items?|actions?|tasks?|list|assigned|agreed|(?:we )?made))?{_WHOSE}"
+    r"|who does what"
 )
 # Those of other sections. Any other heading under decisions or to-dos is a topic or a person
 # among them: one too many is better than one lost.
 _OTHERS = re.compile(
     r"(?:(?:the|key|main|open|general|other|additional|further|important|unresolved|pending"
-    r"|outstanding|remaining|potential|possible|meeting|call|discussion|customer|more) )*"
+    r"|outstanding|remaining|potential|possible|meeting|call|discussion|customer|more"
+    r"|follow-?up) )*"
     r"(?:summary|overview|recap|tl;?dr|discussions?|topics?|points?|notes?|questions?|answers?"
     r"|risks?|concerns?|blockers?|issues?|problems?|background|context|agenda|attendees"
     r"|participants|highlights?|take-?aways?|feedback|strengths?|weaknesses|objections?|needs"
     r"|updates?|status|progress|conclusions?|insights?|themes?|observations?|quotes?"
-    r"|parking lot|ideas?|suggestions?|items?|information|details|transcript|appendix"
+    r"|parking lot|ideas?|suggestions?|items?|information|details|transcript|appendix|sentiment"
     r"|next (?:meeting|call)|decisions?)"
     r"(?: (?:asked|raised|discussed|covered|given|noted|notes?|points?|updates?|summary|needed"
     r"|pending|required|to (?:be )?(?:make|made|take|taken)))?(?: (?:on|about|of|for|from) .+)?"
@@ -76,14 +78,16 @@ _FOUND = (
 )
 _HOW = r"(?:explicitly|formally|clearly|specifically|actually|really|yet|so far)"
 _NOTHING = re.compile(
-    r"n/?a|nil"
+    r"n/?a|nil|no"
+    r"|(?:the \w+|we|they|there) (?:did|do|does|was|were|is|are)(?: not|n['’]t)(?: \w+)? any"
+    rf" {_THINGS}(?: (?:or|and) {_THINGS})*(?: {_FOUND})?"
     r"|(?:there (?:were|are|was|is) |(?:we|they|the \w+) (?:made|took|reached|had|recorded) )?"
     rf"(?:none|nothing|not|no {_THINGS}(?:(?: or | and |/|, )(?:no )?{_THINGS})*)"
     r"(?: (?:were|was|are|is|have|has|had|been|could be))*"
     rf"(?: {_HOW})*(?: {_FOUND}|(?: to (?:report|note|add|record)))?(?: {_HOW})*"
     r"(?: (?:in|during|at|from|on|for|as of) (?:(?:the|this|that|today['’]s|our) )?"
-    r"(?:meeting|call|transcript|session|discussion|conversation|recording|notes|time|point"
-    r"|now|today))?"
+    r"(?:(?:provided|given|whole|entire) )?(?:meeting|call|transcript|session|discussion"
+    r"|conversation|recording|notes|time|point|now|today))?"
     # "No decisions were made about the price": whatever follows, none was.
     rf"|no {_THINGS} (?:were|was|have been|has been)(?: {_HOW})* {_FOUND}"
     r"(?: (?!(?:and|but|so|until|unless|before|while)\b)[^\s,;.:–—]+)*"
@@ -234,8 +238,8 @@ def _items(summary: str) -> Iterator[tuple[int, str | None, str, bool | None]]:
     parents: list[tuple[int, str]] = []  # the bullets that name whose the ones under them are
     alone: tuple[int, str] | None = None  # a bold line with nothing under it so far
     columns: list[str] = []  # of the table being read
-    in_bullet = False
-    within = -1  # how far in the bullet is that the section is under, if it is
+    in_bullet = listed = False  # the last item was in one; the section's heading is
+    within = -1  # how far in that heading is, if the section is the bullets under it
 
     def item(text: str, done: bool | None) -> tuple[str | None, str]:
         found = kind
@@ -262,9 +266,13 @@ def _items(summary: str) -> Iterator[tuple[int, str | None, str, bool | None]]:
         box = _CHECKBOX.match(text)
         if box:
             done, text = box.group(1) in {"x", "X"}, box.group(2)
+        row = bullet is None and "|" in line and (columns or _TABLE_RULE.fullmatch(follows))
         heading = None
-        if box is None:
-            heading = _listed_heading(line, text, follows) if bullet else _heading(line)
+        numbered = line.strip()[0].isdigit()
+        if bullet and box is None and (kind is None or listed or numbered):
+            heading = _listed_heading(line, text, follows)
+        elif not (bullet or box or row):
+            heading = _heading(line)
         if heading is not None and _is_nothing(heading[0]) and number < len(lines):
             alone, empty = None, False
             continue
@@ -280,7 +288,7 @@ def _items(summary: str) -> Iterator[tuple[int, str | None, str, bool | None]]:
             ends = depth <= level and depth < 7 and not empty
             if named or kind is None or (ends and kind != "actions"):
                 kind, level, block = None if named == "others" else named, depth, number + 1
-                empty, checklist = True, label == CHECKLIST
+                empty, listed, checklist = True, bullet is not None, label == CHECKLIST
                 whose = re.fullmatch(r"(\w+)['’]s .+|.+? for (.+)", label)
                 name = (whose[1] or whose[2]) if whose else ""
                 owners = [(0, name)] if _is_name(name) else []
@@ -310,7 +318,7 @@ def _items(summary: str) -> Iterator[tuple[int, str | None, str, bool | None]]:
             continue  # a sentence in another section, or more of the bullet above
         else:
             in_bullet, parents = False, []
-        if bullet is None and "|" in line and (columns or _TABLE_RULE.fullmatch(follows)):
+        if row:
             if not columns:
                 columns = [cell.casefold() for cell in _cells(line)]
                 continue

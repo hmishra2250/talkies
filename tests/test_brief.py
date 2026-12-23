@@ -180,7 +180,8 @@ def test_headings_of_decisions(heading: str) -> None:
     "heading",
     ["## Tasks", "**Next steps & owners**", "**3. Action items**", "3. Action items", "**To do:**"]
     + ["**Action items (open)**", "**Commitments** we made", "Agreed next steps:", "## Action plan"]
-    + ["**Next steps for the team**", "**Follow-up actions**", "**Risks and next steps**"],
+    + ["**Next steps for the team**", "**Follow-up actions**", "**Risks and next steps**"]
+    + ["**Who does what**", "**Next steps (by owner)**"],
 )
 def test_headings_of_to_dos(heading: str) -> None:
     for bullet in ("- ", "- [ ] ", "- [] ", "[ ] "):
@@ -193,7 +194,7 @@ def test_headings_of_to_dos(heading: str) -> None:
     ["## Summary", "**Discussion**", "**Open questions**", "**Risks & blockers**", "Notes:"]
     + ["**Open questions:** who pays?", "4. **Discussion**", "**Questions for Ana**", NEXT_WRITE_UP]
     + ["## Budget review", "# Cloud", "**Open decisions**", "**Decisions needed**"]
-    + ["**Previous action items**", "**Undecided**", "**Key discussion points**"],
+    + ["**Previous action items**", "**Undecided**", "**Follow-up questions**"],
 )
 def test_a_section_of_its_own_ends_the_one_before(heading: str) -> None:
     after = f"\n\n{heading}\n- The second region is slow\n\nIt costs too much.\n"
@@ -238,6 +239,8 @@ def test_sections_that_are_bullets_themselves() -> None:
     assert (decisions(summary), actions(summary)) == (["Stop it"], ["Ben: tell them"])
     topic = "**Cloud**\n- Costs rose\n- **Decisions:**\n  - Stop it\n- Latency is fine\n"
     assert decisions(topic) == ["Stop it"]
+    inside = "**Next steps**\n- **Tasks:**\n  - Ben: go\n- **Updates:**\n  - Cy: ask\n- Ana: dig\n"
+    assert actions(inside) == ["Ben: go", "Cy: ask", "Ana: dig"]
 
 
 OWNED = [
@@ -286,15 +289,15 @@ def test_whose_it_is_is_said_once() -> None:
 def test_a_table_of_to_dos() -> None:
     summary = (
         "**Action items**\n\n| Owner | Task | By | Status |\n|---|---|---|---|\r\n"
-        "| You | send the quote | Wed | Open |\r\n| – | book a room | – | Done |\n"
+        "| You | send: the quote | Wed | Open |\r\n| – | book a room | – | Done |\n"
         "| None | None | – | |\n\nBen will also call.\n"
     )
     assert brief.sections(summary)["actions"] == [
-        ("You: send the quote, by Wed", False),
+        ("You: send: the quote, by Wed", False),
         ("book a room", True),
         ("Ben will also call.", False),
     ]
-    assert brief.tick(summary, "You: send the quote, by Wed") == summary.replace(
+    assert brief.tick(summary, "You: send: the quote, by Wed") == summary.replace(
         "| You", "| [x] You"
     )
     assert brief.sections(brief.tick(summary, "book a room", False) or "")["actions"][1] == (
@@ -355,7 +358,8 @@ def test_decisions_and_to_dos_under_one_heading() -> None:
     + ["No decisions or action items were recorded.", "There were no decisions.", "Ben: none"]
     + ["None explicitly stated in the transcript.", "No decisions were made about the price."]
     + ["No action items yet", "Not discussed", "None (a status call)", "No further action needed"]
-    + ["No decisions were made. It was a status call.", "Nothing to report.", "**None**"],
+    + ["No decisions were made. It was a status call.", "Nothing to report.", "**None**"]
+    + ["The team did not make any decisions.", "None identified in the provided transcript."],
 )
 def test_nothing_is_never_an_item(nothing: str) -> None:
     for heading in ("**Decisions**", "## Action items"):
