@@ -15,8 +15,13 @@ of seconds (a headset connecting stops both for a moment); the microphone alone 
 wait. While the call's sound still plays, the call goes on, muted.
 
 What the recording hears wins over any title: while its call side carries sound and the app
-plays, the call goes on. A title can go while a screen is shared, or another tab is in front.
-Stopping too late costs some silence, stopping too early costs words for good.
+plays, the call goes on. A title can go while a screen is shared. Stopping too late costs some
+silence, stopping too early costs words for good.
+
+Not so in a browser, whose sound can be another tab's: going on would record the user's video.
+Browsers keep the microphone while a page is muted (Chromium, and Firefox by its own defaults;
+only a page that stops the track lets go), so one that let go has most probably left. Its sound
+carries the call for a few minutes after a title or the page last showed it, no longer.
 
 Nothing here reads more than detection does: window titles of the call's own app, whether it
 plays or records, and whether the recording Talkies is making has sound in it, never what.
@@ -47,8 +52,8 @@ CLOSED, LEFT, WINDOW, SOUND, MICROPHONE = "closed", "left", "window", "sound", "
 # before it stops counting, and with nothing recorded, seconds it counts at all.
 QUIET_SECONDS = {"browser": 60.0, "app": 120.0}
 UNHEARD_SECONDS = {"browser": 120.0, "app": 1800.0}
-# Chromium's streams have no names, so one that played during the call can be another tab's:
-# unheard, it counts this long after a window last showed the call.
+# A browser's sound can be another tab's, so without the microphone it counts only this long
+# after a window or the page last showed the call, heard or not.
 UNSEEN_SECONDS = 300.0
 
 # Whether the recording hears the call: digital silence for this long is quiet (as live.py has
@@ -172,8 +177,12 @@ class CallSigns:
         if not view.alive or view.page in ("prejoin", "ended"):
             return False
         if view.page == "active":
+            self._title_seen = now
             return True
         if not view.playing:
+            return False
+        browser = call.app_id in meetings.BROWSERS
+        if browser and now - self._title_seen > UNSEEN_SECONDS:
             return False
         quiet = self.quiet() if self.quiet is not None else None
         if quiet is False:  # heard: before any title, which may be gone while the call goes on
@@ -181,15 +190,14 @@ class CallSigns:
             return True
         if view.window is False and self._window_seen:
             return False
-        kind = "browser" if call.app_id in meetings.BROWSERS else "app"
-        if kind == "browser" and (IS_MACOS or now - self._title_seen > UNSEEN_SECONDS):
-            # On a Mac every tab plays through one process: another tab would keep it going.
-            # There the page itself says whether the call is on.
+        if browser and IS_MACOS:
+            # Every tab plays through one process there, and the page itself says whether the
+            # call is on: unheard, its sound says nothing.
             return False
         if self._quiet_since is None:
             self._quiet_since = now
         limits = UNHEARD_SECONDS if quiet is None else QUIET_SECONDS
-        return now - self._quiet_since < limits[kind]
+        return now - self._quiet_since < limits["browser" if browser else "app"]
 
     def _heard(self) -> bool:
         return self.quiet is not None and self.quiet() is False

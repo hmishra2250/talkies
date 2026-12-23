@@ -67,6 +67,7 @@ const S = {
   askMtg: { question: "", phase: "", result: null, error: "" },
   askWith: "claude",
   // A meeting's chat: the one on screen (chatPanel), its thread, and what is being asked.
+  pausing: false, // Pause or Resume was pressed and hasn't answered yet
   chat: { key: "", target: null, loaded: false, thread: null, busy: false, model: null, consent: "", history_note: "", unavailable: "", private: false, draft: "", since: 0, pendingConsent: null, confirmClear: false, error: "" },
   chatTarget: null, // { transcript_id } or { started_at }: the meeting whose chat the page shows
   notesModel: undefined, // the model that writes up meetings: null when none is running
@@ -87,8 +88,10 @@ const S = {
   updateSig: "",
   updateAsked: null, // when the menu last asked to check: Settings scrolls to the answer
   updateScroll: 0, // until when it does (Date.now), while the groups above still load
+  group: "", // the group of Settings a link asked for, until Settings has loaded
   speech: null, // Settings' language, speech model and microphone choices (/api/speech)
   speechPending: null, // { key, value }: a choice that needs a download, waiting for a click
+  ownStyle: { app: "", style: "" }, // Style by app: the app and style chosen in its form
   // Rewrite by app: the app chosen and the instruction typed, kept across redraws of Settings;
   // editing names the app whose saved instruction is being changed.
   xform: { app: "", text: "", editing: "" },
@@ -141,6 +144,8 @@ function route() {
   mountPage();
   renderHeader();
   renderBanner(); // a call being on is said on every page but the Meetings page
+  if (S.page === "settings") showGroup();
+  else S.group = "";
   load(S.page);
 }
 
@@ -216,6 +221,10 @@ async function load(page, { fresh = false } = {}) {
   if (S.page === page) {
     updatePage();
     renderHeader();
-    if (page === "settings") showUpdates();
+    if (page === "settings") {
+      showUpdates();
+      showGroup(); // again, as the groups above it may have grown
+      S.group = "";
+    }
   }
 }

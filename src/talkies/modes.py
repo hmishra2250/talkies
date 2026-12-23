@@ -81,6 +81,9 @@ class Mode:
     level: str = "settings"
     switches: Mapping[str, bool] = field(default_factory=dict)  # MODE_SWITCHES, over the level's
     instruction: str = ""  # its own rewrite, by the model Settings edits text with
+    # What that writes, where the user chose: "edit" or "new". "": as the instruction reads, which
+    # is never saved, so that a better guess reaches everyone who hasn't chosen (transforms.guess).
+    writes: str = ""
     language: str = ""  # for a speech model that is told one (transcriber.in_language)
     apps: tuple[str, ...] = ()  # where it applies by itself, by name
     kinds: tuple[str, ...] = ()  # and by kind of app (KINDS)
@@ -112,6 +115,7 @@ class Mode:
         if self.instruction:
             # One rewrite at most: its own, not the app's in Settings nor Polished's.
             own.update(rewrite=(self.name, self.instruction), transforms={}, polish=False)
+            own["writes"] = self.writes
         return replace(profile, **own) if own else profile
 
     def parts(self, config: Any) -> dict[str, bool]:
@@ -132,6 +136,8 @@ class Mode:
             said["level"] = self.level
             said.update({key: self.switches[key] for key in MODE_SWITCHES if key in self.switches})
             said.update({key: value for key in MODE_TEXTS if (value := getattr(self, key))})
+            if self.writes and self.instruction:
+                said["writes"] = self.writes
         elif self.key:
             said["key"] = self.key
         if self.apps:
@@ -238,8 +244,9 @@ def kept(chosen: Chosen | None) -> dict[str, Any]:
         return {}
     mode = chosen.mode
     # What it was, so that it can be used again once the user has removed it. Not its
-    # instruction, which may be long: the rewrite's own record has that (daemon._rewrite_for_app).
-    left_out = _WHERE | {"instruction"}
+    # instruction, which may be long, nor what it writes: the rewrite's own record has those
+    # (daemon._rewrite_for_app).
+    left_out = _WHERE | {"instruction", "writes"}
     said = {} if mode.built_in else {k: v for k, v in mode.table().items() if k not in left_out}
     return {"dictation_mode": {"name": mode.name, "why": chosen.why, **said}}
 
@@ -298,6 +305,7 @@ def from_table(name: str, table: Mapping[str, Any]) -> Mode:
         level=level if level in MODE_CHOICES["level"] else "settings",
         switches={k: table[k] for k in MODE_SWITCHES if isinstance(table.get(k), bool)},
         instruction=_lines(table.get("instruction")),
+        writes=writes if (writes := table.get("writes")) in MODE_CHOICES["writes"] else "",
         language=_language(table.get("language")) or "",
         **where,
     )
@@ -313,6 +321,8 @@ def trouble(name: str, table: Mapping[str, Any]) -> str:
     said = []
     if (level := table.get("level", "settings")) not in MODE_CHOICES["level"]:
         said.append(f"There is no cleanup level called {level}, so it cleans as in Settings.")
+    if (writes := table.get("writes") or "") not in ("", *MODE_CHOICES["writes"]):
+        said.append(f"What it writes is edit or new, not {writes}, so the instruction decides.")
     if (size := len(_lines(table.get("instruction")))) > MAX_INSTRUCTION_CHARS:
         said.append(
             f"Its rewrite is {size:,} characters and the most is {MAX_INSTRUCTION_CHARS:,}, so "
@@ -403,6 +413,8 @@ def _checked(fields: Mapping[str, Any], before: Mode) -> dict[str, Any]:
                 switches[key] = value
             else:
                 raise ValueError("A switch is true or false")
+        elif key == "writes" and not value:
+            out[key] = ""  # back to the guess
         elif key in MODE_CHOICES:
             if value not in MODE_CHOICES[key]:
                 raise ValueError(f"{key}: one of " + ", ".join(MODE_CHOICES[key]))

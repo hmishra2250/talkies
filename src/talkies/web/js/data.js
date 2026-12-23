@@ -37,7 +37,7 @@ async function loadHealth() {
   noteUpdate(S.service?.update);
   const download = S.service?.model_download;
   const sig = JSON.stringify([
-    S.offline, S.service?.state, S.service?.mode, S.service?.busy, S.service?.permissions, S.service?.screen_recording,
+    S.offline, S.service?.state, S.service?.mode, S.service?.paused, S.service?.busy, S.service?.permissions, S.service?.screen_recording,
     S.service?.model_ready, S.service?.model_upgrade, download?.state, download?.done, download?.error,
   ]);
   if (sig !== S.serviceSig) {

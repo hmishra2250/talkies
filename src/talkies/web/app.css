@@ -805,10 +805,14 @@ html[data-skin="gnome"] .mtg > div > .sh:first-child, html[data-skin="gnome"] [d
   .ln.v4 .who { color: #8fb8f0; }
   .ln.v5 .who { color: #d8cc5c; }
 }
+/* Where the recording was paused, between the lines said before it and after. */
+.ln-gap { margin: 2px 0; display: flex; align-items: center; gap: 10px; font-size: 12px; line-height: 16px; color: var(--ink2); }
+.ln-gap::before, .ln-gap::after { content: ""; flex: 1; height: 1px; background: var(--hair); }
 .det .lines { max-height: none; overflow: visible; margin: 12px 0 16px; }
 .det .ln { grid-template-columns: 84px minmax(0, 1fr); }
 .clock { display: inline-flex; align-items: center; color: var(--ink2); font-variant-numeric: tabular-nums; }
 .live-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--aqua); display: inline-block; margin-right: 8px; }
+.live-dot.off { background: transparent; box-shadow: inset 0 0 0 1.5px var(--ink2); }
 .speakers { margin: 0 0 16px; display: grid; gap: 6px; }
 .speakers .vrow { grid-template-columns: 84px minmax(70px, auto) minmax(120px, 200px); align-items: center; margin: 0; }
 .speakers .vrow .who { padding-top: 0; }
@@ -927,8 +931,12 @@ html[data-skin="gnome"] .addform textarea.field { height: 36px; min-height: 36px
 .talk-key select.field { flex: 0 1 200px; }
 /* Rewrite by app: the add or edit form is the group's last row, on the rows' inner keyline. */
 .grp > .xform { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto; }
-.grp > .fr + .xform { box-shadow: inset 0 1px 0 var(--hair); }
-.xform select.pop { width: 100%; max-width: none; }
+.grp > .fr + .xform, .grp > .fr + .styleform { box-shadow: inset 0 1px 0 var(--hair); }
+.xform select.pop, .styleform select.pop { width: 100%; max-width: none; }
+/* Style by app: an app of its own, with a choice as wide as the kinds' and a way to remove it. */
+.own-style b { overflow-wrap: anywhere; }
+.own-style .acts { margin: 0; flex-wrap: nowrap; }
+@media (max-width: 639px) { .fr.own-style { grid-template-columns: minmax(0, 1fr); row-gap: 8px; } }
 /* Transforms: name and shortcut side by side, the instruction under them, full width. */
 .grp > .txform { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 .txform .wide, .txform > .acts { grid-column: 1 / -1; }

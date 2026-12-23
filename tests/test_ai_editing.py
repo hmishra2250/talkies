@@ -118,7 +118,8 @@ def test_settings_offer_each_installed_cli_and_say_what_it_sends() -> None:
     for choice, company in ((claude, "Anthropic"), (codex, "OpenAI")):
         consent = choice["consent"]
         assert f"sent to {company}" in consent
-        for what in ("Command Mode", "transform", "rewrite", "Polished", "History", "no audio"):
+        assert "apps you set a rewrite for" in consent
+        for what in ("Command Mode", "transform", "in a mode", "Polished", "History", "no audio"):
             assert what in consent
     # Codex's caveat, as when it writes up meetings: a tool it doesn't know could act first.
     assert "a new one could act on this computer first" in codex["consent"]
@@ -325,6 +326,23 @@ def test_a_transform_of_the_selection_asks_with_its_instruction(
     metadata = json.loads(row["metadata_json"])
     assert row["mode"] == "command" and row["app_name"] == "Mail"
     assert metadata["transform_name"] == "Make it formal" and metadata["selection_chars"] == 15
+    assert "guessed" not in metadata  # checked against the selection
+
+
+@pytest.mark.parametrize("check", [True, False])
+def test_a_transform_that_writes_something_new_is_recorded_as_unchecked(
+    tmp_path: Path, monkeypatch, check: bool
+) -> None:
+    instance = service(tmp_path, monkeypatch)
+    instance.config.behavior.check_edits = check
+    instance.config.named_transforms["Reply"] = "Write a reply to this."
+    _local(monkeypatch, "Thanks, Tuesday works for me.")
+    instance.injector.copy_selection = lambda: "can we meet on tuesday"
+    done = instance.handle({"command": "transform", "name": "Reply"})
+    assert done["ok"] and done["text"] == "Thanks, Tuesday works for me."
+    metadata = json.loads(instance.store.get(done["transcript_id"])["metadata_json"])
+    # With the check off there is no guess that turned it off.
+    assert metadata.get("guessed") == ("new" if check else None)
 
 
 def test_a_selection_changed_meanwhile_is_not_replaced(tmp_path: Path, monkeypatch) -> None:
@@ -756,6 +774,8 @@ def test_the_daemon_turns_shortcut_actions_into_requests(tmp_path: Path, monkeyp
             handled.set()
             return {"ok": True}
 
+        begin = handle
+
     made: list = []
 
     class Listener:
@@ -912,7 +932,7 @@ def test_a_refused_hold_leaves_the_running_recording_alone(tmp_path: Path, monke
     class Service:
         config = Config()
 
-        def handle(self, request):
+        def begin(self, request):
             return {"ok": False, "error": "A meeting is recording"}
 
     made: list = []
@@ -941,7 +961,7 @@ def test_a_refused_hold_leaves_the_running_recording_alone(tmp_path: Path, monke
     assert released == []
     # Start and release (or Esc) queued together: the refused start still sends nothing more.
     sent: list[dict] = []
-    instance.service.handle = lambda request: (sent.append(request), {"ok": False})[1]
+    instance.service.begin = lambda request: (sent.append(request), {"ok": False})[1]
     for batch in (["transform_start:Fix grammar", "transform_stop:Fix grammar"],
                   ["transform_start:Fix grammar", "transform_cancel:Fix grammar"]):  # fmt: skip
         sent.clear()
@@ -963,6 +983,8 @@ def test_pill_buttons_other_than_cancel_run_off_the_pills_thread(monkeypatch) ->
             if request["command"] == "stop":
                 done.set()
             return {"ok": True}
+
+        begin = handle
 
     instance = daemon.Daemon.__new__(daemon.Daemon)
     instance.service = Service()
@@ -1221,6 +1243,7 @@ def test_the_key_listener_says_why_when_xinput_stops(tmp_path: Path, caplog) -> 
     script.chmod(0o755)
     listener = hotkeys.XInputHotkeyListener(lambda _a: None, hold_key="Alt_R",
                                             xinput_command=(str(script),))  # fmt: skip
+    listener.trouble = lambda _words: listener.stop()  # else it would try again
     with caplog.at_level("WARNING"):
         listener.run_forever()
     said = " ".join(record.getMessage() for record in caplog.records)

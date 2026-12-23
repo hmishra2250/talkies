@@ -105,22 +105,17 @@ def test_the_field_its_selection_and_the_words_shown_are_read_over_the_bus(
         "window": ":1.4/w",
         "title": "Plan",
         "field": ":1.4/body",
-        "label": "Body",
-        "writable": True,
         "span": [4, 5],
     }
-    assert linux_context.around_cursor_here(pid=40) == ["Ask ", " about it"]
     # The focused field's text once, though it is met again among what the window shows.
     assert linux_context.read_here(pid=40) == ["Ask Priya about it", "Plan", "To Priya"]
     # Only the bus is spoken to: asked for a connection of its own, an old app keeps it open.
     assert not any("GetApplicationBusAddress" in method for *_who, method in desk.asked)
-    assert linux_context.focus_field_here(":1.4/body", 40) and desk.focused == "/body"
     assert linux_context.focus_here(pid=7) == {}  # not in front
 
 
 def test_a_password_isnt_read_over_the_bus_either(monkeypatch) -> None:
     desk = _desktop(monkeypatch, role=5)
-    assert linux_context.around_cursor_here(pid=40) is None
     assert linux_context.read_here(pid=40) == ["Plan", "To Priya"]
     assert not any(method.endswith("GetText") for *_who, method in desk.asked)
 

@@ -5,6 +5,7 @@
 async function onClick(event) {
   const link = event.target.closest("[data-page-link]");
   if (link) {
+    S.group = link.dataset.group || "";
     go(link.dataset.pageLink);
     return;
   }
@@ -73,6 +74,12 @@ async function onClick(event) {
       break;
     case "note-stop":
       await noteCommand("stop");
+      break;
+    case "rec-pause":
+      await pauseCommand("pause");
+      break;
+    case "rec-resume":
+      await pauseCommand("resume");
       break;
     case "mtg-stop":
       // Save the last keystrokes before the meeting stops, not 600 ms after.
@@ -355,6 +362,12 @@ async function onClick(event) {
     case "mode-open":
       openMode(target.dataset.name);
       break;
+    case "mode-show":
+      showMode(target.dataset.name);
+      break;
+    case "mode-guess":
+      await changeMode({ name: target.dataset.name, fields: { writes: null } });
+      break;
     case "mode-next":
       await nextMode(target.dataset.name);
       break;
@@ -509,6 +522,9 @@ async function onClick(event) {
       if (S.template === target.dataset.id) S.template = "general";
       break;
     }
+    case "style-remove":
+      await saveAppStyle(target.dataset.app, null, `${target.dataset.app} reads like other apps of its kind`);
+      break;
     case "xform-edit":
       S.xform = { app: target.dataset.app, text: savedInstruction(target.dataset.app), editing: target.dataset.app };
       updatePage();
@@ -696,6 +712,14 @@ function onChange(event) {
     chooseFolder(event.target, [...S.multi]);
     return;
   }
+  if (event.target.dataset.input === "style-app") {
+    S.ownStyle.app = event.target.value;
+    return;
+  }
+  if (event.target.dataset.input === "style-new") {
+    S.ownStyle.style = event.target.value;
+    return;
+  }
   if (event.target.dataset.input === "xform-app") {
     S.xform.app = event.target.value;
     return;
@@ -782,6 +806,14 @@ async function onSubmit(event) {
     };
     if (S.tpl.editing) body.id = S.tpl.editing;
     await changeTemplate(body, (made) => (S.tpl.editing ? `Saved ${made.label}` : `Added ${made.label}: choose it when you write up a meeting`));
+    return;
+  }
+  const ownStyle = event.target.closest('[data-form="style"]');
+  if (ownStyle) {
+    event.preventDefault();
+    const data = new FormData(ownStyle);
+    const app = String(data.get("app") || "");
+    if (app) await saveAppStyle(app, String(data.get("style") || ""), `${app} has its own style`);
     return;
   }
   const rewrite = event.target.closest('[data-form="xform"]');

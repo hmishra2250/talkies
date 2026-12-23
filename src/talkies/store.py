@@ -497,6 +497,8 @@ class TranscriptStore:
     # What Ask may read: meetings that hold text, never a private or discarded one.
     _ASKABLE = f"mode = 'meeting' AND {_NOT_DISCARDED} AND {_NOT_PRIVATE} AND trim(text) != ''"
 
+    _ASK_BATCH = 20
+
     def askable_texts(self, *, originals: bool = False) -> Iterator[tuple[int, str, str]]:
         """Every meeting Ask may read, newest first: its id, its text as search compares it
         (fold.py) with its title and the names of its voices, and with ``originals`` its text
@@ -520,13 +522,31 @@ class TranscriptStore:
                 if self._has_column(connection, "search_text")
                 else "talkies_fold(text, raw_text)"
             )
-            for meeting_id, said, title_, names_, text in connection.execute(
-                f"""SELECT id, {folded}, {title}, {names}, {"text" if originals else "''"}
-                    FROM transcripts WHERE {self._ASKABLE}
-                    ORDER BY julianday(created_at) DESC, id DESC"""
-            ):
-                about = fold(f"{title_ or ''} {names_ or ''}").strip()
-                yield meeting_id, f"{about}\n{said}" if about else said, text
+            newest_first = [
+                meeting_id
+                for (meeting_id,) in connection.execute(
+                    f"SELECT id FROM transcripts WHERE {self._ASKABLE} "
+                    "ORDER BY julianday(created_at) DESC, id DESC"
+                )
+            ]
+            # A few at a time, each read whole before any is looked in: while a query is open, a
+            # dictation can't be saved, and after five seconds of that its save fails.
+            for first in range(0, len(newest_first), self._ASK_BATCH):
+                ids = newest_first[first : first + self._ASK_BATCH]
+                rows = {
+                    row[0]: row[1:]
+                    for row in connection.execute(
+                        f"""SELECT id, {folded}, {title}, {names}, {"text" if originals else "''"}
+                            FROM transcripts
+                            WHERE id IN ({", ".join("?" * len(ids))}) AND {self._ASKABLE}""",
+                        ids,
+                    ).fetchall()
+                }
+                for meeting_id in ids:
+                    if meeting_id in rows:
+                        said, title_, names_, text = rows[meeting_id]
+                        about = fold(f"{title_ or ''} {names_ or ''}").strip()
+                        yield meeting_id, f"{about}\n{said}" if about else said, text
 
     def askable(self, meeting_ids: list[int]) -> list[dict[str, object]]:
         """These meetings, in this order, leaving out any that Ask may no longer read."""
@@ -540,6 +560,8 @@ class TranscriptStore:
                     f"{self._select(connection)} WHERE id IN ({marks}) AND {self._ASKABLE}",
                     meeting_ids,
                 )
+                # Again as every other reader asks it: SQLite can't read all the JSON Python can.
+                if not is_private(dict(row))
             }
         return [rows[meeting_id] for meeting_id in meeting_ids if meeting_id in rows]
 
@@ -1136,6 +1158,8 @@ class TranscriptStore:
                 chat = str(kept.get("chat_thread") or "") if kept else ""
                 if chat and all(ch in "0123456789abcdef" for ch in chat):
                     metadata["chat_thread"] = chat  # its chat, to read on or clear
+                if kept and isinstance(kept.get("pauses"), list) and kept["pauses"]:
+                    metadata["pauses"] = kept["pauses"]
             recovered.append(
                 self.save(
                     mode=mode,
@@ -1338,7 +1362,7 @@ class TranscriptStore:
         }
 
     def dictated_apps(self, limit: int = 40) -> list[str]:
-        """The apps dictated into, the most used first: Settings offers them for Rewrite by app."""
+        """The apps dictated into, the most used first: Settings offers them by name."""
 
         with self._connect() as connection:
             rows = connection.execute(
@@ -1682,13 +1706,20 @@ def recording_sidecar(audio: Path) -> Path:
 
 
 def write_sidecar(
-    audio: Path, *, private: bool, notes: str, chat_thread: str | None = None
+    audio: Path,
+    *,
+    private: bool,
+    notes: str,
+    chat_thread: str | None = None,
+    pauses: list[dict[str, Any]] | None = None,
 ) -> None:
     path = recording_sidecar(audio)
     temporary = path.with_suffix(".json.tmp")
     kept: dict[str, Any] = {"private": private, "notes": notes}
     if chat_thread:
         kept["chat_thread"] = chat_thread
+    if pauses:
+        kept["pauses"] = pauses
     temporary.write_text(json.dumps(kept), encoding="utf-8")
     temporary.replace(path)  # whole or not at all: a half-written one would read as unknown
 
