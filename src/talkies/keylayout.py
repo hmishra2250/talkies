@@ -10,8 +10,9 @@ them under Command.
 The input source calls must run on a process's main thread (macOS ends a process that makes
 them elsewhere), and a process without an event loop keeps seeing the layout it started with.
 The daemon would break both rules, so a child process reads the layout: this module, run by
-name, answers in about 60 ms. A reading is taken in the background as a dictation starts, and
-used by the paste after it.
+name, answers in about 60 ms, and in several times that on a busy Mac. So it is read in the
+background, as a dictation starts and again as its key goes up, which the transcription hides;
+a paste hardly waits for it.
 
 Undo is stricter (``key_now``): it reads the layout at that moment, as the user may have
 switched since the last reading, and never guesses. A wrong key for paste types a letter or
@@ -39,6 +40,8 @@ LETTER_KEYS = range(51)  # the main block: every letter in every layout is on on
 FRESH_SECONDS = 60.0  # a dictation's reading serves its paste, the undo, the next few
 RECENT_SECONDS = 5.0  # don't read again in the background sooner than this
 READ_TIMEOUT_SECONDS = 1.5
+# A paste or copy waits this long for a reading under way, then presses what the last one said.
+PATIENCE_SECONDS = 0.15
 
 
 def letters_by_key(translate: Callable[[int], str | None]) -> dict[str, int]:
@@ -74,6 +77,8 @@ class KeyLayout:
     ) -> None:
         self._read, self._clock = read, clock
         self._lock = threading.Lock()  # one reading at a time; the others wait for its answer
+        self._starting = threading.Lock()  # held only to look at, or start, the thread
+        self._reader: threading.Thread | None = None  # the background's, the last one started
         self._letters: dict[str, int] = {}
         self._read_at: float | None = None
 
@@ -96,21 +101,28 @@ class KeyLayout:
             finally:
                 self._read_at = self._clock()
 
-    def prepare(self) -> threading.Thread | None:
-        """Read the layout in the background, unless that was done a moment ago."""
+    def prepare(self, older_than: float = RECENT_SECONDS) -> threading.Thread | None:
+        """Read the layout in the background, unless that was done a moment ago. The thread that
+        is reading it, which may be an earlier call's."""
 
-        if self._age() <= RECENT_SECONDS:
-            return None
-        thread = threading.Thread(
-            target=self._refresh, args=(RECENT_SECONDS,), name="talkies-keylayout", daemon=True
-        )
-        thread.start()
-        return thread
+        with self._starting:
+            if self._reader is not None and self._reader.is_alive():
+                return self._reader
+            if self._age() <= older_than:
+                return None
+            self._reader = threading.Thread(
+                target=self._refresh, args=(older_than,), name="talkies-keylayout", daemon=True
+            )
+            self._reader.start()
+            return self._reader
 
     def key(self, letter: str) -> int:
-        """The key code that types ``letter`` with Command held, now."""
+        """The key code that types ``letter`` with Command held, for a paste or a copy: from a
+        reading under way if it is done in a moment, else from the last one. Before the first
+        there is no last one, and a US keyboard's key would be a guess: then it waits."""
 
-        self._refresh(FRESH_SECONDS)
+        if reading := self.prepare(FRESH_SECONDS):
+            reading.join(PATIENCE_SECONDS if self._letters else None)
         return self._letters.get(letter, US_KEYS[letter])
 
     def key_now(self, letter: str) -> int | None:

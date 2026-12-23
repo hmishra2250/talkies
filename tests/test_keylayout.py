@@ -3,6 +3,7 @@
 import json
 import subprocess
 import sys
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -116,7 +117,14 @@ def test_letters_come_from_what_each_key_types() -> None:
     assert letters_by_key(typed.get) == {"k": 9, "v": 20}
 
 
-def test_a_reading_serves_the_next_minute_and_then_is_taken_again() -> None:
+@pytest.fixture
+def patient(monkeypatch) -> None:
+    """A machine too busy to start a thread in 150 ms doesn't fail a test that isn't about it."""
+
+    monkeypatch.setattr(keylayout, "PATIENCE_SECONDS", 30)
+
+
+def test_a_reading_serves_the_next_minute_and_then_is_taken_again(patient) -> None:
     clock, layouts = Clock(), [DVORAK, FRENCH]
     layout = KeyLayout(read=lambda: layouts.pop(0), clock=clock)
     assert layout.key("z") == 44
@@ -135,6 +143,69 @@ def test_a_dictation_reads_the_layout_ahead_of_its_paste() -> None:
     assert reads == [1]
 
 
+class SlowReadings:
+    """A reading that answers at once, then ones that don't until ``done``."""
+
+    def __init__(self, *layouts: dict[str, int]) -> None:
+        self.layouts, self.done, self.taken = list(layouts), threading.Event(), 0
+
+    def __call__(self) -> dict[str, int]:
+        self.taken += 1
+        if self.taken > 1:
+            assert self.done.wait(60)
+        return self.layouts.pop(0)
+
+
+def test_a_paste_after_90_seconds_does_not_wait_for_a_slow_reading(monkeypatch, sent) -> None:
+    clock, read = Clock(), SlowReadings(DVORAK, FRENCH)
+    layout = KeyLayout(read, clock)
+    monkeypatch.setattr(keylayout, "current", layout)
+    layout.prepare().join(5)  # as the dictation starts
+    clock.now += 90
+    reading = layout.prepare()  # as its key goes up
+    macos.send_paste()
+    macos.send_copy()
+    assert sent == [47, 34]  # the last reading's keys
+    assert reading.is_alive() and read.taken == 2  # pressed without it, and it isn't doubled
+    read.done.set()
+    reading.join(5)
+    macos.send_paste()
+    assert sent[-1] == 9
+
+
+def test_a_paste_uses_a_reading_that_ends_in_a_moment(monkeypatch, sent, patient) -> None:
+    clock, read = Clock(), SlowReadings(DVORAK, FRENCH)
+    monkeypatch.setattr(keylayout, "current", KeyLayout(read, clock))
+    keylayout.current.prepare().join(5)
+    clock.now += 90
+    keylayout.current.prepare()
+    threading.Timer(0.05, read.done.set).start()
+    macos.send_paste()
+    assert sent == [9]
+
+
+def test_the_first_paste_ever_waits_as_there_is_no_last_reading(monkeypatch, sent) -> None:
+    read = SlowReadings(DVORAK)
+    read.taken = 1  # so that this one is slow
+    monkeypatch.setattr(keylayout, "PATIENCE_SECONDS", 0.0)
+    monkeypatch.setattr(keylayout, "current", KeyLayout(read, Clock()))
+    threading.Timer(0.2, read.done.set).start()
+    macos.send_paste()
+    assert sent == [47]  # not a US keyboard's 9
+
+
+def test_an_undo_waits_for_its_own_reading_however_slow(monkeypatch, sent) -> None:
+    clock, read = Clock(), SlowReadings(US, US, FRENCH)
+    layout = KeyLayout(read, clock)
+    monkeypatch.setattr(keylayout, "current", layout)
+    layout.prepare().join(5)
+    clock.now += 90
+    layout.prepare()  # begun before the undo, so it could miss a layout switched since
+    threading.Timer(0.3, read.done.set).start()
+    assert macos.send_undo()
+    assert sent == [13]
+
+
 @pytest.mark.parametrize(
     "error",
     [
@@ -144,7 +215,7 @@ def test_a_dictation_reads_the_layout_ahead_of_its_paste() -> None:
         subprocess.CalledProcessError(-5, "python"),
     ],
 )
-def test_a_layout_that_cannot_be_read_never_stops_a_paste(error) -> None:
+def test_a_layout_that_cannot_be_read_never_stops_a_paste(error, patient) -> None:
     clock = Clock()
     answers = [error, DVORAK, error]
 

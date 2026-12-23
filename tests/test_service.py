@@ -484,6 +484,30 @@ class OneWordTranscriber(FakeTranscriber):
         return "hello", {"model": "fake"}
 
 
+@pytest.mark.parametrize(
+    ("mode", "cancelled", "read"),
+    [("dictation", False, True), ("dictation", True, False), ("note", False, False)],
+)
+def test_the_keyboard_layout_is_read_as_the_key_goes_up(
+    tmp_path: Path, monkeypatch, mode, cancelled, read
+) -> None:
+    """Long after its start, a dictation's paste would wait for a new reading: the
+    transcription hides it instead."""
+
+    from talkies import daemon, keylayout
+
+    instance = service(tmp_path, monkeypatch)
+    instance.start(mode)
+    heard = instance.transcriber.transcribe
+    seen = []
+    layout = SimpleNamespace(prepare=lambda: seen.append("read"))
+    monkeypatch.setattr(keylayout, "current", layout)
+    monkeypatch.setattr(daemon, "IS_MACOS", True)
+    instance.transcriber.transcribe = lambda *a, **k: seen.append("transcribe") or heard(*a, **k)
+    instance.stop(cancelled=cancelled)
+    assert seen[:1] == (["read"] if read else ["transcribe"])
+
+
 class RefusingInjector(FakeInjector):
     def __init__(self, error: Exception) -> None:
         super().__init__()

@@ -40,6 +40,7 @@ from . import (
     finishing,
     hush,
     importers,
+    keylayout,
     languages,
     live_speakers,
     macos_notify,
@@ -2709,6 +2710,8 @@ class TalkiesService:
         if not self.active:
             raise RuntimeError("Nothing is being recorded")
         active = self.active
+        if IS_MACOS and not cancelled and active.mode in {"dictation", "command"}:
+            keylayout.current.prepare()  # for the paste, while the words are transcribed
         if active.mode == "command":
             return self._finish_command(active, cancelled=cancelled)
         if cancelled:
