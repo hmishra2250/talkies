@@ -622,7 +622,7 @@ def _changed_since(item: dict[str, Any], now: dict[str, Any] | None) -> str:
 
     if now is None:
         return "Transcript not found"
-    if now["status"] == "cancelled":
+    if now["status"] == "cancelled" and item["status"] != "cancelled":
         return "It was discarded meanwhile, so it was left as it is"
     if item["audio_path"] and not now["audio_path"]:
         return "Its recording was deleted meanwhile, so its text was left as it is"
@@ -3773,6 +3773,7 @@ class TalkiesService:
         row = self.store.get(transcript_id)
         if row is None:
             raise ValueError("That dictation is no longer in History")
+        row = {**row, "audio_path": None}  # with or without its recording
         metadata = json.loads(str(row.get("metadata_json") or "{}"))
         if action == "undo_edit":
             # Edited by voice: History takes back the text as first pasted (the app keeps
@@ -3834,6 +3835,8 @@ class TalkiesService:
                 item=_left_item(row),
             )
             assert result is not None
+            if problem := _changed_since(row, self.store.get(transcript_id)):
+                return {"ok": False, "error": problem}  # corrected, or transcribed again
             if result.held and (record.get("fallback") or record.get("undone")):
                 # Held back again: the text stays as spoken, beside the newest version.
                 self.store.update_metadata(transcript_id, {"transform": result.metadata})
@@ -3845,15 +3848,19 @@ class TalkiesService:
         else:
             raise ValueError(f"Not an action: {action}")
         # Every other key as the row has it when written (a name given meanwhile stays).
-        self.store.update_transcription(
+        updated = self.store.update_transcription(
             transcript_id,
             text=text,
             raw_text=str(row.get("raw_text") or ""),
             metadata={"transform": record},
-            status=None,  # as it is now: it may have been discarded meanwhile
+            status=None,  # a discarded one stays so
             note_path=None,
             keep=tuple(key for key in metadata if key != "transform"),
+            was=row,
         )
+        if updated is None:  # in the moment since it was looked at above
+            problem = _changed_since(row, self.store.get(transcript_id))
+            return {"ok": False, "error": problem or "It changed meanwhile: left as it is"}
         return {"ok": True, "transcript_id": transcript_id, "text": text}
 
     def update_transform(self, app: str, instruction: str | None) -> dict[str, Any]:

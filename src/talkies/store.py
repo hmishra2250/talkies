@@ -1109,7 +1109,7 @@ class TranscriptStore:
             if row is None:
                 return None
             if was is not None and (
-                row[1] == "cancelled"
+                (row[1] == "cancelled" and was["status"] != "cancelled")
                 or (was["audio_path"] and not row[2])
                 or tuple(row[3:]) != tuple(was[key] for key in TEXT_COLUMNS)
             ):
