@@ -26,6 +26,9 @@ LOG = logging.getLogger(__name__)
 # Virtual loopback drivers that can carry speaker audio into a recording on macOS.
 MAC_LOOPBACK_DEVICES = ("BlackHole", "Loopback Audio", "Soundflower")
 _AVFOUNDATION_AUDIO_RE = re.compile(r"\[AVFoundation[^\]]*\] \[(\d+)\] (.+)$")
+# How long ffmpeg gets to say that it can't open a microphone before the recording counts as
+# started. One that takes longer to refuse is noticed as an input that ended (_ErrorWatch).
+REFUSAL_SECONDS = 0.15
 
 
 class AudioError(RuntimeError):
@@ -526,7 +529,7 @@ class AudioRecorder:
         self.system_tap = tap
         self.destination = destination
         try:
-            self.process.wait(timeout=0.15)
+            self.process.wait(timeout=REFUSAL_SECONDS)
         except subprocess.TimeoutExpired:
             self._watch_errors(self.process)
             return
