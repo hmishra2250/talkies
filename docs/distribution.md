@@ -354,7 +354,8 @@ offline: the Python is a copy of a uv-managed CPython (3.12 if installed, else 3
 `TALKIES_PYTHON_VERSION` to choose), and the dependencies come from uv's cache. When the cache
 lacks some of `uv.lock`'s versions, it installs the newest cached versions `pyproject.toml`
 allows and lists the differences. `TALKIES_PACKAGE_ONLINE=1` lets uv download the locked
-versions instead. `TALKIES_MAINTAINER="Name <email>"` sets the package's Maintainer field.
+versions instead. The package's Maintainer field is Talkies at its GitHub address, unless
+`TALKIES_MAINTAINER="Name <email>"` names another; it is never taken from git.
 
 The package installs:
 

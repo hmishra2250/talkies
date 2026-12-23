@@ -1,3 +1,4 @@
+import sys
 import threading
 from pathlib import Path
 
@@ -65,9 +66,9 @@ def test_save_hold_key_adds_missing_behavior_section(tmp_path: Path) -> None:
 
 def test_default_hold_key_is_fn_on_macos_and_right_control_on_linux() -> None:
     from talkies.config import DEFAULT_CONFIG, DEFAULT_HOLD_KEY
-    from talkies.platform import IS_MACOS
 
-    expected = "Fn" if IS_MACOS else "Control_R"
+    # Not platform.IS_MACOS, which conftest.py makes the same on both systems.
+    expected = "Fn" if sys.platform == "darwin" else "Control_R"
     assert expected == DEFAULT_HOLD_KEY
     assert f'hold_key = "{DEFAULT_HOLD_KEY}"' in DEFAULT_CONFIG
 

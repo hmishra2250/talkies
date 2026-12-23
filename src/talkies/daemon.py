@@ -453,6 +453,7 @@ UNDO_PASTE_SECONDS = 10.0
 START_WAIT_SECONDS = 2.0  # at most, before a paste: for a recording that is just starting
 PILL_BACK_SECONDS = 1.5  # after this, a recording's pill comes back from under an error
 FAILED_AGAIN_SECONDS = 60.0  # a job of the loop that goes on failing is logged this often
+SEARCH_REST_SECONDS = 60.0  # before titles and notes are read on, where that stopped half way
 _NOTIFICATION_ID: str | None = None
 _NOTIFICATION_LOCK = threading.Lock()
 
@@ -950,6 +951,8 @@ class TalkiesService:
         self._at_start("Recovering recordings", self._recover_audio)
         self._last_audio_prune = time.monotonic()
         self._last_left_prune = float("-inf")
+        self._search_thread: threading.Thread | None = None  # ready_search_if_idle
+        self._search_again = float("-inf")
         self.active: ActiveRecording | None = None
         # Held by whatever must have Talkies to itself: a recording being finished, a retry, a
         # setting being changed. Most requests are refused while it is held ("Talkies is busy").
@@ -1633,6 +1636,30 @@ class TalkiesService:
             threading.Thread(
                 target=outbound.prune, args=(days,), name="talkies-left-prune", daemon=True
             ).start()
+
+    def ready_search_if_idle(self) -> None:
+        """Titles, names and notes made ready for History's search, those of a whole history
+        after an update. On a thread of its own, as the loop also takes the shortcuts' requests."""
+
+        thread = self._search_thread
+        if not self.store.about_left or (thread and thread.is_alive()):
+            return
+        if time.monotonic() < self._search_again or not self._model_idle():
+            return
+        self._search_thread = threading.Thread(
+            target=self._ready_search, name="talkies-search", daemon=True
+        )
+        self._search_thread.start()
+
+    def _ready_search(self) -> None:
+        try:
+            while self._model_idle() and self.store.fill_about():
+                time.sleep(0.05)  # whoever else has something to save goes first
+            if self.store.about_left:  # a recording began, or none could be kept
+                self._search_again = time.monotonic() + SEARCH_REST_SECONDS
+        except Exception as exc:  # noqa: BLE001 - History is still searched by its words
+            LOG.warning("Reading titles and notes for History's search stopped: %s", exc)
+            self.store.about_left = False  # until a search finds some left
 
     @property
     def idle(self) -> bool:
@@ -8892,6 +8919,7 @@ class Daemon:
             ("Releasing the model compared with", service.release_alternate_if_idle),
             ("Stopping the shadow editor", service.shadow.stop_if_idle),
             ("Reading meetings to find them by meaning", service.meaning.tick),
+            ("Reading titles and notes for History's search", service.ready_search_if_idle),
             ("Clearing what was deleted from History before", service.remains.tick),
             ("Looking for an update", service.updates.check_if_due),
             ("Switching to the downloaded speech model", service.switch_to_downloaded_model),

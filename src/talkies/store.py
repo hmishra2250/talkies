@@ -18,7 +18,7 @@ from typing import Any, NamedTuple
 
 from . import notefile
 from .config import data_dir, state_dir
-from .fold import fold
+from .fold import fold, plain_lines
 from .recording_health import inspect_audio
 
 LOG = logging.getLogger(__name__)
@@ -224,6 +224,31 @@ class TranscriptStore:
                                         IS NOT json_extract(old.metadata_json, '$.segments')
                                    ELSE 1 END))
                     BEGIN DELETE FROM line_vectors WHERE transcript_id = new.id; END""",
+            )
+            # What is searched of a meeting or note beside its words: its title, who took part and
+            # its notes, folded (_about). Worked out when Talkies is idle or next searched, and
+            # gone as soon as any of it changes or the item is deleted, whichever Talkies or tool
+            # does that. A table and not a column: metadata_json can be a megabyte, and filling a
+            # column would write the whole row again, reading one would go through all of it.
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS search_about (
+                    transcript_id INTEGER PRIMARY KEY,
+                    words TEXT NOT NULL
+                )
+                """
+            )
+            _trigger(
+                connection,
+                """CREATE TRIGGER transcripts_deleted_about AFTER DELETE ON transcripts
+                   BEGIN DELETE FROM search_about WHERE transcript_id = old.id; END""",
+            )
+            _trigger(
+                connection,
+                """CREATE TRIGGER transcripts_changed_about
+                   AFTER UPDATE OF metadata_json, mode ON transcripts
+                   WHEN new.metadata_json IS NOT old.metadata_json OR new.mode IS NOT old.mode
+                   BEGIN DELETE FROM search_about WHERE transcript_id = new.id; END""",
             )
             # Folders the user files dictations, notes and meetings in. ``rule``: meetings whose
             # title contains it (any case) are filed here when saved, if not filed already.
@@ -440,6 +465,51 @@ class TranscriptStore:
                 batches=batches or self._FILL_BATCHES_WHEN_ASKED,
             )
 
+    # The parts of a row _about reads, by SQLite: reading metadata_json here would take far longer.
+    _ABOUT_PARTS = """mode,
+        CASE WHEN json_valid(metadata_json) THEN coalesce(
+            nullif(trim(json_extract(metadata_json, '$.title')), ''),
+            json_extract(metadata_json, '$.calendar.title')) END,
+        CASE WHEN json_valid(metadata_json) THEN (
+            SELECT group_concat(json_extract(value, '$.name'), char(10))
+            FROM json_each(metadata_json, '$.voices') WHERE type = 'object') END,
+        CASE WHEN json_valid(metadata_json) THEN json_extract(metadata_json, '$.summary') END,
+        CASE WHEN json_valid(metadata_json) THEN json_extract(metadata_json, '$.notes') END"""
+    _NOT_ABOUT = (
+        "mode IN ('meeting', 'note') AND id NOT IN (SELECT transcript_id FROM search_about)"
+    )
+
+    # A few at a time, as an hour's meeting takes some 6 ms, and a dictation being saved waits
+    # for them. A search works out those changed since the last; a whole history is read while
+    # Talkies is idle (daemon.py).
+    _ABOUT_BATCH = 5
+    # Whether some may be left, as at first. Until they are worked out a search doesn't find them
+    # by these, only by their words.
+    about_left = True
+
+    def fill_about(self) -> bool:
+        """Fold the titles, names and notes of a few more; whether to go on. Not where none could
+        be kept, as on a full disk or while another program writes."""
+
+        with self._connect() as connection:
+            return self._fill_about(connection) and self.about_left
+
+    def _fill_about(self, connection: sqlite3.Connection) -> bool:
+        waiting = f"SELECT id FROM transcripts WHERE {self._NOT_ABOUT} ORDER BY id DESC"
+        as_before, connection.text_factory = connection.text_factory, _readable
+        kept = self._fill(
+            connection,
+            # Which ones first: put in order with their parts, those of all would be read.
+            f"SELECT id, {self._ABOUT_PARTS} FROM transcripts "
+            f"WHERE id IN ({waiting} LIMIT {self._ABOUT_BATCH})",
+            "INSERT INTO search_about (words, transcript_id) VALUES (?, ?)",
+            lambda row: _about(*row[1:]),
+            batches=1,
+        )
+        connection.text_factory = as_before
+        self.about_left = connection.execute(f"{waiting} LIMIT 1").fetchone() is not None
+        return kept
+
     def _fill(
         self,
         connection: sqlite3.Connection,
@@ -448,22 +518,22 @@ class TranscriptStore:
         compute: Any,
         *,
         batches: int,
-    ) -> None:
+    ) -> bool:
         """Work out a derived column for the rows ``select`` finds, ``_FILL_BATCH`` at a time,
         each batch read and written in one transaction (a row changed meanwhile is not given a
         value worked out from its old text). Never on a read-only store; a busy database, or one
-        that can't be written to now, is left for next time."""
+        that can't be written to now, is left for next time, and the answer is False."""
 
         if self.read_only:
-            return
+            return False
         for _ in range(batches):
             if connection.execute(f"{select} LIMIT 1").fetchone() is None:
-                return
+                return True
             try:
                 connection.execute("BEGIN IMMEDIATE")
             except sqlite3.OperationalError as exc:
                 if _busy(exc) or _no_writing(exc):
-                    return  # another writer: worked out as read this time
+                    return False  # another writer: worked out as read this time
                 raise
             try:
                 rows = connection.execute(f"{select} LIMIT {self._FILL_BATCH}").fetchall()
@@ -472,11 +542,12 @@ class TranscriptStore:
             except sqlite3.OperationalError as exc:
                 connection.rollback()
                 if _busy(exc) or _no_writing(exc):
-                    return
+                    return False
                 raise
             except BaseException:
                 connection.rollback()
                 raise
+        return True
 
     def save(
         self,
@@ -600,6 +671,7 @@ class TranscriptStore:
         include_private: bool = True,
         folder: int | str | None = None,
         include_discarded: bool | None = None,
+        about: bool = False,
     ) -> list[dict[str, object]]:
         """Newest first, by when each was said. ``before_id`` (and ``before_at``, its
         ``created_at``) is the row the last page ended with. ``folder``: a folder's id, or "none"
@@ -607,8 +679,12 @@ class TranscriptStore:
 
         ``include_private=False`` is a search for an assistant (Ask, MCP): what the user
         discarded is left out of it too, unless ``include_discarded`` says otherwise. History
-        lists both, so a discarded item can be restored."""
+        lists both, so a discarded item can be restored.
 
+        ``about``: look through titles, the names of voices, write-ups and the user's own notes
+        too, for the user's own window and terminal. A store that only reads never does."""
+
+        about = about and not self.read_only
         clauses: list[str] = [self._NOT_EMPTY]
         parameters: list[object] = []
         if recovery == "empty":
@@ -638,8 +714,15 @@ class TranscriptStore:
             # Compared folded (fold.py): "elodie" finds "Élodie", "strasse" finds "Straße".
             needle = fold(query)
             if needle and SEARCH_SEPARATOR not in needle:
-                clauses.append("instr({folded}, ?) > 0")
+                said = "instr({folded}, ?) > 0"
                 parameters.append(needle)
+                if about:
+                    said = (
+                        f"({said} OR id IN "
+                        "(SELECT transcript_id FROM search_about WHERE instr(words, ?) > 0))"
+                    )
+                    parameters.append(needle)
+                clauses.append(said)
             else:
                 # Nothing but accents (folded to nothing) finds nothing, not everything.
                 clauses.append("0")
@@ -668,6 +751,8 @@ class TranscriptStore:
             if query:
                 self._fold_unfolded(connection)
                 connection.create_function("talkies_fold", 2, _folded, deterministic=True)
+                if about:
+                    self._fill_about(connection)
                 # A row not folded yet (read-only, or changed a moment ago) is folded as read.
                 folded = (
                     "coalesce(search_text, talkies_fold(text, raw_text))"
@@ -714,6 +799,7 @@ class TranscriptStore:
         )
         with self._connect() as connection:
             self._fold_unfolded(connection)
+            connection.text_factory = _readable
             connection.create_function("talkies_fold", 2, _folded, deterministic=True)
             folded = (
                 "coalesce(search_text, talkies_fold(text, raw_text))"
@@ -1966,6 +2052,13 @@ def _word_count(text: object) -> int:
     return len(str(text or "").split())
 
 
+def _readable(data: bytes) -> str:
+    """Text from SQLite without what isn't UTF-8. The metadata's JSON may hold half an emoji (a
+    name cut in two), which json_extract hands on as it is and Python would refuse to read."""
+
+    return data.decode("utf-8", "ignore")
+
+
 def _folded(text: object, raw_text: object) -> str:
     """A row's text and the text first heard, as search compares them (fold.py)."""
 
@@ -1973,6 +2066,17 @@ def _folded(text: object, raw_text: object) -> str:
     # characters as they are), so no match spans the end of one and the start of the other.
     folded = fold(str(text or ""))
     return folded + SEARCH_SEPARATOR + fold(str(raw_text)) if raw_text else folded
+
+
+def _about(mode: object, title: object, names: object, summary: object, notes: object) -> str:
+    """What a search finds a meeting or note by beside its words, folded: the parts the window
+    shows (found.py), each line apart so that no match spans two."""
+
+    lines = [*plain_lines(summary), *plain_lines(notes)]
+    if mode == "meeting":
+        shown = [str(title or ""), *str(names or "").splitlines()]
+        lines = [" ".join(line.split()) for line in shown] + lines
+    return SEARCH_SEPARATOR.join(fold(line) for line in lines)
 
 
 def _streaks(active: set[Any], today: Any) -> dict[str, int]:
