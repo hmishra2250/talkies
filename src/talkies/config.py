@@ -213,6 +213,9 @@ class BehaviorConfig:
     # send the text being edited to Anthropic or OpenAI, so they are only ever chosen by the
     # user in Settings. The model is the CLI's name for one; empty for its default.
     edit_provider: str = "local"
+    # An edit that answers, does what was said, or loses or changes a fact is not pasted: the
+    # words as spoken are, and History keeps the model's version (edit_guard.py).
+    check_edits: bool = True
     edit_provider_model: str = ""
     # How long a subscription CLI may take over a dictation's rewrite or polish before it is
     # pasted as spoken (they take 2 to 10 seconds; the local model has the timeout above).
@@ -265,6 +268,7 @@ SWITCHES = (
     "backtrack",
     "press_enter_command",
     "spoken_edits",
+    "check_edits",
     "spoken_lists",
     "spoken_commands",
     "spell_vocabulary",
@@ -528,6 +532,9 @@ transform_timeout_seconds = 4
 # Who edits text (Command Mode, transforms, Rewrite by app, the Polished level): "local" (the
 # model above), or "claude-cli" / "codex-cli", which send that text to Anthropic or OpenAI.
 edit_provider = "local"
+# Check each edit a model makes before it is pasted: one that answers you, does what you said, or
+# loses or changes a name, a number or a "not" is held back, and your words are pasted instead.
+check_edits = true
 # Shadow cleanup: a second cleanup of each pasted dictation, kept beside it in History to compare
 # (never pasted). "" is off; "editor" (a .gguf file in shadow_model, run by llama-server on this
 # computer), "local" (the model above), or "claude" / "codex", which send each dictation to

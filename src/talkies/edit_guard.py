@@ -211,6 +211,16 @@ _REFUSAL = re.compile(
     r"|मैं एक (?:एआई|ai|भाषा मॉडल)|मैं (?:आपकी )?(?:इसमें )?मदद नहीं कर सकत",
     re.IGNORECASE,
 )
+# Where the model was asked to write something new, "I can't help on Saturday" may be just what was
+# wanted: only an answer that is nothing but a refusal, or that calls itself an AI, is stopped.
+_ONLY_REFUSES = re.compile(
+    r"\bas an? (?:ai|language model)\b|\bi(?:'m| am) (?:just )?an? (?:ai|language model)\b"
+    r"|\A\W*(?:(?:i'm|i am) sorry|sorry|i apologi[sz]e|unfortunately)?[\s,.]*(?:but\s+)?"
+    r"i(?:'m| am)?\s*(?:can't|cannot|can not|unable to|not able to|won't)\s+(?:be able to\s+)?"
+    r"(?:(?:help|assist|comply)(?:\s+(?:you\s+)?with (?:that|this|your request)\b[^.\n]*)?"
+    r"|(?:fulfil|complete|do) (?:that|this|your)\b[^.\n]*)\W*(?:\Z|\n|[A-Z])",
+    re.IGNORECASE,
+)
 _OPENING = re.compile(
     r"\s*[\"'*_#>\s]*(?:"
     r"(?:sure|certainly|absolutely|of course|definitely|got it|understood|no problem|okay|ok"
@@ -242,9 +252,9 @@ _ASIDE = re.compile(
     r"|edits(?: made)?|key changes)\s*:"
     r"|\b(?:let me know if (?:you|there|this|any)|hope (?:this|that) helps|feel free to (?:ask"
     r"|reach|let)|is there anything else|would you like (?:me|to know|more)|do you want me to"
-    r"|how can i (?:help|assist)|i(?:'m| am) here to help|happy to (?:help|adjust|make)|if you(?:'d| would)"
-    r" like (?:me|more|further)|please provide (?:the|more|your)|could you (?:please )?(?:provide"
-    r"|clarify|share) (?:the|more|your|what))\b"
+    r"|how can i (?:help|assist)|i(?:'m| am) here to help|happy to (?:help|adjust|make)"
+    r"|if you(?:'d| would) like (?:me|more|further)|please provide (?:the|more|your)"
+    r"|could you (?:please )?(?:provide|clarify|share) (?:the|more|your|what))\b"
     r"|</?(?:think|dictation|text|instruction|output|answer|selection)>"
     r"|\bthe user (?:wants|is asking|asked|said|says|dictated|needs)\b",
     re.IGNORECASE,
@@ -549,6 +559,29 @@ def unmarked(said: str, edit: str, contract: Contract = TIDY) -> str:
     return edit
 
 
+_CODE_LINE = re.compile(
+    r"[{};]\s*$|=>|[=!]=|:=|</\w+>|\w\(.*\)\s*[:{;]?\s*$|^\s*(?:#include|@\w+|//|<\w+)"
+    r"|^\s*(?:def|class|import|from|return|const|let|var|function|public|private|SELECT)\b"
+)
+
+
+def is_code(text: str) -> bool:
+    """Whether a selection is mostly program code, whose edits these rules know nothing of."""
+
+    lines = [line for line in text.splitlines() if line.strip()]
+    return sum(bool(_CODE_LINE.search(line)) for line in lines) > 0.4 * len(lines)
+
+
+def judge(instruction: str, text: str, answer: str) -> tuple[str, Verdict]:
+    """An edit the user asked for of text they selected (Command Mode, a transform): the answer
+    without the model's own marks, and whether it may replace the selection. With nothing
+    selected, or code, only a refusal is stopped."""
+
+    contract = FREE if not text.strip() or is_code(text) else contract_for(instruction)
+    answer = unmarked(text or answer, answer, contract)
+    return answer, check(text, answer, contract, instruction=instruction)
+
+
 def check(
     said: str, edit: str, contract: Contract = TIDY, *, heard: str = "", instruction: str = ""
 ) -> Verdict:
@@ -579,7 +612,8 @@ def _talking(both: _Comparison, contract: Contract) -> Verdict | None:
     file")."""
 
     said, edit = (reading.text.replace("’", "'") for reading in (both.said, both.edit))
-    if _REFUSAL.search(edit) and not _REFUSAL.search(said):
+    refusal = _ONLY_REFUSES if contract.free else _REFUSAL
+    if refusal.search(edit) and not refusal.search(said):
         return Verdict(False, "refusal", REPLIED)
     if contract.free:
         return None
@@ -904,6 +938,11 @@ def _negation(both: _Comparison, contract: Contract) -> Verdict | None:
                 or both.ruled_out(fact.at + 1, "word"))
     ]  # fmt: skip
     after = both.edit.negations
+    # "No" denies something or answers something by its comma, and an edit may move the comma:
+    # as many of them as were said is none lost and none added.
+    if contract.own_words and _count(both.said, "no") == _count(both.edit, "no"):
+        before = [fact for fact in before if fact.key != "no"]
+        after = [fact for fact in after if fact.key != "no"]
     if contract.own_words:
         if len(before) > len(after):
             # "I don't know nothing" said once: a double negative put right.
@@ -915,7 +954,7 @@ def _negation(both: _Comparison, contract: Contract) -> Verdict | None:
                 if kept[_plain_no(fact.key)] < 0:
                     return _lost("negation", fact.text)
             return _lost("negation", before[-1].text)
-        if len(after) > len(both.said.negations):
+        if len(after) > len(both.said.negations) and len(after) > len(before):
             return _added("negation", after[-1].text)
         return _moved_negation(both, before, after)
     denies = both.edit.keys & SOFT_NEGATIONS or any(
@@ -929,6 +968,10 @@ def _negation(both: _Comparison, contract: Contract) -> Verdict | None:
                          r"|no longer|if not", both.edit.text.replace("’", "'")):  # fmt: skip
             return _added("negation", fact.text)
     return None
+
+
+def _count(reading: Reading, key: str) -> int:
+    return sum(token.key == key for token in reading.tokens)
 
 
 _ANY = word_set("any anything anybody anyone anywhere ever either")
