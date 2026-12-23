@@ -17,7 +17,8 @@ from talkies.live import LiveTranscript
 
 
 class Hears:
-    """Says how many seconds it was given; ``slips`` gives the text for some lengths."""
+    """Says how many seconds it was given, in more words the more there were; ``slips`` gives
+    the text for some lengths."""
 
     def __init__(self, **slips: str) -> None:
         self.given: list[float] = []
@@ -26,7 +27,7 @@ class Hears:
     def __call__(self, mono: np.ndarray) -> list[tuple[float, float, str]]:
         seconds = round(len(mono) / RATE, 1)
         self.given.append(seconds)
-        text = self.slips.get(round(seconds), f"{seconds:g} seconds of speech.")
+        text = self.slips.get(round(seconds), f"{seconds:g} seconds" + " more" * round(2 * seconds))
         return [(0.0, seconds, text)] if text else []
 
 
@@ -52,13 +53,13 @@ def proportional(seconds: float) -> float:
 
 
 def text(live: LiveTranscript) -> list[str]:
-    return [segment.text for segment in live.finish()]
+    return [segment.text.split(" more")[0] for segment in live.finish()]
 
 
 def test_the_whole_takes_the_place_of_the_pieces_and_of_the_last_one(recording) -> None:
     hears = Hears()
     live = dictated(recording, hears, proportional, 12, 6)
-    assert text(live) == ["18 seconds of speech."]
+    assert text(live) == ["18 seconds"]
     assert live.way == "whole" and live.seams == []
     # The last piece alone was never transcribed: the whole costs only what it adds to that.
     assert len(hears.given) == 2 and hears.given[-1] == 18.0
@@ -67,7 +68,7 @@ def test_the_whole_takes_the_place_of_the_pieces_and_of_the_last_one(recording) 
 def test_a_short_dictation_is_one_piece_and_transcribed_once(recording) -> None:
     hears = Hears()
     live = dictated(recording, hears, proportional, 6)
-    assert text(live) == ["6 seconds of speech."]
+    assert text(live) == ["6 seconds"]
     assert hears.given == [6.0] and live.way == "pieces"
 
 
@@ -110,6 +111,41 @@ def test_a_whole_that_lost_words_is_not_used(recording, instead) -> None:
     hears = Hears(_12=said, _18=instead)
     live = dictated(recording, hears, proportional, 12.2, 5.8)
     assert len(text(live)) == 2 and live.way == "pieces"
+
+
+def says(*by_length: tuple[float, int, float]):
+    """A transcriber that finds, in audio up to so many seconds long, so many words up to an
+    end."""
+
+    def hears(mono: np.ndarray) -> list[tuple[float, float, str]]:
+        seconds = len(mono) / RATE
+        words, end = next((n, end) for upto, n, end in by_length if seconds <= upto)
+        return [(0.0, end, " ".join(["word"] * words))]
+
+    return hears
+
+
+@pytest.mark.parametrize(
+    ("words", "end", "way"),
+    [
+        (45, 17.6, "whole"),
+        (30, 17.6, "pieces"),  # only as many as the first 12 s had
+        (44, 15.0, "pieces"),  # enough, but the last 2.6 s of sound have none
+    ],
+)
+def test_a_whole_without_its_last_sentence_is_not_used(recording, words, end, way) -> None:
+    live = dictated(
+        recording, says((7, 15, 5.6), (13, 30, 11.6), (20, words, end)), proportional, 12, 6
+    )
+    live.finish()
+    assert live.way == way
+
+
+def test_a_long_silence_at_the_end_is_not_expected_to_have_words(recording) -> None:
+    live = dictated(recording, says((13, 30, 11.6), (30, 32, 13.0)), proportional, 12)
+    append(recording, np.concatenate((tone(1), silence(5))))
+    live.finish()
+    assert live.way == "whole"
 
 
 def test_a_whole_that_fails_leaves_the_pieces(recording) -> None:
@@ -193,7 +229,7 @@ class Speaks(FakeTranscriber):
 
     def transcribe_samples(self, mono):
         seconds = len(mono) / RATE
-        return [(0.0, 1.0, "whole" if seconds > 15 else "start" if seconds > 9 else "end")]
+        return [(0.0, seconds, "whole" if seconds > 15 else "start" if seconds > 9 else "end")]
 
 
 def _started(tmp_path, monkeypatch, *, model="small.en", mode="dictation", way="whole"):

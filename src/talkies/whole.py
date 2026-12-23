@@ -49,9 +49,11 @@ BUDGET = 0.3
 # too much rather than too little.
 OVERHEAD = 8.0
 RECENT = 3  # passes looked back on; the slowest of them counts
-# The whole is not used when it has fewer than this share of the words the pieces had: Parakeet
-# now and then leaves a sentence out.
+# Parakeet now and then leaves a sentence out. The whole is not used when it has fewer than this
+# share of the words that the pieces lead one to expect, or when this much sound, in seconds,
+# comes after the end of its last words.
 ENOUGH_WORDS = 0.75
+AFTER_THE_END = 1.0
 
 # ---- for ReadyAtPauses
 SETTLE = MAX_CHUNK_SECONDS  # what was said longer ago than this is not transcribed again
@@ -181,14 +183,20 @@ class WholeTranscript(LiveTranscript):
             )
             return
         began = time.monotonic()
-        found = self._mixed(samples, 0.0)
+        found = self._mixed(samples, 0.0, again=False)  # empty: the pieces are there
         took = time.monotonic() - began
+        # What came after the pieces ought to have as many words for each second of sound.
+        sounding = self._sounding(samples)
+        covered = float(sounding[: round(self._pending_start / FRAME)].sum())
         words, before = _words(found), _words(self._segments)
-        if words < ENOUGH_WORDS * before:
+        ought = before * float(sounding.sum()) / covered if covered else before
+        end = max((segment.end for segment in found), default=0.0)
+        after = float(sounding[round(end / FRAME) :].sum()) * FRAME
+        if words < ENOUGH_WORDS * ought or after >= AFTER_THE_END:
             LOG.warning(
                 "Dictation of %.1f s joined from its pieces: transcribed whole it had %d words "
-                "where its pieces already had %d",
-                *(seconds, words, before),
+                "of about %.0f, and %.1f s of sound after the last",
+                *(seconds, words, ought, after),
             )
             return
         with self._lock:
@@ -201,6 +209,16 @@ class WholeTranscript(LiveTranscript):
             "the last %.1f s)",
             *(seconds, took, wait, alone, left),
         )
+
+    def _sounding(self, samples: Any) -> Any:
+        """For each FRAME of ``samples``, whether it is louder than a pause."""
+
+        import numpy as np
+
+        found = levels(samples, self.rate, FRAME)
+        if not len(found):
+            return np.zeros(0, dtype=bool)
+        return found >= max(SILENCE_RMS, QUIET_RATIO * float(np.percentile(found, 95)))
 
     def _recording(self) -> Any:
         """All of the recording read so far, a row for each frame."""
@@ -294,7 +312,9 @@ class ReadyAtPauses(WholeTranscript):
             return
         began = time.monotonic()
         # An error ends live transcription, as it does for a piece: the file is transcribed whole.
-        said = [] if self._silent(pending) else self._mixed(pending, self._pending_start)
+        said: list[Segment] = []
+        if not self._silent(pending):
+            said = self._mixed(pending, self._pending_start, again=False)
         self._rest_until = time.monotonic() + REST * (time.monotonic() - began)
         self._spent += cost
         self.passes += 1
@@ -333,6 +353,7 @@ class ReadyAtPauses(WholeTranscript):
         heard = self._heard_so_far
         if (
             heard is None
+            or not heard.segments  # no words: once more, with the other ways to try
             or heard.start != start
             or len(chunk) < heard.speech_end
             or not self._nothing_since(chunk, heard)
@@ -347,7 +368,7 @@ class ReadyAtPauses(WholeTranscript):
 
     def _settle(self) -> None:
         heard, pending = self._heard_here(), self._pending
-        if heard is None:
+        if heard is None or not heard.segments:
             super()._settle()
             return
         if self._nothing_since(pending, heard):
