@@ -172,6 +172,20 @@ class TestRules:
         assert words.status()["offers"][0]["folder"] == "~/Dev"
         words.answer("~/Dev", "names")
         assert "AuthProvider.tsx" in words.find(tree).texts
+        # Taken back, its names go too, wherever the worktree is.
+        words.find(shop)
+        words.answer("~/Dev", "never")
+        assert words.find(tree) is None
+        assert words.status()["projects"] == 0
+
+    def test_the_names_inside_code_go_when_only_that_is_taken_back(self, home: Path) -> None:
+        shop = repository(home / "Dev/shop")
+        words = Words(home, **{"~/Dev": "code"})
+        words.find(shop)
+        words.answer("~/Dev", "names")
+        assert "useSessionHook" not in words.find(shop).texts
+        kept = "".join(path.read_text() for path in (home / "state/projects").iterdir())
+        assert "useSessionHook" not in kept
 
     @pytest.mark.parametrize("folder", ["Dev", "", "~", "/", "~/Dev/..", "~/a\nb"])
     def test_what_cannot_be_allowed(self, home: Path, folder: str) -> None:

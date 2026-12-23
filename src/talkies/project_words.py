@@ -145,13 +145,16 @@ class ProjectWords:
         if root is None or root == Path.home():
             return None
         # The whole repository is read, so all of it must be in the folder allowed.
-        rule = rule_for(root, folders)
+        rule = self._rule_of(root)
         if rule is None:
-            project = project_of(root)
-            rule = rule_for(project, folders)
-            if rule is None:
-                self._offer(project)
+            self._offer(project_of(root))
         return self.names.get(root, code=rule == CODE) if rule in (NAMES, CODE) else None
+
+    def _rule_of(self, root: Path) -> str | None:
+        """The rule for a repository, or for a worktree without one of its own its repository's."""
+
+        folders = self._config().project_folders
+        return rule_for(root, folders) or rule_for(project_of(root), folders)
 
     # ---- asking ----------------------------------------------------------------------------------
 
@@ -217,7 +220,7 @@ class ProjectWords:
     def answer(self, folder: str, rule: str | None) -> None:
         """What the user says about a folder, saved (None: as if it had never been asked).
 
-        What was read under it is deleted, as it may allow less now. What it allows is read again
+        What was read and isn't allowed any more is deleted. What the folder allows is read again
         now, at the user's click: where macOS asks about a folder, it asks while the window it was
         allowed in is still in front."""
 
@@ -239,7 +242,7 @@ class ProjectWords:
             folders[shown(path)] = rule
         save_project_folders(folders)
         self._config().project_folders = folders
-        self.names.forget(path)
+        self.names.keep(lambda root, code: self._rule_of(root) in ((CODE,) if code else RULES[:2]))
         with self._lock:
             offers = self._read_offers()
             project = offers.get(str(path))

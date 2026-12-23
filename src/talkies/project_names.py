@@ -24,6 +24,7 @@ import tempfile
 import threading
 import time
 import tomllib
+from collections.abc import Callable
 from functools import lru_cache
 from pathlib import Path
 
@@ -391,23 +392,25 @@ class ProjectNames:
 
         return sum(1 for _ in self.folder.glob("*.json"))
 
-    def forget(self, folder: Path) -> None:
-        """Delete what was read from the projects in one folder, and from those around it."""
+    def keep(self, allowed: Callable[[Path, bool], bool]) -> None:
+        """Delete what was read from every project but those still ``allowed``: asked with a
+        project's root, and whether the names inside its source files are among those kept."""
 
         with self._lock:
             self._cleared += 1
-            for root in {root for root, _ in self._projects} | set(self._seen):
-                if root.is_relative_to(folder) or folder.is_relative_to(root):
-                    self._seen.pop(root, None)
-                    for code in (False, True):
-                        self._projects.pop((root, code), None)
+            for root, code in list(self._projects):
+                if not allowed(root, code):
+                    del self._projects[(root, code)]
+            for root in list(self._seen):
+                if not allowed(root, True):
+                    del self._seen[root]
             for path in self.folder.glob("*.json"):
                 try:
-                    root = Path(json.loads(path.read_text(encoding="utf-8"))["root"])
-                    kept = not (root.is_relative_to(folder) or folder.is_relative_to(root))
+                    kept = json.loads(path.read_text(encoding="utf-8"))
+                    stays = allowed(Path(kept["root"]), bool(kept["code"]))
                 except (OSError, ValueError, TypeError, KeyError):
-                    kept = False  # unreadable: nothing to keep it for
-                if not kept:
+                    stays = False  # unreadable, or from before: nothing to keep it for
+                if not stays:
                     with contextlib.suppress(OSError):
                         path.unlink()
 

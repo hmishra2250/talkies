@@ -193,12 +193,12 @@ class TestKept:
         assert "useSessionHook" not in ProjectNames(folder).get(shop).texts
         assert "useSessionHook" not in "".join(kept.read_text() for kept in folder.iterdir())
 
-    def test_a_folder_is_forgotten_with_what_is_in_it(self, shop: Path, tmp_path: Path) -> None:
+    def test_only_what_is_still_allowed_is_kept(self, shop: Path, tmp_path: Path) -> None:
         names = ProjectNames(tmp_path / "projects")
         names.get(shop)
-        names.forget(tmp_path / "another")
-        assert names.count() == 1
-        names.forget(shop.parent.resolve())
+        names.keep(lambda root, code: root == shop.resolve() and not code)
+        assert names.count() == 1 and names._projects
+        names.keep(lambda root, code: code)
         assert names.count() == 0
         assert not names._projects
 
