@@ -132,6 +132,8 @@ jobs:
           scripts/package-linux.sh
           cp build/deb/root/usr/share/doc/talkies/THIRD-PARTY-LICENCES.txt dist/THIRD-PARTY-LICENCES-ubuntu.txt
           uv export --frozen --no-dev --format cyclonedx1.5 --quiet -o dist/sbom.cdx.json
+      - name: The Python package, for a Mac or Linux
+        run: scripts/release-wheel.sh dist
       - name: Install and remove it in a clean Ubuntu
         run: |
           docker run --rm -v "$PWD/dist:/debs:ro" -v "$PWD/scripts/check-deb.sh:/check-deb.sh:ro" \
@@ -143,6 +145,8 @@ jobs:
             dist/talkies_*_amd64.deb
             dist/THIRD-PARTY-LICENCES-ubuntu.txt
             dist/sbom.cdx.json
+            dist/talkies_local-*.whl
+            dist/Talkies-constraints.txt
           if-no-files-found: error
           compression-level: 0
 

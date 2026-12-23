@@ -150,7 +150,7 @@ for name in ("ctranslate2", "faster_whisper", "onnx_asr", "sherpa_onnx", "onnxru
              "huggingface_hub", "hf_xet", "tokenizers", "numpy", "tkinter"):
     importlib.import_module(name)
 for module in pkgutil.iter_modules(talkies.__path__):
-    if module.name not in ("__main__", "macos_overlay"):  # the overlay needs PyObjC
+    if module.name not in ("__main__", "macos_overlay", "macos_question"):  # need PyObjC
         importlib.import_module(f"talkies.{module.name}")
 EOF
 
@@ -293,7 +293,7 @@ Maintainer: $MAINTAINER
 Installed-Size: $INSTALLED_KB
 Section: sound
 Priority: optional
-Depends: libc6 (>= 2.35), python3 (>= 3.11), python3-gi, python3-gi-cairo, gir1.2-gtk-3.0, gir1.2-gtk-4.0, gir1.2-adw-1 (>= 1.5), gir1.2-webkit-6.0, bubblewrap, ffmpeg, pulseaudio-utils, xclip, xdotool, x11-utils, x11-xserver-utils, xinput, libnotify-bin
+Depends: libc6 (>= 2.35), ca-certificates, python3 (>= 3.11), python3-gi, python3-gi-cairo, gir1.2-gtk-3.0, gir1.2-gtk-4.0, gir1.2-adw-1 (>= 1.5), gir1.2-webkit-6.0, bubblewrap, ffmpeg, pulseaudio-utils, xclip, xdotool, x11-utils, x11-xserver-utils, xinput, libnotify-bin
 Recommends: apparmor, gir1.2-atspi-2.0, gnome-terminal | x-terminal-emulator
 Description: dictation, voice notes and meetings, transcribed on this computer
  Hold a key, speak, and the text is pasted at your cursor. Talkies also records

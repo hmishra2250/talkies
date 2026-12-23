@@ -353,7 +353,10 @@ def install_service(*, home: Path | None = None) -> Path:
     _run(["systemctl", "--user", "daemon-reload"])
     # reenable drops links left by older units that were wanted by default.target.
     _run(["systemctl", "--user", "reenable", "talkies.service"])
-    _run(["systemctl", "--user", "restart", "talkies.service"])
+    if busy():  # restarting now would end a recording, or lose what is being made of one
+        print("Talkies is busy: run `talkies restart` afterwards to use this version.")
+    else:
+        _run(["systemctl", "--user", "restart", "talkies.service"])
     return service_path
 
 
