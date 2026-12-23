@@ -6,7 +6,7 @@
 
 const MODE_ABOUT = {
   Everyday: "The cleanup, styles and rewrites chosen in Settings",
-  Exact: "Your words as you say them: nothing left out, restyled or rewritten",
+  Exact: "For when every word counts: only “um” and “uh” are left out, and nothing is restyled or rewritten",
   Polished: "Standard cleanup, then a model smooths it",
 };
 const MODE_LEVELS = [
@@ -22,8 +22,10 @@ const MODE_KINDS = {
   email: "Email apps",
   code: "Terminals, code editors and coding agents",
 };
-// Two of a mode's switches aren't switches in Settings, where they are lists.
-const MODE_SWITCH_LABELS = { snippets: "Writes your snippets", styles: "Follows Style by app" };
+// Three of a mode's switches aren't switches in Settings: two are lists there, one is Exact's.
+const MODE_SWITCH_LABELS = { snippets: "Writes your snippets", styles: "Follows Style by app", hesitations: "Leaves out “um” and “uh”" };
+// In a mode with Exact's cleanup, which has that switch, this one is about the other fillers.
+const EXACT_SWITCH_LABELS = { remove_fillers: "Leaves out “er” and “hmm” too" };
 
 async function loadModes() {
   try {
@@ -40,7 +42,6 @@ function modesPage() {
   const defaults = view.modes.map((m) => `<option value="${esc(m.name)}"${m.name === view.default ? " selected" : ""}>${esc(m.name)}</option>`).join("");
   const [label, detail] = OPTIONS.default_mode;
   return `<div class="form modes">
-    ${exactOffer()}
     <p class="lead">${esc(view.order)}</p>
     <div class="grp" style="margin-top:16px">
       <div class="fr"><span><b>${esc(label)}</b><span class="s">${esc(detail)}</span></span><select class="pop" data-input="mode-default" aria-label="${esc(label)}">${defaults}</select></div>
@@ -112,6 +113,11 @@ function modePlaces(mode) {
 
 function modeWhere(mode) {
   const places = modePlaces(mode);
+  if (mode.name === "Exact" && !mode.kinds.includes("code")) {
+    // Not how it comes: in dictations to a terminal, what Everyday leaves out is mostly clutter.
+    const now = places.length ? `Used in ${listed(places)}` : "Used when you pick it";
+    return `<div class="fr"><span><span class="s">${esc(now)}</span></span><span class="acts">${mode.key ? `<span class="keys">${caps(mode.key)}</span>` : ""}<button type="button" class="btn" data-action="mode-terminals">Use in terminals and code editors</button></span></div>`;
+  }
   if (!places.length && !mode.key) return "";
   return `<div class="fr"><span><span class="s">${places.length ? `Used in ${esc(listed(places))}` : "Has a shortcut"}</span></span>${mode.key ? `<span class="keys">${caps(mode.key)}</span>` : "<span></span>"}</div>`;
 }
@@ -156,8 +162,9 @@ function modeOwnRows(mode, view) {
     .sort((a, b) => order(a) - order(b))
     // Reading the window is off in Settings: a mode can't turn it on.
     .filter((key) => key !== "context_awareness" || settings.context_awareness !== false)
+    .filter((key) => key !== "hesitations" || mode.level === "exact")
     .map((key) => {
-      const label = MODE_SWITCH_LABELS[key] || SWITCHES.find((spec) => spec[0] === key)?.[1] || key;
+      const label = (mode.level === "exact" && EXACT_SWITCH_LABELS[key]) || MODE_SWITCH_LABELS[key] || SWITCHES.find((spec) => spec[0] === key)?.[1] || key;
       const changed = mode.switches[key] !== mode.base[key];
       return `<div class="fr"><span><b>${esc(label)}</b>${changed ? '<span class="s">Changed for this mode</span>' : ""}</span><button type="button" class="sw" role="switch" aria-checked="${Boolean(mode.switches[key])}" data-action="mode-switch" data-name="${esc(mode.name)}" data-key="${key}" aria-label="${esc(label)}"><span></span></button></div>`;
     });
@@ -173,17 +180,6 @@ function modeOwnRows(mode, view) {
     rows.push(`<div class="fr"><span><b>Language</b><span class="s">${esc(view.language_note)}</span></span><span class="v">${esc(mode.language_name)}</span></div>`);
   }
   return rows;
-}
-
-/* Exact for terminals and coding agents: how a new install has it, offered once to anyone who
-   had Talkies before modes. Either answer is saved, so it isn't asked again. */
-function exactOffer() {
-  if (!S.modes?.offer_exact) return "";
-  return `<div class="grp mode-offer"><div class="fr"><span><b>Use Exact in terminals, code editors and coding agents?</b><span class="s">Your words go in as you say them, with nothing left out or rewritten. Everywhere else stays as it is, and Modes changes it back.</span></span><span class="acts"><button type="button" class="btn pri" data-action="mode-offer" data-value="yes">Use Exact there</button><button type="button" class="btn" data-action="mode-offer" data-value="no">Keep as it is</button></span></div></div>`;
-}
-
-async function answerExact(yes) {
-  await changeMode({ name: "Exact", fields: { kinds: yes ? ["code"] : [] } }, yes ? "Terminals, code editors and coding agents use Exact" : "Nothing changed. Exact is in Modes whenever you want it");
 }
 
 const findMode = (name) => (S.modes?.modes || []).find((mode) => mode.name === name);
@@ -254,6 +250,11 @@ async function moveModeApp(field, value, add) {
   if (!mode || !value) return;
   const now = add ? [...mode[field], value] : mode[field].filter((entry) => entry !== value);
   await changeMode({ name: mode.name, fields: { [field]: now } });
+}
+
+async function useExactInTerminals() {
+  const kinds = [...(findMode("Exact")?.kinds || []), "code"];
+  await changeMode({ name: "Exact", fields: { kinds } }, "Terminals, code editors and coding agents use Exact");
 }
 
 async function nextMode(name) {

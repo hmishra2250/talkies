@@ -339,8 +339,8 @@ async function onClick(event) {
     case "mode-capture":
       await captureModeKey(target);
       break;
-    case "mode-offer":
-      await answerExact(target.dataset.value === "yes");
+    case "mode-terminals":
+      await useExactInTerminals();
       break;
     case "forget-person":
       await forgetPerson(target.dataset.name);

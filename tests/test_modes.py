@@ -100,6 +100,18 @@ SPOKEN = [
 ]
 
 
+# What Exact leaves out of them: "um" and "uh", and nothing else (exact.py).
+LEFT_OUT = {
+    "Um, so the the build is green, you know, and we can ship it.": (
+        "So the the build is green, you know, and we can ship it."
+    ),
+    "git status, uh, then git push": "git status, then git push",
+    "yeah yeah we should, um, we should go": "yeah yeah we should, we should go",
+    "Um, das ist, äh, ganz gut.": "Das ist, äh, ganz gut.",
+    "uh": "",
+}
+
+
 def _cleaned(text: str, profile: CleanupProfile, app: str | None = None) -> str:
     style = style_for(app, profile.styles) if profile.styles is not None else None
     return normalize_text(
@@ -107,6 +119,7 @@ def _cleaned(text: str, profile: CleanupProfile, app: str | None = None) -> str:
         replacements=profile.replacements,
         spoken_commands=profile.spoken_commands,
         fillers=profile.remove_fillers,
+        hesitations=profile.hesitations,
         backtrack=profile.backtrack,
         lists=profile.spoken_lists,
         tics=profile.remove_verbal_tics,
@@ -116,7 +129,7 @@ def _cleaned(text: str, profile: CleanupProfile, app: str | None = None) -> str:
 
 @pytest.mark.parametrize("app", ["Terminal", "Slack", "Mail", None])
 @pytest.mark.parametrize("said", SPOKEN)
-def test_exact_leaves_the_words_as_spoken(said: str, app: str | None) -> None:
+def test_exact_leaves_every_word_but_um_and_uh(said: str, app: str | None) -> None:
     config = _config(
         snippets={"my calendar link": "https://cal.example/me", "never mind": "Forget it"},
         transforms={"Slack": "Make it friendly"},
@@ -125,7 +138,7 @@ def test_exact_leaves_the_words_as_spoken(said: str, app: str | None) -> None:
     config.behavior.cleanup_level = "polished"
     config.behavior.spoken_edits = True
     profile = modes.BUILT_IN[EXACT].profile(config)
-    assert _cleaned(said, profile, app) == said
+    assert _cleaned(said, profile, app) == LEFT_OUT.get(said, said)
     assert (profile.snippets, profile.transforms, profile.styles) == ({}, {}, None)
     assert not (profile.polish or profile.spoken_edits or profile.rewrite)
     assert not profile.context_awareness  # nor is the window read
@@ -134,7 +147,7 @@ def test_exact_leaves_the_words_as_spoken(said: str, app: str | None) -> None:
 def test_exact_keeps_the_users_dictionary_and_their_choice_about_marks() -> None:
     config = _config(replacements={"cube control": "kubectl"})
     profile = modes.BUILT_IN[EXACT].profile(config)
-    assert _cleaned("um cube control get pods", profile) == "um kubectl get pods"
+    assert _cleaned("like cube control get pods", profile) == "like kubectl get pods"
     assert profile.spoken_commands and profile.spell_vocabulary
     config.behavior.spoken_commands = config.behavior.spell_vocabulary = False
     profile = modes.BUILT_IN[EXACT].profile(config)
@@ -160,6 +173,15 @@ def test_everyday_is_settings_cleanup(level: str, commands: bool) -> None:
     for kind in ("note", "meeting"):  # which have no mode
         assert modes.of_recording(None, config, kind) == CleanupProfile.from_config(config, kind)
     assert modes.kept(chosen) == {}  # and History says nothing of it
+
+
+def test_a_copy_of_exact_can_keep_even_um() -> None:
+    mine = Mode("Every sound", level="exact", switches={"hesitations": False})
+    assert _cleaned("um git, uh, status", mine.profile(Config())) == "um git, uh, status"
+    assert mine.parts(Config())["hesitations"] is False
+    assert Mode("Mine", level="exact").parts(Config())["hesitations"] is True
+    # Everyday has no such switch of its own: Settings' fillers are its choice.
+    assert not modes.BUILT_IN[EVERYDAY].profile(Config()).hesitations
 
 
 def test_polished_is_the_polished_level_whatever_settings_has() -> None:
@@ -269,25 +291,26 @@ def test_adding_a_mode_keeps_the_rest_of_the_file(tmp_path: Path, name: str) -> 
         assert line in path.read_text().splitlines()
 
 
-def test_a_new_install_has_exact_in_terminals(tmp_path: Path) -> None:
+def test_a_new_install_has_everyday_everywhere(tmp_path: Path) -> None:
     path = tmp_path / "config.toml"
     path.write_text(config_module.DEFAULT_CONFIG)
     config = load_config(path)
-    everywhere = modes.of(config)
-    assert modes.choose(everywhere, app="Terminal", default=EVERYDAY).mode.name == EXACT
-    assert modes.choose(everywhere, app="Mail", default=EVERYDAY).mode.name == EVERYDAY
-    assert not modes.offers_exact(config, ["Terminal"])
+    assert config.modes == {} and config.behavior.default_mode == EVERYDAY
+    for app in ("Terminal", "Cursor", "Mail", "Slack", None):
+        chosen = modes.choose(modes.of(config), app=app, default=EVERYDAY)
+        assert (chosen.mode.name, chosen.why) == (EVERYDAY, "default")
 
 
-def test_exact_is_offered_once_and_only_where_it_would_matter() -> None:
-    config = Config()
-    assert modes.offers_exact(config, ["Slack", "Ghostty"])
-    assert not modes.offers_exact(config, ["Slack", "Mail"]) and not modes.offers_exact(config, [])
-    for kinds in (["code"], []):  # yes, or no
-        config.modes, _ = modes.changed({}, EXACT, {"kinds": kinds})
-        assert not modes.offers_exact(config, ["Ghostty"])
-    config.modes = {"Mine": {"kinds": ["code"]}}  # they chose for those apps already
-    assert not modes.offers_exact(config, ["Ghostty"])
+def test_exact_in_terminals_and_back(tmp_path: Path) -> None:
+    path = tmp_path / "config.toml"
+    path.write_text(config_module.DEFAULT_CONFIG)
+    tables, _ = modes.changed({}, EXACT, {"kinds": ["code"]})
+    save_modes(tables, path)
+    assert modes.for_app("Terminal", modes.of(load_config(path))).name == EXACT
+    tables, _ = modes.changed(tables, EXACT, {"kinds": []})
+    assert tables == {}  # as it came, with nothing left to say
+    save_modes(tables, path)
+    assert path.read_text() == config_module.DEFAULT_CONFIG
 
 
 def test_modes_round_trip_and_keep_what_a_newer_talkies_added(tmp_path: Path) -> None:
@@ -353,7 +376,7 @@ def test_a_prompt_written_by_hand_over_several_lines_survives_other_changes(tmp_
     tables, _ = modes.changed(before.modes, "Exact", {"kinds": []})
     save_modes(tables, path)
     after = load_config(path)
-    assert after.modes == {**before.modes, "Exact": {"kinds": []}}
+    assert after.modes == {k: v for k, v in before.modes.items() if k != "Exact"}
     assert modes.of(after)["One"].instruction == "Be brief.\n[styles]\n# no comment"
     assert modes.of(after)["Two"].instruction == "[Tone]\n[modes]\nPlain \\ words."
     assert after.styles == before.styles and after.styles["Slack"] == "lowercase"

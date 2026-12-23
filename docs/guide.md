@@ -254,7 +254,7 @@ A mode is a way to dictate, with a name. Three come ready, and there is nothing 
 | Mode | What it does |
 | --- | --- |
 | **Everyday** (default) | The cleanup, styles and rewrites chosen in Settings |
-| **Exact** | Your words as you say them: fillers, repeats and corrections stay, with no lists, styles, snippets, rewrites or model, and Talkies doesn't read the window. Spoken punctuation, your dictionary and a closing "press enter" still work, as Settings has them |
+| **Exact** | For when every word counts. Only "um" and "uh" are left out: "like", repeats and corrections stay, with no lists, styles, snippets, rewrites or model, and Talkies doesn't read the window. Spoken punctuation, your dictionary and a closing "press enter" still work, as Settings has them |
 | **Polished** | The Polished [cleanup level](#cleanup-levels), whatever level Settings has. It needs a model under [Edit text with](#who-edits-text), and sends the dictation away if that is Claude Code or Codex |
 
 Talkies uses the mode whose shortcut you hold, then the one you picked for the next dictation,
@@ -264,9 +264,10 @@ your default.
 
 - **By app:** on the **Modes** page, choose apps, or a kind of app: messages, email, or
   terminals, code editors and coding agents. An app has one mode, and its own comes before its
-  kind's. A new install uses Exact in terminals, code editors and coding agents. If you had
-  Talkies before modes, it asks once, on Home and on the Modes page, and changes nothing until
-  you answer.
+  kind's. No app has one to begin with: Everyday is used everywhere, terminals included, since what
+  it leaves out there ("like", "you know", a word said twice) is mostly clutter. If you would
+  rather a coding agent got every word, **Use in terminals and code editors** on Exact's card
+  does that.
 - **By shortcut:** give a mode one, and hold it to dictate in that mode, or tap it to pick the
   mode for your next dictation (tap it again to take that back).
 - **By hand:** **Use next** on the Modes page, or `talkies mode Exact`, picks a mode for one

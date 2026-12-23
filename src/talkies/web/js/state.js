@@ -158,7 +158,7 @@ async function poll() {
 async function load(page, { fresh = false } = {}) {
   try {
     if (page === "home") {
-      await Promise.all([loadInsights(S.homeDays), loadRecent(), loadModes()]);
+      await Promise.all([loadInsights(S.homeDays), loadRecent()]);
     } else if (page === "insights") {
       await loadInsights(S.insightDays);
     } else if (page === "history") {

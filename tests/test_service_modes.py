@@ -20,6 +20,7 @@ from talkies.service_modes import ServiceModes
 
 SAID = "Um, so we ship on Tuesday, no, Wednesday."
 CLEAN = "So we ship on Wednesday."
+EXACTLY = "So we ship on Tuesday, no, Wednesday."  # Exact's: every word but "um"
 
 
 @pytest.fixture
@@ -73,16 +74,16 @@ def test_the_app_in_front_as_the_key_goes_down_decides(talkies) -> None:
     assert talkies.states[-1]["message"] == "Exact"  # the pill says which
     talkies.app = "Slack"  # changed while speaking
     done = talkies.handle({"command": "stop"})
-    assert done["text"] == SAID and talkies.injector.value == SAID
+    assert done["text"] == EXACTLY and talkies.injector.value == EXACTLY
     assert _kept(talkies, done) == {"name": "Exact", "why": "app"}
-    assert _dictate(talkies, "Slack")["text"] != SAID
+    assert _dictate(talkies, "Slack")["text"] != EXACTLY
 
 
 def test_a_change_to_a_mode_does_not_reach_a_dictation_under_way(talkies) -> None:
     _set(talkies, "Raw", level="exact")
     _start(talkies, dictation_mode="raw")
     _set(talkies, "Raw", level="standard")
-    assert talkies.handle({"command": "stop"})["text"] == SAID
+    assert talkies.handle({"command": "stop"})["text"] == EXACTLY
 
 
 def test_a_pick_is_for_one_dictation(talkies) -> None:
@@ -92,7 +93,7 @@ def test_a_pick_is_for_one_dictation(talkies) -> None:
     }  # fmt: skip
     assert talkies.status()["next_mode"] == "Exact"
     first = _dictate(talkies)
-    assert first["text"] == SAID and _kept(talkies, first)["why"] == "picked"
+    assert first["text"] == EXACTLY and _kept(talkies, first)["why"] == "picked"
     assert talkies.status()["next_mode"] == "" and _dictate(talkies)["text"] == CLEAN
     refused = talkies.handle({"command": "pick_mode", "name": "Nope"})
     assert refused == {"ok": False, "error": "No mode called Nope"}
@@ -137,7 +138,7 @@ def test_the_default_can_be_another_mode_and_goes_unsaid(talkies) -> None:
     _start(talkies)
     assert talkies.states[-1]["message"] != "Exact"
     done = talkies.handle({"command": "stop"})
-    assert done["text"] == SAID and _kept(talkies, done) == {"name": "Exact", "why": "default"}
+    assert done["text"] == EXACTLY and _kept(talkies, done) == {"name": "Exact", "why": "default"}
     _start(talkies, dictation_mode="Everyday")
     assert talkies.states[-1]["message"] == "Everyday"
     assert talkies.handle({"command": "stop"})["text"] == CLEAN
@@ -230,26 +231,29 @@ def test_a_transform_held_rewrites_what_the_mode_cleaned(talkies, monkeypatch) -
     assert talkies.states[-1]["message"] == "Spanish · Client email"
     done = talkies.handle({"command": "stop"})
     assert done["text"] == "Hola"
-    assert asked == [f"Instruction: Translate to Spanish\n\nText:\n{SAID}"]
+    assert asked == [f"Instruction: Translate to Spanish\n\nText:\n{EXACTLY}"]
     assert _kept(talkies, done)["name"] == "Client email"
 
 
 def test_exact_still_presses_return_when_asked_at_the_end(talkies) -> None:
     """A key press, not cleanup: as Settings has it."""
 
-    talkies.transcriber.transcribe = lambda _path: ("um git status press enter", {"model": "fake"})
-    assert _dictate(talkies, dictation_mode="Exact")["text"] == "um git status"
+    talkies.transcriber.transcribe = lambda _path: (
+        "like git status press enter",
+        {"model": "fake"},
+    )
+    assert _dictate(talkies, dictation_mode="Exact")["text"] == "like git status"
     assert talkies.injector.submitted == 1
     talkies.config.behavior.press_enter_command = False
     done = _dictate(talkies, dictation_mode="Exact")
-    assert done["text"] == "um git status press enter" and talkies.injector.submitted == 1
+    assert done["text"] == "like git status press enter" and talkies.injector.submitted == 1
 
 
 def test_exact_asks_no_model(talkies, monkeypatch) -> None:
     talkies.config.transforms = {"Slack": "Make it friendly"}
     talkies.config.behavior.cleanup_level = "polished"
     _no_model_wanted(monkeypatch)
-    assert _dictate(talkies, "Slack", dictation_mode="Exact")["text"] == SAID
+    assert _dictate(talkies, "Slack", dictation_mode="Exact")["text"] == EXACTLY
 
 
 # ---- History -------------------------------------------------------------------------------
@@ -265,7 +269,7 @@ def test_transcribe_again_uses_the_rows_mode(talkies) -> None:
     exact, everyday = _dictate(talkies, dictation_mode="Exact"), _dictate(talkies)
     talkies.handle({"command": "set_option", "key": "default_mode", "value": "Exact"})
     for _ in range(2):  # the mode is kept for the time after, too
-        assert _retry(talkies, exact) == SAID
+        assert _retry(talkies, exact) == EXACTLY
         assert _retry(talkies, everyday) == CLEAN
     assert _kept(talkies, exact) == {"name": "Exact", "why": "shortcut"}
 
@@ -288,7 +292,7 @@ def test_a_dictation_that_failed_keeps_its_mode(talkies) -> None:
     talkies.transcriber.transcribe = lambda _path: (SAID, {"model": "fake"})
     row = talkies.store.recent(limit=1)[0]
     assert row["status"] == "failed"
-    assert _retry(talkies, {"transcript_id": row["id"]}) == SAID
+    assert _retry(talkies, {"transcript_id": row["id"]}) == EXACTLY
 
 
 # ---- a language ------------------------------------------------------------------------------
@@ -426,15 +430,15 @@ def test_a_default_renamed_or_removed_is_followed(talkies) -> None:
     assert load_config().modes == {}
 
 
-def test_the_offer_is_made_once(talkies) -> None:
-    assert talkies.handle({"command": "modes"})["offer_exact"] is False
-    _dictate(talkies, "Ghostty")
-    assert talkies.handle({"command": "modes"})["offer_exact"] is True
-    assert _dictate(talkies, "Ghostty")["text"] == CLEAN  # nothing switched meanwhile
-    _set(talkies, "Exact", kinds=[])
-    assert talkies.handle({"command": "modes"})["offer_exact"] is False
+def test_exact_in_terminals_is_the_users_to_choose(talkies, tmp_path) -> None:
+    """One click on its card; until then a terminal has Everyday, and nobody is asked."""
+
+    assert _dictate(talkies, "Ghostty")["text"] == CLEAN
+    assert _set(talkies, "Exact", kinds=["code"])["ok"]
     talkies.config = load_config()
-    assert talkies.handle({"command": "modes"})["offer_exact"] is False
+    assert _dictate(talkies, "Ghostty")["text"] == EXACTLY
+    assert _dictate(talkies, "Notes")["text"] == CLEAN
+    assert _set(talkies, "Exact", kinds=[])["ok"] and load_config().modes == {}
     assert _dictate(talkies, "Ghostty")["text"] == CLEAN
 
 
@@ -445,7 +449,7 @@ def test_the_page_through_the_dashboard(talkies) -> None:
         shown = {mode["name"]: mode for mode in view["modes"]}
         assert list(shown) == ["Everyday", "Exact", "Polished"] and view["order"] == modes.ORDER
         assert shown["Everyday"]["after"] == "Can we move the review to Monday?"
-        assert shown["Exact"]["after"].startswith("Um, can we we move the review to Friday")
+        assert shown["Exact"]["after"] == "Can we we move the review to Friday, actually Monday?"
         assert shown["Polished"]["model"] == "polish" and shown["Everyday"]["model"] == ""
 
         added = {"name": "Raw", "fields": {"level": "none", "styles": False}, "adding": True}
@@ -525,24 +529,24 @@ await click({ action: "mode-switch", name: "Client <b>", key: "backtrack", check
 await click({ action: "mode-copy", name: "Exact" });
 await click({ action: "mode-next", name: "Exact" });
 const next = nodes.page.innerHTML;
-await click({ action: "mode-offer", value: "yes" });
+await click({ action: "mode-terminals" });
 const posted = [...H.sent("/api/modes"), ...H.sent("/api/modes/next")];
 return { first, open, next, posted: posted.map((request) => request.body) };
 """,
     )
     first = result["first"]
-    assert modes.ORDER in first and "Use Exact in terminals" in first
+    assert modes.ORDER in first and first.count("Use in terminals and code editors") == 1
     assert view["example"] in first and "Can we move the review to Monday?" in first
     assert "Client &lt;b&gt;" in first and "Client <b>" not in first
     assert "that part isn’t shown here" in first
     assert "What it cleans up" in result["open"] and "Changed for this mode" in result["open"]
     assert "Next dictation" in result["next"]
-    back, copied, offered, picked = result["posted"]
+    back, copied, terminals, picked = result["posted"]
     assert back == {"name": "Client <b>", "fields": {"backtrack": None}}  # as its level has it
     assert copied["name"] == "Exact copy" and copied["adding"] is True
     assert copied["fields"]["level"] == "exact" and "kinds" not in copied["fields"]
     assert picked == {"name": "Exact"}
-    assert offered == {"name": "Exact", "fields": {"kinds": ["code"]}}
+    assert terminals == {"name": "Exact", "fields": {"kinds": ["code"]}}
 
 
 @pytest.mark.skipif(NODE is None, reason="node runs the window's script")

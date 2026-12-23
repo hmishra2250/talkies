@@ -23,7 +23,7 @@ LOG = logging.getLogger("talkies.daemon")
 KEY_PREFIX = "mode:"
 
 # Said once by the page, cleaned by each mode as a dictation would be: a filler, a word said
-# twice, a correction and a spoken mark, all of which Exact keeps.
+# twice, a correction and a spoken mark. Exact leaves out the filler alone.
 EXAMPLE = "Um, can we we move the review to Friday, actually Monday question mark"
 
 
@@ -174,7 +174,6 @@ class ServiceModes:
             "with_a_transform": modes.WITH_A_TRANSFORM,
             "default": self.default.name,
             "next": self.picked,
-            "offer_exact": modes.offers_exact(config, service.store.dictated_apps()),
             "kinds": list(modes.KINDS),
             "limits": {"name": modes.MAX_NAME_CHARS, **MODE_TEXTS},
             # The languages this speech model can be told, or why it isn't told one.

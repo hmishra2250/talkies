@@ -96,6 +96,7 @@ class CleanupProfile:
 
     spoken_commands: bool = False  # "new line", "comma"
     remove_fillers: bool = False
+    hesitations: bool = False  # "um" and "uh" alone, where remove_fillers is off (Exact)
     remove_verbal_tics: bool = False
     backtrack: bool = False
     spoken_lists: bool = False
@@ -134,20 +135,3 @@ class CleanupProfile:
             styles=config.styles if dictation else None,
             transforms=config.transforms if dictation else {},
         )
-
-
-# What the Exact mode (modes.py) changes of a profile: ``replace(profile, **EXACT)``. Spoken marks
-# and the user's dictionary stay; nothing guesses at the words, and no model sees them.
-EXACT: dict[str, Any] = {
-    "spoken_commands": True,
-    "spell_vocabulary": True,
-    "remove_fillers": False,
-    "remove_verbal_tics": False,
-    "backtrack": False,
-    "spoken_lists": False,
-    "context_awareness": False,
-    "spoken_edits": False,
-    "polish": False,
-    "styles": None,
-    "transforms": {},
-}

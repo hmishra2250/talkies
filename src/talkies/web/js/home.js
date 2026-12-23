@@ -95,7 +95,7 @@ function homePage() {
   return `
     <div class="head"><div><h2 class="big">${fmt(words)} ${plural(words, "word")} ${week ? "this week" : "this month"}</h2>
       <p class="lead">${esc(lead)}</p></div>${mac() ? "" : rangeTool(toolSpec())}</div>
-    ${modelMissing() ? setupPanel() : exactOffer()}
+    ${modelMissing() ? setupPanel() : ""}
     <div class="sh"><h2>Words per day</h2>${legend}</div>
     ${chart(shown, week ? 7 : 0)}
     <div class="sh"><h2>Recent</h2><button type="button" class="link" data-page-link="history">Show all</button></div>

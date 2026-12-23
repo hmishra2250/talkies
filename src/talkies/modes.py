@@ -4,14 +4,15 @@ Superwhisper's modes are its best-liked idea and setting them up its most dislik
 come ready here, and nobody has to open this page of the window:
 
 - **Everyday** is the cleanup, styles and rewrites chosen in Settings, exactly as before modes.
-- **Exact** writes the words as spoken: no filler taken out, no correction applied, no style,
-  snippet, rewrite or model. A spoken mark ("comma") is still written as the mark, and the
-  user's own dictionary still corrects what was misheard.
+- **Exact** writes the words as spoken but for "um" and "uh" (exact.py): no other filler taken
+  out, no correction applied, no style, snippet, rewrite or model. A spoken mark ("comma") is
+  still written as the mark, and the user's own dictionary still corrects what was misheard.
 - **Polished** is the Polished cleanup level for one dictation.
 
 The user can copy one and change the copy. A mode is one line of ``[modes]`` in config.toml and
 holds only what it says itself; the rest is Settings'. A built-in mode's line says only where it
-applies (its apps and its shortcut), and without one it applies when picked.
+applies (its apps and its shortcut), and without one it applies when picked. None is set for any
+app to begin with, terminals included: what Everyday takes out there is nearly always clutter.
 
 Which mode a dictation has is decided once, by ``choose``, as its key goes down, and kept on the
 recording: changing apps while speaking doesn't change it. finishing.py turns it into the
@@ -21,14 +22,14 @@ recording: changing apps while speaking doesn't change it. finishing.py turns it
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass, field, fields, replace
 from typing import Any
 
 from . import languages
-from .cleanup import EXACT as EXACT_FIELDS
 from .cleanup import LEVEL_SWITCHES, CleanupProfile
 from .config import MODE_CHOICES, MODE_LISTS, MODE_SWITCHES, MODE_TEXTS, TEXTS
+from .exact import EXACT as EXACT_FIELDS
 from .injector import TERMINAL_APPS, TERMINAL_WINDOW_CLASSES
 from .text import APP_CATEGORIES
 from .wayland import WAYLAND_TERMINALS
@@ -133,22 +134,19 @@ class Mode:
             said["key"] = self.key
         if self.apps:
             said["apps"] = list(self.apps)
-        if self.kinds or self.built_in:
-            # A built-in mode's empty list is an answer: the user wants it in no kind of app.
+        if self.kinds:
             said["kinds"] = list(self.kinds)
         return said
 
 
 def _exactly(settings: CleanupProfile) -> dict[str, Any]:
-    """What Exact changes of Settings' profile: cleanup.EXACT, with every filler left in and no
-    snippets. Spoken marks and the dictionary's spelling stay off for a user who has them off."""
+    """What Exact changes of Settings' profile: exact.EXACT, and no snippets. Spoken marks and
+    the dictionary's spelling stay off for a user who has them off."""
 
-    names = {f.name for f in fields(CleanupProfile)}
+    names = {f.name for f in fields(CleanupProfile)}  # not yet code said aloud, nor project names
     changes = {key: value for key, value in EXACT_FIELDS.items() if key in names}
     for key in ("spoken_commands", "spell_vocabulary"):
         changes[key] = changes[key] and getattr(settings, key)
-    if "hesitations" in names:
-        changes["hesitations"] = False
     return {**changes, "snippets": {}}
 
 
@@ -380,6 +378,8 @@ def changed(
         # In its place, so a renamed mode doesn't change which comes first.
         tables = {name if key == old_key else key: value for key, value in tables.items()}
     tables[name] = table
+    if built_in is not None and not table:
+        del tables[name]  # as it comes: nothing to say
     for key in MODE_LISTS:
         taken = {entry.casefold() for entry in getattr(mode, key)}
         for other, theirs in tables.items():
@@ -453,21 +453,3 @@ def _lines(value: object) -> str:
     text = re.sub(r"\r\n?", "\n", str(value or ""))
     text = re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", "", text)
     return re.sub(r"[ \t]+$", "", text, flags=re.MULTILINE).strip()
-
-
-# ---- the offer ---------------------------------------------------------------------------------
-
-
-def offers_exact(config: Any, dictated_into: Iterable[str]) -> bool:
-    """Whether to ask, once, about Exact in terminals and coding agents.
-
-    A new install has it there (config.DEFAULT_CONFIG). A config.toml from before modes says
-    nothing about Exact, so nothing changes until the user answers, and either answer is a line
-    that says so. Only someone who dictates into such an app is asked."""
-
-    saved = getattr(config, "modes", None) or {}
-    if any(_tidy(name).casefold() == EXACT.casefold() for name in saved):
-        return False
-    if any("code" in mode.kinds for mode in of(config).values()):
-        return False  # they gave those apps to another mode themselves
-    return any(kind_of(app) == "code" for app in dictated_into)
