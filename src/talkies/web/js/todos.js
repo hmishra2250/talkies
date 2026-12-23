@@ -65,7 +65,7 @@ async function putTick(item, done, at = "") {
   mark(done);
   try {
     const response = await sendJson("/api/home/action", "POST", { meeting_id: item.meeting_id, text: item.text, done, ...(at ? { at } : {}) });
-    S.hist.stale = true; // the meeting's write-up changed with it
+    staleLists(); // the meeting's write-up changed with it
     return response;
   } catch (error) {
     mark(!done);

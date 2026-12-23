@@ -292,6 +292,7 @@ async function rowsLater(typed) {
 }
 
 async function searchInHistory(typed) {
+  useList("history");
   Object.assign(S.hist, { query: typed, filter: "all", loaded: false, stale: true });
   if (S.page === "history") renderHeader();
   go("history");
@@ -401,8 +402,8 @@ function pageKeys() {
     ],
     day: [["The day before, the day after", flat("←", "→")], ["Copy as an update", flat("C")]],
   };
-  const item = S.page === "history" ? shownItem() : null;
-  if (item && canShape(item)) pages.history = [["As said, tidy, list, message, prompt", flat("1", "–", "5")]];
+  const item = onList() ? shownItem() : null;
+  if (item && canShape(item)) pages[S.page] = [["As said, tidy, list, message, prompt", flat("1", "–", "5")]];
   return pages[S.page] || [];
 }
 
@@ -418,7 +419,7 @@ function sheetGroups() {
   const service = (name, letter) => (mac() && letter ? [[name, caps(["⌃", "⌘", letter.toUpperCase()], true)]] : []);
   const first = ["palette", "find", "back"].map(named).filter((command) => here.includes(command));
   const row = (command) => [commandName(command), commandCaps(command)];
-  const lists = S.page === "history"; // the one place with what these two are about
+  const lists = onList(); // the pages with what these two are about
   return [
     ["On this page", pageKeys()],
     ["In any app", [

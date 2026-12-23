@@ -74,7 +74,7 @@ function renderNav() {
    talkiesTool() when one is used. */
 
 function reading() {
-  return S.page === "history" && narrow() && S.reading ? S.hist.items.find((item) => item.id === S.sel) : null;
+  return onList() && narrow() && S.reading ? S.hist.items.find((item) => item.id === S.sel) : null;
 }
 
 function headerTitle() {
@@ -97,7 +97,7 @@ function pageSubtitle() {
     return S.settings ? `${fmt(n)} ${plural(n, "word")}` : "";
   }
   const kept = (items) => (items || []).filter((item) => item.status !== "cancelled").length;
-  if (S.page === "notes") return kept(S.notes) ? `${fmt(kept(S.notes))} ${plural(kept(S.notes), "note")}` : "";
+  if (S.page === "notes") return notesCount();
   if (S.page === "meetings") {
     if (S.live?.active) return S.live.paused ? "Paused" : "Recording";
     return kept(S.meetings) ? `${fmt(kept(S.meetings))} ${plural(kept(S.meetings), "meeting")}` : "";
@@ -141,18 +141,18 @@ function failureKinds() {
   return `<div class="kinds" role="group" aria-label="What went wrong">${FAILURE_KINDS.filter(([key, , count]) => counts?.[count] !== 0 || key === FAILED || key === S.hist.filter).map(([key, label, count]) => `<button type="button" class="chip" data-action="hist-kind" data-value="${key}" aria-pressed="${key === S.hist.filter}">${label}${Number.isInteger(counts?.[count]) ? ` <span class="num">${fmt(counts[count])}</span>` : ""}</button>`).join("")}</div>`;
 }
 
+// What the list of the page is searched and narrowed with.
+function listTools() {
+  const search = { kind: "search", action: "hist-query", value: S.hist.query };
+  return notesOnly()
+    ? { ...search, placeholder: "Search your voice notes" }
+    : { ...search, placeholder: "Search what you said", filter: { action: "hist-filter", options: histFilters(), value: shownFilter() } };
+}
+
 function toolSpec() {
   if (reading()) return null;
   if (S.page === "insights") return { kind: "range", action: "insight-range", options: INSIGHT_RANGES, value: S.insightDays };
-  if (S.page === "history") {
-    return {
-      kind: "search",
-      action: "hist-query",
-      placeholder: "Search what you said",
-      value: S.hist.query,
-      filter: { action: "hist-filter", options: histFilters(), value: shownFilter() },
-    };
-  }
+  if (onList()) return listTools();
   if (S.page === "dictionary") return { kind: "search", action: "dict-query", placeholder: "Search dictionary", value: S.dictQuery };
   return null;
 }
@@ -186,10 +186,12 @@ function renderTools() {
   else if (spec.kind === "range") nodes.tools.innerHTML = rangeTool(spec);
   else {
     const field = nodes.tools.querySelector(`[data-input="${spec.action}"]`);
-    if (!field) nodes.tools.innerHTML = `${searchTool(spec)}<span data-region="filter"></span>`;
+    // The two lists are searched by the same field, each for its own words.
+    if (!field || nodes.tools.dataset.page !== S.page) nodes.tools.innerHTML = `${searchTool(spec)}<span data-region="filter"></span>`;
     const slot = nodes.tools.querySelector('[data-region="filter"]');
     if (slot) draw(slot, spec.filter ? filterTool(spec.filter) : "");
   }
+  nodes.tools.dataset.page = S.page;
 }
 
 function renderHeader() {

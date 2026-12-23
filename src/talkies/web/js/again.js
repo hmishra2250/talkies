@@ -111,7 +111,6 @@ async function replaceText(item, action, agreed = false) {
     }
     replaceItem(shown);
     S.insights.clear();
-    if (item.mode === "note") S.notes = null; // Voice notes lists it too: loaded when next shown
     if (item.mode === "meeting") S.meetings = null;
     if (action === "compare-use") S.compare = null;
     if (shown.as_spoken) S.spoken = { id: item.id, mode, why: shown.unchanged, agreed };

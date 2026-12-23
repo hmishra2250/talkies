@@ -16,10 +16,15 @@ async function openItem(id, at = null) {
     openMeeting(item, at);
     return;
   }
-  const shown = S.hist.filter === "all" && !S.hist.query && S.hist.loaded && !S.hist.stale;
+  // A voice note has a place of its own, among the others; whatever else was said is in History.
+  const page = item?.mode === "note" ? "notes" : "history";
+  const all = page === "notes" ? "note" : "all";
+  useList(page);
+  if (page === "notes" && item.status === "cancelled") S.thrownOpen = true;
+  const shown = S.hist.filter === all && !S.hist.query && S.hist.loaded && !S.hist.stale;
   S.at = at && { ...at, id, fresh: true };
   S.sel = id;
-  S.hist.filter = "all";
+  S.hist.filter = all;
   S.hist.query = "";
   if (item && (!shown || !S.hist.items.some((one) => one.id === id))) {
     await loadHistory({ reset: true });
@@ -31,9 +36,9 @@ async function openItem(id, at = null) {
   S.sel = id;
   const opened = S.hist.items.find((item) => item.id === id);
   if (opened) wentToItem(opened);
-  S.arriving = S.page === "history" ? "" : S.page;
+  S.arriving = S.page === page ? "" : S.page;
   S.landing = id;
-  go("history");
+  go(page);
 }
 
 // Back, from a detail page in a narrow window: the shell's Back button and the page's own.
@@ -91,10 +96,10 @@ function watchVoices(id) {
 
 function replaceItem(updated) {
   if (S.meeting?.id === updated.id) S.meeting.item = updated;
-  const past = (S.meetings || []).findIndex((item) => item.id === updated.id);
-  if (past >= 0) S.meetings[past] = updated;
-  const index = S.hist.items.findIndex((item) => item.id === updated.id);
-  if (index >= 0) S.hist.items[index] = updated;
+  for (const list of everyList()) {
+    const at = list.findIndex((item) => item.id === updated.id);
+    if (at >= 0) list[at] = updated;
+  }
 }
 
 async function withBusy(item, work) {
@@ -149,6 +154,7 @@ async function setStatus(item, status) {
     await putStatus(item.id, status);
     const [said, undone] = status === "cancelled" ? ["Discarded. It no longer counts in your stats or in Ask.", "Restored"] : ["Restored", "Discarded again"];
     did({ item: item.id, said, undone, back: () => putStatus(item.id, was), again: () => putStatus(item.id, status) });
+    if (status === "cancelled" && S.page === "notes") passOver(item.id);
     // A call thrown away is out of sight: back to the list, which it has left.
     if (status === "cancelled" && S.page === "meeting" && S.meeting?.id === item.id) leaveMeeting();
   });
@@ -161,12 +167,12 @@ async function deleteItem(item) {
     S.deleting = null;
     cannot("It was deleted permanently, which can’t be undone");
     S.hist.items = S.hist.items.filter((candidate) => candidate.id !== item.id);
-    if (S.sel === item.id) S.sel = S.hist.items[0]?.id ?? null;
+    if (S.sel === item.id) S.sel = inSight()[0]?.id ?? null;
     if (S.meeting?.id === item.id && S.page === "meeting") leaveMeeting();
     S.insights.clear();
     // Meetings and Voice notes list it too: they load afresh when next shown.
     S.meetings = null;
-    S.notes = null;
+    staleLists();
     showToast(response.message || "Deleted permanently", response.left?.length ? "error" : "ok");
     await loadStats();
   });
@@ -184,7 +190,7 @@ async function joinParts(id, first) {
     cannot("Two parts joined into one meeting can’t be taken apart");
     showToast("Joined with the part before it");
     S.busy.delete(id);
-    S.hist.stale = true; // the list still has the two
+    staleLists(); // the list still has the two
     await openItem(first);
     await loadStats();
   } catch (error) {
@@ -210,7 +216,7 @@ async function retry(item, model = "") {
       throw error;
     }
     replaceItem(response.item);
-    S.hist.stale = true;
+    staleLists();
     if (S.hist.filter === "failed" || S.hist.filter.startsWith("recovery:") || S.hist.filter === "status:failed") {
       await loadHistory();
     } else if (item.status === "failed" && S.hist.recoveryCounts) {
@@ -219,10 +225,6 @@ async function retry(item, model = "") {
         const latest = await getJson("/api/history?limit=1&recovery=all");
         S.hist.recoveryCounts = latest.recovery_counts || null;
       } catch { S.hist.recoveryCounts = null; }
-    }
-    for (const list of [S.meetings || [], S.notes || []]) {
-      const at = list.findIndex((entry) => entry.id === item.id);
-      if (at >= 0) list[at] = response.item;
     }
     S.insights.clear();
     const words = response.item.words || 0;

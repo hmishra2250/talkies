@@ -68,7 +68,7 @@ function closeDue() {
 async function putDue(item, day) {
   const { due } = await sendJson("/api/todos/due", "POST", { meeting_id: item.meeting_id, text: item.text, day });
   item.due = due || undefined;
-  S.hist.stale = true;
+  staleLists();
   loadProofs([item.meeting_id], { again: true }); // its write-up says the day too
   // Undone from another page, or once the list was loaded again: that one shows it as well.
   for (const one of S.todos.items || []) if (todoKey(one) === todoKey(item)) one.due = item.due;

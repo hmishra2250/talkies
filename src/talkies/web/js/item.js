@@ -1,6 +1,6 @@
 "use strict";
 
-/* What can be done with the item shown in History, said once: the bar at the foot of its pane, the
+/* What can be done with the item shown beside the list, said once: the bar at the foot of its pane, the
    menu on a row and the keys all come from here. What is needed rarely is in More, a sheet over
    the bar. */
 
@@ -177,10 +177,10 @@ function focusRow() {
   region("list")?.querySelector(`[data-action="select"][data-id="${S.sel}"]`)?.focus({ preventScroll: true });
 }
 
-// The keys of the item shown, wherever in History the focus is but in a field. Those that press a
+// The keys of the item shown, wherever on its page the focus is but in a field. Those that press a
 // button by themselves (Return, space) are the item's only where no other button has the focus.
 function itemKey(event) {
-  if (event.defaultPrevented || S.page !== "history" || itemMenu) return false;
+  if (event.defaultPrevented || !onList() || itemMenu) return false;
   const at = event.target;
   if (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) {
     onItemMenu(event);

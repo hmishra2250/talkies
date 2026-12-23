@@ -24,7 +24,7 @@ function boot() {
   });
   // Crossing the phone width changes History between the split and the list with its pages.
   phone?.addEventListener?.("change", () => {
-    if (S.page !== "history") return;
+    if (!onList()) return;
     if (!narrow()) S.reading = false;
     updateHistory();
     renderHeader();

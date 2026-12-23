@@ -2540,3 +2540,37 @@ html[data-skin="gnome"] .sh-foot kbd { height: 18px; font-size: 11px; }
   .sh-b:is(.item, .step) .sh-m { padding-left: 16px; }
   .sh-more { margin-left: 0; }
 }
+
+/* ---------- Voice notes: History's list and pane, of the notes alone (notes.js) ---------- */
+
+/* Over the list: the button, or the note being recorded. */
+.nt-top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0 0 20px; }
+.nt-top .btn { flex: none; }
+.nt-top .note { margin: 0; line-height: 24px; }
+.nt-top .keys { margin: 0 1px; }
+.nt-top.rec { padding: 10px 10px 10px 16px; border-radius: 14px; background: var(--grp); }
+.nt-top.rec .clock { margin-right: auto; font-size: 15px; color: var(--ink1); }
+.nt-top.rec .note { flex-basis: 100%; line-height: 18px; }
+.nt-foot { margin: 16px 0 0; }
+
+/* A row: the title and how it begins, with when it was and how long at the end. */
+.row.it.nt { grid-template-columns: minmax(0, 1fr) auto; }
+.row.it.nt + .row.it.nt::after { left: 16px; }
+.row.it.nt .say { font-weight: var(--ui-strong); }
+.row.it.nt .say.untitled { display: -webkit-box; -webkit-line-clamp: 2; white-space: normal; font-weight: inherit; }
+.row.it.nt .begins { display: -webkit-box; margin-top: 1px; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: normal; }
+.row.it.nt .tm { text-align: right; }
+.row.it.nt .len { display: block; }
+
+.further { margin: 12px 0 0; }
+.further .link { display: inline-flex; align-items: center; gap: 4px; min-height: 24px; }
+.further svg { width: 12px; height: 12px; transition: transform var(--t-press) var(--ease); }
+.further [aria-expanded="true"] svg { transform: rotate(180deg); }
+
+/* Who writes up: the two that are sent the transcript stay side by side. */
+.wu-in, .wu-out { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.wu-two { display: inline-flex; gap: 6px; }
+
+/* A shape nobody can write yet, and what it needs once it is pressed. */
+.nsh .seg button.cant { color: var(--ink3); }
+.nsh-need { margin: 12px 0 0; }

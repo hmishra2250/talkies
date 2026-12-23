@@ -124,7 +124,7 @@ async function loadRecent() {
 }
 
 function historyQuery(extra = {}) {
-  const query = new URLSearchParams({ limit: "40", ...extra });
+  const query = new URLSearchParams({ limit: notesOnly() ? "100" : "40", ...extra });
   if (S.hist.query) query.set("query", S.hist.query);
   if (S.hist.filter.startsWith("folder:")) query.set("folder", S.hist.filter.slice(7));
   if (["dictation", "note", "meeting"].includes(S.hist.filter)) query.set("mode", S.hist.filter);
@@ -136,10 +136,12 @@ function historyQuery(extra = {}) {
 
 async function loadHistory({ reset = false, append = false } = {}) {
   // The last item's id and date: the next page starts after it, by date, even once it's deleted.
+  const list = S.hist;
   const asked = S.hist.query;
   const query = historyQuery(append && S.hist.next ? { before_id: String(S.hist.next), ...(S.hist.nextAt ? { before_at: S.hist.nextAt } : {}) } : {});
   try {
     const response = await getJson(`/api/history?${query}`);
+    if (S.hist !== list) return void (list.stale = true); // the other list was opened meanwhile
     const items = response.items || [];
     S.hist.items = append ? [...S.hist.items, ...items] : items;
     S.hist.shownFor = asked;
@@ -150,6 +152,7 @@ async function loadHistory({ reset = false, append = false } = {}) {
     S.hist.recoveryCounts = response.recovery_counts || null;
     S.hist.error = "";
   } catch (error) {
+    if (S.hist !== list) return void (list.stale = true);
     S.hist.error = error.message;
     if (reset) S.hist.items = [];
   }
@@ -163,8 +166,8 @@ async function loadHistory({ reset = false, append = false } = {}) {
     if (S.multi.size === 1) S.sel = [...S.multi][0]; // one left: it is the item shown
     if (S.multi.size <= 1) S.multi.clear();
   }
-  if (!S.hist.items.some((item) => item.id === S.sel)) {
-    S.sel = S.hist.items[0]?.id ?? null;
+  if (!inSight().some((item) => item.id === S.sel)) {
+    S.sel = inSight()[0]?.id ?? null;
     S.editing = false;
   }
   showFound(S.hist.items.find((item) => item.id === S.sel));
@@ -178,9 +181,9 @@ async function loadFolders() {
     S.folders = []; /* an older service: no folders */
   }
   // A folder chosen as History's filter and deleted since (elsewhere): show everything.
-  if (S.hist.filter.startsWith("folder:") && S.hist.filter !== "folder:none" && !S.folders.some((f) => `folder:${f.id}` === S.hist.filter)) {
-    S.hist.filter = "all";
-    S.hist.stale = true;
+  const { history } = S.lists;
+  if (history.filter.startsWith("folder:") && history.filter !== "folder:none" && !S.folders.some((f) => `folder:${f.id}` === history.filter)) {
+    Object.assign(history, { filter: "all", stale: true });
   }
 }
 
@@ -224,7 +227,7 @@ async function refreshWritten(ids) {
     try {
       const { item } = await getJson(`/api/transcripts/${id}`);
       if (S.meeting?.id === id) S.meeting.item = item;
-      for (const list of [S.hist.items, S.meetings || [], S.notes || []]) {
+      for (const list of everyList()) {
         const at = list.findIndex((candidate) => candidate.id === id);
         if (at >= 0) list[at] = item;
       }
@@ -234,10 +237,5 @@ async function refreshWritten(ids) {
   }
   if (S.page === "home" && ids.length) await loadRecall(); // its decisions and action items
   if (S.page === "todos" && ids.length) await loadTodos().catch(() => {}); // the list stays as it was
-  if (["history", "meetings", "meeting", "home", "todos"].includes(S.page)) updatePage();
-}
-
-async function loadNotes() {
-  const response = await getJson("/api/history?mode=note&limit=100");
-  S.notes = response.items || [];
+  if (["history", "notes", "meetings", "meeting", "home", "todos"].includes(S.page)) updatePage();
 }

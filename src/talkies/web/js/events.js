@@ -192,7 +192,7 @@ async function onClick(event) {
       nodes.page.querySelectorAll('[data-action="ask-with"]').forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.with === S.askWith)));
       break;
     case "hist-day":
-      await searchInHistory(S.hist.day.typed);
+      await (notesOnly() ? lookFor : searchInHistory)(S.hist.day.typed);
       break;
     case "open-item":
       await openItem(Number(target.dataset.id));
@@ -335,6 +335,10 @@ async function onClick(event) {
     case "save-as":
       target.closest("details")?.removeAttribute("open");
       if (item) await saveAs(item, target.dataset.format);
+      break;
+    case "further":
+      S.further = S.further === item?.id ? null : item?.id;
+      updateHistory();
       break;
     case "thrown":
       S.thrownOpen = !target.closest("details").open; // the browser folds it; a redraw keeps it so
