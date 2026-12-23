@@ -47,6 +47,10 @@ from .platform import IS_MACOS, python_command
 from .store import TranscriptStore
 from .writeup import DEFAULT_TEMPLATE
 
+# How long a service that has agreed to end may take: it saves what it records, and puts the
+# computer's sound and the clipboard back.
+ENDING_SECONDS = 20.0
+
 
 def _app_bundle() -> Path | None:
     """The installed Talkies.app on macOS, if there is one: the one this is (from the disk image,
@@ -1323,25 +1327,49 @@ def parse_env(pairs: list[str]) -> dict[str, str]:
 
 def _restart_macos() -> int:
     bundle = _app_bundle()
+    if not _end_service():
+        return 1
     if bundle is None:
         if launch_agent_path().exists():
             command = ["launchctl", "kickstart", "-k", f"{launchd_domain()}/{LAUNCH_AGENT_LABEL}"]
             return subprocess.run(command, check=False).returncode
-        send_request({"command": "shutdown"}, autostart=False, timeout=30)
-        _wait_for_socket(present=False)
         _start_daemon()
     else:
         from .macos_app import app_running
 
         # The app supervises the daemon: a daemon that exits is started again within seconds.
-        send_request({"command": "shutdown"}, autostart=False, timeout=30)
-        _wait_for_socket(present=False)
         if not app_running():
             _open_app(bundle)
     if not _wait_for_socket(present=True, seconds=20):
         print("talkies: the daemon did not come back; see `talkies doctor`", file=sys.stderr)
         return 1
     return print_response(send_request({"command": "status"}, autostart=False, timeout=10))
+
+
+def _end_service() -> bool:
+    """Ask the service to end, for a restart, and wait until it has. When it won't (it has work
+    under way), doesn't answer or takes long, says so: nothing is started beside it, and False."""
+
+    answer = send_request({"command": "shutdown"}, autostart=False, timeout=30)
+    if answer.get("unreachable"):  # none was running, or one that crashed and left its socket
+        _wait_for_socket(present=False)
+        return True
+    if answer.get("ok"):
+        if _wait_for_socket(present=False, seconds=ENDING_SECONDS):
+            return True
+        why = "Talkies is still ending"
+    else:
+        why = str(answer.get("error") or "Talkies did not say whether it would end")
+    if answer.get("ok") or answer.get("timeout"):
+        # It may still have the request, and end once it is free.
+        advice = (
+            "It has not restarted, but may still end in a moment. See how it is with `talkies "
+            "status`; if it stays like this, quit Talkies from its menu and open it again."
+        )
+    else:
+        advice = "It was not restarted. Try again when it is done."
+    print(f"talkies: {why.rstrip('.')}. {advice}", file=sys.stderr)
+    return False
 
 
 def _wait_for_socket(*, present: bool, seconds: float = 5) -> bool:

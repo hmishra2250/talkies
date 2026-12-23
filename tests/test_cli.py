@@ -656,3 +656,98 @@ def test_a_disabled_top_bar_icon_stays_off(monkeypatch) -> None:
     monkeypatch.setattr(cli.subprocess, "run", run)
     cli._start_daemon()
     assert ["systemctl", "--user", "start", "talkies-tray.service"] not in calls
+
+
+@pytest.fixture
+def mac_restart(monkeypatch, tmp_path):
+    """`talkies restart` on a Mac, with a stand-in for the service: ``go(answer)`` is the exit
+    status and what was done. The socket goes only when ``ends``."""
+
+    def go(answer: dict, *, app: bool = True, open_already: bool = True, ends: bool = True):
+        done: list[str] = []
+        there = [not answer.get("unreachable")]
+
+        def send(request, *, autostart, timeout):
+            assert autostart is False
+            done.append(request["command"])
+            if request["command"] == "shutdown":
+                there[0] = there[0] and not (answer.get("ok") and ends)
+                return answer
+            return {"ok": True, "state": "idle"}
+
+        def wait(*, present, seconds=5):
+            if present and not there[0]:
+                there[0] = True  # the app, or what was started, brings it back
+            return there[0] == present
+
+        monkeypatch.setattr(cli, "send_request", send)
+        monkeypatch.setattr(cli, "_wait_for_socket", wait)
+        monkeypatch.setattr(cli, "_app_bundle", lambda: tmp_path if app else None)
+        monkeypatch.setattr(cli, "launch_agent_path", lambda: tmp_path / "none.plist")
+        monkeypatch.setattr(cli, "_open_app", lambda bundle: done.append("open the app"))
+        monkeypatch.setattr(cli, "_start_daemon", lambda: done.append("start the service"))
+        monkeypatch.setattr("talkies.macos_app.app_running", lambda path=None: open_already)
+        return cli._restart_macos(), done
+
+    return go
+
+
+ENDS = {"ok": True, "shutdown": True}
+NOT_THERE = {"ok": False, "error": "Could not reach Talkies daemon", "unreachable": True}
+
+
+@pytest.mark.macos
+@pytest.mark.parametrize("answer", [ENDS, NOT_THERE])
+def test_restart_on_a_mac_brings_talkies_back(mac_restart, capsys, answer) -> None:
+    assert mac_restart(answer) == (0, ["shutdown", "status"])  # the open app starts the next one
+    assert mac_restart(answer, open_already=False) == (0, ["shutdown", "open the app", "status"])
+    assert mac_restart(answer, app=False) == (0, ["shutdown", "start the service", "status"])
+    said = capsys.readouterr()
+    assert said.out == "idle\n" * 3 and said.err == ""
+
+
+@pytest.mark.macos
+@pytest.mark.parametrize("app", [True, False])
+def test_restart_on_a_mac_says_when_talkies_is_busy_and_leaves_it(mac_restart, capsys, app) -> None:
+    from talkies.daemon import BUSY
+
+    refused = {"ok": False, "error": BUSY}
+    assert mac_restart(refused, app=app, open_already=False) == (1, ["shutdown"])
+    said = capsys.readouterr()
+    assert said.out == ""
+    assert said.err == f"talkies: {BUSY}. It was not restarted. Try again when it is done.\n"
+
+
+@pytest.mark.macos
+@pytest.mark.parametrize(
+    ("answer", "says"),
+    [
+        (
+            {"ok": False, "error": "Talkies daemon did not answer within 30 s", "timeout": True},
+            "did not answer within 30 s. It has not restarted, but may still end",
+        ),
+        (ENDS, "still ending. It has not restarted, but may still end"),  # agreed, and takes long
+    ],
+)
+def test_restart_on_a_mac_never_says_it_is_done_while_the_old_service_is_there(
+    mac_restart, capsys, answer, says
+) -> None:
+    for app in (True, False):
+        done = mac_restart(answer, app=app, open_already=False, ends=False)
+        assert done == (1, ["shutdown"])  # nothing started beside it
+        said = capsys.readouterr()
+        assert said.out == "" and says in said.err
+
+
+@pytest.mark.macos
+def test_restart_on_a_mac_with_the_old_launch_agent_asks_before_it_is_ended(
+    mac_restart, monkeypatch, tmp_path
+) -> None:
+    ran: list[list[str]] = []
+    run = lambda command, **_: ran.append(command) or subprocess.CompletedProcess(command, 0)  # noqa: E731
+    monkeypatch.setattr(cli.subprocess, "run", run)
+    (tmp_path / "none.plist").touch()
+    assert mac_restart({"ok": False, "error": "Talkies is busy"}, app=False)[0] == 1
+    assert ran == []
+    assert mac_restart(ENDS, app=False) == (0, ["shutdown"])
+    assert [command[:3] for command in ran] == [["launchctl", "kickstart", "-k"]]

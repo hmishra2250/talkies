@@ -269,14 +269,17 @@ def quit_running_app(*, timeout: float = 15.0) -> str:
     but never the app itself (its window, pill and menu), until the next login. Returns "none"
     (nothing running), "quit", "busy" (recording, transcribing, writing up or telling voices
     apart, or not answering: left alone) or "stuck".
+
+    The app ends the service it started itself. One started before it, or while no app runs,
+    would live on, and the new app would work with the old service: that one is asked to end.
     """
 
     from .macos_app import app_lock_path, app_running
 
-    if not app_running():
-        return "none"
     if busy():
         return "busy"
+    if not app_running():
+        return "none" if _service_ended() else "stuck"
     try:
         pid = int(app_lock_path().read_text().split()[0])
         from AppKit import NSRunningApplication
@@ -285,12 +288,30 @@ def quit_running_app(*, timeout: float = 15.0) -> str:
     except (OSError, ValueError, IndexError, ImportError):
         return "stuck"
     if app is None:
-        return "none"
+        return "none" if _service_ended() else "stuck"
+    bundle = app.bundleURL()
     app.terminate()
     deadline = time.monotonic() + timeout
     while app_running() and time.monotonic() < deadline:
         time.sleep(0.2)
-    return "stuck" if app_running() else "quit"
+    if app_running():
+        return "stuck"
+    if _service_ended():
+        return "quit"
+    if bundle is not None:  # nothing will be replaced: Talkies stays open, as it was
+        _run(["/usr/bin/open", "-g", "-a", bundle.path(), "--args", "--background"], check=False)
+    return "stuck"
+
+
+def _service_ended() -> bool:
+    """Whether no service is left, once one that still answers has been asked to end."""
+
+    from .cli import ENDING_SECONDS, _wait_for_socket, send_request
+
+    answer = send_request({"command": "shutdown"}, autostart=False, timeout=5)
+    if answer.get("unreachable"):
+        return True
+    return bool(answer.get("ok")) and _wait_for_socket(present=False, seconds=ENDING_SECONDS)
 
 
 def install_app(

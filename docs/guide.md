@@ -2082,3 +2082,6 @@ talkies uninstall       # take Talkies out of this account; recordings stay (--d
 Commands that only show something, such as `talkies status`, `talkies speakers` or
 `talkies calendar`, never start Talkies. If it isn't running, they say so and exit with status 1.
 So do `talkies stop` and `talkies cancel`, as there is nothing to end.
+
+On a Mac, `talkies restart` changes nothing while Talkies is busy, with a dictation being
+transcribed for example: it says so and exits with status 1. Run it again when that is done.

@@ -80,6 +80,9 @@ def private_user_folders(monkeypatch, tmp_path_factory):
         folder = root / name.lower()
         folder.mkdir()
         monkeypatch.setenv(name, str(folder))
+    # Without this the socket is in the state folder: a test that asks a running service to end
+    # must never find the one in use here.
+    monkeypatch.delenv("XDG_RUNTIME_DIR", raising=False)
 
 
 @pytest.fixture(autouse=True)
