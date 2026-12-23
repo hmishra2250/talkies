@@ -13,7 +13,7 @@ from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from typing import Any
 
-from . import brief, day, meeting_recall, retention, year
+from . import brief, day, meeting_recall, panel, retention, year
 from .looking import Looking
 from .platform import IS_MACOS
 
@@ -27,6 +27,9 @@ READS = {
     "/api/day": "home_day",
     # A year of talking, counted (year.js): ?year=2026, else the one to look back on.
     "/api/year": "home_year",
+    # The panel over any app (panel.py), and what it finds: ?query=launch.
+    "/api/panel": "panel_view",
+    "/api/panel/find": "panel_find",
 }
 # What it does: path -> (daemon command, the body's fields that are passed on).
 WRITES = {
@@ -43,6 +46,11 @@ WRITES = {
     "/api/day/copy": ("copy_update", ("text",)),
     # An action item on Home, ticked or not: {"meeting_id", "text", "done"}.
     "/api/home/action": ("tick_action", ("meeting_id", "text", "done")),
+    # The panel shown or hidden; a row of it pasted ({"what": "heard"}, "answer") or copied
+    # ({"copy": true}); and the call it says is next, by when it starts.
+    "/api/panel": ("panel", ()),
+    "/api/panel/paste": ("panel_paste", ("transcript_id", "what", "copy")),
+    "/api/panel/join": ("panel_join", ("start",)),
 }
 PAGE = 500  # the most rows one search gives
 ENDS_WITHIN_SECONDS = 60.0  # longer than Talkies takes to let go of everything
@@ -265,6 +273,7 @@ COMMANDS: dict[str, Callable[[Any, dict[str, Any]], dict[str, Any]]] = {
     "home_year": _home_year,
     "copy_update": _copy_update,
     "tick_action": _tick_action,
+    **panel.COMMANDS,
 }
 
 

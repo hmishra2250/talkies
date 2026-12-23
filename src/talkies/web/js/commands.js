@@ -148,6 +148,7 @@ const COMMANDS = [
   { id: "meeting", group: RECORDING, name: "Record a meeting", also: ["start a call", "new meeting"], icon: "people", when: canRecord, here: () => ["home", "meetings"].includes(S.page), keys: ["mod+shift+m"], run: startMeeting },
   { id: "file", group: RECORDING, name: "Transcribe a file", also: ["audio", "video", "import", "upload", "open"], icon: "file", when: () => !S.offline, here: () => S.page === "home", keys: ["mod+o"], run: () => nodes.filePick.click() },
   { id: "copy-last", group: RECORDING, name: "Copy the last dictation", also: ["clipboard", "paste"], icon: "copy", anywhere: () => (mac() ? caps(["⌃", "⌘", "C"], true) : ""), when: () => !S.offline && Boolean(S.count), run: () => tell("/api/last/copy", {}, `Copied. Paste anywhere with ${mac() ? "⌘V" : "Ctrl+V"}.`) },
+  { id: "panel", group: RECORDING, name: "Find what you said, from any app", also: ["panel", "search", "history", "overlay", "spotlight"], icon: "search", anywhere: panelCaps, when: () => mac() && !S.offline && S.service?.panel_key != null, rare: true, run: () => tell("/api/panel", {}) },
   { id: "live-panel", group: RECORDING, name: "Show or hide the live panel", also: ["transcript", "overlay", "captions"], icon: "lines", anywhere: () => (mac() ? caps(["⌃", "⌘", "L"], true) : ""), when: () => !S.offline, here: () => isLive("meeting"), rare: true, run: () => tell("/api/live-panel", {}) },
 
   // The dictation, note or meeting that is open.

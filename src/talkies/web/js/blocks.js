@@ -48,6 +48,9 @@ function caps(binding, literal = false) {
   return parts.map((part) => `<kbd>${esc(literal ? part : keyLabel(part)).replace("⌃", '<span class="ctl">⌃</span>')}</kbd>`).join("");
 }
 
+// The keys that open the panel over any app (behavior.panel_key; panel.js), "" while it has none.
+const panelCaps = () => (S.service?.panel_key ? caps(["⌃", "⌘", S.service.panel_key.toUpperCase()], true) : "");
+
 /* Word-level diff of what was heard against what was written; highlights the changed words.
    pairs holds the replaced words (for the dictionary); changed is true for any difference,
    additions and removals alone included. With removed, left-out words show struck through. */

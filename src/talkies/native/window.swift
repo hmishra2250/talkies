@@ -226,7 +226,11 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
     // open a talkies-window:// link, and a listener another account left on some loopback port
     // could relay the health check and then read the key from the page's address. load() reads
     // the port the daemon wrote for its owner alone (dashboardBase).
-    func open(page newPage: String?) {
+    // ``item``: a recording to open in History, by its number.
+    func open(page newPage: String?, item: Int? = nil) {
+        if let item {
+            if web.url != nil, ready, Self.dashboardBase() == base { openItem(item) } else { pendingItem = item }
+        }
         let wanted = newPage.flatMap { key in allSections.contains { $0.id == key } ? key : nil }
         if web.url == nil || Self.dashboardBase() != base {
             if let wanted { page = wanted }
@@ -239,6 +243,11 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
     }
 
     private var pending: String?
+    private var pendingItem: Int?  // asked for before the page was there
+
+    private func openItem(_ item: Int) {
+        web.evaluateJavaScript("typeof openItem === 'function' && void openItem(\(item))")
+    }
     private var loads = 0
 
     // The page is loaded only once the address answers as Talkies' dashboard: a port Talkies
@@ -405,6 +414,10 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
                 go(wanted)
                 return
             }
+        }
+        if let item = pendingItem {
+            pendingItem = nil
+            openItem(item)
         }
         if let key = body["page"] as? String, key != page { page = key }
         if let counts = body["counts"] as? [String: String], counts != self.counts {
@@ -1172,7 +1185,7 @@ struct TalkiesWindowApp: App {
                 .onOpenURL { url in
                     let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
                     let value = { (name: String) in items.first { $0.name == name }?.value }
-                    bridge.open(page: value("page"))
+                    bridge.open(page: value("page"), item: value("item").flatMap { Int($0) })
                     NSApp.activate()
                 }
         }

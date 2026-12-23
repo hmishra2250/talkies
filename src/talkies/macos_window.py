@@ -298,18 +298,22 @@ def available(*, retry: bool = False) -> Path | None:
         return None
 
 
-def open_url(base: str, view: str | None = None) -> str:
-    """The link that opens the window on ``view``. It names no address: the window takes the
-    dashboard's port from the daemon's owner-only file (config.dashboard_port_path), because
-    any web page can open a talkies-window:// link. ``base`` is kept for the callers' sake."""
+def open_url(base: str, view: str | None = None, item: int | None = None) -> str:
+    """The link that opens the window on ``view``, or at ``item`` of History. It names no address:
+    the window takes the dashboard's port from the daemon's owner-only file
+    (config.dashboard_port_path), because any web page can open a talkies-window:// link.
+    ``base`` is kept for the callers' sake."""
 
     del base
     query = {"page": view} if view else {}
+    if item is not None:
+        query["item"] = str(int(item))
     return f"{SCHEME}://open" + (f"?{urlencode(query)}" if query else "")
 
 
-def show(base: str, view: str | None = None) -> bool:
-    """Open (or bring forward) the SwiftUI window on ``view``; False when it isn't built."""
+def show(base: str, view: str | None = None, item: int | None = None) -> bool:
+    """Open (or bring forward) the SwiftUI window on ``view``, or at ``item``; False when it isn't
+    built."""
 
     app = app_path()
     if not wanted() or not (app / "Contents" / "MacOS" / EXECUTABLE).exists():
@@ -319,7 +323,7 @@ def show(base: str, view: str | None = None) -> bool:
     state = os.environ.get("XDG_STATE_HOME")
     env = ["--env", f"XDG_STATE_HOME={state}"] if state else []
     done = subprocess.run(
-        ["/usr/bin/open", *env, "-a", str(app), open_url(base, view)],
+        ["/usr/bin/open", *env, "-a", str(app), open_url(base, view, item)],
         capture_output=True,
         check=False,
     )

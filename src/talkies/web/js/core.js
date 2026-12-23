@@ -114,6 +114,9 @@ if (nativeMac) root.dataset.shell = nativeShell ? "native" : "mac";
 // under the page: the page alone, transparent, without the sidebar, toolbar or field.
 const compactView = params.get("compact") === "1";
 if (compactView) root.dataset.compact = "1";
+// panel=1: the panel over any app (macos_panel.py): the palette alone, the whole of its window.
+const panelView = params.get("panel") === "1";
+if (panelView) root.dataset.panel = "1";
 
 // Phone width: History shows the list alone, and a row opens its own page with Back.
 const phone = typeof window.matchMedia === "function" ? window.matchMedia("(max-width: 639px)") : null;

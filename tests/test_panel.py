@@ -1,0 +1,150 @@
+"""The panel over any app, the service's side (panel.py): what it lists, what it keeps to itself,
+and where what is chosen goes. The desktop is the fake one of test_landing.py."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+
+import pytest
+from test_landing import Desk
+from test_service import service
+
+from talkies import panel, window_home
+from talkies.ics import Event
+
+
+@pytest.fixture
+def desk(tmp_path, monkeypatch):
+    monkeypatch.setattr(panel, "IS_MACOS", True)
+    monkeypatch.setattr(panel, "secure", lambda _found: False)
+    copied: list[str] = []
+    monkeypatch.setattr(
+        panel.macos_pasteboard, "copy_this_mac_only", lambda text: not copied.append(text)
+    )
+    instance = service(tmp_path, monkeypatch)
+    instance.injector = Desk()
+    instance.this_mac_only = copied
+    instance.said = []
+    monkeypatch.setattr(instance, "_say_now", instance.said.append)
+    return instance
+
+
+def say(instance, text: str, **more) -> int:
+    more = {"mode": "dictation", "audio_path": None, "note_path": None, "metadata": {}, **more}
+    return instance.store.save(text=text, **more)
+
+
+def test_the_last_nine_dictations_are_listed_and_nothing_discarded(desk) -> None:
+    ids = [say(desk, f"Number {n}") for n in range(11)]
+    say(desk, "Taken back", status="cancelled")
+    say(desk, "", status="failed")
+    say(desk, "A whole meeting", mode="meeting")
+    view = desk.panel.view()
+    assert [row["id"] for row in view["items"]] == ids[:1:-1]
+    assert view["items"][0]["begins"] == "Number 10"
+    assert view["next"] is None and view["refused"] == ""
+
+
+def test_a_private_item_is_there_without_its_words(desk) -> None:
+    say(desk, "The offer is ninety thousand", metadata={"private": True})
+    (row,) = desk.panel.view()["items"]
+    assert row["private"] is True and "ninety" not in repr(row)
+    found = desk.panel.find("ninety")
+    assert [one["id"] for one in found["said"]] == [row["id"]]
+    assert "ninety" not in repr(found["said"])
+
+
+def test_what_is_chosen_goes_into_the_field_the_panel_was_opened_over(desk) -> None:
+    chosen = say(desk, "See you at four.", raw_text="see you at for")
+    desk.panel.came_from()
+    desk.panel._place.result(2)
+    assert desk.panel.paste({"transcript_id": chosen}) == {"ok": True, "pasted": True}
+    assert desk.injector.text[("42", "one", "body")].strip() == "See you at four."
+    desk.panel.came_from()
+    desk.panel._place.result(2)
+    assert desk.panel.paste({"transcript_id": chosen, "what": "heard"})["pasted"]
+    assert "see you at for" in desk.injector.text[("42", "one", "body")]
+
+
+def test_it_is_copied_and_said_where_nothing_can_be_pasted(desk) -> None:
+    chosen = say(desk, "See you at four.")
+    answer = desk.panel.paste({"transcript_id": chosen})  # no app was in front
+    assert (answer["copied"], answer["why"]) == (True, panel.NOWHERE)
+    desk.injector.at = ("42", "one", "list")  # a list takes no text
+    desk.panel.came_from()
+    desk.panel._place.result(2)
+    assert desk.panel.paste({"transcript_id": chosen})["copied"]
+    assert [pill["message"] for pill in desk.said] == ["Copied, not pasted"] * 2
+    assert not desk.injector.text
+
+
+@pytest.mark.parametrize("when", ["as it opened", "by now"])
+def test_a_password_field_never_gets_it(desk, monkeypatch, when) -> None:
+    chosen = say(desk, "See you at four.")
+    desk.panel.came_from()
+    start = desk.panel._place.result(2)
+    if when == "as it opened":
+        monkeypatch.setattr(panel, "secure", lambda found: found is start)
+        assert desk.panel.view()["refused"] == panel.PASSWORD
+    else:
+        monkeypatch.setattr(panel, "secure", lambda found: found is not start)
+    answer = desk.panel.paste({"transcript_id": chosen})
+    assert (answer["copied"], answer["why"]) == (True, panel.PASSWORD)
+    assert not desk.injector.text
+
+
+def test_a_private_item_is_copied_for_this_mac_alone(desk) -> None:
+    chosen = say(desk, "Ninety thousand", metadata={"private": True})
+    assert desk.panel.paste({"transcript_id": chosen, "copy": True})["copied"]
+    assert desk.this_mac_only == ["Ninety thousand"]
+
+
+def test_what_was_discarded_is_not_pasted(desk) -> None:
+    gone = say(desk, "Taken back", status="cancelled")
+    assert desk.panel.paste({"transcript_id": gone, "copy": True})["ok"] is False
+
+
+def test_an_answer_is_pasted_without_the_marks_of_its_sources(desk) -> None:
+    desk.panel.keep_answer({"answer": "**Maya** has it [L3]. By Friday [no source]."})
+    desk.panel.came_from()
+    desk.panel._place.result(2)
+    assert desk.panel.paste({"what": "answer", "text": "not this"})["pasted"]
+    assert desk.injector.text[("42", "one", "body")].strip() == "Maya has it. By Friday."
+
+
+def test_the_key_leaves_alone_what_has_its_keys_already(desk) -> None:
+    assert desk.panel.key == "k"
+    assert desk.panel.checked_key("J") == "j" and desk.panel.checked_key("") == ""
+    for taken in panel.TAKEN:
+        with pytest.raises(ValueError, match="already"):
+            desk.panel.checked_key(taken)
+    with pytest.raises(ValueError, match="letter or a digit"):
+        desk.panel.checked_key("!")
+    # A transform had these keys before there was a panel: they stay its own.
+    desk.config.transform_keys["polish"] = "Control+Super+k"
+    assert desk.panel.key == ""
+    with pytest.raises(ValueError, match="already has"):
+        desk.panel.checked_key("k")
+
+
+def test_what_is_next_is_the_meeting_of_the_hour(desk, monkeypatch) -> None:
+    start = (datetime.now().astimezone() + timedelta(minutes=12)).replace(microsecond=0)
+    call = "https://meet.google.com/abc-defg-hij"
+    event = Event("1", "Design review", start, start + timedelta(minutes=30), url=call)
+    monkeypatch.setattr(desk.calendar, "cached_events", lambda: (event,))
+    desk.config.behavior.calendar_names = False
+    assert desk.panel.view()["next"] is None  # the calendar isn't read
+    desk.config.behavior.calendar_names = True
+    shown = desk.panel.view()["next"]
+    assert shown == {"title": "Design review", "start": start.isoformat(), "link": True}
+    joined = []
+    monkeypatch.setattr(desk, "join_meeting", lambda: joined.append(desk._offer) or {"ok": True})
+    assert desk.panel.join(shown["start"])["ok"] and joined[0].event is event
+    assert desk.panel.join("2026-01-01T10:00:00+00:00")["ok"] is False
+
+
+def test_the_page_reaches_it_and_ubuntu_has_none(desk, monkeypatch) -> None:
+    assert window_home.READS["/api/panel"] == "panel_view"
+    assert window_home.READS["/api/panel/find"] == "panel_find"
+    monkeypatch.setattr(panel, "IS_MACOS", False)
+    assert desk.panel.key == "" and desk.panel.toggle()["ok"] is False

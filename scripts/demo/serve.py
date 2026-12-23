@@ -331,6 +331,26 @@ def quiet() -> None:
     # the Talkies in the menu bar.
     daemon.toggle_live_panel = lambda *_args: {"ok": True}
 
+    # The panel over any app (?panel=1): opened over a Slack that isn't there, before a meeting
+    # that nobody has. What is pasted goes to a file beside the clipboard's.
+    from talkies import panel
+    from talkies.calendars import Event
+
+    review = datetime.now().astimezone().replace(second=0, microsecond=0) + timedelta(minutes=12)
+    event = Event(
+        "demo-review",
+        "Design review",
+        review,
+        review + timedelta(minutes=30),
+        url="https://meet.google.com/abc-defg-hij",
+    )
+    pasted = clipboard.with_name("pasted.txt")
+    panel.Panel.toggle = lambda _self: {"ok": True}
+    panel.Panel.join = lambda _self, _start: {"ok": False, "error": "The demo joins no calls"}
+    panel.Panel._next = lambda _self: event
+    panel.Panel._name = "Slack"
+    panel.Panel._put = lambda _self, text, *_where: pasted.write_text(text) and None
+
     def deaf(self, *_args, **_kwargs):
         raise RuntimeError("The demo doesn't listen")
 
