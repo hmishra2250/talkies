@@ -1633,6 +1633,44 @@ def test_dictation_style_follows_the_app(tmp_path: Path, monkeypatch) -> None:
     assert instance.handle({"command": "stop"})["text"] == said
 
 
+def test_an_app_can_have_a_style_of_its_own(tmp_path: Path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    said = "Sounds good. See you at 3."
+    instance.transcriber.transcribe = lambda _path: (said, {"model": "fake"})
+    app = {"name": "Slack"}
+    monkeypatch.setattr("talkies.daemon.window_app_name", lambda _window: app["name"])
+
+    def dictated() -> str:
+        instance.handle({"command": "start", "mode": "dictation"})
+        return instance.handle({"command": "stop"})["text"]
+
+    def give(name: str, style: str | None) -> dict:
+        return instance.handle({"command": "set_app_style", "app": name, "style": style})
+
+    kinds = dict(instance.config.styles)
+    assert give("slack", "formal")["ok"]
+    assert dictated() == said
+    assert give("Slack", "lowercase")["styles"] == {**kinds, "Slack": "lowercase"}  # one, not two
+    assert dictated() == "sounds good. see you at 3"
+    # VS Code's window on Linux has the name of a kind: the kind keeps its style.
+    assert give("code", "lowercase")["styles"] == {
+        **kinds,
+        "Slack": "lowercase",
+        "Code": "lowercase",
+    }
+    app["name"] = "code"
+    assert dictated() == "sounds good. see you at 3"
+    app["name"] = "Terminal"
+    assert dictated() == said
+    assert load_config(config_dir() / "config.toml").styles == instance.config.styles
+    assert give("code", None)["ok"] and give("SLACK", None)["ok"]
+    app["name"] = "Slack"
+    assert dictated() == "Sounds good. See you at 3"  # like other messages again
+    assert load_config(config_dir() / "config.toml").styles == kinds
+    for name, style in (("", "formal"), ("x" * 101, "formal"), ("Slack", "shouty")):
+        assert not give(name, style)["ok"]
+
+
 def test_vocabulary_spells_words_in_every_mode(tmp_path: Path, monkeypatch) -> None:
     instance = service(tmp_path, monkeypatch)
     instance.config.transcription.initial_prompt = "Glossary: PostgreSQL, Priya."
@@ -3188,6 +3226,31 @@ def test_making_a_meeting_private_cancels_a_send_under_way(tmp_path: Path, monke
     _wait_written(instance)
     assert seen == [True]
     assert "summary" not in json.loads(instance.store.get(meeting_id)["metadata_json"])
+
+
+@pytest.mark.parametrize("when", ["on_start", "while_sending"])
+def test_notes_no_longer_in_the_cloud_stops_a_write_up_there(
+    tmp_path: Path, monkeypatch, when: str
+) -> None:
+    states: list[dict[str, object]] = []
+    monkeypatch.setattr("talkies.daemon.publish", states.append)
+    instance = _live_meeting(tmp_path, monkeypatch)
+    meeting_id = instance.handle({"command": "stop"})["transcript_id"]
+    seen: list[tuple[bool, bool]] = []
+
+    def stay_here() -> None:
+        change = {"command": "set_option", "key": "notes_provider", "value": "local"}
+        seen.append((instance.handle(change)["ok"], provider.cancelled))
+
+    provider = FakeCloudProvider(**{when: stay_here})
+    monkeypatch.setattr("talkies.daemon.cli_provider", lambda *_a, **_k: provider)
+    instance.config.behavior.notes_provider = "claude-cli"
+    assert instance.handle({"command": "write_up"})["ok"]
+    _wait_written(instance)
+    assert seen == [(True, when == "while_sending")]  # stopped by the time it is answered
+    assert when == "while_sending" or provider.prompts == []
+    assert "summary" not in json.loads(instance.store.get(meeting_id)["metadata_json"])
+    assert states[-1]["kind"] == "error" and "turned off for meeting notes" in str(states[-1])
 
 
 def test_a_long_meeting_fits_a_cloud_window_in_one_go(tmp_path: Path, monkeypatch) -> None:

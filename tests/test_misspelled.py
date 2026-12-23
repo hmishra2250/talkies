@@ -5,7 +5,7 @@ import pytest
 from talkies import misspelled
 from talkies import text as text_module
 from talkies.misspelled import DICTIONARY, FIXED, GUESS, TOOL, Dictated, find
-from talkies.tool_names import ALSO_SAID, TOOL_NAMES
+from talkies.tool_names import ALSO_SAID, TOOL_NAMES, UNTOLD
 from talkies.trade_words import TRADE_WORDS
 
 ENGLISH = """
@@ -15,7 +15,7 @@ parser please post put read ready really release restart right said same send se
 some start still tests that then this to today tonight we week when with word wrote yesterday you
 works working write written written up us use uses was went were what will would your my our man
 claw click git hands hub lab rabbit graph draw great meet meeting monday morning note notes
-page plan point question run saw
+page plan point question run saw sandbox home brew cast roll sales force flow there their each
 """
 
 
@@ -116,6 +116,46 @@ class TestFinding:
         assert len(find([*few, *TOMASZ], limit=1)) == 1
 
 
+class TestLongerNames:
+    """ "Grafana" is known, and so is "Grafana Cloud"."""
+
+    KNOWN = ("Grafana", "Grafana Cloud")
+
+    def found(self, *lines: str) -> dict[str, dict[str, int]]:
+        offers = find(said(*lines), {name: name for name in self.KNOWN}, self.KNOWN)
+        return {offer.name: forms(offer) for offer in offers}
+
+    def test_one_that_begins_with_another_is_found_as_a_whole(self) -> None:
+        found = self.found(
+            "Look at grafanna clout again.",
+            "Then open grafanna clout.",
+            "Restart grafanna clout today.",
+            "The grafanna page is slow.",
+        )
+        assert found == {"Grafana": {"grafanna": 4}, "Grafana Cloud": {"grafanna clout": 3}}
+
+    def test_a_small_word_after_it_is_no_part_of_it(self) -> None:
+        found = self.found(
+            "Then give Grafana Cloud a page.",
+            "Look, Grafana Cloud a week later.",
+            "Look at the grafanna clout a week later.",
+            "Then open grafanna clout.",
+            "Restart grafanna clout today.",
+        )
+        assert found["Grafana Cloud"] == {"grafanna clout": 3}
+
+    def test_nor_is_the_word_after_a_name_that_no_longer_one_begins_with(self) -> None:
+        lines = ("Look at Vercel clout again.", "Then Vercel clout here.", "Vercel clout today.")
+        assert self.found(*lines) == {}
+
+
+def test_every_form_is_offered_however_many() -> None:
+    heard = "Zerbina Zirbina Zurbina Zorbena Zorbana Zarbina Zorbeena Zorbinna Zorrbina Sorbina"
+    lines = [f"Ask {name} again." for name in heard.split()]
+    (offer,) = find(said(*lines), {"Zorbina": "Zorbina"}, ["Zorbina"])
+    assert set(forms(offer)) == set(heard.split()) and offer.repairs == 10
+
+
 class TestTheGuess:
     """Every use of the right spelling would be made wrong by a wrong guess."""
 
@@ -159,11 +199,14 @@ class TestOrdinaryWords:
         [("OpenCode", "open code"), ("OpenHands", "open hands"), ("ClickUp", "click up")],
     )
     def test_a_tool_whose_name_is_two_words_with_a_meaning(self, name: str, phrase: str) -> None:
+        """It is offered, as it may be the tool, and not ticked, as it may not."""
+
         lines = (f"Then {phrase} here.", f"Look, {phrase} again.", f"When we {phrase} today.")
-        assert find(said(*lines)) == []
-        (offer,) = find(said(*lines, f"Then ask {name} again.", f"Look at {name} today."))
-        assert offer.name == name
-        assert [(form.written, form.ordinary) for form in offer.forms] == [(phrase, True)]
+        assert find(said(*lines[:2])) == []
+        for more in ((), (f"Then ask {name} again.", f"Look at {name} today.")):
+            (offer,) = find(said(*lines, *more))
+            assert offer.name == name and offer.repairs == 0
+            assert [(form.written, form.ordinary) for form in offer.forms] == [(phrase, True)]
 
     def test_unless_the_recogniser_takes_it_for_a_name(self) -> None:
         """ "Click Up", with both its capitals. "Open API" is an API that is open."""
@@ -171,7 +214,13 @@ class TestOrdinaryWords:
         lines = ("Then use {} again.", "Look at {} here.", "Now start {} today.")
         (offer,) = find(said(*(line.format("Click Up") for line in lines)))
         assert (offer.name, offer.repairs) == ("ClickUp", 3)
-        assert find(said(*(line.format("open API") for line in lines))) == []
+        (offer,) = find(said(*(line.format("open API") for line in lines)))
+        assert (offer.name, offer.repairs) == ("OpenAPI", 0)
+
+    def test_it_is_ranked_by_all_its_uses(self) -> None:
+        lines = [f"Then {phrase} here." for phrase in ["open code"] * 6 + ["git hub"] * 5]
+        offers = find(said(*lines))
+        assert [(offer.name, offer.repairs) for offer in offers] == [("OpenCode", 0), ("GitHub", 5)]
 
     @pytest.mark.parametrize(
         ("name", "phrase"),
@@ -186,6 +235,76 @@ class TestOrdinaryWords:
 
     def test_and_says_nothing_about_a_name_nobody_uses(self) -> None:
         assert find(said(*self.READ_IS)) == []
+
+
+# What is said of a tool, and what the same two words are said for otherwise.
+MEANT = {
+    "ClickUp": (
+        "Look at the click up page.|Put it in click up today.|Then use click up here.",
+        "Then click up here.|You can click up again.|Look, to click up there is slow.",
+    ),
+    "CodeSandbox": (
+        "Open it in code sandbox again.|Look at it on code sandbox.|Then use code sandbox here.",
+        "Then start a code sandbox.|Look at the code sandbox again.|Open it in our code sandbox.",
+    ),
+    "Homebrew": (
+        "Then use home brew here.|Look at it with home brew.|The build is from home brew.",
+        "Then ask for a home brew.|The home brew is here.|Give me your home brew again.",
+    ),
+    "Raycast": (
+        "Open it from ray cast.|Look at it in ray cast.|Then use ray cast here.",
+        "Then start a ray cast here.|Look at the ray cast.|Each ray cast is slow.",
+    ),
+    "Rollup": (
+        "Then build it with roll up.|The build is slow in roll up.|We use roll up here.",
+        "Then roll up here.|We roll up again today.|You can roll up the page.",
+    ),
+    "Salesforce": (
+        "Look at it in sales force.|The page is from sales force.|Then use sales force here.",
+        "Then ask the sales force.|Our sales force is here.|Look at their sales force again.",
+    ),
+    "Webflow": (
+        "Look at the page in web flow.|Then use web flow here.|We build it with web flow.",
+        "Look at the web flow again.|Then start a web flow.|Our web flow is slow.",
+    ),
+}
+# Here the same words come before both, so nothing is ticked.
+NOT_TOLD = {
+    "OpenAPI": (
+        "Look at it in open API.|Then use open API here.|Build the page from open API.",
+        "Then build it with open API here.|Give it an open API.|The page is from an open API.",
+    ),
+    "OpenCode": (
+        "Look at it in open code.|Then use open code here.|Start it from open code.",
+        "Then open code and look.|Build it with open code.|The page is from open code.",
+    ),
+    "OpenHands": (
+        "Look at it in open hands.|Then use open hands here.|Start it with open hands.",
+        "Then ask with open hands.|Give with open hands.|Look, with open hands again.",
+    ),
+}
+
+
+class TestTheToolOrTheWords:
+    def test_all_ten_are_tried(self) -> None:
+        assert {*MEANT, *NOT_TOLD} == ALSO_SAID and set(NOT_TOLD) == UNTOLD
+
+    @pytest.mark.parametrize("name", MEANT)
+    def test_the_words_before_tell(self, name: str) -> None:
+        tool, words = (lines.split("|") for lines in MEANT[name])
+        for lines, ticked in ((tool, 3), (words, 0), (tool + words, 0), (tool * 2 + words, 6 + 3)):
+            (offer,) = find(said(*lines))
+            assert (offer.name, offer.repairs) == (name, ticked), lines
+
+    @pytest.mark.parametrize("name", NOT_TOLD)
+    def test_or_the_user_is_asked(self, name: str) -> None:
+        for lines in NOT_TOLD[name]:
+            (offer,) = find(said(*lines.split("|")))
+            assert (offer.name, offer.repairs) == (name, 0)
+
+    def test_two_that_tell_are_not_enough(self) -> None:
+        (offer,) = find(said("Look at it in click up.", "Then use click up.", "Click up again."))
+        assert (offer.name, offer.repairs) == ("ClickUp", 0)
 
 
 class TestNotOffered:

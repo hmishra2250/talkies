@@ -62,6 +62,7 @@ from . import (
     speech_model,
     systap,
     turns,
+    unheard,
     update_flow,
     wayland,
 )
@@ -109,6 +110,7 @@ from .config import (
     save_replacements,
     save_setting,
     save_snippets,
+    save_styles,
     save_transforms,
     section_of,
     secure_user_dirs,
@@ -118,7 +120,8 @@ from .config import (
 )
 from .dashboard import DashboardHandle, start_dashboard
 from .dictionary_offers import DictionaryOffers
-from .edit_guard import KEPT, UNCHECKED, Verdict, contract_for, judge
+from .edit_contract import contract_for
+from .edit_guard import KEPT, UNCHECKED, Verdict, judge
 from .engine_process import make_transcriber
 from .finishing import app_label, words_label
 from .hotkeys import HotkeyListener, XInputHotkeyListener
@@ -172,6 +175,7 @@ from .overlay import (
 )
 from .platform import IS_MACOS
 from .project_folder import FrontProject
+from .project_terms import WrittenBefore
 from .project_words import ProjectWords
 from .recording import (
     MIC_SILENT,
@@ -296,10 +300,15 @@ KEPT_ON_RETRY = (
 PRIVATE_SEND_REFUSAL = (
     "This is private, so Talkies doesn't send it anywhere. Turn Private off to send it."
 )
+NOTES_STAY_HERE = "Not sent: Claude Code and Codex were turned off for meeting notes"
 PRIVATE_REFUSAL = (
     "This meeting is private: Talkies doesn't hand it to AI assistants. "
     "Turn Private off to share it."
 )
+DISCARDED_REFUSAL = (
+    "This meeting was discarded: Talkies doesn't hand it to AI assistants. Restore it to share it."
+)
+DISCARDED_SEND_REFUSAL = "It was discarded meanwhile, so Talkies doesn't send it"
 # An AI assistant asked to change a meeting (rename a speaker, add a note) with the setting off.
 MCP_CHANGES_OFF = (
     "Assistants can only read Talkies: turn on Settings › Advanced › "
@@ -712,6 +721,8 @@ class _Edit:
 
     def __init__(self) -> None:
         self.cancel = threading.Event()
+        # An edit in the cloud: whether the user still has edits made there.
+        self.allowed: Callable[[], bool] | None = None
         self._lock = threading.Lock()
         self._kills: list[Callable[[], None]] = []
         self._closed = False
@@ -720,6 +731,8 @@ class _Edit:
         with self._lock:
             if self._closed or self.cancel.is_set():
                 raise ProviderError("Cancelled before anything was sent")
+            if self.allowed is not None and not self.allowed():
+                raise ProviderError("Not sent: editing in the cloud was turned off")
             self._kills.append(kill)
 
         def release() -> None:
@@ -918,6 +931,10 @@ class TalkiesService:
         # privacy and registers how to cancel itself under this lock (_send_gate), and
         # set_private marks the meeting and cancels its sends under it before it answers.
         self._privacy_lock = threading.Lock()
+        # Private and the place in History of a recording that is being saved. A send holds the
+        # lock above while its request goes out, up to 20 s on a stalled network; saving, which
+        # the talk key and the paste wait for, takes only this one. Taken inside the other.
+        self._saving_lock = threading.Lock()
         # A model editing text now (Command Mode, a transform, a dictation's rewrite): Cancel on
         # the pill (or `talkies cancel`) sets the event and kills a CLI's run. Read outside the
         # operation lock, which the edit holds.
@@ -3211,7 +3228,11 @@ class TalkiesService:
             self._capture_lock.release()
 
     def _taking_notes(
-        self, wanted: Callable[[ActiveRecording], bool], request: dict[str, Any] | None = None
+        self,
+        wanted: Callable[[ActiveRecording], bool],
+        request: dict[str, Any] | None = None,
+        *,
+        saving: bool = False,
     ) -> ActiveRecording | None:
         """The recording under way, or one just ended whose place in History isn't written yet,
         that is ``wanted``: the one the request names (_same_recording) if it is among them.
@@ -3220,7 +3241,7 @@ class TalkiesService:
         found = [
             recording
             for recording in (self.active, *self._finishing)
-            if recording is not None and not recording.let_go and wanted(recording)
+            if recording is not None and (saving or not recording.let_go) and wanted(recording)
         ]
         named = (recording for recording in found if _same_recording(recording, request or {}))
         return next(named, found[0] if found else None)
@@ -3253,6 +3274,17 @@ class TalkiesService:
         timer = threading.Timer(PILL_BACK_SECONDS, back)
         timer.daemon = True
         timer.start()
+
+    def _in_history(
+        self, active: ActiveRecording, transcript_id: int, metadata: dict[str, Any]
+    ) -> None:
+        """Its row is written, with ``metadata``. Marked private as that was done: the row too."""
+
+        with self._saving_lock:
+            active.history_saved, active.transcript_id = True, transcript_id
+            if active.private and not metadata.get("private"):
+                self.store.update_metadata(transcript_id, {"private": True})
+        self._number_trips(active, transcript_id)
 
     def _number_trips(self, active: ActiveRecording, transcript_id: int | None) -> None:
         """What left this computer about a recording before it was in History (its rewrite, its
@@ -3316,8 +3348,7 @@ class TalkiesService:
             duration_seconds=duration,
             app_name=active.app_name,
         )
-        active.history_saved = True
-        self._number_trips(active, key)
+        self._in_history(active, key, metadata)
         with contextlib.suppress(OSError):
             recording_sidecar(path).unlink(missing_ok=True)
         LOG.warning(
@@ -3397,6 +3428,11 @@ class TalkiesService:
         result = edits.apply(spoken, current, previous)
         if result is None:
             return None
+        if unheard.missing(path, heard[1]):
+            # Said after speech that gave no words: not known to be about the dictation before.
+            active.failure_stage = "no_output"
+            what = "Not edited: some speech gave no words"
+            return self._save_failed_recording(active, what, raw_text=heard[1])
         response: dict[str, Any] = {
             "ok": True,
             "state": "idle",
@@ -3546,6 +3582,8 @@ class TalkiesService:
         elif profile.rewrite is not None:
             app, (label, saved) = app_name or "", profile.rewrite
             extra = {"kind": "mode", "name": label}
+            if profile.writes:
+                extra["writes"] = profile.writes
             if len(saved) > modes.MAX_INSTRUCTION_CHARS:  # config.toml's: whole, or not at all
                 record = {"app": app, "instruction": saved, "original": text, **extra}
                 reason = modes.TOO_LONG
@@ -3576,7 +3614,12 @@ class TalkiesService:
             timeout = timeout_seconds(behavior.transform_timeout_seconds)
         if cloud is not None and label in {"Rewriting", "Polishing"}:
             label = f"{label} with {cloud.name}"
-        with self._editing(label, detail=app_label(app_name or app), announce=announce) as edit:
+        with self._editing(
+            label,
+            detail=app_label(app_name or app),
+            announce=announce,
+            cloud=cloud is not None,
+        ) as edit:
             result = rewrite(
                 text,
                 app,
@@ -3595,6 +3638,7 @@ class TalkiesService:
                 system=EDIT_SYSTEM if explicit else TRANSFORM_SYSTEM,
                 record=extra,
                 guard=behavior.check_edits,
+                writes=str(extra.get("writes") or ""),
             )
         if result.fallback:
             why = result.metadata.get("error") or result.fallback
@@ -3616,7 +3660,13 @@ class TalkiesService:
 
     @contextlib.contextmanager
     def _editing(
-        self, label: str, *, detail: str = "", announce: bool = True, edit: _Edit | None = None
+        self,
+        label: str,
+        *,
+        detail: str = "",
+        announce: bool = True,
+        edit: _Edit | None = None,
+        cloud: bool = False,
     ) -> Any:
         """While a model edits: the pill says what is happening, counts the seconds once it
         takes a while, and offers Cancel. Yields the edit: its cancel event, and the gate its
@@ -3624,6 +3674,8 @@ class TalkiesService:
 
         edit = edit or _Edit()
         cancel = edit.cancel
+        if cloud:
+            edit.allowed = lambda: self.config.behavior.edit_provider in CLI_PROVIDERS
         with self._edit_lock:
             self._edits.add(edit)
         shown = threading.Lock()
@@ -3669,6 +3721,16 @@ class TalkiesService:
             LOG.info("Edit cancelled")
         return bool(edits)
 
+    def _stop_cloud_edits(self) -> None:
+        """Editing in the cloud was turned off, and the setting says so: an edit given to a CLI
+        is stopped, and one about to be isn't sent (_Edit.gate). What was said is pasted as it
+        would be without a model."""
+
+        with self._edit_lock:
+            edits = [edit for edit in self._edits if edit.allowed is not None]
+        for edit in edits:
+            edit.stop()
+
     def _edit_text(
         self,
         system: str,
@@ -3703,7 +3765,7 @@ class TalkiesService:
                 raise ValueError("No local model is running (Ollama, LM Studio)")
             who = {"model": local.model, "server": local.server}
             work = lambda _gate: chat(local, system, prompt, timeout=timeout)  # noqa: E731
-        with self._editing(label, edit=edit) as edit:
+        with self._editing(label, edit=edit, cloud=cloud is not None) as edit:
             cancel = edit.cancel
             try:
                 reply = run_cancellable(lambda: work(edit.gate), timeout=timeout + 1, cancel=cancel)
@@ -3788,11 +3850,16 @@ class TalkiesService:
             kind = record.get("kind")
             held = own = None
             if kind == "mode":
-                # The mode's instruction as it is now, or as it was if it has none any more.
+                # The mode's instruction as it is now, or as it was if it has none any more, and
+                # what that writes with it, so the answer is checked the same way.
                 name = str(record.get("name") or "")
                 now = modes.find(name, self.modes.all())
-                match = (name, (now and now.instruction) or str(record.get("instruction") or ""))
-                own = CleanupProfile(rewrite=match)
+                if now and now.instruction:
+                    match, writes = (name, now.instruction), now.writes
+                else:
+                    match = (name, str(record.get("instruction") or ""))
+                    writes = str(record.get("writes") or "")
+                own = CleanupProfile(rewrite=match, writes=writes)
             elif kind == "transform":
                 # The transform as it is now, or as it was if it has since been removed.
                 held = find_transform(str(record.get("name") or ""), self.config.named_transforms)
@@ -4000,12 +4067,11 @@ class TalkiesService:
             )
             self._say({"kind": "error", "message": "Selection too long", "detail": "Select less"})
             return {"ok": False, "error": message}
+        answers = self._asks_for_an_answer(instruction)
         try:
             result, who = self._edit_text(
                 EDIT_SYSTEM,
-                command_prompt(
-                    instruction, selection, answers=self._asks_for_an_answer(instruction)
-                ),
+                command_prompt(instruction, selection, answers=answers),
                 label=name,
                 started_at=started_at,
                 edit=edit,
@@ -4024,6 +4090,8 @@ class TalkiesService:
             "transform_name": name,
             "instruction": instruction,
             "selection_chars": len(selection),
+            # Not compared with the selection, by a reading of the instruction: History says so.
+            **({"guessed": "new"} if answers and self.config.behavior.check_edits else {}),
             **who,
             "timing": timing,
             **({} if verdict.ok else {"guard": verdict.record()}),
@@ -4229,25 +4297,61 @@ class TalkiesService:
             finally:
                 self._last_model_activity = time.monotonic()
         metadata = {key: value for key, value in metadata.items() if key != "_loaded_now"}
-        text = self._clean_retranscription(item, raw_text)
+        names: list[tuple[str, str]] = []
+        text = self._clean_retranscription(item, raw_text, names)
         if not text.strip():
             self._say({"kind": "error", "message": "No speech recognized", "detail": "Audio saved"})
             raise NoTranscriptError(
                 "No speech recognized. The recording and previous text are unchanged."
             )
+        if self._names_written(item) is not None:  # History marks them, as after a dictation
+            named = [pair for pair in dict.fromkeys(names) if pair[1] in text]
+            metadata = {**metadata, "project_words": named}
         return self._save_retranscription(item, path, raw_text, text, metadata)
 
-    def _clean_retranscription(self, item: dict[str, Any], raw_text: str) -> str:
-        """As it was cleaned the first time: in its mode, with the settings of now."""
-
+    def _profile_of(self, item: dict[str, Any]) -> CleanupProfile:
         chosen = modes.of_row(json.loads(str(item.get("metadata_json") or "{}")), self.config)
-        profile = modes.of_recording(chosen, self.config, item["mode"])
-        return self._cleaned(raw_text, profile, app_name=item.get("app_name"))
+        return modes.of_recording(chosen, self.config, item["mode"])
 
-    def _cleaned(self, raw_text: str, profile: CleanupProfile, *, app_name: str | None) -> str:
+    def _names_written(self, item: dict[str, Any]) -> WrittenBefore | None:
+        """The names of a project it was spelled with: the project isn't read again."""
+
+        if not self._profile_of(item).project_names:
+            return None
+        noted = json.loads(str(item.get("metadata_json") or "{}")).get("project_words")
+        return self.project_words.written_before(noted, str(item.get("text") or ""))
+
+    def _clean_retranscription(
+        self,
+        item: dict[str, Any],
+        raw_text: str,
+        names: list[tuple[str, str]] | None = None,
+    ) -> str:
+        """As it was cleaned the first time: in its mode, with the settings of now. The names
+        written as in the project it was dictated into are added to ``names``."""
+
+        return self._cleaned(
+            raw_text,
+            self._profile_of(item),
+            app_name=item.get("app_name"),
+            before=self._names_written(item),
+            changed=names,
+        )
+
+    def _cleaned(
+        self,
+        raw_text: str,
+        profile: CleanupProfile,
+        *,
+        app_name: str | None,
+        before: WrittenBefore | None = None,
+        changed: list[tuple[str, str]] | None = None,
+    ) -> str:
         """All of ``profile``'s cleanup but the model's, for text that isn't being dictated."""
 
-        text = self._normalised(raw_text, profile, app_name=app_name)
+        text = self._normalised(
+            raw_text, profile, app_name=app_name, before=before, changed=changed
+        )
         if profile.press_enter_command:
             text, _submit = take_submit_command(text)  # never presses keys
         if profile.snippets:
@@ -4263,11 +4367,12 @@ class TalkiesService:
         app_name: str | None,
         context: list[str] | None = None,
         front: FrontProject | None = None,
+        before: WrittenBefore | None = None,
         changed: list[tuple[str, str]] | None = None,
     ) -> str:
         """What was recognised, cleaned as ``profile`` says; its snippets come later, once a
-        closing "press enter" is off. The names written as the project in ``front`` spells them
-        are added to ``changed``."""
+        closing "press enter" is off. The names written as the project in ``front`` spells them,
+        or as they were written ``before``, are added to ``changed``."""
 
         return normalize_text(
             raw_text,
@@ -4294,6 +4399,7 @@ class TalkiesService:
             mentions=profile.file_mentions,
             leave=self.config.project_words_off,
             changed=changed,
+            before=before,
         )
 
     @staticmethod
@@ -5423,6 +5529,8 @@ class TalkiesService:
             row = self._saved_meeting(transcript_id)
             if is_private(row):
                 raise ValueError(PRIVATE_REFUSAL)
+            if row.get("status") == "cancelled":
+                raise ValueError(DISCARDED_REFUSAL)
             return self._row_context(
                 row,
                 minutes=minutes,
@@ -5498,12 +5606,13 @@ class TalkiesService:
                 minutes=minutes, preset=preset, transcript_id=transcript_id
             )
         except ValueError as exc:
-            private = str(exc) == PRIVATE_REFUSAL
+            kept = {PRIVATE_REFUSAL: "Private meeting", DISCARDED_REFUSAL: "Discarded meeting"}
+            why = kept.get(str(exc))
             self._say_now(
                 {
                     "kind": "quiet",
-                    "message": "Private meeting" if private else "No meeting yet",
-                    "detail": "Not shared with assistants" if private else "Nothing to paste",
+                    "message": why or "No meeting yet",
+                    "detail": "Not shared with assistants" if why else "Nothing to paste",
                 }
             )
             raise
@@ -5571,18 +5680,32 @@ class TalkiesService:
 
         if transcript_id is None:
             named = {"started_at": started_at}
-            target = self._taking_notes(lambda one: one.mode in {"meeting", "note"}, named)
+            target = self._taking_notes(
+                # Private to the last: also as it is being saved, too late for its notes.
+                lambda one: one.mode in {"meeting", "note"},
+                named,
+                saving=private and bool(started_at),
+            )
             if started_at and (target is None or not _same_recording(target, named)):
                 raise ValueError("That meeting has ended: open it from Meetings to change it")
             if target is None:
                 raise ValueError("Nothing is being recorded: name the meeting to mark")
+            if target.private and not private and target is not self.active:
+                raise ValueError("Talkies is busy")  # it lets more leave: once it is saved
             with self._privacy_lock:
-                target.private = private
+                with self._saving_lock:
+                    target.private = private
+                    if target.transcript_id is not None:
+                        self.store.update_metadata(target.transcript_id, {"private": private})
+                    else:
+                        self._write_sidecar(target)
                 self._mark_chat_private(target.chat_thread, private)
-                # A chat's turn already handed to a CLI is stopped before this answers.
-                for cancel in list(self._live_sending) if private else ():
-                    cancel()
-            self._write_sidecar(target)
+                # What is already handed to a CLI is stopped before this answers: a chat's turn,
+                # or a write-up begun from its row in History, if it has just been given one.
+                if private:
+                    saved = self._sending.pop(target.transcript_id or 0, set())
+                    for cancel in {*self._live_sending, *saved}:
+                        cancel()
             return {"ok": True, "private": private}
         row = self.store.get(transcript_id)
         if not row or row["mode"] not in {"meeting", "note"}:
@@ -5718,21 +5841,45 @@ class TalkiesService:
             }
             return sorted(programs)
 
+    def _notes_may_leave(self) -> Callable[[], None]:
+        """To be called as a model is chosen for a write-up, an answer or a chat. What it returns
+        raises once the user has chosen one on this computer in place of a cloud one: asked under
+        the privacy lock just before anything is sent (the gates), as _set_notes_provider stops
+        what is being sent under it."""
+
+        cloud = self.config.behavior.notes_provider in CLI_PROVIDERS
+
+        def check() -> None:
+            if cloud and self.config.behavior.notes_provider not in CLI_PROVIDERS:
+                raise ValueError(NOTES_STAY_HERE)
+
+        return check
+
     def _send_gate(
-        self, meeting_ids: Collection[int], refusal: str = PRIVATE_REFUSAL
+        self,
+        meeting_ids: Collection[int],
+        may_leave: Callable[[], None],
+        refusal: str = "",
     ) -> Callable[[Callable[[], None]], Callable[[], None]]:
         """The gate a cloud CLI passes just before the prompt is written to it (run_cli): the
-        meetings are checked under the privacy lock, and the run's ``cancel`` kept until it
-        ends (the callable returned), so making one private stops it."""
+        meetings are checked under the privacy lock (not private, not discarded), and the run's
+        ``cancel`` kept until it ends (the callable returned), so making one private stops it.
+        So does no longer using a cloud model for notes (``may_leave``: _notes_may_leave).
+        ``refusal``: what to say in place of which of the two it was."""
 
         ids = list(meeting_ids)
 
         def gate(cancel: Callable[[], None]) -> Callable[[], None]:
             with self._privacy_lock:
+                may_leave()
                 for meeting_id in ids:
                     current = self.store.get(meeting_id)
-                    if current is None or is_private(current):
-                        raise ValueError(refusal if current else "The meeting was deleted")
+                    if current is None:
+                        raise ValueError("The meeting was deleted")
+                    if is_private(current):
+                        raise ValueError(refusal or PRIVATE_REFUSAL)
+                    if current.get("status") == "cancelled":
+                        raise ValueError(refusal or DISCARDED_REFUSAL)
                 for meeting_id in ids:
                     self._sending.setdefault(meeting_id, set()).add(cancel)
 
@@ -5800,6 +5947,7 @@ class TalkiesService:
                 raise RuntimeError("Already writing up this meeting")
             self._writing_up.add(meeting_id)
         try:
+            may_leave = self._notes_may_leave()
             provider = self._notes_provider()
             if provider is None:
                 if self.config.behavior.notes_provider in CLI_PROVIDERS:
@@ -5814,6 +5962,8 @@ class TalkiesService:
             # A private meeting never leaves the computer, whoever is asked to write it up.
             if provider.cloud and is_private(row):
                 raise ValueError(PRIVATE_REFUSAL)
+            if provider.cloud and row.get("status") == "cancelled":
+                raise ValueError(DISCARDED_REFUSAL)
             if provider.cloud:  # before the pill says it was sent
                 outbound.check(
                     outbound.Trip(
@@ -5845,13 +5995,13 @@ class TalkiesService:
         )
 
         def write(prompt: str) -> str:
-            # Made private while it was being written up (in parts, it takes a while, and a
-            # CLI takes a moment to start): stop before the next part is sent, or the one
-            # being sent (_send_gate).
+            # Made private or discarded while it was being written up (in parts, it takes a
+            # while, and a CLI takes a moment to start): stop before the next part is sent, or,
+            # made private, the one being sent (_send_gate).
             if not provider.cloud:
                 return provider.complete(SYSTEM_PROMPT, prompt, timeout=WRITE_UP_TIMEOUT)
             gate = outbound.about(
-                self._send_gate([meeting_id]), "write_up", items=[outbound.item(row)]
+                self._send_gate([meeting_id], may_leave), "write_up", items=[outbound.item(row)]
             )
             try:
                 return provider.complete(SYSTEM_PROMPT, prompt, timeout=WRITE_UP_TIMEOUT, gate=gate)
@@ -5859,6 +6009,7 @@ class TalkiesService:
                 current = self.store.get(meeting_id)
                 if current is not None and is_private(current):
                     raise ValueError(PRIVATE_REFUSAL) from None  # cancelled: made private
+                may_leave()  # or stopped by that change
                 raise
 
         def run() -> None:
@@ -5997,9 +6148,13 @@ class TalkiesService:
         Pressing Send carries the ``fingerprint`` of the preview the user saw: if the meeting
         or the destination changed since, nothing is sent and the window shows it again.
         Before every request (each Notion batch too) the item is read again, and the send
-        stops if it was made private or deleted meanwhile."""
+        stops if it was made private, discarded or deleted meanwhile. One discarded before is
+        sent only when the user presses Send on it."""
 
         row = self._sendable(transcript_id)
+        discarded = row.get("status") == "cancelled"
+        if auto and discarded:
+            raise ValueError(DISCARDED_SEND_REFUSAL)
         destination = destinations.get(destination_id)
         record: dict[str, Any] = {
             "name": destination.name,
@@ -6013,7 +6168,11 @@ class TalkiesService:
             # Deleted, its id may already name the next recording: same id, another item.
             if current is None or current.get("created_at") != row.get("created_at"):
                 return "It was deleted, so the rest wasn't sent"
-            return PRIVATE_SEND_REFUSAL if is_private(current) else ""
+            if is_private(current):
+                return PRIVATE_SEND_REFUSAL
+            if current.get("status") == "cancelled" and not discarded:
+                return DISCARDED_SEND_REFUSAL
+            return ""
 
         try:
             outgoing = destinations.build(destination, self._send_item(row), parts)
@@ -6066,7 +6225,7 @@ class TalkiesService:
                 result = self.send_to(
                     transcript_id, destination.id, list(destination.auto_parts), auto=True
                 )
-            except ValueError as exc:  # private, gone, or nothing to send
+            except ValueError as exc:  # private, discarded, gone, or nothing to send
                 LOG.info("Not sent to a destination: %s", exc)
                 continue
             if result.get("ok"):
@@ -6160,6 +6319,7 @@ class TalkiesService:
         before the model: which lines were found, and to whom they would be sent."""
 
         chosen = self.config.behavior.notes_provider in CLI_PROVIDERS
+        may_leave = self._notes_may_leave()
         return ask.ask_meetings(
             self.store,
             question,
@@ -6173,15 +6333,17 @@ class TalkiesService:
                 "meetings, or choose Claude Code or Codex in Settings"
             ),
             timeout=ASK_TIMEOUT,
-            gate=self._ask_gate,
+            gate=lambda ids, refusal: self._ask_gate(ids, may_leave, refusal),
         )
 
-    def _ask_gate(self, meeting_ids: list[int], refusal: str) -> outbound.About:
+    def _ask_gate(
+        self, meeting_ids: list[int], may_leave: Callable[[], None], refusal: str
+    ) -> outbound.About:
         """_send_gate, with what is sent and of which meetings for the record of what left."""
 
         rows = [self.store.get(meeting_id) for meeting_id in meeting_ids]
         return outbound.about(
-            self._send_gate(meeting_ids, refusal),
+            self._send_gate(meeting_ids, may_leave, refusal),
             "ask",
             items=[outbound.item(row) for row in rows if row is not None],
         )
@@ -6362,6 +6524,7 @@ class TalkiesService:
         shown, asked = meeting_chat.question_text(str(question or ""), preset or None)
         target = self._chat_target(transcript_id, started_at)
         private = self._chat_private(target)
+        may_leave = self._notes_may_leave()
         provider, why = self._chat_provider(private)
         if provider is None:
             raise ValueError(why)
@@ -6394,7 +6557,7 @@ class TalkiesService:
             self.chats.save(thread)
             clock = time.monotonic()
             try:
-                reply = self._chat_reply(thread, target, provider, asked)
+                reply = self._chat_reply(thread, target, provider, asked, may_leave)
                 if thread_id in self._chat_stopped:
                     raise ProviderError("Stopped")
             except Exception as exc:
@@ -6430,6 +6593,7 @@ class TalkiesService:
         target: ActiveRecording | dict[str, Any],
         provider: Provider,
         asked: str,
+        may_leave: Callable[[], None],
     ) -> str:
         """The answer to ``asked``, from the session ``thread`` holds with ``provider`` (resumed
         with what is new), or a new one. Updates what the thread says was sent."""
@@ -6480,7 +6644,9 @@ class TalkiesService:
                 folder=folder,
                 timeout=CHAT_TIMEOUT,
                 gate=outbound.about(
-                    self._chat_gate(target, thread.id), "chat", items=[_left_item(target)]
+                    self._chat_gate(target, thread.id, may_leave),
+                    "chat",
+                    items=[_left_item(target)],
                 ),
                 started=started,
             )
@@ -6501,6 +6667,7 @@ class TalkiesService:
         except ProviderError:
             if self._chat_private(target, thread.id):
                 raise ValueError(PRIVATE_REFUSAL) from None  # stopped: made private
+            may_leave()  # or stopped by that change
             raise
         started(session)
         thread.provider, thread.session_id = provider.id, session
@@ -6543,29 +6710,37 @@ class TalkiesService:
         return str(box.get("reply") or "")
 
     def _chat_gate(
-        self, target: ActiveRecording | dict[str, Any], thread_id: str
+        self,
+        target: ActiveRecording | dict[str, Any],
+        thread_id: str,
+        may_leave: Callable[[], None],
     ) -> Callable[[Callable[[], None]], Callable[[], None]]:
-        """As _send_gate, for a chat: the meeting is checked (still not private) as the CLI is
-        handed the prompt, and the run's kill kept, for Private and for Cancel, until it ends."""
+        """As _send_gate, for a chat: the meeting is checked (still not private or discarded) as
+        the CLI is handed the prompt, and the run's kill kept, for Private and for Cancel, until
+        it ends."""
 
         def gate(kill: Callable[[], None]) -> Callable[[], None]:
             meeting_id = None if isinstance(target, ActiveRecording) else int(target["id"])
             with self._privacy_lock:
+                may_leave()
                 if thread_id in self._chat_stopped:
                     raise ValueError("Stopped")
                 if thread_id in self._private_chats:  # made private (live, or once saved)
                     raise ValueError(PRIVATE_REFUSAL)
-                if isinstance(target, ActiveRecording):
-                    if target.private:
-                        raise ValueError(PRIVATE_REFUSAL)
-                    self._live_sending.add(kill)
-                else:
-                    current = self.store.get(int(target["id"]))
+                if isinstance(target, ActiveRecording) and target.private:
+                    raise ValueError(PRIVATE_REFUSAL)
+                # Asked while it was recorded, the meeting may be in History by now.
+                saved = target.transcript_id if meeting_id is None else meeting_id
+                if saved is not None:
+                    current = self.store.get(saved)
                     if current is None or current.get("status") == "cancelled":
                         raise ValueError("The meeting was discarded meanwhile")
                     if is_private(current):
                         raise ValueError(PRIVATE_REFUSAL)
-                    self._sending.setdefault(int(target["id"]), set()).add(kill)
+                if meeting_id is None:
+                    self._live_sending.add(kill)
+                else:
+                    self._sending.setdefault(meeting_id, set()).add(kill)
                 self._chat_runs[thread_id] = kill
 
             def release() -> None:
@@ -6936,6 +7111,27 @@ class TalkiesService:
         self.config.styles = {**self.config.styles, category: style}
         return {"ok": True, "styles": self.config.styles}
 
+    def set_app_style(self, app: str, style: str | None) -> dict[str, Any]:
+        """Give one app a style of its own (the same app in any case), or with None take it
+        away, so that it reads like its kind again."""
+
+        app = " ".join(app.split())
+        if not app or len(app) > 100:
+            raise ValueError("The app's name must be 1–100 characters")
+        if style is not None and style not in STYLES:
+            raise ValueError(f"Not a style: {style}")
+        values = {
+            name: saved
+            for name, saved in self.config.styles.items()
+            if name in CATEGORIES or name.casefold() != app.casefold()
+        }
+        if style is not None:
+            # Some Linux apps are called what a kind is: VS Code's window is "code".
+            values[app.capitalize() if app in CATEGORIES else app] = style
+        save_styles(values)
+        self.config.styles = values
+        return {"ok": True, "styles": values}
+
     def set_option(self, key: str, value: object) -> dict[str, Any]:
         """Turn one of the behaviour switches on or off, now and in config.toml."""
 
@@ -6998,6 +7194,27 @@ class TalkiesService:
                 target=screen_ocr.request_permission, name="talkies-ocr", daemon=True
             ).start()
         return {"ok": True, "key": key, "value": value}
+
+    def _only_keeps_here(self, key: str, value: object) -> bool:
+        """Whether a change in Settings does nothing but stop something from leaving this
+        computer. It is made at once, never refused as busy, and holds for words already spoken
+        that haven't left. Every other change waits its turn: one that lets more leave would get
+        words said before it (_take_operation)."""
+
+        if not isinstance(value, (bool, str)):
+            return False  # no such value: refused as any other
+        now = getattr(self.config.behavior, key, None)
+        if key == "never_send":
+            return value is True
+        if key in {"mcp_ask_by_voice", "check_for_updates", "calendar_names"}:
+            return value is False
+        if key == "calendar_ics":
+            return value == ""
+        if key in {"edit_provider", "notes_provider"}:
+            return now in CLI_PROVIDERS and value in set(PROVIDERS) - set(CLI_PROVIDERS)
+        if key == "shadow_provider":
+            return now in shadow.CLI_IDS and value in set(SHADOW_PROVIDERS) - set(shadow.CLI_IDS)
+        return False
 
     def _set_value(self, key: str, value: object) -> dict[str, Any]:
         """A setting with a value (config.CHOICES, NUMBERS, TEXTS): checked, saved, and used
@@ -7238,8 +7455,15 @@ class TalkiesService:
             raise ValueError("Write up notes with: " + ", ".join(PROVIDERS))
         if value in CLI_PROVIDERS and cli_provider(str(value)) is None:
             raise ValueError(f"{CLI_PROVIDERS[str(value)][1]} isn't installed on this computer")
+        was = self.config.behavior.notes_provider
         save_setting("behavior", "notes_provider", str(value))
         self.config.behavior.notes_provider = str(value)
+        if was in CLI_PROVIDERS and value not in CLI_PROVIDERS:
+            # What a CLI is reading is stopped, and what waits for its turn isn't sent (the gates).
+            with self._privacy_lock:
+                saved = [cancel for sends in self._sending.values() for cancel in sends]
+                for cancel in {*self._live_sending, *saved}:
+                    cancel()
         return {"ok": True, "key": "notes_provider", "value": value}
 
     def _set_edit_provider(self, value: object) -> dict[str, Any]:
@@ -7252,6 +7476,8 @@ class TalkiesService:
             raise ValueError(f"{CLI_PROVIDERS[str(value)][1]} isn't installed on this computer")
         save_setting("behavior", "edit_provider", str(value))
         self.config.behavior.edit_provider = str(value)
+        if value not in CLI_PROVIDERS:
+            self._stop_cloud_edits()
         return {"ok": True, "key": "edit_provider", "value": value}
 
     def _set_shadow_provider(self, value: object) -> dict[str, Any]:
@@ -7270,6 +7496,8 @@ class TalkiesService:
             raise ValueError("llama-server isn't installed: install llama.cpp first")
         save_setting("behavior", "shadow_provider", str(value))
         self.config.behavior.shadow_provider = str(value)
+        if value not in shadow.CLI_IDS:
+            self.shadow.only_here()
         if value != "editor":
             self.shadow.stop_if_idle(now=float("inf"))  # llama-server's memory back now
         return {"ok": True, "key": "shadow_provider", "value": value}
@@ -7423,7 +7651,9 @@ class TalkiesService:
 
     def _handle_unlocked(self, command: str, request: dict[str, Any]) -> dict[str, Any]:
         if command == "import":
-            return importers.handle(request, self.config, self.store, self._remove_imported)
+            return importers.handle(
+                request, self.config, self.store, self._remove_imported, self.modes.update
+            )
         if command == "models":
             return self.models()
         if command == "speech_settings":
@@ -7723,6 +7953,13 @@ class TalkiesService:
                 return self._handle_unlocked(command, request)
             except (ValueError, RuntimeError, OSError) as exc:
                 return {"ok": False, "error": str(exc)}
+        if command == "set_option" and self._only_keeps_here(
+            str(request.get("key", "")), request.get("value")
+        ):
+            try:
+                return self.set_option(str(request["key"]), request.get("value"))
+            except (ValueError, RuntimeError, OSError) as exc:
+                return {"ok": False, "error": str(exc)}
         if command in questions.COMMANDS:
             # Outside the operation lock, and at once: an agent asks after its question twice a
             # second, while the answer to it is being transcribed too.
@@ -7961,6 +8198,11 @@ class TalkiesService:
                 )
             if command == "remove_replacement":
                 return self.update_replacement(str(request.get("phrase", "")), None)
+            if command == "set_app_style":
+                style = request.get("style")
+                return self.set_app_style(
+                    str(request.get("app", "")), None if style is None else str(style)
+                )
             if command == "set_style":
                 return self.set_style(
                     str(request.get("category", "")), str(request.get("style", ""))

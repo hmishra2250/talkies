@@ -69,6 +69,30 @@ return { first, second, last: box(), words, calls };
     ]
 
 
+def test_forms_after_the_eighth_are_folded_and_not_left_out(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        START
+        + """
+const form = (n, ordinary = false) => ({ written: `Form${n}`, count: 20 - n, ordinary });
+const forms = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => form(n));
+offers = [{ name: "Zorbina", source: "dictionary", right: 0, forms }];
+await loadMisspelled();
+const eight = box();
+offers[0].forms.push(form(9), form(10), form(11, true));
+await loadMisspelled();
+return { eight, more: box() };
+""",
+    )
+    assert "<details" not in result["eight"]
+    shown, folded = result["more"].split("<details", 1)
+    assert "Form8" in shown and "Form9" not in shown
+    assert (
+        "3 more, 2 of them ticked to begin with<" in folded
+    )  # they are added too: said before Add is pressed
+    assert 'value="Form10" checked' in folded and 'value="Form11">' in folded
+
+
 def test_what_is_being_typed_in_the_list_stays(tmp_path: Path) -> None:
     result = run_page(
         tmp_path,

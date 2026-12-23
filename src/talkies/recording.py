@@ -49,6 +49,7 @@ class ActiveRecording:
     raw_words: int | None = None
     progress_minute: int = 0
     history_saved: bool = False  # never register a second row after a late error
+    transcript_id: int | None = None  # its row in History, once there is one
     let_go: bool = False  # its typed notes have been read: it is being saved and takes no more
     overlapped: bool = False  # recorded while another was being finished, or the other way round
     # The recorder's inputs that ended before it was stopped (capture.Capture.endings).

@@ -210,7 +210,8 @@ def test_a_microphone_found_missing_late_gives_way_to_the_systems(talkies) -> No
     talkies.recorder.fail("AirPods Pro isn't connected")
     assert eventually(lambda: talkies.recorder.opened == ["headset", "default"])
     assert eventually(lambda: said(talkies)[-1] == "Opening the microphone")
-    assert ("Using the system default microphone", "headset isn’t connected") in talkies.notices
+    default = ("Using the system default microphone", "headset isn’t connected")
+    assert eventually(lambda: default in talkies.notices)  # told just after it is opened
     talkies.recorder.hear(sound(0.05))
     assert eventually(lambda: said(talkies)[-1] == "Listening")
     assert talkies.active.path == path and talkies.config.audio.microphone == "headset"

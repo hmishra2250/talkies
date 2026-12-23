@@ -13,6 +13,7 @@ import pytest
 from mac_keyboard import eventually
 from test_hearing import BUILT_IN, HEADSET
 from test_live import tone
+from test_overlapping import Engine
 from test_service import LiveTranscriber, Sense, _all_speech, service
 
 from talkies import edges, pauses
@@ -22,6 +23,7 @@ from talkies.config import AudioConfig
 from talkies.live import LiveTranscript, Segment, copy_text, format_segments
 from talkies.meetings import MeetingWatcher
 from talkies.pauses import Pauses
+from talkies.store import _wav_seconds
 from talkies.wavparts import JOIN_SECONDS
 
 RATE = 16000
@@ -586,3 +588,71 @@ def test_transcribing_again_keeps_the_pause(recording) -> None:
     row = recording.store.get(key)
     assert json.loads(row["metadata_json"])["pauses"] == before
     assert "[Recording paused for 5 minutes]" in Path(row["note_path"]).read_text()
+
+
+# ---- while the recording before is still being finished ------------------------------------------
+
+
+@pytest.fixture
+def waiting(tmp_path, monkeypatch):
+    """A meeting being recorded, and the dictation before it still being transcribed."""
+
+    monkeypatch.setattr("talkies.live.find_speech", _all_speech)
+    instance = service(tmp_path, monkeypatch)
+    instance.shown = []
+    monkeypatch.setattr("talkies.daemon.publish", instance.shown.append)
+    monkeypatch.setattr("talkies.daemon.notify", lambda *_args, **_how: None)
+    instance.config.behavior.live_transcription = False
+    instance.recorder, instance.transcriber = PartRecorder(), Engine()
+    instance.handle({"command": "start", "mode": "dictation"})
+    instance.begin({"command": "stop"})
+    assert eventually(lambda: instance.transcriber.heard, 60)
+    assert instance.handle({"command": "record_meeting"})["ok"]
+    yield instance
+    instance.transcriber.go.set()
+    if instance.active:
+        instance.begin({"command": "stop"})
+    assert eventually(lambda: instance.idle, 60)
+
+
+def test_a_meeting_is_paused_and_goes_on_while_the_dictation_before_is_finished(waiting) -> None:
+    meeting = waiting.active
+    assert waiting.handle({"command": "pause"})["paused"] and waiting._finishing
+    assert waiting.handle({"command": "resume"})["paused"] is False and waiting._finishing
+    assert waiting.handle({"command": "pause"})["paused"] and waiting._finishing
+    assert waiting.shown[-1]["kind"] == "paused"
+    waiting.transcriber.go.set()
+    assert eventually(lambda: not waiting._finishing, 60)
+    row = waiting.store.recent(1)[0]
+    assert (row["mode"], row["status"]) == ("dictation", "pasted")
+    # The pill goes on showing the meeting, which is paused; the paste changed nothing.
+    assert waiting.shown[-1]["kind"] == "paused"
+    assert waiting.active is meeting and waiting.recorder.paused
+    assert waiting.handle({"command": "resume"})["paused"] is False
+    assert waiting.shown[-1]["kind"] == "handsfree"
+
+
+def test_a_failure_of_the_one_before_leaves_the_pill_paused(waiting, monkeypatch) -> None:
+    monkeypatch.setattr("talkies.daemon.PILL_BACK_SECONDS", 0.01)
+    waiting.transcriber.fails = {1}
+    waiting.handle({"command": "pause"})
+    waiting.transcriber.go.set()
+    assert eventually(lambda: any(pill["kind"] == "error" for pill in waiting.shown), 60)
+    assert eventually(lambda: waiting.shown[-1]["kind"] == "paused", 60)
+    assert waiting.recorder.paused
+
+
+def test_a_meeting_stopped_while_paused_is_saved_whole_after_the_one_before(waiting) -> None:
+    waiting.handle({"command": "pause"})
+    waiting.handle({"command": "resume"})
+    waiting.handle({"command": "pause"})
+    waiting.begin({"command": "stop"})
+    assert waiting.active is None and len(waiting._finishing) == 2
+    waiting.transcriber.go.set()
+    assert eventually(lambda: waiting.idle, 60)
+    meeting, dictation = waiting.store.recent(2)
+    assert (dictation["mode"], meeting["mode"]) == ("dictation", "meeting")
+    assert meeting["status"] == "saved" and meeting["text"]
+    assert len(json.loads(meeting["metadata_json"])["pauses"]) == 2
+    # Both parts, two seconds each, and the silence after each of them.
+    assert _wav_seconds(Path(meeting["audio_path"])) == pytest.approx(4 + 2 * JOIN_SECONDS)

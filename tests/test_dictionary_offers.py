@@ -7,12 +7,13 @@ import time
 from pathlib import Path
 
 import pytest
-from test_misspelled import TOMASZ, word_list  # noqa: F401 - the same few words everywhere
+from test_misspelled import TOMASZ, said, word_list  # noqa: F401 - the same few words everywhere
 from test_service import service
 
 from talkies import daemon, dictionary_offers
 from talkies.config import Config, load_config
 from talkies.dictionary_offers import DictionaryOffers
+from talkies.text import normalize_text
 
 
 def until(done, seconds: float = 20.0) -> None:
@@ -245,3 +246,19 @@ class TestWhatCouldGoWrong:
         until(lambda: not offers._looking)
         assert offers.times == 1
         assert "tomas" not in offers._path.read_text().casefold()
+
+
+def test_a_longer_name_accepted_wins_over_the_one_it_begins_with(tmp_path: Path) -> None:
+    heard = ("Look at grafanna clout again.", "Then open grafanna clout.", "Open grafanna here.")
+    heard += ("Restart grafanna clout today.",)
+    offers = Offers(tmp_path, said(*heard))
+    offers.settings.replacements = {"Grafana": "Grafana", "Grafana Cloud": "Grafana Cloud"}
+    for offer in offers.listed():
+        offers.accept(offer["name"], offer["name"], [form["written"] for form in offer["forms"]])
+    written = [normalize_text(text, replacements=offers.settings.replacements) for text in heard]
+    assert written == [
+        "Look at Grafana Cloud again.",
+        "Then open Grafana Cloud.",
+        "Open Grafana here.",
+        "Restart Grafana Cloud today.",
+    ]

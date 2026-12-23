@@ -1,13 +1,15 @@
 from __future__ import annotations
 
 import contextlib
+import functools
 import json
 import os
 import re
 import stat
 import tempfile
+import threading
 import tomllib
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -410,8 +412,13 @@ MODE_SWITCHES = (
     "snippets",
     "styles",
 )
-# one of a few values (its level: as Settings has the cleanup, as spoken, or one of the levels),
-MODE_CHOICES: dict[str, tuple[str, ...]] = {"level": ("settings", "exact", *LEVELS)}
+# one of a few values (its level: as Settings has the cleanup, as spoken, or one of the levels;
+# what its rewrite writes: an edit of what was said, or something new, and without it Talkies
+# goes by the instruction),
+MODE_CHOICES: dict[str, tuple[str, ...]] = {
+    "level": ("settings", "exact", *LEVELS),
+    "writes": ("edit", "new"),
+}
 # text, at most this long (an instruction may have several lines, the others one),
 MODE_TEXTS: dict[str, int] = {"instruction": 4_000, "language": 10, "key": 60}
 # and lists: the apps it applies in, by name and by kind (text.CATEGORIES, but for "other").
@@ -685,6 +692,7 @@ default_mode = "Everyday"
 # one line each, such as:
 # "Client email" = {{ level = "polished", apps = ["Mail"], key = "Control+Alt+e" }}
 # "Exact" = {{ kinds = ["code"] }}
+# "Ask" = {{ instruction = "Answer my question in two sentences.", writes = "new" }}
 [modes]
 
 [window]
@@ -946,6 +954,19 @@ def read_dashboard_token() -> str | None:
     return token if re.fullmatch(r"[A-Za-z0-9_-]{32,128}", token) else None
 
 
+# Every save reads the whole file and writes it back: two at once would undo one another.
+_SAVING = threading.RLock()
+
+
+def _one_at_a_time(save: Callable[..., None]) -> Callable[..., None]:
+    @functools.wraps(save)
+    def saved(*args: Any, **how: Any) -> None:
+        with _SAVING:
+            save(*args, **how)
+
+    return saved
+
+
 def _atomic_write_toml(path: Path, content: str) -> None:
     """Validate TOML, then replace the file atomically, keeping its permissions."""
     tomllib.loads(content)
@@ -989,6 +1010,7 @@ def save_transforms(transforms: dict[str, str], path: Path | None = None) -> Non
     _save_table("transforms", transforms, path)
 
 
+@_one_at_a_time
 def save_named_transforms(
     transforms: dict[str, str], keys: dict[str, str], path: Path | None = None
 ) -> None:
@@ -1004,6 +1026,7 @@ def save_named_transforms(
     _atomic_write_toml(path, updated)
 
 
+@_one_at_a_time
 def save_modes(modes: dict[str, dict[str, Any]], path: Path | None = None) -> None:
     """The [modes] table, one line per mode. A mode written by hand as a table of its own
     ([modes."Client email"]) becomes a line like the others."""
@@ -1046,6 +1069,7 @@ def _plain(text: str) -> str:
     )
 
 
+@_one_at_a_time
 def _save_table(name: str, values: dict[str, str], path: Path | None = None) -> None:
     """Rewrite one [name] table of string pairs, leaving the rest of the file as it was."""
 
@@ -1092,6 +1116,7 @@ def _with_table(original: str, name: str, values: dict[str, Any]) -> str:
     return original.rstrip() + f"\n\n[{name}]\n" + lines
 
 
+@_one_at_a_time
 def save_setting(
     section_name: str, key: str, value: str | bool | int | float, path: Path | None = None
 ) -> None:
