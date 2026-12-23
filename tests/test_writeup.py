@@ -296,13 +296,15 @@ def test_a_local_server_answer_is_capped(monkeypatch) -> None:
         model.stop()
 
 
-def test_a_local_server_is_hung_up_on_at_the_deadline() -> None:
+def test_a_local_server_is_hung_up_on_at_the_deadline(monkeypatch) -> None:
     # Each byte comes well within the socket's timeout: only a deadline for the whole request
     # stops it, and the connection is closed then rather than read on in the background.
     from urllib.request import Request
 
     from talkies import writeup
 
+    # Whose server it is takes a program to ask, slower than this deadline on a busy computer.
+    monkeypatch.setattr(writeup.port_owner, "owned_by_me", lambda _port, _peer: True)
     model = _Model(body=b'{"data": [{"id": "' + b"m" * 200 + b'"}]}', trickle=True)
     try:
         started = time.monotonic()
@@ -312,3 +314,26 @@ def test_a_local_server_is_hung_up_on_at_the_deadline() -> None:
         assert model.closed.wait(3)
     finally:
         model.stop()
+
+
+def test_nothing_is_sent_once_the_deadline_passed_while_asking_whose_server_it_is(
+    monkeypatch,
+) -> None:
+    import socket
+    from urllib.request import Request
+
+    from talkies import writeup
+
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        server.settimeout(5)
+        port = server.getsockname()[1]
+        monkeypatch.setattr(
+            writeup.port_owner, "owned_by_me", lambda _port, _peer: time.sleep(0.3) or True
+        )
+        request = Request(f"http://127.0.0.1:{port}/v1/chat", data=b"the private transcript")
+        with pytest.raises(TimeoutError):
+            writeup._fetch_json(request, 0.1)
+        taken, _address = server.accept()
+        with taken:
+            taken.settimeout(5)
+            assert taken.recv(4096) == b""
