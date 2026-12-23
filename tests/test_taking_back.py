@@ -8,11 +8,11 @@ from datetime import datetime
 from pathlib import Path
 
 import pytest
-from test_service import service
+from test_service import _write_wav, service
 
 from talkies import templates
 from talkies.dashboard import DashboardError, _DashboardContext
-from talkies.store import write_note
+from talkies.store import is_private, write_note
 
 SAID = "ship the Kriya build"
 FIXED = "ship the Priya build"
@@ -147,3 +147,34 @@ def test_a_deleted_template_comes_back_by_its_own_name(tmp_path: Path) -> None:
     assert back.id == made.id and [one.id for one in templates.custom(path)] == [made.id]
     with pytest.raises(templates.TemplateError):
         templates.save(name="Odd", instructions="x", template_id="../odd", restore=True, path=path)
+
+
+def test_what_was_set_while_it_was_transcribed_again_stays_after_an_undo(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """The model takes a while. A note made private, named or written up meanwhile keeps all that
+    when the old words come back."""
+
+    instance = service(tmp_path, monkeypatch)
+    context = _DashboardContext.from_target(instance)
+    audio = tmp_path / "note.wav"
+    _write_wav(audio)
+    note = instance.store.save(
+        mode="note", text="the old words", audio_path=audio, note_path=None, metadata={}
+    )
+    heard = instance.transcriber.transcribe
+
+    def slow(*args, **options):
+        instance.handle({"command": "set_private", "transcript_id": note, "private": True})
+        instance.store.update_metadata(note, {"title": "The doctor", "summary": "- a write-up"})
+        return heard(*args, **options)
+
+    monkeypatch.setattr(instance.transcriber, "transcribe", slow)
+    again = context.retry("retry_transcript", note, {})
+    kept = json.loads(instance.store.get(note)["metadata_json"])
+    context.take_back(again["undo"])
+    row = instance.store.get(note)
+    about = json.loads(row["metadata_json"])
+    assert row["text"] == "the old words" and is_private(row)
+    assert about["title"] == "The doctor"
+    assert about.get("summary") == kept.get("summary")

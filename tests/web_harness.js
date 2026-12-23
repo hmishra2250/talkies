@@ -154,6 +154,9 @@ const H = {
   },
 };
 
+const pageHtml = fs.readFileSync(process.argv[2], "utf8");
+const startsHidden = (selector) => new RegExp(`<[^>]*\\bid="${selector.slice(1)}"[^>]*\\shidden[\\s>]`).test(pageHtml);
+
 const documentBody = new El("body");
 const byId = new Map();
 const document = {
@@ -163,7 +166,10 @@ const document = {
   title: "",
   documentElement: { dataset: {} },
   querySelector(selector) {
-    if (!byId.has(selector)) byId.set(selector, new El());
+    if (!byId.has(selector)) {
+      byId.set(selector, new El());
+      byId.get(selector).hidden = startsHidden(selector); // as index.html has it
+    }
     return byId.get(selector);
   },
   addEventListener() {},

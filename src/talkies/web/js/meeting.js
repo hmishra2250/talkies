@@ -19,10 +19,10 @@ function shownItem() {
   return S.hist.items.find((candidate) => candidate.id === S.sel) || null;
 }
 
-const showsItem = () => S.page === "history" || S.page === "meeting";
+const showsItem = () => onList() || S.page === "meeting";
 
 function knownItem(id) {
-  const lists = [S.meeting?.item ? [S.meeting.item] : [], S.hist.items, S.meetings || [], S.notes || []];
+  const lists = [S.meeting?.item ? [S.meeting.item] : [], ...everyList()];
   for (const list of lists) {
     const found = list.find((item) => item.id === id);
     if (found) return found;
@@ -65,10 +65,6 @@ function meetingAt(id) {
 
 function leaveMeeting() {
   const { item, from } = S.meeting;
-  if (S.editing && S.draft?.id === item?.id && S.draft.text !== item.text) {
-    showToast("Save or cancel the correction first");
-    return;
-  }
   S.returning = from;
   go(from.page);
 }
@@ -298,14 +294,14 @@ function wordsTab(item) {
     paint("mt-names", "");
     paint("mt-lanes", "");
     paint("mt-foot", "");
-    paint("mt-lines", `<textarea class="field mt-edit" data-input="draft" aria-label="Transcript text">${esc(S.draft?.id === item.id ? S.draft.text : item.text)}</textarea>
+    paint("mt-lines", `<textarea class="field mt-edit" data-input="draft" aria-label="Transcript text">${esc(draftOf(item) ?? item.text)}</textarea>
       <div class="acts"><button type="button" class="btn pri" data-action="edit-save"${busy}>Save</button><button type="button" class="btn" data-action="edit-cancel">Cancel</button><span class="note" style="margin:0">${mac() ? "⌘↩ saves, esc cancels" : "Ctrl+Enter saves, Esc cancels"}</span></div>`);
     drawn = null; // the transcript is drawn afresh after it
     region("mt-lines").shownHtml = null;
     return;
   }
   const telling = ["working", "failed"].includes(item.metadata?.voices_status) ? voicesNote(item) : "";
-  paint("mt-names", `${telling}${compareCard(item)}${learnedCard(item)}${whoAreThese(item)}`);
+  paint("mt-names", `${draftNote(item)}${telling}${compareCard(item)}${learnedCard(item)}${whoAreThese(item)}`);
   paint("mt-lanes", segments.length ? lanesHtml(item) : "");
   drawLines(item, segments);
   const model = item.metadata?.model;
@@ -508,7 +504,7 @@ async function meetingAction(action, target, event) {
   if (action === "edit" || action === "compare-open") {
     if (meetingTab(shownItem()) !== "words") S.meeting.tab = "words"; // both are about the transcript
     if (action === "compare-open") return false;
-    Object.assign(S, { editing: true, draft: null });
+    startEditing(shownItem());
     updateMeeting();
     nodes.page.querySelector('[data-input="draft"]')?.focus();
   } else if (action === "title-edit") {
@@ -604,7 +600,7 @@ function escapeMeeting(on) {
     open.removeAttribute("open");
     open.querySelector("summary")?.focus();
   } else if (S.editing) {
-    S.editing = false;
+    stopEditing(shownItem());
     updateMeeting();
   } else if (S.titleEdit) {
     S.titleEdit = null;

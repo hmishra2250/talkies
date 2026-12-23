@@ -181,12 +181,21 @@ function updateSetup() {
   paint("step-on", stepOn());
 }
 
+// What going on without this step means.
+const WITHOUT = {
+  model: "Until it’s here, nothing can be written down.",
+  access: "Until then, Talkies can’t hear your key or write for you.",
+  microphone: "You can go on without this test.",
+  key: "You can go on without this test.",
+  keep: "Until you choose, it stays as it says here.",
+};
+
 function stepOn() {
   // Aqua once the step has what it needs; until then going on is there, but quieter. A model
   // being downloaded needs nothing more from anyone.
   const done = (S.step === "pace" ? S.pace.spoken > 0 : stepDone(S.step)) || (S.step === "model" && ["downloading", "loading"].includes(modelState(S.service || {}).state));
   const [action, label] = ["try", "pace"].includes(S.step) ? ["setup-done", "Go to Home"] : ["setup-next", done ? "Continue" : "Do this later"];
-  return `<button type="button" class="btn${done ? " pri" : ""}" data-action="${action}" data-focus="on">${label}</button>${S.step === "try" && done && !stepDone("pace") ? '<button type="button" class="btn" data-action="setup-step" data-step="pace">Compare your typing and talking</button>' : ""}`;
+  return `<button type="button" class="btn${done ? " pri" : ""}" data-action="${action}" data-focus="on">${label}</button>${!done && WITHOUT[S.step] && !(S.step === "key" && keyIsDeaf()) ? `<span class="dim">${WITHOUT[S.step]}</span>` : ""}${S.step === "try" && done && !stepDone("pace") ? '<button type="button" class="btn" data-action="setup-step" data-step="pace">Compare your typing and talking</button>' : ""}`;
 }
 
 function say(text) {
@@ -243,7 +252,7 @@ function viewModel() {
   const why = `<p class="p">This is the part that turns speech into text. It’s downloaded once, then it runs on ${where()} without the internet.${languages}</p>`;
   let html = "";
   if (model.state === "ready") {
-    html = `${why}<p class="state ok">${svg("check")}${esc(model.name)} is on ${where()}.</p>`;
+    html = `${why}<p class="state ok">${svg("check")}Downloaded. Talkies can write down what you say.</p><p class="p dim">The model is called ${esc(model.name)}.</p>`;
     say("The speech model is ready");
   } else if (model.state === "downloading" || model.state === "loading") {
     const whole = model.state === "loading";
@@ -269,8 +278,8 @@ function viewModel() {
 /* ---------- permissions ---------- */
 
 const ACCESS = {
-  input_monitoring: ["Input Monitoring", "To notice the key you hold to talk, whichever app you’re in", "Privacy_ListenEvent"],
-  accessibility: ["Accessibility", "To paste your words at your cursor", "Privacy_Accessibility"],
+  input_monitoring: ["Input Monitoring", "What macOS calls hearing the key you hold to talk, whichever app you’re in", "Privacy_ListenEvent"],
+  accessibility: ["Accessibility", "What macOS calls writing your words where your cursor is", "Privacy_Accessibility"],
   microphone: ["Microphone", "To hear you while you hold the key", "Privacy_Microphone"],
 };
 const PRIVACY = "x-apple.systempreferences:com.apple.preference.security?";
@@ -295,7 +304,9 @@ function viewAccess() {
     } else if (listening?.state === "needed") {
       restart = `<div class="aside-row"><p>Turned Input Monitoring on and it still isn’t ticked? macOS sometimes only tells an app when it starts.</p>${restartButton(false)}</div>`;
     }
-    paint("step-main", `<p class="p">macOS keeps these for you to turn on. Each button opens the right list: switch on Talkies there, and it’s ticked here a moment later.</p><div class="plain">${rows.join("")}</div>${restart}`);
+    const all = access.length && access.every((item) => item.state === "allowed");
+    const lead = all ? "macOS lets Talkies do all it needs. You can take that back in System Settings at any time." : "macOS keeps these for you to turn on. Each button opens the right list: switch on Talkies there, and it’s ticked here a moment later.";
+    paint("step-main", `<p class="p">${lead}</p><div class="plain">${rows.join("")}</div>${restart}`);
   } else {
     const rows = access.map((item) => {
       if (item.key === "keyboards") {
@@ -377,7 +388,7 @@ function microphonePick() {
   const speech = S.speech;
   if (!speech) return "";
   const choices = microphoneChoices(speech).map((choice) => `<option value="${esc(choice.value)}"${choice.value === microphoneNow(speech) ? " selected" : ""}>${esc(choice.text)}</option>`);
-  return `<div class="pick"><select class="pop" data-input="speech-microphone" data-focus="microphone" aria-label="Microphone" aria-describedby="mic-why">${choices.join("")}</select><p class="s" id="mic-why">${esc(microphoneDetail(speech))}</p></div>`;
+  return `<div class="pick"><select class="pop" data-input="speech-microphone" data-focus="microphone" aria-label="Microphone" aria-describedby="mic-why">${choices.join("")}</select><p class="s" id="mic-why">${S.micHeard ? "Another one can be chosen here at any time." : esc(microphoneDetail(speech))}</p></div>`;
 }
 
 // The last few seconds of the level, newest at the right, as the pill draws a dictation.
@@ -398,7 +409,7 @@ function viewKey() {
   const live = S.liveSetup || {};
   const talk = S.setup?.talk_key || {};
   const deaf = talk.on === false || (S.setup && !talk.works);
-  paint("step-lead", `<p class="p">Hold it to talk, let go to paste. Here it only lights up: nothing is recorded.</p>`);
+  paint("step-lead", `<p class="p">Hold it while you talk, and let go when you’re done: your words are written where your cursor is. Here it only lights up, and nothing is recorded.</p>`);
   paint("press", keyCaps(Boolean(live.key_down)));
   let state = "";
   if (S.keySeen) state = `<p class="state ok">${svg("check")}Talkies hears ${esc(talkKey())}.</p>`;
@@ -406,6 +417,7 @@ function viewKey() {
   else if (talk.needs_restart && mac()) state = `<div class="aside-row"><p>macOS won’t let Talkies hear keys until it starts again.</p>${restartButton(true)}</div>`;
   else if (talk.needs_restart) state = '<p class="state">Talkies can read your keyboards but hears no key from them. Run <code>talkies restart</code> in a terminal.</p>';
   else if (deaf && setupSteps().some(([key]) => key === "access") && !stepDone("access")) state = `<p class="state">Talkies can’t hear keys yet. <button type="button" class="link" data-action="setup-step" data-step="access">${mac() ? "Open Permissions" : "See what’s needed"}</button></p>`;
+  else if (deaf) state = keysStopped();
   else state = `<p class="state">Press ${esc(talkKey())} now.</p>`;
   paint("step-state", state);
   if (S.keySeen) say(`Talkies hears ${talkKey()}`);
@@ -425,6 +437,9 @@ function viewKey() {
       }<button type="button" class="btn" data-action="setup-detect" data-focus="detect">Press one…</button></span></div></div>`,
   );
 }
+
+// Everything is allowed, and still no key is heard: the listener has stopped.
+const keysStopped = () => (mac() ? `<div class="aside-row"><p>Talkies isn’t listening to the keys. Starting it again usually mends that.</p>${restartButton(true)}</div>` : '<p class="state">Talkies isn’t listening to the keys. Run <code>talkies restart</code> in a terminal.</p>');
 
 function keyCaps(lit) {
   const binding = S.hotkey?.binding || S.service?.hold_key || (mac() ? "Fn" : "Control_R");
@@ -509,7 +524,7 @@ function tryState(trial) {
   if (why) {
     say(`${why.what} ${why.how}`);
     return `<div class="went-wrong"><p class="err">${esc(why.what)}</p><p class="p">${esc(why.how)}</p>${why.pick ? microphonePick() : ""}</div>
-      <div class="acts">${why.waits ? "" : '<button type="button" class="btn" data-action="setup-retry" data-focus="again">Try again</button>'}${why.step ? `<button type="button" class="link" data-action="setup-step" data-step="${why.step}">${why.link}</button>` : ""}</div>`;
+      <div class="acts">${why.waits ? "" : '<button type="button" class="btn" data-action="setup-retry" data-focus="again">Try again</button>'}${why.restart ? restartButton(true) : ""}${why.step ? `<button type="button" class="link" data-action="setup-step" data-step="${why.step}">${why.link}</button>` : ""}</div>`;
   }
   if (trial.phase === "landed" && trial.item) {
     const { raw_text: raw = "", text = "" } = trial.item;
@@ -538,7 +553,7 @@ function tryFailure(trial) {
   const microphone = { step: "microphone", link: "Test the microphone" };
   if (!trial.phase && !trial.item && keyIsDeaf()) {
     if (S.setup.talk_key?.on === false) return { what: "The talk key is turned off.", how: `Turn it on under Keys in ${pageLabel("settings")}.`, waits: true };
-    return { what: "Talkies can’t hear your keys yet.", how: lacks ? "It has to be allowed first." : "The talk key step says what to do.", waits: true, ...(lacks ? permissions : { step: "key", link: "Open Talk key" }) };
+    return { what: "Talkies can’t hear your keys yet.", how: lacks ? "It has to be allowed first." : mac() ? "Everything is allowed, so it only has to start again." : "Run talkies restart in a terminal.", waits: true, ...(lacks ? permissions : { restart: mac() }) };
   }
   switch (trial.phase) {
     case "key":

@@ -38,6 +38,9 @@ function compact(text) {
   return String(text || "").replace(/\s+/g, " ").trim();
 }
 
+// A text in a line of a list: a Markdown heading, as cue words are pasted, reads "Goal: ...".
+const inLine = (text) => compact(String(text || "").replace(/^#{1,6} +(.+)$/gm, "$1:"));
+
 function tidyPath(path) {
   return path.replace(/^\/(Users|home)\/[^/]+/, "~");
 }

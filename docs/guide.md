@@ -2,41 +2,31 @@
 
 The full reference behind the [README](../README.md). Each section stands on its own.
 
-- [Setting up](#setting-up)
-- [Home](#home)
-- [What Talkies keeps](#what-talkies-keeps)
-- [Dictation](#dictation)
-- [Command Mode](#command-mode)
-- [Cleanup levels](#cleanup-levels)
-- [Modes](#modes)
-- [Transforms](#transforms)
-- [Who edits text](#who-edits-text)
-- [Shadow cleanup](#shadow-cleanup)
-- [Transcribe files](#transcribe-files)
-- [Coming from another app](#coming-from-another-app)
-- [Cancel, undo and corrections](#cancel-undo-and-corrections)
-- [Your dictionary](#your-dictionary)
-- [Screen context](#screen-context)
-- [Hindi and Hinglish](#hindi-and-hinglish)
-- [Transcribe again](#transcribe-again)
-- [Compare models and benchmark your voice](#compare-models-and-benchmark-your-voice)
-- [Meetings](#meetings)
-- [Folders](#folders)
-- [Send to other tools](#send-to-other-tools)
-- [What left this computer](#what-left-this-computer)
-- [Your things](#your-things)
-- [macOS](#macos)
-- [Linux](#linux)
-- [Configuration](#configuration)
-- [Files and folders](#files-and-folders)
-- [Updates](#updates)
-- [Uninstall](#uninstall)
-- [CLI reference](#cli-reference)
+**To begin with:** [Setting up](#setting-up) · [Home](#home) ·
+[What Talkies keeps](#what-talkies-keeps) · [Dictation](#dictation) ·
+[Cancel, undo and corrections](#cancel-undo-and-corrections) ·
+[Your dictionary](#your-dictionary) · [Meetings](#meetings) ·
+[Coming from another app](#coming-from-another-app)
+
+**To have it your way:** [Cleanup levels](#cleanup-levels) · [Modes](#modes) ·
+[Who edits text](#who-edits-text) · [Command Mode](#command-mode) · [Transforms](#transforms) ·
+[Folders](#folders) · [Transcribe files](#transcribe-files) ·
+[Send to other tools](#send-to-other-tools) · [Screen context](#screen-context) ·
+[Hindi and Hinglish](#hindi-and-hinglish) · [Transcribe again](#transcribe-again)
+
+**What is yours:** [What left this computer](#what-left-this-computer) ·
+[Your things](#your-things) · [Updates](#updates) · [Uninstall](#uninstall)
+
+**To look something up:** [macOS](#macos) · [Linux](#linux) · [Configuration](#configuration) ·
+[Files and folders](#files-and-folders) · [CLI reference](#cli-reference) ·
+[Shadow cleanup](#shadow-cleanup) ·
+[Compare models and benchmark your voice](#compare-models-and-benchmark-your-voice)
 
 ## Setting up
 
 A new Talkies opens on its setup, on Home. Do the steps in any order, skip them all, or close the
-window and carry on later: it opens where you left off. **Settings → Setup** opens it again.
+window and carry on later: it opens where you left off. **Go through setup again**, in Settings
+under General, opens it.
 (The settings page is called Preferences in the GNOME window, as in its other apps.)
 
 - **Speech model.** The size, then the progress as it downloads. The other steps don't wait for it.
@@ -174,7 +164,8 @@ none. While it has one, the panel is kept ready, which takes about 40 MB of memo
 ### By keyboard, and with bigger text
 
 ⌘K (Ctrl+K on Ubuntu) opens one field over any page. Type what you want to do, a setting's name, or
-words you said: ↑ and ↓ choose, Return does it, Esc closes it and puts the cursor back. With a model
+words you said: ↑ and ↓ choose, Return does it, Esc closes it and puts the cursor back. On a
+dictation or voice note it found, Return opens it and ⌘C copies it. With a model
 that writes your notes, its last row asks your meetings. In Talkies' own window ⌘1 to ⌘8 open the
 pages, ⌘, the settings, ⌘F searches the page and ⌘[ goes back; a browser keeps those keys for
 itself. `?` shows them all.
@@ -354,29 +345,42 @@ Why does [1] return null when [2] is set?
 Two minutes of thinking out loud come out as one long paragraph, with the asides and the changes of
 mind in it. After a hands-free dictation of a minute or more the pill offers **Look it over** beside
 Undo, for ten seconds. A card comes up over the app, which keeps its place, with what you said in
-blocks: one for each thing, its first words as its title, a few telling words in bold.
+blocks: one for each thing, its first words as its title.
 
 | Key | |
 | --- | --- |
 | ↑ ↓ | The block above or below |
 | X | Leaves it out, or puts it back |
+| D | Leaves out what you took back later |
+| K | Keeps both, where you changed your mind |
+| ← → | One sentence of the block: X then leaves out that sentence alone |
+| S | Begins a new block with that sentence |
+| J | Joins the block to the one above |
 | ⌥↑ ⌥↓ | Moves it |
-| J | Joins it to the block above |
 | Space | Plays it |
 | ⌘Z | Undoes the last of these |
 | Return | Puts what is left in place of what was pasted |
 | Esc | Leaves it as it is |
 
 - **Your words.** No model takes part: nothing is rewritten, added or summed up. History keeps the
-  whole dictation, whatever you leave out.
+  whole dictation, and the shorter version you used beside it.
+- **When you changed your mind**, the card shows both sentences as you said them: “let's use Redis
+  for that”, then “So no, not Redis, use Postgres.” D leaves out the first, wherever it stands, and
+  nothing else of its block; K keeps both. While something you took back is still in, Return stops
+  once and says so; Return again uses it as it is. Where Talkies isn't certain, it asks.
+- **It doesn't find every one.** On 17 made-up dictations it had not been tried on, it found 7 of 12
+  changes of mind and saw none where there was none; elsewhere it now and then asks about one that
+  wasn't (K). It goes by words such as “not Redis”, “make that five” and “scratch that”, and by what
+  you come back to; “my brother had one, and it never worked” passes it by. Read what matters
+  before you send it.
 - **Where a block begins.** Where you paused for long, said "next thing" or "another thing", or went
   on to something else. It isn't always right. On made-up rambles, with made-up pauses, it found
-  two of three changes of subject, and one block in six began where none was: J joins those.
-- **When you changed your mind**, a line says so (“Redis”, then “Postgres”) and leads to the block.
-  What to do about it is up to you. It finds the plain cases, not every one.
+  two of three changes of subject, and one block in six began where none was: J joins those, and S
+  splits what belongs apart.
+- **Esc loses nothing.** Opened again, the card is as you left it, for as long as Talkies runs.
 - **Where it was pasted already**, Talkies changes the text only where it can check that it is still
   there, just before the cursor. Otherwise, and always in a terminal, the new text is copied, and
-  the first is still there.
+  the first is still there. The card says which it will be, beside its button.
 - **Before anything is pasted.** For an agent in a terminal, have it wait: **Settings › Speech › Look
   over a long dictation › Always, before it's pasted** (`behavior.look_over = "always"`), or switch
   on **Look it over before it's pasted** in a mode of your own. Return then pastes into the app you
@@ -556,6 +560,47 @@ note, a meeting or an answer to an agent, and not within 2 seconds of another ke
 The pill mentions it once, after your fifth hands-free dictation into a chat app, with a button that
 turns it on. On Linux Talkies can hear the keys but not keep one from the app, so there is no such
 key there: say "press enter".
+
+### Cue words
+
+For something with parts, such as a brief for a coding agent, a mode can have a short list to speak
+through. No mode has one to begin with. On the **Modes** page, copy a mode (or change one of yours)
+and choose a list under **Cue words**, or type your own between commas: up to six, each of up to 24
+characters.
+
+| List | Cue words |
+| --- | --- |
+| For an agent | Goal, What I see, Leave alone, Done when |
+| A bug | What I did, What happened, What I expected |
+| An update | Done, Next, Stuck |
+
+Dictate hands-free in that mode, and the pill shows the first cue and, dimmer, the next. Talk about
+the first, then go on: **Tab** on a Mac, or say "next" by itself, with a pause before and after it.
+**Shift+Tab** goes back one; what you say then is added to what is there. Press Tab twice to skip
+one. What you said is pasted with each cue as a heading over its own words, in the list's order.
+Cues you said nothing for are left out, and if you used only one there are no headings.
+
+```
+## Goal
+Fix the login page so that it keeps people signed in.
+
+## Leave alone
+The tests and the menu.
+```
+
+Headings are Markdown in terminals, code editors and assistants, and a plain line (`Goal:`) in chat,
+mail and other apps. A terminal program that isn't known to hold line breaks gets it all on one line.
+
+Your words are parted by when you pressed the key, at the pause you pressed it in or next to, and
+never by a model. If you go on without a pause, press between two words. Cleanup, your dictionary
+and the mode's rewrite work on each part by itself. A Whisper model doesn't say when each word was
+said, so the recording is cut in that pause and each piece is transcribed again, which takes longer
+at the end; should words be missing afterwards, the whole is pasted without headings.
+
+While cues are shown Tab doesn't reach the app you are in. As with Return above, Talkies takes it
+only hands-free, not while the dictation is paused, and not within 2 seconds of another key you
+typed there. On Linux Talkies can't keep a key from the app: say "next", or give `talkies cue` and
+`talkies cue back` shortcuts in your desktop's keyboard settings.
 
 ### When coding agents wait for you
 
@@ -961,7 +1006,7 @@ your default.
 
 Each mode's card shows one sentence before and after, cleaned by the same code as your dictations.
 A model's part isn't shown there. To make a mode of your own, copy one and change its name, apps,
-shortcut, cleanup level, any one switch, or its rewrite: an instruction for the model under [Edit
+shortcut, cleanup level, any one switch, its [cue words](#cue-words), or its rewrite: an instruction for the model under [Edit
 text with](#who-edits-text), of up to 4,000 characters, with its line breaks kept. Keep it short
 all the same: a model on your computer may miss rules in a long one, and has 4 seconds before your
 words are pasted as the mode cleaned them (`transform_timeout_seconds`). Claude Code and Codex
@@ -1000,6 +1045,7 @@ Your own modes, and where the built-in ones apply, are in `config.toml`, one lin
 [modes]
 "Exact" = { kinds = ["code"] }
 "Client email" = { level = "polished", apps = ["Mail"], key = "Control+Alt+e", instruction = "Write this as a short email" }
+"Agent brief" = { cues = ["Goal", "What I see", "Leave alone", "Done when"] }
 ```
 
 An instruction over 4,000 characters there is never cut, since half of one can ask for something
@@ -1309,9 +1355,9 @@ dictations took 0.04 s on a Mac.
 Esc by mistake after two minutes of talking? The pill says **Cancelled** with **Undo** for 4
 seconds (8 after more than 30 seconds of talking). Undo pastes the words where you began, going back
 to that app if you left it, or copies them if your dictations are only copied. If Talkies can't get
-back there, the pill asks where. After that the words are still in History.
+back there, the pill asks where. After that the words are still in History, under Discarded.
 
-`talkies cancel` stops the active recording, transcribes it, marks the item as `cancelled`, and
+`talkies cancel` stops the active recording, transcribes it, keeps it in History under Discarded, and
 does not paste it. `talkies undo` restores the last cancelled dictation by pasting it into the
 current target.
 
@@ -1336,16 +1382,19 @@ the note and in what is sent, with **Rewrite** beside it in History. If the note
 full disk, a read-only folder), the fix is kept in History, the note keeps its earlier version
 whole, and Talkies says which file still has it.
 
-**Copy** puts saved text on the clipboard; paste it into the desired application. **Discard** keeps
-an item in History, marked discarded, but it no longer counts in your stats (Home and Insights), and
-Ask about your meetings, MCP and the dictionary's counts leave it out; its files stay. A discarded
+**Copy** puts saved text on the clipboard; paste it into the desired application. **Discard** (⌫)
+takes an item out of the list. It is kept under **Discarded**, in the list's filter and in a line at
+its end (on **Voice notes**, folded under the rest), until you restore it or delete it for good. It no longer counts in your stats (Home and
+Insights), and Ask about your meetings, MCP and the dictionary's counts leave it out; its files
+stay. To discard several, choose them with ⌘-click or Shift-click (Ctrl-click on Linux) and press ⌫;
+**Discard everything I dictated today** is in ⌘K. A discarded
 meeting isn't handed to Claude Code, Codex or another assistant either, nor sent to other tools
 after its write-up, even when you discard it while that is about to happen: a model on this computer
 can still write it up, and you can send it yourself. Discarding doesn't call back what Claude Code
 or Codex already has: it goes on writing its answer, though the next part of a long meeting isn't
 sent. Making the meeting private does stop it. **Restore** undoes a discard. A discarded item also
-has **Delete permanently…** (in its **More** menu): after you confirm, it removes the item from
-History together with its recording, the sidecar beside it, its Markdown note, its voice samples and
+has **Delete permanently…** (⌫ again), and the list of them **Delete all…**: after you confirm, it
+removes the item from History together with its recording, the sidecar beside it, its Markdown note, its voice samples and
 anything else Talkies keeps with it under the same name. That can't be undone. A file another
 History item also names is kept.
 
@@ -2547,6 +2596,7 @@ talkies note            # start/stop a voice note; save Markdown + audio (Ctrl+S
 talkies meeting         # start/stop mic + default speaker capture
 talkies pause           # pause a meeting, voice note or hands-free dictation: nothing is captured
 talkies resume          # go on recording it
+talkies cue             # hands-free in a mode with cue words: the next one (talkies cue back: the one before)
 talkies context         # paste the meeting so far into the focused app (--copy, --print)
 talkies ask claude      # open Claude (or chatgpt) with the meeting and a request (--preset)
 talkies chat "question" # ask the meeting's chat (--meeting ID, --preset, --show, --clear, --yes)

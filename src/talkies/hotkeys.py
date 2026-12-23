@@ -581,6 +581,12 @@ class HoldKeyStateMachine:
             if self._pending_start or self.correcting:
                 self._correct = True
                 return []
+        elif (
+            self._correct_down
+            and event.key != self.talk_button
+            and not self._matching_binding_parts(event)
+        ):
+            self._correct_down.clear()  # it was held for a capital letter, not for a correction
         if self.talk_button is not None and event.key == self.talk_button:
             self._button_down = True
             return self._press_hold(event.when)  # nothing when the key is already held
@@ -686,6 +692,8 @@ class HoldKeyStateMachine:
 
     def _release(self, event: KeyEvent) -> list[HotkeyAction]:
         self._correct_down.discard(event.key)
+        if self._pending_start and event.key in self.correct_keys and not self._correct_down:
+            self._correct = False  # on its way up from a capital letter as the talk key went down
         if self.talk_button is not None and event.key == self.talk_button:
             self._button_down = False
             if self._in_doubt:
@@ -868,6 +876,8 @@ class HotkeyListener:
         self.resting: Callable[[], bool] = lambda: False
         # Whether Return ends the dictation being recorded, and isn't the app's (Mac).
         self.returns: Callable[[], bool] = lambda: False
+        # Whether a mode's cue words are up, which Tab goes through (cues.py; the Mac only).
+        self.cued: Callable[[], bool] = lambda: False
         # Whether two places wait to be chosen between on the pill, which 1 and 2 do (Mac).
         self.choice_up: Callable[[], bool] = lambda: False
         # Whether something is being read aloud, which Esc stops (Mac).

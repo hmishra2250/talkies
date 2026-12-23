@@ -109,14 +109,14 @@ return ["all", "failed", "recovery:signal", "recovery:quiet",
 });
 """,
     )
-    common = {"limit": "40", "before_id": "18", "query": "find this"}
+    common = {"limit": "40", "before_id": "18", "query": "find this", "discarded": "no"}
     assert result == [
         common,
         {**common, "recovery": "all"},
         {**common, "recovery": "signal"},
         {**common, "recovery": "quiet"},
         {**common, "recovery": "error"},
-        {**common, "status": "failed"},
+        {**{k: v for k, v in common.items() if k != "discarded"}, "status": "failed"},
         {**common, "mode": "meeting"},
     ]
 

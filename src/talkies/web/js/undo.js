@@ -68,7 +68,7 @@ async function takeBack(way) {
 // For the Mac window's Edit menu: false where a field of the page has the cursor, whose own typing
 // it is then to take back.
 function undoFromMenu(way) {
-  if (typesText(document.activeElement)) return false;
+  if (undoesTyping(document.activeElement)) return false;
   takeBack(way);
   return true;
 }
@@ -78,10 +78,12 @@ function undoFromMenu(way) {
 async function showStep(step) {
   const ids = step.items || (step.item == null ? [] : [step.item]);
   if (step.page !== S.page && hasUnsavedWork()) return;
-  if (ids.length && ["history", "meeting"].includes(step.page)) {
+  if (ids.length && ["history", "notes", "meeting"].includes(step.page)) {
     if (S.page === "meeting" && S.meeting?.id === ids[0]) return updatePage();
-    if (S.page !== "history" || (ids.length === 1 && !S.hist.items.some((item) => item.id === ids[0]))) return openItem(ids[0]);
-    if (ids.length > 1) S.multi = new Set(ids);
+    const here = onList() && S.page === step.page && (ids.length > 1 || S.hist.items.some((item) => item.id === ids[0]));
+    if (!here) return openItem(ids[0]);
+    const listed = ids.filter((id) => S.hist.items.some((item) => item.id === id));
+    if (ids.length > 1) S.multi = new Set(listed.length > 1 ? listed : []);
     else if (S.sel !== ids[0]) showItem(ids[0]);
     updateHistory();
     if (document.activeElement === document.body) focusRow();
@@ -101,14 +103,13 @@ async function showStep(step) {
 async function putStatus(id, status) {
   const { item } = await sendJson(`/api/transcripts/${id}/status`, "POST", { status });
   replaceEverywhere(item);
+  await settleList(item);
   S.insights.clear();
   loadStats(); // not waited for: the way back is there at once
 }
 
 function replaceEverywhere(item) {
   replaceItem(item);
-  const at = (S.notes || []).findIndex((one) => one.id === item.id);
-  if (at >= 0) S.notes[at] = item;
 }
 
 // A text replaced: the service kept the one before (taking_back.py), and each time gives the key
@@ -143,7 +144,7 @@ async function fileItems(places) {
 function filedAs(ids, folderId) {
   const name = S.folders.find((folder) => folder.id === folderId)?.name || null;
   const wanted = new Set(ids);
-  for (const item of new Set([...S.hist.items, ...(S.meetings || []), ...(S.notes || []), ...(S.meeting?.item ? [S.meeting.item] : [])])) {
+  for (const item of new Set([...everyList().flat(), ...(S.meeting?.item ? [S.meeting.item] : [])])) {
     if (wanted.has(item.id)) Object.assign(item, { folder_id: folderId, folder: name });
   }
 }
@@ -153,13 +154,13 @@ const placesOf = (ids) => new Map(ids.map((id) => [id, knownItem(id)?.folder_id 
 async function sendFolder(body) {
   const response = await sendJson("/api/folders", "POST", body);
   S.folders = response.folders || S.folders;
-  S.hist.stale = true;
+  staleLists();
   return response;
 }
 
 // A folder that comes and goes with what was in it.
 async function removeFolder(folder) {
-  if (S.hist.filter === `folder:${folder.id}`) S.hist.filter = "all";
+  if (S.lists.history.filter === `folder:${folder.id}`) S.lists.history.filter = "all";
   const { held = [], moved = 0 } = await sendFolder({ action: "delete", id: folder.id });
   filedAs(held, null);
   return { held, moved };
@@ -197,7 +198,8 @@ function didSnippets(before, { said, undone }, options) {
   const after = snippetsNow();
   const step = (from, to) => async () => {
     const { set = {}, remove = [] } = listChange(from, to);
-    for (const [trigger, expansion] of [...Object.entries(set), ...remove.map((trigger) => [trigger, null])]) {
+    // Out before in: a trigger that differs in its capitals alone is the same one to the service.
+    for (const [trigger, expansion] of [...remove.map((trigger) => [trigger, null]), ...Object.entries(set)]) {
       const response = await sendJson("/api/snippets", "POST", { trigger, expansion });
       S.settings = response.settings || S.settings;
     }
@@ -209,7 +211,7 @@ function didSnippets(before, { said, undone }, options) {
 /* Modes: what one change did to all of them, as an app given to one mode leaves the mode that had
    it, and another level starts from its own switches. */
 
-const MODE_KEPT = ["level", "instruction", "language", "writes", "key", "kinds", "apps"];
+const MODE_KEPT = ["level", "instruction", "language", "writes", "cues", "key", "kinds", "apps"];
 const MODE_WHERE = ["key", "kinds", "apps"]; // all that can change in one that comes with Talkies
 
 function modeChange(now, then) {

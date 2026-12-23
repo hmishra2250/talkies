@@ -428,8 +428,11 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
         // The palette (⌘K) opened or closed; or ⌘F, on a page whose search is in the toolbar.
         if let aside = body["aside"] as? Bool {
             self.aside = aside
-            if !aside, body["taken"] as? Bool != true { giveBack() }
-            lent = nil
+            // Kept while it is open: closed without choosing anything, the cursor goes back.
+            if !aside {
+                if body["taken"] as? Bool != true { giveBack() }
+                lent = nil
+            }
             return
         }
         if body["find"] as? Bool == true {
@@ -539,14 +542,20 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
     }
 
     private func focusSearch() {
-        guard let window = web.window, let top = window.contentView?.superview else { return }
+        guard let window = web.window else { return }
         func field(in view: NSView) -> NSTextField? {
             if let field = view as? NSTextField, field.isEditable, !field.isHidden { return field }
             for child in view.subviews { if let found = field(in: child) { return found } }
             return nil
         }
-        // The window's only text field of its own: every other is in the page.
-        if let search = field(in: top) { window.makeFirstResponder(search) }
+        // The window's only text field of its own: every other is in the page. In full screen
+        // macOS keeps the toolbar in a window beside it.
+        for near in [window] + (window.childWindows ?? []) + NSApp.windows.filter({ $0 !== window && $0.isVisible }) {
+            guard let top = near.contentView?.superview, let search = field(in: top) else { continue }
+            if near !== window { near.makeKey() }
+            near.makeFirstResponder(search)
+            return
+        }
     }
 
     // Back from an item opened as its own page in a narrow window.
@@ -877,6 +886,71 @@ struct SidebarRow: View {
     }
 }
 
+// Above the pages, as in the page's own sidebar: one field for everything (⌘K, palette.js).
+struct FindRow: View {
+    let action: () -> Void
+    @Environment(\.textSize) private var size
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 12.5 * size, weight: .regular))
+                    .frame(width: 16 * size, height: 16 * size)
+                Text("Find or do").font(Typeface.font(13 * size))
+                Spacer(minLength: 4)
+                Text("⌘K").font(Typeface.font(11.5 * size))
+            }
+            .foregroundStyle(Ink.secondary)
+            .padding(.horizontal, 10)
+            .frame(minHeight: 32 * size)
+            .contentShape(Rectangle())
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(Ink.primary.opacity(0.16), lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Find or do")
+        .accessibilityHint("Pages, settings, commands and what you said. Command K")
+    }
+}
+
+struct Sidebar: View {
+    @EnvironmentObject var bridge: Bridge
+
+    func row(_ section: Section) -> some View {
+        SidebarRow(
+            section: section, selected: bridge.page == section.id,
+            count: bridge.counts[section.id]
+        ) { bridge.go(section.id) }
+    }
+
+    var groups: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(mainSections) { row($0).padding(.top, $0.id == secondGroup ? 16 : 0) }
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            FindRow { bridge.command("palette") }.padding(.bottom, 10)
+            // Bigger rows may be more than a low window holds: then they scroll.
+            ViewThatFits(in: .vertical) {
+                groups
+                ScrollView { groups }
+            }
+            Spacer(minLength: 12)
+            // Said only when it isn't ready, above Settings, which so stays where it is.
+            if bridge.status.state != "ready" { StatusFooter(status: bridge.status) }
+            row(settingsSection)
+        }
+        .padding(.horizontal, 8)
+        .padding(.top, SidebarMetrics.top)
+        .padding(.bottom, SidebarMetrics.bottom)
+        .frame(maxHeight: .infinity, alignment: .top)
+    }
+}
+
 // The toolbar's title: 15 pt semibold, its subtitle 11 pt in ink-2, on K1.
 struct ToolbarTitle: View {
     let title: String
@@ -904,6 +978,7 @@ struct SearchTool: View {
     let folded: Bool
     @State private var query = ""
     @State private var page = ""
+    @FocusState private var typing: Bool
 
     var body: some View {
         HStack(spacing: 7) {
@@ -920,9 +995,15 @@ struct SearchTool: View {
             )
             .textFieldStyle(.plain)
             .font(Typeface.font(12.5))
+            .focused($typing)
         }
         .padding(.horizontal, 12)
         .frame(width: folded ? 150 : 220, height: 30)
+        // The page filters by itself too ("Only from Tuesday"): the field says by what. Not while
+        // it is typed in, as the page's answer to one letter may come after the next.
+        .onChange(of: bridge.tools.value) { _, next in
+            if !typing { query = next }
+        }
         .onChange(of: bridge.page, initial: true) { _, next in
             if next != page {
                 page = next
@@ -1028,40 +1109,13 @@ struct RootView: View {
         }
     }
 
-    func row(_ section: Section) -> some View {
-        SidebarRow(
-            section: section, selected: bridge.page == section.id,
-            count: bridge.counts[section.id]
-        ) { bridge.go(section.id) }
-    }
-
-    var groups: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            ForEach(mainSections) { row($0).padding(.top, $0.id == secondGroup ? 16 : 0) }
-        }
-    }
-
     var body: some View {
         let side = TextSize.sidebar(bridge.textSize)
         NavigationSplitView(columnVisibility: $columns) {
-            VStack(alignment: .leading, spacing: 2) {
-                // Bigger rows may be more than a low window holds: then they scroll.
-                ViewThatFits(in: .vertical) {
-                    groups
-                    ScrollView { groups }
-                }
-                Spacer(minLength: 12)
-                // Said only when it isn't ready, above Settings, which so stays where it is.
-                if bridge.status.state != "ready" { StatusFooter(status: bridge.status) }
-                row(settingsSection)
-            }
-            .padding(.horizontal, 8)
-            .padding(.top, SidebarMetrics.top)
-            .padding(.bottom, SidebarMetrics.bottom)
-            .frame(maxHeight: .infinity, alignment: .top)
-            .ignoresSafeArea(.container, edges: .vertical)
-            .opacity(bridge.aside ? asideOpacity : 1)
-            .navigationSplitViewColumnWidth(min: side, ideal: side, max: max(280, side))
+            Sidebar()
+                .ignoresSafeArea(.container, edges: .vertical)
+                .opacity(bridge.aside ? asideOpacity : 1)
+                .navigationSplitViewColumnWidth(min: side, ideal: side, max: max(280, side))
         } detail: {
             PageView(web: bridge.web)
                 .overlay(alignment: .bottom) {

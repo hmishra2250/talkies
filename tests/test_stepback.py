@@ -302,6 +302,20 @@ def test_letting_go_pastes_the_one_shown_into_the_app_in_front(talkies) -> None:
     assert talkies.pills[-1] == {"status": "hidden"}
 
 
+def test_while_the_last_is_transcribed_it_says_so(talkies) -> None:
+    """Nothing was pasted and nothing said."""
+
+    said: list[dict] = []
+    talkies._say = said.append
+    _key(talkies, "recall_back")
+    talkies._operation_lock.acquire()
+    try:
+        assert not _key(talkies, "recall_paste")["ok"]
+    finally:
+        talkies._operation_lock.release()
+    assert said[-1]["message"] == "Talkies is busy"
+
+
 def test_leaving_pastes_nothing(talkies) -> None:
     _key(talkies, "recall_back")
     assert _key(talkies, "recall_leave")["ok"]

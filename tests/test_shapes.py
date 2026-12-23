@@ -312,19 +312,32 @@ return { asked: first, sent };
     assert [body["sends_to"] for body in result["sent"]] == ["Anthropic", "Anthropic"]
 
 
-def test_with_no_model_the_row_says_what_is_missing(tmp_path: Path) -> None:
+def test_with_no_model_a_shape_says_what_it_needs_once_it_is_pressed(tmp_path: Path) -> None:
     result = run_page(
         tmp_path,
         PAGE
         + """
 who = { ...who, model: "" };
+await loadShaper({ fresh: true });
+const before = pane().innerHTML;
 await pressed("4");
-return { sent, html: pane().innerHTML };
+const html = pane().innerHTML;
+who = { ...who, model: "gemma" };
+await loadShaper({ fresh: true });
+return { sent, before, html, there: pane().innerHTML };
 """,
     )
     assert result["sent"] == []
-    assert "Message and Prompt for an agent need a model on" in result["html"]
-    assert 'data-action="shape-setup"' in result["html"]
+    # Dimmed, and said to a screen reader; nothing more until it is asked for.
+    for name in ("Message", "Prompt for an agent"):
+        assert (
+            f'class="cant">{name}<span class="sr-only">, needs a model</span>' in result["before"]
+        )
+    assert result["before"].count('class="cant"') == 2
+    assert "needs a model on" not in result["before"]
+    assert "A message needs a model on" in result["html"]
+    assert 'data-action="shape-setup"' in result["html"] and "Set it up" in result["html"]
+    assert 'class="cant"' not in result["there"] and "needs a model" not in result["there"]
 
 
 def test_an_export_of_a_shape_has_no_subtitles() -> None:

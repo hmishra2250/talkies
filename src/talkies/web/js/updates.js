@@ -80,7 +80,7 @@ function updateRows() {
   const newer = ["available", "downloading", "ready", "installing"].includes(state) && release;
   const name = esc(release?.name || "");
   const answer = {
-    idle: "Talkies asks GitHub which releases there are when you click, and never by itself unless you turn that on below",
+    idle: "Looks for a newer Talkies when you click. By itself it only looks if you turn that on below",
     checking: "Asking GitHub…",
     current: `Up to date. The newest release is ${name}`,
     none: "There is no release yet",

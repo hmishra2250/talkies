@@ -22,11 +22,11 @@ function writeUpRow(id, { live = false, privateOnly = false } = {}) {
     : "";
   // Nothing may be sent: neither is offered. Else it is said that they are given the transcript.
   const shut = Boolean(S.settings?.switches?.never_send);
-  const handoff = privateOnly || shut ? "" : `<span class="note">${local ? "or, sending the transcript, with" : "by sending the transcript to"}</span>${[["claude", "Claude", "Anthropic"], ["chatgpt", "ChatGPT", "OpenAI"]]
+  const handoff = privateOnly || shut ? "" : `<span class="wu-out"><span class="note">${local ? "or, sending the transcript, with" : "by sending the transcript to"}</span><span class="wu-two">${[["claude", "Claude", "Anthropic"], ["chatgpt", "ChatGPT", "OpenAI"]]
     .map(([key, label, company]) => `<button type="button" class="btn" data-action="write-up" data-with="${key}"${at} title="Gives ${company} the whole transcript">${label}</button>`)
-    .join("")}`;
+    .join("")}</span></span>`;
   if (!local && !handoff) return shut && !privateOnly ? `<div class="writeup"><span class="note">Notes need a model on ${where()}, as “Never send anything” is on.</span><button type="button" class="btn" data-action="answerers-open" data-focus="answerers-open">Set it up</button></div>` : "";
-  return `<div class="writeup"><span class="note">Write up</span>${select}<span class="note">notes${local ? " with" : ""}</span>${local}${handoff}</div>`;
+  return `<div class="writeup"><span class="wu-in"><span class="note">Write up</span>${select}<span class="note">notes${local ? " with" : ""}</span>${local}</span>${handoff}</div>`;
 }
 
 /* Notes can be written up without the meeting leaving this computer. */

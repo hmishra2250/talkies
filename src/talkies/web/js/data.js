@@ -56,7 +56,7 @@ async function loadHealth() {
 // notes not yet saved, or a form filled in and not yet added (a snippet's expansion with the
 // focus already on its button). Also asked by the native window before it quits.
 function hasUnsavedWork() {
-  if (S.editing || notesDraft || S.addingFiles) return true;
+  if (S.editing || S.drafts.size || notesDraft || S.addingFiles) return true;
   if (S.xform.text.trim() && S.xform.text.trim() !== savedInstruction(S.xform.app)) return true;
   if (S.tx.text.trim() && S.tx.text.trim() !== savedTransform(S.tx.editing)?.instruction) return true;
   if (S.tpl.open && (S.tpl.name.trim() || S.tpl.instructions.trim() || S.tpl.sections.trim())) return true;
@@ -124,32 +124,36 @@ async function loadRecent() {
 }
 
 function historyQuery(extra = {}) {
-  const query = new URLSearchParams({ limit: "40", ...extra });
+  const query = new URLSearchParams({ limit: notesOnly() ? "100" : "40", ...extra });
   if (S.hist.query) query.set("query", S.hist.query);
   if (S.hist.filter.startsWith("folder:")) query.set("folder", S.hist.filter.slice(7));
   if (["dictation", "note", "meeting"].includes(S.hist.filter)) query.set("mode", S.hist.filter);
   if (S.hist.filter === "failed") query.set("recovery", "all");
   if (S.hist.filter.startsWith("recovery:")) query.set("recovery", S.hist.filter.slice(9));
-  if (S.hist.filter === "status:failed") query.set("status", "failed");
+  if (S.hist.filter.startsWith("status:")) query.set("status", S.hist.filter.slice(7));
+  else if (!notesOnly()) query.set("discarded", "no"); // counted, and listed under their own filter (discard.js)
   return query;
 }
 
 async function loadHistory({ reset = false, append = false } = {}) {
   // The last item's id and date: the next page starts after it, by date, even once it's deleted.
+  const list = S.hist;
   const asked = S.hist.query;
   const query = historyQuery(append && S.hist.next ? { before_id: String(S.hist.next), ...(S.hist.nextAt ? { before_at: S.hist.nextAt } : {}) } : {});
   try {
     const response = await getJson(`/api/history?${query}`);
+    if (S.hist !== list) return void (list.stale = true); // the other list was opened meanwhile
     const items = response.items || [];
     S.hist.items = append ? [...S.hist.items, ...items] : items;
     S.hist.shownFor = asked;
-    if (!append) Object.assign(S.hist, { total: response.total ?? null, held: response.held || null, day: response.day || null, forms: Boolean(response.forms) });
+    if (!append) Object.assign(S.hist, { total: response.total ?? null, gone: response.discarded || 0, held: response.held || null, day: response.day || null, forms: Boolean(response.forms) });
     S.hist.hasMore = Boolean(response.has_more);
     S.hist.next = response.next_before_id;
     S.hist.nextAt = response.next_before_at || "";
     S.hist.recoveryCounts = response.recovery_counts || null;
     S.hist.error = "";
   } catch (error) {
+    if (S.hist !== list) return void (list.stale = true);
     S.hist.error = error.message;
     if (reset) S.hist.items = [];
   }
@@ -163,9 +167,9 @@ async function loadHistory({ reset = false, append = false } = {}) {
     if (S.multi.size === 1) S.sel = [...S.multi][0]; // one left: it is the item shown
     if (S.multi.size <= 1) S.multi.clear();
   }
-  if (!S.hist.items.some((item) => item.id === S.sel)) {
-    S.sel = S.hist.items[0]?.id ?? null;
-    S.editing = false;
+  if (!inSight().some((item) => item.id === S.sel)) {
+    S.sel = inSight()[0]?.id ?? null;
+    leaveEditing();
   }
   showFound(S.hist.items.find((item) => item.id === S.sel));
 }
@@ -178,9 +182,9 @@ async function loadFolders() {
     S.folders = []; /* an older service: no folders */
   }
   // A folder chosen as History's filter and deleted since (elsewhere): show everything.
-  if (S.hist.filter.startsWith("folder:") && S.hist.filter !== "folder:none" && !S.folders.some((f) => `folder:${f.id}` === S.hist.filter)) {
-    S.hist.filter = "all";
-    S.hist.stale = true;
+  const { history } = S.lists;
+  if (history.filter.startsWith("folder:") && history.filter !== "folder:none" && !S.folders.some((f) => `folder:${f.id}` === history.filter)) {
+    Object.assign(history, { filter: "all", stale: true });
   }
 }
 
@@ -224,7 +228,7 @@ async function refreshWritten(ids) {
     try {
       const { item } = await getJson(`/api/transcripts/${id}`);
       if (S.meeting?.id === id) S.meeting.item = item;
-      for (const list of [S.hist.items, S.meetings || [], S.notes || []]) {
+      for (const list of everyList()) {
         const at = list.findIndex((candidate) => candidate.id === id);
         if (at >= 0) list[at] = item;
       }
@@ -234,10 +238,5 @@ async function refreshWritten(ids) {
   }
   if (S.page === "home" && ids.length) await loadRecall(); // its decisions and action items
   if (S.page === "todos" && ids.length) await loadTodos().catch(() => {}); // the list stays as it was
-  if (["history", "meetings", "meeting", "home", "todos"].includes(S.page)) updatePage();
-}
-
-async function loadNotes() {
-  const response = await getJson("/api/history?mode=note&limit=100");
-  S.notes = response.items || [];
+  if (["history", "notes", "meetings", "meeting", "home", "todos"].includes(S.page)) updatePage();
 }

@@ -75,9 +75,9 @@ H.routes["/api/health"] = () => ({ ok: true, service: service("note") });
 await poll();
 go("notes");
 await H.advance(0);
-const before = nodes.page.innerHTML;
+const before = region("list").innerHTML;
 await click({ action: "rec-pause" });
-return { before, after: nodes.page.innerHTML };
+return { before, after: region("list").innerHTML };
 """,
     )
     assert "10:00" in result["before"] and 'data-action="rec-pause"' in result["before"]
@@ -98,7 +98,7 @@ await poll();
 go("notes");
 await H.advance(0);
 await click({ action: "rec-resume" });
-return { page: nodes.page.innerHTML, busy: S.pausing, toast: nodes.toast.textContent };
+return { page: region("list").innerHTML, busy: S.pausing, toast: nodes.toast.textContent };
 """,
     )
     assert result["busy"] is False and 'data-action="rec-resume"' in result["page"]

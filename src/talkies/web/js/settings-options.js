@@ -18,13 +18,13 @@ const SWITCHES = [
   ["press_enter_command", "Presses Return when you say “press enter”", "At the end of a dictation, after pasting", "say"],
   ["spoken_edits", "Edits your last dictation when you say so", "“Change Tuesday to Wednesday”, “delete that”, “make that a list”", "say", "Say one on its own, within 2 minutes and in the same app. The Shortcuts page lists them all."],
   ["latin_hindi", "Writes Hindi in Latin letters", "“Kal milte hain”, as you’d type it, not “कल मिलते हैं”", "written", "To have it in WhatsApp and Slack only, switch it on in a mode for them instead."],
-  ["spoken_numbers", "Writes developers’ numbers as digits", "“Port eighty eighty” is port 8080. “Twenty people” stays", "written", "“Python three point twelve” is Python 3.12."],
-  ["spoken_code", "Writes code you say as code", "“Snake case user id” is user_id, “dash dash force” is -\u2060-\u2060force", "written", "“src slash index dot ts” is src/index.ts."],
-  ["file_mentions", "Writes files as @ mentions", "“At file auth provider” is @src/AuthProvider.tsx, which coding agents open", "written", "For files in the folders allowed in Dictionary."],
+  ["spoken_numbers", "Writes ports and versions as digits", "“Port eighty eighty” becomes port 8080. “Twenty people” stays", "code", "“Python three point twelve” is Python 3.12."],
+  ["spoken_code", "Writes code you say as code", "“Snake case user id” becomes user_id, “dash dash force” becomes -\u2060-\u2060force", "code", "“src slash index dot ts” is src/index.ts."],
+  ["file_mentions", "Writes files as @ mentions", "“At file auth provider” becomes @src/AuthProvider.tsx, which coding agents open", "code", "For files in the folders allowed in Dictionary."],
   ["learn_from_edits", "Learns from your fixes", "Fix a word where you dictated it, and Talkies offers to add it to your dictionary", "names", "Only the dictation is compared."],
   ["screen_ocr", "Reads the screen when an app shows no text", "For names, in apps Talkies can’t read otherwise. Needs Screen Recording", "names", "The picture is read on this Mac and never kept."],
   ["live_words", "Shows words as you speak", "In the pill, the small bar on screen while you talk. What’s pasted is the final transcription", "dictate"],
-  ["copy_while_talking", "Adds what you copy while you talk", "Say “why is this null” and press ⌘C on it. What you copied goes in below, as [1]", "dictate", "Each copy shows above the pill: click it to leave it out. Text and files only, never pictures or what a password manager copies. If a model rewrites your words as you dictate, it gets your sentence and not the copies."],
+  ["copy_while_talking", "Adds what you copy while you talk", "Say “what does this mean”, copy something, and it goes in below your words, as [1]", "dictate", "Each copy shows above the pill: click it to leave it out. Text and files only, never pictures or what a password manager copies. If a model rewrites your words as you dictate, it gets your sentence and not the copies."],
   ["sound_cues", "Plays a tone when recording starts and stops", "", "dictate"],
   ["return_finishes", "Return finishes and sends", "Hands-free only. With Shift it finishes and only pastes", "dictate", "While you dictate without a key held, Return doesn’t reach the app, unless you typed something there in the last 2 seconds. If words may be missing, the text is pasted and not sent."],
   ["check_edits", "Checks each edit before it’s pasted", "If the model changes a name, a number or a “not”, your own words are pasted", "editing", "The same if it answers you, or does what you said instead of writing it. History keeps its version."],
@@ -109,12 +109,12 @@ const OPTIONS = {
   look_over: ["Look over a long dictation", "See it in blocks, leave some out or move them", [["offer", "Offer it once pasted"], ["always", "Always, before it’s pasted"], ["off", "Don’t offer it"]], "For hands-free dictations of a minute or more. Nothing is rewritten, and History keeps all of it. In a terminal, what was pasted can’t be changed any more: choose Always, here or in a mode of your own."],
   app_aliases: ["Your names for apps", "What you say, then the app’s name", "editor = Visual Studio Code, chat = Slack"],
   your_name: ["Your name", "Stands where a write-up says “You”, when you share it", "Your name", "In what you read yourself, you stay “You”."],
-  typing_wpm: ["Your typing speed", "Time saved is worked out from this", [[20, "20 wpm"], [30, "30 wpm"], [40, "40 wpm, about average"], [50, "50 wpm"], [60, "60 wpm"], [80, "80 wpm"], [100, "100 wpm"]]],
+  typing_wpm: ["Your typing speed", "Time saved is worked out from this", [[20, "20 words a minute"], [30, "30 words a minute"], [40, "40, about average"], [50, "50 words a minute"], [60, "60 words a minute"], [80, "80 words a minute"], [100, "100 words a minute"]]],
   dictation_text: ["How dictations are transcribed", "In one go, fewer words are misheard", [["whole", "In one go when you let go"], ["pieces", "Joined from parts transcribed as you speak"], ["pauses", "In one go at each pause, ready when you let go; uses more battery"]], "For dictations over 12 seconds. When one go would take over 0.3 seconds longer, the text is joined from parts all the same."],
   // Drawn by the Modes page, with the modes there are.
   default_mode: ["Default mode", "Used when no other mode is", ""],
   max_dictation_minutes: ["Stops a dictation after", "So a stuck key can’t record for ever", [[5, "5 minutes"], [10, "10 minutes"], [20, "20 minutes"], [30, "30 minutes"], [60, "1 hour"], [0, "No limit"]]],
-  finish_when_quiet: ["Finishes when you stop talking", "Hands-free only. A ring on the pill empties first; speak and it fills", [["off", "No, I finish it myself"], ["short", "After 2.5 seconds, short"], ["normal", "After 3.5 seconds, normal"], ["long", "After 6 seconds, long"]], "It listens for a voice, so a fan or a keyboard doesn’t keep it on. Nothing is sent unless you say “press enter”. Voice notes, meetings and answers to an agent go on until you end them."],
+  finish_when_quiet: ["Finishes when you stop talking", "Hands-free only. It counts down on the pill first, and goes on if you speak", [["off", "No, I finish it myself"], ["short", "After 2.5 seconds, short"], ["normal", "After 3.5 seconds, normal"], ["long", "After 6 seconds, long"]], "It listens for a voice, so a fan or a keyboard doesn’t keep it on. Nothing is sent unless you say “press enter”. Voice notes, meetings and answers to an agent go on until you end them."],
   other_sound: ["Other sound while you dictate", "Put back afterwards. For voice notes too, never meetings", [["leave", "Leave it"], ["lower", "Turn it down"], ["mute", "Mute it"], ["pause", "Pause music, mute the rest"]]],
   note_key: ["Voice note key", "Held with the talk key, records a voice note", [["", "None"], ..."abcdefghijklmnopqrstuvwxyz".split("").map((k) => [k, k.toUpperCase()])]],
   pause_key: ["Pause key", "With Control and Command, pauses a hands-free dictation, a voice note or a meeting, and goes on with it", [["", "None"], ..."abdefghijknopqrstuwxyz".split("").map((k) => [k, `⌃⌘${k.toUpperCase()}`])]],
@@ -186,7 +186,7 @@ function optionRows(options, keys, offered = {}) {
       let control;
       if (Array.isArray(choices)) {
         const named = OPTIONS[key][2].find?.(([v]) => String(v) === String(value))?.[1];
-        const extra = here(key) && named ? `${named} (not on this computer)` : key === "typing_wpm" ? `${fmt(value)} wpm` : typeof value === "number" ? `${fmt(value)} (set by hand)` : String(value);
+        const extra = here(key) && named ? `${named} (not on this computer)` : key === "typing_wpm" ? `${fmt(value)} words a minute` : typeof value === "number" ? `${fmt(value)} (set by hand)` : String(value);
         const list = choices.some(([v]) => String(v) === String(value)) ? choices : [...choices, [value, extra]];
         control = `<select class="pop" data-input="option" data-key="${key}" data-number="${typeof value === "number"}" aria-label="${esc(label)}">${list
           .map(([v, name]) => `<option value="${esc(String(v))}"${String(v) === String(value) ? " selected" : ""}>${esc(name)}</option>`)

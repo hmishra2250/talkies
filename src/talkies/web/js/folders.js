@@ -25,9 +25,9 @@ function bulkCard() {
   const chosen = S.hist.items.filter((item) => S.multi.has(item.id));
   const folders = new Set(chosen.map((item) => item.folder_id ?? null));
   const current = folders.size === 1 ? [...folders][0] : undefined;
-  return `<div class="det"><div class="dh"><b>${fmt(ids.length)} selected</b><span><button type="button" class="link" data-action="multi-clear">Clear selection</button></span></div>
+  return `<div class="it-card"><div class="det"><div class="dh"><b>${fmt(ids.length)} selected</b><span><button type="button" class="link" data-action="multi-clear">Clear selection</button></span></div>
     <p class="why">${current === undefined ? "They’re in different folders." : current == null ? "None of them is in a folder." : `They’re in ${esc(S.folders.find((f) => f.id === current)?.name || "a folder")}.`} Choose a folder to move them all there.</p>
-    <div class="acts folder-row"><span class="note">Move to</span><select class="field sel" data-input="bulk-folder" aria-label="Move to folder">${current === undefined ? '<option value="-" selected disabled>Choose…</option>' : ""}${folderOptions(current)}</select></div>${newFolderForm(ids)}</div>`;
+    <div class="acts folder-row"><span class="note">Move to</span><select class="field sel" data-input="bulk-folder" aria-label="Move to folder">${current === undefined ? '<option value="-" selected disabled>Choose…</option>' : ""}${folderOptions(current)}</select></div>${newFolderForm(ids)}${bulkWipe(ids)}</div>${bulkBar(chosen)}</div>`;
 }
 
 // Click with ⌘ (Ctrl) to add or take out one more; with Shift, everything from the one shown.
@@ -35,7 +35,7 @@ function selectMany(id, range) {
   if (!S.multi.size && S.sel != null) S.multi.add(S.sel);
   const from = S.anchor ?? S.sel;
   if (range && from != null) {
-    const ids = S.hist.items.map((item) => item.id);
+    const ids = inSight().map((item) => item.id);
     const [a, b] = [ids.indexOf(from), ids.indexOf(id)].sort((x, y) => x - y);
     if (a >= 0) ids.slice(a, b + 1).forEach((each) => S.multi.add(each));
   } else {
@@ -48,7 +48,8 @@ function selectMany(id, range) {
     S.multi.clear();
   }
   S.newFolder = null;
-  S.editing = false;
+  S.wiping = null;
+  leaveEditing();
   updateHistory();
 }
 
@@ -137,6 +138,7 @@ async function saveTitle(id, title) {
       again: () => putTitle(id, title, folder).then(() => ""),
     });
   } catch (error) {
+    if (S.titleEdit) S.titleEdit.saving = false; // the field stays, and can be saved again
     showToast(error.message, "error");
   }
   updatePage();

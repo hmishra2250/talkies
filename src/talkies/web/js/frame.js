@@ -74,7 +74,7 @@ function renderNav() {
    talkiesTool() when one is used. */
 
 function reading() {
-  return S.page === "history" && narrow() && S.reading ? S.hist.items.find((item) => item.id === S.sel) : null;
+  return onList() && narrow() && S.reading ? S.hist.items.find((item) => item.id === S.sel) : null;
 }
 
 function headerTitle() {
@@ -87,7 +87,12 @@ function pageSubtitle() {
   if (item) return whenLong(item.created_at);
   if (S.page === "meeting") return titleAway && S.meeting?.item ? appName(S.meeting.item) : "";
   if (S.page === "home") return new Date().toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
-  if (S.page === "history") return S.count ? `${fmt(S.count)} ${plural(S.count, "transcript")}` : "";
+  if (S.page === "history") {
+    const gone = goneCount();
+    const kept = (S.count || 0) - gone;
+    if (S.hist.filter === DISCARDED) return gone ? `${fmt(gone)} discarded` : "";
+    return kept > 0 ? `${fmt(kept)} ${plural(kept, "transcript")}` : "";
+  }
   if (S.page === "insights") {
     const data = S.insights.get(S.insightDays);
     return data ? `${dayMonth(data.since)} to ${dayMonth(data.until)}` : "";
@@ -97,7 +102,7 @@ function pageSubtitle() {
     return S.settings ? `${fmt(n)} ${plural(n, "word")}` : "";
   }
   const kept = (items) => (items || []).filter((item) => item.status !== "cancelled").length;
-  if (S.page === "notes") return kept(S.notes) ? `${fmt(kept(S.notes))} ${plural(kept(S.notes), "note")}` : "";
+  if (S.page === "notes") return notesCount();
   if (S.page === "meetings") {
     if (S.live?.active) return S.live.paused ? "Paused" : "Recording";
     return kept(S.meetings) ? `${fmt(kept(S.meetings))} ${plural(kept(S.meetings), "meeting")}` : "";
@@ -112,6 +117,9 @@ const isFailure = (filter) => filter === FAILED || filter === "status:failed" ||
 // The pull-down has one entry for them all; which of them is a line of choices over the list.
 const shownFilter = () => (isFailure(S.hist.filter) ? FAILED : S.hist.filter);
 
+// Cancelled while talking (Esc), or thrown away since: both wait there to be brought back.
+const goneCount = () => Number(S.stats?.by_status?.cancelled || 0);
+
 function histFilters() {
   const waiting = S.hist.recoveryCounts?.all;
   return [
@@ -123,6 +131,7 @@ function histFilters() {
     // Then each folder, and what is in none: the toolbar's one pull-down, Mac and GNOME alike.
     ...S.folders.map((f) => [`folder:${f.id}`, `${f.name} (${fmt(f.count)})`]),
     ...(S.folders.length ? [["folder:none", "Not in a folder"]] : []),
+    [DISCARDED, goneCount() ? `Discarded (${fmt(goneCount())})` : "Discarded"],
   ];
 }
 
@@ -141,19 +150,18 @@ function failureKinds() {
   return `<div class="kinds" role="group" aria-label="What went wrong">${FAILURE_KINDS.filter(([key, , count]) => counts?.[count] !== 0 || key === FAILED || key === S.hist.filter).map(([key, label, count]) => `<button type="button" class="chip" data-action="hist-kind" data-value="${key}" aria-pressed="${key === S.hist.filter}">${label}${Number.isInteger(counts?.[count]) ? ` <span class="num">${fmt(counts[count])}</span>` : ""}</button>`).join("")}</div>`;
 }
 
+// What the list of the page is searched and narrowed with.
+function listTools() {
+  const search = { kind: "search", action: "hist-query", value: S.hist.query };
+  return notesOnly()
+    ? { ...search, placeholder: "Search your voice notes" }
+    : { ...search, placeholder: "Search what you said", filter: { action: "hist-filter", options: histFilters(), value: shownFilter() }, button: { action: "file-choose", command: "file", label: "Transcribe a file…", icon: "file" } };
+}
+
 function toolSpec() {
   if (reading()) return null;
   if (S.page === "insights") return { kind: "range", action: "insight-range", options: INSIGHT_RANGES, value: S.insightDays };
-  if (S.page === "history") {
-    return {
-      kind: "search",
-      action: "hist-query",
-      placeholder: "Search what you said",
-      value: S.hist.query,
-      filter: { action: "hist-filter", options: histFilters(), value: shownFilter() },
-      button: { action: "file-choose", command: "file", label: "Transcribe a file…", icon: "file" },
-    };
-  }
+  if (onList()) return listTools();
   if (S.page === "dictionary") return { kind: "search", action: "dict-query", placeholder: "Search dictionary", value: S.dictQuery };
   return null;
 }
@@ -192,10 +200,12 @@ function renderTools() {
   else if (spec.kind === "range") nodes.tools.innerHTML = rangeTool(spec);
   else {
     const field = nodes.tools.querySelector(`[data-input="${spec.action}"]`);
-    if (!field) nodes.tools.innerHTML = `${searchTool(spec)}<span data-region="filter"></span>${spec.button ? buttonTool(spec.button) : ""}`;
+    // The two lists are searched by the same field, each for its own words.
+    if (!field || nodes.tools.dataset.page !== S.page) nodes.tools.innerHTML = `${searchTool(spec)}<span data-region="filter"></span>${spec.button ? buttonTool(spec.button) : ""}`;
     const slot = nodes.tools.querySelector('[data-region="filter"]');
     if (slot) draw(slot, spec.filter ? filterTool(spec.filter) : "");
   }
+  nodes.tools.dataset.page = S.page;
 }
 
 function renderHeader() {
@@ -342,7 +352,10 @@ function renderBanner() {
   } else if (service.call_unrecorded && S.page !== "meetings" && S.page !== "live") {
     // The offer on the pill hides itself; here it stays for as long as the call does. Those two
     // pages say it themselves.
-    html = `<span>${esc(service.call_unrecorded.app)} call in progress, not recorded.</span><button type="button" class="btn pri" data-action="mtg-start">Record</button>`;
+    const { app, behind } = service.call_unrecorded;
+    html = behind
+      ? `<span>${esc(app)} call in progress, not recorded: end the paused ${behind === "note" ? "voice note" : "dictation"} first.</span>`
+      : `<span>${esc(app)} call in progress, not recorded.</span><button type="button" class="btn pri" data-action="mtg-start">Record</button>`;
   } else if (service.update?.waiting) {
     html = `<span>An update to Talkies is installed. ${UPDATE_WAITS}.</span>`;
   }

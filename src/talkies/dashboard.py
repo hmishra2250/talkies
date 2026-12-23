@@ -340,7 +340,10 @@ class _DashboardContext:
         before_at: str = "",
         mode: str = "",
         folder: str = "",
+        discarded: bool = True,
     ) -> dict[str, object]:
+        """``discarded``: list what the user discarded among the rest. If not, it is counted."""
+
         if not hasattr(self.store, "search"):
             raise DashboardError(HTTPStatus.NOT_IMPLEMENTED, "Store search is unavailable")
         if mode and mode not in VALID_MODES:
@@ -354,6 +357,8 @@ class _DashboardContext:
             if folder != "none" and not folder.isdigit():
                 raise DashboardError(HTTPStatus.BAD_REQUEST, f"Not a folder: {folder}")
             filters["folder"] = folder
+        if not discarded:
+            filters["include_discarded"] = False
         if before_id and before_at:
             try:
                 datetime.fromisoformat(before_at)
@@ -386,7 +391,14 @@ class _DashboardContext:
                 item["found"] = found.to_word_ends(where) if forms else where
         kept = {key: value for key, value in filters.items() if key != "before_at"}
         kept["status"] = status
+        gone: dict[str, object] = {}
+        if not discarded and not before_id:
+            aside = {**kept, "status": "cancelled", "include_discarded": True}
+            gone["discarded"] = len(
+                self.store.search(looked=looked, about=True, brief=True, **aside)
+            )
         return {
+            **gone,
             **(self._how_many(looked, rows, has_more, before_id, kept) if looked else {}),
             **({"day": day} if day else {}),
             **({"forms": True} if forms else {}),
@@ -1597,7 +1609,8 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                 result = self.server.context.repaste(
                     transcript_id,
                     str(what)
-                    if what in {"notes", "mine", "shadow"} or str(what).startswith("shape:")
+                    if what in {"notes", "mine", "shadow", "looked"}
+                    or str(what).startswith("shape:")
                     else "text",
                 )
                 self._send_json({"ok": True, "result": result})
@@ -1839,6 +1852,7 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                 before_at=(_first(query, "before_at") or "")[:64],
                 mode=_first(query, "mode") or "",
                 folder=_first(query, "folder") or "",
+                discarded=_first(query, "discarded") != "no",
             )
             self._send_json({"ok": True, **body})
             return

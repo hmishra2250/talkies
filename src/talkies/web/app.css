@@ -589,7 +589,7 @@ kbd + kbd { margin-left: 3px; }
 .btn > kbd + kbd { margin-left: -3px; } /* the button's own gap is between them */
 .btn:has(> kbd:last-child) { padding-right: 8px; }
 html[data-skin="gnome"] .btn:has(> kbd:last-child) { padding-right: 10px; }
-:is(.btn.pri, .toast) kbd { color: inherit; }
+:is(.btn.pri, .toast, .seg [aria-pressed="true"], .seg [aria-checked="true"], .seg [aria-selected="true"]) kbd { color: inherit; }
 /* The key itself, raised, where it is what the words are about: Shortcuts, setup, "Hold fn to talk",
    the sheet of keys. */
 :is(.fr, .hold, .pane, .keysheet) > .keys kbd, :is(.pane .p, .ks-cols) .keys kbd {
@@ -1510,6 +1510,12 @@ html[data-skin="gnome"] .page[data-layout="split"] .day { margin-bottom: 8px; }
 .kinds { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 16px; }
 .kinds .num { margin-left: 3px; font-variant-numeric: tabular-nums; opacity: 0.8; }
 
+/* What was discarded: a line above its own list, and one at the end of any other. */
+.gone-note { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 16px; }
+.gone-note .note { margin: 0; }
+.gone-note .btn { flex: none; }
+.gone-end { margin: 16px 0 0; padding-left: 16px; font-variant-numeric: tabular-nums; }
+
 /* A row, 52 high: the app, what was said, where and how long, and when. */
 .row.it { position: relative; isolation: isolate; grid-template-columns: 20px minmax(0, 1fr) auto; align-items: start; column-gap: 12px; min-height: 52px; padding: 8px 14px 9px 16px; }
 .row.it::before { content: ""; position: absolute; inset: 1px 4px; z-index: -1; border-radius: 8px; }
@@ -1739,6 +1745,8 @@ html[data-aside] .toast { z-index: 60; }
 .pal-d { flex: 1 1 0; min-width: 0; font-size: 12.5px; color: var(--ink3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pal-a { flex: none; font-size: 12px; color: var(--ink3); font-variant-numeric: tabular-nums; }
 .pal-row[aria-selected="true"] :is(.pal-d, .pal-a) { color: var(--ink2); }
+.pal-k { display: none; flex: none; align-items: center; gap: 3px; font-size: 12px; color: var(--ink2); }
+.pal-row[aria-selected="true"] .pal-k { display: flex; }
 .pal-row mark { background: none; color: var(--accInk); font-weight: var(--ui-strong); }
 .pal-row.del .pal-n, .pal-row.del > svg:first-child { color: var(--danger); }
 .pal-row .keys, .keysheet .keys { gap: 3px; }
@@ -2385,29 +2393,59 @@ html[data-skin="gnome"] .toast:not([data-tone="error"]) { background: linear-gra
 .lk-list li[aria-selected="true"] { background: var(--sel); }
 .lk-t { display: block; font-size: 14px; line-height: 20px; font-weight: var(--ui-strong); text-wrap: pretty; }
 .lk-list p { margin: 2px 0 0; font-size: 14.5px; line-height: 22px; text-wrap: pretty; }
-.lk-list p + p { margin-top: 8px; }
-.lk-list p b { font-weight: 600; }
+.lk-list p + .lk-t { margin-top: 4px; }
 .lk-list .out { display: flex; align-items: baseline; gap: 12px; padding-block: 5px; }
 .lk-list .out .lk-t { flex: 1; min-width: 0; font-weight: 400; color: var(--ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lk-out { flex: none; font-size: 12px; line-height: 18px; color: var(--ink2); }
-.lk-mind p { margin: 0; padding: 9px 24px; font-size: 13px; line-height: 18px; color: var(--ink2); box-shadow: inset 0 1px 0 var(--hair); }
-.lk-said { margin: 0; padding: 0 24px 8px; color: var(--danger); font-size: 13px; line-height: 18px; }
+/* A sentence: the lit one; one left out; what was taken back (dashed) and what came instead. */
+.lk-s { border-radius: 4px; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.lk-lit { background: var(--sel); box-shadow: 0 0 0 3px var(--sel); }
+.lk-gone { color: var(--ink2); font-weight: 400; text-decoration: line-through; }
+:is(.lk-took, .lk-now) { text-decoration: underline 1px var(--accInk); text-underline-offset: 4px; }
+.lk-took { text-decoration-style: dashed; }
+.lk-mind > * { box-shadow: inset 0 1px 0 var(--hair); }
+.lk-mind p { margin: 0; font-size: 13px; line-height: 18px; color: var(--ink2); }
+.lk-mind .lk-done { padding: 9px 24px; }
+.lk-change { display: grid; gap: 6px; padding: 8px 16px 10px 24px; }
+.lk-mind .lk-choose p { flex: 1; min-width: 0; color: var(--ink1); font-weight: var(--ui-strong); }
+.lk-change dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 12px; margin: 0; font-size: 13.5px; line-height: 21px; }
+.lk-change dt { color: var(--ink2); }
+.lk-change dd { margin: 0; min-width: 0; }
+.lk-quote { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; width: 100%; padding: 0 0 2px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: default; border-radius: 4px; }
+.lk-quote:hover { background: var(--hover); }
+.lk-choose { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.lk-choose .btn { height: 28px; min-width: 0; padding: 0 8px 0 10px; font-size: 13px; }
+.lk-said { margin: 0; padding: 0 24px 10px; font-size: 13px; line-height: 18px; }
 .lk-said:empty { display: none; }
-.lk-foot { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 8px 10px; box-shadow: inset 0 1px 0 var(--hair); }
+.lk-mind:empty + .lk-said:not(:empty) { padding-top: 9px; box-shadow: inset 0 1px 0 var(--hair); }
+.lk-foot { flex: none; box-shadow: inset 0 1px 0 var(--hair); }
+.lk-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 7px 16px 0; }
+.lk-end { display: flex; align-items: center; justify-content: flex-end; gap: 16px; padding: 7px 16px 12px 24px; }
+.lk-end p { flex: 1; min-width: 0; margin: 0; font-size: 13px; line-height: 18px; color: var(--ink2); }
 :is(.lk-foot, .lk-head) .btn { flex: none; height: 28px; min-width: 0; padding: 0 8px; font-size: 13px; }
 :is(.lk-foot, .lk-head) .btn:not(.pri) { background: none; box-shadow: none; }
 :is(.lk-foot, .lk-head) .btn:not(.pri):not(:disabled):hover { background: var(--hover); }
-.lk-foot .btn.pri { flex: 0 1 auto; max-width: 100%; margin-right: 4px; padding: 0 8px 0 12px; }
+.lk-foot .btn.pri { flex: 0 1 auto; max-width: 60%; padding: 0 8px 0 12px; }
 .lk-foot .btn.pri span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.lk-foot .lk-move { margin-left: auto; }
-@media (min-width: 600px) { .lk-foot { flex-wrap: nowrap; } }
-.lk-move { display: inline-flex; }
-.lk-move .btn + .btn { padding-left: 0; }
+.lk-pair { display: inline-flex; align-items: center; margin-left: 8px; }
+.lk-pair .lk-name { margin-right: 2px; font-size: 13px; }
+.lk-foot .lk-pair .btn { padding: 0 2px; }
+.lk-foot .lk-pair kbd { margin: 0; }
 .lk-head .btn { align-self: center; margin: -4px 0; }
 .lk-head .btn:last-child { margin-right: -8px; }
 .lk-k { margin-left: 8px; }
-html[data-skin="gnome"] :is(.lk-foot, .lk-head) .btn { height: 28px; padding: 0 7px; font-size: 13px; }
-html[data-skin="gnome"] .lk-move .btn + .btn { padding-left: 0; }
+@media (max-width: 560px) {
+  .lk-head { flex-wrap: wrap; }
+  .lk-head h2 { flex: 1; }
+  .lk-head > span { order: 1; flex: 1 0 100%; }
+  .lk-mind .lk-choose p { flex: 1 0 100%; }
+  .lk-pair:nth-last-child(2) { margin-left: 0; padding-left: 8px; }
+}
+.lk-used { margin: 6px 0 0; }
+.lk-used > summary { display: list-item; width: fit-content; font-size: 13px; line-height: 24px; color: var(--ink2); cursor: pointer; border-radius: 6px; }
+.lk-used .txt { margin-top: 6px; white-space: pre-line; }
+html[data-skin="gnome"] :is(.lk-foot, .lk-head, .lk-choose) .btn { height: 28px; padding: 0 7px; font-size: 13px; }
+html[data-skin="gnome"] .lk-foot .lk-pair .btn { padding: 0 2px; }
 html[data-look], html[data-look] body { background: transparent; }
 html[data-look] :is(.ground, .app, .pal-out) { display: none; }
 html[data-look] .lk-box { inset: 0; width: auto; max-height: none; transform: none; box-shadow: none; }
@@ -2423,11 +2461,11 @@ html[data-skin="gnome"] .nsh .seg button[aria-pressed="true"] { font-weight: 600
 .nsh .seg [aria-busy="true"] { color: var(--ink1); }
 @container card (max-width: 480px) {
   html[data-skin] .nsh .seg button { gap: 4px; padding-left: 7px; padding-right: 6px; }
-  html[data-skin] .nsh .seg kbd { padding: 0; box-shadow: none; }
+  html[data-skin] .nsh .seg kbd { min-width: 0; padding: 0; box-shadow: none; }
 }
 @container card (max-width: 540px) {
   html[data-skin="gnome"] .nsh .seg button { gap: 4px; padding-left: 8px; padding-right: 7px; font-size: 13px; }
-  html[data-skin="gnome"] .nsh .seg kbd { padding: 0; box-shadow: none; }
+  html[data-skin="gnome"] .nsh .seg kbd { min-width: 0; padding: 0; box-shadow: none; }
 }
 @container card (max-width: 420px) { html[data-skin] .nsh .seg { height: auto; border-radius: 14px; flex-wrap: wrap; } html[data-skin] .nsh .seg button { min-height: 24px; } }
 .sheet .lead + .grp { margin-top: 16px; }
@@ -2549,3 +2587,51 @@ html[data-skin="gnome"] .due-in { font-size: 13px; }
   .sh-b:is(.item, .step) .sh-m { padding-left: 16px; }
   .sh-more { margin-left: 0; }
 }
+
+/* ---------- Voice notes: History's list and pane, of the notes alone (notes.js) ---------- */
+
+/* Over the list: the button, or the note being recorded. */
+.nt-top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0 0 20px; }
+.nt-top .btn { flex: none; }
+.nt-top .note { margin: 0; line-height: 24px; }
+.nt-top .keys { margin: 0 1px; }
+.nt-top.rec { padding: 10px 10px 10px 16px; border-radius: 14px; background: var(--grp); }
+.nt-top.rec .clock { margin-right: auto; font-size: 15px; color: var(--ink1); }
+.nt-top.rec .note { flex-basis: 100%; line-height: 18px; }
+.nt-foot { margin: 16px 0 0; }
+
+/* A row: the title and how it begins, with when it was and how long at the end. */
+.row.it.nt { grid-template-columns: minmax(0, 1fr) auto; }
+.row.it.nt + .row.it.nt::after { left: 16px; }
+.row.it.nt .say { font-weight: var(--ui-strong); }
+.row.it.nt .say.untitled { display: -webkit-box; -webkit-line-clamp: 2; white-space: normal; font-weight: inherit; }
+.row.it.nt .begins { display: -webkit-box; margin-top: 1px; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: normal; }
+.row.it.nt .tm { text-align: right; }
+.row.it.nt .len { display: block; }
+
+/* Several chosen: their card starts where an item's does. */
+.page[data-layout="split"] .reading > .det { margin-top: 0; height: 100%; }
+
+.further { margin: 12px 0 0; }
+.further .link { display: inline-flex; align-items: center; gap: 4px; min-height: 24px; }
+.further svg { width: 12px; height: 12px; transition: transform var(--t-press) var(--ease); }
+.further [aria-expanded="true"] svg { transform: rotate(180deg); }
+
+/* Who writes up: the two that are sent the transcript stay side by side. */
+.wu-in, .wu-out { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.wu-two { display: inline-flex; gap: 6px; }
+
+/* A shape nobody can write yet, and what it needs once it is pressed. */
+html[data-skin] .nsh .seg button.cant { font-weight: 400; color: var(--ink3); }
+/* In the dark that is under 4.5 to 1 here, most of all on GNOME's lighter row. */
+@media (prefers-color-scheme: dark) {
+  html[data-skin] .nsh .seg button.cant { color: color-mix(in srgb, var(--ink2) 45%, var(--ink3)); }
+  html[data-skin="gnome"] .nsh .seg button.cant { color: color-mix(in srgb, var(--ink2) 70%, var(--ink3)); }
+}
+.nsh-need { margin: 12px 0 0; }
+
+/* ---- Modes: cue words, typed or chosen from a list ------------------------------------------- */
+
+.mode-cues { display: flex; gap: 8px; align-items: center; }
+.mode-cues .field { flex: 1; min-width: 0; }
+.mode-cues .pop { flex: none; }

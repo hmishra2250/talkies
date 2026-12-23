@@ -119,7 +119,7 @@ return {
     )
     assert result["failed"] == ["Enter:retry", " :play", "Backspace:discard"]
     assert result["lost"] == ["Backspace:discard"]
-    assert result["discarded"] == ["Enter:copy", "f:edit", " :play", "r:restore"]
+    assert result["discarded"] == ["Enter:copy", " :play", "r:restore", "Backspace:delete-ask"]
     assert result["written"][:2] == ["Enter:copy", ":copy-notes"]
 
 

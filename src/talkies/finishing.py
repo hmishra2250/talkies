@@ -25,10 +25,12 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from . import (
+    cues,
     edits,
     heard,
     hearing,
@@ -181,6 +183,7 @@ class Words:
     elsewhere: bool = False  # an app was named and not found: Return isn't for this one
     copies: tuple[while_talking.Copied, ...] = ()  # made while it was said
     copied: str = ""  # those, as they stand at the end of ``text``
+    cued: tuple[cues.Part, ...] = ()  # what was said for each cue, when two or more have words
 
     @property
     def said(self) -> str:
@@ -261,11 +264,12 @@ def finish(run: Finish, capture: Capture) -> Response:
         return run.service.second.finish(run, capture)  # never new text (second_key.py)
     recognised = take_app_name(run, recognise(run, capture))
     recognised = recognised.noting(**modes.kept(run.active.chosen))
+    recognised = cues.divide(run, capture, recognised)
     words = normalise(run, recognised, profile)
     edited = edit_by_voice(run, capture, words, profile)
     if isinstance(edited, dict):
         return edited  # it changed the dictation before, or was kept because it couldn't safely
-    words = expand(run, edited, profile)
+    words = cues.headed(expand(run, edited, profile), run.active.app_name)
     words = add_details(run, capture, words)
     if words.submit and words.text.strip() and _some_missing(run, words):
         # Never sent with some of it missing: the user reads it and presses Return themselves.
@@ -552,15 +556,19 @@ def normalise(run: Finish, words: Words, profile: CleanupProfile) -> Words:
 
     changed: list[tuple[str, str]] = []
     front = ProjectWords.front(run.active.project) if profile.project_names else None
-    text = run.service._normalised(
-        words.spoken,
-        profile,
+    clean = partial(
+        run.service._normalised,
+        profile=profile,
         app_name=run.active.app_name,
         context=run.service._context_terms(run.active) if profile.context_awareness else None,
         front=front,
         changed=changed,
     )
-    words = replace(words, text=text)
+    if words.cued:
+        words = cues.each(words, clean, raw=True)
+    else:
+        words = replace(words, text=clean(words.spoken))
+    text = words.text
     # History marks these, and offers to leave them as said from then on. None are noted too, so
     # that how often a project's names help can be counted (store.project_word_counts).
     named = [pair for pair in dict.fromkeys(changed) if pair[1] in text]
@@ -573,7 +581,7 @@ def edit_by_voice(
     """The whole dictation is "delete that", "change X to Y"...: an edit of the one before,
     made only when it is safe (see TalkiesService._spoken_edit), else pasted as said."""
 
-    if not (profile.spoken_edits and run.pastes) or run.cancelled or words.named:
+    if not (profile.spoken_edits and run.pastes) or run.cancelled or words.named or words.cued:
         return words
     spoken = edits.parse(words.raw)
     outcome = (
@@ -596,7 +604,10 @@ def expand(run: Finish, words: Words, profile: CleanupProfile) -> Words:
 
     if profile.press_enter_command or run.active.send is not None:
         text, submit = words.text, False
-        if profile.press_enter_command:
+        if profile.press_enter_command and words.cued:
+            words, submit = cues.closing(words, take_submit_command)
+            text = words.text
+        elif profile.press_enter_command:
             text, submit = take_submit_command(text)
         submit = return_key.asked(run.active, submit, text)  # the Return key can have ended it
         submit = submit and run.pastes and not run.cancelled
@@ -615,7 +626,10 @@ def expand(run: Finish, words: Words, profile: CleanupProfile) -> Words:
             words = words.noting(submitted=False, send_held=True)
     if profile.snippets:
         # normalize_text's last step, here after the command is taken off.
-        words = replace(words, text=apply_snippets(words.text, profile.snippets))
+        if words.cued:
+            words = cues.each(words, lambda text: apply_snippets(text, profile.snippets))
+        else:
+            words = replace(words, text=apply_snippets(words.text, profile.snippets))
     return words
 
 
@@ -789,15 +803,18 @@ def rewrite_for_app(run: Finish, words: Words, profile: CleanupProfile) -> Rewri
 
     if run.mode != "dictation" or not words.text or run.cancelled:
         return None
-    active = run.active
-    return run.service._rewrite_for_app(
+    active, service = run.active, run.service
+    ask = partial(
+        service._rewrite_for_app,
         active.app_name,
-        words.text,
         transform=active.transform,
         profile=profile,
         item=outbound.recording(active.started_at),
-        keep=while_talking.markers(words.copies),
     )
+    if words.cued:
+        asked = service._rewrite_asked(active.app_name, profile, transform=active.transform)
+        return cues.rewritten(words, asked, ask)
+    return ask(words.text, keep=while_talking.markers(words.copies))
 
 
 def take_rewrite(run: Finish, words: Words, rewrite: Rewrite) -> Words:
@@ -1134,8 +1151,8 @@ def _fitted(run: Finish, words: Words, route: Route) -> str:
     never in Exact mode. What History keeps is the dictation by itself."""
 
     behavior = run.service.config.behavior
-    if not (behavior.fit_cursor and route.paste) or route.forward:
-        return words.text
+    if not (behavior.fit_cursor and route.paste) or route.forward or words.cued:
+        return words.text  # with cues it begins with a heading: no words to join
     chosen = run.active.chosen
     if chosen is not None and chosen.mode.level == "exact":
         return words.text
@@ -1282,11 +1299,11 @@ def announce(
         notify("No speech detected", "Try again and speak closer to the microphone")
         publish({"kind": "quiet", "message": "Didn’t catch that"})
     elif run.cancelled:
-        notify("Recording cancelled", "Saved in history", urgency="low")
+        notify("Recording cancelled", "In History, under Discarded", urgency="low")
         if _offer_back(run, words, saved):
             publish(landing.cancelled_pill(run.active.recorded or 0.0))
         else:
-            publish({"kind": "quiet", "message": "Cancelled", "detail": "Saved in history"})
+            publish({"kind": "quiet", "message": "Cancelled", "detail": "In History, Discarded"})
     elif delivery.needs_accessibility:
         publish(dict(ALLOW_ACCESSIBILITY))
     elif delivery.aside:

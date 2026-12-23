@@ -42,7 +42,7 @@ const ownWindow = nativeShell || nativeMac;
 // The dictation, note or meeting that is open beside the list or as a page of its own.
 function openThing() {
   if (S.page === "meeting") return shownItem();
-  if (S.page !== "history" || S.editing || S.multi.size > 1 || (narrow() && !S.reading)) return null;
+  if (!onList() || S.editing || S.multi.size > 1 || (narrow() && !S.reading)) return null;
   return S.hist.items.find((item) => item.id === S.sel) || null;
 }
 const isLong = (item) => item?.mode === "meeting" || item?.mode === "note";
@@ -187,8 +187,9 @@ const COMMANDS = [
   { id: "discard", group: THIS, name: "Discard", also: ["trash", "delete", "remove", "bin"], icon: "bin", tone: "del", when: () => Boolean(openThing()) && openThing().status !== "cancelled", here: () => true, detail: () => "Can be restored", run: () => press("discard") },
   { id: "restore", group: THIS, name: "Restore", also: ["undo", "undelete", "bring back"], icon: "again", when: () => openThing()?.status === "cancelled", here: () => true, run: () => press("restore") },
   { id: "delete", group: THIS, name: "Delete permanently", also: ["erase", "trash", "remove"], icon: "bin", tone: "del", when: () => openThing()?.status === "cancelled", here: () => true, detail: () => "Asks first", run: () => press("delete-ask") },
-  { id: "move-many", group: THIS, name: () => `Move ${fmt(S.multi.size)} items to a folder`, also: ["file", "project"], icon: "folder", when: () => S.page === "history" && S.multi.size > 1, here: () => true, choices: () => folderChoices([...S.multi], null) },
-  { id: "select-none", group: THIS, name: "Clear the selection", also: ["deselect", "none"], icon: "x", when: () => S.page === "history" && S.multi.size > 1, here: () => true, run: () => press("multi-clear") },
+  { id: "discard-many", group: THIS, name: () => `Discard ${fmt(S.multi.size)} items`, also: ["trash", "delete", "remove", "bin"], icon: "bin", tone: "del", when: () => onList() && S.multi.size > 1 && chosenItems().some((one) => !isGone(one)), here: () => true, detail: () => "Can be restored", run: () => press("bulk-discard") },
+  { id: "move-many", group: THIS, name: () => `Move ${fmt(S.multi.size)} items to a folder`, also: ["file", "project"], icon: "folder", when: () => onList() && S.multi.size > 1, here: () => true, choices: () => folderChoices([...S.multi], null) },
+  { id: "select-none", group: THIS, name: "Clear the selection", also: ["deselect", "none"], icon: "x", when: () => onList() && S.multi.size > 1, here: () => true, run: () => press("multi-clear") },
 
   // Finding and going.
   { id: "palette", group: FIND, name: "Find a command or a recording", icon: "search", keys: ["mod+k"], hidden: true, run: () => PALETTE.open() },
@@ -211,6 +212,9 @@ const COMMANDS = [
   { id: "snippet", group: CHANGE, name: "Add a snippet", also: ["shortcut text", "template", "expansion"], icon: "book", here: () => S.page === "dictionary", run: () => toField("dictionary", '[name="trigger"]') },
   { id: "folder", group: CHANGE, name: "New folder", also: ["project", "make a folder", "create"], icon: "folder", when: () => !S.offline, ask: newFolderAsk([]) },
   { id: "pill", group: CHANGE, name: "Put the pill back in its place", also: ["reset the pill", "overlay position"], icon: "again", rare: true, when: () => !S.offline, run: () => press("pill-reset") },
+
+  { id: "discard-today", group: CHANGE, name: "Discard everything I dictated today", also: ["delete today", "delete everything", "clear history", "erase", "remove"], icon: "bin", tone: "del", rare: true, when: () => !S.offline, detail: () => "Can be restored", run: () => discardToday() },
+  { id: "show-discarded", group: FIND, name: "Show what I discarded", also: ["trash", "bin", "deleted", "delete everything", "empty the trash", "restore"], icon: "bin", rare: true, when: () => !S.offline, run: () => { if (S.page !== "history") { go("history"); useList("history"); } return setHistFilter(DISCARDED); } },
 
   // The day page's update.
   { id: "copy-day", group: "This day", name: "Copy as an update", also: ["stand-up", "standup"], icon: "copy", keys: ["c"], here: () => S.page === "day", when: () => S.page === "day" && Boolean(S.day.loaded && dayText(S.day)), run: () => copyDay() },
@@ -334,7 +338,7 @@ function onWindowKey(event) {
   // A letter or a mark by itself is typing, in a field or on a menu.
   if (!pressed.startsWith("mod+") && (typesText(document.activeElement) || document.activeElement?.matches?.("select"))) return;
   // In a field ⌘Z takes back what was typed there: that is the field's own.
-  if (["undo", "redo"].includes(command.id) && typesText(document.activeElement)) return;
+  if (["undo", "redo"].includes(command.id) && undoesTyping(document.activeElement)) return;
   event.preventDefault();
   if (command.id === "palette" && PALETTE.isOpen()) PALETTE.close();
   else runCommand(command);

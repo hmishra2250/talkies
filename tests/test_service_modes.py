@@ -546,24 +546,34 @@ def test_a_shortcut_taken_in_config_toml_is_left_out(talkies) -> None:
     assert given == [{"Spanish": "F8", "mode:B": "F9"}]
 
 
-def test_a_shortcut_from_before_the_agents_key_keeps_working(talkies, monkeypatch) -> None:
+@pytest.mark.parametrize(
+    ("letter", "left", "does"),
+    [
+        ("j", "agent_letter", "Go to a waiting agent"),
+        ("p", "pause_letter", "Pause or go on"),
+    ],
+)
+def test_a_shortcut_from_before_a_key_of_talkies_keeps_working(
+    talkies, monkeypatch, letter, left, does
+) -> None:
     monkeypatch.setattr("talkies.daemon.IS_MACOS", True)
     monkeypatch.setattr("talkies.macos.mac_knows_key", lambda _key: True)
     given = _keys(talkies)
+    key, own = f"Control+Super+{letter}", getattr(talkies, left)
     talkies.config.behavior.read_key = ""  # Read aloud has a shortcut of its own here
     talkies.config.named_transforms = {"Spanish": "Translate to Spanish"}
-    talkies.config.transform_keys = {"Spanish": "Control+Super+j"}
+    talkies.config.transform_keys = {"Spanish": key}
     talkies._apply_transform_keys()
-    assert given[-1] == {"Spanish": "Control+Super+j"} and talkies.agent_letter() == ""
+    assert given[-1] == {"Spanish": key} and own() == ""
     talkies.config.transform_keys = {}
-    talkies.config.modes = {"Exact": {"key": "Control+Super+j"}}
+    talkies.config.modes = {"Exact": {"key": key}}
     talkies._apply_transform_keys()
-    assert given[-1] == {"mode:Exact": "Control+Super+j"} and talkies.agent_letter() == ""
+    assert given[-1] == {"mode:Exact": key} and own() == ""
     # Once it is free it is Talkies' own, and a new shortcut can't take it unnoticed.
     talkies.config.modes = {}
-    assert talkies.agent_letter() == "j"
-    refused = _set(talkies, "Mine", key="Control+Super+j")
-    assert not refused["ok"] and "Go to a waiting agent" in refused["error"]
+    assert own() == letter
+    refused = _set(talkies, "Mine", key=key)
+    assert not refused["ok"] and does in refused["error"]
 
 
 def test_a_modes_shortcut_held_dictates_and_tapped_picks(monkeypatch) -> None:

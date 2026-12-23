@@ -36,7 +36,7 @@ COMMANDS = frozenset(second_pill.ACTIONS)
 IN_APP_SECONDS = 600.0
 ANSWER_SECONDS = 60.0  # to say "the second", or to take a change back
 PROJECT_NAMES = 3_000  # compared with what was said, one by one
-KEPT_WORDS = 6  # more words than this that fit nowhere may have been meant as a dictation
+KEPT_WORDS = 6  # more words than this that fit nowhere were most likely meant as a dictation
 FIRST = re.compile(r"(?:the )?(?:one|1|first|1st)(?: one)?", re.IGNORECASE)
 SECOND = re.compile(r"(?:the )?(?:two|to|too|2|second|2nd|last|other)(?: one)?", re.IGNORECASE)
 
@@ -184,12 +184,20 @@ class SecondKey:
             return self._make(last, result.text, found.command or said, shown=result.message)
         if found.kind == respeak.SAME:
             return self._nothing(f"“{said}” is there already")
-        if found.said and len(found.said.split()) > KEPT_WORDS:
-            kept = self._keep(active, words)
-            return self._nothing("Not changed", "Your words are in History", transcript_id=kept)
+        if not said:
+            return self._nothing("Nothing changed")
+        # Perhaps meant as a dictation, begun with the wrong keys: no word said is thrown away.
+        # A few that were a try at a correction don't fill History: they are among the discarded.
+        few = len(found.said.split()) <= KEPT_WORDS
+        kept = self._keep(active, words, "cancelled" if few else "saved")
+        where = (
+            "" if kept is None else "In History, Discarded" if few else "Your words are in History"
+        )
+        if not few:
+            return self._nothing("Not changed", where, transcript_id=kept)
         if fits := re.fullmatch(r"It (fits in \d+ places)", found.why):
-            return self._nothing(f"“{said}” {fits.group(1)}")
-        return self._nothing(f"Nothing sounds like “{said}”" if said else "Nothing changed")
+            return self._nothing(f"“{said}” {fits.group(1)}", where, transcript_id=kept)
+        return self._nothing(f"Nothing sounds like “{said}”", where, transcript_id=kept)
 
     def _chosen_aloud(self, said: str) -> Response | None:
         """ "The second", said with the same key while the pill asks which."""
@@ -394,8 +402,8 @@ class SecondKey:
 
     # ---- the rest ----------------------------------------------------------------------------
 
-    def _keep(self, active: ActiveRecording, words: finishing.Words) -> int | None:
-        """Many words that fit nowhere: perhaps a dictation begun with the wrong keys."""
+    def _keep(self, active: ActiveRecording, words: finishing.Words, status: str) -> int | None:
+        """Words that fit nowhere: perhaps a dictation begun with the wrong keys."""
 
         try:
             number = self._service.store.save(
@@ -404,7 +412,7 @@ class SecondKey:
                 audio_path=None,
                 note_path=None,
                 metadata={**words.metadata, "not_a_correction": True},
-                status="saved",
+                status=status,
                 raw_text=words.raw,
                 duration_seconds=active.recorded or 0.0,
                 app_name=active.app_name,

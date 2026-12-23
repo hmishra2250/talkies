@@ -27,7 +27,8 @@ H.routes["/api/words"] = ({ body }) => {
 };
 H.routes["/api/snippets"] = ({ body }) => {
   sent.push(body);
-  snippets = snippets.filter((one) => one.trigger !== body.trigger);
+  // As the service has it: capitals make no other trigger.
+  snippets = snippets.filter((one) => one.trigger.toLowerCase() !== body.trigger.toLowerCase());
   if (body.expansion !== null) snippets.push({ trigger: body.trigger, expansion: body.expansion });
   return { ok: true, settings: settings() };
 };
@@ -83,7 +84,9 @@ return { how, added, there, written, sent };
 """,
     )
     assert (
-        "adds it" in result["how"] and "-&gt;" in result["how"] and "Paste a list" in result["how"]
+        "adds it" in result["how"]
+        and "hear it as" in result["how"]
+        and "Paste a list" in result["how"]
     )
     assert result["sent"] == [{"set": {"Okta": "Okta"}}]
     assert result["added"]["text"] == "" and "Added <b>Okta</b>" in result["added"]["under"]
@@ -281,3 +284,23 @@ return { heard, text, none, field, empty, many: list() };
     assert all(f'aria-label="{letter}"' in many for letter in "ABE#")
     # Said once for so many, not on each row.
     assert "45 of these are from Aqua Voice." in many and "<i>" not in many
+
+
+def test_an_undone_change_of_capitals_leaves_the_snippet_there(tmp_path: Path) -> None:
+    """Put in before the other was taken out, the service took out both."""
+
+    result = run_page(
+        tmp_path,
+        START
+        + """
+snippets = [{ trigger: "my address", expansion: "1 Mill Lane" }];
+await loadSettings();
+const before = snippetsNow();
+await sendJson("/api/snippets", "POST", { trigger: "My Address", expansion: "1 Mill Lane" });
+await loadSettings();
+didSnippets(before, { said: "Changed", undone: "As it was" });
+await takeBack("undo");
+return snippets;
+""",
+    )
+    assert result == [{"trigger": "my address", "expansion": "1 Mill Lane"}]

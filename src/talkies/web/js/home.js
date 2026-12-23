@@ -4,7 +4,7 @@
 
 function mountPage() {
   // Pages with inputs keep a fixed skeleton so typing never loses focus; the rest redraw whole.
-  const split = S.page === "history";
+  const split = onList();
   if (split || S.page === "meeting") {
     nodes.scroller.dataset.fill = "1";
     nodes.page.dataset.layout = split ? "split" : "meeting";
@@ -12,12 +12,12 @@ function mountPage() {
     delete nodes.scroller.dataset.fill;
     delete nodes.page.dataset.layout;
   }
-  if (S.page === "history") {
+  if (split) {
     const lists = '<div class="list" data-region="list"></div><div class="reading" data-region="detail"></div>';
     // GNOME keeps search and the filter in the page, above the list and the pane.
     nodes.page.innerHTML = mac()
       ? lists
-      : `<div class="tools-row">${searchTool(toolSpec())}<span data-region="filter"></span>${buttonTool(toolSpec().button)}</div><div class="cols">${lists}</div>`;
+      : `<div class="tools-row">${searchTool(listTools())}${S.page === "history" ? `<span data-region="filter"></span>${buttonTool(listTools().button)}` : ""}</div><div class="cols">${lists}</div>`;
   } else if (S.page === "dictionary") {
     mountDictionary();
   } else if (S.page === "shortcuts") {
@@ -50,14 +50,13 @@ function updatePage() {
   const page = S.page;
   if (page === "home") updateHome();
   else if (page === "insights") draw(nodes.page, insightsPage());
-  else if (page === "notes") draw(nodes.page, notesPage());
   else if (page === "settings") draw(nodes.page, settingsPage());
   else if (page === "modes") draw(nodes.page, modesPage());
   else if (page === "left") draw(nodes.page, leftPage());
   else if (page === "todos") updateTodos();
   else if (page === "day") updateDay();
   else if (page === "year") updateYear();
-  else if (page === "history" || page === "meeting") updateHistory();
+  else if (page === "history" || page === "notes" || page === "meeting") updateHistory();
   else if (page === "things") updateThings();
   else if (page === "dictionary") updateDictionary();
   else if (page === "shortcuts") updateShortcuts();
@@ -292,7 +291,7 @@ async function retryLost(id) {
     showToast(error.message, "error");
   }
   S.busy.delete(id);
-  S.hist.stale = true;
+  staleLists();
   await Promise.all([loadStats(), loadRecall(), loadRecent()]);
   if (S.page === "home") updatePage();
 }
@@ -390,7 +389,7 @@ function homeRecent() {
     return `<div class="sh"><h2>Last dictations</h2></div><div class="grp teach"><p>What you dictate is kept here, to copy or correct. Click into any text field, hold ${esc(talkKey())} and talk.</p></div>`;
   }
   const rows = said.map((item, i) => {
-    const text = compact(item.text);
+    const text = inLine(item.text);
     const day = dayLabel(item.created_at);
     const when = day === "Today" ? timeLabel(item.created_at) : day === "Yesterday" ? `yesterday at ${timeLabel(item.created_at)}` : whenLong(item.created_at);
     const done = homeCopied === item.id;

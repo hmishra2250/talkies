@@ -55,6 +55,10 @@ def test_it_is_never_new_text(talkies) -> None:
     assert done["status"] == "unchanged" and talkies.injector.field == before
     assert talkies.states[-1]["message"] == "Nothing sounds like “Elephants are large”"
     assert talkies.injector.value == "Ask Kriya about the invoice."  # nor on the clipboard
+    # Perhaps a dictation after all: the words are among the discarded, to be brought back.
+    assert talkies.states[-1]["detail"] == "In History, Discarded"
+    kept = talkies.store.get(done["transcript_id"])
+    assert (kept["text"], kept["status"]) == ("Elephants are large.", "cancelled")
 
 
 def test_many_words_that_fit_nowhere_are_kept_in_history(talkies) -> None:

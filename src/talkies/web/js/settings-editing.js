@@ -81,8 +81,8 @@ function privacyNote(settings) {
 const CLEANUP_LEVELS = [
   ["none", "None", "Your words as transcribed. Spoken punctuation and your dictionary still apply"],
   ["light", "Light", "Leaves out “um” and “uh”, and spells your words and names your way"],
-  ["standard", "Standard", "Light, and leaves out “you know”, keeps the words you correct to, and writes spoken lists as lists"],
-  ["polished", "Polished", "Standard, then the model chosen in Rewriting smooths each dictation"],
+  ["standard", "Standard", "Leaves out “um”, “uh” and “you know”, keeps the words you correct to, and writes spoken lists as lists"],
+  ["polished", "Polished", "As Standard, and then the model chosen in Rewriting smooths each dictation"],
   ["custom", "Custom", "Choose each part below"],
 ];
 

@@ -638,7 +638,7 @@ def test_health_carries_the_window_build_so_an_open_window_reloads_after_an_upda
         handle.shutdown()
     app = dashboard.web_script()
     assert "response.build !== S.build" in app and "window.location.reload()" in app
-    assert "S.hist.stale = true" in app  # new dictations reach History when it next opens
+    assert "staleLists();" in app  # new dictations reach History when it next opens
 
 
 def test_long_meeting_notes_reach_the_service(tmp_path: Path) -> None:

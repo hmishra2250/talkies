@@ -38,6 +38,12 @@ async function onClick(event) {
     case "look-over":
       if (item) await openLook(item.id, { copy: true });
       break;
+    case "look-used":
+      L.usedOpen = target.closest("details").open ? 0 : item?.id; // the browser folds it, as "thrown"
+      break;
+    case "look-copy":
+      if (item) await copyItem(item, "looked");
+      break;
     case "reconnect":
       await refreshAll();
       break;
@@ -192,7 +198,7 @@ async function onClick(event) {
       nodes.page.querySelectorAll('[data-action="ask-with"]').forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.with === S.askWith)));
       break;
     case "hist-day":
-      await searchInHistory(S.hist.day.typed);
+      await (notesOnly() ? lookFor : searchInHistory)(S.hist.day.typed);
       break;
     case "open-item":
       await openItem(Number(target.dataset.id));
@@ -242,14 +248,13 @@ async function onClick(event) {
       if (item) await copyItem(item, "shadow");
       break;
     case "edit":
-      S.editing = true;
+      startEditing(item);
       shaping.view = null; // what is corrected is what was said
-      S.draft = null;
       updateHistory();
       region("detail")?.querySelector("textarea")?.focus();
       break;
     case "edit-cancel":
-      S.editing = false;
+      stopEditing(item);
       updateHistory();
       focusRow();
       break;
@@ -339,6 +344,10 @@ async function onClick(event) {
       target.closest("details")?.removeAttribute("open");
       if (item) await saveAs(item, target.dataset.format);
       break;
+    case "further":
+      S.further = S.further === item?.id ? null : item?.id;
+      updateHistory();
+      break;
     case "thrown":
       S.thrownOpen = !target.closest("details").open; // the browser folds it; a redraw keeps it so
       break;
@@ -352,6 +361,7 @@ async function onClick(event) {
       if (item) S.deleting = item.id;
       target.closest("details")?.removeAttribute("open");
       updateHistory();
+      nodes.page.querySelector('[data-action="delete-confirm"]')?.focus();
       break;
     case "delete-cancel":
       S.deleting = null;
@@ -359,6 +369,7 @@ async function onClick(event) {
       break;
     case "delete-confirm":
       if (item && S.deleting === item.id) await deleteItem(item);
+      if (onList()) focusRow(); // the button that had the keyboard is gone
       break;
     case "retry":
       if (item) await retry(item);
@@ -569,6 +580,7 @@ async function onClick(event) {
     case "multi-clear":
       S.multi.clear();
       S.newFolder = null;
+      S.wiping = null;
       updateHistory();
       break;
     case "new-folder-cancel":
@@ -649,7 +661,7 @@ async function onClick(event) {
       await saveKey(target);
       break;
     default:
-      if ((await homeAction(action, target)) || (await insightAction(action, target)) || (await answererAction(action))) break;
+      if ((await homeAction(action, target)) || (await insightAction(action, target)) || (await answererAction(action)) || (await discardAction(action))) break;
       if (!(await keepAction(action)) && !(await wordAction(action, target)) && !(await thingsAction(action, target))) await setupAction(action, target);
       break;
   }
@@ -720,7 +732,7 @@ function onInput(event) {
     return;
   } else if (kind === "draft") {
     // Redraws (crossing the phone width, a failed save) rebuild the textarea from this.
-    S.draft = { id: shownItem()?.id, text: event.target.value };
+    keepDraft(shownItem(), event.target.value);
   }
 }
 
@@ -1045,7 +1057,7 @@ function onKey(event) {
     if (item) saveEdit(item);
   } else if (event.key === "Escape") {
     event.preventDefault();
-    S.editing = false;
+    stopEditing(item);
     updateHistory();
     focusRow(); // and the keys go on from the item
   }

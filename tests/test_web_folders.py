@@ -55,7 +55,7 @@ def test_history_filters_by_folder_and_files_an_item_from_its_pane(tmp_path: Pat
         tmp_path,
         HISTORY
         + """
-const offered = histFilters().slice(-2);
+const offered = histFilters().slice(-3);
 const picker = detail().includes('data-input="item-folder"')
   && detail().includes('<option value="new">New folder…</option>');
 await change("hist-filter", "folder:1");
@@ -81,9 +81,13 @@ return { offered, picker, asked, filtered, filed, naming, unsaved,
 """,
     )
     assert result == {
-        "offered": [["folder:1", "Work (0)"], ["folder:none", "Not in a folder"]],
+        "offered": [
+            ["folder:1", "Work (0)"],
+            ["folder:none", "Not in a folder"],
+            ["status:cancelled", "Discarded"],
+        ],
         "picker": True,
-        "asked": "limit=40&folder=1",
+        "asked": "limit=40&folder=1&discarded=no",
         "filtered": [3],
         # The item shown while filtered stays chosen when the filter goes.
         "filed": {
@@ -198,6 +202,21 @@ return { before, editing, after: detail().includes("<b>Acme weekly <button"),
         "after": True,
         "toast": "Renamed, and filed in Work by its rule",
     }
+
+
+def test_a_title_that_could_not_be_saved_can_be_saved_again(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        HISTORY
+        + """
+S.hist.items = [item(5, { mode: "meeting", app_name: "Zoom" })];
+S.titleEdit = { id: 5, text: "Acme weekly", saving: true };
+H.routes["/api/transcripts/5/title"] = () => { throw new Error("The disk is full"); };
+await saveTitle(5, "Acme weekly");
+return { text: S.titleEdit.text, saving: S.titleEdit.saving };
+""",
+    )
+    assert result == {"text": "Acme weekly", "saving": False}
 
 
 def test_shift_click_runs_from_the_last_item_clicked_and_mixed_folders_choose_nothing(
