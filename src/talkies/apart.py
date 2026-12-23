@@ -94,33 +94,56 @@ def find(
 
 
 class Subject:
-    """What an assistant asks the decisions or to-dos about: ``query``, a few words. ``ids``: the
-    recordings it may read that can hold one about it. ``nowhere``: the words none of them has.
+    """What decisions or to-dos are asked about: a few words.
 
     An item is shorter than a meeting: "Move it to 19 January" is what was decided about the
     launch date where the meeting is called "Launch". So half of what the words are worth is
     enough, a rare word being worth more than a common one, and an item is looked at with its
     meeting's title and the line it was matched to (``fits``)."""
 
-    def __init__(self, store: TranscriptStore, query: str, **where: Any) -> None:
+    def __init__(self, query: str) -> None:
         self._ways = _words(query)
-        may_read = {**where, "include_private": False, "about": True}
-        holding = _holding(store, self._ways, may_read)
-        self.nowhere = [self._ways[key][0] for key, ids in holding.items() if not ids]
-        self._weight = _weights({key: ids for key, ids in holding.items() if ids})
-        self.ids = {
-            number
-            for number in set().union(*holding.values())
-            if self._enough({key for key, ids in holding.items() if number in ids})
-        }
         # As it stands when none of its words says much ("the who"): in words, not in letters.
         phrase = fold(" ".join(query.split()))
         self._phrase = re.compile(
             rf"\b{re.escape(phrase)}\b" if phrase.isascii() else re.escape(phrase)
         )
-        if not self._ways:
+        self._weight: dict[str, float] = {}
+        self.ids: set[int] = set()  # the recordings that can hold an item about it
+        self.nowhere: list[str] = []  # the words that none has
+
+    @classmethod
+    def in_history(cls, store: TranscriptStore, query: str, **where: Any) -> Subject:
+        """For an assistant, which may read ``ids``. A word no recording has is said (``nowhere``)
+        and asks for nothing."""
+
+        subject = cls(query)
+        may_read = {**where, "include_private": False, "about": True}
+        if not subject._ways:
             found = store.search(query=query, brief=True, **may_read)
-            self.ids = {int(row["id"]) for row in found}
+            subject.ids = {int(row["id"]) for row in found}
+            return subject
+        holding = _holding(store, subject._ways, may_read)
+        subject.nowhere = [subject._ways[key][0] for key, ids in holding.items() if not ids]
+        subject._weight = _weights({key: ids for key, ids in holding.items() if ids})
+        subject.ids = {
+            number
+            for number in set().union(*holding.values())
+            if subject._enough({key for key, ids in holding.items() if number in ids})
+        }
+        return subject
+
+    @classmethod
+    def among(cls, query: str, items: list[list[str]]) -> Subject:
+        """For these items alone, each its texts. A word that none has counts against them all."""
+
+        subject = cls(query)
+        holding: dict[str, set[int]] = {key: set() for key in subject._ways}
+        for number, texts in enumerate(items):
+            for key in {key for text in texts for key in term_hits(text, subject._ways)}:
+                holding[key].add(number)
+        subject._weight = _weights(holding)
+        return subject
 
     def _enough(self, keys: set[str]) -> bool:
         held = _worth(keys & self._weight.keys(), self._weight)

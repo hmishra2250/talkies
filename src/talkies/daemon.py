@@ -31,6 +31,7 @@ from urllib.parse import urlsplit
 from . import (
     again,
     ask,
+    ask_todos,
     calendars,
     callwatch,
     chunks,
@@ -7041,8 +7042,12 @@ class TalkiesService:
     def ask_meetings(self, question: str, *, preview: bool = False) -> dict[str, Any]:
         """Answer a question from the lines of past meetings that bear on it (see ask.py), with
         the model that writes up notes. Private meetings are never searched. ``preview`` stops
-        before the model: which lines were found, and to whom they would be sent."""
+        before the model: which lines were found, and to whom they would be sent. What the user
+        promised or has to do is answered from the to-dos of the write-ups first, with no model
+        (ask_todos.py)."""
 
+        if own := ask_todos.answer(self.store, question):
+            return own
         chosen = self.config.behavior.notes_provider in CLI_PROVIDERS
         may_leave = self._notes_may_leave()
         return ask.ask_meetings(

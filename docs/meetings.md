@@ -23,6 +23,7 @@ CLI. Private meetings are never sent.
 | Ask about this meeting: ⌃⌘M (Ctrl+Super+M on GNOME) paste, menu bar, `talkies context` / `ask` | `companion.py` |
 | Write-ups: summary, decisions, action items; a local model, Claude Code or Codex, or handed to Claude/ChatGPT | `writeup.py`, `llm/`, `talkies write-up` |
 | Ask about your meetings: a question answered from past meetings, each point with the line it rests on | `ask.py`, `retrieval.py`, `meaning.py` |
+| What the user promised or has to do, asked there: from the to-dos of the write-ups, with no model | `ask_todos.py`, `meeting_recall.py` |
 | A meeting's chat: a thread per meeting, live and after, kept in the CLI's session | `chat.py`, `llm/cli.py`, `talkies chat` |
 | Call detection (Zoom, Teams, Meet and others) with notify or auto-record | `meetings.py` |
 | Private meetings, never handed to an assistant | `daemon.py`, `talkies private` |

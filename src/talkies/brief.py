@@ -393,6 +393,12 @@ def _actions(items: list[tuple[int, str | None, str, bool | None]]) -> list[tupl
     ]
 
 
+def actions(summary: str) -> list[tuple[int, str, bool]]:
+    """The action items of a write-up, as ``sections`` has them, each with its line's number."""
+
+    return _actions(list(_items(summary)))
+
+
 def sections(summary: str) -> dict[str, list[tuple[str, bool]]]:
     """Decisions and action items in a write-up: {"decisions": [(text, done)], "actions": ...}.
 

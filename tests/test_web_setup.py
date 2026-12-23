@@ -1188,6 +1188,37 @@ return {{ page: S.page, question: S.askMtg.question, asked: H.sent("/api/meeting
     }
 
 
+def test_what_you_promised_is_answered_from_home_though_the_model_is_a_cloud_one(
+    tmp_path: Path,
+) -> None:
+    result = run_page(
+        tmp_path,
+        SETUP
+        + HOME
+        + """
+H.routes["/api/notes-model"] = () =>
+  ({ ok: true, model: { model: "Claude", server: "s", cloud: true }, templates: [] });
+const line = { ref: "L1", meeting: "M1", id: 9, kind: "notes", start: null, end: null, time: "",
+  speaker: "", quote: "- [ ] You: send the draft" };
+H.routes["/api/meetings/ask"] = () => ({ ok: true, answer: "One to-do:\\n\\n- Send the draft [L1]",
+  model: null, consent: "", loose: false, supported: true, invented: [], cited: ["M1"],
+  citations: [line], todos: { shown: 1, of: 1, done: 0, period: "the last 30 days" },
+  sources: [{ ref: "M1", id: 9, title: "Beta", created_at: from.created_at, lines: [line] }] });
+await open();
+onInput({ target: { dataset: { input: "ask-meetings" }, value: "What did I promise?" } });
+const closest = (sel) => (sel.includes("home-ask") ? {} : null);
+onSubmit({ preventDefault() {}, target: { closest } });
+await H.advance(0);
+return { page: S.page, phase: S.askMtg.phase, answer: part("ask-answer"),
+  asked: H.sent("/api/meetings/ask").map((r) => r.body.preview) };
+""",
+    )
+    assert (result["page"], result["phase"]) == ("meetings", "done")
+    assert "Send the draft" in result["answer"] and "No model was asked" in result["answer"]
+    assert 'data-page-link="todos"' in result["answer"] and "Answered by" not in result["answer"]
+    assert set(result["asked"]) == {True}  # never the request that a model answers
+
+
 def test_home_repaints_only_what_changed(tmp_path: Path) -> None:
     # A poll must not take the focus, or make a screen reader start again.
     result = run_page(

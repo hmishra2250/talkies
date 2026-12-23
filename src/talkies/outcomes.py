@@ -269,6 +269,21 @@ class _Index:
         return best
 
 
+def places(items: list[str], lines: Iterable[Any]) -> list[int | None]:
+    """For each item of a write-up, the place among ``lines`` (passages.Line) of the one it was
+    matched to, as ``find`` matches it; None where none has enough of its words."""
+
+    read = [Line(line.text, line.start, line.speaker) for line in lines]
+    index = _Index(read)
+    at = {id(line): place for place, line in enumerate(read)}
+    found = []
+    for item in items:
+        text, times = _times(item)
+        text = _OWNER.sub("", text)
+        found.append(at.get(id(index.near(times, text) or index.best(text))))
+    return found
+
+
 def _quote(line: str, text: str) -> str:
     """The part of the line with the item's words, in its own words, at most QUOTE_CHARS."""
 

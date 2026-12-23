@@ -1275,7 +1275,7 @@ class Server:
         days = None if about and arguments.get("days") is None else _days(arguments)
         store = self._history()
         folder = self._folder(store, arguments) if store else None
-        subject = apart.Subject(store, about, folder=folder) if about and store else None
+        subject = apart.Subject.in_history(store, about, folder=folder) if about and store else None
         more = False
         if transcript_id is not None:
             rows = [self._readable(transcript_id)]

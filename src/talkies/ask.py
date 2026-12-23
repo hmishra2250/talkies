@@ -483,8 +483,8 @@ def ask_meetings(
         else:
             citations.append({"ref": ref, "meeting": ref, "id": meetings[ref], "kind": "meeting"})
     cited = list(dict.fromkeys(citation["meeting"] for citation in citations))
-    for source in answer["sources"]:
-        source["cited"] = source["ref"] in cited
+    for one in answer["sources"]:
+        one["cited"] = one["ref"] in cited
     return {
         **answer,
         "answer": checked.text,
@@ -510,14 +510,20 @@ def _source(
         number = numbers.get((meeting_id, id(line)))
         if number:
             best.setdefault(number, evidence(number, line, ref, meeting_id))
+    return source(ref, row, list(best.values()))
+
+
+def source(ref: str, row: dict[str, Any], lines: list[dict[str, Any]]) -> dict[str, Any]:
+    """A meeting as the window lists it under an answer, with ``lines`` of it (evidence)."""
+
     return {
         "ref": ref,
-        "id": meeting_id,
+        "id": int(row["id"]),
         "created_at": row["created_at"],
         "app_name": row.get("app_name"),
         "title": meeting_title(row),
         "duration_seconds": row.get("duration_seconds"),
         "audio": has_recording(row.get("audio_path")),
-        "text": next((line["quote"] for line in best.values()), ""),
-        "lines": sorted(best.values(), key=lambda line: line["start"] or 0),
+        "text": next((line["quote"] for line in lines), ""),
+        "lines": sorted(lines, key=lambda line: line["start"] or 0),
     }

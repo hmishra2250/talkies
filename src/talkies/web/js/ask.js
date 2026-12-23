@@ -126,7 +126,10 @@ function askDone(result, name) {
   if (result.supported === false) warn.push("This answer points to no line in your meetings, so there is nothing here to check it against.");
   const invented = result.invented?.length || 0;
   if (invented) warn.push(invented === 1 ? "One of its references was to a line it was not given, and is left out." : `${invented} of its references were to lines it was not given, and are left out.`);
-  return `<div class="summary answer">${askAnswer(result)}</div>${warn.length ? `<p class="note warn">${warn.join(" ")}</p>` : ""}${loose}<p class="note">Answered by ${esc(name)} from ${count} ${plural(count, "meeting")}. Select a time to open the meeting there.</p>${cited.length ? askSources(cited, result.citations || []) : askSources(byRank(result.sources))}${cited.length && others.length ? `<details class="more-srcs"><summary>${others.length} more ${plural(others.length, "meeting")} read, not cited</summary>${askSources(byRank(others)).replace('class="srcs"', 'class="srcs in"')}</details>` : ""}`;
+  const from = result.todos
+    ? `These are the to-dos that your write-ups say are yours. No model was asked, and nothing was sent. Select a time to open the meeting there. <button type="button" class="link" data-page-link="todos">All to-dos</button>`
+    : `Answered by ${esc(name)} from ${count} ${plural(count, "meeting")}. Select a time to open the meeting there.`;
+  return `<div class="summary answer">${askAnswer(result)}</div>${warn.length ? `<p class="note warn">${warn.join(" ")}</p>` : ""}${loose}<p class="note">${from}</p>${cited.length ? askSources(cited, result.citations || []) : askSources(byRank(result.sources))}${cited.length && others.length ? `<details class="more-srcs"><summary>${others.length} more ${plural(others.length, "meeting")} read, not cited</summary>${askSources(byRank(others)).replace('class="srcs"', 'class="srcs in"')}</details>` : ""}`;
 }
 
 // The page is drawn again every second or two while it follows a meeting: only what changed is,
@@ -172,6 +175,18 @@ async function openCited(ref) {
   if (item?.audio_path && line.start !== null && line.start !== undefined) await playFrom(item, line.start);
 }
 
+// Whether a question is about your own to-dos, which no model is asked for. Only the service can
+// tell; a question without "I" or "my" isn't, and is not sent to it before its button is pressed.
+async function askTodos() {
+  const question = S.askMtg.question.trim();
+  if (!/\b(I|my)\b/i.test(question)) return false;
+  try {
+    return Boolean((await sendJson("/api/meetings/ask", "POST", { question, preview: true })).todos);
+  } catch {
+    return false; /* the page's own button says why */
+  }
+}
+
 async function askMeetings() {
   const question = S.askMtg.question.trim();
   if (!question || S.askMtg.phase === "searching" || S.askMtg.phase === "asking") return;
@@ -183,7 +198,7 @@ async function askMeetings() {
   try {
     // First which meetings, and who they go to, shown while the model answers.
     const found = await sendJson("/api/meetings/ask", "POST", { question, preview: true });
-    if (found.no_match || found.missing) {
+    if (found.no_match || found.missing || found.todos) {
       set({ phase: "done", result: found });
       return;
     }

@@ -1404,6 +1404,11 @@ every measurement are in [meetings.md](meetings.md).
   shows its answer with the lines it rests on: **12:43 Priya**. Point at one, or reach it with
   Tab, to read what was said; select it to open the meeting at that line, and hear it if the audio
   is kept.
+  - "What did I promise Northwind?", "What do I owe finance?" and "What do I have to do?" are
+    answered from the to-dos your write-ups say are yours (see [Home](#home)), each with its line
+    there and the line it came from in the transcript. No model is asked and nothing is sent. It
+    looks through the last 30 days, or the time you name ("this week", "last month"), and says
+    which. If none of yours fits, or the question isn't in English, what was said is searched.
   - Every citation is checked against the lines that were sent. One the model made up is removed,
     and a point left without any is marked **no source**. A transcript you corrected, and an old or
     imported one, has no times: its lines are quoted without one.
