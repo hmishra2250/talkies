@@ -1185,6 +1185,10 @@ every measurement are in [meetings.md](meetings.md).
     background and only on mains power: about two minutes of processor time for an hour of talk.
     Older meetings are found by their words alone, unless you turn on **Reads older meetings too**;
     the page says which are not read yet. Turning it off deletes what it kept of them.
+    In a test with invented meetings, and questions often worded differently from the answer, a line
+    that answers was among the first five for 77 questions of 100, up from 56 without it. That test
+    also chose the model, so expect a little less. A question is looked up on battery too; what that
+    takes from the battery wasn't measured.
   - Private meetings are never searched, read or sent. With a local model nothing leaves the
     computer; with Claude Code or Codex the lines, with their meetings' titles and dates, go to
     Anthropic or OpenAI. As many of the best excerpts are sent as fit the model's window, 40,000
