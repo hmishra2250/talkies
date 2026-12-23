@@ -16,9 +16,10 @@ A muted Mac browser can also count while its output is running, provided its roo
 window exposes an explicit active-call control. Native app output alone never counts.
 
 The watcher debounces: a call app must hold the microphone for a few seconds before it counts
-as a meeting (fewer when the calendar says a meeting on that app is under way), and must have
-let go for a while before the meeting counts as over, so a mute toggle or a device switch
-doesn't end it. While the app of the current call still records from
+as a meeting (fewer when the calendar says a meeting on that app is under way). It is over as
+soon as something sure says so (the app quit, its meeting window closed, it plays nothing;
+call_signs.py), and only after a long wait when all that is known is that it let go of the
+microphone, so a mute toggle or a device switch doesn't end it. While the app of the current call still records from
 the microphone, the call goes on: a browser's Meet tab only shows in its window's title while it
 is the front tab, and switching to the inbox for a minute doesn't end the call. A different call
 app taking over does not keep the current call going: it ends, and the new one starts.

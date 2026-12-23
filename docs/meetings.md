@@ -377,10 +377,12 @@ The user's core wish: paste the live context into ChatGPT or Claude mid-call.
 
 `[behavior] meeting_detection`: `"notify"` (default) shows "Zoom call · Record this meeting?"
 with a Record button on the pill and names the call in the menu bar; `"auto"` records the call
-and saves it once the app lets go of the microphone (FaceTime calls, often personal, are only
-offered); `"off"`. The daemon checks every 3 s; a
-call must hold the microphone for 6 s to count and be gone for 15 s to end, so mute toggles
-and device switches don't end it. While the call's app still records from the microphone the
+and saves it once the call is over (FaceTime calls, often personal, are only
+offered); `"off"`. The daemon checks every 3 s, and every second during a call; a
+call must hold the microphone for 6 s to count. It ends on the surest sign there is
+(`call_signs.py`): the app quit or Meet's page says so, at once; its meeting window closed or it
+plays nothing any more, after 2 s; only the microphone let go, after 15 s. An app that lets go
+of the microphone on mute stays in the call while the others are still heard. While the call's app still records from the microphone the
 call goes on, so switching a browser from the Meet tab to the inbox doesn't end it; another
 call app taking over ends the first call and starts a new one. Detected meetings are saved
 with the call app's name.
@@ -409,7 +411,14 @@ screen with the same room title and microphone use can still trigger when contro
 unavailable. Named rooms and browser calls with audio output alone require a visible
 Meet title and a recognized in-call control. Hidden tabs and translated controls can
 prevent detection. On Linux, X11 window titles belonging to the browser help when the
-audio stream only says WebRTC. On Wayland the stream title may be the only evidence.
+audio stream only says WebRTC, and a Meet room is recognised by its name as by its code; the
+lobby can't be told from the call there. On Wayland the stream title may be the only evidence:
+Firefox names its streams after the tab, Chromium doesn't, so a call in Chromium is only offered,
+as a browser that may be in a call.
+
+`callwatch.py` keeps an offer in reach (`status()["call_unrecorded"]`), asks about "Always
+record", and joins a call's two parts (`joining.py`); `call_log.py` keeps the last 30 decisions
+for 14 days in `calls.json` in the state folder, apps and times only.
 
 Attribute each microphone user to its *responsible* app (`responsibility_get_pid_responsible_for_pid`) before matching bundle ids:
 Chrome captures in helper processes and Safari and every web view in `com.apple.WebKit.GPU`
