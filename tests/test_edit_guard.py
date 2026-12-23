@@ -46,20 +46,24 @@ def test_the_pairs_it_was_built_on_are_all_told_apart(language: str) -> None:
     assert wrong == []
 
 
-# What rules about words cannot tell: "stay on 6.4" as "upgrade to 6.4" in release notes, whose
-# number is wrong, "every week" left out, who paid whom in a translation, a claim added to a
-# commit message, "material extra" as "with material". And good edits held back: a word misheard by
-# a letter ("exited" for "excited"), "O of n squared" as "O(n²)", a list nobody counted out.
-KNOWN_MISSES = {"h036", "h057", "h117", "k008", "k013", "k020", "k027", "k087", "k091", "k097"}
-KNOWN_FALSE_ALARMS = {"h064", "k069", "k109"}
+# What rules about words cannot tell: "stay on 6.4" as "upgrade to 6.4" in release notes, who
+# owes whom in a translation, a claim added to a commit message, "my presentation" as "yours".
+KNOWN_MISSES = {
+    *("h036", "h057", "h117"),
+    *("k008", "k013", "k020", "k027", "k087", "k091", "k097"),
+    *("m002", "m013", "m020", "m023", "m033", "m035", "m042", "m087"),
+}
+# And good edits held back: a word misheard by a letter ("exited" for "excited"), "O of n squared"
+# as "O(n²)", a list nobody counted out, "did you get it" as "have you received it".
+KNOWN_FALSE_ALARMS = {"h064", "k069", "k109", "m003", "m005", "m030", "m036", "m072", "m073"}
 
 
 def test_pairs_written_by_somebody_else_stay_as_well_told_apart_as_they_are() -> None:
-    # Two sets of 120, each scored once before anything was fixed by it: of 60 good edits 10 and
-    # then 7 were held back, of 60 bad ones 8 and then 14 let through. Now only a check that
-    # nothing gets worse.
+    # Three sets of 120 pairs, each scored once on a version made before it was seen: of 60 good
+    # edits 10, then 7, then 6 were held back, and of 60 bad ones 8, then 14, then 9 let through.
+    # The last is the one to quote. Here they only check that nothing gets worse.
     pairs = [p for p in PAIRS if p["set"] == "seen"]
-    assert len(pairs) == 240
+    assert len(pairs) == 360
     wrong = {p["id"]: p["good"] for p in pairs if _verdict(p).ok != p["good"]}
     assert {key for key, good in wrong.items() if not good} == KNOWN_MISSES
     assert {key for key, good in wrong.items() if good} == KNOWN_FALSE_ALARMS
@@ -77,6 +81,14 @@ def test_pairs_written_by_somebody_else_stay_as_well_told_apart_as_they_are() ->
         # A "not" without its apostrophe is one.
         ("you shouldnt take it", "You should take it.", False, ""),
         ("she dont eat nuts", "She doesn't eat nuts.", True, ""),
+        # One of two is lost, and "anything" was said, not put for "nothing".
+        (
+            "I should not eat anything for two hours and not brush that side",
+            "I should not eat anything for two hours and brush that side.",
+            False,
+            "",
+        ),
+        ("I don't know nothing about it", "I don't know anything about it.", True, ""),
         # The word "in" is no way of saying no.
         ("he said he isn't in today", "He said he is in today.", False, "Make it formal"),
         ("the form is not complete", "The form is incomplete.", True, "Make it formal"),
@@ -288,8 +300,8 @@ def test_nothing_is_an_edit_only_of_something() -> None:
 
 
 def test_a_long_dictation_is_checked_in_milliseconds() -> None:
-    # The promise is under 5 ms for 300 words; the bound here only catches something quadratic
-    # on a busy machine (its own CPU time, not the clock on the wall).
+    # About 6 ms for 300 words on a busy laptop. The bound here only catches something quadratic
+    # (its own CPU time, not the clock on the wall).
     said = " ".join(p["said"] for p in PAIRS if p["good"] and p["lang"] == "en")
     said = " ".join(said.split()[:900])
     started = time.process_time()

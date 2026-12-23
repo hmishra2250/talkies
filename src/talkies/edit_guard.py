@@ -20,10 +20,11 @@ read from its words (contract_for): "make it formal" may use new words, "summari
 facts out, "translate" may change every word, and "reply to this" may write what it likes. None
 of them may invent a number or a name.
 
-The check is rules and word lists (edit_facts): no model, no files, no network, and well under
-5 ms for 300 words. It is a safety net with holes in it. It cannot tell that a sentence means
-something else when every word in it was said, and it holds back some good edits. The first is
-why the spoken text is always kept; the second costs a tidier sentence, never the words.
+The check is rules and word lists (edit_facts): no model, no files, no network, and a few
+milliseconds for 300 words. It is a safety net with holes in it. It cannot tell that a sentence
+means something else when every word in it was said, and it holds back some good edits. The first
+is why the spoken text is always kept; the second costs a tidier sentence, never the words. How
+often: tests/test_edit_guard.py.
 """
 
 from __future__ import annotations
@@ -1042,8 +1043,8 @@ def _negation(both: _Comparison, contract: Contract) -> Verdict | None:
         after = [fact for fact in after if fact.key != "no"]
     if contract.own_words:
         if len(before) > len(after):
-            # "I don't know nothing" said once: a double negative put right.
-            if after and both.edit.keys & _ANY:
+            # "I don't know nothing" as "anything": a double negative put right.
+            if after and both.edit.keys & _ANY - both.said.keys:
                 return None
             kept = Counter(_plain_no(fact.key) for fact in after)
             for fact in before:
@@ -1236,8 +1237,11 @@ def _meaning(both: _Comparison, contract: Contract) -> Verdict | None:
         if doubt and not edit.keys & _DOUBT:
             return _lost("meaning", min(doubt))
         return None
+    both_ways = said.stems & edit.stems
     for a, b in OPPOSITES:
         # "Before the deploy, not after it" the other way round.
+        if a not in both_ways or b not in both_ways:
+            continue
         one, two = (
             [root for _, key in reading.words if (root := stem(key)) in (a, b)]
             for reading in (said, edit)
