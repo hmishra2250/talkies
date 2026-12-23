@@ -207,8 +207,8 @@ function detailCard(item) {
     ${folderRow([item.id], item.folder_id)}
     ${item.metadata?.model_notice ? `<p class="why">${esc(item.metadata.model_notice)}.</p>` : ""}
     <dl class="facts"><div><dt>Words</dt><dd>${fmt(item.words)}</dd></div><div><dt>Pace</dt><dd>${pace && pace < 400 ? `${pace} wpm` : "–"}</dd></div><div><dt>Length</dt><dd>${seconds ? fmtSeconds(seconds) : "–"}</dd></div><div><dt>Model</dt><dd class="model" title="${esc(model)}">${esc(modelName(model)).replace(/\S+/g, (word) => `<span>${word}</span>`)}</dd></div></dl>
-    <div class="acts"><button type="button" class="btn pri" data-action="copy"${busy ? " disabled" : ""}>${svg("copy")}Copy</button><button type="button" class="btn" data-action="edit">Fix a word</button>${saveAsMenu(item)}
-      <details class="more"><summary class="btn icon" aria-label="More" title="More">${svg("more")}</summary><div class="menu-pop" role="menu">${menu}</div></details></div></div>`;
+    <div class="acts"><button type="button" class="btn pri" data-action="copy"${busy ? " disabled" : ""}>${svg("copy")}Copy</button><button type="button" class="btn" data-action="edit">Fix a word</button>
+      <span class="acts end">${saveAsMenu(item)}<details class="more"><summary class="btn icon" aria-label="More" title="More">${svg("more")}</summary><div class="menu-pop" role="menu">${menu}</div></details></span></div></div>`;
 }
 
 // An input that ended while it recorded (a microphone unplugged mid-call), and what went on.

@@ -418,8 +418,7 @@ html[data-skin="gnome"] .btn.icon { width: 34px; padding: 0; }
 .more > summary { list-style: none; }
 .more > summary::-webkit-details-marker { display: none; }
 .more[open] > .menu-pop { display: flex; }
-.more.save { margin-left: 0; }
-.more.save > .menu-pop { right: auto; left: 0; }
+.acts.end { flex-wrap: nowrap; margin-left: auto; }
 .menu-pop {
   display: none;
   position: absolute;
@@ -652,7 +651,7 @@ html[data-skin="gnome"] .day ~ .day { margin-top: 24px; }
 /* A file dragged over the window. */
 .drop { position: fixed; inset: 12px; z-index: 40; display: grid; place-items: center; border: 2px dashed var(--accInk); border-radius: 18px; background: color-mix(in srgb, var(--solid) 88%, transparent); pointer-events: none; }
 .drop[hidden] { display: none; }
-.drop p { margin: 0; text-align: center; font-size: 20px; line-height: 28px; font-weight: var(--ui-strong); }
+.drop p { margin: 0; padding: 20px 28px; border-radius: 14px; background: var(--solid); text-align: center; font-size: 20px; line-height: 28px; font-weight: var(--ui-strong); }
 .drop span { display: block; font-size: 13px; line-height: 20px; font-weight: 400; color: var(--ink2); }
 
 /* The reading pane: the one raised surface, a fill and a shadow, no outline. Its top is the first
@@ -671,8 +670,8 @@ html[data-skin="gnome"] .day ~ .day { margin-top: 24px; }
 html[data-skin="gnome"] .det { border-radius: 12px; box-shadow: var(--cardsh); padding: 16px; margin-top: 30px; height: calc(100% - 30px); }
 @keyframes pane-in { from { opacity: 0; transform: translateY(4px); } }
 .dh { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-size: 12.5px; line-height: 16px; }
-.dh b { font-weight: var(--ui-strong); }
-.dh span { color: var(--ink2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.dh b { min-width: 0; font-weight: var(--ui-strong); overflow-wrap: anywhere; }
+.dh span { flex: none; color: var(--ink2); font-variant-numeric: tabular-nums; white-space: nowrap; }
 html[data-skin="gnome"] .dh { font-size: 13px; line-height: 18px; }
 html[data-skin="gnome"] .dh b { font-weight: 700; }
 .txt { margin: 12px 0 16px; font-size: 17px; line-height: 26px; white-space: pre-wrap; overflow-wrap: anywhere; max-width: 64ch; }
@@ -755,6 +754,8 @@ html[data-skin="gnome"] [data-region="ask-panel"] > .sh:first-child { margin-top
 .srcs .ref { margin-right: 8px; font-size: 12px; font-weight: var(--ui-strong); color: var(--accInk); font-variant-numeric: tabular-nums; }
 
 .mtg { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(260px, 1fr); gap: 0 20px; align-items: start; }
+.mtg > div > .sh:first-child, [data-region="mtg-brief"] > .sh:first-child { margin-top: 28px; }
+html[data-skin="gnome"] .mtg > div > .sh:first-child, html[data-skin="gnome"] [data-region="mtg-brief"] > .sh:first-child { margin-top: 24px; }
 .lines { max-height: min(62vh, 560px); overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding-right: 4px; }
 .ln { display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 12px; }
 .ln .who { font-size: 12px; line-height: 16px; font-weight: var(--ui-strong); color: var(--ink2); padding-top: 3px; display: flex; flex-direction: column; overflow-wrap: anywhere; }
