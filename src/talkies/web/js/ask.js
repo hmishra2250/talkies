@@ -171,7 +171,7 @@ async function openCited(ref) {
   const line = askLine(ref);
   if (!line) return;
   await openItem(line.id, { start: line.start, end: line.end, speaker: line.speaker, quote: lineQuote(line), kind: line.kind });
-  const item = S.hist.items.find((candidate) => candidate.id === line.id);
+  const item = knownItem(line.id);
   if (item?.audio_path && line.start !== null && line.start !== undefined) await playFrom(item, line.start);
 }
 

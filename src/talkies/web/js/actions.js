@@ -4,22 +4,29 @@
 
 // ``at``: the line to show it at (a citation's): { start, end, speaker, quote, kind }.
 async function openItem(id, at = null) {
+  let item = knownItem(id);
+  if (!item) {
+    try {
+      item = (await getJson(`/api/transcripts/${id}`)).item;
+    } catch (error) {
+      showToast(error.message, "error");
+    }
+  }
+  if (item?.mode === "meeting") {
+    openMeeting(item, at);
+    return;
+  }
   const shown = S.hist.filter === "all" && !S.hist.query && S.hist.loaded && !S.hist.stale;
   S.at = at && { ...at, id, fresh: true };
   S.sel = id;
   S.hist.filter = "all";
   S.hist.query = "";
-  if (!shown || !S.hist.items.some((item) => item.id === id)) {
-    try {
-      const response = await getJson(`/api/transcripts/${id}`);
-      await loadHistory({ reset: true });
-      // History is fresh now: opening it must not load the first page again, which would drop
-      // an older item added here and select the newest dictation in its place.
-      S.hist.stale = false;
-      if (!S.hist.items.some((item) => item.id === id)) S.hist.items.unshift(response.item);
-    } catch (error) {
-      showToast(error.message, "error");
-    }
+  if (item && (!shown || !S.hist.items.some((one) => one.id === id))) {
+    await loadHistory({ reset: true });
+    // History is fresh now: opening it must not load the first page again, which would drop
+    // an older item added here and select the newest dictation in its place.
+    S.hist.stale = false;
+    if (!S.hist.items.some((one) => one.id === id)) S.hist.items.unshift(item);
   }
   S.sel = id;
   const opened = S.hist.items.find((item) => item.id === id);
@@ -36,6 +43,10 @@ function goBack() {
   }
   if (["todos", "day", "year"].includes(S.page)) {
     go("home");
+    return true;
+  }
+  if (S.page === "meeting") {
+    leaveMeeting();
     return true;
   }
   const item = reading();
@@ -66,7 +77,7 @@ function watchVoices(id) {
     try {
       const response = await getJson(`/api/transcripts/${id}`);
       replaceItem(response.item);
-      if (S.page === "history") updateHistory();
+      if (showsItem()) updateHistory();
     } catch {
       /* the next render tries again */
     }
@@ -74,6 +85,9 @@ function watchVoices(id) {
 }
 
 function replaceItem(updated) {
+  if (S.meeting?.id === updated.id) S.meeting.item = updated;
+  const past = (S.meetings || []).findIndex((item) => item.id === updated.id);
+  if (past >= 0) S.meetings[past] = updated;
   const index = S.hist.items.findIndex((item) => item.id === updated.id);
   if (index >= 0) S.hist.items[index] = updated;
 }
@@ -95,7 +109,7 @@ async function copyItem(item, what = "text") {
   try {
     // The service puts the text on the system clipboard, which works in every shell.
     await sendJson(`/api/transcripts/${item.id}/paste`, "POST", what === "text" ? {} : { what });
-    const copied = { notes: "Notes copied", shadow: "Shadow version copied" }[what] || "Copied";
+    const copied = { notes: "Notes copied", mine: "Your notes copied", shadow: "Shadow version copied" }[what] || "Copied";
     showToast(`${copied}. Paste anywhere with ${mac() ? "⌘V" : "Ctrl+V"}.`);
   } catch (error) {
     showToast(error.message, "error");
@@ -139,6 +153,7 @@ async function deleteItem(item) {
     S.deleting = null;
     S.hist.items = S.hist.items.filter((candidate) => candidate.id !== item.id);
     if (S.sel === item.id) S.sel = S.hist.items[0]?.id ?? null;
+    if (S.meeting?.id === item.id && S.page === "meeting") leaveMeeting();
     S.insights.clear();
     // Meetings and Voice notes list it too: they load afresh when next shown.
     S.meetings = null;

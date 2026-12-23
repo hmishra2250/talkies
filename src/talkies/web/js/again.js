@@ -28,7 +28,7 @@ async function loadAgain(item) {
   } catch {
     return; // no button: the rest of the item is shown all the same
   }
-  if (S.page === "history") updateHistory();
+  if (showsItem()) updateHistory();
 }
 
 function againRow(item, busy) {

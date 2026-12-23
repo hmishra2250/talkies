@@ -210,10 +210,12 @@ S.hist.loaded = true;
 S.hist.stale = true; // a dictation arrived while History was closed
 await openItem(30);
 await H.advance(0);
-return { page: S.page, sel: S.sel, listed: S.hist.items.some((item) => item.id === 30) };
+return { page: S.page, shown: shownItem()?.id,
+  listed: S.hist.items.some((item) => item.id === 30) };
 """,
     )
-    assert result == {"page": "history", "sel": 30, "listed": True}
+    # A meeting has a page of its own; History's list is left as it was.
+    assert result == {"page": "meeting", "shown": 30, "listed": False}
 
 
 def test_the_harness_sees_the_page_render(tmp_path: Path) -> None:
@@ -408,8 +410,8 @@ return { skin: document.documentElement.dataset.skin, counts: last.counts,
 
 
 def test_a_detail_page_asks_the_shell_for_back(tmp_path: Path) -> None:
-    # In a narrow window an item opened from Meetings is its own page; the shell shows Back
-    # (back: true) and calls goBack(), which returns to Meetings.
+    # A meeting is its own page, one of Meetings in the sidebar; the shell shows Back
+    # (back: true) and calls goBack(), which returns to where it was opened.
     result = run_page(
         tmp_path,
         MEETING
@@ -431,7 +433,7 @@ return { opened: { page: opened.page, back: opened.back }, went, page: S.page,
         search="?shell=native",
     )
     assert result == {
-        "opened": {"page": "history", "back": True},
+        "opened": {"page": "meetings", "back": True},
         "went": True,
         "page": "meetings",
         "back": False,
@@ -1492,7 +1494,7 @@ const cite = (line, item) => {
     result: { answer: "x", sources: [source("M1", line.id)], citations: [line] } };
   return click({ action: "cite-open", ref: line.ref });
 };
-const detail = () => nodes.page.querySelector('[data-region="detail"]').innerHTML;
+const lines = () => nodes.page.querySelector('[data-region="mt-lines"]').innerHTML;
 """
 
 
@@ -1508,20 +1510,23 @@ await H.advance(0);
 await cite({ ...said("L1", "M1", 12, 763, "Priya", "It goes live on Monday the tenth."), end: 769 },
   kept(12, { audio_path: "x.wav" }));
 await H.advance(0);
-const played = { page: S.page, sel: S.sel, at: nodes.player.currentTime, playing: S.playing,
-  started: nodes.player.started, html: detail() };
+const played = { page: S.page, shown: S.meeting.id, at: nodes.player.currentTime,
+  playing: S.playing, started: nodes.player.started, html: lines() };
 // A time in the transcript plays from there.
 await click({ action: "play-at", start: "770" });
 const later = nodes.player.currentTime;
-// Another item chosen in History is not marked.
-await click({ action: "select", id: "12" });
-return { ...played, later, after: detail() };
+// Opened from a list, it isn't marked.
+await openItem(12);
+await H.advance(0);
+return { ...played, later, after: lines() };
 """,
     )
-    assert result["page"] == "history" and result["sel"] == 12
+    assert result["page"] == "meeting" and result["shown"] == 12
     assert result["at"] == 763 and result["playing"] == 12 and result["started"] == 1
-    # The two segments of the line are one mark, and what she said next isn't in it.
-    assert '<mark class="at">It goes live on Monday the tenth.</mark> Lunch' in result["html"]
+    # Both segments of the line are marked, and what she said next isn't.
+    marked = re.findall(r'<mark class="at">(.*?)</mark>', result["html"])
+    assert "".join(marked) == "It goes live on Monday the tenth."
+    assert '<span data-line="3">Lunch is at one.</span>' in result["html"]
     assert 'data-action="play-at" data-start="763"' in result["html"]
     assert result["later"] == 770
     assert "<mark" not in result["after"]
@@ -1538,14 +1543,14 @@ go("meetings");
 await H.advance(0);
 await cite(said("L1", "M1", 12, 0, "You", "So when do we ship?"), kept(12));
 await H.advance(0);
-const silent = { html: detail(), started: nodes.player.started || 0 };
+const silent = { html: lines(), started: nodes.player.started || 0 };
 go("meetings");
 await H.advance(0);
 // Corrected by hand: found by its words, however its lines are broken.
 await cite(untimed("L2", "M1", 13, "text", "It goes live (at last)."),
   kept(13, { edited: true, text: "Hello.\\nIt goes\\nlive (at last). <b>" }));
 await H.advance(0);
-return { silent, text: detail(), started: nodes.player.started || 0,
+return { silent, text: lines(), started: nodes.player.started || 0,
   gone: markQuote("other words", "It goes live") };
 """,
     )

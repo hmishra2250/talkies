@@ -39,6 +39,7 @@ const ownWindow = nativeShell || nativeMac;
 
 // The dictation, note or meeting that is open beside the list or as a page of its own.
 function openThing() {
+  if (S.page === "meeting") return shownItem();
   if (S.page !== "history" || S.editing || S.multi.size > 1 || (narrow() && !S.reading)) return null;
   return S.hist.items.find((item) => item.id === S.sel) || null;
 }

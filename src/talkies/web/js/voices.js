@@ -141,6 +141,105 @@ function speakersCard(item) {
     ${again ? `<div class="acts">${again}</div>` : ""}</div>`;
 }
 
+/* ---------- "Who are these?": naming voices by ear, on a meeting's own page (meeting.js) ---------- */
+
+// The voices to name: those without one, and those named since the card came; or every voice.
+function wantsNames(item, { all = false } = {}) {
+  const segments = item.metadata?.segments || [];
+  if (item.mode !== "meeting" || item.edited || !segments.length || item.status === "failed") return null;
+  const voices = item.metadata.voices || {};
+  const rows = Object.entries(voices).map(([key, value]) => ({ key, ...value }));
+  if (!rows.length && all && segments.some((seg) => seg.speaker === "them")) rows.push({ key: "them", name: null });
+  if (all) return rows.length ? rows : null;
+  if (item.metadata.voices_status === "working" || !rows.some((row) => !row.name)) return null;
+  return rows.filter((row) => !row.name || S.meeting?.named?.has(row.key));
+}
+
+function whoAreThese(item) {
+  // "all": asked for from the menu; "none": not now, and not at each opening after that either.
+  const how = S.meeting.naming || (keptChoice("unnamed", []).includes(item.id) ? "none" : "");
+  const rows = how === "none" ? null : wantsNames(item, { all: how === "all" });
+  if (!rows) return "";
+  const { voices = {}, calendar, voice_hints: hints } = item.metadata;
+  const invitation = invitedNames(calendar, voices);
+  const names = [...invitation.invited, ...(S.people || []).map((person) => person.name).filter((name) => !invitation.invited.includes(name))];
+  const said = rows.map((row) => {
+    const label = row.key === "them" ? "Them" : speakerLabel({ speaker: item.metadata.file ? "" : row.key.split("-")[0], voice: row.key }, { ...voices, [row.key]: { ...row, name: "" } }) || `Speaker ${row.key.split("-").pop()}`;
+    const line = clearestLine(item, row.key);
+    const hear = item.audio_path && line ? `<button type="button" class="play" data-action="voice-hear" data-voice="${esc(row.key)}" data-focus="hear-${esc(row.key)}" aria-label="Hear ${esc(label)}">${svg("play")}</button>` : '<span class="play none"></span>';
+    const offer = voiceOffer(row.key, row, hints, invitation);
+    const hint = row.named_by === "voice" ? '<span class="hint">Recognised by voice</span>' : offer && !row.name ? offerButton("voice-accept", row.key, offer) : "";
+    const list = voiceNames("voice-names", row.key, hints, names);
+    return `<form class="who-row ${row.key === "them" ? "them" : voiceTint(row.key)}" data-form="voice" data-voice="${esc(row.key)}">${hear}<span class="who-said"><b class="who">${esc(label)}</b>${line ? `<q class="lit-in" data-quote="${esc(row.key)}">${esc(line.text)}</q>` : ""}</span><span class="who-name"><input class="field" name="name" data-input="voice-name" data-voice="${esc(row.key)}" value="${esc(row.name || "")}" placeholder="Name" list="${list.id}" maxlength="60" aria-label="Name for ${esc(label)}" autocomplete="off">${hint}${list.html}</span></form>`;
+  });
+  const several = rows.length > 1;
+  const foot = [
+    several && item.audio_path ? `<kbd>${mac() ? "↩" : "Enter"}</kbd> goes to the next and plays it.` : "",
+    Object.keys(voices).length > 1 ? "The same name twice makes them one person." : "",
+    invitation.invited.length ? `Invited: ${esc(invitation.invited.join(", "))}.` : "",
+  ].filter(Boolean).join(" ");
+  return `<section class="who-card" aria-label="Who are these?"><header><h3>${how === "all" ? "Speakers" : several ? "Who are these?" : "Who is this?"}</h3><button type="button" class="link" data-action="mt-names-done">${how === "all" ? "Done" : "Not now"}</button></header>${said.join("")}
+    <datalist id="voice-names">${names.map((name) => `<option value="${esc(name)}">`).join("")}</datalist>
+    ${foot ? `<p class="note">${foot}</p>` : ""}</section>`;
+}
+
+const SAMPLE_SECONDS = 6; // long enough to know somebody by, short enough to hear them all
+
+/* The line to know a voice by: 3 to 6 seconds of it with nobody else speaking, and enough words. A
+   longer one is cut at a word. */
+function clearestLine(item, voice) {
+  const segments = item.metadata?.segments || [];
+  const times = wordTimes.get(item.id)?.words || [];
+  let best = null;
+  let most = -Infinity;
+  segments.forEach((seg, i) => {
+    if (segmentVoice(seg) !== voice) return;
+    const length = seg.end - seg.start;
+    const words = seg.text.split(/\s+/).length;
+    const near = segments.slice(Math.max(0, i - 6), i + 7);
+    const alone = !near.some((other) => segmentVoice(other) !== voice && other.start < seg.end - 0.05 && other.end > seg.start + 0.05);
+    const score = (alone ? 0 : -6) - Math.max(0, 3 - length) - (length > SAMPLE_SECONDS ? 0.6 : 0) - Math.max(0, 6 - words) * 0.3 + Math.min(words, 14) * 0.02;
+    if (score > most) [best, most] = [{ start: seg.start, end: seg.end, text: seg.text, steps: times[i] || null }, score];
+  });
+  if (!best || best.end - best.start <= SAMPLE_SECONDS + 0.5) return best;
+  const words = best.text.split(/\s+/);
+  const starts = lineTimes(best) || words.map((_word, i) => best.start + ((best.end - best.start) * i) / words.length);
+  const count = Math.max(1, starts.filter((start) => start < best.start + SAMPLE_SECONDS).length - 1);
+  return { start: best.start, end: starts[count] - 0.05, text: `${words.slice(0, count).join(" ").replace(/[,;:]$/, "")}…` };
+}
+
+let voiceHeard = null; // whose line plays, for its button
+async function hearVoice(key) {
+  const item = shownItem();
+  const line = item && clearestLine(item, key);
+  if (!line || !item.audio_path) return;
+  if (S.playing === item.id && voiceHeard === key && sound.until !== null) {
+    stopAudio();
+    paintPlayer();
+    return;
+  }
+  voiceHeard = key;
+  await playPassage(item, line.start, line.end, { into: nodes.page.querySelector(`[data-quote="${key}"]`) });
+}
+
+function paintVoicesHeard() {
+  for (const button of nodes.page.querySelectorAll('[data-action="voice-hear"]')) {
+    const on = S.playing !== null && voiceHeard === button.dataset.voice;
+    setHtml(button, svg(on ? "pause" : "play"));
+  }
+}
+
+// Return in a name's field: on to the next voice without one, which is heard. Leaving the field
+// saves the name, as anywhere else.
+function nextVoice(form) {
+  const rows = [...nodes.page.querySelectorAll('.who-card [data-form="voice"]')];
+  const next = rows.slice(rows.indexOf(form) + 1).find((row) => !row.querySelector("input").value.trim());
+  if (!rows.includes(form) || !next) return false;
+  next.querySelector("input").focus();
+  hearVoice(next.dataset.voice);
+  return true;
+}
+
 // Names from the meeting's calendar invitation to offer (calendars.attendee_suggestions):
 // those no voice has yet, and, with one unnamed voice and one person left, that voice's.
 function invitedNames(calendar, voices) {
@@ -189,6 +288,7 @@ function voiceNames(shared, key, hints, names) {
 async function nameVoice(item, voice, name) {
   const current = voice === "them" ? "" : item.metadata?.voices?.[voice]?.name || "";
   if (name.trim() === current.trim()) return;
+  if (S.meeting) (S.meeting.named ||= new Set()).add(voice); // stays in the card until all are named
   try {
     const response = await sendJson(`/api/transcripts/${item.id}/voices`, "POST", { voice, name });
     if (response.item) replaceItem(response.item);

@@ -1415,14 +1415,25 @@ every measurement are in [meetings.md](meetings.md).
   against 36%, but took 1.58× the time (1.61× for a recording transcribed again), over the 1.5×
   allowed for it, so it stays off.
   Each meeting records which way it was transcribed (`channels`: `mixed` or `separate`).
+- **A meeting's page.** A past meeting opens across the window: its notes, its transcript and
+  your own notes as tabs (`1`, `2`, `3`), side by side when the window is wide. Click the title to
+  change it. `/` or Cmd+F (Ctrl+F on Linux) finds words in what was said. Esc goes back to where
+  you were.
+- **Listening to it.** Space plays and pauses, the arrows go 5 seconds back and forth, and the
+  speed (1 to 2×) stays as you left it, with **Skip silences** in the same menu. The word being
+  said is lit, in voice notes too, and the page follows until you scroll away. Click a word to
+  play from it. Above the transcript each voice has a lane with a bar wherever it spoke: click a
+  bar to go there, or a name to play that person alone. Recordings from before Talkies kept each
+  word's time, and transcripts you corrected, light the line instead.
 - **Who said what.** After a meeting, Talkies tells apart the people on the call by voice, on
   this computer, and labels their lines **Speaker 1**, **Speaker 2** and so on in History, the
   meeting's note and what Ask and write-ups hand to an assistant. It runs in the
   background after the meeting, and History says how far it has got ("Telling 5 voices apart…
-  40%"); one voice on the call stays "Them". Type a name for each in
-  the meeting's **Speakers** list in History (or `talkies speakers --name them-2=Priya`), and
-  every line, the note and the assistant's copy use it; giving two speakers the same name makes
-  them one person. **Tell apart again** keeps the names.
+  40%"); one voice on the call stays "Them". The meeting's page asks **Who are these?**, with a
+  few seconds of each voice to hear, a line it said and a field for its name (or
+  `talkies speakers --name them-2=Priya`): every line, the note and the assistant's copy use it,
+  and giving two speakers the same name makes them one person. **Name the speakers** in its
+  **More** menu changes a name later; **Tell the voices apart again** keeps the names.
 - **Recognised in later meetings.** People on the call you name are recognised by voice in later
   meetings: a clear match is named for you ("Recognised by voice"), a likely one is offered
   ("It's Priya"). This covers voices on the call; people in the room can be named but are not
@@ -1463,7 +1474,7 @@ every measurement are in [meetings.md](meetings.md).
   until you press Return.
 - **Chat about a meeting.** Each meeting has a chat of its own: on the Meetings page while it
   records (**Chat about this meeting**) and after it (**Chat about the last meeting**), and on the
-  meeting in History (**Chat about it**). Type a question and press Return, or press a starter
+  meeting's own page (**Chat about it**). Type a question and press Return, or press a starter
   (Catch me up, Suggest a reply, Explain terms, Decisions & actions, Draft follow-up). The chat
   remembers what you asked, during the call and afterwards: the meeting saved at the end keeps it.
   - **Who answers:** the model that writes up notes (Settings › Meetings › Write meeting notes with).

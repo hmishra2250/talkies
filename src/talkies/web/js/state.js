@@ -77,6 +77,7 @@ const S = {
   serviceSig: "",
   live: null,
   meetings: null,
+  olderMeetings: null, // where the next page of them starts, while there are more
   // Ask about your meetings: the question typed, and where asking it has got to ("" until asked,
   // "searching", "asking", "done", "error"), with the service's answer or refusal.
   askMtg: { question: "", phase: "", result: null, error: "" },
@@ -93,6 +94,8 @@ const S = {
   // what is typed kept across redraws, and the service's complaints by field.
   tpl: { open: false, editing: "", name: "", instructions: "", sections: "", error: "", fields: {} },
   writing: [],
+  meeting: null, // the past meeting on its own page (meeting.js): { id, item, from, tab, … }
+  returning: null, // where Back is taking the reader: { page, top, list, id }
   mtgShape: "",
   reading: false, // at phone width: History shows the selected item's page instead of the list
   arriving: "", // the page an item was opened from, on the way to History
@@ -149,7 +152,9 @@ function route() {
   // "live", the live panel's page, has no place in the sidebar; nor has "left", which opens
   // from Settings and Home and goes back to whichever it was, nor "todos", "day" and "year", which Home opens.
   const from = S.page;
-  S.page = NAV.some((n) => n[0] === key) || ["live", "left", "todos", "day", "year"].includes(key) ? key : "home";
+  const opened = key.match(/^meeting-(\d+)$/); // a past meeting's own page
+  S.page = opened ? "meeting" : NAV.some((n) => n[0] === key) || ["live", "left", "todos", "day", "year"].includes(key) ? key : "home";
+  if (opened) meetingAt(Number(opened[1]));
   S.editing = false;
   S.clearing = false;
   // An item opened from another page (Home's Recent, a meeting) opens as its own page when the
@@ -162,10 +167,13 @@ function route() {
     S.setupOpen = false;
   }
   delete root.dataset.side;
+  // What plays goes on only where its player is.
+  if (S.playing !== null && S.playing !== shownItem()?.id) stopAudio();
   renderNav();
-  document.title = S.page === "home" ? "Talkies" : `${pageLabel(S.page)}, Talkies`;
+  document.title = S.page === "home" ? "Talkies" : `${pageLabel(litPage())}, Talkies`;
   nodes.scroller.scrollTop = 0;
   mountPage();
+  returnToPlace();
   renderHeader();
   renderBanner(); // a call being on is said on every page but the Meetings page
   if (S.page === "settings") landOnSetting();
@@ -227,6 +235,8 @@ async function load(page, { fresh = false } = {}) {
       await Promise.all([loadLive(), loadNotesModel(), !S.meetings || fresh ? loadMeetings() : null]);
     } else if (page === "live") {
       await Promise.all([loadLive(), !S.meetings || fresh ? loadMeetings() : null]);
+    } else if (page === "meeting") {
+      await loadMeeting();
     } else if (page === "left") {
       await Promise.all([loadTrips(), S.settings ? null : loadSettings()]);
     } else if (page === "todos") {
@@ -247,10 +257,12 @@ async function load(page, { fresh = false } = {}) {
       await Promise.all([loadSettings(), loadSpeech(), loadTemplates(), loadFolders(), loadDestinations(), loadLeft(), S.settings?.calendar?.names ? loadCalendar() : null, loadUpdate()]);
     }
   } catch (error) {
+    if (page === "meeting" && S.meeting && !S.meeting.item) S.meeting.error = error.message;
     if (!S.offline) showToast(error.message, "error");
   }
   if (S.page === page) {
     updatePage();
+    returnToPlace({ last: true });
     renderHeader();
     if (page === "settings") {
       showUpdates();

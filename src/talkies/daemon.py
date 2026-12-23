@@ -7771,15 +7771,20 @@ class TalkiesService:
         return {"ok": True, "delivery": "clipboard", "chars": len(text)}
 
     def copy_transcript(self, transcript_id: int, what: str = "text") -> dict[str, Any]:
-        """Put a transcript, a meeting's written notes (``what="notes"``) or a dictation's shadow
-        version (``what="shadow"``) on the clipboard."""
+        """Put a transcript, a meeting's written notes (``what="notes"``), what the user noted
+        in it (``what="mine"``) or a dictation's shadow version (``what="shadow"``) on the
+        clipboard."""
 
         item = self.store.get(transcript_id)
-        if what == "notes":
+        if what in {"notes", "mine"}:
             metadata = json.loads(item["metadata_json"] or "{}") if item else {}
-            text = str(metadata.get("summary") or "").strip()
+            text = str(metadata.get("summary" if what == "notes" else "notes") or "").strip()
             if not text:
-                raise ValueError("This meeting has no notes written up")
+                raise ValueError(
+                    "This meeting has no notes written up"
+                    if what == "notes"
+                    else "You took no notes in this meeting"
+                )
         elif what == "shadow":
             metadata = json.loads(item["metadata_json"] or "{}") if item else {}
             record = metadata.get("shadow") if isinstance(metadata.get("shadow"), dict) else {}
@@ -9135,7 +9140,7 @@ class TalkiesService:
                 what = request.get("what")
                 return self.copy_transcript(
                     int(request["transcript_id"]),
-                    str(what) if what in {"notes", "shadow"} else "text",
+                    str(what) if what in {"notes", "mine", "shadow"} else "text",
                 )
             if command == "project_names":
                 return self.project_words.command(request)

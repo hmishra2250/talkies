@@ -63,7 +63,7 @@ function mountMeetings() {
   const focused = document.activeElement?.dataset?.input === "mtg-notes" ? document.activeElement : null;
   const asking = document.activeElement?.dataset?.input === "ask-meetings" ? document.activeElement : null;
   const top = `<div class="head"><p class="lead" data-region="mtg-cap"></p><span class="acts" data-region="mtg-acts"></span></div>`;
-  const past = `<div class="sh"><h2>Past meetings</h2></div><div data-region="mtg-past"></div>`;
+  const past = `<h2 class="sr-only">Past meetings</h2><div class="mtg-past" data-region="mtg-past"></div>`; // by day, as History is
   if (shape === "live") {
     nodes.page.innerHTML = `${top}
       <div class="mtg">

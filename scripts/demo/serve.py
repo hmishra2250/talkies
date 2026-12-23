@@ -14,6 +14,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -95,6 +96,15 @@ def _voice_over(
     return True
 
 
+def _words(text: str, start: float, end: float) -> list[float]:
+    """About when each word starts, longer words taking longer: what the speech model says of a
+    real recording."""
+
+    lengths = [len(word) + (6 if word[-1] in ".,?!" else 2) for word in text.split()]
+    each = (end - start - 0.1) / max(1, sum(lengths))
+    return [round(start + each * sum(lengths[:i]), 2) for i in range(len(lengths))]
+
+
 def _tone(target: Path, seconds: float) -> None:
     with wave.open(str(target), "wb") as sound:
         sound.setnchannels(1)
@@ -155,7 +165,10 @@ def fill(store, recordings: Path, *, big: int = 0) -> None:
     )
     for back, (title, text, seconds) in enumerate(data.NOTES):
         audio = recordings / f"note-{back}.wav"
-        if not _voice_over([("you", text)], audio, [(0, 0)]):
+        said = re.findall(r"[^.?!]+[.?!]+", text)
+        lines = [("you", one.strip()) for one in said]
+        times = [(i * seconds / len(said), (i + 1) * seconds / len(said)) for i in range(len(said))]
+        if not _voice_over(lines, audio, times):
             _tone(audio, seconds)
         store.save(
             mode="note",
@@ -163,9 +176,16 @@ def fill(store, recordings: Path, *, big: int = 0) -> None:
             raw_text=text,
             audio_path=audio,
             note_path=None,
-            metadata={"title": title, "model": "parakeet-tdt-0.6b-v3"},
+            metadata={
+                "title": title,
+                "model": "parakeet-tdt-0.6b-v3",
+                "segments": [
+                    {"start": a, "end": b, "text": words, "words": _words(words, a, b)}
+                    for (_who, words), (a, b) in zip(lines, times, strict=True)
+                ],
+            },
             status="saved",
-            duration_seconds=float(seconds),
+            duration_seconds=times[-1][1],
             app_name=None,
             created_at=data.when(now, 1 + back * 2.5, 18, 20 + back),
         )
@@ -185,11 +205,23 @@ def fill(store, recordings: Path, *, big: int = 0) -> None:
                 "end": end,
                 "text": words,
                 "speaker": "you" if who == "you" else "them",
+                "words": _words(words, start, end),
                 **({} if who == "you" else {"voice": who}),
             }
             for (who, words), (start, end) in zip(lines, seconds, strict=True)
         ]
-        voices = {voice: {"name": name, "seconds": 60} for voice, name in call["voices"].items()}
+        spoke = {
+            voice: sum(
+                end - start
+                for (who, _), (start, end) in zip(lines, seconds, strict=True)
+                if who == voice
+            )
+            for voice in call["voices"]
+        }
+        voices = {
+            voice: {"name": name or None, "seconds": round(spoke[voice], 1)}
+            for voice, name in call["voices"].items()
+        }
         metadata = {
             "segments": segments,
             "voices": voices,
@@ -197,6 +229,7 @@ def fill(store, recordings: Path, *, big: int = 0) -> None:
             "model": "parakeet-tdt-0.6b-v3",
             **({"title": call["title"]} if call["title"] else {}),
             **({"notes": call["notes"]} if call["notes"] else {}),
+            **({"voice_hints": call["hints"]} if call.get("hints") else {}),
             **(
                 {
                     "summary": call["summary"],

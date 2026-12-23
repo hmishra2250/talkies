@@ -3,6 +3,10 @@
 /* History: fix and reuse */
 
 function updateHistory() {
+  if (S.page === "meeting") {
+    updateMeeting(); // the item an action changed is on its own page
+    return;
+  }
   const list = region("list");
   const detail = region("detail");
   if (!list) return;
@@ -84,6 +88,7 @@ function updatePane({ flying = false } = {}) {
   const pane = top ? detail.querySelector(".det") : null;
   if (pane) pane.scrollTop = top;
   detail.dataset.shown = String(item?.id ?? "");
+  paintListening();
   if (item && S.playerFor === item.id) paintProgress({ moved: true }); // where it was left
   if (item) showMoment(detail, reading);
   if (flying) restTimer = window.setTimeout(() => fillPane(item), REST_MS);
@@ -95,7 +100,7 @@ function fillPane(item, chatting = null) {
   updateChat(chatting);
   loadAgain(item);
   if (item?.metadata?.voices_status === "working") watchVoices(item.id);
-  if (item) loadPeaks(item);
+  if (item && !longOne(item)) loadPeaks(item);
 }
 
 /* Going from item to item. The words are in the row already, so they are shown at once: only the
@@ -122,6 +127,16 @@ function showItem(id, { flying = false } = {}) {
   }
   markRows();
   updatePane({ flying });
+}
+
+// A row pressed. A meeting has a page of its own; Back returns to this row, chosen.
+function chooseRow(id) {
+  const item = S.hist.items.find((one) => one.id === id);
+  if (item?.mode !== "meeting") return showItem(id);
+  S.multi.clear();
+  S.sel = S.anchor = id;
+  showFound(item);
+  openMeeting(item, S.at?.id === id ? S.at : null);
 }
 
 const listRows = () => [...region("list").querySelectorAll('[data-action="select"]')];
@@ -215,7 +230,7 @@ let noteMarked = null; // a line of the notes is marked by hand, not in the pane
 function showMoment(detail, reading = false) {
   noteMarked?.classList.remove("at");
   noteMarked = null;
-  if (!S.at || S.at.id !== S.sel) return;
+  if (!S.at || S.at.id !== shownItem()?.id) return;
   let spot = detail.querySelector("mark.at");
   if (!spot && S.at.kind === "notes") {
     spot = [...detail.querySelectorAll(".summary li, .summary p, .summary h4")].find((line) => compact(line.textContent).includes(compact(S.at.quote))) || null;
@@ -407,7 +422,7 @@ function detailCard(item) {
   const renaming = titled && S.titleEdit?.id === item.id;
   const head = renaming
     ? `<form class="askq title-form" data-form="title"><input class="field" name="title" data-input="title-text" maxlength="120" value="${esc(S.titleEdit.text)}" aria-label="Title" placeholder="${esc(appName({ ...item, metadata: {} }))}" autocomplete="off" spellcheck="true"><button type="submit" class="btn pri">Save</button><button type="button" class="btn" data-action="title-cancel">Cancel</button></form>`
-    : `<div class="dh">${itemIcon(item)}<b>${esc(appName(item))}${titled ? ` <button type="button" class="link" data-action="title-edit">Rename</button>` : ""}</b><span>${esc(whenLong(item.created_at))}</span></div>`;
+    : `<div class="dh">${itemIcon(item)}<b>${esc(appName(item))}${item.mode === "meeting" ? ` <button type="button" class="link" data-action="open-item" data-id="${item.id}">Open</button>` : titled ? ` <button type="button" class="link" data-action="title-edit">Rename</button>` : ""}</b><span>${esc(whenLong(item.created_at))}</span></div>`;
   const card = (html) => `<div class="it-card"><div class="det">${head}${html}</div>${itemBar(item)}</div>`;
   const discarded = item.status === "cancelled" ? `<p class="why">Discarded: it no longer counts in your stats, and Ask and AI assistants leave it out. Restore brings it back.</p>${deleteCard(item)}` : "";
   const busy = S.busy.has(item.id);
@@ -462,7 +477,7 @@ function detailCard(item) {
   const at = S.at?.id === item.id ? S.at : null;
   const text = segments.length
     ? `<div class="lines">${transcriptLines(segments, item.metadata?.voices, { at: at?.kind === "said" ? at : null, play: Boolean(item.audio_path) })}</div>`
-    : `<div class="txt">${(at?.kind === "text" ? markQuote(item.text, at.quote) : body) || '<span class="dim">No speech</span>'}</div>`;
+    : `<div class="txt lit-in" data-said="${item.id}">${(at?.kind === "text" ? markQuote(item.text, at.quote) : body) || '<span class="dim">No speech</span>'}</div>`;
   if (segments.length) note = voicesNote(item) + speakersCard(item);
   return card(`${fileNote(item)}${summary}${mine}${summary || mine ? '<div class="sect">Transcript</div>' : ""}${text}${segments.length ? "" : pausesNote(item)}${inputsEnded(item)}${audioMissing(item)}${discarded}${callParts(item)}${note}${projectNote(item)}${learnedCard(item)}
     ${player(item)}${factsLine(item)}${item.metadata?.model_notice ? `<p class="why">${esc(item.metadata.model_notice)}.</p>` : ""}${compareCard(item)}${shadowCard(item)}
@@ -676,7 +691,7 @@ async function loadAppLearned(revision) {
     S.appLearnedLoading = false;
   }
   if (S.page === "dictionary") updateDictionary();
-  if (S.page === "history") updateHistory();
+  if (showsItem()) updateHistory();
 }
 
 function suggestionText(pair) {
@@ -707,7 +722,7 @@ async function answerAppLearned(index, add) {
   }
   if (add) showToast(`Added ${pair.written} to your dictionary`);
   if (S.page === "dictionary") updateDictionary();
-  if (S.page === "history") updateHistory();
+  if (showsItem()) updateHistory();
 }
 
 function learnedCard(item) {
@@ -734,6 +749,7 @@ function deleteCard(item) {
 
 function player(item) {
   if (!item.audio_path) return "";
+  if (longOne(item)) return listenPlayer(item);
   const peaks = S.peaks.get(item.id);
   const bars = (peaks || Array.from({ length: 56 }, () => 0.18))
     .map((v) => `<i style="height:${Math.max(8, Math.round(v * 100))}%"></i>`)

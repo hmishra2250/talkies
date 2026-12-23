@@ -144,7 +144,7 @@ async function changeProjects(payload, done) {
     showToast(error.message);
   }
   if (S.page === "dictionary") updateDictionary();
-  if (S.page === "history") updateHistory();
+  if (showsItem()) updateHistory();
   return changed;
 }
 

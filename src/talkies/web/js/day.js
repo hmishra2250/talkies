@@ -59,7 +59,7 @@ function dayWritten({ first, days } = S.day) {
   return days > 1 ? `${long(first)} to ${long(shiftDay(first, days - 1))}` : long(first, { weekday: "long" });
 }
 
-const clock = (iso) => new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+const dayTime = (iso) => new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 
 function mountDay() {
   nodes.page.innerHTML = '<div class="day-page"><div data-region="day-head"></div><div class="day-cols"><div data-region="day-items"></div><aside data-region="day-update" aria-label="Update to copy"></aside></div></div>';
@@ -93,7 +93,7 @@ function dayItems(day) {
     else if (!shown) out.push('<ol class="day-list">');
     shown = on;
     const into = item.kind === "said" ? item.app : item.kind === "note" ? "Voice note" : "Meeting";
-    out.push(`<li class="day-item" data-kind="${item.kind}"><span class="day-when">${into === item.app ? itemIcon({ mode: "dictation", app_name: item.app }) : itemIcon({ mode: item.kind === "note" ? "note" : "meeting" })}<time datetime="${esc(item.at)}">${esc(clock(item.at))}</time><span>${esc(into)}</span></span>${dayItem(item, day)}</li>`);
+    out.push(`<li class="day-item" data-kind="${item.kind}"><span class="day-when">${into === item.app ? itemIcon({ mode: "dictation", app_name: item.app }) : itemIcon({ mode: item.kind === "note" ? "note" : "meeting" })}<time datetime="${esc(item.at)}">${esc(dayTime(item.at))}</time><span>${esc(into)}</span></span>${dayItem(item, day)}</li>`);
   }
   const hidden = day.private ? `<p class="note">${fmt(day.private)} private ${plural(day.private, "item")} left out.</p>` : "";
   return `${out.join("")}</ol>${hidden}`;
@@ -112,7 +112,7 @@ function dayItem(item, day) {
   if (lines.length === 1) return `<div class="day-what">${dayLine(lines[0], day)}</div>`;
   const key = String(lines[0].id);
   const open = day.open.has(key);
-  const span = clock(item.at) === clock(item.until) ? "" : `, until ${clock(item.until)}`;
+  const span = dayTime(item.at) === dayTime(item.until) ? "" : `, until ${dayTime(item.until)}`;
   const more = `<span class="day-more">${svg("down")}${fmt(lines.length)} dictations${esc(span)}</span>`;
   const fold = (inside) => `<button type="button" class="day-open" data-action="day-fold" data-key="${key}" data-focus="day-fold-${key}" aria-expanded="${open}">${inside}</button>`;
   if (!open) return `<div class="day-what">${fold(`<span class="say one">${esc(lines[0].text)}</span>${more}`)}</div>`;

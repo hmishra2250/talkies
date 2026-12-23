@@ -5,14 +5,14 @@
 
 /* ---------- what is used, and where one has been: kept on this computer, without a title ---------- */
 
-const KEPT = "talkies.palette";
+const PALETTE_KEPT = "talkies.palette";
 const PLACES = 8;
 let kept = null; // { used: { id: [times, when last] }, places: [page or recording's id, newest first] }
 
 function palKept() {
   if (kept) return kept;
   try {
-    const read = JSON.parse(window.localStorage?.getItem(KEPT) || "{}");
+    const read = JSON.parse(window.localStorage?.getItem(PALETTE_KEPT) || "{}");
     kept = { used: read.used || {}, places: Array.isArray(read.places) ? read.places : [] };
   } catch {
     kept = { used: {}, places: [] };
@@ -22,7 +22,7 @@ function palKept() {
 
 function saveKept() {
   try {
-    window.localStorage?.setItem(KEPT, JSON.stringify(kept));
+    window.localStorage?.setItem(PALETTE_KEPT, JSON.stringify(kept));
   } catch {
     /* nowhere to keep it: it is known until the window closes */
   }

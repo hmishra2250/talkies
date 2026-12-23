@@ -119,6 +119,65 @@ PRIYA, LEO, MAYA, INES, TOMAS = (
 
 MEETINGS = [
     {
+        "title": "",
+        "app": "Google Meet",
+        "days": 0.2,
+        "hour": 9,
+        "folder": None,
+        "voices": {"them-1": "", "them-2": "", "them-3": ""},
+        "hints": {
+            "them-1": {
+                "offer": {"name": INES, "why": "introduced themselves"},
+                "names": [INES],
+            },
+            "them-2": {"names": [LEO, MAYA]},
+        },
+        "notes": "- colours: ask again after the test\n- two weeks for the first version",
+        "summary": "",
+        "lines": [
+            (
+                "them-1",
+                "Good morning. This is Ines, and I have the new onboarding screens with me.",
+            ),
+            (
+                "you",
+                "Lovely. Before we look at them, what did you want to find out with this version?",
+            ),
+            (
+                "them-1",
+                "Mostly whether people understand that nothing leaves their computer. In the last test, four out of five asked us about it before they pressed anything.",
+            ),
+            (
+                "them-2",
+                "I was in two of those tests. One person had her hand on the lid of the laptop the whole time.",
+            ),
+            ("you", "Then that has to be the first thing they see."),
+            ("them-3", "Can I say something about the colours?"),
+            ("you", "Of course."),
+            (
+                "them-3",
+                "The blue on the second screen is hard to read for me, and I don't think I'm the only one. Could we have the same dark green as on the first screen?",
+            ),
+            (
+                "them-1",
+                "Yes, that's easy. I only used the blue because the picture behind it was dark, and the picture is gone now.",
+            ),
+            (
+                "them-2",
+                "How long would the first version take? I'd like to tell the support team something real.",
+            ),
+            ("them-1", "Two weeks if we leave out the animation. Three with it."),
+            ("you", "Then two weeks, without. We can add it when people miss it."),
+            ("them-2", "Nobody has ever missed an animation."),
+            ("them-1", "I'd like that on a cup, please."),
+            (
+                "you",
+                "Good. Ines, you change the green, and we test it again on Tuesday with five new people.",
+            ),
+            ("them-3", "I'll find the five people. I still have a list from last time."),
+        ],
+    },
+    {
         "title": "Pilot review with Priya",
         "app": "Google Meet",
         "days": 1,
