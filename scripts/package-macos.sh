@@ -128,6 +128,8 @@ find "$BUILD/python/bin" -name "*-config" -delete
 rm -f "$BUILD/python/lib/libpython$PY_VERSION.dylib" "$site/config-$PY_VERSION-darwin"/libpython*
 rm -rf "$site/pydoc_data"
 trim_site_packages "$site/site-packages"
+MACOSX_DEPLOYMENT_TARGET="$MIN_MACOS" stub_gpl_encoders "$site/site-packages"
+"$PY" -I -B scripts/licences.py "$site/site-packages" "$BUILD/THIRD-PARTY-LICENCES.txt"
 # Which build this is (talkies.build(), `talkies --version`).
 printf '%s\n' "$BUILD_ID" > "$site/site-packages/talkies/BUILD"
 
@@ -142,52 +144,13 @@ assemble_bundled_app(
 )
 ' "$APP" "$PYBIN" "$VERSION" "$MIN_MACOS" "$BUILD_ID" "$BUILD_NUMBER"
 mv "$BUILD/python" "$APP/$PYREL"
+mv "$BUILD/THIRD-PARTY-LICENCES.txt" "$APP/Contents/Resources/"
 PY="$APP/$PYBIN"
 
-step "Talkies Window.app, Talkies Notifications.app, talkies-systap, talkies-calendar and talkies-ocr, in Contents/Helpers"
-"$PY" -I -B -c '
-import sys
-from pathlib import Path
-from talkies.macos_window import build_into
-build_into(Path(sys.argv[1]))
-' "$APP/Contents/Helpers/Talkies Window.app"
+step "The window, notifications, meeting audio, calendar and screen reading, in Contents/Helpers"
 # Signed with the app, so Talkies never runs a copy in the data folder that the user's other
 # processes could replace (macos_notify.app_path).
-"$PY" -I -B -c '
-import sys
-from pathlib import Path
-from talkies.macos_notify import build_into
-build_into(Path(sys.argv[1]))
-' "$APP/Contents/Helpers/Talkies Notifications.app"
-mkdir -p "$BUILD/systap"
-cp src/talkies/native/systap.swift "$BUILD/systap/systap.swift"
-"$PY" -I -B -c '
-import subprocess, sys
-from pathlib import Path
-from talkies.systap import compile_command
-subprocess.run(compile_command("swiftc", Path(sys.argv[1]), Path(sys.argv[2]),
-                               target=f"arm64-apple-macos{sys.argv[3]}"), check=True)
-' "$BUILD/systap/systap.swift" "$APP/Contents/Helpers/talkies-systap" "$MIN_MACOS"
-# Screen reading for name spelling (ocr.py), used only once the user turns it on.
-cp src/talkies/native/ocr.swift "$BUILD/systap/ocr.swift"
-# The calendar reader (EventKit), for meeting names and briefs; signed with the app's
-# entitlements below, calendars included.
-mkdir -p "$BUILD/calendar"
-cp src/talkies/native/calendar.swift "$BUILD/calendar/calendar.swift"
-"$PY" -I -B -c '
-import subprocess, sys
-from pathlib import Path
-from talkies.systap import compile_command
-subprocess.run(compile_command("swiftc", Path(sys.argv[1]), Path(sys.argv[2]),
-                               target=f"arm64-apple-macos{sys.argv[3]}"), check=True)
-' "$BUILD/calendar/calendar.swift" "$APP/Contents/Helpers/talkies-calendar" "$MIN_MACOS"
-"$PY" -I -B -c '
-import subprocess, sys
-from pathlib import Path
-from talkies.systap import compile_command
-subprocess.run(compile_command("swiftc", Path(sys.argv[1]), Path(sys.argv[2]),
-                               target=f"arm64-apple-macos{sys.argv[3]}"), check=True)
-' "$BUILD/systap/ocr.swift" "$APP/Contents/Helpers/talkies-ocr" "$MIN_MACOS"
+"$PY" -I -B scripts/build-mac-helpers.py "$APP/Contents/Helpers" "$MIN_MACOS"
 
 step "ffmpeg"
 if [[ -n "$FFMPEG" ]]; then

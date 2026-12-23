@@ -137,9 +137,10 @@ def test_a_developer_id_build_keeps_library_validation() -> None:
 
 
 def test_the_bundle_carries_the_calendar_reader_and_may_read_calendars() -> None:
-    script = (Path(__file__).parents[1] / "scripts/package-macos.sh").read_text()
-    assert '"$APP/Contents/Helpers/talkies-calendar"' in script
-    assert "native/calendar.swift" in script
+    scripts = Path(__file__).parents[1] / "scripts"
+    script = (scripts / "package-macos.sh").read_text()
+    assert 'scripts/build-mac-helpers.py "$APP/Contents/Helpers"' in script
+    assert '"talkies-calendar": "calendar"' in (scripts / "build-mac-helpers.py").read_text()
     assert "<key>com.apple.security.personal-information.calendars</key><true/>" in script
 
 

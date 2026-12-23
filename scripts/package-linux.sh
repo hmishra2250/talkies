@@ -36,7 +36,7 @@ PROFILE=/etc/apparmor.d/talkies-window
   echo "package-linux.sh builds an amd64 .deb: run it on x86_64 Linux" >&2
   exit 1
 }
-for tool in uv dpkg-deb; do
+for tool in uv dpkg-deb cc; do
   command -v "$tool" >/dev/null || { echo "package-linux.sh needs $tool" >&2; exit 1; }
 done
 OFFLINE=(--offline)
@@ -117,6 +117,7 @@ printf '%s\n' "$VERSION" > "$SITE/talkies/BUILD"
 # shellcheck source=scripts/trim-site-packages.sh
 source "$REPO/scripts/trim-site-packages.sh"
 trim_site_packages "$SITE"
+stub_gpl_encoders "$SITE"
 # The python executable has the interpreter linked in; nothing loads the shared copy (32 MB).
 # The dependencies' own commands go too: Talkies runs as /usr/bin/talkies.
 rm -f "$STAGED/lib/libpython$PY_VERSION.so"* "$STAGED/lib/libpython3.so" \
@@ -205,7 +206,7 @@ Path(desktop).write_text(desktop_entry_text([command]), encoding="utf-8")
 EOF
 cp "$SITE/talkies/assets/icon.svg" "$ROOT/usr/share/icons/hicolor/scalable/apps/$DESKTOP_ID.svg"
 cp LICENSE "$ROOT/usr/share/doc/talkies/copyright"
-cp "$BUILD/installed.txt" "$ROOT/usr/share/doc/talkies/python-packages.txt"
+"$PY" -I -B scripts/licences.py "$SITE" "$ROOT/usr/share/doc/talkies/THIRD-PARTY-LICENCES.txt"
 
 # -- AppArmor: user namespaces for the window's launcher only (as Ubuntu does for Epiphany)
 cat > "$ROOT$PROFILE" <<EOF
