@@ -49,6 +49,9 @@ QUICK = 0.8
 # Pressed late: this long after the first word for the next cue began, with a pause of at least
 # PAUSE before that word and none (under FLUENT) after it.
 LATE = 0.5
+SOON = 0.4  # or a moment early, over the last word
+BREATH = 0.25  # the shortest quiet a press beside it is taken to
+OUT = 0.45  # how far out the model's word times are at a pause
 PAUSE = 0.35
 FLUENT = 0.2
 # Without word times. How far from the key the recording may be cut, and the least quiet to cut in.
@@ -350,6 +353,44 @@ def _lasts(word: str) -> float:
     return min(0.9, 0.12 + 0.065 * len(_plain(word)))
 
 
+def _ends(word: str) -> bool:
+    return word.rstrip("\"'”’)").endswith((".", "?", "!", "…"))
+
+
+def pause_at(pauses: Sequence[tuple[float, float]], at: float) -> tuple[float, float] | None:
+    """The quiet a press belongs to: the one it was made in; else the nearest that ended up to
+    LATE before it (the next thing was begun, then the key pressed), or begins up to SOON after
+    it (pressed over the last word)."""
+
+    near = None
+    for start, end in pauses:
+        if start <= at <= end:
+            return start, end
+        away = at - end if at > end else start - at
+        within = LATE if at > end else SOON
+        if end - start >= BREATH and away <= within and (near is None or away < near[0]):
+            near = (away, start, end)
+    return near[1:] if near else None
+
+
+def across(words: Sequence[str], starts: Sequence[float], pause: tuple[float, float]) -> int:
+    """The first word after a pause. The model's times are up to 0.4 s out there: it has a word
+    begin in the quiet before it. So each word close by goes to the side it is nearer to, and
+    a sentence rather ends at the pause than next to it."""
+
+    start, end = pause
+    first = next((n for n, at in enumerate(starts) if at >= start - OUT), len(starts))
+    last = next((n for n, at in enumerate(starts) if at >= end + OUT), len(starts))
+
+    def wrong(index: int) -> float:
+        before = sum(max(0.0, at - start) for at in starts[first:index])
+        after = sum(max(0.0, end - at) for at in starts[index:last])
+        stop = words[index - 1] if index else ""
+        return before + after - (0.15 if _ends(stop) else 0.1 if stop.endswith(",") else 0.0)
+
+    return min(range(first, last + 1), key=wrong)
+
+
 def edge(words: Sequence[str], starts: Sequence[float], cut: Cut) -> int:
     """The first word of the next cue. The word being said as the key went down is the last of the
     one before. Pressed a moment late, with the first word already begun after a pause, that word
@@ -357,7 +398,8 @@ def edge(words: Sequence[str], starts: Sequence[float], cut: Cut) -> int:
 
     def pause(index: int) -> float:
         before = starts[index - 1]
-        return starts[index] - min(starts[index], before + _lasts(words[index - 1]))
+        gap = starts[index] - min(starts[index], before + _lasts(words[index - 1]))
+        return gap + (FLUENT if _ends(words[index - 1]) else 0.0)
 
     after = next((n for n, start in enumerate(starts) if start >= cut.first), len(starts))
     if not 0 < after < len(starts) or pause(after) >= FLUENT:
@@ -373,10 +415,13 @@ def edge(words: Sequence[str], starts: Sequence[float], cut: Cut) -> int:
 
 
 def by_words(
-    text: str, segments: Sequence[Any], cuts: Sequence[Cut]
+    text: str,
+    segments: Sequence[Any],
+    cuts: Sequence[Cut],
+    pauses: Sequence[tuple[float, float]] = (),
 ) -> list[tuple[int, str, float | None, float | None]] | None:
     """``text`` cut between its words: (cue, words, from, to) for each stretch, in the order said.
-    None when it isn't known when each was said."""
+    ``pauses`` are where the recording is quiet. None when it isn't known when each was said."""
 
     words: list[str] = []
     starts: list[float] = []
@@ -402,6 +447,8 @@ def by_words(
         spoken = [found for one in cut.said if (found := _said_at(heard_words, starts, one)) >= 0]
         if spoken:
             first, then = spoken[0], spoken[-1] + 1
+        elif (quiet := pause_at(pauses, cut.first)) is not None:
+            first = then = across(heard_words, starts, quiet)
         else:
             first = then = edge(heard_words, starts, cut)
         at_least = edges[-1][1] if edges else 0
@@ -460,19 +507,24 @@ def by_sound(
     return out
 
 
+def pauses_of(levels: Any, frame: float) -> list[tuple[float, float]]:
+    """Where it is quiet for QUIET or more, before the first sound and after the last included."""
+
+    runs = _loud(levels, frame, QUIET)
+    edges = [0.0, *(time for run in runs for time in run), len(levels) * frame]
+    pairs = zip(edges[::2], edges[1::2], strict=True)
+    return [(start, end) for start, end in pairs if end - start >= QUIET]
+
+
 def quiet_near(levels: Any, frame: float, at: float) -> float:
     """Where to cut for a key pressed ``at``: in the quiet it was pressed in, else in the nearest
     within REACH, else at the quietest moment there."""
 
     import numpy as np
 
-    loud = _loud(levels, frame, QUIET)
     whole = len(levels) * frame
-    edges = [0.0, *(time for run in loud for time in run), whole]
     best = None
-    for start, end in zip(edges[::2], edges[1::2], strict=True):
-        if end - start < QUIET:
-            continue
+    for start, end in pauses_of(levels, frame):
         margin = min(0.1, (end - start) / 2)
         spot = min(max(at, start + margin), end - margin)
         if abs(spot - at) <= REACH and (best is None or abs(spot - at) < abs(best - at)):
@@ -531,7 +583,7 @@ def _without_times(metadata: dict[str, Any]) -> dict[str, Any]:
 def parted(
     raw: str,
     segments: Sequence[Any],
-    path: Path,
+    path: Path | None,
     engine: Any,
     names: Sequence[str],
     cuts: Sequence[Cut],
@@ -540,9 +592,10 @@ def parted(
     apart without a risk to them."""
 
     try:
-        found = by_words(raw, segments, cuts)
+        sound = heard.tail(path, None) if path is not None else None
+        pauses = pauses_of(heard.levels(*sound[:2]), heard.FRAME) if sound is not None else []
+        found = by_words(raw, segments, cuts, pauses)
         if found is None:
-            sound = heard.tail(path, None)
             if sound is None or sound[1] != chunks.SAMPLE_RATE:
                 return None
             mono, rate, _seconds = sound
@@ -552,7 +605,7 @@ def parted(
                     {"text": one[2], "end": one[1], "words": one[3] if len(one) > 3 else None}
                     for one in timed(mono)
                 ]
-                found = by_words(raw, again, cuts)
+                found = by_words(raw, again, cuts, pauses)
             if found is None:
                 found = by_sound(mono, rate, engine, cuts)
             if sum(len(one[1].split()) for one in found) < ENOUGH * len(raw.split()):

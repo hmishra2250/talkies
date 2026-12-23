@@ -556,6 +556,47 @@ The pill mentions it once, after your fifth hands-free dictation into a chat app
 turns it on. On Linux Talkies can hear the keys but not keep one from the app, so there is no such
 key there: say "press enter".
 
+### Cue words
+
+For something with parts, such as a brief for a coding agent, a mode can have a short list to speak
+through. No mode has one to begin with. On the **Modes** page, copy a mode (or change one of yours)
+and choose a list under **Cue words**, or type your own between commas: up to six, each of up to 24
+characters.
+
+| List | Cue words |
+| --- | --- |
+| For an agent | Goal, What I see, Leave alone, Done when |
+| A bug | What I did, What happened, What I expected |
+| An update | Done, Next, Stuck |
+
+Dictate hands-free in that mode, and the pill shows the first cue and, dimmer, the next. Talk about
+the first, then go on: **Tab** on a Mac, or say "next" by itself, with a pause before and after it.
+**Shift+Tab** goes back one; what you say then is added to what is there. Press Tab twice to skip
+one. What you said is pasted with each cue as a heading over its own words, in the list's order.
+Cues you said nothing for are left out, and if you used only one there are no headings.
+
+```
+## Goal
+Fix the login page so that it keeps people signed in.
+
+## Leave alone
+The tests and the menu.
+```
+
+Headings are Markdown in terminals, code editors and assistants, and a plain line (`Goal:`) in chat,
+mail and other apps. A terminal program that isn't known to hold line breaks gets it all on one line.
+
+Your words are parted by when you pressed the key, at the pause you pressed it in or next to, and
+never by a model. If you go on without a pause, press between two words. Cleanup, your dictionary
+and the mode's rewrite work on each part by itself. A Whisper model doesn't say when each word was
+said, so the recording is cut in that pause and each piece is transcribed again, which takes longer
+at the end; should words be missing afterwards, the whole is pasted without headings.
+
+While cues are shown Tab doesn't reach the app you are in. As with Return above, Talkies takes it
+only hands-free, not while the dictation is paused, and not within 2 seconds of another key you
+typed there. On Linux Talkies can't keep a key from the app: say "next", or give `talkies cue` and
+`talkies cue back` shortcuts in your desktop's keyboard settings.
+
 ### When coding agents wait for you
 
 Claude Code, Codex and Cursor can tell Talkies when they stop and need you, through a hook you add
@@ -960,7 +1001,7 @@ your default.
 
 Each mode's card shows one sentence before and after, cleaned by the same code as your dictations.
 A model's part isn't shown there. To make a mode of your own, copy one and change its name, apps,
-shortcut, cleanup level, any one switch, or its rewrite: an instruction for the model under [Edit
+shortcut, cleanup level, any one switch, its [cue words](#cue-words), or its rewrite: an instruction for the model under [Edit
 text with](#who-edits-text), of up to 4,000 characters, with its line breaks kept. Keep it short
 all the same: a model on your computer may miss rules in a long one, and has 4 seconds before your
 words are pasted as the mode cleaned them (`transform_timeout_seconds`). Claude Code and Codex
@@ -999,6 +1040,7 @@ Your own modes, and where the built-in ones apply, are in `config.toml`, one lin
 [modes]
 "Exact" = { kinds = ["code"] }
 "Client email" = { level = "polished", apps = ["Mail"], key = "Control+Alt+e", instruction = "Write this as a short email" }
+"Agent brief" = { cues = ["Goal", "What I see", "Leave alone", "Done when"] }
 ```
 
 An instruction over 4,000 characters there is never cut, since half of one can ask for something
@@ -2535,6 +2577,7 @@ talkies note            # start/stop a voice note; save Markdown + audio (Ctrl+S
 talkies meeting         # start/stop mic + default speaker capture
 talkies pause           # pause a meeting, voice note or hands-free dictation: nothing is captured
 talkies resume          # go on recording it
+talkies cue             # hands-free in a mode with cue words: the next one (talkies cue back: the one before)
 talkies context         # paste the meeting so far into the focused app (--copy, --print)
 talkies ask claude      # open Claude (or chatgpt) with the meeting and a request (--preset)
 talkies chat "question" # ask the meeting's chat (--meeting ID, --preset, --show, --clear, --yes)

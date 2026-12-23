@@ -460,6 +460,7 @@ talkies start | stop    # start dictation; stop, transcribe, and paste
 talkies cancel          # stop without pasting; keep the transcript in history
 talkies pause | resume  # pause a meeting, voice note or hands-free dictation, and go on
 talkies mode NAME       # dictate next in a mode, such as Exact (no name lists them)
+talkies cue [back]      # hands-free in a mode with cue words: the next one, or the one before
 talkies undo            # paste the most recent cancelled dictation
 talkies note            # start/stop a voice note
 talkies meeting         # start/stop a meeting (microphone + speakers)

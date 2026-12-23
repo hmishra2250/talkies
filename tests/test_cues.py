@@ -12,6 +12,7 @@ import numpy as np
 import pytest
 from test_macos import drain_all
 from test_service import service
+from test_web_app import NODE, run_page
 
 from talkies import cues, heard, macos, modes, transforms
 from talkies.cues import Cut, Move
@@ -57,6 +58,52 @@ def test_pressed_in_the_pauses_each_line_is_its_cues() -> None:
 def test_the_word_being_said_ends_a_part_and_one_begun_after_a_pause_begins_it(at) -> None:
     # From the middle of "page." to just after "It" was begun.
     assert cut(LINES[:2], (at, 1)) == [(0, "Fix the login page."), (1, "It hangs on Safari.")]
+
+
+# Synthetic speech as Parakeet timed it: after a pause a word has begun up to 0.4 s too early, and
+# before one the last word up to 0.3 s too late. (the pauses in the sound, the words and times)
+HEARD = [
+    (
+        [(2.99, 3.88), (6.3, 7.2), (8.9, 9.79)],
+        "Fix@0.00 the@0.32 login@0.48 page@0.88 so@1.20 that@1.36 it@1.52 keeps@1.68 people@2.16 "
+        "signed@2.48 in.@3.04 It@3.52 hangs@3.84 on@4.16 Safari@4.48 after@5.20 the@5.44 "
+        "second@5.60 click.@6.08 Leave@6.96 the@7.36 tests@7.60 and@7.92 the@8.08 menu@8.24 "
+        "alone.@8.72 It@9.52 is@9.76 done@9.92 when@10.24 all@10.48 of@10.64 them@10.88 "
+        "pass.@11.20",
+    ),
+    (
+        [(2.96, 3.39), (5.72, 6.2), (7.88, 8.3)],
+        "Fix@0.00 the@0.32 login@0.48 page@0.88 so@1.20 that@1.36 it@1.52 keeps@1.68 people@2.16 "
+        "signed@2.40 in.@2.80 It@3.20 hangs@3.36 on@3.68 Safari@4.00 after@4.72 the@4.96 "
+        "second@5.12 click.@5.52 Leave@6.08 the@6.40 tests@6.64 and@6.88 the@7.04 menu@7.20 "
+        "alone.@7.52 It@8.16 is@8.32 done@8.48 when@8.80 all@8.96 of@9.12 them@9.36 pass.@9.68",
+    ),
+]
+
+
+@pytest.mark.parametrize(("pauses", "timed"), HEARD)
+@pytest.mark.parametrize("off", [-0.35, -0.1, 0.05, "middle", "end", 0.2, 0.4])
+def test_a_press_in_a_pause_or_beside_it_cuts_at_the_pause_whatever_the_models_times(
+    pauses, timed, off
+) -> None:
+    words, times = zip(*(one.split("@") for one in timed.split()), strict=True)
+    lines = [{"text": " ".join(words), "end": 12.0, "words": [float(at) for at in times]}]
+
+    def press(start: float, end: float) -> float:
+        if off == "middle":
+            return (start + end) / 2
+        if off == "end":
+            return end
+        return start + off if off < 0.1 else end + off
+
+    cuts = cues.settled([Move(press(*one), n) for n, one in enumerate(pauses, 1)])
+    found = cues.by_words(lines[0]["text"], lines, cuts, pauses)
+    assert [one[1] for one in found] == [
+        "Fix the login page so that it keeps people signed in.",
+        "It hangs on Safari after the second click.",
+        "Leave the tests and the menu alone.",
+        "It is done when all of them pass.",
+    ]
 
 
 def test_in_the_middle_of_talk_without_a_pause_the_key_alone_says_where() -> None:
@@ -515,3 +562,78 @@ def test_a_mode_keeps_its_cues_and_a_wrong_line_is_told_of() -> None:
     assert modes.from_table("Brief", {"cues": "one"}).cues == ()
     assert "cue words" in modes.trouble("Brief", {"cues": "one"})
     assert not any(mode.cues for mode in modes.BUILT_IN.values())
+
+
+# ---- the window --------------------------------------------------------------------------------
+
+BRIEF = """
+const mode = (name, extra = {}) => ({
+  name, built_in: false, level: "standard", instruction: "", language: "", writes: "", key: "",
+  kinds: [], apps: [], switches: {}, base: {}, own: {}, cues: [], levels: [], ...extra,
+});
+const brief = mode("Brief", { cues: ["Goal", "Done when"] });
+const view = (modes) => ({
+  ok: true, default: "Everyday", next: "", kinds: [], languages: [], modes,
+  cue_lists: [{ name: "An update", cues: ["Done", "Next", "Stuck"] }],
+});
+"""
+
+
+@pytest.mark.skipif(NODE is None, reason="needs node")
+def test_the_keys_are_listed_only_when_a_mode_has_cues(tmp_path) -> None:
+    result = run_page(
+        tmp_path,
+        BRIEF
+        + """
+const names = () => appKeys("Fn").flatMap(([, rows]) => rows.map(([name]) => name));
+S.modes = view([mode("Everyday")]);
+const without = names();
+S.modes = view([mode("Everyday"), brief]);
+return { without, cued: names().filter((name) => !without.includes(name)) };
+""",
+        search="?skin=mac&shell=mac",
+    )
+    assert result["cued"] == ["Next cue", "Back one cue"]
+
+
+@pytest.mark.skipif(NODE is None, reason="needs node")
+def test_cue_words_are_chosen_typed_copied_and_come_back_with_a_removed_mode(tmp_path) -> None:
+    result = run_page(
+        tmp_path,
+        BRIEF
+        + """
+const sent = [];
+S.modes = view([mode("Everyday", { built_in: true }), brief]);
+H.routes["/api/modes"] = ({ body }) => {
+  sent.push(body);
+  return view([mode("Everyday", { built_in: true })]);
+};
+const row = modeCuesRow(brief, S.modes);
+S.modeOpen = "Brief";
+await setModeText("cues", "Goal, Done when");
+const unchanged = sent.length;
+S.modeOpen = "";
+await removeMode("Brief");
+await takeBack("undo");
+return { row, unchanged, back: sent.at(-1), about: modeAbout(brief) };
+""",
+    )
+    assert 'value="Goal, Done when"' in result["row"] and "Your own" in result["row"]
+    assert '<option value="Done, Next, Stuck">An update</option>' in result["row"]
+    assert result["unchanged"] == 0
+    assert result["back"]["fields"]["cues"] == ["Goal", "Done when"]
+    assert result["about"].endswith("with cues for Goal and Done when")
+
+
+@pytest.mark.skipif(NODE is None, reason="needs node")
+def test_in_a_list_headings_read_as_words_and_none_is_marked_as_a_correction(tmp_path) -> None:
+    result = run_page(
+        tmp_path,
+        """
+const text = "## Goal\\nFix the login.\\n\\n## Done when\\nIt stays.";
+const item = { text, raw_text: "um fix the login it stays", metadata: { cues: { names: [] } } };
+return { line: inLine(text), fixes: fixesIn(item), plain: inLine("Issue #4 is\\nopen") };
+""",
+    )
+    assert result["line"] == "Goal: Fix the login. Done when: It stays."
+    assert result["fixes"] is None and result["plain"] == "Issue #4 is open"

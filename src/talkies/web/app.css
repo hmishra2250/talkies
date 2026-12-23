@@ -2480,3 +2480,9 @@ html[data-skin="gnome"] .due-set .chip { border-radius: 16px; }
 html[data-skin="gnome"] .due-in { font-size: 13px; }
 @media (prefers-reduced-motion: reduce) { .due-set { animation: none; } }
 @media (prefers-color-scheme: dark) { html[data-skin="gnome"] .ic i { color: var(--ink1); } }
+
+/* ---- Modes: cue words, typed or chosen from a list ------------------------------------------- */
+
+.mode-cues { display: flex; gap: 8px; align-items: center; }
+.mode-cues .field { flex: 1; min-width: 0; }
+.mode-cues .pop { flex: none; }

@@ -315,7 +315,7 @@ function lookFor(query) {
 
 function histRow(item, { selectable = false, stop = false, dated = !selectable } = {}) {
   const failed = item.status === "failed";
-  const text = failed ? recoveryTitle(item) : compact(item.said || item.text) || "No speech";
+  const text = failed ? recoveryTitle(item) : inLine(item.said || item.text) || "No speech";
   // A word the dictionary corrected is underlined here as in the pane.
   const diff = !failed && item.raw_text && !item.metadata?.source && !rewritten(item) ? fixesIn(item) : null;
   const begins = diff && diff.pairs.length ? diff.html : esc(text);
@@ -580,6 +580,7 @@ function audioMissing(item) {
 // The words that differ from what was heard. ``said``: the text without what was copied while
 // talking, whose numbers in the sentence are no corrections either (while_talking.py).
 function fixesIn(item) {
+  if (item.metadata?.cues) return null; // under headings, in the list's order: other words than were heard
   const diff = wordDiff(item.raw_text, item.said || item.text);
   if (!diff || !item.said) return diff;
   const numbers = String.raw`(?:\[\d\][^\s<]*\s?)+`;

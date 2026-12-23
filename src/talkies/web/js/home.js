@@ -380,7 +380,7 @@ function homeRecent() {
     return `<div class="sh"><h2>Last dictations</h2></div><div class="grp teach"><p>What you dictate is kept here, to copy or correct. Click into any text field, hold ${esc(talkKey())} and talk.</p></div>`;
   }
   const rows = said.map((item, i) => {
-    const text = compact(item.text);
+    const text = inLine(item.text);
     const day = dayLabel(item.created_at);
     const when = day === "Today" ? timeLabel(item.created_at) : day === "Yesterday" ? `yesterday at ${timeLabel(item.created_at)}` : whenLong(item.created_at);
     const done = homeCopied === item.id;
