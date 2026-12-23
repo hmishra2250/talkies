@@ -55,12 +55,18 @@ the end of a recording once it is done; `begin()` is for callers that must not w
 keys, the time limit, call detection, the pill's Cancel, and the socket, whose loop has the next
 request to read.
 
+Making a meeting private and sending it somewhere take turns on `_privacy_lock`, which a send holds
+while its request goes out: up to 20 seconds on a network that has gone away. Nothing the talk key
+or a paste waits for may take it. A recording's row is written under `_saving_lock` instead
+(`_put_in_history()`), which "private" takes too, inside the other, and no send ever holds.
+
 Model loading uses faster-whisper in offline mode after download. After
 `transcription.model_idle_timeout_seconds` seconds of idle time the model's memory is given back
 (`release_idle_model()`): a new, unloaded transcriber takes its place under both locks, and the old
 one is closed after it, so a key pressed meanwhile starts recording at once. The daemon never replaces
 or restarts its own process for this: it is the one listening for the talk key. Closing happens on a
-thread of its own, since the thread that calls it also answers commands.
+thread of its own (`_close_apart()`), as it does for a model that another has replaced: the caller may
+hold a lock the key waits for, or be the thread that answers commands.
 
 Where MLX runs the model (Apple silicon), closing it returns nearly all of its memory. Elsewhere it
 runs in a child process (`engine_process.py`), which ends with it: CUDA keeps half of its memory for
