@@ -478,9 +478,29 @@ def test_looked_over_each_cue_is_a_block(dictate) -> None:
     assert [cues.title(one.title) for one in found] == [GOAL, SEE, DONE]
     assert [(one.start, one.end) for one in found][1] == (3.0, 6.0)
     view = dictate.service.look.view(row["id"])
-    assert [one["title"] for one in view["blocks"]] == [GOAL, SEE, DONE]
+    starts = [view["sentences"][number] for number in view["blocks"]]
+    assert [one["text"][: one["title"]] for one in starts] == [GOAL, SEE, DONE]
     # Changed by hand since: as any other text.
     assert cues.in_blocks("Something else.", kept, None)[0].text == "Something else."
+
+
+def test_a_part_keeps_its_heading_when_its_first_sentence_is_left_out(dictate) -> None:
+    lines = spoken((0.0, "Fix the login page. It is slow."), (4.0, "It hangs on Safari."))
+    _text, row, _kept = dictate(lines, (3.4, 1))
+    look = dictate.service.look
+    view = look.view(row["id"])
+    assert [one["text"] for one in view["sentences"]] == [
+        f"{GOAL}\nFix the login page.",
+        "It is slow.",
+        f"{SEE}\nIt hangs on Safari.",
+    ]
+    done = look.paste(
+        {"transcript_id": row["id"], "stamp": view["stamp"], "order": [[1], [2]], "copy": True}
+    )
+    assert done["ok"]
+    assert dictate.service.injector.value == (
+        f"## {GOAL}\nIt is slow.\n\n## {SEE}\nIt hangs on Safari."
+    )
 
 
 # ---- the key and the pill ------------------------------------------------------------------------

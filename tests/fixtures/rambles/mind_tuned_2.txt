@@ -1,0 +1,47 @@
+### webhooks for customers
+Customers want to know when an order changes. «I think we poll their server every minute.» Each customer sets their own address on the settings page. We sign the message so they know it's from us. Polling is silly actually, we're the ones who know. We call them, the moment it happens. If their server doesn't answer, try again for a day.
+
+### settings file
+I want the settings in one file. «Make it YAML.» Comments have to survive when the app writes it. Put it in the home folder under dot config. Hmm, I've been bitten by YAML before, with the Norway thing. TOML then. And if the file is broken say which line.
+
+### avatar
+When somebody has no picture show something nicer than the grey head. «Use their initials on a coloured circle.» The colour comes from the name so that it's always the same. On second thought, initials are odd for people with one name. A pattern made from the name, like the ones on GitHub. Keep them round.
+
+### refactor
+The orders file is two thousand lines. «Split it into one file per class.» Don't change what anything does. Run the tests after every move. Wait, one file per class gives us forty files. Let's split it by what it's for, reading, writing and the money part. Three files. Keep the old import working for now.
+
+### car
+The car needs new tyres before the winter. «I'll take it to the garage on Main Street.» Ask what the brakes look like as well. They wanted four hundred last time, didn't they. No, I'll go to Peter's instead, he's honest. It has to be ready by Friday.
+
+### charts on the home page
+On the home page show the last thirty days. «A pie chart for the countries.» The line for the sales on top, big. Below it the three products that sell best. Actually nobody can read a pie chart with nine countries. A plain list with bars. And let me pick another month.
+
+### passwords
+People forget their password all the time. «Let them log in with a code by text message.» The code works for ten minutes. Three wrong codes and it's over for an hour. Text messages cost us six cents each and half of our people are abroad. So by email, not by text. Same rules for the code.
+
+### garden wall
+The wall at the back is leaning. «We take it down and build a new one.» It can't be higher than two metres. Ask the neighbours first. I spoke to Jan, he says it can be saved with two supports. So we don't take it down. Two supports, and we paint it in spring.
+
+### agent and the branch
+Start a new branch for this. «Call it fix slash login.» First look at how the session is made. Then write a test that fails. Sorry, not fix slash login, there is one already. Call it login two. Commit every step on its own, and don't push.
+
+### column widths
+The table on the orders page jumps around when it loads. «Give every column a fixed width.» The numbers go to the right, the text to the left. Long names get three dots. Well, fixed widths are ugly on a big screen. Give the name what's left and fix only the others. And the header stays when you scroll.
+
+### trial
+New customers get a free trial. «Fourteen days.» No credit card. We send one mail in the middle and one the day before it ends. I was reading about this, and most people decide in the first week, so seven days is enough. When it ends their data stays for a month.
+
+### feature list
+What's in the first version. Import, search, and export. «Sharing as well.» It has to work without a network. No accounts. If there are no accounts then there's no sharing, is there. Leave sharing for the second version. Import has to take the old format too.
+
+### no change, a prompt
+Look at the function that sends the mail. It should send once and not twice. Don't use a global. If the queue is empty return early, don't wait. The log line should say who and when, not what. Then run the tests. Not all of them, only the mail ones. If more than two fail, stop and tell me.
+
+### no change, a comparison
+There are two ways to do this. The first is faster but it uses more memory. The second is slower and simple. We have enough memory, so I don't mind that. What I can't have is a wrong number. Try both and measure. Don't tell me which one you like better, tell me what you measured.
+
+### no change, a meeting
+We met at ten. Priya said the release is on the twelfth. I said it would be too early for the app, and she agreed that the app comes later. The website doesn't need to wait. Tom will write the notes. Nobody had read the plan, not even me. Next time we send it two days before.
+
+### no change, shopping for a bike
+I need a bike for the way to work. It's six kilometres and there's one hill. Not a racing bike, I'm too old for that. Lights that are built in, and a rack. It doesn't have to be new. The shop at the station has two, and they're open until seven. I'll go there tomorrow after work.

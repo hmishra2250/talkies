@@ -850,11 +850,23 @@ def in_blocks(
             found = []
             under = split(text, headings) or []
             for one, title, rest in zip(parts, headings, under, strict=True):
-                body = f"{title}\n{rest}"
-                start, end = one.get("start"), one.get("end")
-                found.append(blocks.Block(body, title, rest, (), start, end))
+                inside = [piece for block in blocks.split(rest) for piece in block.sentences]
+                first = f"{title}\n{inside[0].text if inside else ''}".rstrip()
+                pieces = [blocks.Sentence(first, len(title), one.get("start")), *inside[1:]]
+                pieces[-1] = replace(pieces[-1], end=one.get("end"))
+                found.append(blocks.Block(f"{title}\n{rest}", title, rest, tuple(pieces)))
             return found
     return blocks.split(text, segments)
+
+
+def sentence_shown(piece: blocks.Sentence, metadata: dict[str, Any]) -> tuple[str, int]:
+    """A sentence to look over as it is drawn, and how many of its letters are a title: a cue's
+    heading without its marks."""
+
+    if not metadata.get("cues") or not piece.text[piece.title :].startswith("\n"):
+        return piece.text, piece.title
+    head = title(piece.text[: piece.title])
+    return head + piece.text[piece.title :], len(head)
 
 
 def title(heading_line: str) -> str:

@@ -187,7 +187,7 @@ from .llm import (
     cli_provider,
 )
 from .llm.cli import find_cli
-from .look_over import LookOver
+from .look_over import LookOver, used
 from .media import Speakers
 from .meetings import ASK_FIRST, NAMED, MeetingEvent, MeetingSignal, MeetingWatcher
 from .misspelled import Dictated
@@ -8026,8 +8026,9 @@ class TalkiesService:
 
     def copy_transcript(self, transcript_id: int, what: str = "text") -> dict[str, Any]:
         """Put a transcript, a meeting's written notes (``what="notes"``), what the user noted
-        in it (``what="mine"``), a dictation's shadow version (``what="shadow"``) or a voice
-        note's shape (``what="shape:list"``) on the clipboard."""
+        in it (``what="mine"``), a dictation's shadow version (``what="shadow"``), the version left
+        after looking it over (``what="looked"``) or a voice note's shape (``what="shape:list"``)
+        on the clipboard."""
 
         item = self.store.get(transcript_id)
         if what in {"notes", "mine"}:
@@ -8047,6 +8048,8 @@ class TalkiesService:
             text = record.get("text") if isinstance(record.get("text"), str) else ""
             if not text.strip():
                 raise ValueError("This dictation has no shadow version")
+        elif what == "looked":
+            text = used(item)
         elif what.startswith("shape:"):
             text = shapes.text_of(item, what.removeprefix("shape:"))
         else:
@@ -9502,7 +9505,8 @@ class TalkiesService:
                 return self.copy_transcript(
                     int(request["transcript_id"]),
                     str(what)
-                    if what in {"notes", "mine", "shadow"} or str(what).startswith("shape:")
+                    if what in {"notes", "mine", "shadow", "looked"}
+                    or str(what).startswith("shape:")
                     else "text",
                 )
             if command == "project_names":

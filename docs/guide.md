@@ -344,29 +344,42 @@ Why does [1] return null when [2] is set?
 Two minutes of thinking out loud come out as one long paragraph, with the asides and the changes of
 mind in it. After a hands-free dictation of a minute or more the pill offers **Look it over** beside
 Undo, for ten seconds. A card comes up over the app, which keeps its place, with what you said in
-blocks: one for each thing, its first words as its title, a few telling words in bold.
+blocks: one for each thing, its first words as its title.
 
 | Key | |
 | --- | --- |
 | ↑ ↓ | The block above or below |
 | X | Leaves it out, or puts it back |
+| D | Leaves out what you took back later |
+| K | Keeps both, where you changed your mind |
+| ← → | One sentence of the block: X then leaves out that sentence alone |
+| S | Begins a new block with that sentence |
+| J | Joins the block to the one above |
 | ⌥↑ ⌥↓ | Moves it |
-| J | Joins it to the block above |
 | Space | Plays it |
 | ⌘Z | Undoes the last of these |
 | Return | Puts what is left in place of what was pasted |
 | Esc | Leaves it as it is |
 
 - **Your words.** No model takes part: nothing is rewritten, added or summed up. History keeps the
-  whole dictation, whatever you leave out.
+  whole dictation, and the shorter version you used beside it.
+- **When you changed your mind**, the card shows both sentences as you said them: “let's use Redis
+  for that”, then “So no, not Redis, use Postgres.” D leaves out the first, wherever it stands, and
+  nothing else of its block; K keeps both. While something you took back is still in, Return stops
+  once and says so; Return again uses it as it is. Where Talkies isn't certain, it asks.
+- **It doesn't find every one.** On 17 made-up dictations it had not been tried on, it found 7 of 12
+  changes of mind and saw none where there was none; elsewhere it now and then asks about one that
+  wasn't (K). It goes by words such as “not Redis”, “make that five” and “scratch that”, and by what
+  you come back to; “my brother had one, and it never worked” passes it by. Read what matters
+  before you send it.
 - **Where a block begins.** Where you paused for long, said "next thing" or "another thing", or went
   on to something else. It isn't always right. On made-up rambles, with made-up pauses, it found
-  two of three changes of subject, and one block in six began where none was: J joins those.
-- **When you changed your mind**, a line says so (“Redis”, then “Postgres”) and leads to the block.
-  What to do about it is up to you. It finds the plain cases, not every one.
+  two of three changes of subject, and one block in six began where none was: J joins those, and S
+  splits what belongs apart.
+- **Esc loses nothing.** Opened again, the card is as you left it, for as long as Talkies runs.
 - **Where it was pasted already**, Talkies changes the text only where it can check that it is still
   there, just before the cursor. Otherwise, and always in a terminal, the new text is copied, and
-  the first is still there.
+  the first is still there. The card says which it will be, beside its button.
 - **Before anything is pasted.** For an agent in a terminal, have it wait: **Settings › Speech › Look
   over a long dictation › Always, before it's pasted** (`behavior.look_over = "always"`), or switch
   on **Look it over before it's pasted** in a mode of your own. Return then pastes into the app you

@@ -541,7 +541,7 @@ function detailCard(item) {
   if (segments.length) note = voicesNote(item) + speakersCard(item);
   if (shape) note = ""; // how what was said was made: it isn't shown
   const above = shape ? "" : `${summary}${mine}${summary || mine ? '<div class="sect">Transcript</div>' : ""}`;
-  return card(`${shapesRow(item)}${fileNote(item)}${above}${text}${shape ? "" : draftNote(item) + lookLine(item)}${segments.length ? "" : pausesNote(item)}${inputsEnded(item)}${audioMissing(item)}${discarded}${callParts(item)}${note}${projectNote(item)}${learnedCard(item)}
+  return card(`${shapesRow(item)}${fileNote(item)}${shape ? "" : lookUsed(item)}${above}${text}${shape ? "" : draftNote(item) + lookLine(item)}${segments.length ? "" : pausesNote(item)}${inputsEnded(item)}${audioMissing(item)}${discarded}${callParts(item)}${note}${projectNote(item)}${learnedCard(item)}
     ${player(item)}${factsLine(item)}${item.metadata?.model_notice ? `<p class="why">${esc(item.metadata.model_notice)}.</p>` : ""}${compareCard(item)}${shadowCard(item)}
     ${long ? sendShown(item) : ""}
     ${long ? goFurther(item, kept) : ""}`);

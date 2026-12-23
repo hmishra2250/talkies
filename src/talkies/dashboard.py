@@ -1609,7 +1609,8 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                 result = self.server.context.repaste(
                     transcript_id,
                     str(what)
-                    if what in {"notes", "mine", "shadow"} or str(what).startswith("shape:")
+                    if what in {"notes", "mine", "shadow", "looked"}
+                    or str(what).startswith("shape:")
                     else "text",
                 )
                 self._send_json({"ok": True, "result": result})
