@@ -56,7 +56,7 @@ async function loadHealth() {
 // notes not yet saved, or a form filled in and not yet added (a snippet's expansion with the
 // focus already on its button). Also asked by the native window before it quits.
 function hasUnsavedWork() {
-  if (S.editing || notesDraft || S.addingFiles) return true;
+  if (S.editing || S.drafts.size || notesDraft || S.addingFiles) return true;
   if (S.xform.text.trim() && S.xform.text.trim() !== savedInstruction(S.xform.app)) return true;
   if (S.tx.text.trim() && S.tx.text.trim() !== savedTransform(S.tx.editing)?.instruction) return true;
   if (S.tpl.open && (S.tpl.name.trim() || S.tpl.instructions.trim() || S.tpl.sections.trim())) return true;
@@ -169,7 +169,7 @@ async function loadHistory({ reset = false, append = false } = {}) {
   }
   if (!inSight().some((item) => item.id === S.sel)) {
     S.sel = inSight()[0]?.id ?? null;
-    S.editing = false;
+    leaveEditing();
   }
   showFound(S.hist.items.find((item) => item.id === S.sel));
 }

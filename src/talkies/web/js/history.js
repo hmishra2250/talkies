@@ -160,7 +160,7 @@ function showItem(id, { flying = false } = {}) {
   S.at = null;
   showFound(S.hist.items.find((item) => item.id === id));
   S.anchor = id;
-  S.editing = false;
+  leaveEditing();
   S.reading = narrow();
   S.backTo = "";
   stopAudio();
@@ -484,7 +484,7 @@ function detailCard(item) {
   const discarded = item.status === "cancelled" ? `${S.hist.filter === DISCARDED ? "" : '<p class="why">Discarded: it no longer counts in your stats, and Ask and AI assistants leave it out. Restore brings it back.</p>'}${deleteCard(item)}` : "";
   const busy = S.busy.has(item.id);
   if (S.editing) {
-    return card(`<textarea class="field" data-input="draft" aria-label="Transcript text">${esc(S.draft?.id === item.id ? S.draft.text : item.text)}</textarea>`);
+    return card(`<textarea class="field" data-input="draft" aria-label="Transcript text">${esc(draftOf(item) ?? item.text)}</textarea>`);
   }
   if (failed) {
     return card(`<div class="txt">${esc(recoveryTitle(item))}.</div>
@@ -541,7 +541,7 @@ function detailCard(item) {
   if (segments.length) note = voicesNote(item) + speakersCard(item);
   if (shape) note = ""; // how what was said was made: it isn't shown
   const above = shape ? "" : `${summary}${mine}${summary || mine ? '<div class="sect">Transcript</div>' : ""}`;
-  return card(`${shapesRow(item)}${fileNote(item)}${above}${text}${shape ? "" : lookLine(item)}${segments.length ? "" : pausesNote(item)}${inputsEnded(item)}${audioMissing(item)}${discarded}${callParts(item)}${note}${projectNote(item)}${learnedCard(item)}
+  return card(`${shapesRow(item)}${fileNote(item)}${above}${text}${shape ? "" : draftNote(item) + lookLine(item)}${segments.length ? "" : pausesNote(item)}${inputsEnded(item)}${audioMissing(item)}${discarded}${callParts(item)}${note}${projectNote(item)}${learnedCard(item)}
     ${player(item)}${factsLine(item)}${item.metadata?.model_notice ? `<p class="why">${esc(item.metadata.model_notice)}.</p>` : ""}${compareCard(item)}${shadowCard(item)}
     ${long ? sendShown(item) : ""}
     ${long ? goFurther(item, kept) : ""}`);

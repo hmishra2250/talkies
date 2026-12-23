@@ -239,14 +239,13 @@ async function onClick(event) {
       if (item) await copyItem(item, "shadow");
       break;
     case "edit":
-      S.editing = true;
+      startEditing(item);
       shaping.view = null; // what is corrected is what was said
-      S.draft = null;
       updateHistory();
       region("detail")?.querySelector("textarea")?.focus();
       break;
     case "edit-cancel":
-      S.editing = false;
+      stopEditing(item);
       updateHistory();
       focusRow();
       break;
@@ -720,7 +719,7 @@ function onInput(event) {
     return;
   } else if (kind === "draft") {
     // Redraws (crossing the phone width, a failed save) rebuild the textarea from this.
-    S.draft = { id: shownItem()?.id, text: event.target.value };
+    keepDraft(shownItem(), event.target.value);
   }
 }
 
@@ -1042,7 +1041,7 @@ function onKey(event) {
     if (item) saveEdit(item);
   } else if (event.key === "Escape") {
     event.preventDefault();
-    S.editing = false;
+    stopEditing(item);
     updateHistory();
     focusRow(); // and the keys go on from the item
   }

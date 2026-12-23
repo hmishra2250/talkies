@@ -181,7 +181,8 @@ function focusRow() {
 // The keys of the item shown, wherever on its page the focus is but in a field. Those that press a
 // button by themselves (Return, space) are the item's only where no other button has the focus.
 function itemKey(event) {
-  if (event.defaultPrevented || !onList() || itemMenu) return false;
+  // What is over the list has the keys: Backspace there must not discard what is behind it.
+  if (event.defaultPrevented || !onList() || itemMenu || SHEET.isOpen() || lookOpen()) return false;
   const at = event.target;
   if (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) {
     onItemMenu(event);

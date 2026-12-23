@@ -204,6 +204,21 @@ return { before, editing, after: detail().includes("<b>Acme weekly <button"),
     }
 
 
+def test_a_title_that_could_not_be_saved_can_be_saved_again(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        HISTORY
+        + """
+S.hist.items = [item(5, { mode: "meeting", app_name: "Zoom" })];
+S.titleEdit = { id: 5, text: "Acme weekly", saving: true };
+H.routes["/api/transcripts/5/title"] = () => { throw new Error("The disk is full"); };
+await saveTitle(5, "Acme weekly");
+return { text: S.titleEdit.text, saving: S.titleEdit.saving };
+""",
+    )
+    assert result == {"text": "Acme weekly", "saving": False}
+
+
 def test_shift_click_runs_from_the_last_item_clicked_and_mixed_folders_choose_nothing(
     tmp_path: Path,
 ) -> None:

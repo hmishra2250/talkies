@@ -482,35 +482,78 @@ return { narrowed: narrowed.includes("written text"), widened: widened.includes(
     assert result == {"narrowed": True, "widened": True, "fresh": True}
 
 
-def test_back_keeps_a_correction_that_is_not_saved(tmp_path: Path) -> None:
+def test_a_correction_left_unsaved_is_there_to_go_on_with(tmp_path: Path) -> None:
+    """Back, a page's key (⌘1, ⌘N, one chosen in ⌘K) or another item: the words typed so far were
+    gone without a word. They are kept until they are saved or cancelled."""
+
     result = run_page(
         tmp_path,
         CORRECTING
         + """
+const field = () => nodes.page.querySelector('[data-input="draft"]')?.value ?? null;
+const toast = () => H.posted.filter((one) => one.toast).at(-1)?.toast.text || "";
+const out = {};
 H.narrow = true;
 await click({ action: "select", id: "7" });
 await click({ action: "edit" });
 typeDraft("written text");
-const went = goBack();
-const kept = { went, editing: S.editing, reading: S.reading, unsaved: hasUnsavedWork(),
-  draft: nodes.page.querySelector('[data-input="draft"]').value === "written text",
-  toast: H.posted.at(-1)?.toast?.text || "" };
-// Unchanged, Back leaves as before.
+out.back = [goBack(), S.editing, S.reading, toast(), hasUnsavedWork()];
+H.narrow = false;
+await click({ action: "select", id: "7" });
+out.said = drawn().includes("it isn’t saved");
+await click({ action: "edit" });
+out.again = field();
+go("settings");
+await H.advance(0);
+go("history");
+await H.advance(0);
+S.sel = 7;
+await click({ action: "edit" });
+out.afterPage = field();
+await click({ action: "edit-cancel" });
+out.cancelled = [hasUnsavedWork(), drawn().includes("it isn’t saved")];
+await click({ action: "edit" });
+out.fresh = field();
+// Typed back to what it was: nothing to keep.
+typeDraft("written");
 typeDraft("heard text");
-const after = goBack();
-return { kept, after, editing: S.editing, reading: S.reading };
+out.same = [S.drafts.size, goBack()];
+return out;
 """,
         search="?shell=native",
     )
-    assert result["kept"] == {
-        "went": True,
-        "editing": True,
-        "reading": True,
-        "unsaved": True,
-        "draft": True,
-        "toast": "Save or cancel the correction first",
+    assert result == {
+        "back": [True, False, False, "Your correction is kept until you go on with it", True],
+        "said": True,
+        "again": "written text",
+        "afterPage": "written text",
+        "cancelled": [False, False],
+        "fresh": "heard text",
+        "same": [0, False],
     }
-    assert result["after"] is True and not result["editing"] and not result["reading"]
+
+
+def test_the_keys_belong_to_the_sheet_over_the_list(tmp_path: Path) -> None:
+    """Backspace with the sheet of shortcuts open discarded the dictation behind it."""
+
+    result = run_page(
+        tmp_path,
+        CORRECTING
+        + """
+const press = (key) => {
+  const target = { closest: () => null, matches: () => false, dataset: {} };
+  return itemKey({ key, target, preventDefault() {} });
+};
+await click({ action: "select", id: "7" });
+SHEET.show();
+const under = press("Backspace");
+await H.advance(0);
+const sent = H.requests.filter((one) => String(one.path || one.url || one).includes("/status")).length;
+SHEET.close();
+return { under, sent, open: SHEET.isOpen() };
+""",
+    )
+    assert result == {"under": False, "sent": 0, "open": False}
 
 
 def test_keys_and_apps_are_named_as_people_know_them(tmp_path: Path) -> None:

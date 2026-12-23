@@ -56,7 +56,7 @@ const S = {
   thrownOpen: false, // what was discarded, folded under a list, is unfolded
   more: false, // More, the sheet over the shown item's bar, is open
   editing: false,
-  draft: null, // { id, text }: the correction being typed, kept across redraws of its textarea
+  drafts: new Map(), // id: { from, text }: corrections being typed, kept until saved or cancelled
   learned: null, // dictionary suggestions from the last edit: { id, pairs }
   // Suggestions from fixes made where dictations were pasted (/api/learned), and how many the
   // service said it had when they were fetched.
@@ -156,6 +156,37 @@ function go(page) {
   }
 }
 
+/* A correction being typed. Its textarea is redrawn from it, and going to another page or another
+   item leaves it here, until it is saved or cancelled: Fix a word goes on with it. */
+const draftOf = (item) => S.drafts.get(item?.id)?.text ?? null;
+
+function keepDraft(item, text) {
+  if (!item) return;
+  const from = S.drafts.get(item.id)?.from ?? item.text;
+  if (text === from) S.drafts.delete(item.id);
+  else S.drafts.set(item.id, { from, text });
+}
+
+function startEditing(item) {
+  S.editing = true;
+  // Its text is another one by now, as after a new transcription: that is the one to correct.
+  if (S.drafts.has(item?.id) && S.drafts.get(item.id).from !== item.text) S.drafts.delete(item.id);
+}
+
+function stopEditing(item) {
+  S.editing = false;
+  S.drafts.delete(item?.id);
+}
+
+function leaveEditing() {
+  if (!S.editing) return;
+  S.editing = false;
+  if (S.drafts.size) showToast("Your correction is kept until you go on with it");
+}
+
+const draftNote = (item) =>
+  S.drafts.get(item.id)?.from === item.text ? '<p class="why">You began to correct this, and it isn’t saved. <button type="button" class="link" data-action="edit">Go on</button></p>' : "";
+
 function route() {
   const [key, pane] = window.location.hash.slice(1).split("/"); // settings/keys: one of its panes
   if (key === "settings" && pane) openPane(pane);
@@ -167,8 +198,8 @@ function route() {
   S.page = opened ? "meeting" : looked ? "history" : NAV.some((n) => n[0] === key) || key === "live" || OTHER_PAGES.includes(key) ? key : "home";
   if (opened) meetingAt(Number(opened[1]));
   if (looked) openLook(Number(looked[1]));
+  leaveEditing();
   useList(S.page);
-  S.editing = false;
   S.clearing = false;
   // An item opened from another page (Home's Recent, a meeting) opens as its own page when the
   // window is narrow; Back returns to where it was opened.

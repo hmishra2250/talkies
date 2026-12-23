@@ -61,18 +61,12 @@ function goBack() {
   }
   const item = reading();
   if (!item) return false;
-  // Leaving would drop a correction not yet saved, and neither shell can show the page's
-  // confirm(): it stays, with what was typed, until it is saved or cancelled.
-  if (S.editing && S.draft?.id === item.id && S.draft.text !== item.text) {
-    showToast("Save or cancel the correction first");
-    return true;
-  }
   if (S.backTo) {
     go(S.backTo);
     return true;
   }
   S.reading = false;
-  S.editing = false;
+  leaveEditing();
   updateHistory();
   renderHeader();
   return true;
@@ -139,7 +133,7 @@ async function saveEdit(item) {
     const said = didText(response.item, "Saved", "The text is as it was before your correction", { quiet: Boolean(response.item.note_error) });
     // Words fixed by hand that the dictionary could get right next time.
     S.learned = response.learned?.length ? { id: item.id, pairs: response.learned } : null;
-    S.editing = false;
+    stopEditing(item);
     S.insights.clear();
     // History has it; the Markdown note may not (a full disk, a read-only folder): say so.
     if (response.item.note_error) showToast(response.item.note_error, "error");

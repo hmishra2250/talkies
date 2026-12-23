@@ -49,7 +49,7 @@ function selectMany(id, range) {
   }
   S.newFolder = null;
   S.wiping = null;
-  S.editing = false;
+  leaveEditing();
   updateHistory();
 }
 
@@ -138,6 +138,7 @@ async function saveTitle(id, title) {
       again: () => putTitle(id, title, folder).then(() => ""),
     });
   } catch (error) {
+    if (S.titleEdit) S.titleEdit.saving = false; // the field stays, and can be saved again
     showToast(error.message, "error");
   }
   updatePage();

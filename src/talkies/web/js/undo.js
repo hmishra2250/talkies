@@ -198,7 +198,8 @@ function didSnippets(before, { said, undone }, options) {
   const after = snippetsNow();
   const step = (from, to) => async () => {
     const { set = {}, remove = [] } = listChange(from, to);
-    for (const [trigger, expansion] of [...Object.entries(set), ...remove.map((trigger) => [trigger, null])]) {
+    // Out before in: a trigger that differs in its capitals alone is the same one to the service.
+    for (const [trigger, expansion] of [...remove.map((trigger) => [trigger, null]), ...Object.entries(set)]) {
       const response = await sendJson("/api/snippets", "POST", { trigger, expansion });
       S.settings = response.settings || S.settings;
     }

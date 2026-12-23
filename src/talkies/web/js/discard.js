@@ -155,6 +155,7 @@ async function wipe() {
       if (S.hist.items.some((item) => item.id === id && !isGone(item))) await sendJson(`/api/transcripts/${id}/status`, "POST", { status: "cancelled" });
       const { left, message } = await sendJson(`/api/transcripts/${id}/delete`, "POST", {});
       gone += 1;
+      S.drafts.delete(id);
       if (left?.length) trouble = message;
     } catch (error) {
       trouble = error.message;

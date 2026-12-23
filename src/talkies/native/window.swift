@@ -422,8 +422,11 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
         // The palette (⌘K) opened or closed; or ⌘F, on a page whose search is in the toolbar.
         if let aside = body["aside"] as? Bool {
             self.aside = aside
-            if !aside, body["taken"] as? Bool != true { giveBack() }
-            lent = nil
+            // Kept while it is open: closed without choosing anything, the cursor goes back.
+            if !aside {
+                if body["taken"] as? Bool != true { giveBack() }
+                lent = nil
+            }
             return
         }
         if body["find"] as? Bool == true {
@@ -533,14 +536,20 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
     }
 
     private func focusSearch() {
-        guard let window = web.window, let top = window.contentView?.superview else { return }
+        guard let window = web.window else { return }
         func field(in view: NSView) -> NSTextField? {
             if let field = view as? NSTextField, field.isEditable, !field.isHidden { return field }
             for child in view.subviews { if let found = field(in: child) { return found } }
             return nil
         }
-        // The window's only text field of its own: every other is in the page.
-        if let search = field(in: top) { window.makeFirstResponder(search) }
+        // The window's only text field of its own: every other is in the page. In full screen
+        // macOS keeps the toolbar in a window beside it.
+        for near in [window] + (window.childWindows ?? []) + NSApp.windows.filter({ $0 !== window && $0.isVisible }) {
+            guard let top = near.contentView?.superview, let search = field(in: top) else { continue }
+            if near !== window { near.makeKey() }
+            near.makeFirstResponder(search)
+            return
+        }
     }
 
     // Back from an item opened as its own page in a narrow window.
@@ -963,6 +972,7 @@ struct SearchTool: View {
     let folded: Bool
     @State private var query = ""
     @State private var page = ""
+    @FocusState private var typing: Bool
 
     var body: some View {
         HStack(spacing: 7) {
@@ -979,9 +989,15 @@ struct SearchTool: View {
             )
             .textFieldStyle(.plain)
             .font(Typeface.font(12.5))
+            .focused($typing)
         }
         .padding(.horizontal, 12)
         .frame(width: folded ? 150 : 220, height: 30)
+        // The page filters by itself too ("Only from Tuesday"): the field says by what. Not while
+        // it is typed in, as the page's answer to one letter may come after the next.
+        .onChange(of: bridge.tools.value) { _, next in
+            if !typing { query = next }
+        }
         .onChange(of: bridge.page, initial: true) { _, next in
             if next != page {
                 page = next
