@@ -9,9 +9,10 @@ the pause falls between.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any
@@ -38,6 +39,7 @@ class Pauses:
     since: datetime | None = None  # when the pause under way began
     at: float = 0.0  # and how much had been recorded by then
     reminded: bool = False
+    over: bool = False  # the recording is being stopped: there is nothing left to pause
     # Held while a pause or a resume is carried out: two clicks are one after the other.
     changing: Any = field(default_factory=threading.Lock, repr=False, compare=False)
 
@@ -80,11 +82,14 @@ class Pauses:
         return JOIN_SECONDS * sum(1 for gap in self.gaps if gap["at"])
 
     def finish(self, started_at: datetime) -> float:
-        """The recording is being stopped, which ends a pause it was in: the seconds recorded."""
+        """The recording is being stopped, which ends a pause it was in: the seconds recorded.
+        A resume under way is let through first, as the recorder couldn't be stopped before."""
 
-        now = datetime.now().astimezone()
-        self.end(now)
-        return self.recorded(started_at, now)
+        with self.changing:
+            self.over = True
+            now = datetime.now().astimezone()
+            self.end(now)
+            return self.recorded(started_at, now)
 
 
 def spoken_length(seconds: float) -> str:
@@ -166,7 +171,7 @@ def pause(service: Any, publish: Callable[[dict[str, Any]], None]) -> dict[str, 
     """Stop capturing, and keep the recording open."""
 
     active = _pausable(service)
-    with active.pauses.changing:
+    with _in_turn(active):
         if active.pauses.since is None:
             at = _stop_capturing(service, active)
             active.pauses.begin(at)
@@ -188,7 +193,7 @@ def resume(
     """Go on recording. It stays paused when no microphone can be opened."""
 
     active = _pausable(service)
-    with active.pauses.changing:
+    with _in_turn(active):
         if active.pauses.since is not None:
             try:
                 _capture_again(service, active, notify)
@@ -234,6 +239,16 @@ def _pausable(service: Any) -> Any:
     if active.mode not in PAUSABLE:
         raise ValueError("Only a meeting or a voice note can be paused")
     return active
+
+
+@contextlib.contextmanager
+def _in_turn(active: Any) -> Iterator[None]:
+    """After the pause, resume or stop asked for before; nothing is done after a stop."""
+
+    with active.pauses.changing:
+        if active.pauses.over:
+            raise ValueError("Nothing is being recorded")
+        yield
 
 
 def _capture_again(service: Any, active: Any, notify: Callable[..., None]) -> None:

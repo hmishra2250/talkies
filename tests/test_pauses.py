@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import threading
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -336,6 +337,42 @@ def test_missing_sound_is_not_hidden_by_the_silence_between_the_parts(
     row = recording.store.recent(1)[0]
     kept = json.loads(row["metadata_json"]).get("audio_missing")
     assert (kept and kept["missing_seconds"]) == short
+
+
+def test_a_stop_as_it_resumes_waits_for_the_microphone_and_ends_the_clock_last(
+    recording, monkeypatch
+) -> None:
+    clock = recording.active.clock = Clock()
+    active, resume = recording.active, recording.recorder.resume
+    opening, on = threading.Event(), threading.Event()
+
+    def slow() -> None:
+        opening.set()
+        assert on.wait(60)
+        resume()
+
+    monkeypatch.setattr(recording.recorder, "resume", slow)
+    recording.handle({"command": "pause"})
+    resuming = threading.Thread(target=recording.handle, args=({"command": "resume"},))
+    resuming.start()
+    assert opening.wait(60)
+    stopping = threading.Thread(target=recording.handle, args=({"command": "stop"},))
+    stopping.start()
+    on.set()
+    resuming.join(60)
+    stopping.join(60)
+    assert recording.active is None and recording.recorder.process is None
+    assert clock.said == ["pause", "resume", "stop"]
+    assert len(active.pauses.gaps) == 1
+
+
+def test_a_pause_that_comes_after_the_stop_does_nothing(recording) -> None:
+    active = recording.active
+    active.pauses.finish(active.started_at)  # being stopped, and not yet over
+    for command in ("pause", "resume"):
+        answer = recording.handle({"command": command})
+        assert answer["ok"] is False and answer["error"] == "Nothing is being recorded"
+    assert recording.recorder.process is not None and not recording.recorder.paused
 
 
 def test_pausing_and_resuming_twice_is_harmless(recording) -> None:
