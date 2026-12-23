@@ -166,14 +166,17 @@ and an [MCP server](docs/mcp.md) for Claude Desktop, Claude Code and other assis
 
 ## Install
 
-[Download the desktop source kit](https://github.com/hmishra2250/talkies/releases/download/v0.1.0-preview.2/Talkies-desktop-source-aa07f918d.tar.gz) for macOS or Linux. Extract the folder and read **START-HERE.md** for setup, permissions and dependencies. The scripts below also work from a Git checkout.
+Talkies is free and open source (MIT). Install it from a clone of this repository, with the one
+command for [macOS](#macos) or [Linux](#linux-ubuntu-2404-or-debian-13-and-newer-gnome) below.
+Speech models download separately. You can also build a standalone macOS disk image or Linux package.
 
-For the CLI, [download the Python preview](https://github.com/hmishra2250/talkies/releases/tag/v0.1.0-preview.2) with pinned dependency versions, installation instructions and checksums. Preview 2 fixes a Wayland input issue after the helper restarts. Speech models download separately. You can also build a standalone macOS disk image or Linux package from source.
+The [last published preview](https://github.com/hmishra2250/talkies/releases/tag/v0.1.0-preview.2)
+is older than this page: it has no import from other apps, no modes and no `talkies update`.
 
 | | From source | Self-contained package |
 | --- | --- | --- |
 | **macOS 14+** | `./scripts/install-macos.sh` | `scripts/package-macos.sh` builds `Talkies-<build>-arm64.dmg` (macOS 14.2+, Apple silicon) |
-| **Ubuntu / Debian (GNOME)** | `./install.sh` | `scripts/package-linux.sh` builds `talkies_<build>_amd64.deb` |
+| **Ubuntu 24.04+ / Debian 13+ (GNOME)** | `./install.sh` | `scripts/package-linux.sh` builds `talkies_<build>_amd64.deb` |
 
 `<build>` is the version and the commit it was built from, such as `0.1.0+412.g1a2b3c4d5`
 (`scripts/build-id.sh`), so each build installs over the one before. `talkies --version` says
@@ -197,7 +200,7 @@ key), **Accessibility** (pasting, and keeping fn and Esc to Talkies while you di
 **Microphone** (on your first recording). The talk key works a couple of seconds after you allow
 the first two; if it doesn't, run `talkies restart`. Details: [macOS guide](docs/guide.md#macos).
 
-### Linux (Ubuntu or Debian, GNOME)
+### Linux (Ubuntu 24.04 or Debian 13 and newer, GNOME)
 
 ```bash
 git clone https://github.com/hmishra2250/talkies.git && cd talkies && ./install.sh
@@ -236,7 +239,7 @@ Neither bundles the speech model: it downloads on first run. See
    (Parakeet v3 is about 2.5 GB on Apple Silicon and 670 MB on Linux), permissions, microphone,
    talk key and a first try. Every step can be skipped.
 2. **Click into any text field, hold the talk key and speak.** On a Mac the key is **fn**; on
-   Linux, **Right Ctrl** (change it under **Settings → Hotkey** or the Shortcuts page). Let go and
+   Linux, **Right Ctrl** (change it under **Settings → Keys** or the Shortcuts page). Let go and
    the text is pasted.
 3. **Hands-free:** **fn+Space** on a Mac, or double-tap the key on Linux; press the key again to
    finish. On a Mac, **Esc** cancels (`talkies cancel` anywhere); the transcript is kept in

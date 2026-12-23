@@ -265,3 +265,32 @@ def test_the_deb_leaves_out_of_its_import_check_only_what_needs_a_mac() -> None:
 def test_the_install_scripts_parse() -> None:
     for name in ("install.sh", "build-id.sh", "package-linux.sh", "package-macos.sh"):
         subprocess.run(["bash", "-n", str(SCRIPTS / name)], check=True)
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="install.sh is for Linux")
+@pytest.mark.parametrize("offered", ["1.1.7-1", "1.5.0-1"])
+def test_an_older_ubuntu_is_turned_away_before_sudo(tmp_path, offered) -> None:
+    """Ubuntu 22.04 was asked for a password and given twenty packages first."""
+
+    versions = f"case $2 in python3) v=3.12.3;; *) v={offered};; esac"
+    commands = {
+        "dpkg-query": "exit 1",  # nothing is installed yet
+        "apt-cache": f'{versions}; echo "  Candidate: $v"',
+        "dpkg": '[ "$2" != "$4" ] && printf "%s\\n%s\\n" "$2" "$4" | sort -VC',  # only "lt"
+        "apt-get": "exit 1",
+        "sudo": f"touch {tmp_path / 'asked'}; exit 1",  # and so ends the script
+    }
+    for name, body in commands.items():
+        (tmp_path / name).write_text(f"#!/bin/sh\n{body}\n")
+        (tmp_path / name).chmod(0o755)
+    done = subprocess.run(
+        ["bash", str(SCRIPTS / "install.sh")],
+        env={"PATH": f"{tmp_path}:/usr/bin:/bin", "HOME": str(tmp_path)},
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert done.returncode != 0
+    old = offered.startswith("1.1")
+    assert ("Nothing was installed" in done.stderr) == old
+    assert (tmp_path / "asked").exists() != old

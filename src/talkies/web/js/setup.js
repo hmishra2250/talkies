@@ -231,7 +231,10 @@ function downloadLeft(model) {
 
 function viewModel() {
   const model = modelState(S.service || {});
-  const why = `<p class="p">This is the part that turns speech into text. It’s downloaded once, then it runs on ${where()} without the internet.</p>`;
+  const languages = /parakeet/i.test(model.name)
+    ? " It knows English and 24 other European languages. For Hindi, also mixed with English, choose Hindi in Settings › Language after setup."
+    : "";
+  const why = `<p class="p">This is the part that turns speech into text. It’s downloaded once, then it runs on ${where()} without the internet.${languages}</p>`;
   let html = "";
   if (model.state === "ready") {
     html = `${why}<p class="state ok">${svg("check")}${esc(model.name)} is on ${where()}.</p>`;

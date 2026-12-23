@@ -21,7 +21,7 @@ function speechRows(speech, service, loaded) {
       ? /^qwen3-asr/i.test(speech.in_use || speech.model || "") // the model at work, if one is
         ? "Qwen3-ASR hears which language you speak"
         : !speech.in_use || /^(auto|parakeet)/i.test(speech.in_use)
-          ? "Parakeet v3 hears which of its 25 languages you speak"
+          ? "Parakeet v3 hears which of its 25 European languages you speak. For Hindi, or Hindi mixed with English, choose Hindi"
           : "Whisper hears which language you speak"
       : speech.language
         ? "The language you dictate in"

@@ -72,6 +72,17 @@ if [[ ${#missing_packages[@]} -gt 0 ]]; then
     printf 'sudo is required to install missing system packages.\n' >&2
     exit 1
   fi
+  # Said before sudo asks for a password and other packages are installed for nothing.
+  for package in "${!MINIMUM_VERSIONS[@]}"; do
+    candidate="$(apt-cache policy "$package" 2>/dev/null | sed -n 's/^ *Candidate: //p')"
+    if [[ -n "$candidate" && "$candidate" != "(none)" ]] &&
+      dpkg --compare-versions "$candidate" lt "${MINIMUM_VERSIONS[$package]}"; then
+      printf 'Talkies needs %s %s or newer, and this system offers %s.\n' \
+        "$package" "${MINIMUM_VERSIONS[$package]}" "$candidate" >&2
+      printf 'It runs on Ubuntu 24.04 or Debian 13, or newer. Nothing was installed.\n' >&2
+      exit 1
+    fi
+  done
   printf 'Installing required Ubuntu/Debian packages: %s\n' "${missing_packages[*]}"
   sudo apt-get update
   sudo apt-get install -y "${missing_packages[@]}"

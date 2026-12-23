@@ -503,7 +503,8 @@ def _kind(word: str) -> str | None:
 _RESTATED = re.compile(r"(?:[^.,!?;।॥\n]|[.,](?=\w)|(?<=[ap]\.m)\.(?=\s+[a-z]))+", re.IGNORECASE)
 # Punctuation said aloud ends them as well; it isn't written as such yet.
 _SAID_MARK = re.compile(
-    r"\s+(?:comma|period|full stop|question mark|exclamation (?:mark|point)|new (?:line|paragraph))\b",
+    r"\s+(?:comma|period|full stop|question mark|exclamation (?:mark|point)"
+    r"|new (?:line|paragraph))\b",
     re.IGNORECASE,
 )
 _CLOCK = re.compile(r"\d\s?[ap]\.?m\b", re.IGNORECASE)

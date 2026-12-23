@@ -584,7 +584,7 @@ Settings › Cleanup sets how much Talkies tidies a dictation, in one choice:
 | **None** | The words as transcribed. Spoken punctuation, "new line", snippets, your dictionary and style by app still apply |
 | **Light** | Leaves out "um" and "uh", spells your dictionary words your way, and spells names as they appear on screen |
 | **Standard** (default) | Light, and also leaves out verbal tics, keeps the words you correct to ("scratch that"), and writes spoken lists as lists |
-| **Polished** | Standard, then the model under [Edit text with](#who-edits-text) smooths each dictation: grammar, punctuation, false starts. It can only tidy: an edit that [answers you or changes a fact](#kept-your-words) isn't pasted. If it fails, takes too long or you press Cancel, the Standard text is pasted |
+| **Polished** | Standard, then the model under [Edit text with](#who-edits-text) smooths each dictation: grammar, punctuation, false starts. An edit that is seen to [answer you or change a fact](#kept-your-words) isn't pasted; read what matters before you send it, as not every change is seen. If it fails, takes too long or you press Cancel, the Standard text is pasted |
 | **Custom** | Shows the six switches behind the levels, to set each yourself |
 
 None, Light and Standard set those switches (`behavior.remove_fillers`, `remove_verbal_tics`,
@@ -1769,7 +1769,7 @@ Logs are in `~/Library/Logs/talkies/` (`app.log` and `daemon.log`).
   ("Ubuntu", the default), it reads the hold key from the keyboards' device files and pastes
   through GNOME's remote desktop portal ([Wayland](#wayland) below). `talkies doctor` says which
   session it found and what is missing.
-- **Ubuntu or Debian with GNOME**, and PulseAudio or PipeWire for audio. The installer adds the
+- **Ubuntu 24.04 or Debian 13, or newer, with GNOME**, and PulseAudio or PipeWire for audio. The installer adds the
   other system packages it needs with `apt`.
 - **Python 3.11 or newer.** The installer uses `uv`, which downloads a suitable Python if needed.
 - **GNOME Calendar as a meeting source (optional)** is read through the system Python 3 with
@@ -2029,7 +2029,7 @@ When there is a newer Talkies, what comes next depends on how you installed it:
 | Installed from | What Talkies does |
 | --- | --- |
 | The disk image (Mac) | Downloads the new one when you click, checks its checksum and that the same developer signed it, then installs it when you click again: Talkies quits and opens on the new version |
-| The `.deb` (Ubuntu) | Downloads and checks it, then gives you the `sudo apt install` command to run |
+| The `.deb` (Ubuntu) | Downloads it and checks it against the checksum in the same GitHub release (it isn't signed), then gives you the `sudo apt install` command to run |
 | Source or `uv tool` | Gives you the command to run |
 
 On Ubuntu, Talkies restarts on the new version when you next open it. It never does while something
