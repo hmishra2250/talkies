@@ -7,6 +7,7 @@
 
 const SHAPES = [["said", "As said"], ["tidy", "Tidy"], ["list", "List"], ["message", "Message"], ["prompt", "Prompt for an agent"]];
 const SHAPE_NAMES = Object.fromEntries(SHAPES);
+const SHAPE_ONE = { tidy: "A tidy version", list: "A list", message: "A message", prompt: "A prompt for an agent" };
 // What it is called while it is written, and once it is copied.
 const SHAPE_WORDS = { tidy: "the tidy version", list: "the list", message: "the message", prompt: "the prompt" };
 
@@ -42,13 +43,15 @@ async function loadShaper({ fresh = false } = {}) {
     const who = await getJson("/api/shapes");
     const changed = JSON.stringify(who) !== JSON.stringify(shaping.who);
     shaping.who = who;
-    if (changed && S.page === "history") updateHistory();
+    if (changed && onList()) updateHistory();
   } catch {
     shaping.who = null; // an older service, or none: the row stays, and says what went wrong when pressed
   }
   return shaping.who;
 }
 
+// Known to have nobody to write it: it is shown as not yet to be had, and pressed, says what is missing.
+const cantShape = (item, which) => which !== "said" && Boolean(shaping.who) && !shaperThere(shaping.who) && !shaping.who.rules?.includes(which) && !shapeKept(item, which);
 const shaperThere = (who) => Boolean(who && (who.by ? !who.cant : who.model));
 const shaperName = (who) => who?.by || who?.model || "";
 
@@ -59,7 +62,8 @@ function shapesRow(item) {
   const shown = shapeShown(item) || "said";
   const tabs = SHAPES.map(([which, name], i) => {
     const busy = shaping.busy.has(`${item.id} ${which}`);
-    return `<button type="button" data-action="shape" data-shape="${which}" data-focus="shape-${which}" aria-pressed="${which === shown}"${busy ? ' aria-busy="true"' : ""}>${name}<kbd aria-hidden="true">${i + 1}</kbd></button>`;
+    const cant = cantShape(item, which);
+    return `<button type="button" data-action="shape" data-shape="${which}" data-focus="shape-${which}" aria-pressed="${which === shown}"${busy ? ' aria-busy="true"' : ""}${cant ? ' class="cant"' : ""}>${name}${cant ? '<span class="sr-only">, needs a model</span>' : ""}<kbd aria-hidden="true">${i + 1}</kbd></button>`;
   }).join("");
   return `<div class="nsh"><div class="seg flat" role="group" aria-label="How the note is written">${tabs}</div>${shapeSays(item)}</div>`;
 }
@@ -82,12 +86,14 @@ function shapeSays(item) {
     return `<div class="nsh-card"><p><b>Held back:</b> ${shapeFault(one.held)}. ${esc(one.model || "The model")} wrote:</p><div class="nsh-held">${markFault(shapeHtml(say.which, one.text), one.held)}</div><div class="acts">${button("shape-again", "Write it again", say.which)}${button("shape-use", "Use it anyway", say.which)}${button("shape-no", "Close", say.which)}</div></div>`;
   }
   if (say?.kind === "error") return `<p class="nsh-say" role="alert"><span>${esc(say.why)}.</span>${button("shape-again", "Try again", say.which)}</p>`;
-  if (!shaping.who || shaperThere(shaping.who) || (shapeShown(item) && say?.kind !== "model")) return "";
-  // Nobody to write: what is missing, and the way to it. The rules do the first two meanwhile.
+  if (say?.kind !== "model" || !cantShape(item, say.which)) return "";
+  // Nobody to write it: what is missing, and the way to it.
   const { by, cant } = shaping.who;
-  const missing = by ? `Message and Prompt for an agent need ${esc(by)}: ${esc(cant.charAt(0).toLowerCase() + cant.slice(1))}.` : `Message and Prompt for an agent need a model on ${where()}.`;
-  const way = by ? `<button type="button" class="link" data-page-link="settings" data-setting="edit_provider">Choose in ${esc(pageLabel("settings"))}</button>` : '<button type="button" class="link" data-action="shape-setup" data-focus="shape-setup">Set one up</button>';
-  return `<p class="nsh-say${say?.kind === "model" ? " lit" : ""}"${say?.kind === "model" ? ' role="alert"' : ""}><span>${missing} ${way}</span></p>`;
+  const missing = `${SHAPE_ONE[say.which]} needs ${by ? `${by}: ${cant.charAt(0).toLowerCase()}${cant.slice(1)}` : `a model on ${where()}`}`;
+  const way = by
+    ? `<button type="button" class="btn" data-page-link="settings" data-setting="edit_provider">Choose in ${esc(pageLabel("settings"))}</button>`
+    : '<button type="button" class="btn" data-action="shape-setup" data-focus="shape-setup">Set it up</button>';
+  return `<div class="nsh-need" role="alert">${needLine(missing, way)}</div>`;
 }
 
 // The shape in place of what was said, with who wrote it from what.
@@ -167,7 +173,6 @@ async function showShape(item, which, { again = false, agreed = false } = {}) {
   try {
     const answer = await sendJson(`/api/transcripts/${item.id}/shape`, "POST", { shape: which, shown: item.shown, again, ...(who?.to ? { sends_to: who.to } : {}) });
     replaceItem(answer.item);
-    S.notes = null; // the Voice notes page lists it too: loaded when next shown
     if (shaping.next === key) {
       if (answer.held) shaping.say = { id: item.id, which, kind: "held" };
       else shaping.view = { id: item.id, which };
