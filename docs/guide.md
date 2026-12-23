@@ -695,16 +695,19 @@ as nothing, or the import says what it couldn't read; look at the examples befor
   you've changed since stays, and so does a transcript you've worked on: corrected, titled, put in
   a folder, given notes, written up, made private, or changed in any other way. Talkies says how
   many stay, and deleting those is a separate choice (`--undo --worked-on`) that can't be undone.
-  A mode you've changed, or given a shortcut or an app, stays too.
+  A mode you've changed, given a shortcut or an app, or made your default stays too.
 - **Modes are off by default.** Superwhisper's plain dictation and your own prompts become
   [modes](#modes) here, with no shortcut, and none is your default. Nothing is sent until you use
   one; its prompt is then run by the model under [Edit text with](#who-edits-text), and with
   Claude Code or Codex that means your words leave the computer. The apps a mode switches on in
   are a second choice, made with the modes (`--also modes,apps`): an app that has a mode here
   keeps it, and apps aren't added later to a mode already brought over. A prompt of more than
-  4,000 characters is listed as staying behind, not cut. Superwhisper's own kinds, such as Message
-  and Email, bring only a formal or casual tone: their prompts aren't in its files. Scripts, API
-  keys, a prompt's examples, translating to English and switching by website never come over.
+  4,000 characters is listed as staying behind, not cut. Superwhisper can also send a prompt the
+  selected text, the clipboard and the app in front. Talkies gives it only what you said, so the
+  preview names the prompts that use them; they come over unchanged. Superwhisper's own kinds,
+  such as Message and Email, bring only a formal or casual tone, as a style for each of their
+  apps, which Settings, **Style by app** then lists: their prompts aren't in its files. Scripts,
+  API keys, a prompt's examples, translating to English and switching by website never come over.
 - **Recordings are off by default**: they can take many gigabytes. They follow Settings,
   Recordings, so a dictation's audio older than Talkies would keep isn't copied. Choose them with
   the transcripts: audio isn't added later to a transcript already here.
