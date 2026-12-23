@@ -721,13 +721,13 @@ memory until answered and are gone after a restart.
 Some names come out differently every time: Tomasz as "Tomash", "Tomaz" and "to mash". Those need
 their misspellings in the dictionary too, not only the name. The Dictionary page looks for them
 under **Talkies keeps misspelling these**: at most ten names, each with the forms Talkies wrote, how
-often, and a tick for each. Correct the spelling where it is only a guess, press **Add**, or **Not
-this one**, which is remembered. It starts from your dictionary, your own fixes and a list of
-well-known developer tools, and then from words that are no English word and come back in several
-spellings. A name is offered once it came up in three dictations on two days. A form made of
-ordinary words ("read is" for Redis, "open code" for OpenCode) is not ticked: added, it changes
-those words everywhere. A name
-that is always heard as the same ordinary word can't be found this way, nor can ticket numbers.
+often, and a tick for each (those after the eighth are folded under the others, with their ticks).
+Correct the spelling where it is only a guess, press **Add**, or **Not this one**, which is
+remembered. It starts from your dictionary, your own fixes and a list of well-known developer tools,
+and then from words that are no English word and come back in several spellings. A name is offered
+once it came up in three dictations on two days. A form made of ordinary words ("read is" for Redis,
+"open code" for OpenCode) is not ticked: added, it changes those words everywhere. A name that is
+always heard as the same ordinary word can't be found this way, nor can ticket numbers.
 
 This reads your dictations and voice notes in History, on this computer: never meetings, private or
 discarded items, or what was brought over from another app. It looks when you open the page and,
@@ -1526,7 +1526,9 @@ Useful defaults:
 | `audio.recorder` | `"auto"` | `"auto"` (the ffmpeg program on Linux, Talkies' microphone helper on a Mac), `"ffmpeg"` or `"pyav"` |
 | `audio.sample_rate`, `audio.channels` | `16000`, `1` | What dictations and notes record at; meetings are always stereo (you and the call) |
 
-Set names and product vocabulary in `[replacements]` (the Dictionary page writes there too).
+Set names and product vocabulary in `[replacements]` (the Dictionary page writes there too). A
+phrase of more words is replaced before a shorter one, so "grafanna clout" can be Grafana Cloud where
+"grafanna" is Grafana.
 Transforms are under `[named_transforms]` (name = instruction) and their shortcuts under
 `[transform_keys]` (name = keys); an empty `[named_transforms]` table means none.
 

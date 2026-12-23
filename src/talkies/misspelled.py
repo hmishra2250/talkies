@@ -37,7 +37,7 @@ from .tool_names import ALSO_SAID, TOOL_NAMES
 from .trade_words import TRADE_WORDS
 
 LISTED = 10  # the most offered at once: a list to answer, not to work through
-FORMS = 8  # the most forms shown for one name
+FORMS = 50  # of one name: more than anybody's, and the window folds those after the eighth
 DICTATIONS = 3  # a name comes up in at least so many, on two days
 WRONG = 2  # and is written wrong at least so often
 
@@ -440,12 +440,19 @@ def _phrases(
         by_sound[_sound(squashed(name))].append((squashed(name), name))
     lengths = {len(key) for group in by_sound.values() for key, _ in group}
     shortest, longest = min(lengths, default=0) - 2, max(lengths, default=0) + 3
-    single = {heard for group in forms.values() for heard in group}
-    single |= {squashed(name) for name, _ in names if " " not in name}
+    # What is taken for a name of one word already, by its letters: only a longer name that has
+    # that name in it can still claim it ("grafanna clout" is Grafana Cloud).
+    single = {squashed(name): squashed(name) for name, _ in names if " " not in name}
+    single |= {heard: squashed(name) for name, group in forms.items() for heard in group}
+    made_of = {
+        name: {squashed(word) for word in name.split()} if " " in name else set[str]()
+        for name, _ in names
+    }
+    in_longer = set().union(*made_of.values())
     found: dict[tuple[str, str], _Use] = defaultdict(_Use)
 
     @lru_cache(maxsize=200_000)
-    def name_of(letters: str) -> str:
+    def name_of(letters: str) -> tuple[str, float]:
         best, score = "", 0.0
         sound = _sound(letters)
         # Four consonants that agree say more than two: "cube cuddle" for kubectl.
@@ -454,7 +461,7 @@ def _phrases(
             alike = 1.0 if letters == key else _alike(letters, key)
             if alike >= least and alike > score:
                 best, score = name, alike
-        return best
+        return best, score
 
     for index, (item, said) in enumerate(zip(items, words.said, strict=True)):
         if not index % 20:
@@ -466,11 +473,18 @@ def _phrases(
                     break
                 part = [word.casefold() for word, *_ in said[first : last + 1]]
                 letters = squashed("".join(part))
-                if len(letters) > longest or any(word in single for word in part):
+                known = {single[word] for word in part if word in single}
+                if len(letters) > longest or not known <= in_longer:
                     break
                 if len(letters) < shortest or letters in refused or _SMALL.issuperset(part):
                     continue
-                if name := name_of(letters):
+                name, alike = name_of(letters)
+                if name and known <= made_of[name]:
+                    if known and last > first + 1:
+                        # "grafanna clout today": the name, and the word after it.
+                        fewer = [name_of(squashed("".join(p))) for p in (part[1:], part[:-1])]
+                        if any(other == name and score >= alike for other, score in fewer):
+                            continue
                     phrase = item.heard[said[first][1] : said[last][2]]
                     if phrase.casefold() != name.casefold():
                         found[name, " ".join(part)].add(phrase, index, item.day)

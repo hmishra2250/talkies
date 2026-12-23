@@ -116,6 +116,46 @@ class TestFinding:
         assert len(find([*few, *TOMASZ], limit=1)) == 1
 
 
+class TestLongerNames:
+    """ "Grafana" is known, and so is "Grafana Cloud"."""
+
+    KNOWN = ("Grafana", "Grafana Cloud")
+
+    def found(self, *lines: str) -> dict[str, dict[str, int]]:
+        offers = find(said(*lines), {name: name for name in self.KNOWN}, self.KNOWN)
+        return {offer.name: forms(offer) for offer in offers}
+
+    def test_one_that_begins_with_another_is_found_as_a_whole(self) -> None:
+        found = self.found(
+            "Look at grafanna clout again.",
+            "Then open grafanna clout.",
+            "Restart grafanna clout today.",
+            "The grafanna page is slow.",
+        )
+        assert found == {"Grafana": {"grafanna": 4}, "Grafana Cloud": {"grafanna clout": 3}}
+
+    def test_a_small_word_after_it_is_no_part_of_it(self) -> None:
+        found = self.found(
+            "Then give Grafana Cloud a page.",
+            "Look, Grafana Cloud a week later.",
+            "Look at the grafanna clout a week later.",
+            "Then open grafanna clout.",
+            "Restart grafanna clout today.",
+        )
+        assert found["Grafana Cloud"] == {"grafanna clout": 3}
+
+    def test_nor_is_the_word_after_a_name_that_no_longer_one_begins_with(self) -> None:
+        lines = ("Look at Vercel clout again.", "Then Vercel clout here.", "Vercel clout today.")
+        assert self.found(*lines) == {}
+
+
+def test_every_form_is_offered_however_many() -> None:
+    heard = "Zerbina Zirbina Zurbina Zorbena Zorbana Zarbina Zorbeena Zorbinna Zorrbina Sorbina"
+    lines = [f"Ask {name} again." for name in heard.split()]
+    (offer,) = find(said(*lines), {"Zorbina": "Zorbina"}, ["Zorbina"])
+    assert set(forms(offer)) == set(heard.split()) and offer.repairs == 10
+
+
 class TestTheGuess:
     """Every use of the right spelling would be made wrong by a wrong guess."""
 
