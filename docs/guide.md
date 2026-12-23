@@ -58,8 +58,9 @@ changes that (`behavior.paste_where`):
 - **Paste where I am now** (`"follow"`, the default).
 - **Ask me where** (`"ask"`): Talkies pastes only while the keyboard is still in the field you
   started in. Otherwise nothing is pasted or put on the clipboard, and the pill shows the first
-  words with **Paste here** and **Go back and paste**. Leave it and the words are in History.
-  The pill goes after a minute, or when you start another recording.
+  words with **Paste here** and **Go back and paste**. Leave it, or press Esc on macOS, and the
+  words are in History. The app you are in gets that Esc too. The pill goes after a minute, or
+  when you start another recording.
 - **Go back and paste** (`"return"`): Talkies brings the app and field you started in back to
   the front, checks that it is there, and pastes. When it can't check, it asks as above. Whatever
   you type as it goes back lands in that field too.
