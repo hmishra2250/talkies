@@ -1,3 +1,4 @@
+import itertools
 import subprocess
 
 import pytest
@@ -339,10 +340,10 @@ def test_mac_pasteboard_snapshot_keeps_every_type() -> None:
 
 
 def _x11(monkeypatch, windows: list[str]) -> list[list[str]]:
-    """X11 tools faked: each getactivewindow answers the next of ``windows``."""
+    """X11 tools faked: each getactivewindow answers the next of ``windows``, then the last."""
 
     commands: list[list[str]] = []
-    answers = iter(windows)
+    answers = itertools.chain(windows, itertools.repeat(windows[-1]))
     held = {"text": None}  # what xclip was last given: the clipboard
 
     def run(command, *, input_text=None):

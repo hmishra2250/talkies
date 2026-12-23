@@ -3,7 +3,17 @@ import subprocess
 import pytest
 
 from talkies import terminal_paste
-from talkies.terminal_paste import clean, holds_line_breaks, pieces, plan, programs
+from talkies.terminal_paste import (
+    Pane,
+    Process,
+    clean,
+    holds_line_breaks,
+    in_front,
+    inside,
+    pieces,
+    plan,
+    processes,
+)
 
 
 def _long(words: int) -> str:
@@ -74,45 +84,101 @@ def test_nothing_a_terminal_takes_as_a_key_gets_through() -> None:
 
 
 TERMINAL = [
-    (100, 1, 100, 0, "Terminal"),
-    (110, 100, 110, 130, "login"),
-    (120, 110, 120, 130, "zsh"),
-    (130, 120, 130, 130, "claude"),
-    (131, 130, 130, 130, "node"),  # a helper in the same group
-    (900, 1, 900, 900, "ssh"),  # another app's
+    Process(100, 1, 100, 0, "??", "Terminal"),
+    Process(110, 100, 110, 130, "ttys001", "login"),
+    Process(120, 110, 120, 130, "ttys001", "zsh"),
+    Process(130, 120, 130, 130, "ttys001", "claude"),
+    Process(131, 130, 130, 130, "ttys001", "node"),  # a helper in the same group
+    Process(900, 1, 900, 900, "ttys009", "ssh"),  # another app's
+]
+SSH = [
+    Process(140, 100, 140, 150, "ttys002", "zsh"),
+    Process(150, 140, 150, 150, "ttys002", "ssh"),
+]
+TMUX = [
+    Process(100, 1, 100, 0, "??", "Terminal"),
+    Process(120, 100, 120, 120, "ttys001", "tmux"),
+    Process(500, 1, 500, 0, "??", "tmux"),  # its server, with the panes' programs below it
+    Process(510, 500, 510, 520, "ttys005", "zsh"),
+    Process(520, 510, 520, 520, "ttys005", "claude"),
+    Process(530, 500, 530, 530, "ttys006", "python3"),
 ]
 
 
+@pytest.fixture
+def system(monkeypatch):
+    def running(rows, panes=None) -> None:
+        monkeypatch.setattr(terminal_paste, "processes", lambda: rows)
+        monkeypatch.setattr(terminal_paste, "tmux_panes", lambda: panes or {})
+
+    return running
+
+
 def test_the_program_in_front_is_the_leader_of_the_foreground_group() -> None:
-    assert programs(100, lambda: TERMINAL) == {"claude"}
+    assert [row.name for row in in_front(100, TERMINAL)] == ["claude"]
 
 
-def test_line_breaks_are_kept_only_when_every_tab_is_known_to_hold_them() -> None:
-    assert holds_line_breaks(100, processes=lambda: TERMINAL)
-    second = [*TERMINAL, (140, 100, 140, 150, "zsh"), (150, 140, 150, 150, "ssh")]
-    assert not holds_line_breaks(100, processes=lambda: second)
+def test_line_breaks_are_kept_only_when_every_tab_is_known_to_hold_them(system) -> None:
+    system(TERMINAL)
+    assert holds_line_breaks(100)
     assert not holds_line_breaks(None)
-    assert not holds_line_breaks(555, processes=lambda: TERMINAL)
+    assert not holds_line_breaks(555)
+    system([*TERMINAL, *SSH])
+    assert not holds_line_breaks(100)
 
 
-def test_line_breaks_are_not_kept_when_the_processes_cant_be_read() -> None:
+def test_tmux_is_looked_through_to_the_pane_it_shows(system) -> None:
+    system(TMUX, {"ttys001": Pane("%0", "ttys005")})
+    assert holds_line_breaks(100)
+    system(TMUX, {"ttys001": Pane("%1", "ttys006")})
+    assert not holds_line_breaks(100)
+    system(TMUX)  # a server it can't ask
+    assert not holds_line_breaks(100)
+
+
+def test_what_is_inside_a_terminal_tells_two_panes_apart(system) -> None:
+    system(TMUX, {"ttys001": Pane("%0", "ttys005")})
+    first = inside(100)
+    system(TMUX, {"ttys001": Pane("%1", "ttys006")})
+    assert first != inside(100)
+    assert first and inside(100)
+
+
+def test_nothing_inside_is_not_the_same_as_not_knowing(system) -> None:
+    system(TERMINAL)
+    assert inside(100) == frozenset()
+    system([*TERMINAL, *SSH])  # what is at the far end can't be seen
+    assert inside(100) is None
+    system(TMUX)
+    assert inside(100) is None
+    assert inside(None) is None
+    assert inside(555) is None
+
+
+def test_nothing_is_known_when_the_processes_cant_be_read(monkeypatch) -> None:
     def fails():
         raise subprocess.TimeoutExpired("ps", 2)
 
-    assert not holds_line_breaks(100, processes=fails)
+    monkeypatch.setattr(terminal_paste, "processes", fails)
+    assert not holds_line_breaks(100)
+    assert inside(100) is None
 
 
 def test_processes_are_read_as_macos_and_linux_write_them(monkeypatch) -> None:
     listed = (
-        "  100     1   100     0 /Applications/Terminal.app/Contents/MacOS/Terminal\n"
-        "  120   100   120   130 -zsh\n"
-        "  130   120   130   130 claude\n"
+        "  100     1   100     0 ??      /Applications/Terminal.app/Contents/MacOS/Terminal\n"
+        "  120   100   120   130 ttys001 -zsh\n"
+        "  130   120   130   130 ttys001 claude\n"
+        "  140   100   140   140 pts/3   tmux: client\n"
         "garbage\n"
     )
-    monkeypatch.setattr(
-        terminal_paste.subprocess,
-        "run",
-        lambda *_a, **_k: subprocess.CompletedProcess([], 0, stdout=listed, stderr=""),
-    )
-    assert [row[4] for row in terminal_paste._processes()] == ["Terminal", "zsh", "claude"]
-    assert holds_line_breaks(100)
+
+    def run(command, **_kwargs):
+        text = listed if command[0] == "ps" else "/dev/pts/3 %4 /dev/pts/9\nbroken\n"
+        return subprocess.CompletedProcess(command, 0, stdout=text, stderr="")
+
+    monkeypatch.setattr(terminal_paste.subprocess, "run", run)
+    monkeypatch.setattr(terminal_paste.shutil, "which", lambda _name: "/bin/tmux")
+    assert [row.name for row in processes()] == ["Terminal", "zsh", "claude", "tmux"]
+    assert terminal_paste.tmux_panes() == {"pts/3": Pane("%4", "pts/9")}
+    assert inside(100) == {"pts/3 %4"}

@@ -164,7 +164,8 @@ def focus(
 ) -> dict[str, Any] | None:
     """Where the keyboard is in the X11 window ``window`` (or, on Wayland, the app ``pid``),
     through AT-SPI: {"window", "field": keys naming them on the bus, "span": [start, length]
-    of the selection, or the cursor with length 0}, each when it could be read; None when
+    of the selection, or the cursor with length 0, "label": what the field is called,
+    "writable": whether it takes text}, each when it could be read; None when
     AT-SPI or the system Python's gi is missing, the app is no longer in front, or the helper
     takes too long. An edit of a selection compares two of these (injector.Destination)."""
 
@@ -188,6 +189,35 @@ def focus(
     except (OSError, subprocess.SubprocessError, ValueError):
         return None
     return found if isinstance(found, dict) and found else None
+
+
+def focus_field(
+    field: str,
+    *,
+    window: str | None = None,
+    pid: int | None = None,
+    timeout: float = READ_TIMEOUT,
+    run: Callable[..., Any] = subprocess.run,
+) -> bool:
+    """Ask for the keyboard in ``field`` (a key from focus()) of the window in front. Whether
+    the app agreed: the caller looks again with focus()."""
+
+    python = helper_python()
+    pid = pid or window_pid(window, run)
+    if python is None or pid is None:
+        return False
+    try:
+        done = run(
+            [*helper_command(python, "return"), "--pid", str(pid), "--field", field],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+            stdin=subprocess.DEVNULL,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return done.returncode == 0
 
 
 def watch_edits(
@@ -439,6 +469,15 @@ def _span(Atspi: Any, element: Any) -> list[int] | None:
     return [caret, 0] if caret >= 0 else None
 
 
+def _label(element: Any) -> str:
+    """What the field is called, for telling a renamed one ("Message #general") from itself."""
+
+    try:
+        return str(element.get_name() or element.get_description() or "")
+    except Exception:  # noqa: BLE001 - a vanished element
+        return ""
+
+
 def focus_here(deadline: float = DEADLINE, pid: int | None = None) -> dict[str, Any]:
     """In the helper: the active window (of the app ``pid``), its focused object and selection."""
 
@@ -451,9 +490,27 @@ def focus_here(deadline: float = DEADLINE, pid: int | None = None) -> dict[str, 
     element = focused_element(Atspi, window, until)
     if element is not None:
         found["field"] = _key(element)
+        found["label"] = _label(element)
+        found["writable"] = _has(element, Atspi.StateType.EDITABLE) or _role(element) == "terminal"
         if element.get_text_iface() is not None:
             found["span"] = _span(Atspi, element)
     return {name: value for name, value in found.items() if value is not None}
+
+
+def focus_field_here(field: str, pid: int, deadline: float = DEADLINE) -> bool:
+    """In the helper: give the keyboard to the showing element whose key is ``field``."""
+
+    Atspi = _atspi()
+    until = time.monotonic() + deadline
+    window = active_window(Atspi, pid)
+    stack, seen = [window] if window is not None else [], 0
+    while stack and seen < FOCUS_NODES and time.monotonic() < until:
+        element = stack.pop()
+        seen += 1
+        if _key(element) == field:
+            return bool(Atspi.Component.grab_focus(element))
+        stack.extend(reversed([c for c in _children(element) if _has(c, Atspi.StateType.SHOWING)]))
+    return False
 
 
 class AtspiField:
@@ -527,6 +584,9 @@ def main(argv: list[str] | None = None) -> int:
             pid = int(args[args.index("--pid") + 1]) if "--pid" in args else None
             print(json.dumps(focus_here(pid=pid)))
             return 0
+        if action == "return":
+            field, pid = args[args.index("--field") + 1], int(args[args.index("--pid") + 1])
+            return 0 if focus_field_here(field, pid) else 1
     except Exception as exc:  # noqa: BLE001 - no context, never a crash the service sees
         print(f"talkies: no AT-SPI context: {exc}", file=sys.stderr)
         if action == "read":

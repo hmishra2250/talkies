@@ -1,0 +1,428 @@
+"""Where dictated text goes: only the field it started in, in pieces a terminal's reader can
+read, and never with a Return nobody asked for. Everything is faked: no real clipboard, keys or
+windows."""
+
+from __future__ import annotations
+
+import types
+from dataclasses import replace
+
+import pytest
+from test_clipboard_restore import RICH, _mac_board, _wayland
+from test_edit_targeting import AtspiWorld, AXWorld, X11World
+from test_injector import _FakeItem, result
+
+from talkies import apps, injector, macos, place, terminal_paste
+from talkies.injector import Destination
+from talkies.place import MOVED, SAME, UNKNOWN
+
+PLAIN = "public.utf8-plain-text"
+LONG = " ".join(f"word{number}" for number in range(400)) + "."
+
+# ---- telling two places apart -----------------------------------------------------------------
+
+FIELD = Destination("42", "win", 7, "body", (3, 0), "general - Acme", "Message #general", True)
+
+
+@pytest.mark.parametrize(
+    ("change", "expected"),
+    [
+        ({}, SAME),
+        ({"span": (90, 4)}, SAME),  # the cursor moved inside the field
+        ({"title": "(3) general - Acme"}, SAME),  # an unread message arrived
+        ({"title": "* general - Acme (edited)"}, SAME),
+        ({"target": "43"}, MOVED),
+        ({"window": "other"}, MOVED),
+        ({"window_number": 8}, MOVED),
+        ({"field": "subject"}, MOVED),
+        ({"label": "Message #random"}, MOVED),  # one box, another channel
+        ({"title": "random - Acme"}, UNKNOWN),  # one field, but something changed around it
+        ({"field": None}, UNKNOWN),  # it can't be read now: not a match, nor seen to differ
+        ({"writable": False}, UNKNOWN),
+        ({"target": None}, UNKNOWN),
+    ],
+)
+def test_a_place_is_the_same_only_when_that_was_read(change, expected) -> None:
+    assert place.compare(FIELD, replace(FIELD, **change)) == expected
+
+
+def test_two_tabs_that_show_no_field_are_never_a_match() -> None:
+    tab = Destination("42", "win", 7, None, None, "Inbox")
+    assert place.compare(tab, tab) == UNKNOWN
+
+
+TERMINAL = Destination("42", "win", 7, "shell", terminal=True, writable=True, inside=frozenset())
+
+
+@pytest.mark.parametrize(
+    ("start", "now", "expected"),
+    [
+        (TERMINAL, replace(TERMINAL, title="another folder"), SAME),
+        (TERMINAL, replace(TERMINAL, field="second tab"), MOVED),
+        (
+            replace(TERMINAL, inside=frozenset({"ttys1 %0"})),
+            replace(TERMINAL, inside=frozenset({"ttys1 %1"})),
+            MOVED,
+        ),
+        (replace(TERMINAL, inside=None), TERMINAL, UNKNOWN),  # ssh, screen
+        (replace(TERMINAL, field=None), replace(TERMINAL, field=None), UNKNOWN),
+        (
+            replace(TERMINAL, field=None, single=True),
+            replace(TERMINAL, field=None, single=True),
+            SAME,
+        ),  # xterm: its window is its only terminal
+    ],
+)
+def test_terminals_are_told_apart_by_tab_and_pane(start, now, expected) -> None:
+    assert place.compare(start, now) == expected
+
+
+# ---- only where it started --------------------------------------------------------------------
+
+
+def _mac(monkeypatch, *, app: str = "TextEdit"):
+    board, _seen = _mac_board(monkeypatch, RICH)
+    world = AXWorld("A", 1, "A-body", (10, 0)).install(monkeypatch)
+    sent: list[str] = []
+    front = {"app": ("42", app)}
+    monkeypatch.setattr(macos, "frontmost_app", lambda: front["app"])
+    monkeypatch.setattr(
+        macos, "send_paste", lambda: sent.append(board.items[0].kinds[PLAIN].decode())
+    )
+    keys: list[int] = []
+    monkeypatch.setattr(injector, "_press_mac_key", keys.append)
+    monkeypatch.setattr(injector.time, "sleep", lambda _s: None)
+    return types.SimpleNamespace(board=board, world=world, sent=sent, front=front, keys=keys)
+
+
+def test_a_mac_dictation_goes_into_the_field_it_started_in(monkeypatch) -> None:
+    mac = _mac(monkeypatch)
+    paster = injector.TextInjector()
+    start = paster.capture_place("42")
+    mac.world.move("A", 1, "A-body", (0, 0))  # the cursor, not the field
+    paster.inject("hello", target_window_id="42", only_in=start)
+    assert mac.sent == ["hello"]
+
+
+@pytest.mark.parametrize("where", [("A", 1, "A-subject", (10, 0)), ("B", 2, "B-body", (10, 0))])
+def test_a_mac_dictation_is_not_pasted_into_another_field(monkeypatch, where) -> None:
+    mac = _mac(monkeypatch)
+    paster = injector.TextInjector()
+    start = paster.capture_place("42")
+    mac.world.move(*where)
+    with pytest.raises(injector.NotWhereStarted) as caught:
+        paster.inject("hello", target_window_id="42", only_in=start)
+    assert caught.value.verdict == MOVED
+    assert mac.sent == []
+    assert [item.kinds for item in mac.board.items] == [RICH]  # the user's clipboard, untouched
+
+
+def test_a_field_that_cant_be_read_is_said_to_be_unchecked(monkeypatch) -> None:
+    mac = _mac(monkeypatch)
+    mac.world.exposed = False
+    paster = injector.TextInjector()
+    start = paster.capture_place("42")
+    with pytest.raises(injector.NotWhereStarted, match="Couldn’t check the field") as caught:
+        paster.inject("hello", target_window_id="42", only_in=start)
+    assert caught.value.verdict == UNKNOWN
+    assert mac.sent == []
+
+
+def test_a_copy_made_as_the_field_is_checked_survives(monkeypatch) -> None:
+    mac = _mac(monkeypatch)
+    paster = injector.TextInjector()
+    start = paster.capture_place("42")
+    look = paster.whereabouts
+
+    def copies(self, started):
+        mac.board.items = [_FakeItem({PLAIN: b"copied just now"})]
+        mac.board.count += 1
+        return look(started)
+
+    monkeypatch.setattr(injector.TextInjector, "whereabouts", copies)
+    with pytest.raises(injector.CopiedMeanwhile):
+        injector.TextInjector().inject("hello", target_window_id="42", only_in=start)
+    assert mac.sent == []
+    assert [item.kinds for item in mac.board.items] == [{PLAIN: b"copied just now"}]
+
+
+def _x11(monkeypatch, *, window_class: str = "gedit"):
+    x11 = X11World(clipboard={"UTF8_STRING": b"older copy"}).install(monkeypatch)
+    atspi = AtspiWorld(":1/win", ":1/body", (3, 0))
+    atspi.now["writable"] = True
+    atspi.install(monkeypatch)
+    pasted: list[str] = []
+    real = x11.run
+
+    def run(command, *, input_text=None):
+        if command[0] == "xprop":
+            return result(f'WM_CLASS(STRING) = "{window_class}", "{window_class}"\n')
+        if command[:2] == ["xdotool", "key"] and command[-1].endswith("+v"):
+            pasted.append((x11.text() or b"").decode())
+        return real(command, input_text=input_text)
+
+    monkeypatch.setattr(injector, "_run", run)
+    return types.SimpleNamespace(x11=x11, atspi=atspi, pasted=pasted)
+
+
+def test_an_x11_dictation_is_not_pasted_into_another_field(monkeypatch) -> None:
+    desk = _x11(monkeypatch)
+    paster = injector.TextInjector(restore_delay_ms=0)
+    start = paster.capture_place("10")
+    desk.atspi.now = {**desk.atspi.now, "field": ":1/subject"}
+    with pytest.raises(injector.NotWhereStarted):
+        paster.inject("hello", target_window_id="10", only_in=start)
+    assert desk.pasted == []
+    assert desk.x11.text() == b"older copy"
+    desk.atspi.now = {**desk.atspi.now, "field": ":1/body"}
+    paster.inject("hello", target_window_id="10", only_in=start)
+    assert desk.pasted == ["hello"]
+    assert desk.x11.text() == b"older copy"
+
+
+def test_without_the_setting_a_dictation_follows_the_focus_as_before(monkeypatch) -> None:
+    desk = _x11(monkeypatch)
+    desk.x11.window = "20"
+    injector.TextInjector(restore_delay_ms=0).inject("hello", target_window_id="10")
+    assert desk.pasted == ["hello"]
+
+
+# ---- in pieces ---------------------------------------------------------------------------------
+
+
+def _pieces(count: int) -> list[str]:
+    parts = terminal_paste.plan(LONG, line_breaks=False)
+    assert len(parts) == count
+    return parts
+
+
+def test_a_long_dictation_reaches_an_x11_terminal_in_readable_pieces(monkeypatch) -> None:
+    desk = _x11(monkeypatch, window_class="xterm")
+    injector.TextInjector(restore_delay_ms=0, readable_terminals=True).inject(LONG)
+    assert desk.pasted == _pieces(5)
+    assert "".join(desk.pasted) == LONG
+    assert desk.x11.text() == b"older copy"
+
+
+def test_a_long_dictation_is_one_paste_elsewhere_or_with_the_setting_off(monkeypatch) -> None:
+    desk = _x11(monkeypatch)
+    injector.TextInjector(restore_delay_ms=0, readable_terminals=True).inject(LONG)
+    terminal = _x11(monkeypatch, window_class="xterm")
+    injector.TextInjector(restore_delay_ms=0).inject(LONG)
+    assert desk.pasted == [LONG]
+    assert terminal.pasted == [LONG]
+
+
+def test_the_rest_is_not_pasted_when_the_keyboard_moves_between_pieces(monkeypatch) -> None:
+    desk = _x11(monkeypatch, window_class="xterm")
+    real = injector._run
+
+    def run(command, *, input_text=None):
+        if len(desk.pasted) == 2:
+            desk.x11.window = "20"
+        return real(command, input_text=input_text)
+
+    monkeypatch.setattr(injector, "_run", run)
+    paster = injector.TextInjector(restore_delay_ms=0, readable_terminals=True)
+    with pytest.raises(injector.PartlyPasted, match="first part"):
+        paster.inject(LONG, target_window_id="10", submit=True)
+    assert desk.pasted == _pieces(5)[:2]
+    assert desk.x11.text() == LONG.encode()  # all of it, to paste by hand
+    assert "Return" not in desk.x11.keys
+
+
+def test_a_copy_made_between_pieces_survives(monkeypatch) -> None:
+    desk = _x11(monkeypatch, window_class="xterm")
+    real = injector._run
+
+    def run(command, *, input_text=None):
+        answer = real(command, input_text=input_text)
+        if command[:2] == ["xdotool", "key"] and len(desk.pasted) == 1:
+            desk.x11.clipboard = {"UTF8_STRING": b"copied just now"}
+        return answer
+
+    monkeypatch.setattr(injector, "_run", run)
+    with pytest.raises(injector.PartlyPasted, match="something else was copied"):
+        injector.TextInjector(restore_delay_ms=0, readable_terminals=True).inject(LONG)
+    assert desk.pasted == _pieces(5)[:1]
+    assert desk.x11.text() == b"copied just now"
+
+
+def test_a_long_dictation_reaches_a_mac_terminal_in_readable_pieces(monkeypatch) -> None:
+    mac = _mac(monkeypatch, app="Ghostty")
+    injector.TextInjector(readable_terminals=True).inject(LONG, target_window_id="42")
+    assert mac.sent == _pieces(5)
+    assert [item.kinds for item in mac.board.items] == [RICH]
+
+
+def test_a_mac_copy_made_between_pieces_survives(monkeypatch) -> None:
+    mac = _mac(monkeypatch, app="Ghostty")
+
+    def copies(_seconds) -> None:
+        if len(mac.sent) == 1:
+            mac.board.items = [_FakeItem({PLAIN: b"copied just now"})]
+            mac.board.count += 1
+
+    monkeypatch.setattr(injector.time, "sleep", copies)
+    with pytest.raises(injector.PartlyPasted, match="something else was copied"):
+        injector.TextInjector(readable_terminals=True).inject(LONG, target_window_id="42")
+    assert len(mac.sent) == 1
+    assert [item.kinds for item in mac.board.items] == [{PLAIN: b"copied just now"}]
+
+
+def test_a_long_dictation_reaches_a_wayland_terminal_in_readable_pieces(monkeypatch) -> None:
+    fake = _wayland(monkeypatch, {"text/plain;charset=utf-8": b"older copy"})
+    sent: list[str] = []
+    press = fake.request
+
+    def request(op, **fields):
+        if op == "keys":
+            sent.append(fake.held["text/plain;charset=utf-8"].decode())
+        if op == "focused":
+            return {"ok": True, "app": {"pid": 7, "name": "gnome-terminal-server"}}
+        return press(op, **fields)
+
+    monkeypatch.setattr(fake, "request", request)
+    paster = injector.TextInjector(readable_terminals=True)
+    paster.inject(LONG, target_window_id="wayland:7:gnome-terminal-server")
+    assert sent == _pieces(5)
+    assert fake.held == {"text/plain;charset=utf-8": b"older copy"}
+
+
+@pytest.mark.parametrize(("known", "sent"), [(True, "one\ntwo"), (False, "one two")])
+def test_a_line_break_reaches_a_terminal_only_where_it_cant_be_return(
+    monkeypatch, known, sent
+) -> None:
+    monkeypatch.setattr(terminal_paste, "holds_line_breaks", lambda _pid: known)
+    mac = _mac(monkeypatch, app="Terminal")
+    injector.TextInjector().inject("one\ntwo", target_window_id="42")
+    assert mac.sent == [sent]
+    mac = _mac(monkeypatch)  # an editor: as always
+    injector.TextInjector().inject("one\ntwo", target_window_id="42")
+    assert mac.sent == ["one\ntwo"]
+
+
+def test_a_line_break_alone_is_not_pasted_into_an_unknown_terminal(monkeypatch) -> None:
+    monkeypatch.setattr(terminal_paste, "holds_line_breaks", lambda _pid: False)
+    mac = _mac(monkeypatch, app="Terminal")
+    with pytest.raises(injector.InjectionError, match="could be Return"):
+        injector.TextInjector().inject("\n", target_window_id="42")
+    assert mac.sent == []
+    assert [item.kinds for item in mac.board.items] == [RICH]
+
+
+# ---- Return ------------------------------------------------------------------------------------
+
+
+def test_return_is_pressed_in_the_field_pasted_into(monkeypatch) -> None:
+    mac = _mac(monkeypatch)
+    assert injector.TextInjector().inject("hello", target_window_id="42", submit=True) is True
+    assert mac.keys == [injector._RETURN_KEYCODE]
+
+
+def test_return_is_not_pressed_in_another_field_of_the_same_app(monkeypatch) -> None:
+    mac = _mac(monkeypatch)
+    paste = macos.send_paste
+
+    def then_moves() -> None:
+        paste()
+        mac.world.move("B", 2, "B-body", (0, 0))
+
+    monkeypatch.setattr(macos, "send_paste", then_moves)
+    assert injector.TextInjector().inject("hello", target_window_id="42", submit=True) is False
+    assert mac.sent == ["hello"]
+    assert mac.keys == []
+
+
+def test_with_the_strict_setting_return_needs_the_field_to_be_seen(monkeypatch) -> None:
+    mac = _mac(monkeypatch)
+    paster = injector.TextInjector()
+    start = paster.capture_place("42")
+    paste = macos.send_paste
+
+    def then_hides() -> None:
+        paste()
+        mac.world.exposed = False
+
+    monkeypatch.setattr(macos, "send_paste", then_hides)
+    sent = paster.inject("hello", target_window_id="42", submit=True, only_in=start)
+    assert sent is False
+    assert mac.keys == []
+
+
+# ---- going back --------------------------------------------------------------------------------
+
+
+def _returns(monkeypatch, mac, lands) -> None:
+    """The app comes forward when asked, with the keyboard at ``lands``."""
+
+    monkeypatch.setattr(injector, "_mac_raise", lambda _window: None)
+    monkeypatch.setattr(injector, "_mac_focus", lambda _field: None)
+
+    def forward(pid) -> None:
+        mac.front["app"] = (pid, "TextEdit")
+        mac.world.move(*lands)
+
+    monkeypatch.setattr(apps, "IS_MACOS", True)
+    monkeypatch.setattr(apps, "_mac_forward", forward)
+
+
+def test_going_back_is_the_same_place_only_when_the_field_is_there(monkeypatch) -> None:
+    mac = _mac(monkeypatch)
+    paster = injector.TextInjector()
+    start = paster.capture_place("42")
+    mac.front["app"] = ("77", "Safari")
+    assert paster.whereabouts(start) == MOVED
+    _returns(monkeypatch, mac, ("A", 1, "A-body", (0, 0)))
+    assert paster.go_back(start) == SAME
+
+
+def test_going_back_to_another_tab_is_not_a_return(monkeypatch) -> None:
+    mac = _mac(monkeypatch)
+    paster = injector.TextInjector()
+    start = paster.capture_place("42")
+    mac.front["app"] = ("77", "Safari")
+    _returns(monkeypatch, mac, ("A", 1, "another tab's body", (0, 0)))
+    assert paster.go_back(start) == MOVED
+
+
+def test_an_app_that_doesnt_come_forward_is_not_a_return(monkeypatch) -> None:
+    mac = _mac(monkeypatch)
+    paster = injector.TextInjector()
+    start = paster.capture_place("42")
+    mac.front["app"] = ("77", "Safari")
+    monkeypatch.setattr(apps, "IS_MACOS", True)
+    monkeypatch.setattr(apps, "_mac_forward", lambda _pid: None)
+    monkeypatch.setattr(apps, "FORWARD_SECONDS", 0)
+    monkeypatch.setattr(injector, "_mac_raise", lambda _window: None)
+    assert paster.go_back(start) == MOVED
+    assert paster.go_back(None) == UNKNOWN
+
+
+def test_bringing_an_app_forward_waits_until_it_is_seen_there(monkeypatch) -> None:
+    monkeypatch.setattr(apps, "available", lambda: True)
+    monkeypatch.setattr(apps, "IS_MACOS", False)
+    asked: list[list[str]] = []
+    monkeypatch.setattr(apps, "_run", lambda command: asked.append(command) or "")
+    fronts = iter(["1", "1", "1", "20"])
+    assert apps.bring_forward("20", lambda: next(fronts), seconds=5)
+    assert asked == [["xdotool", "windowactivate", "20"]]
+    assert not apps.bring_forward("20", lambda: "1", seconds=0.05)
+
+
+def test_the_running_x11_apps_by_name_the_last_used_first(monkeypatch) -> None:
+    names = {"10": "Slack", "11": "Slack", "12": "Talkies", "13": "xterm"}
+    monkeypatch.setattr(apps, "available", lambda: True)
+    monkeypatch.setattr(apps, "IS_MACOS", False)
+    monkeypatch.setattr(
+        apps, "_run", lambda _c: "_NET_CLIENT_LIST_STACKING(WINDOW): 0xd, 0xa, 0xc, 0xb\n"
+    )
+    monkeypatch.setattr(injector, "window_app_name", names.get)
+    assert apps.running() == {"Slack": "11", "xterm": "13"}
+
+
+def test_no_apps_are_offered_where_none_can_be_brought_forward(monkeypatch) -> None:
+    monkeypatch.setattr(apps, "IS_MACOS", False)
+    monkeypatch.setattr(apps.wayland, "is_wayland", lambda: True)
+    assert apps.running() == {}
+    assert not apps.bring_forward("20", lambda: "20")

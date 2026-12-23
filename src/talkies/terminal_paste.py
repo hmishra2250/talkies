@@ -20,9 +20,10 @@ hasn't asked for bracketed paste takes it as Return, which would send or run hal
 from __future__ import annotations
 
 import re
+import shutil
 import subprocess
 import unicodedata
-from collections.abc import Callable
+from typing import NamedTuple
 
 # Under Claude Code's 800 and Codex's 1000, with room for either to count a little differently.
 PIECE_CHARACTERS = 700
@@ -123,11 +124,27 @@ def plan(text: str, *, line_breaks: bool, readable: bool = True) -> list[str]:
 # ---- what is running in the terminal ---------------------------------------------------------
 
 
-def _processes() -> list[tuple[int, int, int, int, str]]:
-    """(pid, parent, process group, the terminal's foreground group, name) of every process."""
+class Process(NamedTuple):
+    pid: int
+    parent: int
+    group: int
+    front: int  # the foreground process group of its terminal
+    tty: str
+    name: str
 
+
+class Pane(NamedTuple):
+    id: str
+    tty: str
+
+
+# Programs that show other terminals inside this one, whose panes can't be asked about here.
+HIDES_PLACES = frozenset({"screen", "zellij", "ssh", "mosh-client", "mosh", "et", "docker"})
+
+
+def processes() -> list[Process]:
     result = subprocess.run(
-        ["ps", "-A", "-o", "pid=,ppid=,pgid=,tpgid=,comm="],
+        ["ps", "-A", "-o", "pid=,ppid=,pgid=,tpgid=,tty=,comm="],
         capture_output=True,
         text=True,
         errors="replace",
@@ -136,46 +153,99 @@ def _processes() -> list[tuple[int, int, int, int, str]]:
     )
     rows = []
     for line in result.stdout.splitlines():
-        parts = line.split(None, 4)
-        if len(parts) == 5 and all(re.fullmatch(r"-?\d+", part) for part in parts[:4]):
-            # macOS gives the path, and a login shell a leading "-".
-            name = parts[4].rsplit("/", 1)[-1].lstrip("-")
-            rows.append((*(int(part) for part in parts[:4]), name))
-    return rows  # type: ignore[return-value]
+        parts = line.split(None, 5)
+        if len(parts) == 6 and all(re.fullmatch(r"-?\d+", part) for part in parts[:4]):
+            # macOS gives the path, and a login shell a leading "-"; Linux "tmux: client".
+            name = parts[5].rsplit("/", 1)[-1].lstrip("-").split(":")[0]
+            pid, parent, group, front = (int(part) for part in parts[:4])
+            rows.append(Process(pid, parent, group, front, parts[4], name))
+    return rows
 
 
-def programs(
-    terminal: int, processes: Callable[[], list[tuple[int, int, int, int, str]]] = _processes
-) -> set[str]:
-    """The program in front in each tab and window of the terminal app ``terminal`` (a process
-    id): the leader of the foreground group. Which tab the user sees isn't known, so all."""
+def tmux_panes() -> dict[str, Pane]:
+    """The pane each attached tmux client is in, by the client's own terminal: of the usual
+    server only (one started with -L or -S isn't found, and counts as not known)."""
 
-    rows = processes()
-    children: dict[int, list[tuple[int, int, int, int, str]]] = {}
-    for row in rows:
-        children.setdefault(row[1], []).append(row)
-    found: set[str] = set()
-    todo, seen = [terminal], {terminal}
-    while todo:
-        for row in children.get(todo.pop(), []):
-            pid, _parent, group, front, name = row
-            if pid in seen:
-                continue
-            seen.add(pid)
-            todo.append(pid)
-            if pid == group == front:
-                found.add(name)
+    if not shutil.which("tmux"):
+        return {}
+    result = subprocess.run(
+        ["tmux", "list-clients", "-F", "#{client_tty} #{pane_id} #{pane_tty}"],
+        capture_output=True,
+        text=True,
+        errors="replace",
+        check=False,
+        timeout=1,
+    )
+    found = {}
+    for line in result.stdout.splitlines() if result.returncode == 0 else ():
+        parts = line.split()
+        if len(parts) == 3:
+            client, pane, tty = parts
+            found[client.removeprefix("/dev/")] = Pane(pane, tty.removeprefix("/dev/"))
     return found
 
 
-def holds_line_breaks(terminal: int | None, **known: Callable) -> bool:
-    """Whether every tab of the terminal app is at a program seen to hold a pasted line break.
-    False whenever that can't be told."""
+def in_front(terminal: int, rows: list[Process]) -> list[Process]:
+    """The program in front in each tab and window of the terminal app ``terminal`` (a process
+    id): the leader of the foreground group. Which tab the user sees isn't known, so all."""
+
+    children: dict[int, list[Process]] = {}
+    for row in rows:
+        children.setdefault(row.parent, []).append(row)
+    found = []
+    todo, seen = [terminal], {terminal}
+    while todo:
+        for row in children.get(todo.pop(), []):
+            if row.pid in seen:
+                continue
+            seen.add(row.pid)
+            todo.append(row.pid)
+            if row.pid == row.group == row.front:
+                found.append(row)
+    return found
+
+
+def holds_line_breaks(terminal: int | None) -> bool:
+    """Whether every tab of the terminal app (looking through tmux) is at a program seen to
+    hold a pasted line break. False whenever that can't be told."""
 
     if not terminal:
         return False
     try:
-        front = programs(terminal, **known)
+        rows = processes()
+        front = in_front(terminal, rows)
+        panes = tmux_panes() if any(row.name == "tmux" for row in front) else {}
     except (OSError, subprocess.SubprocessError):
         return False
-    return bool(front) and front <= HOLDS_LINE_BREAKS
+    names = set()
+    for row in front:
+        if row.name == "tmux" and row.tty in panes:
+            tty = panes[row.tty].tty
+            names |= {
+                each.name
+                for each in rows
+                if each.tty == tty and each.pid == each.group == each.front
+            } or {"tmux"}
+        else:
+            names.add(row.name)
+    return bool(names) and names <= HOLDS_LINE_BREAKS
+
+
+def inside(terminal: int | None) -> frozenset[str] | None:
+    """What tells one place inside the terminal app from another when its own window and tab
+    are the same: the pane each tmux in it shows. Empty when there is nothing inside; None
+    when there is and it can't be asked (ssh, screen, a tmux server of another name)."""
+
+    if not terminal:
+        return None
+    try:
+        front = in_front(terminal, processes())
+        if not front or any(row.name in HIDES_PLACES for row in front):
+            return None
+        clients = [row for row in front if row.name == "tmux"]
+        panes = tmux_panes() if clients else {}
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if any(row.tty not in panes for row in clients):
+        return None
+    return frozenset(f"{row.tty} {panes[row.tty].id}" for row in clients)
