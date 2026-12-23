@@ -32,12 +32,14 @@ from .install import (
     LAUNCH_AGENT_LABEL,
     NOTE_BINDING,
     busy,
+    busy_with,
     install,
     install_tray,
     launch_agent_path,
     launchd_domain,
     mark_user_setup,
     talkies_command,
+    told_it_waits,
     user_setup_needed,
 )
 from .macos_bundle import default_app_path, running_bundle
@@ -804,6 +806,25 @@ def _terminal(command: list[str]) -> list[str] | None:
     return None
 
 
+def _update_waits() -> None:
+    """Say that the version just installed starts later. Opened from the app grid or by a
+    shortcut, there is no terminal to read it in: a notification too, once for each version."""
+
+    print(
+        "Talkies was updated. The new version starts once nothing is being recorded, "
+        "transcribed or written up.",
+        file=sys.stderr,
+    )
+    if not sys.stderr.isatty() and not told_it_waits():
+        from .daemon import notify
+
+        notify(
+            "Talkies was updated",
+            "Talkies is busy now. Open it again when nothing is being recorded, transcribed or "
+            "written up, and the new version starts.",
+        )
+
+
 def _first_run(command: str | None) -> int | None:
     """This user's setup, when a packaged install needs it before ``command``.
 
@@ -816,16 +837,14 @@ def _first_run(command: str | None) -> int | None:
     if needed is None:
         return None
     if needed == "upgraded":
+        if command == "restart":  # which does this itself, or says why not
+            return None
         # The service still runs the version before the upgrade until it restarts. Not while that
         # would cut a recording off, or lose what is being made of one: the Mac's installer asks
         # the same (busy). It stays to be done, by the next command that finds Talkies idle, and
         # the window says that it waits (update_flow.Updates.waiting).
         if busy():
-            print(
-                "Talkies was updated. The new version starts once nothing is being recorded, "
-                "transcribed or written up.",
-                file=sys.stderr,
-            )
+            _update_waits()
             return None
         subprocess.run(
             ["systemctl", "--user", "try-restart", "talkies.service"],
@@ -899,8 +918,9 @@ def setup(*, open_window: bool = False, hotkey: str = HOTKEY, models: bool = Tru
         print("\n2. Talkies' background service and keyboard shortcuts.")
     else:
         print("Talkies' background service and keyboard shortcuts.")
+    waits: list[bool] = []
     try:
-        service_path, hotkey_command = install(hotkey)
+        service_path, hotkey_command = install(hotkey, when_busy=lambda: waits.append(True))
     except (OSError, subprocess.SubprocessError, ValueError) as exc:
         print(f"   Couldn't set them up: {exc}")
         service_path = None
@@ -910,7 +930,9 @@ def setup(*, open_window: bool = False, hotkey: str = HOTKEY, models: bool = Tru
             print(f"   Dictation: {hotkey} (press, speak, press again)")
             print(f"   Voice note: {NOTE_BINDING} (again to save)")
     if downloaded == 0 and service_path:
-        mark_user_setup()
+        mark_user_setup(restarted=not waits)
+        if waits:
+            _update_waits()
         if models:
             print("\nTalkies is ready. Press Ctrl+Super+Space, speak, then press it again.")
         else:
@@ -1294,7 +1316,13 @@ def build_parser() -> argparse.ArgumentParser:
         "which folder. Claude Code, Codex or Cursor runs it, once you add it as a hook.",
     )
     waiting.add_argument("event", nargs="?", help="the hook's JSON (default: read from stdin)")
-    subparsers.add_parser("restart", help="restart the background daemon")
+    restart = subparsers.add_parser("restart", help="restart the background daemon")
+    if not IS_MACOS:  # there, quitting the app does it
+        restart.add_argument(
+            "--force",
+            action="store_true",
+            help="even while Talkies is busy: a recording ends there, its audio kept",
+        )
     update_flow.add_parser(subparsers)
     uninstall.add_parser(subparsers)
     subparsers.add_parser("daemon", help=argparse.SUPPRESS)
@@ -1325,6 +1353,22 @@ def parse_env(pairs: list[str]) -> dict[str, str]:
     return environment
 
 
+def _restart_linux(*, force: bool = False) -> int:
+    if not force and (why := busy_with()):
+        print(
+            f"talkies: {why}. It was not restarted. Try again when it is done, or run "
+            "`talkies restart --force` to restart it all the same.",
+            file=sys.stderr,
+        )
+        return 1
+    command = ["systemctl", "--user", "restart", "talkies.service"]
+    status = subprocess.run(command, check=False).returncode
+    if status == 0 and user_setup_needed() == "upgraded":  # done with this: see _first_run
+        install_tray()
+        mark_user_setup()
+    return status
+
+
 def _restart_macos() -> int:
     bundle = _app_bundle()
     if not _end_service():
@@ -1347,9 +1391,14 @@ def _restart_macos() -> int:
 
 
 def _end_service() -> bool:
-    """Ask the service to end, for a restart, and wait until it has. When it won't (it has work
-    under way), doesn't answer or takes long, says so: nothing is started beside it, and False."""
+    """Ask the service to end, for a restart, and wait until it has. When it is busy, doesn't
+    answer or takes long, says so: nothing is started beside it, and False."""
 
+    again = "or quit Talkies from its menu and open it again."
+    not_now = f"It was not restarted. Try again when it is done, {again}"
+    if why := busy_with():
+        print(f"talkies: {why}. {not_now}", file=sys.stderr)
+        return False
     answer = send_request({"command": "shutdown"}, autostart=False, timeout=30)
     if answer.get("unreachable"):  # none was running, or one that crashed and left its socket
         _wait_for_socket(present=False)
@@ -1364,10 +1413,10 @@ def _end_service() -> bool:
         # It may still have the request, and end once it is free.
         advice = (
             "It has not restarted, but may still end in a moment. See how it is with `talkies "
-            "status`; if it stays like this, quit Talkies from its menu and open it again."
+            f"status`, {again}"
         )
     else:
-        advice = "It was not restarted. Try again when it is done."
+        advice = not_now
     print(f"talkies: {why.rstrip('.')}. {advice}", file=sys.stderr)
     return False
 
@@ -1478,8 +1527,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "restart":
         if IS_MACOS:
             return _restart_macos()
-        command = ["systemctl", "--user", "restart", "talkies.service"]
-        return subprocess.run(command, check=False).returncode
+        return _restart_linux(force=args.force)
     if args.command == "doctor":
         return doctor()
     if args.command == "update":

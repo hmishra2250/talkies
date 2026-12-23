@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 from . import package
@@ -107,30 +108,51 @@ WantedBy=graphical-session.target
 
 
 def setup_mark(directory: Path | None = None) -> Path:
-    """Where a packaged install notes the version this user's setup was done for."""
+    """Where a packaged install notes the version this user's setup was done for, and on a second
+    line the version whose wait for a restart the user was told of."""
 
     return (directory or state_dir()) / "package-setup"
 
 
 def user_setup_needed(directory: Path | None = None) -> str | None:
     """For a packaged install: "first" before this user's setup (service, shortcuts, models),
-    "upgraded" when it was done for another version, else None (also outside a package)."""
+    "upgraded" when it was done for another version or the service has yet to restart on this
+    one, else None (also outside a package)."""
 
     packaged = package.info()
     if not packaged:
         return None
     try:
-        done = setup_mark(directory).read_text("utf-8").strip()
+        done = setup_mark(directory).read_text("utf-8").partition("\n")[0].strip()
     except OSError:
         return "first"
     return None if done == packaged.get("version", "") else "upgraded"
 
 
-def mark_user_setup(directory: Path | None = None) -> None:
+def mark_user_setup(directory: Path | None = None, *, restarted: bool = True) -> None:
+    """Note that this user's setup is done. Not ``restarted``: the service was busy and still runs
+    what it ran before, so a later command has to restart it, as after an upgrade."""
+
     packaged = package.info() or {}
     mark = setup_mark(directory)
     mark.parent.mkdir(parents=True, exist_ok=True)
-    mark.write_text(packaged.get("version", "") + "\n", encoding="utf-8")
+    done = packaged.get("version", "") if restarted else "waits for a restart"
+    mark.write_text(done + "\n", encoding="utf-8")
+
+
+def told_it_waits(directory: Path | None = None) -> bool:
+    """Whether the user has been told that this version waits for a restart. Now they have."""
+
+    version = (package.info() or {}).get("version", "")
+    mark = setup_mark(directory)
+    try:
+        done, _, told = mark.read_text("utf-8").partition("\n")
+    except OSError:
+        return False
+    if told.strip() == version:
+        return True
+    mark.write_text(f"{done}\n{version}\n", encoding="utf-8")
+    return False
 
 
 def launch_agent_path() -> Path:
@@ -262,6 +284,23 @@ def busy() -> bool:
     return not status.get("ok") and not status.get("unreachable")
 
 
+def busy_with() -> str:
+    """What keeps Talkies from being stopped now (``busy``), as the user is told; "" for nothing."""
+
+    from .cli import send_request
+
+    if not busy():
+        return ""
+    status = send_request({"command": "status"}, autostart=False, timeout=2)
+    if status.get("timeout"):
+        return "Talkies does not answer"
+    if status.get("state") == "recording":
+        return "Talkies is recording"
+    if status.get("writing_up") or status.get("separating"):
+        return "Talkies is still working on a meeting"
+    return "Talkies is busy"
+
+
 def quit_running_app(*, timeout: float = 15.0) -> str:
     """Quit a Talkies.app that is already running, so the one just built opens in its place.
 
@@ -355,7 +394,14 @@ def install_app(
     return app
 
 
-def install_service(*, home: Path | None = None) -> Path:
+def _say_busy() -> None:
+    print("Talkies is busy: run `talkies restart` afterwards to use this version.")
+
+
+def install_service(*, home: Path | None = None, when_busy: Callable[[], None] = _say_busy) -> Path:
+    """The service, set up and running this version. One that is busy (Linux) is left as it is:
+    ``when_busy`` is told."""
+
     if IS_MACOS:
         return install_app()
     ensure_user_dirs()
@@ -375,7 +421,7 @@ def install_service(*, home: Path | None = None) -> Path:
     # reenable drops links left by older units that were wanted by default.target.
     _run(["systemctl", "--user", "reenable", "talkies.service"])
     if busy():  # restarting now would end a recording, or lose what is being made of one
-        print("Talkies is busy: run `talkies restart` afterwards to use this version.")
+        when_busy()
     else:
         _run(["systemctl", "--user", "restart", "talkies.service"])
     return service_path
@@ -501,7 +547,7 @@ def _refresh_desktop_database(directory: Path) -> None:
         _run(["update-desktop-database", str(directory)], check=False)
 
 
-def install(binding: str) -> tuple[Path, str | None]:
+def install(binding: str, *, when_busy: Callable[[], None] = _say_busy) -> tuple[Path, str | None]:
     if IS_MACOS:
         # There is no GNOME-style custom shortcut to register; the hold key is the trigger.
         # service_path is Talkies.app. The meeting audio helper is built now, not on the first
@@ -519,7 +565,7 @@ def install(binding: str) -> tuple[Path, str | None]:
         if load_config().behavior.calendar_names:
             calendars.helper_available(retry=True)  # else built when the calendar is turned on
         return service_path, None
-    service_path = install_service()
+    service_path = install_service(when_busy=when_busy)
     talkies_parts = talkies_command()
     talkies = " ".join(shlex.quote(part) for part in talkies_parts)
     command = f"{talkies} toggle"

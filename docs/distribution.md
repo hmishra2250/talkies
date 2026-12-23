@@ -397,7 +397,9 @@ If a download fails, for example when you're offline, press Retry in the window,
 `talkies setup` to try again. Run `talkies doctor` to check the setup. After an upgrade, the
 next `talkies` command (opening Talkies is one) restarts the service and the top-bar icon on the new
 version. While anything is being recorded, transcribed or written up it leaves them alone, the window
-says that an update is waiting, and the next command that finds Talkies idle restarts them.
+says that an update is waiting (a notification does too, once), and the next command that finds
+Talkies idle restarts them. The same goes for the setup itself, when another Talkies is busy as the
+package is first opened.
 
 On Xorg, dictation pastes with xdotool and xclip. On Wayland ("Ubuntu", the default), GNOME asks
 once to allow remote interaction (choose Share), and the hold key needs the user in the `input`
