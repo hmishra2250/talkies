@@ -67,8 +67,8 @@ function updateMeetings() {
     pastRegion.innerHTML = items.length
       ? `<div class="grp">${items
           .map((item) => {
-            const what = [meetingTitle(item), item.folder ? `in ${item.folder}` : "", item.duration_seconds ? fmtSeconds(item.duration_seconds) : "", item.metadata?.private ? "private" : "", item.metadata?.summary ? "notes written" : "", item.status === "failed" && item.audio_path ? "recording saved" : ""].filter(Boolean).join(", ");
-            return `<button type="button" class="row" data-action="open-item" data-id="${item.id}"><span><span class="say">${esc(item.status === "failed" ? recoveryTitle(item) : compact(item.text) || "No speech")}</span><span class="app-n">${esc(what)}</span></span><span class="tm">${esc(shortWhen(item.created_at))}</span></button>`;
+            const said = esc(item.status === "failed" ? recoveryTitle(item) : compact(item.text) || "No speech");
+            return `<button type="button" class="row" data-action="open-item" data-id="${item.id}"><span>${meetingWords(item, said)}</span><span class="tm">${esc(shortWhen(item.created_at))}</span></button>`;
           })
           .join("")}</div>`
       : `<p class="note" style="margin:0">No meetings yet. ${mac() ? "Choose Record Meeting in the menu bar, or press the button above." : "Run <code>talkies meeting</code>, or press the button above."}</p>`;

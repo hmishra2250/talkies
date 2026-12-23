@@ -1689,6 +1689,41 @@ return { button, note, off: region("key-state").textContent };
     assert result["off"] == "Allow Input Monitoring."  # nothing can be detected then
 
 
+def test_a_meeting_leads_with_its_title_in_every_list(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + """
+const voices = { "them-1": { name: "Priya" }, "them-2": { name: null }, "mic-1": { name: "Asha" } };
+const summary = "## Summary\\n\\n- **Boats**: one more <from> January\\n- The pontoon waits";
+const items = [
+  meeting(5, { folder: "Work", metadata: { title: "Timetable <review>", voices, summary } }),
+  meeting(4, { metadata: { calendar: { title: "Weekly" } } }),
+  meeting(3, { app_name: "Zoom", metadata: { voices: { "them-1": { name: null } } } }),
+  meeting(2, { status: "failed", text: "", audio_path: "/a.wav", metadata: { title: "Board" } }),
+];
+const words = (html) => html.split("<button").slice(1).filter((row) => row.includes('class="row'))
+  .map((row) => row.match(/<span>(<span class="say">.*)<\\/span><span class="tm">/)[1]);
+S.live = { active: false };
+S.meetings = items;
+go("meetings");
+await H.advance(0);
+const past = words(region("mtg-past").innerHTML);
+return { past, history: items.map((item) => words(histRow(item, { selectable: true }))[0]) };
+""",
+    )
+    small = '</span><span class="app-n">'
+    assert result["past"] == result["history"]
+    assert result["past"] == [
+        f'<span class="say">Timetable &lt;review&gt;{small}1 min, with Priya, Asha and 1 more, '
+        'in Work, notes written</span><span class="begins">Boats: one more &lt;from&gt; January'
+        "</span>",
+        f'<span class="say">Weekly{small}1 min</span><span class="begins">meeting 4</span>',
+        f'<span class="say">meeting 3{small}Zoom call, 1 min</span>',
+        f'<span class="say">Board{small}Transcription failed, recording saved, 1 min</span>',
+    ]
+
+
 def test_while_a_meeting_records_it_comes_before_the_question_about_past_ones(
     tmp_path: Path,
 ) -> None:
@@ -1856,7 +1891,8 @@ return {
   title: nodes.page.querySelector('[data-region="mtg-title"]').innerHTML.includes("Launch sync"),
   brief: ["Before this meeting", "Ana: draft the post", "Ship on Friday"]
     .every((text) => html.includes(text)),
-  past: html.includes("Launch sync, 1 min") && html.includes("Zoom call, 1 min"),
+  past: html.includes('<span class="say">Launch sync</span><span class="app-n">1 min</span>')
+    && html.includes('<span class="app-n">Zoom call, 1 min</span>'),
   open: html.includes('data-action="open-item" data-id="4"'),
 };
 """,

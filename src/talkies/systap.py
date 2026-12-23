@@ -24,7 +24,7 @@ from importlib import resources
 from pathlib import Path
 from typing import Any, BinaryIO
 
-from .config import data_dir
+from .config import data_dir, locked_file
 from .platform import IS_MACOS
 
 LOG = logging.getLogger(__name__)
@@ -104,10 +104,25 @@ def build_tool(name: str, source: bytes, path: Path, *, force: bool = False) -> 
     if bundled is not None:
         return bundled  # signed with Talkies.app: never rebuilt in place
     digest = hashlib.sha256(source).hexdigest()
+    if not force and built_from(path) == digest:
+        return path  # not waiting for the installer, which may be building it again
+    # The installer starts Talkies and then builds what Talkies may be building too.
+    with locked_file(path):
+        return _build_tool(name, source, path, digest, force=force)
+
+
+def built_from(path: Path) -> str:
+    """The digest of the source the helper at ``path`` was built from; "" without a helper."""
+
+    stamp = path.with_suffix(".sha256")
+    return stamp.read_text().strip() if path.exists() and stamp.exists() else ""
+
+
+def _build_tool(name: str, source: bytes, path: Path, digest: str, *, force: bool) -> Path | None:
     stamp = path.with_suffix(".sha256")
     failed = path.with_suffix(".failed")
-    if not force and path.exists() and stamp.exists() and stamp.read_text().strip() == digest:
-        return path
+    if not force and built_from(path) == digest:
+        return path  # by whoever had the lock before
     if not force and failed.exists() and failed.read_text().strip() == digest:
         return None
     swiftc = shutil.which("swiftc")
