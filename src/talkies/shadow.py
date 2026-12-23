@@ -42,6 +42,7 @@ from pathlib import Path
 from typing import Any
 from urllib.request import Request
 
+from . import outbound
 from .config import SHADOW_PROVIDERS, dashboard_port_path, state_dir, write_private_file
 from .edit_guard import TIDY, check, unmarked
 from .llm import CLI_PROVIDERS, ProviderError, cli_provider
@@ -601,8 +602,15 @@ class ShadowCleanup:
                 raise ProviderError("No longer shadowed: private or discarded")
             return lambda: None
 
+        row = self.store.get(job.transcript_id)
+        about = outbound.about(
+            gate,
+            "shadow",
+            words=outbound.words(job.pasted),
+            items=[outbound.item(row)] if row else [],
+        )
         return cli.model or cli.name, lambda prompt: cli.complete(
-            SHADOW_SYSTEM, prompt, timeout=ANSWER_TIMEOUT, gate=gate
+            SHADOW_SYSTEM, prompt, timeout=ANSWER_TIMEOUT, gate=about
         )
 
 

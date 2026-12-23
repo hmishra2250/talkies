@@ -26,7 +26,7 @@ from pathlib import Path
 from threading import Lock
 from typing import Any
 
-from . import chunks, pcmm
+from . import chunks, outbound, pcmm
 
 LOG = logging.getLogger(__name__)
 
@@ -116,11 +116,12 @@ def model_path(model: str, *, offline: bool = True) -> Path:
             )
         except Exception:  # noqa: BLE001 - a copy downloaded before the pin: still this model
             revision = None
-    return Path(
-        snapshot_download(
-            name, revision=revision, allow_patterns=patterns, local_files_only=offline
+    with outbound.download(f"the speech model {model}", offline=offline):
+        return Path(
+            snapshot_download(
+                name, revision=revision, allow_patterns=patterns, local_files_only=offline
+            )
         )
-    )
 
 
 def available(model: str) -> bool:
@@ -226,7 +227,11 @@ class ParakeetTranscriber:
             except (OSError, ValueError) as exc:
                 LOG.warning("PCMM verification failed (%s). Using shipped v3.", type(exc).__name__)
                 self._pcmm = None
-        path = self._pcmm or model_path(self.config.model, offline=self.config.offline)
+        path = self._pcmm
+        if path is None:
+            path, _offline = outbound.or_here(
+                lambda offline: model_path(self.config.model, offline=offline), self.config.offline
+            )
         self._path = path
         started = time.perf_counter()
         if use_mlx():

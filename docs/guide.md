@@ -248,6 +248,63 @@ themselves; Polished sends each one when Edit text with is Claude Code or Codex.
 for the app, or a held transform, sends that dictation at any level, and takes the place of
 Polished for it.)
 
+## Modes
+
+A mode is a way to dictate, with a name. Three come ready, and there is nothing to set up:
+
+| Mode | What it does |
+| --- | --- |
+| **Everyday** (default) | The cleanup, styles and rewrites chosen in Settings |
+| **Exact** | For when every word counts. Only "um" and "uh" are left out: "like", repeats and corrections stay, with no lists, styles, snippets, rewrites or model, and Talkies doesn't read the window. Spoken punctuation, your dictionary and a closing "press enter" still work, as Settings has them |
+| **Polished** | The Polished [cleanup level](#cleanup-levels), whatever level Settings has. It needs a model under [Edit text with](#who-edits-text), and sends the dictation away if that is Claude Code or Codex |
+
+Talkies uses the mode whose shortcut you hold, then the one you picked for the next dictation,
+then the one for the app in front, then your default. It is settled as you press the key, so
+changing apps while you speak doesn't change it. The pill shows the mode's name when it isn't
+your default.
+
+- **By app:** on the **Modes** page, choose apps, or a kind of app: messages, email, or
+  terminals, code editors and coding agents. An app has one mode, and its own comes before its
+  kind's. No app has one to begin with: Everyday is used everywhere, terminals included, since what
+  it leaves out there ("like", "you know", a word said twice) is mostly clutter. If you would
+  rather a coding agent got every word, **Use in terminals and code editors** on Exact's card
+  does that.
+- **By shortcut:** give a mode one, and hold it to dictate in that mode, or tap it to pick the
+  mode for your next dictation (tap it again to take that back).
+- **By hand:** **Use next** on the Modes page, or `talkies mode Exact`, picks a mode for one
+  dictation; `talkies mode` lists them. A dictation you cancel doesn't use up the pick, and a
+  restart forgets it.
+
+Each mode's card shows one sentence before and after, cleaned by the same code as your
+dictations. A model's part isn't shown there. To make a mode of your own, copy one and change its
+name, apps, shortcut, cleanup level, any one switch, or its rewrite: an instruction for the model
+under [Edit text with](#who-edits-text), of up to 4,000 characters, with its line breaks kept. A
+long one suits Claude Code or Codex better than a small model on your computer; those two send
+the dictation away. With a Whisper that knows many languages, a mode can also have its own
+language; Parakeet and Qwen3-ASR hear the language for themselves.
+
+One rewrite at most is applied to a dictation. The shortcut of a [transform](#transforms) held
+while you speak works in every mode: the mode cleans your words, then the transform rewrites them
+in place of the mode's own rewrite. A mode's own rewrite takes the place of
+[Rewrite by app](#rewrite-by-app), and Exact uses neither.
+
+History says which mode a dictation was made in when it wasn't Everyday, and **Transcribe again**
+uses that mode again, even if you have removed it since. Voice notes and meetings have no mode.
+
+Your own modes, and where the built-in ones apply, are in `config.toml`, one line each:
+
+```toml
+[modes]
+"Exact" = { kinds = ["code"] }
+"Client email" = { level = "polished", apps = ["Mail"], key = "Control+Alt+e", instruction = "Write this as a short email" }
+```
+
+An instruction over 4,000 characters there is never cut, since half of one can ask for something
+else. It isn't used, and the Modes page, `talkies mode`, the pill and the log say so.
+
+`level` is `"settings"` (the cleanup Settings has), `"exact"` or a cleanup level. A switch named
+as under `[behavior]`, or `snippets` or `styles`, changes that part only.
+
 ## Transforms
 
 A transform is a named instruction (Settings › Transforms, or `[named_transforms]`), such as
@@ -932,6 +989,51 @@ a local server only; they have not been tried against Notion itself. If a later 
 Notion has a page with only the first part; the pane says so, and Retry makes a new page, so
 delete the partial one first.
 
+## What left this computer
+
+**Settings › Privacy › See the record** lists every time Talkies sent, handed over or let an
+assistant read your words, newest first: where it went, through what, why, how many words, which
+meeting or dictation (press it to open it), when, and how it ended. For most people it says
+**Nothing**, and since when it has been counting. The menu above the list shows one place at a
+time. The record never holds the words themselves.
+
+| On the list | When |
+| --- | --- |
+| Anthropic or OpenAI, through Claude Code or Codex | A write-up, an answer about your meetings, an edit, a rewrite or the shadow cleanup, if you chose one of them |
+| Slack, Notion, or a webhook's address | You pressed Send, or turned on auto-send |
+| Claude, ChatGPT or the app in front | You put a meeting into it: **Ask**, or pasting the meeting's context |
+| Claude Code, Codex, Cursor and others | An assistant read something through Talkies' MCP server, was given a prompt from it (the week's calls, say), or was told what you answered by voice. Reading the same thing again within 15 minutes is one line, counted |
+| Downloads and links, under their own heading | Models from Hugging Face, what Qwen3-ASR or Nano needs from PyPI, a calendar's address, a call link you opened with Join. Nothing of yours is sent for these; the other end sees your internet address |
+
+**Never send anything** (off as Talkies comes; `behavior.never_send`) stops every one of those,
+downloads too, from the moment you turn it on: a write-up or a rewrite being answered by Claude
+Code or Codex is stopped as well. Where something was stopped, Talkies says so, and the list has
+it as stopped. Dictation needs no network and works as before; a dictation that would have been
+rewritten by Claude Code or Codex is pasted as spoken. A `config.toml` that can't be read counts
+as the switch being on.
+
+Talkies writes the line before it sends. **If it can't write it, it doesn't send**, and says why
+(a full disk, usually); dictating goes on. The line stands whatever happens next: when a dictation
+was sent to be rewritten and then couldn't be saved, it is still listed, with "The dictation
+itself couldn't be saved" where the link to it would be. If the record itself is damaged, Talkies sets it aside
+beside the new one, and the page says that it starts from then.
+
+What the record can't see:
+
+- What an assistant does next. One that reads a transcript through MCP, or an app you put a
+  meeting into, can send it on.
+- What you dictate into an app, paste or copy yourself, and what another program does with
+  files Talkies saves (a notes folder that syncs).
+- Other programs on this computer that read Talkies' own files or run its terminal commands (a
+  coding agent that runs `talkies history` in its shell, say, rather than asking through MCP).
+- Anything before the date it gives.
+
+The service, the command line, the MCP server and the speech models' own processes also refuse any
+connection past this computer that has no line in the record, including one a Python library
+makes (a library's compiled code is out of their sight). Models are asked for without your Hugging Face
+sign-in (set `HF_HUB_DISABLE_IMPLICIT_TOKEN=0` if a model of yours is private), and Claude Code's
+and Codex's own usage reports and update checks are off when Talkies runs them.
+
 ## macOS
 
 On a Mac, Talkies is a menu bar app, **Talkies.app**. The same Python core runs underneath; the
@@ -1122,7 +1224,9 @@ happens when a call starts, and how voices are told apart), **Meeting notes** (t
 model's server and name, or the subscription's model) and **Advanced**: clipboard restore and
 its delay, whether AI assistants may rename speakers and add notes (MCP) or ask you a question
 by voice, when the speech model's memory is released, how Talkies records and how the speech
-model runs. Everything is saved to `~/.config/talkies/config.toml`, so there is nothing to edit by hand.
+model runs. **Privacy** has **Never send anything** and
+[the record of what left](#what-left-this-computer). Everything is saved to
+`~/.config/talkies/config.toml`, so there is nothing to edit by hand.
 
 **Advanced** applies its recording and speech model settings between recordings, never during
 one:
@@ -1203,10 +1307,12 @@ Useful defaults:
 | `behavior.edit_provider_model` | `""` | The Claude Code or Codex model for editing; empty uses the CLI's default |
 | `behavior.check_edits` | `true` | Paste your own words when a model's edit answers you, does what you said, or loses or changes a fact. See [Kept your words](#kept-your-words) |
 | `behavior.cloud_edit_timeout_seconds` | `30.0` | How long Claude Code or Codex may take to rewrite a dictation before it is pasted as spoken |
+| `behavior.never_send` | `false` | Nothing leaves this computer, whatever else is chosen: see [What left this computer](#what-left-this-computer) |
 | `behavior.shadow_provider` | `""` | Shadow cleanup: off (`""`), `"editor"`, `"local"`, `"claude"` or `"codex"`. See [Shadow cleanup](#shadow-cleanup) |
 | `behavior.shadow_model` | `""` | The editor's `.gguf` file, or the local server's or CLI's model; empty uses the provider's default |
 | `behavior.shadow_llama_server` | `""` | Where `llama-server` is, when it isn't on PATH or in Homebrew's folder (config.toml only) |
 | `behavior.cleanup_level` | `""` | `"none"`, `"light"`, `"standard"` or `"polished"` set the six cleanup switches; `"custom"` or empty follows them. See [Cleanup levels](#cleanup-levels) |
+| `behavior.default_mode` | `"Everyday"` | The mode of a dictation nothing else chose one for. See [Modes](#modes), and `[modes]` for your own |
 | `transcription.model` | `"auto"` | Parakeet TDT 0.6B v3 for English and 24 other European languages where it is installed (an install that still has v2 keeps it for English until v3 is downloaded), Whisper `small.en` for English with a working NVIDIA GPU, otherwise Whisper; or any faster-whisper model (`"whisper:small.en"`, `"large-v3-turbo"`), `"parakeet-tdt-0.6b-v2"`, or `"qwen3-asr-0.6b"` for Hindi and Hinglish ([Hindi and Hinglish](#hindi-and-hinglish)) |
 | `transcription.offline` | `true` | Transcribing never contacts the network; the model downloads only when you ask |
 | `transcription.device` | `"auto"` | Where Whisper runs: `"auto"` (CUDA where there is an NVIDIA driver), `"cpu"` or `"cuda"` |
@@ -1252,6 +1358,7 @@ Whisper `small.en`. Set `transcription.model = "whisper:small.en"` to use Whispe
 | Send-to destinations (addresses and keys, 0600) | `~/.config/talkies/destinations.json` |
 | History database | `~/.local/state/talkies/history.sqlite3` |
 | What was imported, for Remove | `~/.local/state/talkies/imports.json` |
+| The record of what left this computer (0600, without the words) | `~/.local/state/talkies/left.sqlite3` |
 | Dictation, note and meeting audio | `~/.local/share/talkies/` |
 | Voice notes (Markdown) | `~/.local/share/talkies/notes/` |
 | Meeting transcripts (Markdown) | `~/.local/share/talkies/meetings/` |
@@ -1306,6 +1413,7 @@ talkies private on      # keep the meeting being recorded (or one by id) away fr
 talkies speakers        # the latest meeting's speakers (--name them-2=Priya, --again, --people)
 talkies calendar        # whether the calendar can be read (--next: the next meeting's brief; --allow)
 talkies command         # Command Mode: run, say what to do, run again
+talkies mode NAME       # dictate next in a mode, such as Exact; no name lists them (--clear, --default)
 talkies transform NAME  # rewrite the selected text with a transform; no name lists them
 talkies transcribe      # audio or video files to text, SRT, VTT or JSON
 talkies import          # another dictation app's words and transcripts (--apply, --undo)
@@ -1321,8 +1429,12 @@ talkies export-benchmark / benchmark   # see Compare models and benchmark your v
 talkies setup           # Linux: speech models, service and shortcuts for this user (the .deb runs it)
 talkies install         # macOS: Talkies.app and its login item; Linux: the service and GNOME shortcut
 talkies build-app       # macOS: build Talkies.app only
-talkies status
+talkies status          # whether Talkies is running, and recording
 talkies history         # --search TEXT, --folder NAME|none, --mode dictation|note|meeting
 talkies doctor
 talkies restart
 ```
+
+Commands that only show something, such as `talkies status`, `talkies speakers` or
+`talkies calendar`, never start Talkies. If it isn't running, they say so and exit with status 1.
+So do `talkies stop` and `talkies cancel`, as there is nothing to end.

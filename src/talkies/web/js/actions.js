@@ -26,6 +26,10 @@ async function openItem(id) {
 
 // Back, from a detail page in a narrow window: the shell's Back button and the page's own.
 function goBack() {
+  if (S.page === "left") {
+    go(S.backTo || "settings");
+    return true;
+  }
   const item = reading();
   if (!item) return false;
   // Leaving would drop a correction not yet saved, and neither shell can show the page's

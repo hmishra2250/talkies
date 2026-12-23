@@ -649,6 +649,7 @@ def test_sections_match_the_page_keys() -> None:
         "dictionary",
         "notes",
         "meetings",
+        "modes",
         "shortcuts",
         "settings",
     )

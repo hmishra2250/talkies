@@ -111,7 +111,8 @@ def test_requests_never_go_through_a_proxy(monkeypatch) -> None:
     monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:9")
     try:
         url = f"http://127.0.0.1:{server.server_port}/v1"
-        assert writeup.find_model(url) == LocalModel("Custom", url, "m")
+        # Time enough for a busy computer: what is tested is where the request goes.
+        assert writeup.find_model(url, timeout=30) == LocalModel("Custom", url, "m")
     finally:
         server.shutdown()
 
@@ -181,6 +182,56 @@ def test_ollama_cloud_models_never_count_as_on_this_computer() -> None:
             fetch=lambda request, timeout: sent.append(request),
         )
     assert sent == []
+
+
+def test_an_ollama_cloud_model_under_another_name_is_still_a_cloud_model() -> None:
+    """``ollama cp gpt-oss:120b-cloud notes``: only Ollama's own list says where it runs."""
+
+    tags = {
+        "models": [
+            {"name": "notes:latest", "remote_host": "https://ollama.com:443"},
+            {"name": "llama3.2:latest"},
+        ]
+    }
+
+    def fetch(request: Request, _timeout: float):
+        if request.full_url.endswith("/api/tags"):
+            return tags
+        return {"data": [{"id": "notes"}, {"id": "llama3.2:latest"}]}
+
+    with pytest.raises(ValueError, match="Ollama cloud model"):
+        find_model("", "notes", fetch=fetch)
+    assert find_model(fetch=fetch).model == "llama3.2:latest"
+    assert find_model("", "llama3.2", fetch=fetch).model == "llama3.2"
+
+
+def test_a_model_is_not_used_while_ollama_has_not_said_where_it_runs() -> None:
+    """On a busy computer the list can be late. Not knowing isn't "it runs here"."""
+
+    waited = []
+
+    def fetch(request: Request, timeout: float):
+        if request.full_url.endswith("/api/tags"):
+            waited.append(timeout)
+            raise TimeoutError("timed out")
+        if ":11434" not in request.full_url:
+            raise ConnectionRefusedError
+        return {"data": [{"id": "notes"}]}
+
+    assert find_model("", "notes", fetch=fetch) is None
+    assert find_model(fetch=fetch) is None
+    assert waited == [5, 5]  # a server that has answered once is there: worth waiting for
+    assert find_model("", "notes", fetch=fetch, timeout=0.6) is None
+    assert waited[2:] == [0.6]  # but a dictation can't wait
+
+
+def test_a_server_without_ollamas_list_is_used() -> None:
+    def fetch(request: Request, _timeout: float):
+        if request.full_url.endswith("/api/tags"):
+            raise OSError("The local model server answered 404 Not Found")
+        return {"data": [{"id": "notes"}]}
+
+    assert find_model("", "notes", fetch=fetch).model == "notes"
 
 
 def test_a_write_up_leaves_a_summary_heading_in_my_notes_alone(tmp_path) -> None:
@@ -275,13 +326,15 @@ def test_a_local_server_answer_is_capped(monkeypatch) -> None:
         model.stop()
 
 
-def test_a_local_server_is_hung_up_on_at_the_deadline() -> None:
+def test_a_local_server_is_hung_up_on_at_the_deadline(monkeypatch) -> None:
     # Each byte comes well within the socket's timeout: only a deadline for the whole request
     # stops it, and the connection is closed then rather than read on in the background.
     from urllib.request import Request
 
     from talkies import writeup
 
+    # Whose server it is takes a program to ask, slower than this deadline on a busy computer.
+    monkeypatch.setattr(writeup.port_owner, "owned_by_me", lambda _port, _peer: True)
     model = _Model(body=b'{"data": [{"id": "' + b"m" * 200 + b'"}]}', trickle=True)
     try:
         started = time.monotonic()
@@ -291,3 +344,26 @@ def test_a_local_server_is_hung_up_on_at_the_deadline() -> None:
         assert model.closed.wait(3)
     finally:
         model.stop()
+
+
+def test_nothing_is_sent_once_the_deadline_passed_while_asking_whose_server_it_is(
+    monkeypatch,
+) -> None:
+    import socket
+    from urllib.request import Request
+
+    from talkies import writeup
+
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        server.settimeout(5)
+        port = server.getsockname()[1]
+        monkeypatch.setattr(
+            writeup.port_owner, "owned_by_me", lambda _port, _peer: time.sleep(0.3) or True
+        )
+        request = Request(f"http://127.0.0.1:{port}/v1/chat", data=b"the private transcript")
+        with pytest.raises(TimeoutError):
+            writeup._fetch_json(request, 0.1)
+        taken, _address = server.accept()
+        with taken:
+            taken.settimeout(5)
+            assert taken.recv(4096) == b""

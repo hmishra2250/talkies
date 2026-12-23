@@ -10,7 +10,6 @@ import stat
 import time
 from datetime import timedelta
 from pathlib import Path
-from types import SimpleNamespace
 
 import import_profiles as profiles
 import pytest
@@ -78,9 +77,7 @@ def test_apps_are_found_by_folder_name_and_nothing_is_opened(home: Path, monkeyp
     is_dir = Path.is_dir
     monkeypatch.setattr(Path, "is_dir", lambda self: asked.append(self) or is_dir(self))
 
-    # Talkies' own History is asked what came from each; nothing of another app's is opened.
-    own = SimpleNamespace(imported_rows=lambda: [])
-    found = {app["key"] for app in importers.found(own) if app["found"]}
+    found = {app["key"] for app in importers.found() if app["found"]}
 
     assert found == {"superwhisper", "macwhisper"}
     # Looking in Documents makes macOS ask for permission.
@@ -88,8 +85,8 @@ def test_apps_are_found_by_folder_name_and_nothing_is_opened(home: Path, monkeyp
 
 
 def test_nothing_is_found_on_a_computer_with_none_of_them(home: Path) -> None:
-    assert [app["key"] for app in importers.found(TranscriptStore())] == list(move.APPS)
-    assert not any(app["found"] for app in importers.found(TranscriptStore()))
+    assert [app["key"] for app in importers.found()] == list(move.APPS)
+    assert not any(app["found"] for app in importers.found())
     with pytest.raises(ImportProblem, match="isn’t on this computer"):
         importers.preview("superwhisper", Config(), TranscriptStore())
 
@@ -582,9 +579,7 @@ def test_remove_keeps_a_transcript_the_user_has_worked_on(
     assert Path(meeting["audio_path"]).is_file()
     WORK[change](store, meeting["id"])
     before = store.get(meeting["id"])
-    listed = {app["key"]: app for app in importers.found(store)}
-    assert listed["superwhisper"]["worked_on"] == {"meetings": 1}
-    assert listed["handy"]["worked_on"] == {}
+    assert move.worked_on("superwhisper", store)["worked_on"] == {"meetings": 1}
 
     out = importers.undo("superwhisper", config, store)
     assert out["removed"] == {"history": 2, "settings": 2}
@@ -592,6 +587,11 @@ def test_remove_keeps_a_transcript_the_user_has_worked_on(
     # As it was, with its recording, and it isn't imported a second time.
     assert store.get(meeting["id"]) == before and Path(meeting["audio_path"]).is_file()
     assert shown(importers.preview("superwhisper", config, store, root), "meetings")["new"] == 0
+
+    # The list says so from what was written down, without reading History.
+    listed = {app["key"]: app for app in importers.found()}
+    assert listed["superwhisper"]["worked_on"] == {"meetings": 1}
+    assert listed["superwhisper"]["imported"] is None and listed["handy"]["worked_on"] == {}
 
     # Asked for again, Remove still leaves it; deleting it is a choice of its own.
     assert importers.undo("superwhisper", config, store)["removed"]["history"] == 0
@@ -625,7 +625,31 @@ def test_remove_takes_out_a_transcript_that_is_as_it_was_imported(
         change(store, row["id"])
     out = importers.undo("superwhisper", config, store)
     assert out["removed"]["history"] == 2 and out["worked_on"] == {}
-    assert store.imported_rows() == []
+    assert store.imported_rows("superwhisper") == []
+
+
+def test_what_stayed_can_be_deleted_one_by_one_or_added_to_by_a_new_import(
+    tmp_path: Path, store: TranscriptStore
+) -> None:
+    root, _ = folder_of(tmp_path, "superwhisper")
+    config = load_config()
+
+    def listed() -> dict:
+        return next(app for app in importers.found() if app["key"] == "superwhisper")
+
+    for _ in range(2):
+        importers.carry("superwhisper", ["words", "dictations"], config, store, root)
+        assert listed()["imported"]["counts"]["words"] == 2 and listed()["worked_on"] == {}
+        store.update_text(store.recent(9)[0]["id"], "Corrected.")
+        assert importers.undo("superwhisper", config, store)["worked_on"] == {"dictations": 1}
+        assert listed()["imported"] is None and listed()["worked_on"] == {"dictations": 1}
+    (row,) = store.recent(9)
+    store.set_status(row["id"], "cancelled")
+    store.delete_discarded(row["id"])
+    # The list is as it was then; asking to delete it counts afresh, and finds none.
+    assert listed()["worked_on"] == {"dictations": 1}
+    assert move.worked_on("superwhisper", store)["worked_on"] == {}
+    assert listed()["worked_on"] == {} and listed()["imported"] is None
 
 
 def test_a_change_made_as_remove_runs_is_kept(tmp_path: Path, store: TranscriptStore) -> None:
