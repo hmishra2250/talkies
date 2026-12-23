@@ -27,6 +27,10 @@ FAINT = 0.0015  # ... and never quieter than this, below which a microphone only
 # ... but this level always counts, so that a recording with no quiet moment (a word from the
 # first sample to the last) isn't measured against itself.
 LOUD = 0.01
+# A louder sound shorter than this is the talk key coming up, not a word: 160 short words ("it",
+# "no", "a", "up") from five synthetic voices lasted 0.07 s or more in every room and at every
+# level tried, most clicks 0.06 or less. A longer click only costs a transcription.
+CLICK = 0.06
 QUIET_RATIO = 0.06  # quiet, in a dictation: below this share of the loud parts of the speech
 
 
@@ -105,24 +109,30 @@ def nothing_said(path: Path) -> bool:
 
 
 def quiet_after(mono: Any, rate: int) -> float | None:
-    """Seconds from the last sound of speech to the end; None when there is none at all."""
+    """Seconds from the last sound of speech to the end; None when there is none at all. A sound
+    under CLICK is no speech: in the lab's recordings one was the last sound in 46% of those from
+    Linux and 30% of those from the Mac, after a pause."""
 
     import numpy as np
 
-    found = levels(mono, rate, 0.02)
+    frame = 0.02
+    shortest = round(CLICK / frame)
+    found = levels(mono, rate, frame)
     if not len(found):
         return None
-    loud = np.flatnonzero(found >= max(SILENCE_RMS, QUIET_RATIO * float(np.percentile(found, 95))))
-    if not len(loud):
-        return None
-    return max(0.0, len(mono) / rate - (int(loud[-1]) + 1) * 0.02)
+    loud = found >= max(SILENCE_RMS, QUIET_RATIO * float(np.percentile(found, 95)))
+    edges = np.flatnonzero(np.diff(np.concatenate(([0], loud.astype(np.int8), [0]))))
+    ends = [
+        end for start, end in zip(edges[::2], edges[1::2], strict=True) if end - start >= shortest
+    ]
+    return max(0.0, len(mono) / rate - int(ends[-1]) * frame) if ends else None
 
 
-def quiet_at_end(path: Path) -> float | None:
-    """How long after the last word a recording ended: how much could be done meanwhile. It ends
-    a moment after the key comes up (the recorder stopping), which is counted in. None without
-    speech in its last 10 seconds."""
+def quiet_at_end(path: Path, after_release: float = 0.0) -> float | None:
+    """How long after the last word the key was let go: how much could be done meanwhile. The
+    recording goes on ``after_release`` seconds past that, and a moment more while the recorder
+    stops, which is counted in. None without speech in its last 10 seconds."""
 
     ending = tail(path, 10.0)
     quiet = quiet_after(ending[0], ending[1]) if ending else None
-    return None if quiet is None else round(quiet, 2)
+    return None if quiet is None else round(max(0.0, quiet - after_release), 2)

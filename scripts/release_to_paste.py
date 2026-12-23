@@ -29,7 +29,9 @@ What it leaves out, compared with a real key press: the keyboard's own delay (a 
 over Bluetooth), the microphone's and PipeWire's buffers, a compositor drawing the text, apps
 slower than a plain text field to take a paste, and people, who let go sooner or later after
 the last word than ``--gap`` says. With "reloaded", the model's files are still in the disk
-cache, as they may not be after a real half hour.
+cache, as they may not be after a real half hour; and it needs trees that let go of the model as
+they run, not older ones that started themselves afresh instead. "stop" holds the time recorded
+after the key came up for a word still being said, in trees that do that.
 """
 
 from __future__ import annotations

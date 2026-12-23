@@ -80,6 +80,20 @@ def test_the_quiet_after_the_last_word_is_measured() -> None:
     assert heard.quiet_after(silence(0), RATE) is None
 
 
+def test_the_click_of_the_key_is_not_the_last_word() -> None:
+    click = np.concatenate((tone(1), silence(0.4), tone(0.03), silence(0.05)))
+    assert heard.quiet_after(click, RATE) == pytest.approx(0.48, abs=0.03)
+    word = np.concatenate((tone(1), silence(0.4), tone(0.1), silence(0.06)))
+    assert heard.quiet_after(word, RATE) == pytest.approx(0.06, abs=0.03)
+
+
+def test_what_was_recorded_after_the_release_is_not_counted(tmp_path) -> None:
+    path = recorded(tmp_path / "a.wav", np.concatenate((tone(1), silence(0.3))))
+    assert heard.quiet_at_end(path) == pytest.approx(0.3, abs=0.02)
+    assert heard.quiet_at_end(path, 0.1) == pytest.approx(0.2, abs=0.02)
+    assert heard.quiet_at_end(path, 0.35) == 0.0  # still speaking as the key came up
+
+
 # ---- through the service ---------------------------------------------------------------------
 
 

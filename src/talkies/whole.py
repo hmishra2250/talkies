@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .heard import QUIET_RATIO, levels, longest_sound
+from .heard import CLICK, QUIET_RATIO, levels, longest_sound
 from .live import (
     CHUNK_SECONDS,
     MAX_CHUNK_SECONDS,
@@ -63,10 +63,6 @@ PAUSE = 0.2  # quiet for this long is a pause (between words it is rarely over 0
 # noise wavers, a whispered word is well above it.
 AS_QUIET = 2.0
 NOISE_FLOOR = 0.0005  # ... and never held to less than this (a muted room is nearly zeros)
-# A louder sound shorter than this is the talk key coming up, not a word: 160 short words ("it",
-# "no", "a", "up") from five synthetic voices lasted 0.07 s or more in every room and at every
-# level tried, most clicks 0.06 or less. A longer click only costs a transcription.
-CLICK = 0.06
 LEAD_IN = 0.1  # of the pause, left for the next piece to begin with
 # After a pass that took t seconds the next waits 2t: at most a third of the model's time.
 REST = 2.0
