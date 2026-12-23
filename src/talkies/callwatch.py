@@ -66,7 +66,7 @@ def recordable() -> list[str]:
     return sorted((names | {"Google Meet"}) - meetings.ASK_FIRST)
 
 
-class Tries:
+class Retries:
     """What detection does without the user, and does again while it fails: record a call, or
     stop its recording. The user is told once for each reason; the tries go on, further apart."""
 
@@ -119,7 +119,7 @@ class CallWatch:
         self._reminded = False
         self._handled = False  # recorded, or the user stopped a recording of it
         self._joining = threading.Lock()
-        self.starts, self.stops = (Tries(lambda: self.clock()) for _ in range(2))
+        self.starts, self.stops = (Retries(lambda: self.clock()) for _ in range(2))
 
     # ---- what may be recorded without asking -------------------------------------------------
 

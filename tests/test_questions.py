@@ -233,6 +233,21 @@ def test_a_mode_picked_before_a_question_is_for_the_dictation_after_it(talkies, 
 # ---- no answer -------------------------------------------------------------------------------
 
 
+def test_a_question_waits_again_when_its_answer_could_not_be_recorded(
+    talkies, pill, monkeypatch
+) -> None:
+    asked = read(talkies, pill)
+    with monkeypatch.context() as patch:
+        patch.setattr(talkies.modes, "choose", lambda *_a, **_k: 1 / 0)
+        assert not talkies.handle({"command": "start", "mode": "dictation"})["ok"]
+    assert talkies.active is None and after(talkies, asked)["state"] == "waiting"
+    pill.now += 10  # the pill has said that nothing was recorded
+    assert after(talkies, asked)["state"] == "waiting" and pill.kind() == "question"
+    pill.now += 2
+    dictate(talkies, "Yes, do.")
+    assert after(talkies, asked)["answer"] == "Yes, do."
+
+
 def test_declining_from_the_pill_or_with_esc(talkies, pill) -> None:
     for command in ("decline_question", "cancel"):  # the pill and Esc; talkies cancel
         asked = read(talkies, pill)
