@@ -177,9 +177,9 @@ return { gone, back, out };
 """,
     )
     assert result == {
-        "gone": ["Deleted Clients; its 1 item stays in History", 0, None],
+        "gone": ["Deleted Clients; its item stays in History", 0, None],
         "back": [
-            "Clients is back, with its 1 item",
+            "Clients is back, with its item",
             "Clients",
             7,
             {"action": "restore", "id": 7, "name": "Clients", "rule": "", "move": [2]},
@@ -284,7 +284,7 @@ def test_sending_stopped_in_settings_is_never_turned_on_by_undo(tmp_path: Path) 
     result = run_page(
         tmp_path,
         """
-let switches = { never_send: false, sound_cues: true };
+let switches = { never_send: false, sound_cues: true, mcp_ask_by_voice: true };
 const sent = [];
 H.routes["/api/settings"] = () => ({ ok: true, settings: { switches } });
 H.routes["/api/options"] = ({ body }) => {
@@ -299,6 +299,7 @@ await takeBack("undo");
 const switched = sent.map((one) => one.value);
 await setOption(button, "sound_cues", false);
 await setOption(button, "never_send", true);
+await setOption(button, "mcp_ask_by_voice", false);
 const count = sent.length;
 await takeBack("undo");
 return { switched, more: sent.length - count, said: nodes.toast.textContent };

@@ -266,9 +266,12 @@ function optionNow(key) {
 
 const settingName = (key) => SWITCHES.find((spec) => spec[0] === key)?.[1] || OPTIONS[key]?.[0] || "";
 
+// Whether words leave this computer, and what an assistant gets or may change.
+const OUTWARD = new Set(["never_send", "mcp_allow_changes", "mcp_ask_by_voice"]);
+
 function didOption(key, was, value, options) {
-  if (key === "never_send") cannot(SENDING);
-  if (key === "never_send" || was === undefined || was === value) return false;
+  if (OUTWARD.has(key)) cannot(SENDING);
+  if (OUTWARD.has(key) || was === undefined || was === value) return false;
   const put = (to) => async () => {
     await saveOption(key, to);
     if (key === "default_mode") await loadModes();

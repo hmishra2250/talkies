@@ -182,7 +182,7 @@ async function deleteFolder(folder) {
   if (!folder) return;
   try {
     let { held, moved } = await removeFolder(folder);
-    const items = moved ? `its ${fmt(moved)} ${plural(moved, "item")}` : "";
+    const items = !moved ? "" : moved === 1 ? "its item" : `its ${fmt(moved)} items`;
     did({
       said: `Deleted ${folder.name}${items ? `; ${items} ${moved === 1 ? "stays" : "stay"} in History` : ""}`,
       undone: `${folder.name} is back${items ? `, with ${items}` : ""}`,
