@@ -355,6 +355,33 @@ def test_a_microphone_still_opening_can_be_left_for_another(tmp_path, monkeypatc
         assert finished.getnframes() == 5 * 160 + 16
 
 
+def test_the_microphone_chosen_at_the_start_is_the_one_opened(tmp_path, monkeypatch) -> None:
+    # The service gives the recorder another configuration for one start, then its own back.
+    opened: list[FakeDevice] = []
+
+    class Devices(FakeDevice):
+        def __init__(self, device, **options):
+            super().__init__(device, **options)
+            opened.append(self)
+
+    monkeypatch.setattr(capture, "DeviceSource", Devices)
+    late = threading.Event()
+    opening = PyAVRecorder._microphone
+
+    def slow(self, *args):
+        late.wait(5)
+        return opening(self, *args)
+
+    monkeypatch.setattr(PyAVRecorder, "_microphone", slow)
+    recorder = PyAVRecorder(AudioConfig(microphone="headset"))
+    recorder.start(tmp_path / "dictation.wav")
+    recorder.config = AudioConfig(microphone="auto")
+    late.set()
+    _wait_for(lambda: opened)
+    recorder.abandon()
+    assert [device.device for device in opened] == ["headset"]
+
+
 def test_a_microphone_that_fails_late_is_an_input_that_ended(tmp_path, monkeypatch) -> None:
     fails = threading.Event()
 

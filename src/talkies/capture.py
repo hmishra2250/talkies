@@ -269,6 +269,13 @@ class LateSource:
             raise self._error
         return ready
 
+    @property
+    def began(self) -> float | None:
+        """When its first sample was captured, from a source that knows (time.monotonic())."""
+
+        with self._lock:
+            return getattr(self._source, "began", None)
+
     def read(self) -> bytes | None:
         if not self.opened(0.05):
             return b""
@@ -437,10 +444,7 @@ class PyAVRecorder(AudioRecorder):
         try:
             microphone = LateSource(
                 functools.partial(
-                    DeviceSource,
-                    self.config.microphone,
-                    sample_rate=rate,
-                    channels=1 if monitor else channels,
+                    self._microphone, self.config.microphone, rate, 1 if monitor else channels
                 )
             )
             sources.append(microphone)
@@ -466,6 +470,12 @@ class PyAVRecorder(AudioRecorder):
         self.process = capture
         self.system_tap = tap
         self.destination = destination
+
+    def _microphone(self, device: str, rate: int, channels: int) -> Source:
+        """The microphone, opened, as ``channels`` of 16-bit PCM at ``rate``. On a thread of its
+        own, by when self.config may be the next recording's: ``device`` is this one's."""
+
+        return DeviceSource(device, sample_rate=rate, channels=channels)
 
     def _note_ending(self, name: str, error: str | None) -> None:
         """Nothing: Capture notes every input that ends, the tap helper's pipe included."""
