@@ -260,6 +260,7 @@ from .writeup import (
     find_model,
     instructions,
     is_loopback,
+    keep_ticks,
 )
 
 LOG = logging.getLogger(__name__)
@@ -6637,6 +6638,9 @@ class TalkiesService:
                     partial = context.truncated
                     if partial:
                         summary = PARTIAL_WRITE_UP + summary
+                # Read now: a tick can come between ``row`` and the lock above, not since.
+                earlier = earlier_text.metadata_of(self.store.get(meeting_id) or {})
+                summary = keep_ticks(summary, str(earlier.get("summary") or ""))
                 self.store.update_metadata(
                     meeting_id,
                     {

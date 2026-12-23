@@ -11,6 +11,7 @@ from talkies.writeup import (
     find_model,
     instructions,
     is_loopback,
+    keep_ticks,
     write_up,
 )
 
@@ -367,3 +368,19 @@ def test_nothing_is_sent_once_the_deadline_passed_while_asking_whose_server_it_i
         with taken:
             taken.settimeout(5)
             assert taken.recv(4096) == b""
+
+
+@pytest.mark.parametrize(
+    ("earlier", "again"),
+    [
+        ("- [x] Ana: pay the vendor", "- [ ] Ben: pay the vendor"),
+        ("- [x] Ana: pay the vendor", "- [ ] Ana: pay the vendor by Friday"),
+        # Listed twice and ticked once: which of the two was done, nobody can say.
+        ("- [x] Pay the vendor\n- [ ] Pay the vendor", "- [ ] Pay the vendor"),
+        ("- [ ] Pay the vendor", "- [ ] Pay the vendor"),
+    ],
+)
+def test_an_item_that_may_be_another_is_never_ticked(earlier, again) -> None:
+    assert keep_ticks(f"**Action items**\n{again}\n", f"**Action items**\n{earlier}\n") == (
+        f"**Action items**\n{again}\n"
+    )

@@ -23,7 +23,7 @@ from typing import Any
 from urllib.parse import urlparse, urlsplit
 from urllib.request import Request
 
-from . import notefile, port_owner
+from . import brief, notefile, port_owner
 
 # Template -> (label, what to write). Every template asks for the same skeleton, so write-ups of
 # different kinds of meetings still read alike.
@@ -369,6 +369,23 @@ def chat(
     if not text:
         raise ValueError("The local model returned an empty reply")
     return text
+
+
+def keep_ticks(summary: str, earlier: str) -> str:
+    """A new write-up, with the action items ticked that are ticked in the ``earlier`` one. Only
+    the same words are the same item (but for case, spaces, bold and a full stop): a wrong tick
+    hides something still to do. One listed twice is done when both are ticked."""
+
+    def key(text: str) -> str:
+        return text.casefold().rstrip(" .")
+
+    before: dict[str, bool] = {}
+    for text, done in brief.sections(earlier)["actions"]:
+        before[key(text)] = done and before.get(key(text), True)
+    for text, done in brief.sections(summary)["actions"]:
+        if not done and before.get(key(text)):
+            summary = brief.tick(summary, text) or summary
+    return summary
 
 
 def add_to_note(path: Path, summary: str) -> None:

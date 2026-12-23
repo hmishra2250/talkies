@@ -9,9 +9,10 @@ from pathlib import Path
 
 import pytest
 
-from talkies import joining
+from talkies import brief, joining
 from talkies.joining import CannotJoin, PastCall, join, same_call
 from talkies.meetings import MeetingSignal
+from talkies.notefile import fingerprint, summary_is_stale
 from talkies.store import TranscriptStore
 
 ENDED = datetime(2026, 12, 23, 10, 0, tzinfo=UTC)
@@ -229,6 +230,87 @@ def test_a_voice_of_both_parts_is_one_and_a_new_one_gets_its_own_number(store, t
     assert metadata["voices"]["them-1"]["name"] == "Priya"
     assert metadata["voices"]["them-1"]["seconds"] == 17
     assert metadata["voices"]["them-2"]["seconds"] == 5
+
+
+def _written(summary: str, name: str, **changes) -> dict:
+    """As a write-up is kept, made from the text of part ``name``."""
+
+    basis = fingerprint(f"Text of {name}")
+    model = {"summary_model": "Llama", "summary_template": "general"}
+    return {"summary": summary, "summary_basis": basis, **model, **changes}
+
+
+FIRST = "**Decisions**\n- Plant in May\n\n**Action items**\n- [x] Ana: buy seeds\n"
+SECOND = "Mostly about water.\n\n**Decisions**\n- Use the well\n\n**Action items**\n- [ ] Cy: dig\n"
+
+
+def test_the_write_ups_of_both_parts_are_kept_one_after_the_other(store, tmp_path) -> None:
+    second = _written(SECOND, "two", summary_model="Claude", summary_template="standup")
+    row = join(store, *_two(store, tmp_path, _written(FIRST, "one"), second))
+    metadata = _metadata(row)
+    line = "**The next part of the call, written up by itself**"
+    assert metadata["summary"] == f"{FIRST.strip()}\n\n{line}\n\n{SECOND.strip()}"
+    assert brief.sections(metadata["summary"]) == {
+        "decisions": [("Plant in May", False), ("Use the well", False)],
+        "actions": [("Ana: buy seeds", True), ("Cy: dig", False)],
+    }
+    assert metadata["summary_model"] == "Llama and Claude" and not metadata["summary_template"]
+    assert not summary_is_stale(row)  # between them they have all of it, and nothing was corrected
+
+
+@pytest.mark.parametrize("stale", ["one", "two"])
+def test_a_write_up_older_than_its_part_is_still_marked_once_joined(store, tmp_path, stale) -> None:
+    old = {"summary_basis": fingerprint("Before it was corrected")}
+    parts = [
+        _written(text, name, **(old if name == stale else {}))
+        for text, name in ((FIRST, "one"), (SECOND, "two"))
+    ]
+    assert summary_is_stale(join(store, *_two(store, tmp_path, *parts)))
+
+
+@pytest.mark.parametrize(
+    ("which", "said"),
+    [
+        (0, "_Written from the earlier part of the call only, before the later one was joined"),
+        (1, "_Written from the later part of the call only, before it was joined to the earlier"),
+    ],
+)
+@pytest.mark.parametrize("kept_track", [True, False])
+def test_a_write_up_of_one_part_says_so(store, tmp_path, which, said, kept_track) -> None:
+    parts: list[dict | None] = [None, None]
+    parts[which] = _written(FIRST, ("one", "two")[which])
+    if not kept_track:  # written up before Talkies kept what from
+        del parts[which]["summary_basis"]
+    row = join(store, *_two(store, tmp_path, *parts))
+    summary = _metadata(row)["summary"]
+    assert summary.startswith(said) and summary.endswith(FIRST)
+    assert _metadata(row)["summary_partial"] is True and summary_is_stale(row)
+    assert brief.sections(summary) == brief.sections(FIRST)
+
+
+@pytest.mark.parametrize("swapped", [False, True])
+def test_to_dos_without_a_heading_are_still_read_beside_ones_with(store, tmp_path, swapped) -> None:
+    """Boxes count anywhere, but only in a write-up with no heading for action items."""
+
+    bare = "**Ana**\n- [ ] Dig\n\n- [x] Rake\n\n**Cy**\nSoon:\n- [ ] Water\n"
+    texts = [bare, FIRST] if swapped else [FIRST, bare]
+    parts = [_written(text, name) for text, name in zip(texts, ("one", "two"), strict=True)]
+    summary = _metadata(join(store, *_two(store, tmp_path, *parts)))["summary"]
+    expected = [item for text in texts for item in brief.sections(text)["actions"]]
+    assert len(expected) == 4 and brief.sections(summary)["actions"] == expected
+
+
+def test_a_title_and_folder_only_the_second_part_has_are_kept(store, tmp_path) -> None:
+    garden, water = (store.create_folder(name)["id"] for name in ("Garden", "Water"))
+    one, two = _two(store, tmp_path, {"title": None}, {"title": "Wells"})
+    store.update_metadata(one, {}, drop=("title",))
+    store.move_to_folder([two], water)
+    row = join(store, one, two)
+    assert _metadata(row)["title"] == "Wells" and row["folder_id"] == water
+    three, four = _two(store, tmp_path)
+    store.move_to_folder([three], garden)
+    store.move_to_folder([four], water)
+    assert join(store, three, four)["folder_id"] == garden  # both have one: the first's
 
 
 def test_private_for_either_is_private_for_both(store, tmp_path) -> None:

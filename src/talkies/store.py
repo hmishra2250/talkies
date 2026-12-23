@@ -1472,12 +1472,15 @@ class TranscriptStore:
                     return None
             connection.execute(
                 """UPDATE transcripts SET text = ?, raw_text = ?, metadata_json = ?,
-                          duration_seconds = ? WHERE id = ?""",
+                          duration_seconds = ?, folder_id = COALESCE(folder_id,
+                              (SELECT folder_id FROM transcripts WHERE id = ?))
+                   WHERE id = ?""",
                 (
                     text,
                     raw_text,
                     json.dumps(metadata, sort_keys=True),
                     duration_seconds,
+                    second_id,
                     first_id,
                 ),
             )

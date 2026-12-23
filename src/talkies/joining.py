@@ -4,7 +4,8 @@ The second part is recorded as a meeting of its own, in its own file, so nothing
 touched while anything can still go wrong. Once both are saved and at rest, the second is joined
 onto the first: the audio one after the other with a second of silence between, the lines moved
 along, and the gap noted in ``metadata["pauses"]`` as a pause is (pauses.py), with ``"why":
-"call"``. The first keeps its place, title, write-up, folder and chat.
+"call"``. The first keeps its place, title, folder and chat, or gets the second's where it has
+none; the write-ups of both are kept, and one that covers only a part says so.
 
 Whether two calls are the same one is only decided here when something says so: the same Meet
 room, the same calendar event, or a call whose window never closed. Zoom, Teams and the rest look
@@ -27,9 +28,11 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from . import brief
 from .diarize import combined, similarity
 from .live import wav_data_offset
 from .meetings import MEET_APP, MEET_ROOM, MeetingSignal
+from .notefile import fingerprint, summary_is_stale
 from .store import TranscriptStore
 
 LOG = logging.getLogger(__name__)
@@ -41,6 +44,15 @@ SAME_WITHIN = 300.0
 UNSURE_WITHIN = 60.0
 SILENCE_SECONDS = 1.0  # between the two parts, as wavparts.JOIN_SECONDS
 SAME_VOICE = 0.8  # as diarize.carry_names: a voice of the second part is one of the first's
+# Said in a write-up once its meeting is joined. A heading, so that what follows it is not read
+# as more of the first's last section (brief.py).
+NEXT_WRITE_UP = "**The next part of the call, written up by itself**"
+EARLIER_ONLY = (
+    "_Written from the earlier part of the call only, before the later one was joined to it._"
+)
+LATER_ONLY = (
+    "_Written from the later part of the call only, before it was joined to the earlier one._"
+)
 _ROOM = re.compile(r"[a-z]{3}-[a-z]{4}-[a-z]{3}", re.I)
 
 
@@ -132,6 +144,8 @@ def join(
     if audio is not None and other is not None:
         recorded, joined = _joined_audio(audio, other)
     metadata = merged(one, two, at=recorded, gap=gap(first, second, one, automatic=automatic))
+    text = "\n".join(t for t in (str(first["text"]), str(second["text"])) if t.strip())
+    metadata |= _write_ups(first, second, text)
     row = None
     try:
         if joined is not None and audio is not None and before is not None:
@@ -144,7 +158,7 @@ def join(
         row = store.join(
             first_id,
             second_id,
-            text="\n".join(t for t in (str(first["text"]), str(second["text"])) if t.strip()),
+            text=text,
             raw_text="\n".join(str(r.get("raw_text") or "") for r in (first, second)),
             metadata=metadata,
             duration_seconds=recorded
@@ -203,7 +217,7 @@ def merged(
         *({**p, "at": round(float(p["at"]) + offset, 2)} for p in two.get("pauses") or []),
     ]
     out = {
-        # What only the second has (a calendar event found late, a write-up); the first's else.
+        # What only the second has (a calendar event found late, a title); the first's else.
         **{key: value for key, value in two.items() if key not in ("follows", "timing")},
         **one,
         "segments": [*(one.get("segments") or []), *later],
@@ -227,6 +241,68 @@ def merged(
     if all(isinstance(length, int | float) for length in lengths):
         out["duration"] = sum(lengths) + SILENCE_SECONDS
     return out
+
+
+def _write_ups(first: dict[str, Any], second: dict[str, Any], text: str) -> dict[str, Any]:
+    """The write-up of the joined meeting, whose transcript is ``text``: both parts' one after
+    the other, or the only one with a line saying which part it covers. Marked as made from an
+    older transcript (notefile.summary_is_stale) unless both are there and neither was."""
+
+    written = [
+        (row, metadata, line)
+        for row, line in ((first, EARLIER_ONLY), (second, LATER_ONLY))
+        if (metadata := _metadata(row)).get("summary")
+    ]
+    if not written:
+        return {}
+    # The part whose write-up is the older, else the first written.
+    row, metadata, line = next((part for part in written if summary_is_stale(part[0])), written[0])
+    basis = metadata.get("summary_basis") or fingerprint(row["text"])
+    if len(written) == 1:
+        summary = str(metadata["summary"])
+        if not summary.startswith(line):  # a third part, and still only the first is written up
+            summary = f"{line}\n\n{summary}"
+        return {"summary": summary, "summary_partial": True, "summary_basis": basis}
+    parts = [metadata for _row, metadata, _line in written]
+    summaries = [str(part["summary"]).strip() for part in parts]
+    if len({_has_heading(summary) for summary in summaries}) == 2:
+        summaries = [_with_headings(summary) for summary in summaries]
+    models = dict.fromkeys(str(part.get("summary_model") or "a local model") for part in parts)
+    templates = {str(part.get("summary_template") or "") for part in parts}
+    return {
+        "summary": f"\n\n{NEXT_WRITE_UP}\n\n".join(summaries),
+        "summary_model": " and ".join(models),
+        "summary_template": templates.pop() if len(templates) == 1 else "",
+        "summary_partial": any(part.get("summary_partial") for part in parts),
+        "summary_basis": basis if summary_is_stale(row) else fingerprint(text),
+    }
+
+
+def _has_heading(summary: str) -> bool:
+    """Whether its to-dos are under a heading for them, not just any "- [ ]" lines."""
+
+    return any(kind == "actions" for _number, kind, _text, _done in brief._items(summary))
+
+
+def _with_headings(summary: str) -> str:
+    """The write-up with a heading over each "- [ ]" list, if it has none for its to-dos: beside
+    a write-up with one, they would no longer be read as to-dos (brief._actions)."""
+
+    if _has_heading(summary):
+        return summary
+    lines = summary.splitlines()
+    boxes = {
+        n for n, kind, _text, done in brief._items(summary) if kind is None and done is not None
+    }
+    out: list[str] = []
+    above = None  # the last line with anything on it
+    for number, line in enumerate(lines):
+        if number in boxes and above not in boxes:
+            out.append("**To-dos**")
+        out.append(line)
+        if line.strip():
+            above = number
+    return "\n".join(out)
 
 
 def _missing_of_both(
