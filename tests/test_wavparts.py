@@ -113,7 +113,7 @@ def tone(monkeypatch):
     monkeypatch.setattr(
         audio,
         "_input_args",
-        lambda device, _macos: ["-re", "-f", "lavfi", "-i", f"sine=frequency={device}"],
+        lambda device, _macos, **_: ["-re", "-f", "lavfi", "-i", f"sine=frequency={device}"],
     )
     monkeypatch.setattr(audio, "IS_MACOS", False)
     monkeypatch.setattr(audio, "default_monitor_source", lambda: "880")
@@ -187,7 +187,9 @@ def test_a_microphone_that_does_not_come_back_leaves_it_paused(tmp_path, tone, m
     recorder.pause()
     before, kept = path.read_bytes(), _samples(path)
     working = audio._input_args
-    monkeypatch.setattr(audio, "_input_args", lambda *_: ["-i", str(tmp_path / "unplugged")])
+    monkeypatch.setattr(
+        audio, "_input_args", lambda *_, **_how: ["-i", str(tmp_path / "unplugged")]
+    )
     with monkeypatch.context() as slow:
         slow.setattr(audio, "REFUSAL_SECONDS", 30.0)  # on a busy machine ffmpeg starts slowly
         with pytest.raises(AudioError):
