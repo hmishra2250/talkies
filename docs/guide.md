@@ -711,7 +711,9 @@ every measurement are in [meetings.md](meetings.md).
   before Talkies recognizes it. Use **Record Meeting** if the recording indicator does
   not appear. An automatic recording stops when Talkies detects the call has ended: about 3
   seconds after the app quits, its meeting window closes or its sound stops, and about 15 when
-  all there is to see is that it let go of the microphone.
+  all there is to see is that it let go of the microphone. While you are muted and the others are
+  still heard it goes on, whatever the window shows. So if the same browser plays something else
+  as you leave a call, the recording can go on until that stops: stop it yourself then.
   An offer you miss isn't lost: while the call lasts and isn't recorded, the menu bar or tray
   icon changes, the window says so on every page, and the pill offers once more after two
   minutes. When you have taken the offer twice for the same app, Talkies asks once whether to

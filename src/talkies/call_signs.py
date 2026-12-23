@@ -14,8 +14,13 @@ The first two are certain and count at once; a window or the sound must stay gon
 of seconds (a headset connecting stops both for a moment); the microphone alone keeps the long
 wait. While the call's sound still plays, the call goes on, muted.
 
+What the recording hears wins over any title: while its call side carries sound and the app
+plays, the call goes on. A title can go while a screen is shared, or another tab is in front.
+Stopping too late costs some silence, stopping too early costs words for good.
+
 Nothing here reads more than detection does: window titles of the call's own app, whether it
-plays or records, never what. Titles are compared and dropped, never logged or kept.
+plays or records, and whether the recording Talkies is making has sound in it, never what.
+Titles are compared and dropped, never logged or kept.
 """
 
 from __future__ import annotations
@@ -26,8 +31,10 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import BinaryIO
 
 from . import meetings
+from .live import wav_data_offset
 from .meetings import MeetingSignal, MicUser
 from .platform import IS_MACOS
 
@@ -41,8 +48,15 @@ CLOSED, LEFT, WINDOW, SOUND, MICROPHONE = "closed", "left", "window", "sound", "
 QUIET_SECONDS = {"browser": 60.0, "app": 120.0}
 UNHEARD_SECONDS = {"browser": 120.0, "app": 1800.0}
 # Chromium's streams have no names, so one that played during the call can be another tab's:
-# it counts this long after a window last showed the call.
+# unheard, it counts this long after a window last showed the call.
 UNSEEN_SECONDS = 300.0
+
+# Whether the recording hears the call: digital silence for this long is quiet (as live.py has
+# it: a pause between sentences isn't). With no sound for minutes before that either, the call's
+# side may not be recorded at all, and its silence says nothing.
+SIDE_QUIET_SECONDS = 12.0
+SIDE_HEARD_WITHIN = 300.0
+STALE_SECONDS = 5.0  # a recording not written to for this long is paused
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,7 +84,7 @@ class CallSigns:
     ) -> None:
         self._list = users
         self._view_of = view
-        # Whether the call's side of the recording is digitally silent now; None: not recording.
+        # Whether the call's side of the recording is digitally silent now; None: not known.
         self.quiet = quiet
         self.clock = clock
         self.users: list[MicUser] = []  # as the last look found them
@@ -127,7 +141,9 @@ class CallSigns:
         if view.page in ("prejoin", "ended"):
             return {LEFT}
         signs = {MICROPHONE}
-        if view.window is False and self._window_seen:
+        # Not while the call is heard and the app can't be asked whether it plays.
+        unheard = view.playing is False or not self._heard()
+        if view.window is False and self._window_seen and unheard:
             signs.add(WINDOW)
         # Alone in a call and muted, nothing plays either: an open meeting window says it is on.
         if view.playing is False and not view.window:
@@ -157,21 +173,26 @@ class CallSigns:
             return False
         if view.page == "active":
             return True
-        if not view.playing or (view.window is False and self._window_seen):
+        if not view.playing:
+            return False
+        quiet = self.quiet() if self.quiet is not None else None
+        if quiet is False:  # heard: before any title, which may be gone while the call goes on
+            self._quiet_since = None
+            return True
+        if view.window is False and self._window_seen:
             return False
         kind = "browser" if call.app_id in meetings.BROWSERS else "app"
         if kind == "browser" and (IS_MACOS or now - self._title_seen > UNSEEN_SECONDS):
-            # On a Mac every tab plays through one process: a video after the call would keep
-            # it going. There the page itself says whether the call is on.
+            # On a Mac every tab plays through one process: another tab would keep it going.
+            # There the page itself says whether the call is on.
             return False
-        quiet = self.quiet() if self.quiet is not None else None
-        if quiet is False:
-            self._quiet_since = None
-            return True
         if self._quiet_since is None:
             self._quiet_since = now
         limits = UNHEARD_SECONDS if quiet is None else QUIET_SECONDS
         return now - self._quiet_since < limits[kind]
+
+    def _heard(self) -> bool:
+        return self.quiet is not None and self.quiet() is False
 
     def _look(self, call: MeetingSignal) -> View:
         look = self._view_of or (self._mac_view if IS_MACOS else self._linux_view)
@@ -236,6 +257,44 @@ class CallSigns:
     @staticmethod
     def _is_call(call: MeetingSignal, title: str) -> bool:
         return meetings.classify(MicUser(call.pid, call.app_id, (title,))) is not None
+
+
+def side_quiet(path: Path) -> bool | None:
+    """Whether the call's side of the meeting being recorded to ``path`` is digitally silent.
+    None where the recording can't say: the microphone alone, paused, or a side never heard."""
+
+    try:
+        with path.open("rb") as handle:
+            found = wav_data_offset(handle.read(4096))
+            if found is None or found[1] != 2:
+                return None
+            if time.time() - os.fstat(handle.fileno()).st_mtime > STALE_SECONDS:
+                return None
+            offset, _channels, rate = found
+            size = handle.seek(0, 2) - offset
+            end = offset + size - size % 4
+            step = int(SIDE_QUIET_SECONDS * rate) * 4
+            start = max(offset, end - step)
+            if _side_sounds(handle, start, end):
+                return False
+            earliest = max(offset, start - int(SIDE_HEARD_WITHIN * rate) * 4)
+            while start > earliest:  # the newest first: it is mostly there
+                end, start = start, max(earliest, start - step)
+                if _side_sounds(handle, start, end):
+                    return True
+            return None
+    except OSError:
+        return None
+
+
+def _side_sounds(handle: BinaryIO, start: int, end: int) -> bool:
+    """Whether the second channel has a sample other than zero between two places in the file."""
+
+    import numpy as np
+
+    handle.seek(start)
+    data = handle.read(max(0, end - start))
+    return bool(np.frombuffer(data[: len(data) - len(data) % 4], dtype="<i2")[1::2].any())
 
 
 def _alive(pid: int) -> bool:

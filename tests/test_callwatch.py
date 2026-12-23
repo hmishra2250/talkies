@@ -127,6 +127,56 @@ def test_a_call_that_starts_during_a_dictation_is_offered_when_it_ends(desk) -> 
     assert len(desk.offers()) == 1
 
 
+def test_quitting_the_app_ends_the_recording_while_a_write_up_runs(desk) -> None:
+    desk.call()
+    desk.ask("record_meeting")
+    desk.service._writing_up.add(99)  # an earlier meeting's
+    desk.run(30)
+    desk.users, desk.view = [], View(alive=False)
+    desk.run(3)
+    assert desk.service.active is None and len(desk.meetings()) == 1
+
+
+def test_a_stop_that_found_talkies_busy_is_done_even_with_detection_off(desk) -> None:
+    """The call ended while an earlier recording was transcribed again, say. With detection
+    turned off meanwhile the stop was forgotten, and the recording went on without a call."""
+
+    desk.call()
+    desk.ask("record_meeting")
+    with desk.service._operation_lock:
+        desk.hang_up()
+        assert desk.service.active is not None
+        desk.service.config.behavior.meeting_detection = "off"
+    desk.run(3)
+    assert desk.service.active is None and len(desk.meetings()) == 1
+
+
+def test_a_stop_that_waited_does_not_end_the_next_recording(desk) -> None:
+    desk.call()
+    desk.ask("record_meeting")
+    with desk.service._operation_lock:
+        desk.hang_up()
+    desk.ask("stop")  # the user was quicker, and records something else at once
+    desk.ask("record_meeting")
+    desk.run(30)
+    assert desk.service.active is not None and len(desk.meetings()) == 1
+
+
+def test_the_call_is_heard_from_the_recording_itself(desk) -> None:
+    """Also with the live transcript off, which nothing measured before."""
+
+    quiet = desk.service._call_is_quiet
+    assert quiet() is None
+    desk.ask("start", mode="dictation")
+    assert quiet() is None
+    desk.ask("stop")
+    desk.ask("record_meeting")
+    active = desk.service.active
+    assert active.live is None and quiet() is False
+    active.call_lost_noticed = True  # another output carries the call: its silence says nothing
+    assert quiet() is None
+
+
 def test_always_is_offered_after_the_second_offer_taken_and_then_records(desk) -> None:
     for taken in (1, 2):
         desk.call()

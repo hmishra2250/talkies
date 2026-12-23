@@ -68,7 +68,7 @@ from .audio import (
     recorder_choices,
     tail_level,
 )
-from .call_signs import CallSigns
+from .call_signs import CallSigns, side_quiet
 from .callwatch import CallWatch
 from .cleanup import CleanupProfile
 from .companion import (
@@ -880,7 +880,8 @@ class TalkiesService:
         # The meeting or note stop() is transcribing: notes typed meanwhile still reach it.
         self._finishing: ActiveRecording | None = None
         self._held_until = 0.0  # monotonic: no new recording before this (an update's quit)
-        self._auto_stop_pending = False  # the call ended but the auto-stop couldn't run yet
+        # The recording whose call ended while Talkies was too busy to stop it.
+        self._auto_stop_pending: ActiveRecording | None = None
         self._auto_start_pending = False  # a call started but Talkies couldn't record it yet
         self._alternate: tuple[str, Any] | None = None  # (model, transcriber) to compare with
         self._alternate_used = 0.0
@@ -1958,9 +1959,9 @@ class TalkiesService:
         # the setting says since: it was started without the user, so it ends without them.
         recording = bool(self.active and self.active.mode == "meeting")
         detected = recording and (self._detected_recording or self._ends_with_call())
-        if mode not in DETECTING and not detected:
+        if mode not in DETECTING and not detected and self._auto_stop_pending is None:
             return None
-        if self._auto_stop_pending:
+        if self._auto_stop_pending is not None:
             self._auto_stop()
         if self._auto_start_pending:
             self._auto_start()
@@ -2004,7 +2005,7 @@ class TalkiesService:
         if active is not None and active.mode == "meeting":
             if self._detected_recording or tied:
                 LOG.info("Stopping the meeting recording: the %s call ended", app)
-                self._auto_stop_pending = True
+                self._auto_stop_pending = active
                 self._auto_stop()
             else:
                 notify(f"{app} call ended", "Stop the meeting recording to save it.")
@@ -2098,12 +2099,14 @@ class TalkiesService:
         )
 
     def _call_is_quiet(self) -> bool | None:
-        """Whether the call's side of the recording is digitally silent; None: not recording."""
+        """Whether the call's side of the recording is digitally silent; None: not recording,
+        or that side isn't. From the recording itself: ``remote_silent`` is for the window, and
+        is False too with the live transcript off or while nobody speaks into the microphone."""
 
         active = self.active
-        if active is None or active.mode != "meeting":
+        if active is None or active.mode != "meeting" or active.call_lost_noticed:
             return None
-        return bool(active.remote_silent)
+        return side_quiet(active.path)
 
     def _records_app(self, mode: str, call: MeetingSignal) -> bool:
         if call.guess or mode not in DETECTING:
@@ -2140,15 +2143,15 @@ class TalkiesService:
             LOG.info("Auto-record deferred: %s", response.get("error"))
 
     def _auto_stop(self) -> None:
-        """Stop the recording detection started; if Talkies is busy, try again next poll."""
+        """Stop the recording whose call ended; if Talkies is busy, try again next poll."""
 
-        active = self.active
-        if active is None or active.mode != "meeting":
-            self._auto_stop_pending = False
+        active = self._auto_stop_pending
+        if active is None or self.active is not active:  # stopped meanwhile
+            self._auto_stop_pending = None
             return
         response = self.handle({"command": "stop", "source": "detector"})
         if response.get("ok") or self.active is not active:
-            self._auto_stop_pending = False
+            self._auto_stop_pending = None
         else:
             LOG.info("Auto-stop deferred: %s", response.get("error"))
 

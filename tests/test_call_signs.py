@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 import json
+import os
+import struct
+import time
+import wave
 
 import pytest
 
@@ -78,6 +82,7 @@ def test_a_sure_sign_ends_the_call_within_about_three_seconds(monkeypatch, view,
     desk.run(12)
     hung_up = desk.now
     desk.users, desk.view = [], view
+    desk.quiet = None if view.playing else False  # a title counts when nothing is heard
     desk.run(10)
     seconds, why = desk.ended_after(hung_up)
     assert why == evidence and seconds <= 4.0  # the 2 s it must hold, and one look a second
@@ -102,6 +107,59 @@ def test_a_muted_call_goes_on_while_the_others_are_heard(monkeypatch) -> None:
     desk.users = [ZOOM]
     desk.run(30)
     assert len(desk.events) == 1
+
+
+def _sharing_muted(monkeypatch) -> Desk:
+    """Zoom, muted (it let the microphone go), its "Zoom Meeting" title gone while a screen is
+    shared, and the others still talking."""
+
+    desk = Desk(monkeypatch, ZOOM)
+    desk.view = View(window=True, playing=True)
+    desk.run(12)
+    desk.users, desk.view, desk.quiet = [], View(window=False, playing=True), False
+    return desk
+
+
+def test_a_call_that_is_heard_goes_on_whatever_its_window_says(monkeypatch) -> None:
+    """The missing title won over the sound, and the recording stopped in the middle."""
+
+    desk = _sharing_muted(monkeypatch)
+    desk.run(3600)
+    assert [kind for _at, kind, _why in desk.events] == ["started"]
+    desk.view = View(window=True, playing=True)
+    desk.users = [ZOOM]
+    desk.run(30)
+    assert len(desk.events) == 1
+
+
+def test_a_missing_window_ends_the_call_once_nothing_is_heard(monkeypatch) -> None:
+    desk = _sharing_muted(monkeypatch)
+    desk.run(600)
+    silent, desk.quiet = desk.now, True
+    desk.run(10)
+    seconds, why = desk.ended_after(silent)
+    assert why == "window" and 0 < seconds <= 4.0
+
+
+def test_a_heard_call_that_really_ends_does_so_within_about_three_seconds(monkeypatch) -> None:
+    """The recording's last seconds still hold the others' words: the app plays no more."""
+
+    desk = _sharing_muted(monkeypatch)
+    desk.run(600)
+    hung_up, desk.view = desk.now, View(window=False, playing=False)
+    desk.run(10)
+    seconds, why = desk.ended_after(hung_up)
+    assert why == "window" and 0 < seconds <= 4.0
+
+
+def test_a_title_ends_nothing_heard_when_the_app_cannot_be_asked(monkeypatch) -> None:
+    """Whether it plays is unknown: then it is the microphone's long wait, not the title's."""
+
+    desk = _sharing_muted(monkeypatch)
+    since, desk.view = desk.now, View(window=False, playing=None)
+    desk.run(30)
+    seconds, why = desk.ended_after(since)
+    assert why == "microphone" and seconds >= 15.0
 
 
 def test_an_app_that_keeps_the_speakers_after_a_call_does_not_keep_it_going(monkeypatch) -> None:
@@ -161,20 +219,37 @@ def test_a_lobby_closed_with_music_on_is_not_a_call(monkeypatch) -> None:
     assert desk.events == []
 
 
-def test_a_mac_browser_playing_after_the_call_does_not_keep_it_going(monkeypatch) -> None:
-    """All tabs play through one process there, so a video would."""
+@pytest.mark.parametrize("quiet", [True, None])
+def test_a_mac_browser_playing_unheard_does_not_keep_the_call_going(monkeypatch, quiet) -> None:
+    """All tabs play through one process there, so another tab would."""
 
     tab = MicUser(11, "com.google.Chrome", ("Meet - abc-defg-hij",))
     desk = in_call(monkeypatch, tab, macos=True)
     since = desk.now
-    desk.users, desk.view = [], View(page=None, playing=True)
+    desk.users, desk.view, desk.quiet = [], View(page=None, playing=True), quiet
     desk.run(30)
     assert desk.ended_after(since)[0] <= 17
     # The page itself says when a muted call is on.
     desk = in_call(monkeypatch, tab, macos=True)
-    desk.users, desk.view = [], View(page="active", playing=True)
+    desk.users, desk.view, desk.quiet = [], View(page="active", playing=True), quiet
     desk.run(300)
     assert len(desk.events) == 1
+
+
+@pytest.mark.parametrize("macos", [True, False])
+def test_a_browser_call_heard_from_a_tab_in_the_back_goes_on(monkeypatch, macos) -> None:
+    """Muted, and reading another tab for longer than a title is trusted. Once its page is in
+    front and says the call is over, it is, whatever else plays."""
+
+    tab = MicUser(11, "com.google.Chrome" if macos else "chrome", ("Meet - abc-defg-hij",))
+    desk = in_call(monkeypatch, tab, macos=macos)
+    desk.users, desk.view = [], View(page=None, playing=True)
+    desk.run(2 * call_signs.UNSEEN_SECONDS)
+    assert len(desk.events) == 1
+    left, desk.view = desk.now, View(page="ended", playing=True)
+    desk.run(10)
+    seconds, why = desk.ended_after(left)
+    assert why == "left" and 0 <= seconds <= 4.0
 
 
 def test_a_browser_in_an_unnamed_call_is_a_guess_that_takes_longer(monkeypatch) -> None:
@@ -294,3 +369,47 @@ def test_firefox_is_followed_by_the_tab_its_streams_are_named_after(monkeypatch)
     _linux(monkeypatch, mic=[], out=[_stream(3, 42, "firefox", "A video")])
     signs.sense()
     assert not signs.holds(call) and "sound" in signs.over(call)
+
+
+# ---- whether the recording hears the call's side
+
+
+def _recording(path, *parts: tuple[int, int], channels: int = 2, rate: int = 1000):
+    """A meeting's recording: (seconds, the call's side as one sample value), on and on. The
+    microphone's side is never silent."""
+
+    with wave.open(str(path), "wb") as out:
+        out.setnchannels(channels)
+        out.setsampwidth(2)
+        out.setframerate(rate)
+        for seconds, value in parts:
+            frame = (500, value) if channels == 2 else (500,)
+            out.writeframes(struct.pack(f"<{channels}h", *frame) * seconds * rate)
+    return path
+
+
+@pytest.mark.parametrize(
+    ("parts", "quiet"),
+    [
+        ([(60, 900)], False),
+        ([(60, 900), (5, 0)], False),  # a pause between two sentences
+        ([(60, 900), (13, 0)], True),
+        ([(60, 900), (13, 0), (1, 900)], False),
+        ([(3, 900)], False),  # just begun
+        ([(60, 0)], None),  # never heard: the call's sound may not be recorded at all
+    ],
+)
+def test_the_recording_says_whether_the_call_is_heard(tmp_path, parts, quiet) -> None:
+    assert call_signs.side_quiet(_recording(tmp_path / "m.wav", *parts)) is quiet
+
+
+def test_a_recording_that_cannot_say_does_not(tmp_path) -> None:
+    assert call_signs.side_quiet(tmp_path / "none.wav") is None
+    (tmp_path / "junk.wav").write_bytes(b"RIFF")
+    assert call_signs.side_quiet(tmp_path / "junk.wav") is None
+    one = _recording(tmp_path / "one.wav", (60, 0), channels=1)
+    assert call_signs.side_quiet(one) is None  # the microphone alone
+    still = _recording(tmp_path / "still.wav", (60, 900))
+    old = time.time() - 60
+    os.utime(still, (old, old))
+    assert call_signs.side_quiet(still) is None  # paused: its last seconds aren't now

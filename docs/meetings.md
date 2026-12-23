@@ -382,7 +382,10 @@ offered); `"off"`. The daemon checks every 3 s, and every second during a call; 
 call must hold the microphone for 6 s to count. It ends on the surest sign there is
 (`call_signs.py`): the app quit or Meet's page says so, at once; its meeting window closed or it
 plays nothing any more, after 2 s; only the microphone let go, after 15 s. An app that lets go
-of the microphone on mute stays in the call while the others are still heard. While the call's app still records from the microphone the
+of the microphone on mute stays in the call while the others are still heard: as long as the
+app plays and the recording's call side had sound in the last 12 s, no missing window ends it (a
+title can go while a screen is shared). Too late costs some silence, too early costs words. While
+the call's app still records from the microphone the
 call goes on, so switching a browser from the Meet tab to the inbox doesn't end it; another
 call app taking over ends the first call and starts a new one. Detected meetings are saved
 with the call app's name.
