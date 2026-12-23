@@ -216,14 +216,15 @@ async function poll() {
     await load(S.page, { fresh: true });
   }
   if (S.page === "left") await pollTrips();
+  if (S.page === "home") await pollHome();
 }
 
 async function load(page, { fresh = false } = {}) {
   try {
     if (page === "home") {
-      await Promise.all([loadInsights(7), loadRecent(), loadRecall(), loadSetup(), loadLeft()]);
+      await Promise.all([loadInsights(7), loadRecent(), loadRecall(), loadSetup(), loadLeft(), S.service?.state === "recording" ? loadLive() : null, loadNotesModel()]);
     } else if (page === "insights") {
-      await loadInsights(S.insightDays);
+      await Promise.all([loadInsights(S.insightDays), loadMisspelled()]);
     } else if (page === "history") {
       const stale = !S.hist.loaded || fresh || S.hist.stale;
       S.again = null; // a mode, or who edits text, may have changed on another page

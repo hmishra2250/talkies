@@ -15,6 +15,15 @@
   font-style: normal;
   font-display: block;
 }
+/* The text font's zero has a slash, which reads as code in a sentence: this one is plain. */
+@font-face {
+  font-family: "Atkinson Hyperlegible Next";
+  src: url("fonts/FunnelDisplay.ttf") format("truetype");
+  font-weight: 200 800;
+  font-style: normal;
+  font-display: block;
+  unicode-range: U+0030;
+}
 @font-face {
   font-family: "Funnel Display";
   src: url("fonts/FunnelDisplay.ttf") format("truetype");
@@ -646,6 +655,7 @@ html[data-skin="gnome"] .starts { padding: 12px; }
 .starts-q:empty { display: none; }
 .starts .now { display: inline-flex; align-items: center; font-weight: var(--ui-strong); margin-right: 8px; }
 .todo.fix { margin-top: 20px; }
+.year-i { display: grid; place-items: center; color: var(--accInk); }
 
 /* Decisions and action items: the words open their meeting, the box ticks them off. */
 .memory ul { list-style: none; margin: 0; padding: 0; }
@@ -1492,6 +1502,7 @@ html[data-skin="gnome"] .row.it .say, html[data-skin="gnome"] .row.it .tm { line
 html[data-skin="gnome"] .row.it .app-n { line-height: 17px; }
 html[data-skin="gnome"] .row.it + .row.it::after { left: 44px; }
 @media (prefers-color-scheme: dark) { :root { --rowsel: rgba(133, 206, 209, 0.2); } }
+@media (prefers-color-scheme: dark) { [aria-selected="true"] { --ink2: #dfe5e3; } }
 
 .ic { width: 20px; height: 20px; flex: none; display: grid; place-items: center; }
 .row.it .ic { margin-top: 8px; }
@@ -1932,3 +1943,108 @@ body:has(.mt .listen) .toast { bottom: 96px; }
 }
 .mtg-past { margin-top: 28px; }
 .mtg-past > .older { margin-top: 16px; }
+
+
+/* ---------- Home, the sidebar, "nobody can answer" and Insights (home.js, frame.js, answerers.js, insights.js) ---------- */
+
+/* The sidebar: resting items step back, the chosen one is at full strength. Two groups, told apart
+   by space. What Talkies is doing shows above Settings, so nothing moves when it comes and goes. */
+.nav-item { color: var(--ink2); }
+.nav-item:hover, .nav-item[aria-current="page"] { color: var(--ink1); }
+.nav-item.gap { margin-top: 16px; }
+.nav-find { display: flex; align-items: center; gap: 10px; width: 100%; height: 32px; flex: none; margin-bottom: 10px; padding: 0 7px 0 10px; border: 0; border-radius: 10px; background: none; box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 16%, transparent); color: var(--ink2); text-align: left; }
+/* Its glow is brightest where the names are. */
+@media (prefers-color-scheme: dark) { .sidebar { --ink2: #e3e9e7; --sel: rgba(133, 206, 209, 0.1); } }
+.nav-find:hover { background: var(--sel); color: var(--ink1); }
+.nav-find kbd.k { margin-left: auto; }
+html[data-skin="gnome"] .nav-find { height: 36px; padding: 0 9px 0 12px; gap: 12px; border-radius: 9px; }
+.nav-item .count { min-width: 18px; height: 18px; padding: 0 6px; border-radius: 9px; line-height: 18px; text-align: center; font-size: 11.5px; font-weight: var(--ui-strong); color: var(--ink1); background: var(--sel); }
+.side-foot { order: 1; margin-top: auto; padding: 8px 10px; }
+.nav-item.end { order: 2; }
+.sidebar:has(.side-foot:not([hidden])) .nav-item.end { margin-top: 0; }
+.side-foot[hidden] { display: none; }
+
+/* A key inside a button, or a field: smaller than one in a line of text. */
+kbd.k { min-width: 18px; height: 18px; padding: 0 5px; margin-left: 2px; border-radius: 5px; font-size: 11px; line-height: 18px; font-weight: 500; color: inherit; background: color-mix(in srgb, currentColor 9%, transparent); box-shadow: none; }
+.btn:has(> kbd.k) { padding-right: 6px; }
+html[data-skin="gnome"] .btn:has(> kbd.k) { padding-right: 9px; }
+.sh .link { line-height: 16px; }
+.sh-links { display: inline-flex; align-items: baseline; gap: 16px; }
+
+/* Home's first line, and the talk key small beside it. */
+.home-head { min-height: 38px; }
+.home-head .big:last-child { margin-bottom: 0; }
+.hold { margin: 0; height: 38px; display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink2); white-space: nowrap; }
+.mid { margin: 0 0 4px; font: 600 20px/26px var(--f-disp); letter-spacing: -0.01em; text-wrap: balance; }
+.grp.next { margin-top: 20px; }
+.home-acts { margin-top: 16px; }
+.owe { display: block; margin: 12px 0 0; padding: 0; border: 0; background: none; text-align: left; font-size: 15px; line-height: 22px; font-weight: var(--ui-strong); color: var(--ink1); text-wrap: pretty; }
+.owe:hover { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+.lost-dot { width: 8px; height: 8px; margin: 0 2px; border-radius: 50%; background: var(--danger); }
+
+/* To-dos and dictations side by side; one alone takes the width. */
+.home-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 20px; }
+.home-two:has(> div:empty) { grid-template-columns: minmax(0, 1fr); }
+.home-two > div:empty { display: none; }
+@media (max-width: 760px) { .home-two { grid-template-columns: minmax(0, 1fr); } }
+.mem .check + .mem-b { margin-left: 4px; padding-left: 8px; } /* room to hit the box, not the meeting */
+.said .mem { align-items: center; }
+.said .mem-b { min-width: 0; }
+.memory .say { text-wrap: pretty; }
+.said .say { -webkit-line-clamp: 4; } /* cut at a word before it comes to that (firstWords) */
+.copy-b { flex: none; min-width: 86px; justify-content: center; margin: 0 12px 0 4px; }
+.starts { margin-top: 28px; }
+.starts .askq { position: relative; }
+.starts .askq .field { padding-right: 34px; }
+.starts .askq kbd.in { position: absolute; right: 62px; pointer-events: none; color: var(--ink2); }
+.starts .askq .field:focus ~ kbd.in { visibility: hidden; }
+.decided .mem-b { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; }
+.decided .app-n { flex: none; margin: 0; }
+
+/* Asking, and below it: headings that begin a part of the page keep their distance. */
+:is([data-region="ask-have"], [data-region="chat-panel"], [data-region="mtg-idle"], [data-region="home-decided"]) > .sh:first-child { margin-top: 28px; }
+html[data-skin="gnome"] :is([data-region="ask-have"], [data-region="chat-panel"], [data-region="mtg-idle"], [data-region="home-decided"]) > .sh:first-child { margin-top: 24px; }
+
+/* Nobody can answer: one line and the way out. */
+.need { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; color: var(--ink2); }
+.need-grp { margin-top: 20px; padding: 12px 16px; }
+.need-grp .need { justify-content: space-between; }
+.sheet { width: min(480px, calc(100vw - 32px)); max-height: calc(100vh - 48px); overflow: auto; margin: auto; padding: 24px; border: 0; border-radius: 18px; color: var(--ink1); background: var(--flat); box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.18), 0 24px 60px -16px rgba(0, 0, 0, 0.45); }
+.sheet::backdrop { background: rgba(10, 24, 26, 0.32); }
+.sheet[open] { animation: fade-in var(--t-sel) var(--ease); }
+.sheet h2 { margin: 0 0 4px; font: 600 20px/26px var(--f-disp); letter-spacing: -0.01em; }
+.sheet h3 { margin: 20px 0 8px; font-size: 13px; line-height: 16px; font-weight: var(--ui-strong); }
+.sheet .lead { font-size: 13px; line-height: 18px; }
+.sheet .sheet-end { margin-top: 20px; justify-content: flex-end; }
+
+/* Insights. */
+.ins-range { display: flex; justify-content: flex-end; margin-bottom: 16px; }
+.fix-first { padding: 20px; margin-bottom: 32px; }
+.fix-first .acts { margin-top: 16px; }
+.fix-first .acts .link { margin-left: auto; }
+.heard-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.heard-as { display: inline-flex; align-items: baseline; gap: 8px; height: 28px; padding: 0 10px; border: 0; border-radius: 8px; background: var(--hover); color: var(--ink1); font-size: 14px; line-height: 28px; white-space: nowrap; }
+.heard-as b { font-size: 12px; font-weight: 400; color: var(--ink2); font-variant-numeric: tabular-nums; }
+.heard-as:hover { background: var(--sel); }
+.num { padding: 0; border: 0; background: none; font: inherit; letter-spacing: inherit; color: inherit; text-decoration: underline 1.5px var(--hair); text-underline-offset: 0.16em; }
+.num:hover { text-decoration-color: currentColor; }
+.ch { display: grid; grid-template-columns: 40px minmax(0, 1fr); grid-template-rows: 150px auto; column-gap: 8px; padding: 20px 16px 12px 12px; }
+.ch-y { position: relative; grid-column: 1 / -1; grid-row: 1; }
+.ch-y span { position: absolute; left: 48px; right: 0; border-top: 1px solid var(--hair); }
+.ch-y b { position: absolute; left: -48px; top: -8px; width: 40px; text-align: right; font-size: 11px; line-height: 14px; font-weight: 400; color: var(--ink2); font-variant-numeric: tabular-nums; }
+.ch-p, .ch-x { grid-column: 2; display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); }
+.ch-p { grid-row: 1; position: relative; }
+.ch-b { display: flex; align-items: flex-end; justify-content: center; height: 100%; padding: 0 max(1px, 8%); border: 0; border-radius: 4px; background: none; }
+.ch-b i { display: block; width: 100%; max-width: 44px; border-radius: 4px 4px 0 0; background: var(--barNow); transition: background-color var(--t-press) var(--ease); }
+.ch-b:hover, .ch-b:focus-visible { background: var(--hover); }
+.ch-p:has(.ch-b:hover) .ch-b:not(:hover) i, .ch-p:has(.ch-b:focus-visible) .ch-b:not(:focus-visible, :hover) i { background: color-mix(in srgb, var(--barNow) 55%, transparent); }
+.ch-x { margin-top: 6px; font-size: 11px; line-height: 14px; color: var(--ink2); font-variant-numeric: tabular-nums; }
+.ch-x span { display: flex; justify-content: center; white-space: nowrap; overflow: visible; }
+.apps { padding: 6px 0; }
+.app-r { display: grid; grid-template-columns: 132px minmax(0, 1fr) 52px; gap: 12px; align-items: center; width: 100%; height: 32px; padding: 0 16px; border: 0; background: none; color: inherit; text-align: left; }
+button.app-r:hover { background: var(--hover); }
+.app-r .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.app-r .tr i { display: block; height: 8px; min-width: 4px; border-radius: 4px; background: var(--barNow); }
+.app-r .v { text-align: right; color: var(--ink2); font-variant-numeric: tabular-nums; }
+.ins-speed { margin-top: 28px; }
+html[data-skin="gnome"] .ch-x, html[data-skin="gnome"] .ch-y b { font-size: 12px; }

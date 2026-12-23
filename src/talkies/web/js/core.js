@@ -125,13 +125,14 @@ const narrow = () => Boolean(phone?.matches);
 const mac = () => root.dataset.skin === "mac";
 const where = () => (mac() ? "this Mac" : "this computer");
 
+// What you said, then what shapes it: two groups, told apart by the space between them ("gap").
 const NAV = [
   ["home", "Home", "home"],
   ["history", "History", "clock"],
-  ["insights", "Insights", "chart"],
-  ["dictionary", "Dictionary", "book"],
   ["notes", "Voice notes", "note"],
   ["meetings", "Meetings", "people"],
+  ["insights", "Insights", "chart", "gap"],
+  ["dictionary", "Dictionary", "book"],
   ["modes", "Modes", "sliders"],
   ["shortcuts", "Shortcuts", "kbd"],
   ["settings", "Settings", "gear"],
@@ -140,3 +141,13 @@ const NAV = [
 // pageLabel("settings"), since it is Preferences in a GNOME window and Settings on a Mac.
 const pageLabel = (key) =>
   key === "settings" && !mac() ? "Preferences" : key === "live" ? "Live" : key === "left" ? `What left ${where()}` : key === "todos" ? "To-dos" : key === "day" ? "Your day" : key === "year" ? "Your year" : NAV.find((n) => n[0] === key)?.[1] || "Talkies";
+
+// Days as the service names them, 2026-12-24.
+const dayDate = (iso) => new Date(`${iso}T12:00:00`); // noon: the same day whatever the clocks do
+const isoDay = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+
+function shiftDay(iso, by) {
+  const date = dayDate(iso);
+  date.setDate(date.getDate() + by);
+  return isoDay(date);
+}

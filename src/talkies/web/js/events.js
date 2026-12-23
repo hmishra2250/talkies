@@ -614,6 +614,7 @@ async function onClick(event) {
       await saveKey(target);
       break;
     default:
+      if ((await homeAction(action, target)) || (await insightAction(action, target)) || (await answererAction(action))) break;
       if (!(await keepAction(action))) await setupAction(action, target);
       break;
   }
@@ -636,6 +637,7 @@ function onInput(event) {
     typeMeetingNotes(event.target.value);
   } else if (kind === "ask-meetings") {
     S.askMtg.question = event.target.value;
+    askReady();
   } else if (kind === "setup-try") {
     S.trial.text = event.target.value;
     grow(event.target);

@@ -111,12 +111,15 @@ shows a static waveform.
 
 ## 6. Components (web)
 
-- **Sidebar**: brand mark, live service status (dot plus words: "Ready, small.en",
-  "Recording dictation", "Transcribing…", "Not running"), four sections (History, Dictionary,
-  Shortcuts, Settings) with counts, and a footer with the hold hint as a key cap and the privacy
-  line. Below 720px it becomes a top bar with icon-only navigation.
-- **Hero sentence**: words today and this week, and the speaking pace compared with 40 wpm typing.
-  It is hidden on a fresh install.
+- **Sidebar**: two groups with space between them and no headings (Home, History, Voice notes,
+  Meetings; then Insights, Dictionary, Modes, Shortcuts), Settings at the foot. Resting items are in
+  `--ink2`, the chosen one at full strength. A number only where something needs the user (recordings
+  that can be tried again), never a total. The service's state shows only when it isn't ready, above
+  Settings, so that nothing moves.
+- **Home's headline**: the one most pressing thing, of a recording under way, the next meeting, how
+  many things wait, or that nothing does. When nothing waits, the space stays empty.
+- **A box that can't work** is one line saying what it needs and one button that starts the fix, once
+  per page (`needModel()` in `answerers.js`).
 - **Toolbar** (sticky, blurred): search with a `/` hint key, segmented status filter with counts
   (Cancelled and Failed hide at zero), refresh.
 - **Timeline entry**: time gutter (mode label only for notes and meetings) | serif text, then a

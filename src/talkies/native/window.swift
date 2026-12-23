@@ -33,13 +33,14 @@ struct Section: Identifiable, Hashable {
 let mainSections = [
     Section(id: "home", title: "Home", symbol: "house"),
     Section(id: "history", title: "History", symbol: "clock"),
-    Section(id: "insights", title: "Insights", symbol: "chart.bar.xaxis"),
-    Section(id: "dictionary", title: "Dictionary", symbol: "book"),
     Section(id: "notes", title: "Voice notes", symbol: "doc.text"),
     Section(id: "meetings", title: "Meetings", symbol: "person.2"),
+    Section(id: "insights", title: "Insights", symbol: "chart.bar.xaxis"),
+    Section(id: "dictionary", title: "Dictionary", symbol: "book"),
     Section(id: "modes", title: "Modes", symbol: "slider.horizontal.3"),
     Section(id: "shortcuts", title: "Shortcuts", symbol: "keyboard"),
 ]
+let secondGroup = "insights"  // what shapes what you said begins here, after a space
 let settingsSection = Section(id: "settings", title: "Settings", symbol: "gearshape")
 let allSections = mainSections + [settingsSection]
 
@@ -783,7 +784,7 @@ struct SidebarRow: View {
                     .frame(width: 16 * size, height: 16 * size)
                 Text(section.title)
                     .font(Typeface.font(13 * size, weight: selected ? Typeface.strong : 400))
-                    .foregroundStyle(Ink.primary)
+                    .foregroundStyle(selected ? Ink.primary : Ink.secondary)
                 Spacer(minLength: 4)
                 if let count, !count.isEmpty {
                     Text(count)
@@ -933,20 +934,25 @@ struct RootView: View {
         ) { bridge.go(section.id) }
     }
 
+    var groups: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(mainSections) { row($0).padding(.top, $0.id == secondGroup ? 16 : 0) }
+        }
+    }
+
     var body: some View {
         let side = TextSize.sidebar(bridge.textSize)
         NavigationSplitView(columnVisibility: $columns) {
             VStack(alignment: .leading, spacing: 2) {
                 // Bigger rows may be more than a low window holds: then they scroll.
                 ViewThatFits(in: .vertical) {
-                    VStack(alignment: .leading, spacing: 2) { ForEach(mainSections) { row($0) } }
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 2) { ForEach(mainSections) { row($0) } }
-                    }
+                    groups
+                    ScrollView { groups }
                 }
                 Spacer(minLength: 12)
+                // Said only when it isn't ready, above Settings, which so stays where it is.
+                if bridge.status.state != "ready" { StatusFooter(status: bridge.status) }
                 row(settingsSection)
-                StatusFooter(status: bridge.status)
             }
             .padding(.horizontal, 8)
             .padding(.top, SidebarMetrics.top)

@@ -334,7 +334,7 @@ return { which, back, detail: direct?.detail };
 @pytest.mark.parametrize(
     ("search", "pressed"),
     [
-        (MAC, {"2": "history", ",": "settings", "3": "insights"}),
+        (MAC, {"2": "history", ",": "settings", "3": "notes"}),
         # A browser's own: its tabs, its settings.
         ("", {"2": "home", ",": "home", "3": "home"}),
     ],

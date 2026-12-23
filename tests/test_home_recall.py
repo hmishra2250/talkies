@@ -121,6 +121,21 @@ def test_all_of_them_keep_the_done_ones_and_their_meetings() -> None:
     ]
 
 
+def test_your_own_items_are_counted_and_said_without_your_name() -> None:
+    found = meeting_recall.recall(
+        [
+            row(
+                1,
+                summary="**Action items**\n- [ ] You: send Priya the runbook\n- [ ] Ana: book it\n",
+            )
+        ],
+        now=NOW,
+    )
+    assert found["yours"] == 1
+    assert [item["say"] for item in found["actions"]] == ["Send Priya the runbook", "Ana: book it"]
+    assert found["actions"][0]["text"] == "You: send Priya the runbook"  # what a tick looks for
+
+
 def test_the_period_said_is_the_period_read_however_many_meetings(tmp_path, monkeypatch) -> None:
     instance = service(tmp_path, monkeypatch)
     now = datetime.now().astimezone()

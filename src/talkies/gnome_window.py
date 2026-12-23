@@ -88,13 +88,14 @@ PACKAGE_FILE = "talkies-package.json"  # as package.py, which this file can't im
 SECTIONS: tuple[tuple[str, str, str], ...] = (
     ("home", "Home", "user-home-symbolic"),
     ("history", "History", "document-open-recent-symbolic"),
-    ("insights", "Insights", "talkies-insights-symbolic"),
-    ("dictionary", "Dictionary", "accessories-dictionary-symbolic"),
     ("notes", "Voice notes", "x-office-document-symbolic"),
     ("meetings", "Meetings", "system-users-symbolic"),
+    ("insights", "Insights", "talkies-insights-symbolic"),
+    ("dictionary", "Dictionary", "accessories-dictionary-symbolic"),
     ("modes", "Modes", "preferences-other-symbolic"),
     ("shortcuts", "Shortcuts", "input-keyboard-symbolic"),
 )
+SECOND_GROUP = "insights"  # what shapes what you said begins here, after a space
 SETTINGS = ("settings", "Preferences", "preferences-system-symbolic")
 ALL_SECTIONS = (*SECTIONS, SETTINGS)
 SECTION_KEYS = tuple(key for key, _, _ in ALL_SECTIONS)
@@ -926,10 +927,11 @@ window.talkies headerbar button {{ min-width: 34px; min-height: 34px; padding: 0
 window.talkies headerbar windowcontrols button {{ min-width: 24px; min-height: 24px; }}
 
 window.talkies .sections {{ padding: 6px 8px 0 8px; background: none; }}
-window.talkies .sections.end {{ padding: 0 8px; }}
+window.talkies .sections.end {{ padding: 0 8px 8px 8px; }}
 window.talkies .sections > row {{ min-height: 36px; padding: 0 12px; margin: 0 0 2px 0;
-  border-radius: 9px; color: {k["ink1"]}; }}
-window.talkies .sections > row:hover {{ background-color: {k["hover"]}; }}
+  border-radius: 9px; color: {k["ink2"]}; }}
+window.talkies .sections > row.group {{ margin-top: 18px; }}
+window.talkies .sections > row:hover {{ background-color: {k["hover"]}; color: {k["ink1"]}; }}
 window.talkies .sections > row:selected,
 window.talkies .sections > row:selected:hover {{ background-color: {k["sel"]};
   color: {k["ink1"]}; }}
@@ -1412,8 +1414,8 @@ def _application():  # noqa: C901 - the window is one piece of UI
             column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
             column.append(self.main_list)
             column.append(Gtk.Box(vexpand=True))
+            column.append(self.build_status())  # above Preferences, which so stays where it is
             column.append(self.end_list)
-            column.append(self.build_status())
             view = Adw.ToolbarView(content=column)
             view.add_top_bar(header)
             return Adw.NavigationPage(title="Talkies", tag="sidebar", child=view)
@@ -1428,6 +1430,8 @@ def _application():  # noqa: C901 - the window is one piece of UI
                 count = Gtk.Label(css_classes=["count"], visible=False)
                 box.append(count)
                 row = Gtk.ListBoxRow(child=box)
+                if key == SECOND_GROUP:
+                    row.add_css_class("group")
                 row.key = key
                 listbox.append(row)
                 self.rows[key] = row
@@ -1492,6 +1496,7 @@ def _application():  # noqa: C901 - the window is one piece of UI
             for state in ("ready", "recording", "busy", "offline", "starting"):
                 self.status.remove_css_class(state)
             self.status.add_css_class(status.state)
+            self.status.set_visible(status.state != "ready")  # ready is nothing to say
             self.state.set_label(status.title)
             self.detail.set_label(status.detail)
             self.detail.set_visible(bool(status.detail))

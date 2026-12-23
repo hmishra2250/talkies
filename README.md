@@ -119,9 +119,9 @@ offers to add it. Snippets turn a phrase into saved text.
 
 ### Insights
 
-Words per day, speaking pace, how often you fix a dictation, where you dictate and when, and the
-time dictating saved over typing at a speed you set. All computed from your own history, on your
-computer.
+The name it keeps getting wrong, with a button to put it right. Then your words by day, week or
+month, where you dictate, and the time it saved over typing at a speed you set. Every number opens
+what it counted. All computed from your own history, on your computer.
 
 </td>
 </tr>

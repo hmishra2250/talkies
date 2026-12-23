@@ -6,6 +6,7 @@ function boot() {
   nodes.menuButton.innerHTML = svg("menu");
   nodes.menuButton.addEventListener("click", () => go("settings"));
   nodes.nav.addEventListener("click", (event) => {
+    if (event.target.closest('[data-action="palette"]')) return void talkiesCommand("palette");
     const button = event.target.closest("[data-page]");
     if (button) go(button.dataset.page);
   });

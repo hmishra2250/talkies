@@ -5,7 +5,7 @@
 /* The native shells (window.swift on the Mac, gnome_window.py on Linux) host these pages with
    ?shell=native and draw the sidebar, the header and the gradient themselves. The page posts
    them everything they show:
-     page, counts (formatted, "1,900"), status {state, title, detail}, title, subtitle,
+     page, counts (formatted, only of what needs you), status {state, title, detail}, title, subtitle,
      back (a detail page, or What left this computer: the shell shows Back, which calls goBack()),
      tools (controls for the shell's toolbar, Mac only: GNOME keeps them in the page),
      gradient ("rich" | "subtle" | "off");
@@ -25,14 +25,11 @@ function nativePost(message) {
   }
 }
 
+// A number only where something needs you: recordings that weren't written, and can be tried again.
+// How many there are of everything asks nothing of anybody (each page says it under its title).
 function navCounts() {
-  const counts = {};
-  const byMode = S.stats?.by_mode || {};
-  if (S.count) counts.history = fmt(S.count);
-  if (S.settings?.replacements?.length) counts.dictionary = fmt(S.settings.replacements.length);
-  if (byMode.note) counts.notes = fmt(byMode.note);
-  if (byMode.meeting) counts.meetings = fmt(byMode.meeting);
-  return counts;
+  const lost = Number(S.stats?.to_retry || 0);
+  return lost ? { history: fmt(lost) } : {};
 }
 
 // The section lit in the sidebar: a meeting on its own page is one of Meetings.
@@ -60,12 +57,14 @@ function gradient() {
 function renderNav() {
   const counts = navCounts();
   nativeSync();
-  draw(nodes.nav, NAV.map(
-    ([key, , icon]) =>
-      `<button type="button" class="nav-item${key === "settings" ? " end" : ""}" data-page="${key}"${
+  // What can be done from anywhere, and its key, seen before it is needed.
+  const find = `<button type="button" class="nav-find" data-action="palette" aria-haspopup="dialog">${svg("search")}<span>Find or do</span><kbd class="k">${mac() ? "⌘K" : "Ctrl K"}</kbd></button>`;
+  draw(nodes.nav, find + NAV.map(
+    ([key, , icon, gap]) =>
+      `<button type="button" class="nav-item${key === "settings" ? " end" : ""}${gap ? " gap" : ""}" data-page="${key}"${
         key === litPage() ? ' aria-current="page"' : ""
       }>${svg(icon)}<span>${esc(pageLabel(key))}</span>${
-        counts[key] ? `<span class="count">${counts[key]}</span>` : ""
+        counts[key] ? `<span class="count">${counts[key]}<span class="sr-only"> not written, to try again</span></span>` : ""
       }</button>`,
   ).join(""));
 }
@@ -282,7 +281,7 @@ function renderStatus() {
       title = service.mode === "note" ? "Voice note paused" : "Meeting paused";
       detail = "Nothing is being recorded";
     }
-  } else if (service.busy) {
+  } else if (service.busy && S.transcribing) {
     state = "busy";
     title = "Transcribing";
     detail = service.model || "";
@@ -303,7 +302,9 @@ function renderStatus() {
   nativeSync();
   nodes.sideFoot.dataset.state = state;
   // Read out when it changes, but not every percent of a download.
-  const html = `<b><i></i>${esc(title)}</b>${detail ? `<span>${esc(detail)}</span>` : ""}`;
+  // Ready is what it is nearly always: nothing is said then.
+  nodes.sideFoot.hidden = state === "ready";
+  const html = state === "ready" ? "" : `<b><i></i>${esc(title)}</b>${detail ? `<span>${esc(detail)}</span>` : ""}`;
   nodes.sideFoot.setAttribute("aria-live", detail.endsWith("%") ? "off" : "polite");
   if (S.footShown !== html) nodes.sideFoot.innerHTML = S.footShown = html;
   renderBanner();

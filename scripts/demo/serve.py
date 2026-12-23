@@ -281,6 +281,7 @@ def quiet() -> None:
     import socket
 
     from talkies import (
+        answerers,
         capture,
         daemon,
         first_run,
@@ -344,6 +345,7 @@ def quiet() -> None:
     mac_keys.request_permission = macos.request_permission = lambda _name: None
     ocr.request_permission = lambda: "denied"
     FirstRun.ask_to_paste = lambda _self: {"ok": True}
+    answerers.start = lambda _runner: ""  # Ollama and LM Studio are listed, never started
     daemon.TalkiesService._permissions = lambda self: {
         "accessibility": True,
         "input_monitoring": True,
@@ -370,6 +372,38 @@ def quiet() -> None:
     daemon.TalkiesService._start_recorder = deaf
 
 
+def expect_a_call(service) -> None:
+    """A calendar with one call in it, always eleven minutes from now, with people who were in an
+    earlier one: its brief has something to say. Joining it opens nothing."""
+
+    from talkies import daemon
+    from talkies.ics import Attendee, Event
+
+    def coming(now, within):
+        start = now.replace(second=0, microsecond=0) + timedelta(minutes=11)
+        return [
+            Event(
+                uid="demo-pilot",
+                title="Pilot check-in",
+                start=start,
+                end=start + timedelta(minutes=30),
+                url="https://meet.google.com/abc-defg-hij",
+                attendees=[
+                    Attendee(name="Sam Rivera", email="sam@example.com", current_user=True),
+                    Attendee(name="Priya Raman", email="priya@example.com"),
+                    Attendee(name="Leo Brandt", email="leo@example.com"),
+                ],
+            )
+        ]
+
+    daemon.open_target = lambda *_args, **_kwargs: None
+    service.config.behavior.calendar_names = True
+    service.config.behavior.meeting_brief = True
+    service.calendar.next_meetings = coming
+    service.calendar.cached_events = lambda: coming(datetime.now().astimezone(), None)
+    service.check_calendar(announce=False)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -379,6 +413,7 @@ def main() -> None:
     parser.add_argument("--fresh", action="store_true", help="make the invented data again")
     parser.add_argument("--empty", action="store_true", help="a Talkies nobody has used yet")
     parser.add_argument("--big", type=int, default=0, metavar="N", help="with this many dictations")
+    parser.add_argument("--call", action="store_true", help="with a call soon in the calendar")
     parser.add_argument("--setup", action="store_true", help="leave first-run setup to be done")
     given = parser.parse_args()
     home = given.home.resolve()
@@ -407,6 +442,8 @@ def main() -> None:
         (home / "filled").touch()
     if not given.setup:
         service.first_run.progress.mark(step=None, state="done")
+    if given.call:
+        expect_a_call(service)
     handle = start_dashboard(service, port=given.port, token="demo")
     service.dashboard_url = handle.url
     print(

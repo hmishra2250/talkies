@@ -379,14 +379,15 @@ return { searched, home, days: S.insightDays, tools: toolSpec().value };
 
 
 def test_the_native_shells_hear_counts_status_and_toasts(tmp_path: Path) -> None:
-    # For gnome_window.py as for window.swift: formatted counts (notes and meetings too), the
-    # status without a middle-dot meta string, toasts posted instead of drawn, and on GNOME no
-    # toolbar controls (the GNOME pages keep them in the page).
+    # For gnome_window.py as for window.swift: a count only of what needs the user (recordings
+    # that weren't written and can be tried again), never of how many there are; the status
+    # without a middle-dot meta string, toasts posted instead of drawn, and on GNOME no toolbar
+    # controls (the GNOME pages keep them in the page).
     result = run_page(
         tmp_path,
         """
-H.routes["/api/stats"] = () => ({ ok: true, stats: { count: 1900, by_status: {},
-  by_mode: { dictation: 1880, note: 6, meeting: 14 } } });
+H.routes["/api/stats"] = () => ({ ok: true, stats: { count: 1900, to_retry: 2,
+  by_status: { failed: 9 }, by_mode: { dictation: 1880, note: 6, meeting: 14 } } });
 H.routes["/api/hotkey"] = () => ({ ok: true, hotkey: { binding: "Control_R" } });
 await refreshAll();
 go("history");
@@ -401,7 +402,7 @@ return { skin: document.documentElement.dataset.skin, counts: last.counts,
     )
     assert result == {
         "skin": "gnome",
-        "counts": {"history": "1,900", "notes": "6", "meetings": "14"},
+        "counts": {"history": "2"},
         "status": "Hold Right Ctrl to dictate",
         "tools": {},
         "toast": {"text": "Copied", "tone": "ok"},
@@ -539,31 +540,32 @@ return {
     }
 
 
-def test_the_month_chart_dates_every_day_like_a_calendar(tmp_path: Path) -> None:
+def test_the_month_chart_dates_a_day_a_week_and_names_every_bar(tmp_path: Path) -> None:
     result = run_page(
         tmp_path,
         """
-const days = [];
+const bars = [];
 for (let i = 0; i < 30; i += 1) {
   const d = new Date(2026, 10, 8 + i);  // 8 November to 7 December
-  const pad = (n) => String(n).padStart(2, "0");
-  const iso = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-  days.push({ date: iso, words: i * 10 });
+  bars.push({ from: isoDay(d), to: isoDay(d), words: i * 10, dictations: i ? 1 : 0, notes: 0 });
 }
-const html = chart(days, 23);
-const spans = [...html.matchAll(/<span class="(we)?">(.*?)<b>(\\d+)<\\/b><\\/span>/g)];
+S.insights.set(30, { bars });
+S.insightDays = 30;
+const html = wordsChart({ bars });
+const under = html.split('class="ch-x"')[1];
 return {
-  count: spans.length,
-  dates: spans.slice(0, 3).map((m) => m[3]),
-  months: spans.filter((m) => m[2] !== "&nbsp;").map((m) => [m[2], m[3]]),
-  titled: /title="[^"]*8[^"]*: 0 words"/.test(html) && /title="[^"]*Nov[^"]*"/.test(html),
+  bars: (html.match(/data-bar=/g) || []).length,
+  dates: [...under.matchAll(/<span>([^<]+)<\\/span>/g)].map((m) => m[1].replace(/\\D/g, "")),
+  first: /aria-label="[^"]*8[^"]*: nothing said"/.test(html),
+  last: /aria-label="[^"]*7[^"]*: 290 words in 1 dictation"/.test(html),
+  steps: axisSteps(290),
 };
 """,
     )
-    assert result["count"] == 30
-    assert result["dates"] == ["8", "9", "10"]
-    assert [m[1] for m in result["months"]] == ["8", "1"]  # Nov at the start, Dec on the 1st
-    assert result["titled"]
+    assert result["bars"] == 30
+    assert result["dates"] == ["8", "15", "22", "29", "6"]
+    assert result["first"] and result["last"]
+    assert result["steps"] == [0, 100, 200, 300]
 
 
 # A voice note as /api/history?mode=note returns it.
@@ -1608,8 +1610,8 @@ H.routes["/api/meetings/ask"] = () => ({ ok: false,
   error: "No local model is running. Start Ollama or LM Studio to ask about your meetings" });
 go("meetings");
 await H.advance(0);
-const idle = answerText();
-typeQuestion("launch date");
+const idle = { line: region("ask-need").innerHTML, box: region("ask-have").hidden };
+typeQuestion("launch date"); // it had one when the page was opened
 await submitQuestion();
 const missing = answerText();
 H.routes["/api/meetings/ask"] = () => ({ ok: true, no_match: true, answer: null, sources: [],
@@ -1619,7 +1621,7 @@ const none = answerText();
 return { idle, missing, none, asks: H.sent("/api/meetings/ask").length };
 """,
     )
-    assert "run Ollama or LM Studio" in result["idle"]
+    assert "Asking needs a model on this Mac" in result["idle"]["line"] and result["idle"]["box"]
     assert "No local model is running" in result["missing"] and "err" in result["missing"]
     assert "No past meeting mentions launch or date." in result["none"]
     # No match is known from the first request: nothing is asked of a model.
@@ -1891,7 +1893,7 @@ return { before, during: order() };
     }
 
 
-def test_ask_about_meetings_waits_for_a_meeting_and_names_preferences_on_linux(
+def test_ask_about_meetings_waits_for_a_meeting_and_says_what_it_needs_on_linux(
     tmp_path: Path,
 ) -> None:
     result = run_page(
@@ -1914,13 +1916,13 @@ await poll();
 go("meetings");
 await H.advance(0);
 await H.advance(0);
-const hint = nodes.page.querySelector('[data-region="ask-answer"]').innerHTML;
+const hint = region("ask-need").innerHTML;
 return { none, some: panel().hidden, text: hint };
 """,
         search="?shell=native&skin=gnome",
     )
     assert result["none"] is True and result["some"] is False
-    assert "for meeting notes in Preferences" in result["text"]
+    assert "Asking needs a model on this computer" in result["text"]
 
 
 def test_a_new_key_loads_again_what_the_old_one_was_refused(tmp_path: Path) -> None:

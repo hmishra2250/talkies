@@ -5,15 +5,6 @@
    and the to-dos ticked that day, and what is still to do. Any line can be left out, and any
    dictation of the day added. */
 
-const dayDate = (iso) => new Date(`${iso}T12:00:00`); // noon: the same day whatever the clocks do
-const isoDay = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-
-function shiftDay(iso, by) {
-  const date = dayDate(iso);
-  date.setDate(date.getDate() + by);
-  return isoDay(date);
-}
-
 async function loadDay() {
   if (!S.day.first) S.day = { ...S.day, first: shiftDay(isoDay(new Date()), -1), nearest: true };
   const { first, days } = S.day;

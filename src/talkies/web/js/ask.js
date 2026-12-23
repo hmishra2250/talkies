@@ -7,18 +7,16 @@
 
 function askMeetingsPanel() {
   // Hidden until there is a past meeting to ask about (updateMeetings).
-  return `<div data-region="ask-panel" hidden><div class="sh"><h2>Ask about your meetings</h2></div><div class="grp pad">
+  return `<div data-region="ask-panel" hidden><div data-region="ask-need" hidden></div><div data-region="ask-have"><div class="sh"><h2>Ask about your meetings</h2></div><div class="grp pad">
     <form class="askq" data-form="ask-meetings"><input class="field" name="question" data-input="ask-meetings" maxlength="500" placeholder="What did we decide about the launch date?" aria-label="Ask about your meetings" autocomplete="off" spellcheck="true"><span data-region="ask-go"></span></form>
-    <div data-region="ask-answer" aria-live="polite"></div><div data-region="ask-reach"></div></div></div>`;
+    <div data-region="ask-answer" aria-live="polite"></div><div data-region="ask-reach"></div></div></div></div>`;
 }
 
-// Who answers, as the page knows before asking: the model on this computer, a subscription CLI
-// (where the excerpts go, as Settings said when it was chosen), or nobody yet.
+// Who answers, as the page knows before asking: the model on this computer, or a subscription CLI
+// (where the excerpts go, as Settings said when it was chosen). Nobody: needModel (answerers.js).
 function askWho() {
   const model = S.notesModel;
-  if (!model) {
-    return `To ask about your meetings, run Ollama or LM Studio on ${where()}, or choose Claude Code or Codex for meeting notes in ${pageLabel("settings")}.`;
-  }
+  if (!model) return "";
   if (model.cloud) {
     return `Answered by ${model.model}. Excerpts from the matching meetings, with their titles and dates, are sent to ${model.destination} (${model.model}) when you ask. Private meetings are never searched.`;
   }
@@ -76,7 +74,7 @@ function askCite(ref) {
   if (line) {
     const source = askSource(line.id);
     const about = [source ? sourceName(source) : "", source ? shortWhen(source.created_at) : "", line.kind === "notes" ? "from the notes" : ""].filter(Boolean).join(", ");
-    return `<span class="cited"><button type="button" class="cite" data-action="cite-open" data-ref="${ref}" aria-label="${esc(`${lineLabel(line)}: ${lineQuote(line)}`)}">${esc(lineLabel(line))}</button><span class="cite-pop" aria-hidden="true"><span class="q">${esc(lineQuote(line))}</span><span class="app-n">${esc(about)}</span></span></span>`;
+    return `<span class="cited"><button type="button" class="cite" data-action="cite-open" data-ref="${ref}" aria-label="${esc(`${lineLabel(line)}: ${lineQuote(line)}`)}">${esc(firstWords(lineLabel(line), 32))}</button><span class="cite-pop" aria-hidden="true"><span class="q">${esc(lineQuote(line))}</span><span class="app-n">${esc(about)}</span></span></span>`;
   }
   const source = (S.askMtg.result?.sources || []).find((one) => one.ref === ref);
   if (!source) return "";
@@ -140,12 +138,29 @@ function setHtml(node, html) {
   node.shownHtml = html;
 }
 
-function updateAskMeetings() {
+// Lit once there is a question to send, and somebody to answer it.
+function askReady() {
   const go = region("ask-go");
+  if (!go) return;
+  const busy = S.askMtg.phase === "searching" || S.askMtg.phase === "asking";
+  const ready = !busy && S.askMtg.question.trim();
+  setHtml(go, `<button type="submit" class="btn${ready || busy ? " pri" : ""}"${ready ? "" : " disabled"}>${busy ? "Asking…" : "Ask"}</button>`);
+}
+
+// Nobody can answer, and no answer is on the page: one line says so, in place of the box.
+const askNeeds = () => nobodyAnswers() && !S.askMtg.phase;
+
+function updateAskMeetings() {
+  const need = region("ask-need");
+  const have = region("ask-have");
+  if (need && have) {
+    need.hidden = !askNeeds();
+    have.hidden = askNeeds();
+    draw(need, askNeeds() ? `<div class="grp need-grp">${needModel()}</div>` : "");
+  }
   const out = region("ask-answer");
   const { phase, result, error } = S.askMtg;
-  const busy = phase === "searching" || phase === "asking";
-  if (go) setHtml(go, `<button type="submit" class="btn pri"${busy ? " disabled" : ""}>${busy ? "Asking…" : "Ask"}</button>`);
+  askReady();
   if (!out) return;
   const reach = region("ask-reach"); // apart from the answer, which stays as it is while this counts
   if (reach) setHtml(reach, askReach() ? `<p class="note">${esc(askReach())}</p>` : "");

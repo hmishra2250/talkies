@@ -1,0 +1,149 @@
+"use strict";
+
+/* When nothing can answer a question: one line in place of the box, and a sheet that lists what
+   this computer has (answerers.py), each with the one thing to do next. Choosing one comes back
+   to the question, still typed. */
+
+const answering = { found: null, busy: "", error: "", say: "", timer: null };
+
+// Known to be nobody. While it isn't known yet, the box is shown as ever.
+const nobodyAnswers = () => S.notesModel === null;
+
+function needModel() {
+  // One chosen in Settings that is no longer installed is told apart from never having had any.
+  const chosen = S.settings?.notes_provider || "local";
+  const name = (S.settings?.notes_providers || []).find((one) => one.id === chosen)?.name || "What you chose";
+  const why = chosen === "local" ? `Asking needs a model on ${where()}` : `${name} isn’t installed any more, so nothing answers`;
+  return `<div class="need"><span>${esc(why)}</span><button type="button" class="btn" data-action="answerers-open" data-focus="answerers-open">Set it up</button></div>`;
+}
+
+const answererSheet = document.querySelector("#answerers");
+answererSheet.addEventListener("click", (event) => {
+  if (event.target === answererSheet) closeAnswerers(); // beside the sheet
+  const button = event.target.closest?.("[data-do]");
+  if (button) answererDo(button.dataset.do, button.dataset.id);
+});
+answererSheet.addEventListener("close", () => window.clearTimeout(answering.timer));
+
+async function answererAction(action) {
+  if (action !== "answerers-open") return false;
+  Object.assign(answering, { found: null, busy: "", error: "", say: "" });
+  drawAnswerers();
+  answererSheet.showModal();
+  await lookForAnswerers();
+  return true;
+}
+
+function closeAnswerers() {
+  window.clearTimeout(answering.timer);
+  answererSheet.close();
+}
+
+// Looked at again while the sheet is open: a program just started or installed shows by itself.
+async function lookForAnswerers() {
+  window.clearTimeout(answering.timer);
+  try {
+    answering.found = (await getJson("/api/answerers")).found || [];
+    if (answering.found.some((one) => one.id === answering.busy && one.state !== "stopped")) answering.busy = answering.say = "";
+  } catch (error) {
+    answering.error = error.message;
+  }
+  drawAnswerers();
+  if (answererSheet.open) answering.timer = window.setTimeout(lookForAnswerers, 3000);
+}
+
+function answererState(one) {
+  if (one.leaves) {
+    if (one.state === "absent") return `Not installed. It would send them to ${one.to}`;
+    return one.refused ? "Can’t be used while “Never send anything” is on" : `Installed. Sends them to ${one.to}`;
+  }
+  if (answering.busy === one.id) return answering.say || "Starting…";
+  if (one.state === "ready") return `Running, with ${one.model}`;
+  if (one.state === "no_model") return "Running, but it has no model yet";
+  if (one.state === "stopped") return one.run ? `Not running. Start it in a terminal: ${one.run}` : "Installed, not running";
+  return "Not installed";
+}
+
+function answererRow(one) {
+  const busy = answering.busy === one.id ? " disabled" : "";
+  const named = (word) => `aria-label="${esc(`${word} ${one.name}`)}"`;
+  let act = "";
+  if (one.do === "use") act = `<button type="button" class="btn${one.leaves ? "" : " pri"}" data-do="use" data-id="${esc(one.id)}" ${named("Use")}${busy}>Use</button>`;
+  else if (one.do === "open") act = `<button type="button" class="btn" data-do="open" data-id="${esc(one.id)}" ${named("Open")}${busy}>Open</button>`;
+  else if (one.do === "get") act = `<a class="btn" href="${esc(one.link)}" target="_blank" rel="noreferrer" ${named(one.state === "no_model" ? "Get a model for" : "Get")}>${one.state === "no_model" ? "Get a model" : "Get"}</a>`;
+  return `<div class="fr"><span><b>${esc(one.name)}</b><span class="s">${esc(answererState(one))}</span></span>${act}</div>`;
+}
+
+function drawAnswerers() {
+  const found = answering.found;
+  const group = (leaves) => `<div class="grp">${found.filter((one) => one.leaves === leaves).map(answererRow).join("")}</div>`;
+  const body = found
+    ? `<h3>Your words stay on ${where()}</h3>${group(false)}<h3>Sends the lines a question is about</h3>${group(true)}
+      <p class="note">The one you use also writes up your meetings, and for that it is given the whole transcript. Private meetings never leave ${where()}.</p>`
+    : `<p class="note">${answering.error ? esc(answering.error) : `Looking at what is on ${where()}…`}</p>`;
+  const focus = answererSheet.contains(document.activeElement) ? document.activeElement : null;
+  const html = `<h2>Choose what answers</h2><p class="lead">A model reads the lines your question is about, and answers from them.</p>${body}${
+    found && answering.error ? `<p class="note err" role="alert">${esc(answering.error)}</p>` : ""
+  }<div class="acts sheet-end"><button type="button" class="btn" data-do="close">Close<kbd class="k">esc</kbd></button></div>`;
+  if (answering.html === html) return;
+  answering.html = html;
+  answererSheet.innerHTML = html;
+  if (focus) (sameControl(answererSheet, focus) || answererSheet.querySelector('[data-do="close"]'))?.focus();
+}
+
+async function answererDo(what, id) {
+  answering.error = "";
+  if (what === "close") {
+    closeAnswerers();
+    return;
+  }
+  const one = (answering.found || []).find((each) => each.id === id);
+  if (!one) return;
+  answering.busy = id;
+  answering.say = what === "use" ? "Setting it up…" : "";
+  drawAnswerers();
+  try {
+    if (what === "open") {
+      answering.say = (await sendJson("/api/answerers", "POST", { id })).say || "";
+    } else {
+      await useAnswerer(one);
+      if (nobodyAnswers()) throw new Error(`${one.name} didn’t answer. Try again`);
+      closeAnswerers();
+      backToQuestion();
+      return;
+    }
+  } catch (error) {
+    answering.error = error.message;
+    answering.busy = answering.say = "";
+  }
+  drawAnswerers();
+}
+
+// The same choice as Settings, Meeting notes: who, and for one here at which address.
+async function useAnswerer(one) {
+  const set = async (key, value) => {
+    const response = await sendJson("/api/options", "POST", { key, value });
+    S.settings = response.settings || S.settings;
+  };
+  if (!one.leaves) {
+    const options = S.settings?.options || {};
+    const first = answering.found.find((each) => !each.leaves && each.state === "ready");
+    // Without an address the first that answers is used, so one is set only when that is another.
+    const address = first?.id === one.id && !options.notes_model_url ? "" : one.url;
+    if ((options.notes_model_url || "") !== address) await set("notes_model_url", address);
+    if (options.notes_model && options.notes_model !== one.model) await set("notes_model", "");
+  }
+  await set("notes_provider", one.leaves ? one.id : "local");
+  await loadNotesModel({ fresh: true });
+}
+
+function backToQuestion() {
+  if (S.chatTarget) S.chat.loadedAt = 0; // who answers a meeting's chat has changed too
+  updatePage();
+  if (S.chatTarget) updateChat();
+  const field = nodes.page.querySelector('[data-input="ask-meetings"]') || nodes.page.querySelector('[data-input="chat-q"]');
+  if (!field) return;
+  if (!field.value) field.value = (field.dataset.input === "chat-q" ? S.chat.draft : S.askMtg.question) || "";
+  field.focus();
+  field.setSelectionRange(field.value.length, field.value.length);
+}

@@ -5,7 +5,11 @@
 async function loadHealth() {
   try {
     const response = await getJson("/api/health");
+    // "busy" is also true for the moment the service answers another request of this page: it is
+    // a recording being written after one was made, or when it still is at the next look.
+    const before = S.service;
     S.service = response.service || {};
+    S.transcribing = Boolean(S.service.busy && (before?.busy || before?.state === "recording"));
     S.offline = false;
     // Talkies was updated while this window stayed open: load the new page, unless the user
     // is typing (they'll get it on the next check after they stop).
@@ -33,7 +37,7 @@ async function loadHealth() {
   const projectsRevision = S.service?.projects_revision;
   if (projectsRevision !== undefined && projectsRevision !== S.projectsRevision && !S.projectsLoading) loadProjects(projectsRevision);
   const misspelledRevision = S.service?.misspelled_revision;
-  if (S.page === "dictionary" && misspelledRevision !== undefined && misspelledRevision !== S.misspelled?.revision) loadMisspelled();
+  if (["dictionary", "insights"].includes(S.page) && misspelledRevision !== undefined && misspelledRevision !== S.misspelled?.revision) loadMisspelled();
   noteUpdate(S.service?.update);
   const download = S.service?.model_download;
   const sig = JSON.stringify([
@@ -114,7 +118,7 @@ async function loadInsights(days) {
 }
 
 async function loadRecent() {
-  const response = await getJson("/api/history?mode=dictation&limit=3");
+  const response = await getJson("/api/history?mode=dictation&limit=8");
   S.recent = response.items || [];
 }
 
@@ -199,8 +203,10 @@ async function loadMeetings({ append = false } = {}) {
     : null;
 }
 
+// Who writes notes and answers. Nobody (null) is looked for again each time: Ollama may have been
+// started since.
 async function loadNotesModel({ fresh = false } = {}) {
-  if (S.notesModel !== undefined && !fresh) return;
+  if (S.notesModel && !fresh) return;
   try {
     const response = await getJson("/api/notes-model");
     S.notesModel = response.model || null;
