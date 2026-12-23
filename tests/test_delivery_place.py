@@ -197,7 +197,7 @@ def test_a_field_left_between_two_pieces_is_said_to_have_the_first(monkeypatch) 
     desk = _x11(monkeypatch, window_class="xterm")
     paster = injector.TextInjector(restore_delay_ms=0, readable_terminals=True)
     start = paster.capture_place("10")
-    monkeypatch.setattr(paster, "same_place", lambda _start, _now: place.SAME)
+    monkeypatch.setattr(injector.TextInjector, "same_place", lambda *_places: place.SAME)
     seen = iter([False, False, True])  # before and after the first key, before the second
     monkeypatch.setattr(injector, "_left_the_field", lambda: next(seen))
     with pytest.raises(injector.PartlyPasted, match="first part"):
