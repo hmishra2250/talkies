@@ -117,7 +117,7 @@ budget"), and "literal" before one keeps it: "literal dash".
 
 When you dictate into a terminal or editor that works in a git repository, Talkies can spell names
 as that project does: "auth provider dot tsx" is written `AuthProvider.tsx`, "the user profile
-component" `UserProfile`, "the checkout redirect branch" `fix/checkout-redirect`, if they exist
+component" `UserProfile`, "the fix checkout redirect branch" `fix/checkout-redirect`, if they exist
 there.
 
 It asks first. The first time you dictate in a project, the Dictionary page asks once whether to

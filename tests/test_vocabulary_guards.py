@@ -85,6 +85,6 @@ def test_a_dictionary_of_thousands_changes_the_same_words() -> None:
     said = "Run Cube Control get in the strasse near IĞDIR and İzmir"
     assert normalize_text(said, replacements=many) == "Run kg in the Straße near Iğdır and İzmir"
     names = [*many.values(), "Kubernetes", "Priya"]
-    assert normalize_text("Ask Kriya about Kubernets today", vocabulary=names) == (
-        "Ask Priya about Kubernetes today"
+    assert normalize_text("we told Kriya about Kubernets today", vocabulary=names) == (
+        "we told Priya about Kubernetes today"
     )
