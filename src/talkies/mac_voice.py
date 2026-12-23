@@ -36,6 +36,7 @@ class MacVoice:
         self._lock = threading.Lock()
         self._process: Any = None
         self._asked: Any = None
+        self._saying = 0  # the utterance asked for last, until it is over
         self._listed: queue.Queue[list[dict[str, str]]] = queue.Queue()
 
     def _ask(self, *what: Any, start: bool = False) -> None:
@@ -55,14 +56,13 @@ class MacVoice:
             self._asked.put(what)
 
     def _listen(self, process: Any, told: Any) -> None:
-        last = 0
         while True:
             try:
                 what, number, *rest = told.get(timeout=1.0)
             except queue.Empty:
                 if not process.is_alive():
-                    if last:  # it was in the middle of something
-                        self._heard("failed", last, 0, 0)
+                    if self._saying and process is self._process:  # it broke down
+                        self._heard("failed", self._saying, 0, 0)
                     return
                 continue
             except (EOFError, OSError):
@@ -70,10 +70,12 @@ class MacVoice:
             if what == "voices":
                 self._listed.put(rest[0])
                 continue
-            last = number if what == "word" else 0
+            if what != "word" and number == self._saying:
+                self._saying = 0
             self._heard(what, number, *rest)
 
     def say(self, number: int, text: str, voice: str, speed: float) -> None:
+        self._saying = number
         self._ask("say", number, text, voice, speed, start=True)
 
     def pause(self) -> None:
@@ -86,9 +88,11 @@ class MacVoice:
         return alive
 
     def stop(self) -> None:
+        self._saying = 0
         self._ask("stop")
 
     def close(self) -> None:
+        self._saying = 0
         self._ask("quit")
 
     def voices(self) -> list[dict[str, str]]:

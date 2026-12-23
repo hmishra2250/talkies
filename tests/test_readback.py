@@ -430,6 +430,20 @@ def test_words_are_counted_in_characters() -> None:
     assert mac_voice.code_points("Hello")(0, 5) == (0, 5)
 
 
+def _breaks_down(asked, _told) -> None:
+    """Instead of mac_voice.run_voice: gone as soon as it is asked for something."""
+
+    asked.get(timeout=20)
+
+
+def test_a_voice_that_breaks_down_is_said_to_have_failed(monkeypatch) -> None:
+    monkeypatch.setattr(mac_voice, "run_voice", _breaks_down)
+    heard: queue.Queue = queue.Queue()
+    voice = mac_voice.MacVoice(lambda *what: heard.put(what))
+    voice.say(7, "Hello", "", 1.0)
+    assert heard.get(timeout=30) == ("failed", 7, 0, 0)
+
+
 def test_linux_speaks_through_speech_dispatcher() -> None:
     ran, heard, ended = [], [], threading.Event()
 
