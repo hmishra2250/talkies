@@ -311,6 +311,84 @@ def test_private_and_discarded_meetings_are_left_out_everywhere(store: Transcrip
     assert "salaries" not in json.dumps(reply)
 
 
+def decided(result: dict[str, Any]) -> list[str]:
+    meetings = result["structuredContent"]["meetings"]
+    return [item["text"] for meeting in meetings for item in meeting["items"]]
+
+
+def about(store: TranscriptStore, words: str, **arguments: Any) -> dict[str, Any]:
+    return call(store, "get_decisions", {"about": words, **arguments})
+
+
+LAUNCH = """**Decisions**
+- Move it to Monday 19 January.
+- Hire a second tester.
+"""
+PRICES = """**Decisions**
+- Keep the yearly price as it is.
+- Hire no one before March.
+"""
+
+
+def test_decisions_about_a_subject_and_no_others(store: TranscriptStore) -> None:
+    launch = [(3, "you", "The date is a problem for marketing.")]
+    old = save(store, launch, summary=LAUNCH, title="Launch", days_ago=60)
+    prices = save(store, [(3, "you", "Prices, then.")], summary=PRICES, title="Weekly", days_ago=20)
+    save(store, summary=WRITE_UP, title="Importer", days_ago=2)
+
+    result = about(store, "pricing")
+    assert decided(result) == ["Keep the yearly price as it is."]
+    theirs, ours = between(text_of(result))
+    assert "Decisions about 'pricing' from all meetings" in ours and "yearly price" in theirs
+    assert "yearly price" not in ours
+    # The meeting is called that, though what was decided doesn't say so; "date" is said there.
+    assert decided(about(store, "launch date"))[0] == "Move it to Monday 19 January."
+    assert [m["id"] for m in about(store, "launch")["structuredContent"]["meetings"]] == [old]
+    # A period, one meeting, a common word, a word nobody said.
+    assert decided(about(store, "launch", days=30)) == []
+    assert decided(about(store, "hire", id=prices)) == ["Hire no one before March."]
+    assert len(decided(about(store, "hire", limit=1))) == 1
+    partly = about(store, "zeppelin prices")
+    assert decided(partly) and "In no meeting at all: zeppelin." in text_of(partly)
+    nothing = text_of(about(store, "zeppelin"))
+    assert "no meeting has these words" in nothing and "search_transcripts" in nothing
+
+
+def test_private_and_discarded_meetings_are_never_about_anything(store: TranscriptStore) -> None:
+    save(store, summary=PRICES, title="Prices", private=True)
+    gone = save(store, summary=PRICES, title="Prices")
+    with sqlite3.connect(store.database) as connection:
+        connection.execute("UPDATE transcripts SET status = 'cancelled' WHERE id = ?", (gone,))
+    result = about(store, "price")
+    assert decided(result) == [] and "no meeting has these words" in text_of(result)
+
+
+def test_action_items_about_a_person(store: TranscriptStore) -> None:
+    save(store, summary=WRITE_UP)
+    todo = "**Action items**\n- [ ] You: send Priya the deck\n- [ ] You: book a room\n"
+    save(store, [(3, "you", "Bye.")], summary=todo, title="Weekly", days_ago=40)
+    result = call(store, "get_action_items", {"about": "Priya"})
+    assert decided(result) == ["write the streaming reader, by this week", "send Priya the deck"]
+
+
+def test_only_the_newest_meetings_with_the_words_are_read_and_it_says_so(
+    store: TranscriptStore, monkeypatch
+) -> None:
+    monkeypatch.setattr(mcp.apart, "READ", 2)
+    ids = [save(store, summary=PRICES, days_ago=number) for number in (1, 2, 3)]
+    result = about(store, "price")
+    assert [m["id"] for m in result["structuredContent"]["meetings"]] == ids[:2]
+    assert "Only the newest 2 meetings with these words were looked at" in text_of(result)
+    assert "Only the newest" not in text_of(about(store, "price", days=1.5))
+
+
+def test_a_subject_that_says_nothing(store: TranscriptStore) -> None:
+    save(store, summary=PRICES)
+    assert call(store, "get_decisions", {"about": " "})["isError"] is True
+    # As a word, not as the letters in "writes" or "with".
+    assert decided(about(store, "it")) == ["Keep the yearly price as it is."]
+
+
 def test_only_the_days_asked_for(store: TranscriptStore) -> None:
     recent, old = save(store, days_ago=6), save(store, days_ago=9)
 

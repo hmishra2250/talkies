@@ -54,6 +54,8 @@ above, not both: `/plugin marketplace add hmishra2250/talkies`, then
 | A meeting they name or describe | `search_transcripts` with a few telling words ("billing change Priya"), then `get_transcript` with the `id` and `around`, the time of a line it found |
 | The latest meetings | `list_meetings` |
 | What was decided, who does what | `get_decisions`, `get_action_items` (`days`, `folder` or `id`) |
+| What was decided about one subject | `get_decisions` with `about`, one to three telling words ("launch date"); add `days` for a period |
+| What they promised someone | `get_action_items` with `about`, the person or client. The owner `You` is the user |
 
 When you need a decision from the user in the middle of a task, and `ask_user_by_voice` is among
 your tools, ask one short question with a clear choice in it. Never use it to get approval for a

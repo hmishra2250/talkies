@@ -11,6 +11,7 @@ moved may never say "date", and only the older one, now wrong, would be found.
 from __future__ import annotations
 
 import math
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from itertools import islice
@@ -65,14 +66,7 @@ def find(
 
     words = _words(query)
     may_read = {**where, "include_private": False, "about": True}
-    holding = {
-        key: {
-            int(row["id"])
-            for text in ways
-            for row in store.search(query=text, brief=True, **may_read)
-        }
-        for key, (_, ways) in words.items()
-    }
+    holding = _holding(store, words, may_read)
     found = Apart(
         [written for written, _ in words.values()],
         [written for key, (written, _) in words.items() if not holding[key]],
@@ -81,9 +75,7 @@ def find(
     for key, ids in holding.items():
         for number in ids - besides:
             held.setdefault(number, set()).add(key)
-    # A word few recordings hold tells more than one that many do.
-    every = len(set().union(*holding.values()))
-    weight = {key: math.log(1 + every / (len(ids) or 1)) for key, ids in holding.items()}
+    weight = _weights(holding)
     ids = [number for number, keys in held.items() if len(keys) * 2 > len(words)]
     ids.sort(key=lambda number: (_worth(held[number], weight), number), reverse=True)
     ranked = []
@@ -99,6 +91,69 @@ def find(
     found.of = len(ranked)
     found.found = ranked[: min(SHOWN, limit)]
     return found
+
+
+class Subject:
+    """What an assistant asks the decisions or to-dos about: ``query``, a few words. ``ids``: the
+    recordings it may read that can hold one about it. ``nowhere``: the words none of them has.
+
+    An item is shorter than a meeting: "Move it to 19 January" is what was decided about the
+    launch date where the meeting is called "Launch". So half of what the words are worth is
+    enough, a rare word being worth more than a common one, and an item is looked at with its
+    meeting's title and the line it was matched to (``fits``)."""
+
+    def __init__(self, store: TranscriptStore, query: str, **where: Any) -> None:
+        self._ways = _words(query)
+        may_read = {**where, "include_private": False, "about": True}
+        holding = _holding(store, self._ways, may_read)
+        self.nowhere = [self._ways[key][0] for key, ids in holding.items() if not ids]
+        self._weight = _weights({key: ids for key, ids in holding.items() if ids})
+        self.ids = {
+            number
+            for number in set().union(*holding.values())
+            if self._enough({key for key, ids in holding.items() if number in ids})
+        }
+        # As it stands when none of its words says much ("the who"): in words, not in letters.
+        phrase = fold(" ".join(query.split()))
+        self._phrase = re.compile(
+            rf"\b{re.escape(phrase)}\b" if phrase.isascii() else re.escape(phrase)
+        )
+        if not self._ways:
+            found = store.search(query=query, brief=True, **may_read)
+            self.ids = {int(row["id"]) for row in found}
+
+    def _enough(self, keys: set[str]) -> bool:
+        held = _worth(keys & self._weight.keys(), self._weight)
+        return held > 0 and held * 2 >= sum(self._weight.values())
+
+    def fits(self, *texts: str) -> bool:
+        """Whether these, taken together, are about it."""
+
+        if not self._ways:
+            return any(self._phrase.search(fold(text)) for text in texts)
+        return self._enough({key for text in texts for key in term_hits(text, self._ways)})
+
+
+def _holding(
+    store: TranscriptStore, words: dict[str, tuple[str, set[str]]], may_read: dict[str, Any]
+) -> dict[str, set[int]]:
+    """The recordings that hold each of the words, by its letters."""
+
+    return {
+        key: {
+            int(row["id"])
+            for text in ways
+            for row in store.search(query=text, brief=True, **may_read)
+        }
+        for key, (_, ways) in words.items()
+    }
+
+
+def _weights(holding: Mapping[str, set[int]]) -> dict[str, float]:
+    """A word few recordings hold tells more than one that many do."""
+
+    every = len(set().union(*holding.values()))
+    return {key: math.log(1 + every / (len(ids) or 1)) for key, ids in holding.items()}
 
 
 def _words(query: str) -> dict[str, tuple[str, set[str]]]:

@@ -228,8 +228,16 @@ _WHICH_MEETINGS: dict[str, Any] = {
             "type": "number",
             "exclusiveMinimum": 0,
             "maximum": MAX_DAYS,
-            "default": RECENT_DAYS,
-            "description": "Meetings of the last N days",
+            "description": (
+                f"Meetings of the last N days (default: {RECENT_DAYS}, or with about, any time)"
+            ),
+        },
+        "about": {
+            "type": "string",
+            "description": (
+                "Only those about this: one to three telling words, such as 'pricing' or "
+                "'launch date'"
+            ),
         },
         "id": {"type": "integer", "description": "Only this meeting, whenever it was"},
         "folder": {"type": "string", "description": "Only this folder's (list_folders)"},
@@ -422,8 +430,9 @@ TOOLS: list[dict[str, Any]] = [
         "title": "Decisions across meetings",
         "description": (
             "What was decided in recent meetings, newest first, each with the time, speaker and "
-            "quote it was matched to. From a meeting's write-up; without one, the lines whose "
-            "wording sounds like a decision, labelled unconfirmed."
+            "quote it was matched to. For one subject (what did we decide about pricing?) pass "
+            "about. From a meeting's write-up; without one, the lines whose wording sounds like a "
+            "decision, labelled unconfirmed."
         ),
         "inputSchema": _WHICH_MEETINGS,
         "annotations": {"title": "Decisions across meetings", **READ_ONLY},
@@ -433,7 +442,8 @@ TOOLS: list[dict[str, Any]] = [
         "title": "Action items across meetings",
         "description": (
             "What is still to do from recent meetings, newest first, with the owner if one was "
-            "written down, and the time, speaker and quote. From write-ups (ticked items left "
+            "written down (You is the user), and the time, speaker and quote. For one subject or "
+            "person pass about. From write-ups (ticked items left "
             "out); without one, the lines where someone took something on or was asked to, "
             "labelled unconfirmed."
         ),
@@ -1258,12 +1268,21 @@ class Server:
         what = "decisions" if kind == outcomes.DECISIONS else "open action items"
         limit = _limit(arguments, default=30)
         transcript_id = _integer(arguments, "id")
-        days = _days(arguments)
+        about = arguments.get("about")
+        if about is not None and (not isinstance(about, str) or not about.strip()):
+            raise ToolError("about must be a few words")
+        about = " ".join(about.split()).strip(QUOTES).strip() if about else ""
+        days = None if about and arguments.get("days") is None else _days(arguments)
         store = self._history()
         folder = self._folder(store, arguments) if store else None
+        subject = apart.Subject(store, about, folder=folder) if about and store else None
+        more = False
         if transcript_id is not None:
             rows = [self._readable(transcript_id)]
             span = f"#{transcript_id}"
+        elif subject:
+            rows, more = self._holding(store, subject, days)
+            span = f"the last {_plural(days, 'day')}" if days else "all meetings"
         else:
             rows = self._recent(store, days, folder) if store else []
             span = f"the last {_plural(days, 'day')}"
@@ -1274,6 +1293,10 @@ class Server:
         cut = 0
         for row in rows:
             found = _found(row, kind)
+            if subject:
+                title = meeting_title(row)
+                found.items = [item for item in found.items if _is_about(item, subject, title)]
+                found.left_out = 0  # of any subject
             if not found.items:
                 without.append(int(row["id"]))
                 continue
@@ -1286,20 +1309,41 @@ class Server:
             meetings.append(_outcomes_dict(row, found))
             blocks.append(_outcomes_block(row, found))
         structured = {"kind": kind, "days": None if transcript_id else days, "meetings": meetings}
+        if about:
+            what += f" about {about!r}"
+            structured |= {"subject": about, "nowhere": subject.nowhere if subject else []}
+        beyond = ""
+        if subject and subject.nowhere and rows:
+            beyond += f" In no meeting at all: {', '.join(subject.nowhere)}."
+        if more:
+            beyond += (
+                f" Only the newest {len(rows)} meetings with these words were looked at: narrow "
+                "by folder, or by more telling words."
+            )
         if not meetings:
             text = f"No {what} found in {span}"
-            text += f" ({_plural(len(rows), 'meeting')} looked at)." if rows else ": no meetings."
+            if rows:
+                holding = " with these words" if about and transcript_id is None else ""
+                text += f" ({_plural(len(rows), 'meeting')}{holding} looked at)."
+            else:
+                text += ": no meeting has these words." if about else ": no meetings."
+            text += beyond
+            if about:
+                text += " search_transcripts finds where it was talked about."
             if any(not outcomes.load_metadata(row).get("summary") for row in rows):
                 text += (
                     " Meetings without a write-up are searched by English wording only; "
                     "get_transcript reads one in full."
                 )
             return text, structured
-        head = f"{what[:1].upper()}{what[1:]} from {span}, newest meeting first."
+        head = f"{what[:1].upper()}{what[1:]} from {span}, newest meeting first.{beyond}"
+        if about and kind == outcomes.DECISIONS and len(blocks) > 1:
+            head += " Where two disagree, the newer one holds."
         if without:
             named = ", ".join(f"#{number}" for number in without[:10])
-            more = f" and {len(without) - 10} more" if len(without) > 10 else ""
-            head += f" None found in {named}{more}."
+            others = f" and {len(without) - 10} more" if len(without) > 10 else ""
+            words = f", which ha{'s' if len(without) == 1 else 've'} the words" if about else ""
+            head += f" None found in {named}{others}{words}."
         if cut:
             head += f" {cut} more not shown: raise limit, or narrow by days, folder or id."
         after = (
@@ -1660,6 +1704,25 @@ class Server:
                 last = page[-1]
         return sorted(rows, key=_when, reverse=True)
 
+    @staticmethod
+    def _holding(
+        store: TranscriptStore, subject: apart.Subject, days: float | None
+    ) -> tuple[list[dict[str, Any]], bool]:
+        """The meetings and voice notes that can hold something about ``subject``, of the last
+        ``days`` or of any time, newest first: as many as a search reads line by line, and
+        whether there are more."""
+
+        among: dict[str, Any] = {"ids": list(subject.ids), "include_private": False}
+        rows: list[dict[str, Any]] = []
+        every = 0
+        for mode in ("meeting", "note"):
+            rows += store.search(limit=apart.READ, mode=mode, **among)
+            every += len(store.search(brief=True, mode=mode, **among))
+        rows = sorted(rows, key=_when, reverse=True)[: apart.READ]
+        since = datetime.now().astimezone() - timedelta(days=days) if days else None
+        recent = [row for row in rows if since is None or _when(row) >= since]
+        return recent, len(recent) == len(rows) < every
+
     def _history(self) -> TranscriptStore | None:
         if self._store is None:
             self._store = _default_store()
@@ -1997,6 +2060,12 @@ def _found(row: dict[str, Any], kind: str) -> outcomes.Outcomes:
     found = outcomes.find(row, metadata, _named_voices(metadata.get("voices"), True), kind)
     found.items = [item for item in found.items if not item.done]
     return found
+
+
+def _is_about(item: outcomes.Item, subject: apart.Subject, title: str) -> bool:
+    line = item.line
+    said = (line.speaker, line.text if item.text else item.quote) if line else ()
+    return subject.fits(item.owner, item.text, title, *said)
 
 
 def _meeting_line(row: dict[str, Any]) -> str:

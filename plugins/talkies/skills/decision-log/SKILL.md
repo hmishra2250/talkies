@@ -11,7 +11,7 @@ compatibility: Needs the Talkies MCP server (the talkies command) on the same co
 
 - `get_decisions`, with `days` counted back to the start of the period asked about ("this month" is since the 1st; 7 if they didn't say), and `folder` for one client or project. If it says some weren't shown, ask again with a higher `limit`.
 - It names the meetings it found none in. Read the short ones. For a long one, `search_transcripts` for the topic, and tell the user you didn't read it all.
-- For one topic ("what did we decide about billing?"), also `search_transcripts` for its key words: older decisions won't be in the list.
+- For one topic ("what did we decide about billing?"), pass it as `about`, one to three telling words: it looks through all meetings unless you give `days`. Then `search_transcripts` for the same words: a decision that no write-up lists isn't in the answer.
 
 ## 2. Check
 

@@ -23,8 +23,8 @@ prompts that put the meeting into the chat with a request such as "catch me up" 
 | `live_meeting` `{minutes?, since?, notes?, speaker_names?}` | The meeting or voice note being recorded right now, as `[mm:ss] You: …` lines labelled with who spoke, then the notes you have typed so far. It also returns a `cursor`: pass it back as `since` to get only what was said after it (see [What's new since](#whats-new-since)). `minutes` keeps only the last N minutes. The header shows when it started, how long it has run, and how many seconds of audio are not transcribed yet. When nothing is recording, it names the most recent meeting instead. |
 | `list_meetings` `{limit?, folder?}` | Recent meetings and voice notes, newest first: id, title (from your calendar), local time, duration, word count, folder and the opening words. `folder` is a folder's name, or `none` for those in no folder. The default limit is 10. |
 | `get_transcript` `{id, around?, write_up?, notes?, speaker_names?, lines?}` | One meeting, voice note or dictation, with its metadata. A meeting reads by speaker, after its title, the names invited, its write-up and your own notes. With `around: "12:43"` it gives only what was said from a minute before that time to four minutes after (see [Reading on from a line](#reading-on-from-a-line)). With `lines: true` it reads as short lines, a sentence or two each with its time, and a structured result also has each one's start and end in seconds. |
-| `get_decisions` `{days?, id?, folder?, limit?}` | What was decided, across the meetings of the last `days` (7 by default) or in one meeting, each with its time and quote (see [Decisions and action items](#decisions-and-action-items)). |
-| `get_action_items` `{days?, id?, folder?, limit?}` | The same for what people have to do, with the owner a write-up names. Items ticked off in the write-up are left out. |
+| `get_decisions` `{about?, days?, id?, folder?, limit?}` | What was decided, across the meetings of the last `days` (7 by default) or in one meeting, each with its time and quote (see [Decisions and action items](#decisions-and-action-items)). `about` gives only those about a subject, from all your meetings unless `days` says otherwise. |
+| `get_action_items` `{about?, days?, id?, folder?, limit?}` | The same for what people have to do, with the owner a write-up names. Items ticked off in the write-up are left out. |
 | `search_transcripts` `{query, mode?, folder?, limit?}` | Saved recordings that hold a phrase or a few words, with the lines that match (see [Searching](#searching)). `mode` is `dictation`, `note` or `meeting`; `folder` as for `list_meetings`. The default limit is 20. |
 | `list_folders` | Your folders, with how many items are in each and any title rule. |
 | `rename_speaker` `{speaker, name, id?}` | Only when changes are on. Names a speaker, given as the transcript labels them ("Speaker 2", "Them", a name) or by voice id (`them-2`). |
@@ -102,6 +102,13 @@ for the line each item came from:
   should") are left out. This looks for English wording only, and misses decisions said in other
   words. At most 8 are given for a meeting.
 - Meetings with none are named, so an assistant can read them.
+
+With `about: "launch date"`, only what is about that is given. Each decision is looked at together
+with its meeting's title and the line it was matched to, word by word without the endings, as in
+[Searching](#searching). It has to hold half of what the words are worth, and a rare word is worth
+more than a common one: "Move it to 19 January" is found in a meeting called "Launch", though nobody
+said "date". The answer says which of the words no meeting has. If more than 50 meetings have the
+words, the newest 50 are read, and the answer says so.
 
 No model is used, and nothing is stored.
 
