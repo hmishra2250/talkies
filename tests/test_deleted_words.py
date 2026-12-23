@@ -3,15 +3,20 @@ of them, since a query would only show that SQLite doesn't find it."""
 
 from __future__ import annotations
 
+import contextlib
 import gc
+import os
 import random
 import re
 import sqlite3
+import stat
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
+from talkies import mcp
+from talkies import store as store_module
 from talkies.store import TranscriptStore
 
 
@@ -262,6 +267,54 @@ def test_a_log_another_program_turned_on_is_turned_off_with_what_it_holds(
     assert [path.name for path in tmp_path.iterdir()] == [store.database.name]
     _delete(store, rows[1])
     assert not _of(_marks(store), 2) and len(_marks(store)) == 10
+
+
+def _nameless() -> dict[tuple[int, int], int]:
+    """The files this process has open that are in no folder any more, and their sizes. SQLite
+    takes the name off its temporary files as soon as it has made them."""
+
+    found = {}
+    for number in range(3, 1024):
+        with contextlib.suppress(OSError):
+            about = os.fstat(number)
+            if stat.S_ISREG(about.st_mode) and about.st_nlink == 0:
+                found[about.st_dev, about.st_ino] = about.st_size
+    return found
+
+
+@pytest.mark.parametrize("kept", [True, False], ids=["as it is", "as SQLite would"])
+def test_no_word_is_written_outside_the_historys_folder(
+    store: TranscriptStore, monkeypatch, kept: bool
+) -> None:
+    """Neither as the file is written anew nor as a long list or a search is put in order."""
+
+    for item in range(60):
+        _save(store, item, count=9000)
+    if not kept:
+        for module in (store_module, mcp):
+            monkeypatch.setattr(module, "keep_in_memory", lambda _connection: None)
+    others, seen, connect = _nameless(), [], sqlite3.connect  # pytest has some of its own
+
+    def look() -> bool:
+        seen.extend(size for file, size in _nameless().items() if file not in others)
+        return False
+
+    def looking(*args, **kwargs) -> sqlite3.Connection:  # noqa: ANN002, ANN003
+        connection = connect(*args, **kwargs)
+        connection.set_progress_handler(look, 20)
+        return connection
+
+    monkeypatch.setattr(sqlite3, "connect", looking)
+    reads = (
+        lambda: store.search(limit=500),
+        lambda: store.search(query="mark", limit=500),
+        lambda: mcp.ReadOnlyStore(store.database).search(query="mark", limit=500),
+        lambda: store.clear_remains(look),
+    )
+    for read in reads:
+        seen.clear()
+        read()
+        assert (max(seen, default=0) > 100_000) != kept
 
 
 def test_no_journal_stays_after_a_change(store: TranscriptStore) -> None:

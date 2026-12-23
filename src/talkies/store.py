@@ -63,14 +63,24 @@ def has_recording(value: object) -> bool:
         return False
 
 
-def _sqlite_temporary_folder() -> Path:
-    """Where SQLite puts its temporary files: the first of these that it can write in."""
+def _memory_to_use() -> int:
+    """Bytes of memory that can be taken for some seconds: what Linux says is available. A Mac
+    doesn't say, so there an eighth of all it has."""
 
-    named = (os.environ.get(name) for name in ("SQLITE_TMPDIR", "TMPDIR"))
-    for folder in (*named, "/var/tmp", "/usr/tmp", "/tmp"):
-        if folder and os.path.isdir(folder) and os.access(folder, os.W_OK | os.X_OK):
-            return Path(folder)
-    return Path()
+    with contextlib.suppress(OSError, ValueError, IndexError):
+        for line in Path("/proc/meminfo").read_text(encoding="ascii").splitlines():
+            if line.startswith("MemAvailable:"):
+                return int(line.split()[1]) * 1024
+    return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") // 8
+
+
+def keep_in_memory(connection: sqlite3.Connection) -> None:
+    """What SQLite makes for a moment, it makes in memory. It would write it to a file in the
+    system's temporary folder (/var/tmp on Linux), which may be on a disk that isn't encrypted
+    though the home folder is: the whole history as it is written anew, and some megabytes of
+    words each time a long list or search is put in order."""
+
+    connection.execute("PRAGMA temp_store = MEMORY")
 
 
 class ImportedRow(NamedTuple):
@@ -319,6 +329,7 @@ class TranscriptStore:
         # needed the room. It holds for one connection, so each has to ask. (The journal holds
         # them during a change and is deleted as it ends.)
         connection.execute("PRAGMA secure_delete = ON")
+        keep_in_memory(connection)
         return connection
 
     # Whether the file still holds what an earlier Talkies deleted.
@@ -349,6 +360,8 @@ class TranscriptStore:
             connection.execute("INSERT OR REPLACE INTO meta VALUES ('remains_tried', ?)", (today,))
         if not self._room_to_clear():
             return "the disk lacks the room"
+        if _memory_to_use() < 2 * self.database.stat().st_size:  # 1.3 times, as measured
+            return "the computer lacks the memory"
         connection = self._connect()
         try:
             # Someone has it open just now: later. Not waited for, so that the file is held
@@ -381,14 +394,11 @@ class TranscriptStore:
         return ""
 
     def _room_to_clear(self) -> bool:
-        """SQLite makes the new file in its temporary folder, then copies it over the old one,
+        """SQLite makes the new file in memory (keep_in_memory), then copies it over the old one,
         which it keeps in a journal beside it until that is done."""
 
         size = self.database.stat().st_size + SPARE_BYTES
-        here, there = self.database.parent, _sqlite_temporary_folder()
-        if here.stat().st_dev == there.stat().st_dev:
-            return shutil.disk_usage(here).free >= 2 * size
-        return all(shutil.disk_usage(folder).free >= size for folder in (here, there))
+        return shutil.disk_usage(self.database.parent).free >= size
 
     # A row as the window and assistants read it: with the name of its folder. A database not
     # brought up to date yet (opened read-only by the MCP server) has no folders to name.

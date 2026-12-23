@@ -70,7 +70,7 @@ class Remains:
         try:
             given_up = self.store.clear_remains(lambda: self._ended or not self.idle())
         except Exception as exc:  # noqa: BLE001 - the history is as it was
-            given_up = str(exc)
+            given_up = str(exc) or type(exc).__name__  # a MemoryError says nothing
             self._next = time.monotonic() + LOCKED_SECONDS
         if given_up:
             if given_up != self._said:

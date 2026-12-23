@@ -47,7 +47,7 @@ from .config import load_config, state_dir
 from .fold import fold_find
 from .live import format_segments, speaker_label
 from .passages import meeting_lines
-from .store import TranscriptStore, is_private, meeting_title
+from .store import TranscriptStore, is_private, keep_in_memory, meeting_title
 from .templates import all_templates, find
 from .writeup import TEMPLATES
 
@@ -555,7 +555,9 @@ class ReadOnlyStore(TranscriptStore):
         self.database = database  # no schema set-up: that writes
 
     def _connect(self) -> sqlite3.Connection:
-        return sqlite3.connect(f"{self.database.resolve().as_uri()}?mode=ro", uri=True)
+        connection = sqlite3.connect(f"{self.database.resolve().as_uri()}?mode=ro", uri=True)
+        keep_in_memory(connection)
+        return connection
 
 
 def _allowed(switch: str) -> bool:
