@@ -15,6 +15,7 @@ from test_service import FakeRecorder, FakeTranscriber, service
 from talkies import second_try
 
 PARAKEET = "parakeet-tdt-0.6b-v3"
+SEVEN = "seven words for four seconds of speech"  # over THIN
 
 
 class Skips(FakeTranscriber):
@@ -23,11 +24,12 @@ class Skips(FakeTranscriber):
     def __init__(self, works=lambda _seconds: False, model=PARAKEET) -> None:
         self.config = SimpleNamespace(model=model, language="en")
         self.works = works
+        self.text = "found it"
         self.given: list[float] = []
 
     def transcribe_samples(self, mono):
         self.given.append(round(len(mono) / RATE, 2))
-        return [(0.6, 1.0, "found it")] if self.works(self.given[-1]) else []
+        return [(0.6, 1.0, self.text)] if self.works(self.given[-1]) else []
 
     def transcribe(self, path):
         assert path.exists()
@@ -54,9 +56,10 @@ def test_a_piece_that_gave_words_is_left_alone() -> None:
 
 def test_the_same_audio_is_given_differently_never_again_as_it_was() -> None:
     engine = Skips(lambda seconds: seconds == 4.5)  # after half a second of silence
+    engine.text = SEVEN
     hear = second_try.with_another_try(engine.transcribe_samples, engine)
     [(start, end, text)] = hear(tone(4))
-    assert (round(start, 2), round(end, 2), text) == (0.1, 0.5, "found it")
+    assert (round(start, 2), round(end, 2), text) == (0.1, 0.5, SEVEN)
     assert engine.given == [4.0, 4.5]
 
 
@@ -125,30 +128,58 @@ def test_a_silent_recording_is_not_said_to_hold_speech(tmp_path, monkeypatch) ->
     assert engine.given == []
 
 
-def test_whisper_comes_last_and_is_let_go_of(tmp_path, monkeypatch) -> None:
-    made: list = []
+class Whisper:
+    """Whisper small.en, downloaded; ``said`` None: it can't run."""
 
-    class Whisper:
-        closed = False
+    def __init__(self, monkeypatch, said: str | None) -> None:
+        self.said, self.made, self.closed = said, 0, 0
+        monkeypatch.setattr(second_try, "whisper_installed", lambda name: name == "small.en")
+        monkeypatch.setattr(second_try, "make_transcriber", self._make)
+        monkeypatch.setattr(second_try, "replace", lambda _config, **new: SimpleNamespace(**new))
 
-        def transcribe(self, _path):
-            if len(made) == 2:
-                raise RuntimeError("out of memory")
-            return "said to whisper", {"model": "small.en"}
-
-        def close(self) -> None:
-            self.closed = True
-
-    def make(config):
+    def _make(self, config):
         assert config.model == "whisper:small.en" and config.offline
-        made.append(Whisper())
-        return made[-1]
+        self.made += 1
+        return self
 
-    monkeypatch.setattr(second_try, "whisper_installed", lambda name: name == "small.en")
-    monkeypatch.setattr(second_try, "make_transcriber", make)
-    monkeypatch.setattr(second_try, "replace", lambda _config, **new: SimpleNamespace(**new))
+    def transcribe_samples(self, _mono):
+        if self.said is None:
+            raise RuntimeError("out of memory")
+        return [(0.0, 1.0, self.said)] if self.said else []
+
+    def close(self) -> None:
+        self.closed += 1
+
+
+def test_whisper_comes_first_and_is_let_go_of(tmp_path, monkeypatch) -> None:
+    whisper, engine = Whisper(monkeypatch, SEVEN), Skips(lambda _seconds: True)
     path = recorded(tmp_path / "a.wav", tone(4))
-    text, metadata = second_try.whole_file(Skips(), path)
-    assert (text, metadata) == ("said to whisper", {"model": "small.en", "second_try": "whisper"})
+    assert second_try.whole_file(engine, path) == (SEVEN, {"second_try": "whisper"})
+    assert engine.given == [] and (whisper.made, whisper.closed) == (1, 1)
+
+
+def test_whisper_is_asked_about_a_piece_too(monkeypatch) -> None:
+    whisper, engine = Whisper(monkeypatch, SEVEN), Skips()
+    hear = second_try.with_another_try(engine.transcribe_samples, engine)
+    assert hear(tone(4)) == [(0.0, 1.0, SEVEN)]
+    assert engine.given == [4.0] and whisper.closed == 1
+
+
+@pytest.mark.parametrize("said", [None, ""])
+def test_without_whisper_s_help_the_model_is_asked_again(tmp_path, monkeypatch, said) -> None:
+    whisper, engine = Whisper(monkeypatch, said), Skips(lambda seconds: seconds == 4.5)
+    path = recorded(tmp_path / "a.wav", tone(4))
+    assert second_try.whole_file(engine, path) == ("found it", {"second_try": "later"})
+    assert whisper.closed == 1
     assert second_try.whole_file(Skips(), path) == ("", {"speech_without_words": True})
-    assert [whisper.closed for whisper in made] == [True, True]
+
+
+def test_a_try_that_came_back_half_empty_is_followed_by_the_next(monkeypatch) -> None:
+    """The most words count, whichever way found them."""
+
+    Whisper(monkeypatch, "only three words")
+    for text, best in ((SEVEN, SEVEN), ("two words", "only three words")):
+        engine = Skips(lambda seconds: seconds == 4.5)
+        engine.text = text
+        hear = second_try.with_another_try(engine.transcribe_samples, engine)
+        assert [found[2] for found in hear(tone(4))] == [best]

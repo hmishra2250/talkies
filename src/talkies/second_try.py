@@ -1,8 +1,8 @@
 """Another way to transcribe speech that came back without a word.
 
 Parakeet now and then returns nothing at all for ordinary speech, and does so again each time it
-is given the same audio. So the same audio is not tried twice: it is given to the model a little
-differently, and, last, to Whisper where that is downloaded.
+is given the same audio. So the same audio is not tried twice: it is given to Whisper, where that
+is downloaded, and else to the model again a little differently.
 
 Only where the voice detector hears speech: a model pressed to find words in a fan's hum finds
 some. And only for the two kinds of recording someone is waiting for the text of, dictations and
@@ -30,6 +30,9 @@ RATE = 16000
 ENOUGH = 0.3  # seconds of speech, by the voice detector, that ought to have given words
 LEAD = 0.5  # seconds of silence for "later"
 HALVES_FROM = 3.0  # seconds of audio worth cutting in two
+# Words for each second of speech: with fewer a try may have come back half empty too, and the
+# next is asked as well. 5 of 119 complete transcripts had fewer.
+THIN = 1.6
 
 Results = list[tuple[Any, ...]]
 
@@ -68,11 +71,55 @@ def _in_two(transcribe: SegmentTranscriber, mono: Any) -> Results:
     return found + [(a + after, b + after, text) for a, b, text, *_ in transcribe(mono[cut:])]
 
 
-# In this order. No measurement chose it yet: the lab is comparing them on real failures.
-WAYS: tuple[tuple[str, Callable[[SegmentTranscriber, Any], Results]], ...] = (
-    ("later", _later),
-    ("in two", _in_two),
+def _whisper(engine: Any, mono: Any) -> Results:
+    """What Whisper hears, where it is downloaded already: loaded for this once, then let go of."""
+
+    name = whisper_stand_in(engine.config)
+    if not whisper_installed(name):
+        return []
+    whisper = make_transcriber(replace(engine.config, model=f"whisper:{name}", offline=True))
+    try:
+        return list(whisper.transcribe_samples(mono))
+    finally:
+        with contextlib.suppress(Exception):
+            whisper.close()
+
+
+# In this order, from three recordings that Parakeet gave nothing for (17, 24 and 48 words):
+# Whisper brought back 17, 21 and 46 of them, "later" 17, 0 and 23, "in two" 0, 0 and 35 (cut in
+# the very middle, not where it is quietest). Three is very few: more are to be compared.
+WAYS: tuple[tuple[str, Callable[[SegmentTranscriber, Any, Any], Results]], ...] = (
+    ("whisper", lambda _transcribe, engine, mono: _whisper(engine, mono)),
+    ("later", lambda transcribe, _engine, mono: _later(transcribe, mono)),
+    ("in two", lambda transcribe, _engine, mono: _in_two(transcribe, mono)),
 )
+
+
+def _another_way(
+    transcribe: SegmentTranscriber, engine: Any, mono: Any, speech: float
+) -> tuple[str, Results] | None:
+    """The first of WAYS that finds words, and enough of them for ``speech`` seconds of it; else
+    the one that found the most. None when none finds any."""
+
+    best: tuple[str, Results] | None = None
+    for name, way in WAYS:
+        try:
+            found = way(transcribe, engine, mono)
+        except Exception:  # noqa: BLE001 - the next way may do
+            LOG.warning("The try %r failed for speech without words", name, exc_info=True)
+            continue
+        if _words(found) > (_words(best[1]) if best else 0):
+            best = name, found
+        if _words(found) >= THIN * speech:
+            break
+    if best is None:
+        LOG.warning("No words for %.1f s of speech, whichever way it was tried", speech)
+    else:
+        LOG.info(
+            "No words for %.1f s of speech at first; the try %r found %d",
+            *(speech, best[0], _words(best[1])),
+        )
+    return best
 
 
 def with_another_try(transcribe: SegmentTranscriber, engine: Any) -> SegmentTranscriber:
@@ -82,18 +129,11 @@ def with_another_try(transcribe: SegmentTranscriber, engine: Any) -> SegmentTran
 
     def hear(mono: Any) -> Results:
         found = transcribe(mono)
-        if _has_words(found) or not is_parakeet(_model(engine)):
+        if _words(found) or not is_parakeet(_model(engine)):
             return found
-        seconds = speech_seconds(mono)
-        if seconds < ENOUGH:
-            return found
-        for name, way in WAYS:
-            again = way(transcribe, mono)
-            if _has_words(again):
-                LOG.info("No words for %.1f s of speech; the try %r found them", seconds, name)
-                return again
-        LOG.warning("No words for %.1f s of speech, whichever way it was tried", seconds)
-        return found
+        speech = speech_seconds(mono)
+        again = _another_way(transcribe, engine, mono, speech) if speech >= ENOUGH else None
+        return again[1] if again else found
 
     return hear
 
@@ -108,43 +148,21 @@ def whole_file(engine: Any, path: Path) -> tuple[str, dict[str, Any]] | None:
         mono = decode_audio(str(path), sampling_rate=RATE)
     except Exception:  # noqa: BLE001 - not audio that can be read: nothing to try
         return None
-    if speech_seconds(mono) < ENOUGH:
+    speech = speech_seconds(mono)
+    if speech < ENOUGH:
         return None
     samples = getattr(engine, "transcribe_samples", None)
     if samples is not None and is_parakeet(_model(engine)):
-        for name, way in WAYS:
-            with contextlib.suppress(Exception):  # the next way may do
-                if _has_words(found := way(samples, mono)):
-                    text = " ".join(str(result[2]).strip() for result in found)
-                    return text, {"second_try": name}
-        if (heard := _whisper(engine, path)) is not None:
-            return heard
+        again = _another_way(samples, engine, mono, speech)
+        if again is not None:
+            text = " ".join(str(result[2]).strip() for result in again[1])
+            return text, {"second_try": again[0]}
     return "", {"speech_without_words": True}
-
-
-def _whisper(engine: Any, path: Path) -> tuple[str, dict[str, Any]] | None:
-    """What Whisper hears, where it is downloaded already: loaded for this one recording, then
-    let go of."""
-
-    config = engine.config
-    name = whisper_stand_in(config)
-    if not whisper_installed(name):
-        return None
-    whisper = make_transcriber(replace(config, model=f"whisper:{name}", offline=True))
-    try:
-        text, metadata = whisper.transcribe(path)
-    except Exception:  # noqa: BLE001 - it couldn't load or run: the recording is still kept
-        LOG.warning("Whisper couldn't stand in for a recording without words", exc_info=True)
-        return None
-    finally:
-        with contextlib.suppress(Exception):
-            whisper.close()
-    return (text, {**metadata, "second_try": "whisper"}) if text.strip() else None
 
 
 def _model(engine: Any) -> str:
     return str(getattr(getattr(engine, "config", None), "model", "") or "")
 
 
-def _has_words(found: Results) -> bool:
-    return any(str(result[2]).strip() for result in found)
+def _words(found: Results) -> int:
+    return sum(len(str(result[2]).split()) for result in found)

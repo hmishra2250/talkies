@@ -38,8 +38,8 @@ and let go) is not transcribed: nothing is pasted, and the pill says **Didn’t 
 stays in History, where **Transcribe again** takes it to the speech model all the same.
 
 Now and then Parakeet returns no words at all for ordinary speech. Where the voice detector hears
-speech, Talkies then gives it the audio again a little differently, and last to Whisper if that is
-downloaded. If no words come back either way, the pill says so and the recording is kept in
+speech, Talkies then gives the audio to Whisper if that is downloaded (which has to load first),
+and else to Parakeet again a little differently. If no words come back either way, the pill says so and the recording is kept in
 History.
 
 If the microphone delivers silence (muted, or the wrong input device) for 2.5 seconds, the pill
