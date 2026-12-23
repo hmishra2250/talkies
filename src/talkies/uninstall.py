@@ -2,7 +2,7 @@
 
 It undoes what setup did: the background service or login item, the keyboard shortcuts, the app
 grid entry, the app a source install built, and the helpers and runtimes Talkies made for itself.
-Then it names the one step it can't do from inside the program (dragging the app to the Trash, or
+Then it names the one step it can't do from inside the program (dragging the app to the Bin, or
 ``apt remove``).
 
 Recordings, history, notes and settings are never part of that. They stay where they are, and are
@@ -81,7 +81,7 @@ def plan(home: Path | None = None) -> Plan:
         if _ours(built):
             made.program.append(built)
         made.last_step = (
-            f"Drag {app} to the Trash" if app else "Run: uv tool uninstall talkies-local"
+            f"Drag {app} to the Bin" if app else "Run: uv tool uninstall talkies-local"
         )
         logs = home / "Library/Logs/talkies"
     else:

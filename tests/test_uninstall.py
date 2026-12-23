@@ -183,4 +183,4 @@ def test_on_a_mac_only_an_app_talkies_built_goes(account, monkeypatch) -> None:
     assert app in uninstall.plan().program
     packaged = Path("/Applications/Talkies.app")
     monkeypatch.setattr(uninstall.macos_bundle, "running_bundle", lambda: packaged)
-    assert uninstall.plan().last_step == "Drag /Applications/Talkies.app to the Trash"
+    assert uninstall.plan().last_step == "Drag /Applications/Talkies.app to the Bin"
