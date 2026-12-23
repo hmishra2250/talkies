@@ -20,7 +20,7 @@ import time
 import traceback
 from collections import Counter
 from collections.abc import Callable, Collection, Mapping
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -40,7 +40,7 @@ from . import (
     field_watch,
     files,
     finishing,
-    hush,
+    hearing,
     importers,
     keylayout,
     languages,
@@ -61,6 +61,8 @@ from . import (
     shortfall,
     speech_model,
     systap,
+    turns,
+    unheard,
     update_flow,
     wayland,
 )
@@ -172,6 +174,7 @@ from .overlay import (
 )
 from .platform import IS_MACOS
 from .project_folder import FrontProject
+from .project_terms import WrittenBefore
 from .project_words import ProjectWords
 from .recording import (
     MIC_SILENT,
@@ -297,10 +300,15 @@ KEPT_ON_RETRY = (
 PRIVATE_SEND_REFUSAL = (
     "This is private, so Talkies doesn't send it anywhere. Turn Private off to send it."
 )
+NOTES_STAY_HERE = "Not sent: Claude Code and Codex were turned off for meeting notes"
 PRIVATE_REFUSAL = (
     "This meeting is private: Talkies doesn't hand it to AI assistants. "
     "Turn Private off to share it."
 )
+DISCARDED_REFUSAL = (
+    "This meeting was discarded: Talkies doesn't hand it to AI assistants. Restore it to share it."
+)
+DISCARDED_SEND_REFUSAL = "It was discarded meanwhile, so Talkies doesn't send it"
 # An AI assistant asked to change a meeting (rename a speaker, add a note) with the setting off.
 MCP_CHANGES_OFF = (
     "Assistants can only read Talkies: turn on Settings › Advanced › "
@@ -413,6 +421,7 @@ IN_PERSON_WINDOW = timedelta(minutes=2)
 BRIEF_LEAD = timedelta(minutes=5)
 # The overlay offers Undo for this long after a paste (it hides after 1.5 s).
 UNDO_PASTE_SECONDS = 10.0
+PILL_BACK_SECONDS = 1.5  # after this, a recording's pill comes back from under an error
 _NOTIFICATION_ID: str | None = None
 _NOTIFICATION_LOCK = threading.Lock()
 
@@ -657,6 +666,20 @@ def _strip_fences(text: str) -> str:
     return match.group(1) if match else text.strip()
 
 
+# The requests that start a recording or end one.
+CAPTURE_COMMANDS = frozenset(
+    {
+        "start",
+        "stop",
+        "cancel",
+        "toggle",
+        "hands_free",
+        "record_note",
+        "stop_note",
+        "record_meeting",
+        "use_builtin_mic",
+    }
+)
 UPDATE_HOLD_SECONDS = 60.0  # how long an installer's hold refuses new recordings, at most
 # The pill's level meter: the peak of the last tenth of a second, sent about 12 times a second.
 LEVEL_WINDOW_SECONDS = 0.1
@@ -710,6 +733,8 @@ class _Edit:
 
     def __init__(self) -> None:
         self.cancel = threading.Event()
+        # An edit in the cloud: whether the user still has edits made there.
+        self.allowed: Callable[[], bool] | None = None
         self._lock = threading.Lock()
         self._kills: list[Callable[[], None]] = []
         self._closed = False
@@ -718,6 +743,8 @@ class _Edit:
         with self._lock:
             if self._closed or self.cancel.is_set():
                 raise ProviderError("Cancelled before anything was sent")
+            if self.allowed is not None and not self.allowed():
+                raise ProviderError("Not sent: editing in the cloud was turned off")
             self._kills.append(kill)
 
         def release() -> None:
@@ -852,7 +879,18 @@ class TalkiesService:
         self._last_audio_prune = time.monotonic()
         self._last_left_prune = float("-inf")
         self.active: ActiveRecording | None = None
+        # Held by whatever must have Talkies to itself: a recording being finished, a retry, a
+        # setting being changed. Most requests are refused while it is held ("Talkies is busy").
         self._operation_lock = threading.Lock()
+        self._operator: int | None = None  # the thread that holds it for a request or a finish
+        # Held for as long as it takes to start the recorder or to stop it, and to change
+        # ``active``. Those don't need the operation lock: a key pressed while the last words are
+        # transcribed records at once. With both, the operation lock is taken first; the locks
+        # about the models are taken after this one, and never held while waiting for it.
+        self._capture_lock = threading.RLock()
+        self._ending = False  # a recording is being ended, and isn't in _finishing yet
+        self._pill_lock = threading.Lock()  # between looking at ``active`` and the pill
+        self._turns = turns.Turns(self._operating)
         self._last_toggle_request = float("-inf")
         self._last_model_activity = time.monotonic()
         self._warming_thread: threading.Thread | None = None
@@ -880,7 +918,7 @@ class TalkiesService:
         self.calls = CallWatch(
             self,
             state_dir() / "calls.json",
-            publish=lambda state: publish(state),
+            publish=self._say,
             notify=lambda *words, **how: notify(*words, **how),
         )
         self.calls.recover()
@@ -900,6 +938,10 @@ class TalkiesService:
         # privacy and registers how to cancel itself under this lock (_send_gate), and
         # set_private marks the meeting and cancels its sends under it before it answers.
         self._privacy_lock = threading.Lock()
+        # Private and the place in History of a recording that is being saved. A send holds the
+        # lock above while its request goes out, up to 20 s on a stalled network; saving, which
+        # the talk key and the paste wait for, takes only this one. Taken inside the other.
+        self._saving_lock = threading.Lock()
         # A model editing text now (Command Mode, a transform, a dictation's rewrite): Cancel on
         # the pill (or `talkies cancel`) sets the event and kills a CLI's run. Read outside the
         # operation lock, which the edit holds.
@@ -919,7 +961,9 @@ class TalkiesService:
         # checked by thread too, as a live meeting's turn outlives the recording (it is saved).
         self._private_chats: set[str] = set()
         # The meeting or note stop() is transcribing: notes typed meanwhile still reach it.
-        self._finishing: ActiveRecording | None = None
+        # Recorded, and not yet pasted and in History: the one being finished, and those whose
+        # turn comes after it (turns.py).
+        self._finishing: list[ActiveRecording] = []
         self._held_until = 0.0  # monotonic: no new recording before this (an update's quit)
         # The recording whose call ended while Talkies was too busy to stop it.
         self._auto_stop_pending: ActiveRecording | None = None
@@ -970,7 +1014,7 @@ class TalkiesService:
             lambda: self.config,
             self.add_replacements,
             self._tell_of_misspelled,
-            lambda: self.active is not None or self._operation_lock.locked(),
+            lambda: not self.idle,
         )
         # Shadow cleanup (shadow.py): a second editor's version of each pasted dictation, written
         # in the background and kept beside it. Off unless behavior.shadow_provider is set.
@@ -1017,8 +1061,7 @@ class TalkiesService:
     def _meeting_engine(self) -> tuple[Any, str | None]:
         """The transcriber a meeting uses (one starting now, or one transcribed again), and why
         it isn't the model chosen for meetings when it can't be (dictation's is used instead).
-        Called under the operation lock (start, Settings), and by what takes turns with it
-        (a file added, Transcribe again).
+        Called under the capture lock.
 
         Empty (Same as dictation), or a choice that comes to the model dictation has loaded with
         the same settings, is dictation's own transcriber: one model in memory, not two. Another
@@ -1056,9 +1099,9 @@ class TalkiesService:
             return self._meeting[1], self._meeting[1].notice
 
     def _drop_meeting(self, *, now: bool = True) -> None:
-        """Let go of the transcriber made for meetings. ``now`` (under the operation lock): it
-        is closed at once unless the meeting recording or being saved uses it, or a recording is
-        being transcribed again; else, or from another thread, once nothing transcribes."""
+        """Let go of the transcriber made for meetings. ``now``: it is closed at once unless the
+        meeting recording or being saved uses it, or a recording being transcribed again or a
+        request on another thread may; else once nothing transcribes."""
 
         with self._meeting_lock:
             meeting, self._meeting = self._meeting, None
@@ -1067,10 +1110,11 @@ class TalkiesService:
         engine = meeting[1]
         pinned = {
             id(recording.transcriber)
-            for recording in (self.active, self._finishing)
+            for recording in (self.active, *self._finishing)
             if recording is not None
         }
-        if now and id(engine) not in pinned and not self._retrying:
+        elsewhere = self._operation_lock.locked() and self._operator != threading.get_ident()
+        if now and id(engine) not in pinned and not elsewhere and not self._retrying:
             try:
                 engine.close()
             except Exception:  # noqa: BLE001 - only letting go of it
@@ -1101,7 +1145,8 @@ class TalkiesService:
         dictation's (voice notes too, unless dictation's is the experimental Nano)."""
 
         if item.get("mode") == "meeting" or (item.get("mode") == "note" and self._nano_dictation()):
-            return self._meeting_engine()
+            with self._capture_lock:  # it may let go of one that a meeting is starting with
+                return self._meeting_engine()
         return self.transcriber, None
 
     def _nano_dictation(self) -> bool:
@@ -1169,18 +1214,25 @@ class TalkiesService:
         the operation lock."""
 
         warming = self._warming_thread is not None and self._warming_thread.is_alive()
-        busy = self.active is not None or self._operation_lock.locked() or self._retrying
+        busy = self.active or self._finishing or self._operation_lock.locked() or self._retrying
         return not busy and not warming
 
     def _close_retired(self) -> None:
-        """Let go of replaced transcribers (v2 holds about 2 GB on the GPU) once they are idle."""
+        """Let go of replaced transcribers (v2 holds about 2 GB on the GPU) once they are idle:
+        now, or when the service's loop asks again."""
 
         if not self._retired or not self._model_idle():
             return
-        retired, self._retired = self._retired, []
-        if self._finishing is not None and self._finishing.transcriber in retired:
-            retired.remove(self._finishing.transcriber)  # a meeting still being saved
-            self._retired.append(self._finishing.transcriber)
+        # Under the capture lock, so that no recording begins with one of them. Never waited for:
+        # model_ready() gets here with _model_lock held, which a start waits for.
+        if not self._capture_lock.acquire(blocking=False):
+            return
+        try:
+            if not self._model_idle():
+                return
+            retired, self._retired = self._retired, []
+        finally:
+            self._capture_lock.release()
         for old in retired:
             try:
                 old.close()
@@ -1193,14 +1245,12 @@ class TalkiesService:
         warm again at once if the old one was."""
 
         self._close_retired()
-        if self._speech_pending and self._model_idle() and self._operation_lock.acquire(False):
-            # Chosen in Settings during the recording just ended. Under the operation lock, as
+        if self._speech_pending and self._model_idle():
+            # Chosen in Settings during the recording just ended. Under the capture lock, as
             # start() is: a recording can't begin with the old one while this builds the new.
-            try:
-                if self.active is None:
+            with self._between_recordings() as between:
+                if between:
                     self._apply_speech_change()
-            finally:
-                self._operation_lock.release()
         current = time.monotonic() if now is None else now
         if current - self._switch_checked < MODEL_CHECK_SECONDS:
             return
@@ -1226,8 +1276,9 @@ class TalkiesService:
         with self._model_lock:
             self._model_ready = None  # the window's Download step follows the new choice
         self._speech_pending = True
-        if self.active is None:
-            self._apply_speech_change()
+        with self._between_recordings() as between:
+            if between:  # else the service's loop does it, or the next recording's start
+                self._apply_speech_change()
 
     def _apply_speech_change(self) -> None:
         self._speech_pending = False
@@ -1287,13 +1338,13 @@ class TalkiesService:
         self.transcriber.load()
         self._last_model_activity = time.monotonic()
         LOG.info("Loaded %s on %s", self._model_name, self.transcriber.backend)
-        publish({"kind": "done", "message": "Speech model ready"})
+        self._say({"kind": "done", "message": "Speech model ready"})
 
     def _meeting_model_downloaded(self) -> None:
         """On the download's thread: the model for meetings is in. Nothing loads it until a
         meeting starts."""
 
-        publish({"kind": "done", "message": "Speech model ready", "detail": "For meetings"})
+        self._say({"kind": "done", "message": "Speech model ready", "detail": "For meetings"})
 
     def _model_missing(self, exc: Exception) -> Exception:
         """A transcription failure, in words that name the missing model when that is why."""
@@ -1375,9 +1426,7 @@ class TalkiesService:
         timeout = self.config.transcription.model_idle_timeout_seconds
         if timeout <= 0 or not (self.transcriber.loaded or self._meeting_loaded()):
             return False
-        # stop() clears self.active before transcribing: until its recording is saved, the
-        # operation lock and _finishing say that a transcription is on its way.
-        if not self._model_idle() or self._finishing:
+        if not self._model_idle():
             return False
         if self._writing_up or self._separating or self.files.busy:
             return False
@@ -1391,15 +1440,16 @@ class TalkiesService:
     def release_idle_model(self, now: float | None = None) -> bool:
         """Free the memory of a speech model nothing has used for a while; whether it did.
 
-        New, unloaded transcribers take the place of the loaded ones, under the operation lock,
-        so no recording can be holding one that is let go. The old ones are closed after it, on
-        a thread of their own: a key pressed meanwhile starts recording at once, and loads the new
-        one as it speaks, and the thread that calls this goes on answering commands."""
+        New, unloaded transcribers take the place of the loaded ones, under the operation lock
+        and the capture lock, so no recording can be holding one that is let go. The old ones are
+        closed after it, on a thread of their own: a key pressed meanwhile starts recording at
+        once, and loads the new one as it speaks, and the thread that calls this goes on answering
+        commands."""
 
-        if not self.should_release_model(now) or not self._operation_lock.acquire(blocking=False):
+        if not self.should_release_model(now):
             return False
-        try:
-            if self.active is not None or self._finishing:  # one began since
+        with self._between_recordings() as between:
+            if not between:  # one began since
                 return False
             with self._writing_lock:  # a retry says it began under this, then takes its model
                 if self._retrying:
@@ -1409,8 +1459,6 @@ class TalkiesService:
                     if self._meeting is not None:
                         old.append(self._meeting[1])
                         self._meeting = None
-        finally:
-            self._operation_lock.release()
         threading.Thread(
             target=self._close_idle, args=(old,), name="talkies-release", daemon=True
         ).start()
@@ -1460,8 +1508,9 @@ class TalkiesService:
         return {
             "ok": True,
             "state": "recording" if active else "idle",
-            # A stop holds the operation lock while it transcribes.
-            "busy": self._operation_lock.locked(),
+            # A recording being finished holds the operation lock, or waits for it. Not a recording
+            # transcribed again: that is only in the way of an update (hold_for_update).
+            "busy": self._operation_lock.locked() or bool(self._finishing),
             "mode": active.mode if active else None,
             "hands_free": bool(active and active.hands_free),
             "started_at": active.started_at.isoformat() if active else None,
@@ -1516,7 +1565,7 @@ class TalkiesService:
             "shadow": self.shadow.snapshot(),
             # Whether there is a newer Talkies, once asked (update_flow.py), for the menu.
             "update": self.updates.summary(),
-            **({"permissions": _mac_permissions()} if IS_MACOS else {}),
+            **({"permissions": self._permissions()} if IS_MACOS else {}),
             # Screen reading when an app shows no text (macOS): whether Talkies may record the
             # screen, asked only once it is turned on.
             **(
@@ -1534,10 +1583,34 @@ class TalkiesService:
         transform: str | None = None,
         dictation_mode: str | None = None,
         event: calendars.Match | None = None,
+        asked: float | None = None,
     ) -> dict[str, Any]:
         """Start recording. ``event``: the calendar event a meeting is (Join's), named at once.
-        ``dictation_mode``: the mode whose shortcut is held, or that a client asks for."""
+        ``dictation_mode``: the mode whose shortcut is held, or that a client asks for.
+        ``asked``: when the key was pressed (time.monotonic()), for the log.
 
+        A recording before it may still be waiting for its turn to be finished, or be under way."""
+
+        with self._capture_lock:
+            return self._start(
+                mode,
+                hands_free=hands_free,
+                transform=transform,
+                dictation_mode=dictation_mode,
+                event=event,
+                asked=asked,
+            )
+
+    def _start(
+        self,
+        mode: str,
+        *,
+        hands_free: bool,
+        transform: str | None,
+        dictation_mode: str | None,
+        event: calendars.Match | None,
+        asked: float | None,
+    ) -> dict[str, Any]:
         if mode not in VALID_MODES:
             raise ValueError(f"Unknown mode: {mode}")
         held = None
@@ -1553,7 +1626,9 @@ class TalkiesService:
         if self.active:
             raise RuntimeError(f"Already recording a {self.active.mode}")
         if self._speech_pending:
-            self._apply_speech_change()  # chosen while the last recording was under way
+            with self._between_recordings() as between:
+                if between:  # else it waits: the last recording is being transcribed with it
+                    self._apply_speech_change()  # chosen while the last one was under way
         if self.config.audio.recorder != self._recorder_for:
             # Settings chose another recorder since: this recording is the first with it.
             self.recorder = make_recorder(self.config.audio)
@@ -1565,6 +1640,7 @@ class TalkiesService:
         started_at = datetime.now().astimezone()
         stamp = started_at.strftime("%Y-%m-%d_%H-%M-%S-%f")
         destination = data_dir() / "recordings" / f"{stamp}-{mode}.wav"
+        began = time.monotonic()
         microphone = self._recording_microphone()
         try:
             self._start_recorder(destination, mode, microphone)
@@ -1574,6 +1650,7 @@ class TalkiesService:
             if not self._microphone_gone(microphone):
                 raise
             self._record_with_default_microphone(destination, mode, microphone)
+            microphone = DEFAULT_MICROPHONE
         clock = shortfall.CaptureClock(
             destination,
             sample_rate=self.config.audio.sample_rate,
@@ -1602,8 +1679,8 @@ class TalkiesService:
             # What the dictation's model does from here (Nano counts; others don't) is kept
             # with it at the stop, beside its timing.
             reset = getattr(engine, "reset_stats", None)
-            if reset is not None:
-                reset()
+            if reset is not None and not self._finishing:
+                reset()  # with one before it still being transcribed, they are counted together
         if notice:
             LOG.warning("Meeting model: %s", notice)
             notify("Transcribing this meeting with dictation’s model", notice, urgency="normal")
@@ -1654,7 +1731,7 @@ class TalkiesService:
         )
         call = self.meeting_watcher.current  # read once: the watcher thread may clear it
         self._detected_recording = False  # record_meeting sets it for the detector's recordings
-        self.active = ActiveRecording(
+        recording = ActiveRecording(
             mode=mode,
             started_at=started_at,
             path=destination,
@@ -1677,7 +1754,12 @@ class TalkiesService:
             # any other dictation or a note reads dictation's again at the stop.
             transcriber=engine if pinned else None,
             model_notice=notice,
+            overlapped=bool(self._finishing),
         )
+        for before in list(self._finishing):  # one may end meanwhile
+            before.overlapped = True
+        with self._pill_lock:  # from here on the pill is this recording's (_say)
+            self.active = recording
         self.modes.used(chosen)
         if mode == "dictation":  # found while the user speaks
             self.active.project = self.project_words.capture(self.active.app_name, target_window_id)
@@ -1726,12 +1808,6 @@ class TalkiesService:
         self._last_paste = None
         self._last_model_activity = time.monotonic()
         self.warm_model_in_background()
-        if mode != "meeting":
-            # In order on one thread: the cue is heard before the speakers go quiet.
-            if self.config.behavior.sound_cues:
-                self.speakers.play("start")
-            if self.config.behavior.other_sound != hush.LEAVE:
-                self.speakers.hush(self.config.behavior.other_sound)
         labels = {
             "dictation": (
                 f"Listening for {held[0]}…" if held else "Listening…",
@@ -1744,9 +1820,31 @@ class TalkiesService:
                 "With the selected text" if self.active.selection else "Nothing selected",
             ),
         }
-        notify(*labels[mode], urgency="low")
-        publish(self._recording_state())
+        # "Listening", its sound and the muted speakers come with the microphone's first sound.
+        self.active.hearing = hearing.Hearing(
+            self,
+            self.active,
+            microphone,
+            labels[mode],
+            began=began,
+            asked=asked,
+            publish=lambda state: publish(state),
+            notify=lambda *said, **how: notify(*said, **how),
+        )
+        self.active.hearing.begin()
         return self.status()
+
+    def use_builtin_microphone(self) -> dict[str, Any]:
+        """The pill's button while the microphone chosen is slow to open (hearing.py)."""
+
+        active = self.active
+        if active is None or active.hearing is None:
+            return {"ok": False, "error": "Nothing is being recorded"}
+        if active.hearing.opened:
+            return {"ok": False, "error": "The microphone has opened"}
+        if active.pauses.since is not None:
+            return {"ok": False, "error": "The recording is paused"}
+        return active.hearing.use_builtin()
 
     def _recording_microphone(self) -> str:
         """The device a recording opens: the one chosen in Settings, or Automatic's pick."""
@@ -2147,7 +2245,7 @@ class TalkiesService:
                 f"{app} call",
                 "Still not recorded" if again else "Record this meeting?",
             )
-        publish(
+        self._say(
             {
                 "kind": "info",
                 "message": message,
@@ -2253,8 +2351,10 @@ class TalkiesService:
         if active is None or self.active is not active:  # stopped meanwhile
             self._auto_stop_pending = None
             return
-        response = self.handle({"command": "stop", "source": "detector"})
-        if response.get("ok") or self.active is not active:
+        response = self.begin(
+            {"command": "stop", "source": "detector", "recording": active.capture_id}
+        )
+        if callable(response) or response.get("ok") or self.active is not active:
             self._auto_stop_pending = None
         else:
             LOG.info("Auto-stop deferred: %s", response.get("error"))
@@ -2289,7 +2389,7 @@ class TalkiesService:
         # Saving reads active.calendar once, for the history row and the note alike, so a
         # match that lands as the meeting stops names both or neither.
         active.calendar, active.brief = meta, brief
-        if self.active is not active or self._finishing is not None:
+        if self.active is not active:
             return  # stopped meanwhile: nothing to announce
         LOG.info("Meeting named from the calendar (by %s)", match.reason)
         publish(self._recording_state())
@@ -2355,7 +2455,7 @@ class TalkiesService:
         if announce and brief and brief["meetings"] and soon and self._first_brief(meta):
             notify(f"Up next: {meta['title']}", brief["headline"])
             if self.active is None:
-                publish(
+                self._say(
                     {
                         "kind": "info",
                         # The pill drops its detail first when out of room: the label says it all.
@@ -2525,7 +2625,7 @@ class TalkiesService:
                 open_target(link)
         except (OSError, RuntimeError) as exc:
             LOG.warning("Couldn't open the call link: %s", exc)
-            publish({"kind": "error", "message": "Couldn’t open the call", "detail": str(exc)})
+            self._say({"kind": "error", "message": "Couldn’t open the call", "detail": str(exc)})
             return {"ok": False, "error": f"Couldn’t open the call: {exc}"}
         LOG.info("Joining a meeting from the calendar")
         if self.active is not None and self.active.mode == "meeting":
@@ -2598,6 +2698,11 @@ class TalkiesService:
     def _recording_state(self) -> dict[str, Any]:
         active = self.active
         assert active is not None
+        if active.pauses.since is not None:
+            clock = clock_text(active.pauses.recorded(active.started_at))
+            return {"kind": "paused", "message": "Paused", "detail": clock, "side": "resume"}
+        if active.hearing is not None and active.hearing.waiting:
+            return active.hearing.pill(active.warning)
         kind = "handsfree" if active.hands_free else "live"
         meeting = (active.calendar or {}).get("title") or "Meeting"
         message = (
@@ -2618,9 +2723,6 @@ class TalkiesService:
         )
         # The pill's clock counts from here: the time recorded, without the pauses.
         started_at = active.started_at.timestamp() + active.pauses.away()
-        if active.pauses.since is not None:
-            clock = clock_text(active.pauses.recorded(active.started_at))
-            return {"kind": "paused", "message": "Paused", "detail": clock, "side": "resume"}
         side = "pause" if active.mode in pauses.PAUSABLE else ""
         return {"kind": kind, "message": message, "started_at": started_at, "side": side}
 
@@ -2634,7 +2736,7 @@ class TalkiesService:
         rate = active.sample_rate
 
         def run() -> None:
-            while self.active is active and self._finishing is None:
+            while self.active is active:
                 if active.pauses.since is None:
                     peak, _written = tail_level(
                         active.path, LEVEL_WINDOW_SECONDS, sample_rate=rate, channels=channels
@@ -2710,11 +2812,12 @@ class TalkiesService:
         if active.mode == "dictation" and limit > 0 and elapsed >= limit:
             minutes = self.config.behavior.max_dictation_minutes
             LOG.warning("Dictation reached its %d-minute limit; stopping it", minutes)
-            notify(
-                "Dictation stopped",
-                f"Dictations stop after {minutes} minutes. What you said is being transcribed.",
-            )
-            self.handle({"command": "stop", "source": "limit"})
+            stop = {"command": "stop", "source": "limit", "recording": active.capture_id}
+            if callable(self.begin(stop)):
+                notify(
+                    "Dictation stopped",
+                    f"Dictations stop after {minutes} minutes. What you said is being transcribed.",
+                )
             return
         warning = None
         # A meeting writes nothing until the speaker capture runs too, so it gets longer.
@@ -2819,7 +2922,7 @@ class TalkiesService:
         publish(self._recording_state())
         return self.status()
 
-    def record_note(self, *, from_keys: bool = False) -> dict[str, Any]:
+    def record_note(self, *, from_keys: bool = False) -> turns.Turn | dict[str, Any]:
         """Start a voice note: the Voice notes page, or the hold key + N (``from_keys``).
 
         From the keys, a dictation the hold key started a moment before the N becomes the
@@ -2833,7 +2936,7 @@ class TalkiesService:
             if not from_keys:
                 return self.status()
             self._release_hotkey()  # the keys took this for a new note
-            return self.stop()
+            return self._end()
         if from_keys and active.mode == "dictation":
             return self._dictation_to_note(active)
         return {"ok": False, "error": f"Already recording a {active.mode}"}
@@ -2873,11 +2976,11 @@ class TalkiesService:
             self.injector.undo()
         except InjectionError as exc:  # nothing was pressed, and the pill's button has gone
             by_hand = f"Press {exc.shortcut}" if isinstance(exc, UndoByHand) else ""
-            publish({"kind": "error", "message": "Couldn’t undo", "detail": by_hand})
+            self._say_now({"kind": "error", "message": "Couldn’t undo", "detail": by_hand})
             return {"ok": False, "error": str(exc)}
         self._last_paste = None
         self._typed = None
-        publish({"kind": "quiet", "message": "Paste undone"})
+        self._say_now({"kind": "quiet", "message": "Paste undone"})
         return {"ok": True, "transcript_id": last.transcript_id}
 
     def _release_hotkey(self) -> None:
@@ -2886,46 +2989,222 @@ class TalkiesService:
         if reset:
             reset()
 
-    def stop(self, *, cancelled: bool = False) -> dict[str, Any]:
-        if not self.active:
-            raise RuntimeError("Nothing is being recorded")
-        active = self.active
-        if IS_MACOS and not cancelled and active.mode in {"dictation", "command"}:
-            keylayout.current.prepare()  # for the paste, while the words are transcribed
+    def stop(self, *, cancelled: bool = False, at_once: bool = False) -> dict[str, Any]:
+        """End the recording, and wait until everything it was for is done."""
+
+        ended = self._end(cancelled=cancelled, at_once=at_once)
+        return ended.result() if isinstance(ended, turns.Turn) else ended
+
+    def _end(
+        self, *, cancelled: bool = False, at_once: bool = False
+    ) -> turns.Turn | dict[str, Any]:
+        """Stop the recorder. What follows is done in its turn, after the recordings before it.
+        ``at_once``: a time limit ended it, not the user, so there is no last word to wait for."""
+
+        with self._capture_lock:
+            active = self.active
+            if not active:
+                raise RuntimeError("Nothing is being recorded")
+            if IS_MACOS and not cancelled and active.mode in {"dictation", "command"}:
+                keylayout.current.prepare()  # for the paste, while the words are transcribed
+            self._ending = True
+            try:
+                return self._end_active(active, cancelled=cancelled, at_once=at_once)
+            finally:
+                self._ending = False
+
+    def _end_active(
+        self, active: ActiveRecording, *, cancelled: bool, at_once: bool
+    ) -> turns.Turn | dict[str, Any]:
+        """_end(), with the capture lock held."""
+
         if active.mode == "command":
-            return self._finish_command(active, cancelled=cancelled)
+            clock = time.perf_counter()
+            path = self._stop_command(active, cancelled=cancelled)
+
+            def command() -> dict[str, Any]:
+                try:
+                    return self._finish_command(active, path, clock, cancelled=cancelled)
+                finally:
+                    self._finishing.remove(active)
+
+            self._finishing.append(active)
+            try:
+                return self._turns.add(command)
+            except BaseException:
+                self._finishing.remove(active)  # or Talkies would be busy for good
+                raise
         if cancelled:
             self.modes.give_back(active.chosen)
+        run = finishing.Finish(self, active, cancelled, self._say, notify)
         try:
-            return self._finish_recording(active, cancelled=cancelled)
+            capture = finishing.stop_capture(run, at_once=at_once)
+            if isinstance(capture, dict):  # no audio at all, which History says
+                self._let_go(active, cancelled=cancelled)
+                return capture
+            run.queued = self._finishing[0] is not active or self._operation_lock.locked()
+            if run.queued:
+                self._say({"kind": "work", "message": "Transcribing"})  # once it is its turn
+            return self._turns.add(lambda: self._finish_recording(run, capture))
         except Exception as exc:
-            # Capture, decoding and post-processing can all fail. Once the writer has
-            # stopped, make surviving audio visible immediately, without waiting for
-            # a daemon restart or scanning other (possibly live) recordings.
-            if self.active is not active and not active.path.is_file():
-                self.modes.give_back(active.chosen)  # let go at once: nothing was recorded
-            if self.active is active or active.history_saved or not active.path.is_file():
-                raise
-            if active.path.stat().st_size <= EMPTY_WAV_BYTES:
-                raise
-            self._finishing = None
-            with contextlib.suppress(Exception):
-                self._stop_speakers(active)
-            LOG.warning("Capture failure id=%s at=%s", active.capture_id, _failure_site(exc))
-            self._save_failed_recording(
-                active, str(exc) or type(exc).__name__, error_type=type(exc).__name__
-            )
-            raise RecordingSavedError(
-                f"{exc}. Raw audio was kept in History. Retry transcription."
-            ) from exc
+            if self.active is not active:  # else the recorder goes on, and so does this
+                if not active.path.is_file():
+                    self.modes.give_back(active.chosen)  # let go at once: nothing recorded
+                try:
+                    self._keep_failed(active, exc)
+                finally:
+                    self._let_go(active, cancelled=cancelled)
+            raise
+
+    def _finish_recording(
+        self, run: finishing.Finish, capture: finishing.Capture
+    ) -> dict[str, Any]:
+        """Transcribe, clean, save, paste and say so: stage by stage in finishing.py."""
+
+        active = run.active
+        try:
+            return finishing.finish(run, capture)
+        except Exception as exc:
+            self._keep_failed(active, exc)
+            raise
         finally:
-            if self._finishing is active:
-                self._finishing = None
-            if self.active is not active:
-                # Answered by now, or never: the agent isn't left waiting.
-                self.questions.settle(active.question, cancelled=cancelled)
-                if not active.history_saved:  # not even a row to transcribe it again from
-                    self._number_trips(active, None)
+            self._let_go(active, cancelled=run.cancelled)
+
+    def _let_go(self, active: ActiveRecording, *, cancelled: bool) -> None:
+        """Nothing more is done with a recording, however it ended."""
+
+        if active in self._finishing:
+            self._finishing.remove(active)
+        # Answered by now, or never: the agent isn't left waiting.
+        self.questions.settle(active.question, cancelled=cancelled)
+        if not active.history_saved:  # not even a row to transcribe it again from
+            self._number_trips(active, None)
+
+    def _keep_failed(self, active: ActiveRecording, exc: Exception) -> None:
+        """Capture, decoding and post-processing can all fail. Once the writer has stopped, make
+        surviving audio visible immediately, without waiting for a daemon restart or scanning
+        other (possibly live) recordings. Raises RecordingSavedError when that was done."""
+
+        if self.active is active or active.history_saved or not active.path.is_file():
+            return
+        if active.path.stat().st_size <= EMPTY_WAV_BYTES:
+            return
+        active.let_go = True
+        with contextlib.suppress(Exception):
+            self._stop_speakers(active)
+        LOG.warning("Capture failure id=%s at=%s", active.capture_id, _failure_site(exc))
+        self._save_failed_recording(
+            active, str(exc) or type(exc).__name__, error_type=type(exc).__name__
+        )
+        raise RecordingSavedError(
+            f"{exc}. Raw audio was kept in History. Retry transcription."
+        ) from exc
+
+    @contextlib.contextmanager
+    def _operating(self) -> Any:
+        """Have the operation lock, waiting for it if need be."""
+
+        with self._operation_lock:
+            self._operator = threading.get_ident()
+            try:
+                yield
+            finally:
+                self._operator = None
+
+    def _take_operation(self, command: Any) -> bool:
+        """Have the operation lock for a request, or be too busy for it. Too busy too while a
+        recording is being ended or waits for its turn, when nobody has the lock: words already
+        spoken are finished with the settings they were spoken under. A model on the internet
+        chosen a moment later doesn't get them."""
+
+        if not self._operation_lock.acquire(blocking=False):
+            return False
+        # In this order: a recording is listed before it is no longer being ended. An installer
+        # that asks whether it may quit Talkies is told so by its answer.
+        if (self._ending or self._finishing) and command != "hold_for_update":
+            self._operation_lock.release()
+            return False
+        self._operator = threading.get_ident()
+        return True
+
+    @contextlib.contextmanager
+    def _between_recordings(self) -> Any:
+        """Whether nothing is recorded, transcribed or waiting to be, which then stays so until
+        the end of the block. Never waits: with a recording just being started or ended, it
+        answers no."""
+
+        if not self._capture_lock.acquire(blocking=False):
+            yield False
+            return
+        try:
+            mine = self._operator == threading.get_ident()
+            taken = mine or self._operation_lock.acquire(blocking=False)
+            try:
+                yield taken and self.active is None and not self._finishing
+            finally:
+                if taken and not mine:
+                    self._operation_lock.release()
+        finally:
+            self._capture_lock.release()
+
+    def _taking_notes(
+        self,
+        wanted: Callable[[ActiveRecording], bool],
+        request: dict[str, Any] | None = None,
+        *,
+        saving: bool = False,
+    ) -> ActiveRecording | None:
+        """The recording under way, or one just ended whose place in History isn't written yet,
+        that is ``wanted``: the one the request names (_same_recording) if it is among them.
+        Another can be under way while a meeting is still being saved."""
+
+        found = [
+            recording
+            for recording in (self.active, *self._finishing)
+            if recording is not None and (saving or not recording.let_go) and wanted(recording)
+        ]
+        named = (recording for recording in found if _same_recording(recording, request or {}))
+        return next(named, found[0] if found else None)
+
+    def _say(self, state: dict[str, Any]) -> None:
+        """Show on the pill what isn't about the recording under way: how one before it went, or
+        something in the background. While something is recorded the pill says so; only an error
+        takes its place, for a moment."""
+
+        with self._pill_lock:
+            if self.active is None:
+                publish(state)
+                return
+        if state.get("kind") == "error":
+            self._say_now(state)
+
+    def _say_now(self, state: dict[str, Any]) -> None:
+        """The same for what the user has just asked for, which is shown for a moment even while
+        something is recorded."""
+
+        with self._pill_lock:
+            publish(state)
+            if self.active is None:
+                return
+
+        def back() -> None:
+            with self._pill_lock, contextlib.suppress(AssertionError):  # it has ended since
+                publish(self._recording_state())
+
+        timer = threading.Timer(PILL_BACK_SECONDS, back)
+        timer.daemon = True
+        timer.start()
+
+    def _in_history(
+        self, active: ActiveRecording, transcript_id: int, metadata: dict[str, Any]
+    ) -> None:
+        """Its row is written, with ``metadata``. Marked private as that was done: the row too."""
+
+        with self._saving_lock:
+            active.history_saved, active.transcript_id = True, transcript_id
+            if active.private and not metadata.get("private"):
+                self.store.update_metadata(transcript_id, {"private": True})
+        self._number_trips(active, transcript_id)
 
     def _number_trips(self, active: ActiveRecording, transcript_id: int | None) -> None:
         """What left this computer about a recording before it was in History (its rewrite, its
@@ -2974,7 +3253,7 @@ class TalkiesService:
             **modes.kept(active.chosen),  # Retry in History cleans it as it would have been
             **({"calendar": active.calendar} if active.calendar else {}),
             **({"chat_thread": active.chat_thread} if active.chat_thread else {}),
-            **({"inputs_ended": endings} if (endings := self._input_endings()) else {}),
+            **({"inputs_ended": active.endings} if active.endings else {}),
             **({"pauses": active.pauses.gaps} if active.pauses.gaps else {}),
         }
         # Preserve the WAV and its sidecar until the transaction has committed.
@@ -2989,8 +3268,7 @@ class TalkiesService:
             duration_seconds=duration,
             app_name=active.app_name,
         )
-        active.history_saved = True
-        self._number_trips(active, key)
+        self._in_history(active, key, metadata)
         with contextlib.suppress(OSError):
             recording_sidecar(path).unlink(missing_ok=True)
         LOG.warning(
@@ -3015,14 +3293,16 @@ class TalkiesService:
         )
         if empty:
             path.unlink(missing_ok=True)
-            publish({"kind": "error", "message": "No audio captured", "detail": "Check microphone"})
+            self._say(
+                {"kind": "error", "message": "No audio captured", "detail": "Check microphone"}
+            )
             notify(
                 "No audio captured",
                 "Check the microphone before recording again.",
                 urgency="critical",
             )
         else:
-            publish({"kind": "error", "message": "Couldn’t transcribe", "detail": "Audio saved"})
+            self._say({"kind": "error", "message": "Couldn’t transcribe", "detail": "Audio saved"})
             notify("Audio saved", "Retry transcription in History.", urgency="normal")
         return {
             "ok": False,
@@ -3036,11 +3316,6 @@ class TalkiesService:
             "error": message if empty else f"{message}. Audio saved. Retry in History.",
             "status": "failed",
         }
-
-    def _finish_recording(self, active: ActiveRecording, *, cancelled: bool) -> dict[str, Any]:
-        """Stop, transcribe, clean, save, paste and say so: stage by stage in finishing.py."""
-
-        return finishing.finish(self, active, cancelled=cancelled, publish=publish, notify=notify)
 
     def _spoken_edit(
         self,
@@ -3073,6 +3348,11 @@ class TalkiesService:
         result = edits.apply(spoken, current, previous)
         if result is None:
             return None
+        if unheard.missing(path, heard[1]):
+            # Said after speech that gave no words: not known to be about the dictation before.
+            active.failure_stage = "no_output"
+            what = "Not edited: some speech gave no words"
+            return self._save_failed_recording(active, what, raw_text=heard[1])
         response: dict[str, Any] = {
             "ok": True,
             "state": "idle",
@@ -3102,17 +3382,17 @@ class TalkiesService:
             self._typed = None
             LOG.warning("Spoken edit failed: %s", exc)
             notify("Couldn’t edit", str(exc), urgency="critical")
-            publish({"kind": "error", "message": "Couldn’t edit", "detail": str(exc)})
+            self._say({"kind": "error", "message": "Couldn’t edit", "detail": str(exc)})
             response = {**response, "ok": False, "error": str(exc), "status": "failed"}
             result = None
         # The command itself is not a dictation: its audio is not kept.
-        self._finishing = None
+        active.let_go = True
         recording_sidecar(path).unlink(missing_ok=True)
         path.unlink(missing_ok=True)
         if result is None:
             return response
         if result.text == current:
-            publish({"kind": "quiet", "message": result.message, "detail": result.detail})
+            self._say({"kind": "quiet", "message": result.message, "detail": result.detail})
             return {**response, "status": "unchanged"}
         original = typed.versions[0]
         if spoken.kind == "undo" and previous is not None:
@@ -3127,10 +3407,10 @@ class TalkiesService:
             # The app has the edit; History doesn't. Nothing more is edited on a stale record.
             self._typed = None
             LOG.warning("Spoken edit not saved in History: %s", exc)
-            publish({"kind": "error", "message": result.message, "detail": "Not in History"})
+            self._say({"kind": "error", "message": result.message, "detail": "Not in History"})
             return {**response, "error": "Not saved in History"}
         notify(result.message, result.detail, urgency="low")
-        publish({"kind": "done", "message": result.message, "detail": result.detail})
+        self._say({"kind": "done", "message": result.message, "detail": result.detail})
         return response
 
     def _keep_unedited(
@@ -3161,7 +3441,7 @@ class TalkiesService:
             )
             active.history_saved = True
         notify("Not edited", reason, urgency="low")
-        publish({"kind": "quiet", "message": "Not edited", "detail": reason})
+        self._say({"kind": "quiet", "message": "Not edited", "detail": reason})
         return {
             **response,
             "text": text,
@@ -3254,7 +3534,12 @@ class TalkiesService:
             timeout = timeout_seconds(behavior.transform_timeout_seconds)
         if cloud is not None and label in {"Rewriting", "Polishing"}:
             label = f"{label} with {cloud.name}"
-        with self._editing(label, detail=app_label(app_name or app), announce=announce) as edit:
+        with self._editing(
+            label,
+            detail=app_label(app_name or app),
+            announce=announce,
+            cloud=cloud is not None,
+        ) as edit:
             result = rewrite(
                 text,
                 app,
@@ -3295,7 +3580,13 @@ class TalkiesService:
 
     @contextlib.contextmanager
     def _editing(
-        self, label: str, *, detail: str = "", announce: bool = True, edit: _Edit | None = None
+        self,
+        label: str,
+        *,
+        detail: str = "",
+        announce: bool = True,
+        edit: _Edit | None = None,
+        cloud: bool = False,
     ) -> Any:
         """While a model edits: the pill says what is happening, counts the seconds once it
         takes a while, and offers Cancel. Yields the edit: its cancel event, and the gate its
@@ -3303,6 +3594,8 @@ class TalkiesService:
 
         edit = edit or _Edit()
         cancel = edit.cancel
+        if cloud:
+            edit.allowed = lambda: self.config.behavior.edit_provider in CLI_PROVIDERS
         with self._edit_lock:
             self._edits.add(edit)
         shown = threading.Lock()
@@ -3315,7 +3608,7 @@ class TalkiesService:
                     return
                 message = label if seconds is None else f"{label} · {seconds} s"
                 state = {"kind": "work", "message": message, "action": "cancel"}
-                publish({**state, "detail": detail} if detail else state)
+                self._say({**state, "detail": detail} if detail else state)
 
         def count() -> None:
             while not finished.wait(1.0):
@@ -3347,6 +3640,16 @@ class TalkiesService:
         if edits:
             LOG.info("Edit cancelled")
         return bool(edits)
+
+    def _stop_cloud_edits(self) -> None:
+        """Editing in the cloud was turned off, and the setting says so: an edit given to a CLI
+        is stopped, and one about to be isn't sent (_Edit.gate). What was said is pasted as it
+        would be without a model."""
+
+        with self._edit_lock:
+            edits = [edit for edit in self._edits if edit.allowed is not None]
+        for edit in edits:
+            edit.stop()
 
     def _edit_text(
         self,
@@ -3382,7 +3685,7 @@ class TalkiesService:
                 raise ValueError("No local model is running (Ollama, LM Studio)")
             who = {"model": local.model, "server": local.server}
             work = lambda _gate: chat(local, system, prompt, timeout=timeout)  # noqa: E731
-        with self._editing(label, edit=edit) as edit:
+        with self._editing(label, edit=edit, cloud=cloud is not None) as edit:
             cancel = edit.cancel
             try:
                 reply = run_cancellable(lambda: work(edit.gate), timeout=timeout + 1, cancel=cancel)
@@ -3422,7 +3725,7 @@ class TalkiesService:
         """The selection left as it is: the model's version is no edit of it. History has it."""
 
         LOG.info("The edit was held back (%s)", verdict.code)
-        publish({"kind": "quiet", "message": KEPT, "detail": verdict.reason})
+        self._say({"kind": "quiet", "message": KEPT, "detail": verdict.reason})
         notify(KEPT, f"{verdict.reason}. The model’s version is in History", urgency="low")
         return {
             "ok": False,
@@ -3624,7 +3927,7 @@ class TalkiesService:
 
         try:
             if not self._operation_lock.acquire(timeout=5):
-                publish({"kind": "error", "message": "Talkies is busy", "detail": name})
+                self._say({"kind": "error", "message": "Talkies is busy", "detail": name})
                 return
             try:
                 done = self.transform_selection(name, edit=edit)
@@ -3632,7 +3935,7 @@ class TalkiesService:
                     notify(f"{name} didn’t run", str(done.get("error") or ""), urgency="normal")
             except Exception:
                 LOG.exception("Transform %s failed", name)
-                publish({"kind": "error", "message": "Not changed", "detail": name})
+                self._say({"kind": "error", "message": "Not changed", "detail": name})
             finally:
                 self._operation_lock.release()
         finally:
@@ -3652,7 +3955,7 @@ class TalkiesService:
         if self.active:
             return {"ok": False, "error": f"Already recording a {self.active.mode}"}
         if edit is not None and edit.cancel.is_set():
-            publish({"kind": "quiet", "message": "Cancelled", "detail": "Nothing changed"})
+            self._say({"kind": "quiet", "message": "Cancelled", "detail": "Nothing changed"})
             return {"ok": False, "error": "Cancelled", "status": "cancelled"}
         started_at = datetime.now().astimezone()
         clock = time.perf_counter()
@@ -3665,13 +3968,13 @@ class TalkiesService:
         except FocusChanged:
             # Moved as it was read: which text was copied is not known, and none of it is sent.
             message = "The keyboard moved as the selection was read. Select the text again"
-            publish({"kind": "error", "message": "Not changed", "detail": "Focus moved"})
+            self._say({"kind": "error", "message": "Not changed", "detail": "Focus moved"})
             return {"ok": False, "error": message, "status": "moved"}
         except InjectionError as exc:
             LOG.warning("Could not read the selection: %s", exc)
             selection = None
         if not selection or not selection.strip():
-            publish({"kind": "error", "message": "Select text first", "detail": name})
+            self._say({"kind": "error", "message": "Select text first", "detail": name})
             return {
                 "ok": False,
                 "error": f"Select some text first, then run {name} (or hold its shortcut and "
@@ -3682,7 +3985,7 @@ class TalkiesService:
                 f"The selection is {len(selection):,} characters; a transform takes up to "
                 f"{COMMAND_SELECTION_CHARS:,}. Select less and try again"
             )
-            publish({"kind": "error", "message": "Selection too long", "detail": "Select less"})
+            self._say({"kind": "error", "message": "Selection too long", "detail": "Select less"})
             return {"ok": False, "error": message}
         answers = self._asks_for_an_answer(instruction)
         try:
@@ -3694,12 +3997,12 @@ class TalkiesService:
                 edit=edit,
             )
         except EditCancelled:
-            publish({"kind": "quiet", "message": "Cancelled", "detail": "Nothing changed"})
+            self._say({"kind": "quiet", "message": "Cancelled", "detail": "Nothing changed"})
             return {"ok": False, "error": "Cancelled", "status": "cancelled"}
         except (OSError, ValueError) as exc:
             message = str(exc) or type(exc).__name__
             notify(f"{name} didn’t run", message, urgency="critical")
-            publish({"kind": "error", "message": "Not changed", "detail": message[:60]})
+            self._say({"kind": "error", "message": "Not changed", "detail": message[:60]})
             return {"ok": False, "error": message}
         result, verdict = self._judge(instruction, selection, result)
         timing = {"total": round(time.perf_counter() - clock, 3)}
@@ -3744,9 +4047,11 @@ class TalkiesService:
             if paste:
                 self.store.set_status(transcript_id, "pasted")
             if paste or not self.config.behavior.paste:
-                publish({"kind": "done", "message": "Done", "detail": name})
+                self._say({"kind": "done", "message": "Done", "detail": name})
             else:
-                publish({"kind": "done", "message": "Copied", "detail": "Paste it where you want"})
+                self._say(
+                    {"kind": "done", "message": "Copied", "detail": "Paste it where you want"}
+                )
                 notify(
                     f"{name} is on the clipboard",
                     "The selection changed while the model worked, so nothing was replaced",
@@ -3840,8 +4145,8 @@ class TalkiesService:
         """Transcribe a saved recording again, with the configured model or ``model``.
 
         With ``model``, a comparison already made with it is used as it is (no second wait).
-        Outside the operation lock, so the talk key records at once: it asks the model for one
-        piece at a time, and for none while a dictation is under way (model_turns.py). The window that
+        Outside the operation lock, so that dictation goes on: it asks the model for one piece at
+        a time, and for none while a dictation is under way (model_turns.py). The window that
         asked says how it went, not the pill, which may be showing a dictation.
         """
 
@@ -3926,24 +4231,60 @@ class TalkiesService:
             finally:
                 self._last_model_activity = time.monotonic()
         metadata = {key: value for key, value in metadata.items() if key != "_loaded_now"}
-        text = self._clean_retranscription(item, raw_text)
+        names: list[tuple[str, str]] = []
+        text = self._clean_retranscription(item, raw_text, names)
         if not text.strip():
             raise NoTranscriptError(
                 "No speech recognized. The recording and previous text are unchanged."
             )
+        if self._names_written(item) is not None:  # History marks them, as after a dictation
+            named = [pair for pair in dict.fromkeys(names) if pair[1] in text]
+            metadata = {**metadata, "project_words": named}
         return self._save_retranscription(item, path, raw_text, text, metadata)
 
-    def _clean_retranscription(self, item: dict[str, Any], raw_text: str) -> str:
-        """As it was cleaned the first time: in its mode, with the settings of now."""
-
+    def _profile_of(self, item: dict[str, Any]) -> CleanupProfile:
         chosen = modes.of_row(json.loads(str(item.get("metadata_json") or "{}")), self.config)
-        profile = modes.of_recording(chosen, self.config, item["mode"])
-        return self._cleaned(raw_text, profile, app_name=item.get("app_name"))
+        return modes.of_recording(chosen, self.config, item["mode"])
 
-    def _cleaned(self, raw_text: str, profile: CleanupProfile, *, app_name: str | None) -> str:
+    def _names_written(self, item: dict[str, Any]) -> WrittenBefore | None:
+        """The names of a project it was spelled with: the project isn't read again."""
+
+        if not self._profile_of(item).project_names:
+            return None
+        noted = json.loads(str(item.get("metadata_json") or "{}")).get("project_words")
+        return self.project_words.written_before(noted, str(item.get("text") or ""))
+
+    def _clean_retranscription(
+        self,
+        item: dict[str, Any],
+        raw_text: str,
+        names: list[tuple[str, str]] | None = None,
+    ) -> str:
+        """As it was cleaned the first time: in its mode, with the settings of now. The names
+        written as in the project it was dictated into are added to ``names``."""
+
+        return self._cleaned(
+            raw_text,
+            self._profile_of(item),
+            app_name=item.get("app_name"),
+            before=self._names_written(item),
+            changed=names,
+        )
+
+    def _cleaned(
+        self,
+        raw_text: str,
+        profile: CleanupProfile,
+        *,
+        app_name: str | None,
+        before: WrittenBefore | None = None,
+        changed: list[tuple[str, str]] | None = None,
+    ) -> str:
         """All of ``profile``'s cleanup but the model's, for text that isn't being dictated."""
 
-        text = self._normalised(raw_text, profile, app_name=app_name)
+        text = self._normalised(
+            raw_text, profile, app_name=app_name, before=before, changed=changed
+        )
         if profile.press_enter_command:
             text, _submit = take_submit_command(text)  # never presses keys
         if profile.snippets:
@@ -3959,11 +4300,12 @@ class TalkiesService:
         app_name: str | None,
         context: list[str] | None = None,
         front: FrontProject | None = None,
+        before: WrittenBefore | None = None,
         changed: list[tuple[str, str]] | None = None,
     ) -> str:
         """What was recognised, cleaned as ``profile`` says; its snippets come later, once a
-        closing "press enter" is off. The names written as the project in ``front`` spells them
-        are added to ``changed``."""
+        closing "press enter" is off. The names written as the project in ``front`` spells them,
+        or as they were written ``before``, are added to ``changed``."""
 
         return normalize_text(
             raw_text,
@@ -3990,6 +4332,7 @@ class TalkiesService:
             mentions=profile.file_mentions,
             leave=self.config.project_words_off,
             changed=changed,
+            before=before,
         )
 
     @staticmethod
@@ -4538,7 +4881,7 @@ class TalkiesService:
         forgotten = self.store.forget_person(name)
         if not forgotten:
             raise ValueError(f"Talkies doesn't know {name.strip()}'s voice")
-        for recording in (self.active, self._finishing):  # not recognised later in this call
+        for recording in (self.active, *self._finishing):  # not recognised later in this call
             if recording is not None and recording.speakers is not None:
                 recording.known_voices = self._known_voices()
                 recording.speakers.forget(name)
@@ -4699,7 +5042,7 @@ class TalkiesService:
         if segments:
             note_error = self._sync_note(transcript_id)
             if note_error:
-                publish(
+                self._say(
                     {"kind": "error", "message": "Couldn’t update the note", "detail": note_error}
                 )
         LOG.info(
@@ -4707,7 +5050,35 @@ class TalkiesService:
         )
         return {"ok": True, "transcript_id": transcript_id, "voices": len(voices)}
 
-    def _finish_command(self, active: ActiveRecording, *, cancelled: bool) -> dict[str, Any]:
+    def _stop_command(self, active: ActiveRecording, *, cancelled: bool) -> Path:
+        """The end of Command Mode's recording; what was said, still to be recognised."""
+
+        if not cancelled:
+            hearing.last_word(self, active)
+        if active.hearing is not None:
+            active.hearing.stop()
+        with contextlib.suppress(RuntimeError):  # no thread to be had: see stop_capture
+            self.speakers.restore()
+            if self.config.behavior.sound_cues:
+                self.speakers.play("stop")
+        if active.clock is not None:
+            active.clock.stop()
+        try:
+            path = self.recorder.stop()
+            endings = self._input_endings()
+            told = None if cancelled else notify
+            shortfall.check(self, active, _wav_seconds(path), endings, told)
+            active.transcriber = self.transcriber
+            return path
+        finally:
+            self.active = None  # first: whatever fails below, nothing is recorded any more
+            if active.live is not None:
+                active.live.cancel()
+            self._stop_speakers(active)
+
+    def _finish_command(
+        self, active: ActiveRecording, path: Path, clock: float, *, cancelled: bool
+    ) -> dict[str, Any]:
         """Command Mode: the spoken instruction, applied by a local model to the selection.
 
         Wispr Flow's Command Mode and Aqua's Edit rewrite selected text from a spoken
@@ -4718,26 +5089,9 @@ class TalkiesService:
         chose one. The recording is not kept; history keeps the instruction and the result.
         """
 
-        self.speakers.restore()
-        if self.config.behavior.sound_cues:
-            self.speakers.play("stop")
-        clock = time.perf_counter()
-        if active.clock is not None:
-            active.clock.stop()
+        self._say({"kind": "work", "message": "Listening to the instruction"})
         try:
-            path = self.recorder.stop()
-            endings = self._input_endings()
-            shortfall.check(
-                self, active, _wav_seconds(path), endings, None if cancelled else notify
-            )
-        finally:
-            if active.live is not None:
-                active.live.cancel()
-            self._stop_speakers(active)
-            self.active = None
-        publish({"kind": "work", "message": "Listening to the instruction"})
-        try:
-            raw_text, _metadata = self.transcriber.transcribe(path)
+            raw_text, _metadata = active.transcriber.transcribe(path)
         finally:
             self._last_model_activity = time.monotonic()
             path.unlink(missing_ok=True)
@@ -4751,7 +5105,7 @@ class TalkiesService:
         )
         empty = {"ok": True, "state": "idle", "mode": "command", "text": "", "status": "empty"}
         if not instruction or cancelled:
-            publish(
+            self._say(
                 {
                     "kind": "quiet",
                     "message": "Didn’t catch that" if not instruction else "Cancelled",
@@ -4766,7 +5120,7 @@ class TalkiesService:
                 "nothing was sent. Select the text again and retry"
             )
             notify("Command Mode stopped", message, urgency="critical")
-            publish({"kind": "error", "message": "Not changed", "detail": "Focus moved"})
+            self._say({"kind": "error", "message": "Not changed", "detail": "Focus moved"})
             return {**empty, "ok": False, "error": message, "status": "moved"}
         if active.destination is _UNREAD:
             message = (
@@ -4774,7 +5128,7 @@ class TalkiesService:
                 "again and retry"
             )
             notify("Command Mode stopped", message, urgency="critical")
-            publish({"kind": "error", "message": "Not changed", "detail": "Couldn’t copy"})
+            self._say({"kind": "error", "message": "Not changed", "detail": "Couldn’t copy"})
             return {**empty, "ok": False, "error": message, "status": "unread"}
         selection = active.selection or ""
         if len(selection) > COMMAND_SELECTION_CHARS:
@@ -4784,7 +5138,7 @@ class TalkiesService:
                 f"{COMMAND_SELECTION_CHARS:,}. Select less and try again"
             )
             notify("Selection too long", message, urgency="critical")
-            publish({"kind": "error", "message": "Selection too long", "detail": "Select less"})
+            self._say({"kind": "error", "message": "Selection too long", "detail": "Select less"})
             return {**empty, "ok": False, "error": message}
         heard = time.perf_counter() - clock
         try:
@@ -4797,7 +5151,7 @@ class TalkiesService:
                 started_at=active.started_at,
             )
         except EditCancelled:
-            publish({"kind": "quiet", "message": "Cancelled", "detail": "Nothing changed"})
+            self._say({"kind": "quiet", "message": "Cancelled", "detail": "Nothing changed"})
             return {**empty, "ok": False, "error": "Cancelled", "status": "cancelled"}
         except (OSError, ValueError) as exc:
             message = str(exc) or type(exc).__name__
@@ -4806,9 +5160,9 @@ class TalkiesService:
                 # model, say).
                 notify("Command Mode needs a local model", message, urgency="critical")
                 pill = "No local model" if "running" in message else "Not a local model"
-                publish({"kind": "error", "message": pill, "detail": message[:60]})
+                self._say({"kind": "error", "message": pill, "detail": message[:60]})
             else:
-                publish(
+                self._say(
                     {"kind": "error", "message": "The model didn’t answer", "detail": message[:60]}
                 )
             return {**empty, "ok": False, "error": message}
@@ -4859,9 +5213,11 @@ class TalkiesService:
                 self.store.set_status(transcript_id, "pasted")
             if paste or not self.config.behavior.paste:
                 detail = "Replaced" if selection else "Typed"
-                publish({"kind": "done", "message": "Done", "detail": detail})
+                self._say({"kind": "done", "message": "Done", "detail": detail})
             else:
-                publish({"kind": "done", "message": "Copied", "detail": "Paste it where you want"})
+                self._say(
+                    {"kind": "done", "message": "Copied", "detail": "Paste it where you want"}
+                )
                 notify(
                     "The result is on the clipboard",
                     "The selection changed while the model worked, so nothing was replaced",
@@ -5103,6 +5459,8 @@ class TalkiesService:
             row = self._saved_meeting(transcript_id)
             if is_private(row):
                 raise ValueError(PRIVATE_REFUSAL)
+            if row.get("status") == "cancelled":
+                raise ValueError(DISCARDED_REFUSAL)
             return self._row_context(
                 row,
                 minutes=minutes,
@@ -5112,14 +5470,7 @@ class TalkiesService:
             )
         # The meeting or note being recorded (or just stopped and still being saved) is the
         # one meant, even with nothing transcribed yet: never an earlier one in its place.
-        recording = next(
-            (
-                target
-                for target in (self.active, self._finishing)
-                if target is not None and target.mode in SHAREABLE_MODES
-            ),
-            None,
-        )
+        recording = self._taking_notes(lambda one: one.mode in SHAREABLE_MODES)
         if recording is not None:
             if recording.private:
                 raise ValueError(PRIVATE_REFUSAL)
@@ -5185,12 +5536,13 @@ class TalkiesService:
                 minutes=minutes, preset=preset, transcript_id=transcript_id
             )
         except ValueError as exc:
-            private = str(exc) == PRIVATE_REFUSAL
-            publish(
+            kept = {PRIVATE_REFUSAL: "Private meeting", DISCARDED_REFUSAL: "Discarded meeting"}
+            why = kept.get(str(exc))
+            self._say_now(
                 {
                     "kind": "quiet",
-                    "message": "Private meeting" if private else "No meeting yet",
-                    "detail": "Not shared with assistants" if private else "Nothing to paste",
+                    "message": why or "No meeting yet",
+                    "detail": "Not shared with assistants" if why else "Nothing to paste",
                 }
             )
             raise
@@ -5201,7 +5553,7 @@ class TalkiesService:
                 stack.enter_context(outbound.leave(context.handed_to(app)))
             self.injector.inject(context.text, paste=paste)
         detail = f"{context.segments} lines" if context.segments else "Nothing transcribed yet"
-        publish(
+        self._say_now(
             {
                 "kind": "done",
                 "message": "Meeting pasted" if paste else "Meeting copied",
@@ -5235,7 +5587,7 @@ class TalkiesService:
             # Always on the clipboard too, in case the prefill is cut short or the app was closed.
             self.injector.inject(context.text, paste=False)
             open_target(target)
-        publish(
+        self._say_now(
             {
                 "kind": "info",
                 "message": f"Opened in {name}" if prefilled else f"Copied for {name}",
@@ -5250,20 +5602,40 @@ class TalkiesService:
         )
         return {"ok": True, "assistant": assistant, "prefilled": prefilled, **asdict(context)}
 
-    def set_private(self, private: bool, *, transcript_id: int | None = None) -> dict[str, Any]:
-        """Mark the meeting being recorded, or a saved one, private (or not)."""
+    def set_private(
+        self, private: bool, *, transcript_id: int | None = None, started_at: str | None = None
+    ) -> dict[str, Any]:
+        """Mark the meeting being recorded (``started_at``: when it is that one), or a saved one,
+        private (or not)."""
 
         if transcript_id is None:
-            target = self.active or self._finishing
-            if target is None or target.mode == "dictation":
+            named = {"started_at": started_at}
+            target = self._taking_notes(
+                # Private to the last: also as it is being saved, too late for its notes.
+                lambda one: one.mode in {"meeting", "note"},
+                named,
+                saving=private and bool(started_at),
+            )
+            if started_at and (target is None or not _same_recording(target, named)):
+                raise ValueError("That meeting has ended: open it from Meetings to change it")
+            if target is None:
                 raise ValueError("Nothing is being recorded: name the meeting to mark")
+            if target.private and not private and target is not self.active:
+                raise ValueError("Talkies is busy")  # it lets more leave: once it is saved
             with self._privacy_lock:
-                target.private = private
+                with self._saving_lock:
+                    target.private = private
+                    if target.transcript_id is not None:
+                        self.store.update_metadata(target.transcript_id, {"private": private})
+                    else:
+                        self._write_sidecar(target)
                 self._mark_chat_private(target.chat_thread, private)
-                # A chat's turn already handed to a CLI is stopped before this answers.
-                for cancel in list(self._live_sending) if private else ():
-                    cancel()
-            self._write_sidecar(target)
+                # What is already handed to a CLI is stopped before this answers: a chat's turn,
+                # or a write-up begun from its row in History, if it has just been given one.
+                if private:
+                    saved = self._sending.pop(target.transcript_id or 0, set())
+                    for cancel in {*self._live_sending, *saved}:
+                        cancel()
             return {"ok": True, "private": private}
         row = self.store.get(transcript_id)
         if not row or row["mode"] not in {"meeting", "note"}:
@@ -5399,21 +5771,45 @@ class TalkiesService:
             }
             return sorted(programs)
 
+    def _notes_may_leave(self) -> Callable[[], None]:
+        """To be called as a model is chosen for a write-up, an answer or a chat. What it returns
+        raises once the user has chosen one on this computer in place of a cloud one: asked under
+        the privacy lock just before anything is sent (the gates), as _set_notes_provider stops
+        what is being sent under it."""
+
+        cloud = self.config.behavior.notes_provider in CLI_PROVIDERS
+
+        def check() -> None:
+            if cloud and self.config.behavior.notes_provider not in CLI_PROVIDERS:
+                raise ValueError(NOTES_STAY_HERE)
+
+        return check
+
     def _send_gate(
-        self, meeting_ids: Collection[int], refusal: str = PRIVATE_REFUSAL
+        self,
+        meeting_ids: Collection[int],
+        may_leave: Callable[[], None],
+        refusal: str = "",
     ) -> Callable[[Callable[[], None]], Callable[[], None]]:
         """The gate a cloud CLI passes just before the prompt is written to it (run_cli): the
-        meetings are checked under the privacy lock, and the run's ``cancel`` kept until it
-        ends (the callable returned), so making one private stops it."""
+        meetings are checked under the privacy lock (not private, not discarded), and the run's
+        ``cancel`` kept until it ends (the callable returned), so making one private stops it.
+        So does no longer using a cloud model for notes (``may_leave``: _notes_may_leave).
+        ``refusal``: what to say in place of which of the two it was."""
 
         ids = list(meeting_ids)
 
         def gate(cancel: Callable[[], None]) -> Callable[[], None]:
             with self._privacy_lock:
+                may_leave()
                 for meeting_id in ids:
                     current = self.store.get(meeting_id)
-                    if current is None or is_private(current):
-                        raise ValueError(refusal if current else "The meeting was deleted")
+                    if current is None:
+                        raise ValueError("The meeting was deleted")
+                    if is_private(current):
+                        raise ValueError(refusal or PRIVATE_REFUSAL)
+                    if current.get("status") == "cancelled":
+                        raise ValueError(refusal or DISCARDED_REFUSAL)
                 for meeting_id in ids:
                     self._sending.setdefault(meeting_id, set()).add(cancel)
 
@@ -5481,6 +5877,7 @@ class TalkiesService:
                 raise RuntimeError("Already writing up this meeting")
             self._writing_up.add(meeting_id)
         try:
+            may_leave = self._notes_may_leave()
             provider = self._notes_provider()
             if provider is None:
                 if self.config.behavior.notes_provider in CLI_PROVIDERS:
@@ -5495,6 +5892,8 @@ class TalkiesService:
             # A private meeting never leaves the computer, whoever is asked to write it up.
             if provider.cloud and is_private(row):
                 raise ValueError(PRIVATE_REFUSAL)
+            if provider.cloud and row.get("status") == "cancelled":
+                raise ValueError(DISCARDED_REFUSAL)
             if provider.cloud:  # before the pill says it was sent
                 outbound.check(
                     outbound.Trip(
@@ -5512,7 +5911,7 @@ class TalkiesService:
         # the label: for a cloud model, where the transcript went. The pills after it only say
         # what is going on, short enough that "part 2 of 3" still shows.
         doing = "Writing up notes"
-        publish(
+        self._say(
             {
                 "kind": "info",
                 "message": f"Transcript sent to {provider.company}" if provider.cloud else doing,
@@ -5526,13 +5925,13 @@ class TalkiesService:
         )
 
         def write(prompt: str) -> str:
-            # Made private while it was being written up (in parts, it takes a while, and a
-            # CLI takes a moment to start): stop before the next part is sent, or the one
-            # being sent (_send_gate).
+            # Made private or discarded while it was being written up (in parts, it takes a
+            # while, and a CLI takes a moment to start): stop before the next part is sent, or,
+            # made private, the one being sent (_send_gate).
             if not provider.cloud:
                 return provider.complete(SYSTEM_PROMPT, prompt, timeout=WRITE_UP_TIMEOUT)
             gate = outbound.about(
-                self._send_gate([meeting_id]), "write_up", items=[outbound.item(row)]
+                self._send_gate([meeting_id], may_leave), "write_up", items=[outbound.item(row)]
             )
             try:
                 return provider.complete(SYSTEM_PROMPT, prompt, timeout=WRITE_UP_TIMEOUT, gate=gate)
@@ -5540,6 +5939,7 @@ class TalkiesService:
                 current = self.store.get(meeting_id)
                 if current is not None and is_private(current):
                     raise ValueError(PRIVATE_REFUSAL) from None  # cancelled: made private
+                may_leave()  # or stopped by that change
                 raise
 
         def run() -> None:
@@ -5549,14 +5949,14 @@ class TalkiesService:
                     # Too long to read at once: notes on each part, then the write-up from them.
                     notes_on_parts = []
                     for number, prompt in enumerate(parts, start=1):
-                        publish(
+                        self._say(
                             {
                                 "kind": "work",
                                 "message": f"{doing}, part {number} of {len(parts)}",
                             }
                         )
                         notes_on_parts.append(write(prompt))
-                    publish({"kind": "work", "message": doing})
+                    self._say({"kind": "work", "message": doing})
                     metadata = json.loads(str(row.get("metadata_json") or "{}"))
                     summary = write(
                         combine_prompt(
@@ -5584,7 +5984,7 @@ class TalkiesService:
                 )
                 note_error = self._sync_note(meeting_id)
                 if note_error:
-                    publish(
+                    self._say(
                         {
                             "kind": "error",
                             "message": "Couldn’t update the note",
@@ -5592,11 +5992,13 @@ class TalkiesService:
                         }
                     )
                 else:
-                    publish({"kind": "done", "message": "Notes written", "detail": provider.name})
+                    self._say({"kind": "done", "message": "Notes written", "detail": provider.name})
                 self._auto_send(meeting_id)
             except Exception as exc:
                 LOG.exception("Write-up failed")
-                publish({"kind": "error", "message": "Couldn't write up notes", "detail": str(exc)})
+                self._say(
+                    {"kind": "error", "message": "Couldn't write up notes", "detail": str(exc)}
+                )
             finally:
                 self._writing_up.discard(meeting_id)
 
@@ -5676,9 +6078,13 @@ class TalkiesService:
         Pressing Send carries the ``fingerprint`` of the preview the user saw: if the meeting
         or the destination changed since, nothing is sent and the window shows it again.
         Before every request (each Notion batch too) the item is read again, and the send
-        stops if it was made private or deleted meanwhile."""
+        stops if it was made private, discarded or deleted meanwhile. One discarded before is
+        sent only when the user presses Send on it."""
 
         row = self._sendable(transcript_id)
+        discarded = row.get("status") == "cancelled"
+        if auto and discarded:
+            raise ValueError(DISCARDED_SEND_REFUSAL)
         destination = destinations.get(destination_id)
         record: dict[str, Any] = {
             "name": destination.name,
@@ -5692,7 +6098,11 @@ class TalkiesService:
             # Deleted, its id may already name the next recording: same id, another item.
             if current is None or current.get("created_at") != row.get("created_at"):
                 return "It was deleted, so the rest wasn't sent"
-            return PRIVATE_SEND_REFUSAL if is_private(current) else ""
+            if is_private(current):
+                return PRIVATE_SEND_REFUSAL
+            if current.get("status") == "cancelled" and not discarded:
+                return DISCARDED_SEND_REFUSAL
+            return ""
 
         try:
             outgoing = destinations.build(destination, self._send_item(row), parts)
@@ -5745,15 +6155,15 @@ class TalkiesService:
                 result = self.send_to(
                     transcript_id, destination.id, list(destination.auto_parts), auto=True
                 )
-            except ValueError as exc:  # private, gone, or nothing to send
+            except ValueError as exc:  # private, discarded, gone, or nothing to send
                 LOG.info("Not sent to a destination: %s", exc)
                 continue
             if result.get("ok"):
-                publish(
+                self._say(
                     {"kind": "done", "message": f"Sent to {destination.name}", "auto_hide_ms": 4000}
                 )
             else:
-                publish(
+                self._say(
                     {
                         "kind": "error",
                         "message": f"Couldn't send to {destination.name}",
@@ -5839,6 +6249,7 @@ class TalkiesService:
         before the model: which lines were found, and to whom they would be sent."""
 
         chosen = self.config.behavior.notes_provider in CLI_PROVIDERS
+        may_leave = self._notes_may_leave()
         return ask.ask_meetings(
             self.store,
             question,
@@ -5852,15 +6263,17 @@ class TalkiesService:
                 "meetings, or choose Claude Code or Codex in Settings"
             ),
             timeout=ASK_TIMEOUT,
-            gate=self._ask_gate,
+            gate=lambda ids, refusal: self._ask_gate(ids, may_leave, refusal),
         )
 
-    def _ask_gate(self, meeting_ids: list[int], refusal: str) -> outbound.About:
+    def _ask_gate(
+        self, meeting_ids: list[int], may_leave: Callable[[], None], refusal: str
+    ) -> outbound.About:
         """_send_gate, with what is sent and of which meetings for the record of what left."""
 
         rows = [self.store.get(meeting_id) for meeting_id in meeting_ids]
         return outbound.about(
-            self._send_gate(meeting_ids, refusal),
+            self._send_gate(meeting_ids, may_leave, refusal),
             "ask",
             items=[outbound.item(row) for row in rows if row is not None],
         )
@@ -5883,15 +6296,9 @@ class TalkiesService:
             if row.get("status") == "cancelled" and not discarded:
                 raise ValueError("This meeting was discarded: restore it to chat about it")
             return row  # with or without text: its chat can still be read and cleared
-        recording = next(
-            (
-                target
-                for target in (self.active, self._finishing)
-                if target is not None and target.mode in SHAREABLE_MODES
-            ),
-            None,
-        )
-        if recording is not None and _same_recording(recording, {"started_at": started_at}):
+        named = {"started_at": started_at}
+        recording = self._taking_notes(lambda one: one.mode in SHAREABLE_MODES, named)
+        if recording is not None and _same_recording(recording, named):
             return recording
         if started_at:
             raise ValueError("That meeting has ended: open it from Meetings to chat about it")
@@ -6047,6 +6454,7 @@ class TalkiesService:
         shown, asked = meeting_chat.question_text(str(question or ""), preset or None)
         target = self._chat_target(transcript_id, started_at)
         private = self._chat_private(target)
+        may_leave = self._notes_may_leave()
         provider, why = self._chat_provider(private)
         if provider is None:
             raise ValueError(why)
@@ -6079,7 +6487,7 @@ class TalkiesService:
             self.chats.save(thread)
             clock = time.monotonic()
             try:
-                reply = self._chat_reply(thread, target, provider, asked)
+                reply = self._chat_reply(thread, target, provider, asked, may_leave)
                 if thread_id in self._chat_stopped:
                     raise ProviderError("Stopped")
             except Exception as exc:
@@ -6115,6 +6523,7 @@ class TalkiesService:
         target: ActiveRecording | dict[str, Any],
         provider: Provider,
         asked: str,
+        may_leave: Callable[[], None],
     ) -> str:
         """The answer to ``asked``, from the session ``thread`` holds with ``provider`` (resumed
         with what is new), or a new one. Updates what the thread says was sent."""
@@ -6165,7 +6574,9 @@ class TalkiesService:
                 folder=folder,
                 timeout=CHAT_TIMEOUT,
                 gate=outbound.about(
-                    self._chat_gate(target, thread.id), "chat", items=[_left_item(target)]
+                    self._chat_gate(target, thread.id, may_leave),
+                    "chat",
+                    items=[_left_item(target)],
                 ),
                 started=started,
             )
@@ -6186,6 +6597,7 @@ class TalkiesService:
         except ProviderError:
             if self._chat_private(target, thread.id):
                 raise ValueError(PRIVATE_REFUSAL) from None  # stopped: made private
+            may_leave()  # or stopped by that change
             raise
         started(session)
         thread.provider, thread.session_id = provider.id, session
@@ -6228,29 +6640,37 @@ class TalkiesService:
         return str(box.get("reply") or "")
 
     def _chat_gate(
-        self, target: ActiveRecording | dict[str, Any], thread_id: str
+        self,
+        target: ActiveRecording | dict[str, Any],
+        thread_id: str,
+        may_leave: Callable[[], None],
     ) -> Callable[[Callable[[], None]], Callable[[], None]]:
-        """As _send_gate, for a chat: the meeting is checked (still not private) as the CLI is
-        handed the prompt, and the run's kill kept, for Private and for Cancel, until it ends."""
+        """As _send_gate, for a chat: the meeting is checked (still not private or discarded) as
+        the CLI is handed the prompt, and the run's kill kept, for Private and for Cancel, until
+        it ends."""
 
         def gate(kill: Callable[[], None]) -> Callable[[], None]:
             meeting_id = None if isinstance(target, ActiveRecording) else int(target["id"])
             with self._privacy_lock:
+                may_leave()
                 if thread_id in self._chat_stopped:
                     raise ValueError("Stopped")
                 if thread_id in self._private_chats:  # made private (live, or once saved)
                     raise ValueError(PRIVATE_REFUSAL)
-                if isinstance(target, ActiveRecording):
-                    if target.private:
-                        raise ValueError(PRIVATE_REFUSAL)
-                    self._live_sending.add(kill)
-                else:
-                    current = self.store.get(int(target["id"]))
+                if isinstance(target, ActiveRecording) and target.private:
+                    raise ValueError(PRIVATE_REFUSAL)
+                # Asked while it was recorded, the meeting may be in History by now.
+                saved = target.transcript_id if meeting_id is None else meeting_id
+                if saved is not None:
+                    current = self.store.get(saved)
                     if current is None or current.get("status") == "cancelled":
                         raise ValueError("The meeting was discarded meanwhile")
                     if is_private(current):
                         raise ValueError(PRIVATE_REFUSAL)
-                    self._sending.setdefault(int(target["id"]), set()).add(kill)
+                if meeting_id is None:
+                    self._live_sending.add(kill)
+                else:
+                    self._sending.setdefault(meeting_id, set()).add(kill)
                 self._chat_runs[thread_id] = kill
 
             def release() -> None:
@@ -6703,6 +7123,27 @@ class TalkiesService:
             ).start()
         return {"ok": True, "key": key, "value": value}
 
+    def _only_keeps_here(self, key: str, value: object) -> bool:
+        """Whether a change in Settings does nothing but stop something from leaving this
+        computer. It is made at once, never refused as busy, and holds for words already spoken
+        that haven't left. Every other change waits its turn: one that lets more leave would get
+        words said before it (_take_operation)."""
+
+        if not isinstance(value, (bool, str)):
+            return False  # no such value: refused as any other
+        now = getattr(self.config.behavior, key, None)
+        if key == "never_send":
+            return value is True
+        if key in {"mcp_ask_by_voice", "check_for_updates", "calendar_names"}:
+            return value is False
+        if key == "calendar_ics":
+            return value == ""
+        if key in {"edit_provider", "notes_provider"}:
+            return now in CLI_PROVIDERS and value in set(PROVIDERS) - set(CLI_PROVIDERS)
+        if key == "shadow_provider":
+            return now in shadow.CLI_IDS and value in set(SHADOW_PROVIDERS) - set(shadow.CLI_IDS)
+        return False
+
     def _set_value(self, key: str, value: object) -> dict[str, Any]:
         """A setting with a value (config.CHOICES, NUMBERS, TEXTS): checked, saved, and used
         from now on."""
@@ -6771,6 +7212,8 @@ class TalkiesService:
             return {"ok": True, "key": key, "value": value, "pending": self.active is not None}
         if key == "clipboard_restore_delay_ms":
             self.injector.restore_delay_ms = value
+        if key == "talk_button" and self.hotkeys:
+            self.hotkeys.set_talk_button(value)
         if key == "other_sound":
             self.speakers.restore()  # what a dictation under way did; the next does as chosen
         if key == "dictation_audio_retention_days":
@@ -6868,8 +7311,9 @@ class TalkiesService:
         save_setting("transcription", "meeting_model", value)
         config.meeting_model = value
         meeting = self.active is not None and self.active.mode == "meeting"
-        if self.active is None:
-            self._drop_meeting()  # the next meeting makes what it needs
+        with self._capture_lock:  # one may be starting, with the model it is about to use
+            if self.active is None:
+                self._drop_meeting()  # the next meeting makes what it needs
         return {"ok": True, "key": "meeting_model", "value": value, "pending": meeting}
 
     def _set_microphone(self, value: object) -> dict[str, Any]:
@@ -6939,8 +7383,15 @@ class TalkiesService:
             raise ValueError("Write up notes with: " + ", ".join(PROVIDERS))
         if value in CLI_PROVIDERS and cli_provider(str(value)) is None:
             raise ValueError(f"{CLI_PROVIDERS[str(value)][1]} isn't installed on this computer")
+        was = self.config.behavior.notes_provider
         save_setting("behavior", "notes_provider", str(value))
         self.config.behavior.notes_provider = str(value)
+        if was in CLI_PROVIDERS and value not in CLI_PROVIDERS:
+            # What a CLI is reading is stopped, and what waits for its turn isn't sent (the gates).
+            with self._privacy_lock:
+                saved = [cancel for sends in self._sending.values() for cancel in sends]
+                for cancel in {*self._live_sending, *saved}:
+                    cancel()
         return {"ok": True, "key": "notes_provider", "value": value}
 
     def _set_edit_provider(self, value: object) -> dict[str, Any]:
@@ -6953,6 +7404,8 @@ class TalkiesService:
             raise ValueError(f"{CLI_PROVIDERS[str(value)][1]} isn't installed on this computer")
         save_setting("behavior", "edit_provider", str(value))
         self.config.behavior.edit_provider = str(value)
+        if value not in CLI_PROVIDERS:
+            self._stop_cloud_edits()
         return {"ok": True, "key": "edit_provider", "value": value}
 
     def _set_shadow_provider(self, value: object) -> dict[str, Any]:
@@ -6971,6 +7424,8 @@ class TalkiesService:
             raise ValueError("llama-server isn't installed: install llama.cpp first")
         save_setting("behavior", "shadow_provider", str(value))
         self.config.behavior.shadow_provider = str(value)
+        if value not in shadow.CLI_IDS:
+            self.shadow.only_here()
         if value != "editor":
             self.shadow.stop_if_idle(now=float("inf"))  # llama-server's memory back now
         return {"ok": True, "key": "shadow_provider", "value": value}
@@ -6992,11 +7447,12 @@ class TalkiesService:
         if value not in cleanup.CHOICES:
             raise ValueError("Cleanup: " + ", ".join(cleanup.CHOICES))
         behavior = self.config.behavior
-        for key, on in cleanup.LEVEL_SWITCHES.get(str(value), {}).items():
-            setattr(behavior, key, on)
+        with self._capture_lock:  # a dictation ending now has all of the old level or the new
+            for key, on in cleanup.LEVEL_SWITCHES.get(str(value), {}).items():
+                setattr(behavior, key, on)
+            behavior.cleanup_level = str(value)
         self._save_cleanup_switches()
         save_setting("behavior", "cleanup_level", str(value))
-        behavior.cleanup_level = str(value)
         return {"ok": True, "key": "cleanup_level", "value": value}
 
     def _save_cleanup_switches(self) -> None:
@@ -7025,6 +7481,15 @@ class TalkiesService:
         self.config.snippets = values
         return {"ok": True, "snippets": values}
 
+    def _permissions(self) -> dict[str, bool]:
+        """macOS's permissions, for the menu and Settings. A talk key that is heard is proof of
+        Input Monitoring; macOS's own answer stays "no" until Talkies restarts."""
+
+        granted = _mac_permissions()
+        if "input_monitoring" in granted and self.hotkeys and self.hotkeys.running:
+            granted["input_monitoring"] = True
+        return granted
+
     def hotkey_info(self) -> dict[str, Any]:
         listener = self.hotkeys
         recommendation = listener.recommendation() if listener else None
@@ -7036,6 +7501,7 @@ class TalkiesService:
             return {
                 "binding": self.config.behavior.hold_key,
                 "note_key": self.config.behavior.note_key,
+                "talk_button_reaches_apps": bool(listener and listener.talk_button_reaches_apps),
                 "available": running,
                 "presets": [
                     {"binding": binding, "label": label}
@@ -7045,14 +7511,14 @@ class TalkiesService:
                 "recommendation_reason": (
                     _mac_hotkey_reason(self.config.behavior.hold_key)
                     if running
-                    else error
-                    or f"Allow Input Monitoring for {_permission_subject()}, then restart Talkies."
+                    else error or f"Allow Input Monitoring for {_permission_subject()}."
                 ),
             }
         info = {
             "binding": self.config.behavior.hold_key,
             "available": bool(listener and listener.running),
             "session": wayland.session_type(),
+            "talk_button_reaches_apps": bool(listener and listener.talk_button_reaches_apps),
             "recommendation": recommendation or "Capture your Copilot key",
             "recommendation_reason": (
                 "The X11 key map cannot confirm a physical key. Select Capture key press, then "
@@ -7064,7 +7530,7 @@ class TalkiesService:
         return info
 
     def start_hotkey_capture(self) -> dict[str, Any]:
-        with self._operation_lock:
+        with self._operation_lock, self._capture_lock:
             if self.active:
                 raise RuntimeError("Finish the current recording before changing the hotkey")
             if not self.hotkeys or not self.hotkeys.running:
@@ -7089,7 +7555,7 @@ class TalkiesService:
         from .hotkeys import TALK_KEY_TAKEN, check_shortcut, normalize_binding
 
         binding = normalize_binding(binding)
-        with self._operation_lock:
+        with self._operation_lock, self._capture_lock:  # one starting would lose its key
             if self.active:
                 raise RuntimeError("Finish the current recording before changing the hotkey")
             for name, key in self.modes.keys(self.config.transform_keys).items():
@@ -7218,12 +7684,9 @@ class TalkiesService:
                 int(request["transcript_id"]), str(request.get("action") or "")
             )
         if command == "set_private":
-            if request.get("started_at") and not request.get("transcript_id"):
-                target = self.active or self._finishing
-                if target is None or not _same_recording(target, request):
-                    raise ValueError("That meeting has ended: open it from Meetings to change it")
             return self.set_private(
                 bool(request.get("private", True)),
+                started_at=str(request["started_at"]) if request.get("started_at") else None,
                 transcript_id=int(request["transcript_id"])
                 if request.get("transcript_id")
                 else None,
@@ -7232,6 +7695,36 @@ class TalkiesService:
         return self.meeting_context(**_context_options(request), template=template)
 
     def handle(self, request: dict[str, Any]) -> dict[str, Any]:
+        """Do what is asked and answer. The end of a recording is answered when its text is saved
+        and pasted."""
+
+        answer = self.begin(request)
+        return answer() if callable(answer) else answer
+
+    def begin(self, request: dict[str, Any]) -> dict[str, Any] | Callable[[], dict[str, Any]]:
+        """The same without that wait, for the talk key, whose next press may come any moment.
+        The answer to the end of a recording is then a function, which waits for it. What goes
+        wrong is logged and told either way."""
+
+        turn = self._handle(request)
+        if not isinstance(turn, turns.Turn):
+            return turn
+        answer: Future[dict[str, Any]] = Future()
+
+        def finished(turn: turns.Turn) -> None:
+            exc = turn.exception()
+            if exc is None:
+                answer.set_result(turn.result())
+                return
+            try:
+                self._failed(str(request.get("command")), exc, request)
+            finally:
+                answer.set_result({"ok": False, "error": str(exc)})
+
+        turn.add_done_callback(finished)
+        return answer.result
+
+    def _handle(self, request: dict[str, Any]) -> turns.Turn | dict[str, Any]:
         command = request.get("command")
         if command == "context":
             return self.probe_context(str(request["pid"]) if request.get("pid") else None)
@@ -7239,6 +7732,13 @@ class TalkiesService:
             return self.status()
         if command == "open_permissions":
             return open_permissions()
+        if command == "permission_state":
+            # Asked again and again by a page that watches the user allow things.
+            if not IS_MACOS:
+                return {"ok": True, "permissions": {}}
+            from .macos import permission_state
+
+            return {"ok": True, "permissions": permission_state(self.hotkeys)}
         if command == "reset_pill":
             # Settings' Reset: the pill forgets where it was dragged to (a pill that is up moves).
             reset_pill_position()
@@ -7250,7 +7750,7 @@ class TalkiesService:
             try:
                 return self.modes.pick(
                     request.get("name"),
-                    publish=publish,
+                    publish=self._say,
                     again_clears=request.get("source") == "hotkey",
                 )
             except ValueError as exc:
@@ -7267,9 +7767,10 @@ class TalkiesService:
         if command in {"pause", "resume"}:
             # Outside the operation lock too: a pause means now, whatever else is under way.
             try:
-                if command == "pause":
-                    return pauses.pause(self, publish)
-                return pauses.resume(self, publish, notify)
+                with self._capture_lock:
+                    if command == "pause":
+                        return pauses.pause(self, publish)
+                    return pauses.resume(self, publish, notify)
             except (ValueError, RuntimeError, OSError) as exc:
                 return {"ok": False, "error": str(exc)}
         if command == "download_model":
@@ -7293,8 +7794,8 @@ class TalkiesService:
         appending = command == "add_meeting_note" and not request.get("transcript_id")
         if command == "meeting_notes" or appending:
             # A meeting just stopped is still taking notes while it is transcribed.
-            target = self.active or self._finishing
-            if target is None or target.mode == "dictation":
+            target = self._taking_notes(lambda one: one.mode in {"meeting", "note"}, request)
+            if target is None:
                 return {"ok": False, "error": "Notes are for a meeting or voice note in progress"}
             if not _same_recording(target, request):
                 # A window still showing the meeting before: its notes are not this one's.
@@ -7320,8 +7821,8 @@ class TalkiesService:
             return {"ok": True, "chars": len(target.notes)}
         if command == "name_live_voice":
             # A voice on the call named while the meeting records (or is being saved).
-            target = self.active or self._finishing
-            if target is None or target.speakers is None:
+            target = self._taking_notes(lambda one: one.speakers is not None, request)
+            if target is None:
                 return {"ok": False, "error": "No call's voices are being told apart now"}
             if not _same_recording(target, request):
                 return {"ok": False, "error": "That meeting has ended: name not saved"}
@@ -7381,7 +7882,7 @@ class TalkiesService:
             except (ValueError, RuntimeError, OSError) as exc:
                 return {"ok": False, "error": str(exc)}
         if command == "retry_transcript":
-            # Outside the operation lock: it can take minutes, and the talk key works meanwhile.
+            # Outside the operation lock: it can take minutes, and dictation goes on meanwhile.
             # The window that asked shows any failure; the recording and its text are unchanged.
             try:
                 return self.retry_transcript(
@@ -7389,6 +7890,13 @@ class TalkiesService:
                     str(request["model"]) if request.get("model") else None,
                 )
             except Exception as exc:  # noqa: BLE001
+                return {"ok": False, "error": str(exc)}
+        if command == "set_option" and self._only_keeps_here(
+            str(request.get("key", "")), request.get("value")
+        ):
+            try:
+                return self.set_option(str(request["key"]), request.get("value"))
+            except (ValueError, RuntimeError, OSError) as exc:
                 return {"ok": False, "error": str(exc)}
         if command in questions.COMMANDS:
             # Outside the operation lock, and at once: an agent asks after its question twice a
@@ -7409,9 +7917,22 @@ class TalkiesService:
                 LOG.info("Ignored repeated toggle request")
                 return {**self.status(), "ignored": True}
             self._last_toggle_request = request_time
-        if not self._operation_lock.acquire(blocking=False):
+        # Starting and ending a recording waits for no transcription. Command Mode copies the
+        # selection as it starts, which must not cross a paste.
+        capturing = command in CAPTURE_COMMANDS and not (
+            command in {"start", "toggle"} and request.get("mode") == "command" and not self.active
+        )
+        if capturing:
+            self._capture_lock.acquire()
+        elif not self._take_operation(command):
+            if request.get("source") == "hotkey":
+                self._say({"kind": "error", "message": "Talkies is busy", "detail": "Try again"})
             return {"ok": False, "error": "Talkies is busy"}
         try:
+            named = request.get("recording")
+            if named and (self.active is None or self.active.capture_id != named):
+                # A time limit, or a call that ended: about a recording that has ended since.
+                return {"ok": False, "error": "That recording has ended"}
             note = bool(self.active and self.active.mode == "note")
             ends_recording = (
                 command in {"stop", "cancel"}
@@ -7433,25 +7954,28 @@ class TalkiesService:
             if (
                 command in {"stop", "cancel"}
                 and not self.active
-                and request.get("source") == "hotkey"
+                and (request.get("source") == "hotkey" or self._finishing)
             ):
                 # The key let go after a start that was refused (no speech model yet, an
-                # update): the pill already said why; nothing went wrong.
+                # update): the pill already said why; nothing went wrong. Or Stop clicked twice:
+                # what was recorded is being transcribed.
                 return {"ok": False, "error": "Nothing is being recorded"}
             if command == "hold_for_update":
                 # The installer is about to quit Talkies: agree only when nothing is under way,
                 # and from then on refuse new recordings, so none starts in the gap between
                 # this answer and the quit (one did, and was cut off).
-                if (
-                    self.active
-                    or self._writing_up
-                    or self._separating
-                    or self._retrying
-                    or self.files.busy
-                    or self.download.running
-                ):
-                    return {"ok": True, "held": False}
-                self._held_until = time.monotonic() + UPDATE_HOLD_SECONDS
+                with self._capture_lock:
+                    if (
+                        self.active
+                        or self._finishing
+                        or self._writing_up
+                        or self._separating
+                        or self._retrying
+                        or self.files.busy
+                        or self.download.running
+                    ):
+                        return {"ok": True, "held": False}
+                    self._held_until = time.monotonic() + UPDATE_HOLD_SECONDS
                 return {"ok": True, "held": True}
             starts = (
                 command
@@ -7488,6 +8012,7 @@ class TalkiesService:
                     str(request.get("mode", "dictation")),
                     hands_free=bool(request.get("hands_free")),
                     transform=str(request["transform"]) if request.get("transform") else None,
+                    asked=request.get("asked"),
                     dictation_mode=str(request["dictation_mode"])
                     if request.get("dictation_mode")
                     else None,
@@ -7548,9 +8073,11 @@ class TalkiesService:
             if command == "join_meeting":
                 return self.join_meeting()
             if command == "stop":
-                return self.stop()
+                return self._end(at_once=request.get("source") == "limit")
+            if command == "use_builtin_mic":
+                return self.use_builtin_microphone()
             if command == "cancel":
-                return self.stop(cancelled=True)
+                return self._end(cancelled=True)
             if command == "hands_free":
                 return self.set_hands_free()
             if command == "record_note":
@@ -7559,7 +8086,7 @@ class TalkiesService:
                 # The Voice notes page's Stop and save: never a dictation or meeting it can't see.
                 if not note:
                     return {"ok": False, "error": "No voice note is being recorded"}
-                return self.stop()
+                return self._end()
             if command == "undo_paste":
                 return self.undo_paste()
             if command == "undo":
@@ -7627,33 +8154,44 @@ class TalkiesService:
             if command == "toggle":
                 mode = str(request.get("mode", "dictation"))
                 # A toggled recording runs until the next toggle: hands-free.
-                return self.stop() if self.active else self.start(mode, hands_free=True)
+                return self._end() if self.active else self.start(mode, hands_free=True)
             if command == "shutdown":
                 return {"ok": True, "shutdown": True}
             return {"ok": False, "error": f"Unknown command: {command}"}
         except Exception as exc:
-            if isinstance(exc, RuntimeError) and str(exc).startswith("Already recording"):
-                # A second start while something records (a menu, a shortcut): not a fault.
-                LOG.info("Request refused: %s (%s)", command, exc)
-                return {"ok": False, "error": str(exc)}
-            if command in {"set_option", "set_mode", "remove_mode"} and isinstance(exc, ValueError):
-                # A value Settings checks and refuses (out of range, not on this computer): the
-                # window shows why; nothing went wrong in the service.
-                LOG.info("Setting refused: %s", exc)
-                return {"ok": False, "error": str(exc)}
-            if isinstance(exc, (outbound.Blocked, SendingOff)):
-                # "Never send anything" is on, or it couldn't be recorded: said, not a fault.
-                LOG.info("Nothing sent: %s (%s)", command, exc)
-                publish({"kind": "quiet", "message": "Nothing sent", "detail": str(exc)})
-                return {"ok": False, "error": str(exc)}
-            if isinstance(exc, RecordingSavedError):
-                return {"ok": False, "error": str(exc)}
-            LOG.exception("Request failed: %s", command)
-            title = getattr(exc, "title", "Something went wrong")  # mic.MicrophoneRefused has one
-            notify(title, str(exc), urgency="critical")
-            return {"ok": False, "error": str(exc)}
+            return self._failed(command, exc, request)
         finally:
-            self._operation_lock.release()
+            if capturing:
+                self._capture_lock.release()
+            else:
+                self._operator = None
+                self._operation_lock.release()
+
+    def _failed(self, command: str, exc: BaseException, request: dict[str, Any]) -> dict[str, Any]:
+        """What a request that went wrong is answered with, once it is logged and the user told."""
+
+        if isinstance(exc, RuntimeError) and str(exc).startswith("Already recording"):
+            # A second start while something records (a menu, a shortcut): not a fault.
+            LOG.info("Request refused: %s (%s)", command, exc)
+            if request.get("source") == "hotkey":  # nobody else would tell the user
+                self._say_now({"kind": "info", "message": str(exc)})
+            return {"ok": False, "error": str(exc)}
+        if command in {"set_option", "set_mode", "remove_mode"} and isinstance(exc, ValueError):
+            # A value Settings checks and refuses (out of range, not on this computer): the
+            # window shows why; nothing went wrong in the service.
+            LOG.info("Setting refused: %s", exc)
+            return {"ok": False, "error": str(exc)}
+        if isinstance(exc, (outbound.Blocked, SendingOff)):
+            # "Never send anything" is on, or it couldn't be recorded: said, not a fault.
+            LOG.info("Nothing sent: %s (%s)", command, exc)
+            self._say_now({"kind": "quiet", "message": "Nothing sent", "detail": str(exc)})
+            return {"ok": False, "error": str(exc)}
+        if isinstance(exc, RecordingSavedError):
+            return {"ok": False, "error": str(exc)}
+        LOG.error("Request failed: %s", command, exc_info=exc)
+        title = getattr(exc, "title", "Something went wrong")  # mic.MicrophoneRefused has one
+        notify(title, str(exc), urgency="critical")
+        return {"ok": False, "error": str(exc)}
 
 
 def show_window(page: str, dashboard_url: str | None) -> None:
@@ -7766,17 +8304,19 @@ class Daemon:
 
         The file stays in the recordings folder; the next start recovers it into history.
         """
-        if not self.service.active:
-            return
-        try:
-            self.service.recorder.stop()
-        except Exception:
-            LOG.exception("Could not finish the active recording during shutdown")
-        finally:
-            speakers = getattr(self.service.active, "speakers", None)
-            if speakers is not None:  # its process ends with the recording
-                speakers.stop(wait=0)
-        self.service.active = None
+        # Whoever is stopping it now gets the time to; those not finished are recovered as well.
+        with self.service._capture_lock:
+            if not self.service.active:
+                return
+            try:
+                self.service.recorder.stop()
+            except Exception:
+                LOG.exception("Could not finish the active recording during shutdown")
+            finally:
+                speakers = getattr(self.service.active, "speakers", None)
+                if speakers is not None:  # its process ends with the recording
+                    speakers.stop(wait=0)
+            self.service.active = None
 
     def _watch_meetings(self) -> None:
         while self.running:
@@ -7827,7 +8367,7 @@ class Daemon:
         can go on to a rewrite that takes seconds, and the pill's Cancel must reach it."""
 
         if action == "cancel":
-            self.service.handle({"command": action})
+            self.service.begin({"command": action})
             return
         threading.Thread(
             target=self.service.handle,
@@ -7845,10 +8385,13 @@ class Daemon:
             self.service.hotkeys = None
         self.hotkeys = self._create_hotkey_listener()
         if self.hotkeys:
+            self.hotkeys.trouble = _tell_key_trouble
             self.service.hotkeys = self.hotkeys
             # Transforms' shortcuts, on whichever listener this is (Mac tap, X11, evdev).
             self.service._apply_transform_keys()
             self.hotkeys.question_up = self.service.questions.up
+            # A dictation can be ready to paste while the talk key is held for the next one.
+            self.service.injector.wait_for_keys = self.hotkeys.wait_for_release
             self.hotkeys.start()
 
     def _create_hotkey_listener(self) -> HotkeyListener | None:
@@ -7862,7 +8405,10 @@ class Daemon:
         # release and Esc stop or cancel one (a meeting it was refused beside carries on).
         held_started = [False]
 
-        def callback(action: str) -> None:
+        def callback(action: str) -> bool | None:
+            """Do what the keys said, on the listener's worker; False when a recording they
+            asked for was refused, so they don't take it to be running."""
+
             kind, _, name = action.partition(":")
             mode_name = name.removeprefix(KEY_PREFIX) if name.startswith(KEY_PREFIX) else None
             if kind == "transform_tap" and mode_name is not None:
@@ -7873,42 +8419,47 @@ class Daemon:
                 # A transform's shortcut held: dictate, then the transform rewrites it. A mode's:
                 # dictate in that mode.
                 held = {"transform": name} if mode_name is None else {"dictation_mode": mode_name}
-                response = self.service.handle(
+                response = self.service.begin(
                     {"command": "start", "mode": "dictation", **held, "source": "hotkey"}
                 )
                 held_started[0] = bool(response.get("ok"))
                 if not held_started[0] and listener:
                     listener[0].shortcuts.cancel()
-                return
+                return None
             if kind in {"transform_stop", "transform_cancel"}:
                 started, held_started[0] = held_started[0], False
                 if not started:
-                    return
+                    return None
                 if kind == "transform_cancel":
-                    self.service.handle({"command": "cancel", "source": "hotkey"})
-                    return
-            if kind in {"transform_tap", "transform_stop"}:
+                    self.service.begin({"command": "cancel", "source": "hotkey"})
+                    return None
+                # At once and in order: the next key's recording begins after this one's end.
+                self.service.begin({"command": "stop", "source": "hotkey"})
+                return None
+            if kind == "transform_tap":
                 # The model may take seconds: off the key thread, so Esc and the talk key
                 # still work meanwhile (Cancel on the pill stops it).
-                request = (
-                    {"command": "transform", "name": name, "source": "hotkey"}
-                    if kind == "transform_tap"
-                    else {"command": "stop", "source": "hotkey"}
-                )
                 threading.Thread(
                     target=self.service.handle,
-                    args=(request,),
+                    args=({"command": "transform", "name": name, "source": "hotkey"},),
                     name="talkies-transform",
                     daemon=True,
                 ).start()
-                return
+                return None
             request: dict[str, Any] = {"command": action, "mode": "dictation", "source": "hotkey"}
             if action == "record_note":
                 request["mode"] = "note"
             if action == "start" and listener:
-                # A double tap (or hold + lock key before the start) begins hands-free.
-                request["hands_free"] = listener[0].machine.locked
-            self.service.handle(request)
+                # A double tap (or hold + lock key before the start) begins hands-free: as the
+                # keys were then, whatever they have done while this waited its turn.
+                said = getattr(listener[0], "current", None)
+                request["hands_free"] = said.hands_free if said else listener[0].machine.locked
+                if said:
+                    request["asked"] = said.when
+            response = self.service.begin(request)
+            if action not in {"start", "record_note"} or not isinstance(response, dict):
+                return None
+            return bool(response.get("ok"))
 
         if IS_MACOS:
             from .macos import MacHotkeyListener, permissions
@@ -7919,13 +8470,20 @@ class Daemon:
                 LOG.warning("Missing macOS permissions: %s", ", ".join(missing))
             listener.append(
                 MacHotkeyListener(
-                    callback, hold_key=behavior.hold_key, note_key=behavior.note_key or None
+                    callback,
+                    hold_key=behavior.hold_key,
+                    note_key=behavior.note_key or None,
+                    talk_button=behavior.talk_button,
                 )
             )
             return listener[0]
         session = wayland.session_type()
         if session == wayland.X11:
-            listener.append(XInputHotkeyListener(callback, hold_key=behavior.hold_key))
+            listener.append(
+                XInputHotkeyListener(
+                    callback, hold_key=behavior.hold_key, talk_button=behavior.talk_button
+                )
+            )
             return listener[0]
         if session == wayland.WAYLAND:
             from .evdev_keys import EvdevHotkeyListener, readable_keyboards
@@ -7934,12 +8492,19 @@ class Daemon:
                 # The GNOME toggle shortcut (talkies toggle) still works meanwhile.
                 LOG.warning("Hold key off on Wayland: %s", wayland.hold_key_advice())
                 return None
-            listener.append(EvdevHotkeyListener(callback, hold_key=behavior.hold_key))
+            listener.append(
+                EvdevHotkeyListener(
+                    callback, hold_key=behavior.hold_key, talk_button=behavior.talk_button
+                )
+            )
             return listener[0]
         return None
 
     def _serve_connection(self, connection: socket.socket) -> dict[str, Any]:
-        """Answer one request. A client that hangs up early must not take the daemon down."""
+        """Answer one request. A client that hangs up early must not take the daemon down. {}
+        when the answer has to wait for a recording to be finished: a thread sends it then, as
+        the next request may be the one that starts the next recording."""
+
         # The socket is 0600 in a 0700 folder, so only its owner can connect. Ask the kernel
         # as well, refusing anyone else (and anyone it can't name): a request can start the
         # microphone or paste into the frontmost app.
@@ -7961,15 +8526,28 @@ class Daemon:
             return {}
         try:
             request = json.loads(payload.decode("utf-8"))
-            response = self.service.handle(request)
+            response = self.service.begin(request)
         except Exception as exc:
             response = {"ok": False, "error": f"Invalid request: {exc}"}
+        if not callable(response):
+            self._reply(connection, response)
+            return response
+        waiting, answer = connection.dup(), response  # the caller closes its own
+
+        def later() -> None:
+            with waiting:
+                self._reply(waiting, answer())
+
+        threading.Thread(target=later, name="talkies-reply", daemon=True).start()
+        return {}
+
+    @staticmethod
+    def _reply(connection: socket.socket, response: dict[str, Any]) -> None:
         try:
             connection.sendall((json.dumps(response) + "\n").encode("utf-8"))
         except OSError as exc:
             # The command still ran; only the reply was lost (e.g. a client timed out).
             LOG.warning("Client disconnected before the reply: %s", exc)
-        return response
 
     def _open_dashboard(self) -> None:
         """Serve the window, which can add files from then on: what a crash left of the last
@@ -8109,6 +8687,10 @@ def _screen_recording() -> str:
     answer = screen_ocr.permission()
     _SCREEN_CACHE = (now, answer)
     return answer
+
+
+def _tell_key_trouble(trouble: str) -> None:
+    notify("The talk key isn’t heard", trouble, urgency="critical")
 
 
 def _mac_permissions() -> dict[str, bool]:

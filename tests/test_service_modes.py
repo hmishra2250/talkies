@@ -531,6 +531,8 @@ def test_a_modes_shortcut_held_dictates_and_tapped_picks(monkeypatch) -> None:
             requests.append(request)
             return {"ok": True}
 
+        begin = handle
+
     made: list = []
     monkeypatch.setattr(daemon, "IS_MACOS", False)
     monkeypatch.setattr(

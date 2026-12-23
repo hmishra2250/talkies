@@ -408,7 +408,9 @@ class _Transcript(LiveTranscript):
         """The model meetings are transcribed with, asked for each piece: Settings may change
         it meanwhile, and a file shouldn't keep the old one in memory for an hour."""
 
-        return self.jobs.service._meeting_engine()
+        service = self.jobs.service
+        with service._capture_lock:  # it may let go of one that a meeting is starting with
+            return service._meeting_engine()
 
     def run(self) -> None:
         engine, _notice = self.engine()

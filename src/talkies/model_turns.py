@@ -36,12 +36,15 @@ def wait(service: Any, last: float, check: Callable[[], None]) -> float:
     rest_until = began + min(last, REST_MAX_SECONDS)
     while True:
         check()
-        active = service.active
-        if active is not None and active.mode in ("meeting", "note"):
+        active = service.active  # looked at first: as it ends it is in the next two
+        # Words already spoken come first: a recording being ended, or waiting for its turn.
+        if service._ending or service._finishing:
+            pass
+        elif active is not None and active.mode in ("meeting", "note"):
             if active.pauses.since is not None or time.monotonic() >= rest_until:
                 break
         elif active is None and not service._operation_lock.locked():
-            break  # (held from a dictation's key going up until its words are pasted)
+            break
         time.sleep(TURN_SECONDS)
     return time.monotonic() - began
 

@@ -1,5 +1,5 @@
-"""A recording transcribed again takes turns with the talk key (model_turns.py), and what the user did
-to the item meanwhile stays."""
+"""A recording transcribed again takes turns with the talk key (model_turns.py), and what the user
+did to the item meanwhile stays."""
 
 from __future__ import annotations
 

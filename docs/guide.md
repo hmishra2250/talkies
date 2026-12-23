@@ -34,9 +34,35 @@ whispered speech (see `transcription.vad_filter`). With `behavior.live_words` (S
 words as you speak"; off by default) the pill shows the last few words heard, about once a
 second; what is pasted is still the final transcription.
 
+The pill says "Listening", and the start sound plays, when the microphone's first sound arrives.
+Until then it says "Opening the microphone": a Bluetooth headset can take a second or more, and
+what you say meanwhile isn't recorded by anything. If it takes longer than 0.3 seconds, the pill
+names the microphone and offers **Built-in**, which records this one with the computer's own
+(not in a meeting, whose other side is already being recorded). Settings stay as they are.
+If the microphone turns out not to be connected, the system's default one records instead. If it is
+connected and can't be opened, the pill says "Microphone didn't open".
+
+If you let go of the key in the middle of a word, the recording goes on until the word is over, for
+at most 0.35 seconds. If you had stopped speaking, it ends at once.
+
 If the microphone delivers silence (muted, or the wrong input device) for 2.5 seconds, the pill
 says "Microphone is silent" and a notification says where to look; it clears as soon as sound
 arrives.
+
+### Dictating again at once
+
+You don't have to wait for the text: press the key again while the last words are still being
+transcribed, and Talkies records. The texts are finished one after another and pasted in the
+order you spoke them, each into the app in front when it is ready. While you speak the pill shows
+your recording; if an earlier one fails, it says so for a moment, and the audio is in History.
+Everything else (Command Mode, transforms, Undo, **Transcribe again**, a change in Settings) has to
+wait until the last one is done: until then Talkies says it is busy. A change that only keeps more
+on your computer never waits: **Never send anything** on, or editing and meeting notes no longer by
+Claude Code or Codex. It counts for the words being finished too, if they haven't left yet; what is
+being sent is stopped.
+
+On Linux, a text that is ready while you hold the talk key is pasted when you let go, if that key
+is a modifier such as Right Ctrl: pasting presses Ctrl+V, which the held key would change.
 
 ### The pill
 
@@ -114,6 +140,9 @@ starts, and the music too if that is within 5 minutes.
 - End a dictation with "press enter" (or "hit return") to paste it and press Return, for example
   to send a chat message. "It closes when I press enter" and "the words press enter" are
   sentences about the key: they are written, and nothing is sent.
+- Now and then the speech model gives no words for what you said and hears only the "press enter",
+  "never mind" or "delete that" after it. Then nothing is pressed, taken back or edited: the
+  recording is kept in History, under **Needs retry**, even with "Keeps dictation audio" off.
 - Say "scratch that" (or "never mind") to take back the sentence you just said, or correct
   yourself as you go: "meet Tuesday, no, Wednesday" is written "meet Wednesday", and "at 2,
   actually 3" keeps only the correction. Not in meetings, where someone else may say it.
@@ -160,12 +189,13 @@ names of functions, classes and variables. Ignored files, links, `.env` and file
 they hold a secret are never opened. The names stay on this computer, one private file for each
 project, until you press **Delete them** or take the folder back.
 
-A phrase becomes a name only when it was clearly said as one (its ending, or a word such as
-"file", "component" or "function" beside it, or letters that make no English) and the project
-spells it one way only. "Update the user profile" stays English. History lists each name written
-under the dictation, with **Don't do this**: those words are then left as you say them, everywhere,
-until you remove that line on the Dictionary page. The same page counts, from History on this
-computer, how many of the dictations made there had a name spelled for you.
+A phrase becomes a name only when it was clearly said as one (its ending, or a word such as "file",
+"component" or "function" beside it, or letters that make no English) and the project spells it one
+way only. "Update the user profile" stays English. History lists each name written under the
+dictation, with **Don't do this**: those words are then left as you say them, everywhere, until you
+remove that line on the Dictionary page. The same page counts, from History on this computer, how
+many of the dictations made there had a name spelled for you. **Transcribe again** writes the same
+names for the same words, from what History noted, without looking at the project.
 
 Talkies finds the folder from the program running in the terminal's front tab (or tmux's active
 pane), or from the title of the editor's window. Over ssh or in a container there are no names. On
@@ -761,9 +791,11 @@ often, and a tick for each (those after the eighth are folded under the others, 
 Correct the spelling where it is only a guess, press **Add**, or **Not this one**, which is
 remembered. It starts from your dictionary, your own fixes and a list of well-known developer tools,
 and then from words that are no English word and come back in several spellings. A name is offered
-once it came up in three dictations on two days. A form made of ordinary words ("read is" for Redis,
-"open code" for OpenCode) is not ticked: added, it changes those words everywhere. A name that is
-always heard as the same ordinary word can't be found this way, nor can ticket numbers.
+once it came up in three dictations on two days. A form made of ordinary words ("read is" for Redis)
+is not ticked: added, it changes those words everywhere. "Click up" and "open code" can be a tool or
+just words, so they are offered once you have said them three times, and ticked only where the words
+before them show that you mean the tool: "in click up", not "to click up". A name that is always
+heard as the same ordinary word can't be found this way, nor can ticket numbers.
 
 This reads your dictations and voice notes in History, on this computer: never meetings, private or
 discarded items, or what was brought over from another app. It looks when you open the page and,
@@ -771,13 +803,18 @@ with **Learns from your fixes** on, once a day after a dictation, to tell you th
 (the notification names no word). Without the system's word list, which many Linux systems leave
 out, it finds only names it knows the spelling of, and ticks fewer forms.
 
-**Copy** puts saved text on the clipboard; paste it into the desired application. **Discard**
-keeps an item in History, marked discarded, but it no longer counts in your stats (Home and
-Insights), and Ask about your meetings, MCP and the dictionary's counts leave it out; its files
-stay. **Restore** undoes that. A discarded item also has **Delete permanently…** (in its **More**
-menu): after you confirm, it removes the item from History together with its recording, the
-sidecar beside it, its Markdown note, its voice samples and anything else Talkies keeps with it
-under the same name. That can't be undone. A file another History item also names is kept.
+**Copy** puts saved text on the clipboard; paste it into the desired application. **Discard** keeps
+an item in History, marked discarded, but it no longer counts in your stats (Home and Insights), and
+Ask about your meetings, MCP and the dictionary's counts leave it out; its files stay. A discarded
+meeting isn't handed to Claude Code, Codex or another assistant either, nor sent to other tools
+after its write-up, even when you discard it while that is about to happen: a model on this computer
+can still write it up, and you can send it yourself. Discarding doesn't call back what Claude Code
+or Codex already has: it goes on writing its answer, though the next part of a long meeting isn't
+sent. Making the meeting private does stop it. **Restore** undoes a discard. A discarded item also
+has **Delete permanently…** (in its **More** menu): after you confirm, it removes the item from
+History together with its recording, the sidecar beside it, its Markdown note, its voice samples and
+anything else Talkies keeps with it under the same name. That can't be undone. A file another
+History item also names is kept.
 
 ## Screen context
 
@@ -1182,12 +1219,12 @@ whether it was sent.
 
 **What is kept safe.**
 - Private meetings and notes are never sent, by hand or by auto-send; dictations can't be sent.
-  Making an item private, or deleting it, while it is being sent stops the send before its next
-  request. The last check and the start of each request are made under the same lock Make
+  Making an item private, or discarding or deleting it, while it is being sent stops the send before
+  its next request. The last check and the start of each request are made under the same lock Make
   Private takes, so Make Private either finishes before a request starts (and it isn't sent) or
-  waits until that request has been handed over (for a long transcript, until it has been
-  uploaded). What a destination has already received can't be called
-  back: Talkies can't delete it there, and says so beside Send and on a private item sent before.
+  waits until that request has been handed over (for a long transcript, until it has been uploaded).
+  What a destination has already received can't be called back: Talkies can't delete it there, and
+  says so beside Send and on a private item sent before.
 - Addresses and keys are in `~/.config/talkies/destinations.json`, readable by your account only
   (0600). They are not stored in the macOS Keychain. The window is only told where each
   destination sends ("hooks.slack.com", "Notion page …abcdef"); a blank field when editing
@@ -1222,7 +1259,8 @@ time. The record never holds the words themselves.
 
 **Never send anything** (off as Talkies comes; `behavior.never_send`) stops every one of those,
 downloads too, from the moment you turn it on: a write-up or a rewrite being answered by Claude
-Code or Codex is stopped as well. Where something was stopped, Talkies says so, and the list has
+Code or Codex is stopped as well, and a dictation being finished as you press it stays here if it
+hasn't been sent yet. Turning it off waits until that dictation is done. Where something was stopped, Talkies says so, and the list has
 it as stopped. Dictation needs no network and works as before; a dictation that would have been
 rewritten by Claude Code or Codex is pasted as spoken. A `config.toml` that can't be read counts
 as the switch being on.
@@ -1312,13 +1350,20 @@ macOS asks for three permissions, each naming **Talkies**, and a fourth if you u
 | **Calendars** (optional) | naming meetings from Calendar | when you turn on Settings › Calendar with Calendar as the source |
 
 The menu bar menu lists each permission with a check mark; choose a missing one to open the right
-pane of System Settings → Privacy & Security. After granting Input Monitoring or Accessibility,
-run `talkies restart` (or quit and reopen Talkies). `talkies doctor` reports what the running app
-has. **System Audio Recording** is asked for the first time a meeting records what your speakers
-play; Talkies checks for it when a meeting starts and says so if it is missing. Without
+pane of System Settings → Privacy & Security. The talk key starts working a
+couple of seconds after you allow it, with no restart. `talkies doctor` reports what the running
+app has. **System Audio Recording** is asked for the first time a meeting records what your
+speakers play; Talkies checks for it when a meeting starts and says so if it is missing. Without
 **Microphone** a recording doesn't start, and Talkies names the setting to turn on. **Screen
 Recording** is asked only if you turn on **Reads the screen when an app shows no text** (see
 [Screen context](#screen-context)).
+
+From macOS 27.3 the Accessibility permission for apps such as Talkies is under **System & App
+Protection Override**. macOS shows no prompt there: click **+** and pick Talkies, then the choice
+that overrides system protections. With **Choose Apps** instead, macOS hides the talk key from
+Talkies and drops its Command+V, so Talkies treats it as not allowed: your words stay on the
+clipboard and in History, and it says so. This follows what Apple and other apps' developers
+describe; Talkies has not been tried on 27.3.
 
 ### Keys
 
@@ -1345,6 +1390,15 @@ A lone fn press goes to Talkies, not to macOS, so the emoji picker or dictation 
 System Settings → Keyboard → "Press 🌐 key to" does not open while you dictate. If you prefer
 another key, choose **Right Option** or **Right Command** (with double-tap for hands-free) on the
 **Shortcuts** page (or **Settings → Hotkey**) in the Talkies window.
+
+A mouse's back or forward button can talk too: **Settings → Keys → Talk with a mouse button**
+(also on Linux). Hold it, double-click it, or add Space, N or Esc, as with the talk key. The app
+in front doesn't get the click, so a browser stays on its page; on Wayland nothing can keep it
+from the app, and Settings says so.
+
+If you let go of the key while macOS has Talkies' key listener switched off (it does that to a
+slow one), Talkies notices within a second and stops the recording. When it can't tell, the
+recording goes on hands-free and the pill says so; press the key to finish.
 
 ### The menu bar
 
@@ -1439,7 +1493,9 @@ Two things need you once:
   ```
 
   This lets programs you run read all keyboards. Talkies only reads: it watches for the hold
-  key and the keys that go with it, and keeps and logs no other key. Until you join the group,
+  key and the keys that go with it, and keeps and logs no other key. With **Talk with a mouse
+  button** on, it also asks the mice for their two side buttons, and nothing else of theirs.
+  Until you join the group,
   Ctrl+Super+Space starts and stops a dictation.
 
 Talkies finds the app in front through accessibility (AT-SPI) for per-app styles and terminal
@@ -1506,6 +1562,7 @@ Useful defaults:
 | `behavior.hold_key` | `"Control_R"` (Linux), `"Fn"` (macOS) | X11 key name, captured keycode, or key combination for press-and-hold dictation (the same names on Wayland) |
 | `audio.microphone` | `"auto"` | `"auto"` (Automatic, see [Which microphone](#which-microphone)), `"default"` (the system's), or a device as Settings lists it |
 | `behavior.hold_hotkey` | `true` | Listens for the talk key (`xinput` on Xorg, the keyboards' device files on Wayland, the event tap on a Mac, which also hears the Control+Command shortcuts: off turns those off too) |
+| `behavior.talk_button` | `"off"` | A mouse's side button that talks as the hold key does, beside it: `"back"`, `"forward"` or `"off"` (Settings, Keys) |
 | `behavior.note_key` | `"n"` | macOS: held with the talk key, records a voice note; `""` for none |
 | `behavior.spoken_commands` | `true` | "Comma", "full stop", "question mark" and "new line" are written as marks (not in meetings) |
 | `behavior.spoken_code` | `false` | "Snake case user id", "dash dash force" and "src slash index dot ts" are written as `user_id`, `--force` and `src/index.ts` in dictations ([Spoken code](#spoken-code)). The Exact cleanup always does |

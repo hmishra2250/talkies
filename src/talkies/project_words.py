@@ -31,7 +31,7 @@ from .config import Config, save_project_folders, save_project_words_off, state_
 from .platform import IS_MACOS
 from .project_folder import FrontProject, asks_first, capture
 from .project_names import ProjectNames, git_root
-from .project_terms import Project
+from .project_terms import Project, WrittenBefore
 
 LOG = logging.getLogger(__name__)
 
@@ -161,6 +161,21 @@ class ProjectWords:
 
         folders = self._config().project_folders
         return rule_for(root, folders) or rule_for(project_of(root), folders)
+
+    def written_before(self, noted: Any, text: str) -> WrittenBefore | None:
+        """The names a dictation was spelled with, from its row in History (``project_words``), to
+        transcribe it again. None if it was made without a project, or no folder is allowed any
+        more. Which folder they came from isn't noted, so one of several can't be told."""
+
+        rules = self._config().project_folders.values()
+        if not isinstance(noted, list) or not {NAMES, CODE}.intersection(rules):
+            return None
+        pairs = [
+            (pair[0], pair[1])
+            for pair in noted
+            if isinstance(pair, list) and len(pair) == 2 and all(isinstance(w, str) for w in pair)
+        ]
+        return WrittenBefore(tuple(pairs), text)
 
     # ---- asking ----------------------------------------------------------------------------------
 

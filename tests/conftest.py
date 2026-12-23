@@ -11,6 +11,7 @@ from talkies import (
     cli,
     daemon,
     gnome_window,
+    hearing,
     hush,
     injector,
     install,
@@ -86,6 +87,7 @@ def no_real_microphones(monkeypatch):
     system_profiler) in a test: none are connected unless a test says so."""
 
     monkeypatch.setattr(daemon, "input_devices", lambda: [])
+    monkeypatch.setattr(hearing, "input_devices", lambda: [])
 
 
 @pytest.fixture(autouse=True)

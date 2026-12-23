@@ -55,6 +55,14 @@ class CaptureClock:
 
         self._begin(0)
 
+    def restart(self) -> None:
+        """The recorder has been started again on the same file, from its beginning: what was
+        captured before is gone with it."""
+
+        self.stop()
+        self._past, self._heard = 0.0, False
+        self._begin(0)
+
     def resume(self) -> None:
         """Capturing goes on after a pause, at the end of what the file holds."""
 
