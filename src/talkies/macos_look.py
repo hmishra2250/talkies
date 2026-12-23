@@ -151,6 +151,13 @@ def _define() -> Any:
             self.ask("closeLook()")
 
         @objc.python_method
+        def make_way(self) -> None:
+            """Another dictation has begun: with the keys here it would be pasted into the card."""
+
+            if self.visible():
+                self.hide()
+
+        @objc.python_method
         def drop(self) -> None:
             self.web.configuration().userContentController().removeScriptMessageHandlerForName_(
                 self.messages

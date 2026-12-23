@@ -1669,6 +1669,8 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
                 self.tickLivePanel(status)
                 if self.panel is not None or status.get("panel_key"):
                     self.findPanel().refresh(*self.livePanelSource())
+                if self.look is not None and status.get("mode") in {"dictation", "command"}:
+                    self.look.make_way()
                 if self.look is not None or status.get("look"):
                     self.lookPanel().ready(status.get("look"), *self.livePanelSource())
             except Exception:

@@ -110,6 +110,17 @@ def test_it_is_shown_when_its_page_has_the_words(card) -> None:
     assert card.window.up
 
 
+def test_it_goes_when_another_dictation_begins(card) -> None:
+    card.make_way()
+    assert card.did == []
+    card.show(7, BASE, True, KEY)
+    card.webView_didFinishNavigation_(None, None)
+    card.hear({"look": "size", "height": 380})
+    card.did.clear()
+    card.make_way()
+    assert card.did == ["hidden", "closeLook()"]
+
+
 def test_it_goes_before_anything_is_pasted(card) -> None:
     card.show(7, BASE, True, KEY)
     card.webView_didFinishNavigation_(None, None)

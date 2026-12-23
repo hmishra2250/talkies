@@ -4,7 +4,9 @@ No model. A new block begins at a sentence where enough speaks for a new subject
 speaker paused before it, words people change the subject with ("Next thing", "And the tests"), and
 whether what follows shares its words with what came before. What speaks against it: a sentence that
 leans on the last one ("It should", "Because"). ``WEIGHTS`` were set on 40 invented rambles
-(tests/fixtures/rambles, tuned_*.txt) and tried once on 21 others.
+(tests/fixtures/rambles, tuned_*.txt) and tried once on 21 others:
+two of three changes of subject found (0.67), five of six blocks begun at one (0.83). The pauses in
+all of them are drawn, not recorded.
 
 Every word of the text is in one block, in order: a block is a span of the text and nothing else.
 """

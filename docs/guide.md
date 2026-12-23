@@ -361,7 +361,8 @@ blocks: one for each thing, its first words as its title, a few telling words in
 - **Your words.** No model takes part: nothing is rewritten, added or summed up. History keeps the
   whole dictation, whatever you leave out.
 - **Where a block begins.** Where you paused for long, said "next thing" or "another thing", or went
-  on to something else. It isn't always right: J joins two that belong together.
+  on to something else. It isn't always right. On made-up rambles, with made-up pauses, it found
+  two of three changes of subject, and one block in six began where none was: J joins those.
 - **When you changed your mind**, a line says so (“Redis”, then “Postgres”) and leads to the block.
   What to do about it is up to you. It finds the plain cases, not every one.
 - **Where it was pasted already**, Talkies changes the text only where it can check that it is still
