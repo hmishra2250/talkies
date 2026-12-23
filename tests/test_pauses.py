@@ -544,7 +544,7 @@ def test_a_meeting_whose_call_ends_while_paused_is_saved(recording) -> None:
     sense.on = False
     recording.check_meetings()  # gone: noticed
     recording.check_meetings()
-    assert recording.active is None
+    assert recording.active is None and eventually(lambda: recording.idle, 60)
     row = recording.store.search(limit=1)[0]
     assert row["status"] == "saved" and row["duration_seconds"] < 60
     assert len(json.loads(row["metadata_json"])["pauses"]) == 1

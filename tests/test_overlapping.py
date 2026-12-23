@@ -479,6 +479,7 @@ def test_a_time_limit_ends_only_the_recording_that_reached_it(talkies, monkeypat
 
 def test_a_command_that_ends_badly_does_not_keep_talkies_busy(talkies, monkeypatch) -> None:
     talkies.transcriber.go.set()
+    talkies.injector.copy_selection = lambda: "some words"
     assert talkies.handle({"command": "start", "mode": "command"})["ok"]
     monkeypatch.setattr(talkies, "_stop_speakers", lambda _active: 1 / 0)
     assert not talkies.handle(STOP)["ok"]

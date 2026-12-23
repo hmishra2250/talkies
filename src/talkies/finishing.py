@@ -212,9 +212,10 @@ def stop_capture(run: Finish, *, at_once: bool = False) -> Capture | Response:
     service._stop_words(active)  # at once: no words after the key is let go
     if active.hearing is not None:
         active.hearing.stop()  # or the start sound could follow the stop
-    service.speakers.restore()  # the user's audio comes back while Talkies transcribes
-    if service.config.behavior.sound_cues and active.mode != "meeting":
-        service.speakers.play("stop")
+    with contextlib.suppress(RuntimeError):  # no thread to be had: the microphone still goes off
+        service.speakers.restore()  # the user's audio comes back while Talkies transcribes
+        if service.config.behavior.sound_cues and active.mode != "meeting":
+            service.speakers.play("stop")
     # Speaking time: the recording up to now, before the transcription (and whatever
     # follows it) takes its time.
     recorded = active.pauses.finish(active.started_at)
