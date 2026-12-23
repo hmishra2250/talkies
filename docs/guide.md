@@ -910,6 +910,15 @@ System Settings → Keyboard → "Press 🌐 key to" does not open while you dic
 another key, choose **Right Option** or **Right Command** (with double-tap for hands-free) on the
 **Shortcuts** page (or **Settings → Hotkey**) in the Talkies window.
 
+A mouse's back or forward button can talk too: **Settings → Keys → Talk with a mouse button**
+(also on Linux). Hold it, double-click it, or add Space, N or Esc, as with the talk key. The app
+in front doesn't get the click, so a browser stays on its page; on Wayland nothing can keep it
+from the app, and Settings says so.
+
+If you let go of the key while macOS has Talkies' key listener switched off (it does that to a
+slow one), Talkies notices within a second and stops the recording. When it can't tell, the
+recording goes on hands-free and the pill says so; press the key to finish.
+
 ### The menu bar
 
 The icon shows a microphone while idle, a filled red microphone while recording, and a waveform
@@ -1003,7 +1012,9 @@ Two things need you once:
   ```
 
   This lets programs you run read all keyboards. Talkies only reads: it watches for the hold
-  key and the keys that go with it, and keeps and logs no other key. Until you join the group,
+  key and the keys that go with it, and keeps and logs no other key. With **Talk with a mouse
+  button** on, it also asks the mice for their two side buttons, and nothing else of theirs.
+  Until you join the group,
   Ctrl+Super+Space starts and stops a dictation.
 
 Talkies finds the app in front through accessibility (AT-SPI) for per-app styles and terminal
@@ -1065,6 +1076,7 @@ Useful defaults:
 | `behavior.hold_key` | `"Control_R"` (Linux), `"Fn"` (macOS) | X11 key name, captured keycode, or key combination for press-and-hold dictation (the same names on Wayland) |
 | `audio.microphone` | `"auto"` | `"auto"` (Automatic, see [Which microphone](#which-microphone)), `"default"` (the system's), or a device as Settings lists it |
 | `behavior.hold_hotkey` | `true` | Listens for the talk key (`xinput` on Xorg, the keyboards' device files on Wayland, the event tap on a Mac, which also hears the Control+Command shortcuts: off turns those off too) |
+| `behavior.talk_button` | `"off"` | A mouse's side button that talks as the hold key does, beside it: `"back"`, `"forward"` or `"off"` (Settings, Keys) |
 | `behavior.note_key` | `"n"` | macOS: held with the talk key, records a voice note; `""` for none |
 | `behavior.spoken_commands` | `true` | "Comma", "full stop", "question mark" and "new line" are written as marks (not in meetings) |
 | `behavior.restore_clipboard`, `behavior.clipboard_restore_delay_ms` | `true`, `350` | Puts back what was on the clipboard after pasting, after this many milliseconds: every format it held (text with its formatting, an image, files), and not if you copied something else meanwhile. On Linux under Xorg, several formats at once need GTK 4 for the system Python (python3-gi, as Ubuntu has); without it the text alone goes back |

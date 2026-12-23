@@ -69,6 +69,7 @@ const OPTIONS = {
   typing_wpm: ["Your typing speed", "Time saved compares each dictation with typing it at this speed", [[20, "20 wpm"], [30, "30 wpm"], [40, "40 wpm, about average"], [50, "50 wpm"], [60, "60 wpm"], [80, "80 wpm"], [100, "100 wpm"]]],
   max_dictation_minutes: ["Stops a dictation after", "A stuck key can’t record for ever", [[5, "5 minutes"], [10, "10 minutes"], [20, "20 minutes"], [30, "30 minutes"], [60, "1 hour"], [0, "No limit"]]],
   note_key: ["Voice note key", "Held with the talk key, records a voice note", [["", "None"], ..."abcdefghijklmnopqrstuvwxyz".split("").map((k) => [k, k.toUpperCase()])]],
+  talk_button: ["Talk with a mouse button", "Held as the talk key is; both work", [["off", "None"], ["back", "Back button"], ["forward", "Forward button"]]],
   dictation_audio_retention_days: ["Keeps it for", "Older dictation audio is deleted; the text stays", [[1, "1 day"], [7, "1 week"], [14, "2 weeks"], [30, "1 month"], [90, "3 months"], [365, "1 year"], [0, "Always"]]],
   meeting_detection: ["When a call starts", "Zoom, Teams, FaceTime, Meet and other calls using the microphone", [["notify", "Offer to record it"], ["calendar", "Record it if it’s in my calendar"], ["zoom_meet", "Record Zoom and Google Meet, ask for others"], ["auto", "Record all detected calls"], ["off", "Do nothing"]]],
   speaker_separation: ["How voices are told apart", "Automatic uses Nemotron once it’s downloaded", [["auto", "Automatic"], ["nemotron", "Nemotron"], ["classic", "Classic (pyannote)"]]],
@@ -104,6 +105,7 @@ function optionRows(options, keys, offered = {}) {
     .map((key) => {
       let [label, detail, choices] = OPTIONS[key];
       if (mac() && MAC_OPTION_DETAILS[key]) detail = MAC_OPTION_DETAILS[key];
+      if (key === "talk_button" && S.hotkey?.talk_button_reaches_apps) detail += ". The app in front gets the click too: a browser also goes back or forward";
       if (here(key) && Array.isArray(choices)) choices = choices.filter(([v]) => here(key).includes(v));
       const value = options[key];
       let control;

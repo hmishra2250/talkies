@@ -361,6 +361,12 @@ class ShortcutMachine:
         if self._active is not None:
             self._spent = True
 
+    def forget_keys(self) -> None:
+        """Nothing is held any more, as far as anyone can tell."""
+        self._down.clear()
+        self._active = None
+        self._started = self._spent = False
+
     def feed(self, event: KeyEvent) -> list[HotkeyAction]:
         actions = self.tick(event.when)
         tokens = {event.key}
@@ -819,15 +825,15 @@ class HotkeyListener:
         recording now, with every word so far. Hands-free ones go on, as they would anyway."""
 
         with self._lock:
-            held = self.shortcuts.recording and self.shortcuts.active_name
-            if held:
-                self.shortcuts.cancel()
-                return [HotkeyAction(f"transform_stop:{held}", when)]
-            speaking = self.machine.recording and not self.machine.locked
-            if speaking:
+            actions = []
+            if self.shortcuts.recording:
+                actions.append(HotkeyAction(f"transform_stop:{self.shortcuts.active_name}", when))
+            if self.machine.recording and not self.machine.locked:
+                actions.append(HotkeyAction("stop", when))
                 self.machine.reset()
+            self.shortcuts.forget_keys()
             self.machine.forget_keys()
-        return [HotkeyAction("stop", when)] if speaking else []
+        return actions
 
     def _tell(self, trouble: str) -> None:
         """Let the user know once that the keys aren't heard; "" when they are again."""
@@ -1091,7 +1097,15 @@ class HotkeyListener:
 
 
 class XInputHotkeyListener(HotkeyListener):
-    """Listen to X11 key events from xinput and call back with hotkey actions."""
+    """Listen to X11 key events from xinput and call back with hotkey actions.
+
+    xinput is started again if it ends by itself. The X server is asked beside it (x11_keys.py)
+    whether a held key is still down, and for the mouse button that talks.
+    """
+
+    RETRY_SECONDS = (2.0, 30.0)  # before xinput is started again: the first wait, the longest
+    # xinput lists the devices before it finds that another program has the keyboard, and ends.
+    SETTLED_SECONDS = 0.3
 
     def __init__(
         self,
@@ -1112,20 +1126,44 @@ class XInputHotkeyListener(HotkeyListener):
         )
         self.xinput_command = xinput_command
         self._process: subprocess.Popen[bytes] | None = None
+        self._hearing = False
+        self._server: Any = None  # x11_keys.XKeys, on the listener's thread
+        self._taken = ""  # the mouse button Talkies has asked the X server for
+
+    @property
+    def running(self) -> bool:
+        return super().running and self._hearing
 
     def _interrupt(self) -> None:
         if self._process and self._process.poll() is None:
             self._process.terminate()
 
     def run_forever(self) -> None:
-        # xinput's errors go to a file, read if it stops: a pipe nobody reads could fill.
-        with tempfile.TemporaryFile() as errors:
-            self._listen(errors)
+        wait, longest = self.RETRY_SECONDS
+        while not self._stop.is_set():
+            began = time.monotonic()
+            # xinput's errors go to a file, read if it stops: a pipe nobody reads could fill.
+            with tempfile.TemporaryFile() as errors:
+                again = self._listen(errors)
+            self._hearing = False
+            if not again or self._stop.is_set():
+                return
+            self._emit(self._deaf(time.monotonic()))
+            if time.monotonic() - began > longest:
+                wait = self.RETRY_SECONDS[0]  # it had been working
+            self._stop.wait(wait)
+            wait = min(wait * 2, longest)
 
-    def _listen(self, errors: Any) -> None:
+    def _listen(self, errors: Any) -> bool:
+        """Until told to stop, or xinput ends. Whether it is worth starting again."""
+
+        from .held_keys import HoldWatch
+        from .x11_keys import XKeys
+
         keymap = resolve_keymap()
         with self._lock:
             self._keymap = keymap
+            self._pressed.clear()
         if not _binding_found_in_keymap(self.hold_key, keymap):
             LOG.warning("Hold key %s was not found in the X11 keymap", self.hold_key)
         try:
@@ -1137,38 +1175,97 @@ class XInputHotkeyListener(HotkeyListener):
             )
         except FileNotFoundError:
             LOG.warning("xinput is not installed; hold hotkey listener is disabled")
-            return
+            return False
         if self._process.stdout is None:
-            return
+            return False
+        self._server = XKeys.open()
+        watch = HoldWatch(self._server.down) if self._server else None
+        self._taken = ""
+        selector = selectors.DefaultSelector()
         try:
             parser = XInputEventParser(keymap=keymap, include_unknown=True)
-            selector = selectors.DefaultSelector()
             selector.register(self._process.stdout, selectors.EVENT_READ)
+            if self._server:
+                selector.register(self._server, selectors.EVENT_READ)
             pending = b""
+            spoke: float | None = None  # when xinput first wrote anything
             while not self._stop.is_set() and self._process.poll() is None:
+                if spoke is not None and time.monotonic() - spoke >= self.SETTLED_SECONDS:
+                    self._now_hearing()
+                self._take_button()
                 for key, _mask in selector.select(timeout=self._until_tick()):
+                    if key.fileobj is self._server:
+                        continue
                     chunk = os.read(key.fd, 65536)
                     if not chunk:
                         break
+                    if spoke is None:
+                        spoke = time.monotonic()
                     pending += chunk
                     while b"\n" in pending:
                         line, pending = pending.split(b"\n", 1)
                         event = parser.feed_line(line.decode("utf-8", errors="replace"))
                         if event:
+                            self._now_hearing()
                             self._handle_event(event)
+                if self._server:
+                    self._hear_button()
+                    self._release_unheard(watch)
                 self._tick()
         finally:
             selector.close()
+            if self._server:
+                self._server.close()
+                self._server = None
             if self._process.poll() is None:
                 self._process.terminate()
             code = self._process.wait(timeout=1)
             if not self._stop.is_set():
-                self._log_stopped(code, errors)
+                self._tell(self._log_stopped(code, errors))
+        return True
 
-    @staticmethod
-    def _log_stopped(code: int | None, errors: Any) -> None:
-        """xinput stopped by itself: the keys no longer work, so say why. BadAccess is another
-        program already listening to the whole screen (often another Talkies)."""
+    def _now_hearing(self) -> None:
+        if not self._hearing:
+            self._hearing = True
+            self._tell("")
+
+    def _take_button(self) -> None:
+        """Ask the X server for the mouse button that talks, once, when the setting changes."""
+
+        from .x11_keys import BUTTON_NUMBERS
+
+        wanted = self.machine.talk_button or ""
+        if wanted == self._taken or not self._server:
+            return
+        self._taken = wanted
+        if not self._server.take_button(BUTTON_NUMBERS.get(wanted, 0)):
+            self._tell("Another program has the mouse button you chose to talk with")
+
+    def _hear_button(self) -> None:
+        for kind, _number in self._server.button_moves():
+            if self._taken:
+                self._handle_event(KeyEvent(kind, self._taken, time.monotonic()))
+
+    def _release_unheard(self, watch: Any) -> None:
+        """Let go of the keys the X server says are up, though xinput never said so (an app that
+        grabs the keyboard hides their release)."""
+
+        with self._lock:
+            heeded = self.machine.recording or self.machine.waiting or self.shortcuts.active
+            held = {
+                event.keycode: event
+                for event in self._pressed.values()
+                if heeded and event.keycode is not None and event.key != self._taken
+            }
+        for keycode in watch.look(held):
+            LOG.info("A key was let go without xinput hearing of it: released now")
+            key = held[keycode].key
+            self._handle_event(KeyEvent(KEY_RELEASE, key, time.monotonic(), keycode))
+
+    def _log_stopped(self, code: int | None, errors: Any) -> str:
+        """xinput stopped by itself: the keys no longer work, so say why, once for as long as it
+        stays so. BadAccess is another program already listening to the whole screen (often
+        another Talkies)."""
 
         errors.seek(0)
         said = errors.read().decode("utf-8", errors="replace").strip().splitlines()
@@ -1179,9 +1276,12 @@ class XInputHotkeyListener(HotkeyListener):
             if any("BadAccess" in line for line in said)
             else ""
         )
-        LOG.warning(
-            "The talk key and shortcuts stopped working: xinput ended (%s).%s", reason, hint
-        )
+        words = hint.strip() or f"X11's key listener stopped ({reason}). Talkies is trying again."
+        if words != self._told:
+            LOG.warning(
+                "The talk key and shortcuts stopped working: xinput ended (%s).%s", reason, hint
+            )
+        return words
 
 
 def resolve_keymap() -> dict[int, tuple[str, ...]]:

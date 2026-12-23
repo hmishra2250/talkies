@@ -6753,6 +6753,8 @@ class TalkiesService:
             return {"ok": True, "key": key, "value": value, "pending": self.active is not None}
         if key == "clipboard_restore_delay_ms":
             self.injector.restore_delay_ms = value
+        if key == "talk_button" and self.hotkeys:
+            self.hotkeys.set_talk_button(value)
         if key == "dictation_audio_retention_days":
             self._last_audio_prune = float("-inf")  # the service's loop prunes in a moment
         if key == "meeting_detection" and value != "auto":
@@ -7023,6 +7025,7 @@ class TalkiesService:
             return {
                 "binding": self.config.behavior.hold_key,
                 "note_key": self.config.behavior.note_key,
+                "talk_button_reaches_apps": bool(listener and listener.talk_button_reaches_apps),
                 "available": running,
                 "presets": [
                     {"binding": binding, "label": label}
@@ -7039,6 +7042,7 @@ class TalkiesService:
             "binding": self.config.behavior.hold_key,
             "available": bool(listener and listener.running),
             "session": wayland.session_type(),
+            "talk_button_reaches_apps": bool(listener and listener.talk_button_reaches_apps),
             "recommendation": recommendation or "Capture your Copilot key",
             "recommendation_reason": (
                 "The X11 key map cannot confirm a physical key. Select Capture key press, then "
@@ -7821,13 +7825,20 @@ class Daemon:
                 LOG.warning("Missing macOS permissions: %s", ", ".join(missing))
             listener.append(
                 MacHotkeyListener(
-                    callback, hold_key=behavior.hold_key, note_key=behavior.note_key or None
+                    callback,
+                    hold_key=behavior.hold_key,
+                    note_key=behavior.note_key or None,
+                    talk_button=behavior.talk_button,
                 )
             )
             return listener[0]
         session = wayland.session_type()
         if session == wayland.X11:
-            listener.append(XInputHotkeyListener(callback, hold_key=behavior.hold_key))
+            listener.append(
+                XInputHotkeyListener(
+                    callback, hold_key=behavior.hold_key, talk_button=behavior.talk_button
+                )
+            )
             return listener[0]
         if session == wayland.WAYLAND:
             from .evdev_keys import EvdevHotkeyListener, readable_keyboards
@@ -7836,7 +7847,11 @@ class Daemon:
                 # The GNOME toggle shortcut (talkies toggle) still works meanwhile.
                 LOG.warning("Hold key off on Wayland: %s", wayland.hold_key_advice())
                 return None
-            listener.append(EvdevHotkeyListener(callback, hold_key=behavior.hold_key))
+            listener.append(
+                EvdevHotkeyListener(
+                    callback, hold_key=behavior.hold_key, talk_button=behavior.talk_button
+                )
+            )
             return listener[0]
         return None
 

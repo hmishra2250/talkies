@@ -1221,6 +1221,7 @@ def test_the_key_listener_says_why_when_xinput_stops(tmp_path: Path, caplog) -> 
     script.chmod(0o755)
     listener = hotkeys.XInputHotkeyListener(lambda _a: None, hold_key="Alt_R",
                                             xinput_command=(str(script),))  # fmt: skip
+    listener.trouble = lambda _words: listener.stop()  # else it would try again
     with caplog.at_level("WARNING"):
         listener.run_forever()
     said = " ".join(record.getMessage() for record in caplog.records)

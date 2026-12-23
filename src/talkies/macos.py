@@ -595,7 +595,14 @@ class MacHotkeyListener(HotkeyListener):
     def _after_gap(self) -> None:
         """The tap was off for a moment, and whatever moved then went unheard."""
 
-        if self._watch is None or not (held := self._held()):
+        if self._watch is None or self._keys is None:
+            return
+        held = self._held()
+        for code in self._down_modifiers - held:  # nothing hangs on these: just keep them true
+            if self._keys.down(code) is False:
+                self._down_modifiers.discard(code)
+                self._queue(KEY_RELEASE, code)
+        if not held:
             return
         gone, unsure = self._watch.after_gap(held)
         self._let_go(gone)

@@ -111,6 +111,7 @@ class FakeInjector:
 
 class FakeHotkeys:
     running = True
+    talk_button_reaches_apps = False
 
     def __init__(self) -> None:
         self.hold_key = "Control_R"
@@ -706,7 +707,7 @@ def test_hotkey_start_reports_whether_the_key_is_locked(monkeypatch) -> None:
     requests: list[dict[str, object]] = []
 
     class Listener:
-        def __init__(self, callback, *, hold_key: str) -> None:
+        def __init__(self, callback, *, hold_key: str, talk_button: str) -> None:
             self.callback = callback
             self.machine = SimpleNamespace(locked=True)
 
@@ -2846,7 +2847,9 @@ def test_the_mac_note_key_reaches_the_daemon_as_a_note(monkeypatch) -> None:
     made: dict[str, object] = {}
 
     class Listener:
-        def __init__(self, callback, *, hold_key: str, note_key: str | None) -> None:
+        def __init__(
+            self, callback, *, hold_key: str, note_key: str | None, talk_button: str
+        ) -> None:
             self.callback = callback
             made["note_key"] = note_key
             self.machine = SimpleNamespace(locked=True)
