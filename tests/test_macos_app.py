@@ -425,6 +425,29 @@ def test_a_paused_recording_in_the_menu(mode) -> None:
     assert shown(away=1200.0)[0].elapsed == "10:00"
 
 
+def test_a_hands_free_dictation_can_be_paused_from_the_menu() -> None:
+    status = {
+        **{"ok": True, "state": "recording", "mode": "dictation", "hands_free": True},
+        **{"started_at": "2026-12-05T10:00:00+00:00", "permissions": GRANTED},
+        **{"can_pause": True, "pause_key": "p"},
+    }
+
+    def items(**changes):
+        state = macos_app.menu_state({**status, **changes}, microphone="granted")
+        found = macos_app.menu_items(state, {**status, **changes}, microphone="granted")
+        return state, {item.title: item for item in found}
+
+    pause = items()[1]["Pause Recording"]
+    assert (pause.key, pause.modifiers, pause.enabled) == ("p", "ctrl+cmd", True)
+    state, paused = items(paused=True, recorded=42.0)
+    assert state.title == "Dictation paused" and state.elapsed == "0:42"
+    assert "Your words are kept" in state.tooltip
+    assert paused["Resume Recording"].action == "togglePause:"
+    assert paused["Stop and Paste"].enabled
+    held = items(hands_free=False, can_pause=False)[1]  # letting go of the key ends it
+    assert "Pause Recording" not in held
+
+
 def test_the_live_panel_item_is_checked_while_the_panel_is_open() -> None:
     status = {"ok": True, "state": "idle", "permissions": GRANTED}
     state = macos_app.menu_state(status, microphone="granted")

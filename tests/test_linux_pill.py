@@ -65,8 +65,8 @@ def test_a_recording_that_can_be_paused_has_a_button_for_it_before_stop() -> Non
     assert laid.width <= lp.MAX_WIDTH
 
     paused = layout({"kind": "paused", "message": "Paused", "detail": "3:06", "side": "resume"})
-    assert "bars" not in names(paused)  # nothing is heard: no level
-    assert names(paused)[-2:] == ["side", "stop"] and paused.quiet == "3:06"
+    assert names(paused) == ["bars", "label", "quiet", "side", "stop"]  # the bars lie flat
+    assert len(set(lp.BAR_FLAT)) == 1 and paused.quiet == "3:06"
     content = pill_content({"kind": "paused", "detail": "3:06", "side": "resume"})
     assert (content.side, content.side_name, content.action) == ("resume", "Resume", "stop")
 
@@ -238,3 +238,19 @@ def test_a_held_dictation_shows_why_and_two_buttons_that_dont_overlap() -> None:
 def test_only_a_held_pill_has_a_second_button() -> None:
     content = pill_content({"kind": "done", "action": "undo_paste", "second_action": "paste_back"})
     assert content.second == "" and content.action == "undo_paste"
+
+
+def test_a_paused_dictation_offers_to_go_on_and_to_finish() -> None:
+    state = {
+        **{"kind": "paused", "message": "Paused", "detail": "0:42"},
+        **{"action": "resume", "second_action": "stop"},
+    }
+    laid = layout(state)
+    assert names(laid) == ["bars", "label", "quiet", "chip", "second"]
+    content = pill_content(state)
+    assert (content.control_text, content.second_text) == ("Go on", "Finish")
+    assert (content.action, content.second) == ("resume", "stop")
+    # The reminder is a sentence, and all of it is there.
+    long = layout({**state, "message": "Still paused. Your words are safe."})
+    assert long.label == "Still paused. Your words are safe." and long.quiet == "0:42"
+    assert long.width <= lp.HELD_MAX_WIDTH

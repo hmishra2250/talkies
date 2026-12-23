@@ -1054,9 +1054,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     subparsers.add_parser("stop", help="stop, transcribe, and deliver the active recording")
     subparsers.add_parser(
-        "pause", help="pause the meeting or voice note being recorded: nothing is captured"
+        "pause",
+        help="pause the meeting, voice note or hands-free dictation being recorded: nothing is "
+        "captured",
     )
-    subparsers.add_parser("resume", help="go on recording the paused meeting or voice note")
+    subparsers.add_parser("resume", help="go on recording what was paused")
     context = subparsers.add_parser(
         "context",
         help="the meeting so far, for an AI assistant: paste, copy or print it",

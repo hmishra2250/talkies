@@ -261,7 +261,8 @@ Short versions here; the full reference is [docs/guide.md](docs/guide.md).
 | **fn+Space** | Double-tap the key | Hands-free; press the key to finish |
 | **Esc** while recording | `talkies cancel` | Cancel: nothing pasted, kept in History |
 | `talkies undo` | `talkies undo` | Paste the most recent cancelled dictation |
-| **Control+Command+V** | | Paste the last transcript again |
+| **Control+Command+P** | | Pause a hands-free dictation, voice note or meeting; again to go on |
+| **Control+Command+V** | | Paste the last transcript again; keep Control and Command down and tap **V** for the ones before it |
 | **Control+Command+C** | | Copy the last transcript |
 | | **Ctrl+Super+Space** | Fallback toggle: press, speak, press again |
 
@@ -457,7 +458,7 @@ conversation with that assistant. Setup: [docs/mcp.md](docs/mcp.md).
 talkies toggle          # fallback start/stop dictation toggle
 talkies start | stop    # start dictation; stop, transcribe, and paste
 talkies cancel          # stop without pasting; keep the transcript in history
-talkies pause | resume  # pause a meeting or voice note, and go on
+talkies pause | resume  # pause a meeting, voice note or hands-free dictation, and go on
 talkies mode NAME       # dictate next in a mode, such as Exact (no name lists them)
 talkies undo            # paste the most recent cancelled dictation
 talkies note            # start/stop a voice note

@@ -160,6 +160,10 @@ under the pointer.
   `checkmark.circle.fill` (aqua, for Pasted, Saved and Transcribed), `xmark.circle.fill` (muted,
   Cancelled), `exclamationmark.triangle.fill` (coral, failures), `mic.slash.fill` (muted, no
   speech). The waveform is an activity indicator, not a meter.
+- **At rest**: a paused recording has flat grey bars that don't move, "Paused 0:42", Go on (with
+  its key) and Finish. Nothing on it is the live colour, as the microphone is closed.
+- **Stepping back** (⌃⌘ held, V tapped again): a card 420 wide in the pill's place, always the same
+  size: two lines of what was said, "Slack, 18:46 · 2 of 9" under them, and how to paste or leave.
 - **Contract**: unchanged. `run_overlay(state_queue, action_queue)`, states from
   `overlay._normalise_state` (status, message, detail, show_cancel, auto_hide_ms), and `"cancel"`
   on the action queue. The Cancel button accepts the first mouse click, so it works without
@@ -228,18 +232,27 @@ Menu structure and copy (sentence case in descriptions, title case for menu comm
 expects):
 
 ```
-Ready to Dictate                              (disabled; or "Listening… 0:12", "Transcribing…")
-  Hold fn to dictate, fn + Space for hands-free   (disabled hint, secondary colour)
+Talkies is ready                              (disabled; or "Transcribing…". While recording a line
+                                               to open: "● Recording Weekly sync  24:10", with
+                                               Stop, Pause and Cancel in its submenu)
+Hold fn to dictate, fn + Space for hands-free (disabled hint; only at rest)
+Last: “Hi Maya, here’s the draft for…”  ⌃⌘V   (pastes it; copies it where nothing takes text)
+Next: Design review in 11 min             ›   (within the hour; Join and Record in its submenu
+                                               when the event has a call link)
 ─────────────
-Start Dictation                               (while recording: "Stop and Paste" / "Stop and Save")
-Cancel Recording                              (only while recording; shows "esc" as a hint)
+Start Dictation
 Record Voice Note                             (toggles to "Stop Voice Note")
 Record Meeting                                (toggles to "Stop Meeting Recording")
 ─────────────
-Paste Last Transcript              ⌃⌘V        (hint only; the global shortcut does the work)
+Paste Last Meeting                 ⌃⌘M
+Ask About Last Meeting                    ›
+─────────────
 Copy Last Transcript               ⌃⌘C
+Recent                                    ›   (nine more, with the app and time under each)
+Transform Selection                       ›
 ─────────────
 Open Talkies…                       ⌘,
+Show Live Panel                    ⌃⌘L
 Shortcuts…                                    (opens the window at #shortcuts)
 ─────────────
 Permissions                                   (section header; shown only if one is missing,
@@ -250,6 +263,11 @@ Permissions                                   (section header; shown only if one
 Open at Login                         ✓
 Quit Talkies                       ⌘Q
 ```
+
+Texts and titles are cut after a word at about 30 characters. A private one is "Private dictation", and
+with **Hide my words in the menu** on, each is "42 words": the words then never reach the menu
+(`menu_rows.py`). The service gives the rows only to a menu that asks, and the menu draws its last
+answer, so it opens at once.
 
 The last error goes in the header row's tooltip and a single "Last Error: …" row. Don't stack
 multiple error rows.

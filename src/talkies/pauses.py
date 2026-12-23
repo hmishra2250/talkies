@@ -1,10 +1,10 @@
-"""Pausing a meeting or voice note, and going on with it.
+"""Pausing a meeting, a voice note or a hands-free dictation, and going on with it.
 
 Paused, nothing is captured: the recorder lets go of the microphone and of the call's sound
 (audio.AudioRecorder.pause), and the file stops growing. The next part goes on at the end of the
 same file (wavparts.py), so a line's time is still its place in the recording. What the file
 can't say is how long the user was away; that is kept here, and shown between the two lines
-the pause falls between.
+the pause falls between. A dictation is one text: its parts are joined into it (seams.py).
 """
 
 from __future__ import annotations
@@ -21,10 +21,11 @@ from .wavparts import JOIN_SECONDS
 
 LOG = logging.getLogger(__name__)
 
-# A dictation is over in seconds, and its key is held: only what is recorded hands-free for
-# minutes can be paused.
+# These, and a dictation recorded hands-free. One whose key is held is over in seconds, and
+# letting go of the key ends it.
 PAUSABLE = ("meeting", "note")
 REMIND_SECONDS = 300.0  # paused this long, the user is told once that nothing is recorded
+STILL_PAUSED = "Still paused. Your words are safe."  # a dictation's reminder, on the pill
 
 
 @dataclass(slots=True)
@@ -160,6 +161,36 @@ def _field(line: Any, name: str) -> Any:
     return line[name] if isinstance(line, dict) else getattr(line, name)
 
 
+def can_pause(active: Any) -> bool:
+    """Whether this recording can be paused, or gone on with. Takes no lock: the Mac's event tap
+    asks, to know whose the pause key is."""
+
+    if active is None or active.pauses.over:
+        return False
+    return active.mode in PAUSABLE or active.mode == "dictation" and active.hands_free
+
+
+def is_paused(active: Any) -> bool:
+    return active is not None and active.pauses.since is not None
+
+
+def pill(active: Any, clock: str, key: str = "") -> dict[str, Any]:
+    """What the pill shows while ``active`` is paused at ``clock``. A dictation's buttons are
+    words: there is a sentence to go on with, and what ends it also pastes it. ``key``: the pause
+    key as it is written (⌃⌘P), "" without one."""
+
+    if active.mode != "dictation":
+        return {"kind": "paused", "message": "Paused", "detail": clock, "side": "resume"}
+    return {
+        "kind": "paused",
+        "message": STILL_PAUSED if active.pauses.reminded else "Paused",
+        "detail": clock,
+        "action": "resume",
+        "second_action": "stop",
+        "key": key,
+    }
+
+
 # ---- the service's part ----------------------------------------------------------------------
 #
 # Neither waits for the service's operation lock: a History entry being transcribed again holds
@@ -217,6 +248,18 @@ def resume(
     return service.status()
 
 
+def toggle(
+    service: Any,
+    publish: Callable[[dict[str, Any]], None],
+    notify: Callable[..., None],
+) -> dict[str, Any]:
+    """The pause key: pause, or go on with what is paused."""
+
+    if is_paused(_pausable(service)):
+        return resume(service, publish, notify)
+    return pause(service, publish)
+
+
 def _stop_capturing(service: Any, active: Any) -> float:
     """Let go of the microphone and the call's sound: the seconds recorded so far."""
 
@@ -241,8 +284,10 @@ def _pausable(service: Any) -> Any:
     active = service.active
     if active is None:  # what was stopped before it may still be transcribed: no matter
         raise ValueError("Nothing is being recorded")
-    if active.mode not in PAUSABLE:
-        raise ValueError("Only a meeting or a voice note can be paused")
+    if active.mode == "dictation" and not active.hands_free:
+        raise ValueError("Letting go of the key ends this dictation. Pause one that is hands-free")
+    if active.mode not in PAUSABLE and active.mode != "dictation":
+        raise ValueError("Only a meeting, a voice note or a dictation can be paused")
     return active
 
 
@@ -292,9 +337,15 @@ def _capture_again(service: Any, active: Any, notify: Callable[..., None]) -> st
         return DEFAULT_MICROPHONE
 
 
-def remind(active: Any, now: float, notify: Callable[..., None]) -> None:
+def remind(
+    active: Any,
+    now: float,
+    notify: Callable[..., None],
+    show: Callable[[], None] = lambda: None,
+) -> None:
     """Say once that a recording is still paused: a call can go on unrecorded for an hour
-    because someone forgot. The service calls it about once a second while it is paused."""
+    because someone forgot. The service calls it about once a second while it is paused.
+    ``show`` puts the pill up again, which says so for a dictation: that one is waiting on it."""
 
     pauses = active.pauses
     if pauses.since is None or pauses.reminded:
@@ -303,6 +354,9 @@ def remind(active: Any, now: float, notify: Callable[..., None]) -> None:
     if away < REMIND_SECONDS:
         return
     pauses.reminded = True
+    if active.mode == "dictation":
+        show()
+        return
     what = "voice note" if active.mode == "note" else "meeting"
     notify(
         f"Your {what} is still paused",

@@ -324,8 +324,9 @@ class TranscriptStore:
             if version < SCHEMA_VERSION:
                 connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
-    def _connect(self) -> sqlite3.Connection:
-        waits = self._waits if self._not_clearing.is_set() else CLEARING_SECONDS
+    def _connect(self, waits: float | None = None) -> sqlite3.Connection:
+        if waits is None:
+            waits = self._waits if self._not_clearing.is_set() else CLEARING_SECONDS
         connection = sqlite3.connect(self.database, timeout=waits)
         # What is deleted, or replaced by a correction, is written over in the file. SQLite would
         # only let go of it: words, names and notes could be read there until something else
@@ -1116,6 +1117,26 @@ class TranscriptStore:
                    ORDER BY id DESC LIMIT 1"""
             ).fetchone()
         return dict(row) if row else None
+
+    def recent_dictations(
+        self, since: datetime, limit: int, *, waits: float | None = None
+    ) -> list[dict[str, object]]:
+        """The last ``limit`` non-empty dictations made in Talkies since then, newest first,
+        cancelled or not; the last one always, however old it is (``last_dictation``). ``waits``:
+        seconds for another's change to end, for who can't wait as long as the others."""
+
+        with self._connect(waits) as connection:
+            connection.row_factory = sqlite3.Row
+            rows = connection.execute(
+                """SELECT * FROM transcripts
+                   WHERE mode = 'dictation' AND trim(coalesce(text, '')) != ''
+                     AND NOT (json_valid(metadata_json)
+                              AND json_extract(metadata_json, '$.source') IS NOT NULL)
+                   ORDER BY id DESC LIMIT ?""",
+                (max(1, limit),),
+            ).fetchall()
+        then = [datetime.fromisoformat(str(row["created_at"])).astimezone() for row in rows]
+        return [dict(row) for at, row in enumerate(rows) if not at or then[at] >= since]
 
     def get(self, transcript_id: int) -> dict[str, object] | None:
         with self._connect() as connection:

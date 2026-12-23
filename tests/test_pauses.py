@@ -22,7 +22,9 @@ from talkies.capture import wav_header
 from talkies.config import AudioConfig
 from talkies.live import LiveTranscript, Segment, copy_text, format_segments
 from talkies.meetings import MeetingWatcher
+from talkies.overlay import pill_content
 from talkies.pauses import Pauses
+from talkies.seams import after_pauses, joined
 from talkies.store import _wav_seconds
 from talkies.wavparts import JOIN_SECONDS
 
@@ -273,21 +275,145 @@ def test_a_meeting_is_paused_and_goes_on(recording) -> None:
     assert note.index("[Recording paused for 5 minutes]") < note.index("Them: hello")
 
 
-def test_a_voice_note_can_be_paused_and_a_dictation_cannot(tmp_path, monkeypatch) -> None:
+def test_a_voice_note_can_be_paused_and_a_dictation_with_its_key_held_cannot(
+    tmp_path, monkeypatch
+) -> None:
     monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
     instance = service(tmp_path, monkeypatch)
     instance.recorder = PartRecorder()
     assert "Nothing is being recorded" in instance.handle({"command": "pause"})["error"]
     instance.handle({"command": "start", "mode": "dictation"})
     assert instance._recording_state()["side"] == ""
+    assert not pauses.can_pause(instance.active)
     refused = instance.handle({"command": "pause"})
-    assert not refused["ok"] and "Only a meeting" in refused["error"]
+    assert not refused["ok"] and "Letting go of the key" in refused["error"]
     assert not instance.recorder.paused  # it is still listening
     instance.handle({"command": "stop"})
     instance.handle({"command": "start", "mode": "note"})
     assert instance.handle({"command": "pause"})["paused"]
     assert instance.handle({"command": "cancel"})["ok"]  # and can be given up while paused
     assert instance.active is None and not instance.recorder.paused
+
+
+# ---- a dictation ---------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def dictation(tmp_path, monkeypatch):
+    """A hands-free dictation under way, with what the pill was sent and the user was told."""
+
+    pills: list[dict] = []
+    monkeypatch.setattr("talkies.daemon.publish", pills.append)
+    instance = service(tmp_path, monkeypatch)
+    instance.told = []
+    monkeypatch.setattr("talkies.daemon.notify", lambda *said, **_: instance.told.append(said))
+    instance.recorder = PartRecorder()
+    instance.pills = pills
+    started = instance.handle({"command": "start", "mode": "dictation", "hands_free": True})
+    assert started["ok"], started
+    return instance
+
+
+def test_a_hands_free_dictation_pauses_with_the_microphone_closed_and_goes_on(dictation) -> None:
+    assert dictation._recording_state()["side"] == "pause"
+    assert dictation.handle({"command": "toggle_pause", "source": "hotkey"})["paused"]
+    assert dictation.recorder.paused and dictation.recorder.process is None  # really closed
+    pill = pill_content(dictation.pills[-1])
+    assert (pill.shape, pill.text, pill.detail) == ("resting", "Paused", "0:00")
+    assert (pill.control_text, pill.action) == ("Go on", "resume")
+    assert (pill.second_text, pill.second) == ("Finish", "stop")
+    assert not pill.live  # nothing moves
+
+    parts = len(dictation.recorder.opened)
+    assert dictation.handle({"command": "toggle_pause", "source": "hotkey"})["paused"] is False
+    assert len(dictation.recorder.opened) == parts + 1
+    done = dictation.handle({"command": "stop"})
+    assert done["ok"], done
+    assert dictation.injector.value == "hello\nworld"  # one text, pasted once
+    [row] = dictation.store.search(limit=5)
+    assert len(json.loads(row["metadata_json"])["pauses"]) == 1
+
+
+def test_a_paused_dictation_can_be_finished_without_going_on(dictation) -> None:
+    dictation.handle({"command": "pause"})
+    done = dictation.handle({"command": "stop"})
+    assert done["ok"], done
+    assert dictation.injector.value == "hello\nworld"
+    assert not dictation.recorder.paused
+
+
+def test_a_dictation_left_paused_says_that_its_words_are_safe_and_keeps_them(dictation) -> None:
+    dictation.handle({"command": "pause"})
+    since = dictation.active.pauses.since.timestamp()
+    dictation.pills.clear()
+    dictation.check_recording(now=since + 299)
+    assert dictation.pills == []
+    dictation.check_recording(now=since + 301)
+    dictation.check_recording(now=since + 3600)  # past any time limit, and still there
+    [said] = dictation.pills
+    assert said["message"] == "Still paused. Your words are safe."
+    assert (said["action"], said["second_action"]) == ("resume", "stop")
+    assert dictation.active is not None and dictation.recorder.paused
+    dictation.handle({"command": "resume"})
+    dictation.handle({"command": "pause"})
+    assert dictation._recording_state()["message"] == "Paused"  # the next pause starts anew
+
+
+@pytest.mark.parametrize(
+    ("went_on", "seconds"), [(False, 2 + JOIN_SECONDS), (True, 2 + JOIN_SECONDS + 2)]
+)
+def test_a_dictation_cut_off_while_paused_or_after_it_is_kept(dictation, went_on, seconds) -> None:
+    dictation.handle({"command": "pause"})
+    if went_on:
+        dictation.handle({"command": "resume"})
+    path = dictation.active.path
+    # The service is gone; the next one finds the file as the recorder left it, to transcribe.
+    [key] = dictation.store.recover_orphaned_audio(path.parent)
+    row = dictation.store.get(key)
+    assert (row["mode"], row["status"]) == ("dictation", "failed")
+    assert row["duration_seconds"] == pytest.approx(seconds, abs=0.01)
+
+
+def _parts(*texts: str, at: float = 10.0) -> list[Segment]:
+    first, second = texts
+    after = at + JOIN_SECONDS
+    return [Segment(0, at, first), Segment(after, after + 5, second)]
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "said"),
+    [
+        # A sentence left in the middle goes on.
+        ("I think we should", "Move it to Friday.", "I think we should move it to Friday."),
+        ("Ask Sam about the.", "The new plan.", "Ask Sam about the the new plan."),
+        ("We need more time because.", "It rained.", "We need more time because it rained."),
+        ("First the budget,", "Then the rest.", "First the budget, then the rest."),
+        # One that was finished stays so, and so does the next.
+        ("That is all.", "Then we left.", "That is all. Then we left."),
+        ("Is that all?", "Yes.", "Is that all? Yes."),
+        # A name keeps its capital, the user's own words too, and so does "I".
+        ("I talked to", "Priya about it.", "I talked to Priya about it."),
+        ("I opened", "Linear again.", "I opened Linear again."),
+        ("I said that", "I would.", "I said that I would."),
+        ("We use the", "API there.", "We use the API there."),
+        # The model went on by itself.
+        ("We moved it.", "because Sam is away.", "We moved it because Sam is away."),
+    ],
+)
+def test_the_parts_of_a_paused_dictation_read_as_one(first, second, said) -> None:
+    segments = _parts(first, second)
+    texts = after_pauses(segments, [{"at": 10.0, "seconds": 60}], ["Linear"])
+    assert joined(texts, [1], ["Linear"]) == said
+
+
+def test_only_the_place_of_the_pause_is_changed() -> None:
+    whole = [Segment(0, 14, "I went to the shop"), Segment(14, 20, "Then home.")]
+    gaps = [{"at": 10.0, "seconds": 60}]  # inside the first: it was transcribed in one go
+    assert after_pauses(whole, gaps) == ["I went to the shop", "Then home."]
+    two = [Segment(0, 4, "I went to"), Segment(4, 9, "The shop"), Segment(11, 12, "Then home.")]
+    assert after_pauses(two, gaps) == ["I went to", "The shop", "then home."]
+    for nothing in (None, [], [{"at": 0.0}], [{"at": 50.0}]):
+        assert after_pauses(two, nothing) == [segment.text for segment in two]
 
 
 def test_the_microphone_is_off_and_says_so_though_the_file_could_not_be_finished(

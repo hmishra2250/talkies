@@ -258,6 +258,9 @@ class BehaviorConfig:
     # On a Mac, this key pressed with the hold key held records a voice note (Fn+N), and again
     # saves it. Empty turns the chord off. Linux has a desktop shortcut instead (Ctrl+Super+N).
     note_key: str = "n"
+    # On a Mac, Control and Command with this key pause what is being recorded without a key held,
+    # and go on with it. Empty for none.
+    pause_key: str = "p"
     # A mouse's side button that talks as the hold key does, beside it: "back", "forward" or
     # "off" (hotkeys.TALK_BUTTONS). The app in front doesn't get the click, except on Wayland.
     talk_button: str = "off"
@@ -309,6 +312,8 @@ class BehaviorConfig:
     # reading through MCP, no calendar address, no download, no link opened. Every process reads
     # it from config.toml as something is about to leave (outbound.never).
     never_send: bool = False
+    # The menu bar's menu says how many words were said, not which (menu_rows.py).
+    hide_words_in_menu: bool = False
     # How long a line stays in the record of what left this computer (ledger.py), in days from
     # when it was last added to. 0: always. The record holds no words, and lines that went by
     # themselves would weaken what it is for, so that is how Talkies comes.
@@ -374,6 +379,7 @@ SWITCHES = (
     "check_for_updates",
     "mcp_ask_by_voice",
     "never_send",
+    "hide_words_in_menu",
 )
 # behavior.other_sound's values: leave it, turn it down, mute it, pause players and mute the rest.
 OTHER_SOUND = ("leave", "lower", "mute", "pause")
@@ -418,6 +424,7 @@ TEXTS: dict[str, int] = {
     "edit_provider_model": 200,
     "shadow_model": 500,
     "note_key": 1,
+    "pause_key": 1,
     "initial_prompt": 1000,
     "default_mode": 40,
 }
@@ -698,6 +705,8 @@ hold_key = "{DEFAULT_HOLD_KEY}"
 hold_hotkey = true
 # On a Mac, the hold key and this key record a voice note, and again save it ("" for none).
 note_key = "n"
+# On a Mac, Control + Command + this key pauses a recording, and goes on with it ("" for none).
+pause_key = "p"
 # A mouse's side button that talks as the hold key does: "back", "forward" or "off".
 talk_button = "off"
 # Seconds a rewrite by app (below) may take before the dictation is pasted as spoken.
@@ -721,6 +730,9 @@ check_for_updates = false
 # or Codex, no send to Slack, Notion or a webhook, no assistant reading through MCP, no calendar
 # address, no download. What has left is listed in the window under "What left this computer".
 never_send = false
+# The menu bar's menu shows how your last dictations begin, to paste one again. True: it says how
+# many words each has instead, for a screen that others see.
+hide_words_in_menu = false
 # Days a line stays in that list; 0 keeps them all. The list says since when it counts.
 left_retention_days = 0
 # How much dictations are cleaned up: "none", "light", "standard", "polished" or "custom".

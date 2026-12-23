@@ -567,3 +567,59 @@ def test_the_note_key_follows_the_setting() -> None:
         assert listener.machine.note_key is None
         listener._on_event(macos._FLAGS_CHANGED, FN, FN_FLAG, False)
         assert listener._on_event(macos._KEY_DOWN, N_KEY, FN_FLAG, False) is False
+
+
+P_KEY = 35
+
+
+def test_control_command_p_pauses_only_what_can_be_paused() -> None:
+    actions: list[str] = []
+    listener = macos.MacHotkeyListener(actions.append)
+    # Nothing to pause: the app in front has the key.
+    assert listener._on_event(macos._KEY_DOWN, P_KEY, CONTROL_COMMAND, False) is False
+    listener._on_event(macos._KEY_UP, P_KEY, 0, False)
+    listener.pausable = lambda: True
+    for _ in range(2):  # pause, then go on
+        assert listener._on_event(macos._KEY_DOWN, P_KEY, CONTROL_COMMAND, False) is True
+        assert listener._on_event(macos._KEY_DOWN, P_KEY, CONTROL_COMMAND, True) is True
+        assert listener._on_event(macos._KEY_UP, P_KEY, 0, False) is True
+    assert listener._on_event(macos._KEY_DOWN, P_KEY, 0x100000, False) is False  # ⌘P prints
+    drain_all(listener)
+    assert actions == ["toggle_pause", "toggle_pause"]
+
+
+def test_the_pause_key_follows_the_setting() -> None:
+    actions: list[str] = []
+    listener = macos.MacHotkeyListener(actions.append)
+    listener.pausable = lambda: True
+    listener.set_pause_key("j")
+    assert listener._on_event(macos._KEY_DOWN, P_KEY, CONTROL_COMMAND, False) is False
+    assert listener._on_event(macos._KEY_DOWN, 38, CONTROL_COMMAND, False) is True
+    drain_all(listener)
+    assert actions == ["toggle_pause"]
+    listener.set_pause_key(None)
+    listener._on_event(macos._KEY_UP, 38, 0, False)
+    assert listener._on_event(macos._KEY_DOWN, 38, CONTROL_COMMAND, False) is False
+
+
+def test_escape_is_the_apps_while_a_recording_is_paused(monkeypatch) -> None:
+    actions: list[str] = []
+    listener = macos.MacHotkeyListener(actions.append)
+    clock = iter([1.0, 1.05, 1.1, 1.2, 1.3, 5.0, 5.1, 6.0, 6.1, 7.0, 7.1])
+    monkeypatch.setattr(macos.time, "monotonic", lambda: next(clock))
+    listener._on_event(macos._FLAGS_CHANGED, FN, FN_FLAG, False)
+    listener._on_event(macos._KEY_DOWN, SPACE, FN_FLAG, False)
+    listener._on_event(macos._KEY_UP, SPACE, FN_FLAG, False)
+    listener._on_event(macos._FLAGS_CHANGED, FN, 0, False)
+    drain_all(listener)
+    assert actions == ["start"] and listener.recording
+    paused = [True]
+    listener.resting = lambda: paused[0]
+    assert listener._on_event(macos._KEY_DOWN, ESCAPE, 0, False) is False
+    listener._on_event(macos._KEY_UP, ESCAPE, 0, False)
+    drain_all(listener)
+    assert actions == ["start"] and listener.recording  # what was said is still there
+    paused[0] = False
+    assert listener._on_event(macos._KEY_DOWN, ESCAPE, 0, False) is True
+    drain_all(listener)
+    assert actions == ["start", "cancel"]

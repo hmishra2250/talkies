@@ -51,6 +51,7 @@ BAR_GAP = 2
 BARS_W = BARS * BAR_W + (BARS - 1) * BAR_GAP  # 23
 BAR_MAX_H = 14
 BAR_MIN_H = 4
+BAR_FLAT = (6, 6, 6, 6, 6)  # paused: all alike
 BAR_STILL = (4, 10, 14, 10, 4)  # the drawing's bars: shown when no level is heard
 DOT = 5
 DOT_GAP = 4
@@ -91,6 +92,7 @@ QUIET = rgba("#F4F2EE", 0.75)
 DOTS_COLOUR = rgba("#F4F2EE", 0.6)
 MIC = rgba("#9DDDDD")
 BARS_COLOUR = rgba("#85CED1")  # Aqua Splash
+REST = rgba("#98A3A5")  # the bars of a paused recording
 OK = rgba("#7FD6AA")
 CORAL = rgba("#E0574A")
 CONTROL = rgba("#7F7F7F", 0.25)  # the stop button and chips
@@ -174,12 +176,14 @@ def pill_layout(
     narrowest the words so far may be: the pill grows while they come, it doesn't twitch."""
 
     chip_text = content.control_text if content.control == "chip" else ""
-    held = content.shape == "held"
+    held = content.shape == "held" or bool(content.second)  # nothing of it is dropped to fit
 
     def parts(detail: bool, label_width: int | None = None) -> list[tuple[str, int]]:
         found: list[tuple[str, int]] = []
         if content.shape == "listening":
             found += [("mic", GLYPH), ("bars", BARS_W)]
+        elif content.shape == "resting":
+            found.append(("bars", BARS_W))
         elif content.shape == "working":
             found.append(("dots", DOTS_W))
         elif content.shape in {"pasted", "copied", "check"}:
@@ -206,7 +210,7 @@ def pill_layout(
     def row(found: list[tuple[str, int]]) -> Any:
         return pill_row(
             [width for _, width in found],
-            tight_end=content.control == "stop",
+            tight_end=content.control == "stop" or bool(content.second),
             pad=PAD,
             gap=GAP,
             min_width=MIN_WIDTH,

@@ -31,6 +31,7 @@ from .hotkeys import (
 from .mac_keys import can_post_keys as can_post_keys
 from .mac_keys import permission_state as permission_state
 from .mac_keys import request_permission as request_permission
+from .stepback import FORWARD, PASTE_LAST, Chord
 
 LOG = logging.getLogger(__name__)
 
@@ -41,6 +42,7 @@ DEFAULT_MAC_HOLD_KEY = "Fn"
 DEFAULT_MAC_LOCK_KEY = "space"
 DEFAULT_MAC_CANCEL_KEY = "Escape"
 DEFAULT_MAC_NOTE_KEY = "n"
+DEFAULT_MAC_PAUSE_KEY = "p"  # with Control and Command
 
 # macOS virtual keycodes (Carbon kVK_*) mapped to X11-style names, so bindings keep the same
 # vocabulary and validation on both platforms. Unlisted keys are reported as keycode:N.
@@ -170,6 +172,7 @@ _CONTROL_FLAG = 0x00040000  # kCGEventFlagMaskControl
 _OPTION_FLAG = 0x00080000  # kCGEventFlagMaskAlternate
 _COMMAND_FLAG = 0x00100000  # kCGEventFlagMaskCommand
 _SHORTCUT_FLAGS = _SHIFT_FLAG | _CONTROL_FLAG | _OPTION_FLAG | _COMMAND_FLAG
+_FORWARD_FLAGS = _SHIFT_FLAG | _CONTROL_FLAG | _COMMAND_FLAG
 
 # Control+Command+key shortcuts (either side's Control and Command) that the tap swallows and
 # turns into daemon commands, by the letter the key types in the layout in use.
@@ -249,6 +252,7 @@ _MODIFIER_GENERIC_FLAGS = {
     62: _CONTROL_FLAG,
     63: 0x00800000,
 }
+_SHORTCUT_KEYCODES = {code for code, flag in _MODIFIER_GENERIC_FLAGS.items() if flag != 0x00800000}
 
 
 def _key_keycode(name: str) -> int | None:
@@ -290,6 +294,7 @@ class MacHotkeyListener(HotkeyListener):
         lock_key: str | None = DEFAULT_MAC_LOCK_KEY,
         cancel_key: str | None = DEFAULT_MAC_CANCEL_KEY,
         note_key: str | None = DEFAULT_MAC_NOTE_KEY,
+        pause_key: str | None = DEFAULT_MAC_PAUSE_KEY,
         shortcuts: dict[str, str] | None = None,
         talk_button: str | None = None,
     ) -> None:
@@ -329,6 +334,8 @@ class MacHotkeyListener(HotkeyListener):
         self._lock_keycode = _key_keycode(lock_key) if lock_key else None
         self._cancel_keycode = _key_keycode(cancel_key) if cancel_key else None
         self._note_keycode = note_keycode
+        self._chord = Chord()  # the paste-last shortcut, held: stepping back (stepback.py)
+        self._pause_letter = pause_key  # with Control and Command, while something can be paused
         self._shortcuts = dict(MAC_COMMAND_SHORTCUTS if shortcuts is None else shortcuts)
         # Transforms' shortcuts: keycode -> the modifier flags it is one with (swallowed, so
         # the app in front never sees them).
@@ -395,6 +402,16 @@ class MacHotkeyListener(HotkeyListener):
             self.machine.note_key = key or None
             self._note_keycode = keycode
 
+    def set_pause_key(self, key: str | None) -> None:
+        """The letter that pauses, or goes on, with Control and Command; None: none."""
+
+        self._pause_letter = key
+
+    def _deaf(self, when: float) -> list[HotkeyAction]:
+        # An earlier dictation shown for as long as the keys are down: nobody will hear them go up.
+        left = self._chord.leave()
+        return [*super()._deaf(when), *([HotkeyAction(left, when)] if left else [])]
+
     def _interrupt(self) -> None:
         if self._tap_run_loop is not None:
             import Quartz
@@ -449,6 +466,8 @@ class MacHotkeyListener(HotkeyListener):
             # Fn's twin Globe key event: hidden with fn, never queued (fn itself drives
             # dictation through its flags-changed events).
             return self._swallows_fn()
+        if self._chord.down and not flags & _SHORTCUT_FLAGS:
+            self._command(self._chord.let_go())  # and now what is pasted is ⌘V, nothing else
         if event_type in (_KEY_DOWN, _KEY_UP) and keycode in self._swallowed:
             # A swallowed key stays swallowed through its auto-repeats and its key-up, even
             # when the hold key or modifiers were released first.
@@ -459,6 +478,12 @@ class MacHotkeyListener(HotkeyListener):
             return True
         if event_type == _KEY_DOWN:
             if self._capture_state != "waiting":
+                if keycode == self._cancel_keycode and self._chord.down:
+                    self._command(self._chord.leave())
+                    self._swallowed[keycode] = False
+                    return True
+                if keycode == self._cancel_keycode and self.recording and self.resting():
+                    return False  # paused, the user is busy in the app: Esc is its own
                 if not autorepeat and keycode == self._cancel_keycode and self.recording:
                     # Like Wispr Flow: Esc during dictation cancels it and is not passed on,
                     # so it cannot also close a dialog or clear a field in the target app.
@@ -500,7 +525,9 @@ class MacHotkeyListener(HotkeyListener):
                 if command is not None:
                     self._swallowed[keycode] = False
                     if not autorepeat:
-                        self._events.put(command)
+                        if command in {PASTE_LAST, FORWARD}:
+                            command = self._chord.press(forward=command == FORWARD)
+                        self._command(command)
                     return True
                 chord = keycode in {self._lock_keycode, self._note_keycode}
                 if not autorepeat and chord and self._hold_is_down(flags):
@@ -530,6 +557,10 @@ class MacHotkeyListener(HotkeyListener):
             return False
         self._queue(kind, keycode)
         return False
+
+    def _command(self, command: str) -> None:
+        if command:
+            self._events.put(command)
 
     def _swallows_fn(self) -> bool:
         return self._capture_state != "waiting" and bool(
@@ -612,7 +643,7 @@ class MacHotkeyListener(HotkeyListener):
             if (code := _token_keycode(token)) is not None
         }
         held.update(code for code, queued in self._swallowed.items() if queued)
-        if self.shortcuts.active:
+        if self.shortcuts.active or self._chord.down:
             held.update(self._down_modifiers)
         if self._button_held:
             held.add(_BUTTON_CODE + _BUTTON_NUMBERS[self._button_held])
@@ -634,12 +665,17 @@ class MacHotkeyListener(HotkeyListener):
             self._down_modifiers.discard(code)
             self._swallowed.pop(code, None)
             self._queue(KEY_RELEASE, code)
+        if codes and not self._down_modifiers & _SHORTCUT_KEYCODES:
+            self._command(self._chord.let_go())
 
     def _after_gap(self) -> None:
         """The tap was off for a moment, and whatever moved then went unheard."""
 
         if self._watch is None or self._keys is None:
             return
+        if self._chord.down and not any(self._keys.down(code) for code in _SHORTCUT_KEYCODES):
+            # Let go in that moment, or nobody can say: nothing is pasted that wasn't seen chosen.
+            self._command(self._chord.leave())
         held = self._held()
         for code in self._down_modifiers - held:  # nothing hangs on these: just keep them true
             if self._keys.down(code) is False:
@@ -683,11 +719,20 @@ class MacHotkeyListener(HotkeyListener):
             self._queue(KEY_PRESS, code)
 
     def _shortcut_command(self, keycode: int, flags: int) -> str | None:
+        """The command a key with ⌃⌘ is for, or None when the key is the app's. With Shift too,
+        only what steps forward again, once the shortcut is held (stepback.Chord)."""
+
+        if self._chord.down and flags & _SHORTCUT_FLAGS == _FORWARD_FLAGS:
+            letter = keylayout.current.letter(keycode) or ""
+            return FORWARD if self._shortcuts.get(letter) == PASTE_LAST else None
         if flags & _SHORTCUT_FLAGS != _CONTROL_FLAG | _COMMAND_FLAG:
             return None
         # Read again for the next press: the layout may have been switched since the last one.
         keylayout.current.prepare()
-        return self._shortcuts.get(keylayout.current.letter(keycode) or "")
+        letter = keylayout.current.letter(keycode) or ""
+        if letter and letter == self._pause_letter:
+            return "toggle_pause" if self.pausable() else None
+        return self._shortcuts.get(letter)
 
     # ---- the tap itself ------------------------------------------------------------
 

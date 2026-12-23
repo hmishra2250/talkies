@@ -338,6 +338,21 @@ These are off until you turn them on:
 In a terminal, line breaks go in as spaces unless Claude Code or Codex is what runs there: a shell
 takes a line break for Return.
 
+### Pausing a dictation
+
+Recording hands-free, you can stop to think. The pause button on the pill, **⌃⌘P** on a Mac,
+**Pause Recording** in the menu or `talkies pause` closes the microphone: the system's own
+microphone light goes out. The pill says Paused, with the time recorded, **Go on** and **Finish**.
+Go on with the same key or button and speak once the pill shows the bars again; Finish, or the talk
+key, pastes all of it as one text. A sentence you stopped in the middle of goes on without a full
+stop or a capital where you paused. While it is paused, Esc belongs to the app you are in.
+
+Nothing said is thrown away. After five minutes the pill says "Still paused. Your words are safe.",
+and it stays so for as long as you like; if Talkies quits meanwhile, the recording is in History
+when it starts again. The time limit for dictations counts only the time recorded. Dictating with
+the key held there is no pause: letting go ends it. Another letter for the key, or none, is chosen
+in Settings, Keys (`behavior.pause_key`). The same key pauses a voice note or a meeting.
+
 ### Which microphone
 
 Settings › Speech › Microphone lists the microphones connected, best for dictation first, and offers
@@ -809,7 +824,7 @@ pasted, Talkies says the result may have gone elsewhere, and leaves it on the cl
 
 A shortcut is one key with at least one modifier (Control, Alt/Option, Shift, Super/Command), or a
 function key alone (F1–F24). Settings' **Detect keys…** records one; you can also type it. The
-talk key, and on the Mac ⌃⌘V, ⌃⌘C and ⌃⌘M, can't be used, nor can one transform's shortcut be
+talk key, and on the Mac ⌃⌘V, ⌃⌘C, ⌃⌘M and ⌃⌘P, can't be used, nor can one transform's shortcut be
 another's. On the Mac, Talkies keeps a transform's keys from the app in front. On Linux (Xorg,
 or Wayland through the keyboards' device files, as for the talk key), Talkies listens to the
 keyboard alongside the app in front, which also sees the keys: choose a combination it doesn't
@@ -1802,7 +1817,9 @@ The defaults match Wispr Flow:
 | **fn+Space** | Hands-free: keep talking without holding anything; press **fn** to finish |
 | **Esc** while recording | Cancel: nothing is pasted, the transcript is kept in history |
 | **fn+N** | Record a voice note: it is never pasted, and is saved under Voice notes; press **fn** (or **fn+N**) to save it |
-| **Control+Command+V** | Paste the last transcript again |
+| **Control+Command+P** while recording hands-free, a voice note or a meeting | Pause: the microphone is closed; again to go on |
+| **Control+Command+V** | Paste the last transcript again, once you let go |
+| **Control+Command+V**, then **V** again with Control and Command still down | Step back through the last nine dictations of the day; **Shift+V** comes forward, letting go pastes the one shown, **Esc** leaves |
 | **Control+Command+C** | Copy the last transcript |
 | **Control+Command+M** | Paste the meeting so far |
 | A transform's shortcut | Tap with text selected: rewrite it. Hold: dictate, then rewrite (see [Transforms](#transforms)) |
@@ -1830,10 +1847,21 @@ recording goes on hands-free and the pill says so; press the key to finish.
 ### The menu bar
 
 The icon shows a microphone while idle, a filled red microphone while recording, and a waveform
-while transcribing. The menu has **Start Dictation** (or **Stop and Paste**), **Record Voice
-Note**, **Record Meeting** (named after a call Talkies noticed, such as **Record Zoom Meeting**),
-**Cancel Recording**, **Paste Meeting So Far** (⌃⌘M), **Ask About This Meeting** (Claude or
-ChatGPT, with a request), **Paste Last Transcript** (⌃⌘V), **Copy Last Transcript** (⌃⌘C),
+while transcribing. The menu begins with what goes on:
+
+- **● Recording Weekly sync 24:10** while something is recorded, with stop, pause and cancel in its
+  submenu.
+- **Last: “Hi Maya, here’s the draft for…”** (⌃⌘V) pastes your last dictation again, or copies it
+  when the app in front has nowhere to paste. **Recent** has nine more.
+- **Next: Design review in 11 min**, with **Join and Record** when the event has a call link, if
+  **Settings › Calendar › Names meetings from your calendar** is on.
+
+A private one never shows its words. When others see your screen, turn on **Settings → Privacy →
+Hide my words in the menu**: it then says how many words each has.
+
+Below them are **Start Dictation**, **Record Voice Note**, **Record Meeting** (named after a call
+Talkies noticed, such as **Record Zoom Meeting**), **Paste Meeting So Far** (⌃⌘M), **Ask About This Meeting** (Claude or
+ChatGPT, with a request), **Copy Last Transcript** (⌃⌘C),
 **Transform Selection** (each transform; **Cancel Editing** while one works), **Open Talkies…** (the window: history, meetings, corrections, dictionary, hotkey settings), **Show Live Panel** (⌃⌘L, from any app: the live transcript and the meeting's chat in a small
 window that floats over the call, where macOS allows it over a full-screen Zoom; its Copy takes
 the meeting so far or its last 5 minutes, and each line and answer has its own; checked while
@@ -1995,6 +2023,7 @@ Useful defaults:
 | `behavior.hold_hotkey` | `true` | Listens for the talk key (`xinput` on Xorg, the keyboards' device files on Wayland, the event tap on a Mac, which also hears the Control+Command shortcuts: off turns those off too) |
 | `behavior.talk_button` | `"off"` | A mouse's side button that talks as the hold key does, beside it: `"back"`, `"forward"` or `"off"` (Settings, Keys) |
 | `behavior.note_key` | `"n"` | macOS: held with the talk key, records a voice note; `""` for none |
+| `behavior.pause_key` | `"p"` | macOS: with Control and Command, pauses a hands-free dictation, a voice note or a meeting, and goes on with it; `""` for none |
 | `behavior.spoken_commands` | `true` | "Comma", "full stop", "question mark" and "new line" are written as marks (not in meetings) |
 | `behavior.spoken_code` | `false` | "Snake case user id", "dash dash force" and "src slash index dot ts" are written as `user_id`, `--force` and `src/index.ts` in dictations ([Spoken code](#spoken-code)). The Exact cleanup always does |
 | `behavior.spoken_numbers` | `true` | "Port eighty eighty" is written as port 8080 in dictations: versions, ports, line and issue numbers, model names and sizes ([Spoken code](#spoken-code)) |
@@ -2049,6 +2078,7 @@ Useful defaults:
 | `behavior.edit_provider_model` | `""` | The Claude Code or Codex model for editing; empty uses the CLI's default |
 | `behavior.check_edits` | `true` | Paste your own words when a model's edit answers you, does what you said, or loses or changes a fact. See [Kept your words](#kept-your-words) |
 | `behavior.cloud_edit_timeout_seconds` | `30.0` | How long Claude Code or Codex may take to rewrite a dictation before it is pasted as spoken |
+| `behavior.hide_words_in_menu` | `false` | The menu bar's menu says how many words each of your last dictations has, not how it begins |
 | `behavior.never_send` | `false` | Nothing leaves this computer, whatever else is chosen: see [What left this computer](#what-left-this-computer) |
 | `behavior.left_retention_days` | `0` | Days a line stays in the record of what left, from when it was last added to; `0` keeps them all |
 | `behavior.shadow_provider` | `""` | Shadow cleanup: off (`""`), `"editor"`, `"local"`, `"claude"` or `"codex"`. See [Shadow cleanup](#shadow-cleanup) |
@@ -2171,7 +2201,7 @@ talkies cancel          # stop without pasting; keep the transcript in history
 talkies undo            # paste the most recent cancelled dictation
 talkies note            # start/stop a voice note; save Markdown + audio (Ctrl+Super+N on GNOME)
 talkies meeting         # start/stop mic + default speaker capture
-talkies pause           # pause a meeting or voice note: nothing is captured
+talkies pause           # pause a meeting, voice note or hands-free dictation: nothing is captured
 talkies resume          # go on recording it
 talkies context         # paste the meeting so far into the focused app (--copy, --print)
 talkies ask claude      # open Claude (or chatgpt) with the meeting and a request (--preset)

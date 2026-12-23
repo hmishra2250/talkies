@@ -53,7 +53,7 @@ from AppKit import (
     NSWindowStyleMaskNonactivatingPanel,
     NSWorkspace,
 )
-from Foundation import NSObject
+from Foundation import NSAttributedString, NSMutableAttributedString, NSObject
 
 from . import macos_fonts
 from .overlay import (
@@ -77,6 +77,7 @@ from .overlay import (
     spot_origin,
 )
 from .question_card import card_content
+from .stepback import card as recall_content
 
 # ---- tokens (docs/design-system/v2/index.html, .gp) -------------------------------------------
 
@@ -86,6 +87,7 @@ PALETTE: dict[str, dict[str, Any]] = {
         "ink": "#132224",
         "mic": "#0F7377",
         "bars": "#0F7377",
+        "rest": "#6B7678",  # the bars of a paused recording
         "ok": "#21704C",
         "fill_top": ("#FCFCFA", 0.82),
         "fill_bottom": ("#F4F5F3", 0.74),
@@ -100,6 +102,7 @@ PALETTE: dict[str, dict[str, Any]] = {
         "ink": "#F4F2EE",
         "mic": "#9DDDDD",
         "bars": "#85CED1",
+        "rest": "#98A3A5",
         "ok": "#7FD6AA",
         "fill_top": ("#3A4446", 0.62),
         "fill_bottom": ("#283032", 0.56),
@@ -129,6 +132,7 @@ BAR_GAP = 2.0
 BARS_W = BARS * BAR_W + (BARS - 1) * BAR_GAP  # 18
 BAR_MAX_H = 12.0
 BAR_MIN_H = 2.0
+BAR_FLAT = 5.0  # paused: all alike
 BAR_STILL = (4, 9, 12, 8, 4)  # the drawing's bars, also shown with Reduce Motion
 DOTS = 3
 DOT = 4.0
@@ -400,6 +404,12 @@ class _Bars:
 
     def still(self) -> None:
         self.levels = [h / BAR_MAX_H for h in BAR_STILL]
+        self.set_heights(self.levels)
+
+    def flat(self) -> None:
+        """Paused: nothing is heard, and nothing moves."""
+
+        self.levels = [BAR_FLAT / BAR_MAX_H] * BARS
         self.set_heights(self.levels)
 
     def tick(self, level: float | None) -> None:
@@ -726,7 +736,7 @@ class OverlayController:
         self.chip.layer().setBackgroundColor_(_cg(CONTROL_FILL))
         self.second.layer().setBackgroundColor_(_cg(CONTROL_FILL))
         Quartz.CATransaction.commit()
-        self.bars.set_colour(_cg(tokens["bars"]))
+        self._colour_bars()
         self.mic.setImage_(_symbol(("mic",), 10.5, _colour(tokens["mic"])))
         self.label.setTextColor_(_colour(tokens["ink"]))
         self.chip_label.setTextColor_(_colour(tokens["ink"]))
@@ -734,6 +744,30 @@ class OverlayController:
         self.quiet.setTextColor_(_colour(tokens["ink"], QUIET_ALPHA))
         if self.content is not None:
             self._apply_glyph(self.content)
+            self._write_chip(self.content)
+
+    def _write_chip(self, content: PillContent) -> None:
+        """The first chip's word, and its shortcut after it, quieter."""
+
+        word = content.control_text if content.control == "chip" else ""
+        if not (word and content.control_key):
+            self.chip_label.setStringValue_(word)
+            return
+        ink = self.tokens["ink"]
+        both = NSMutableAttributedString.alloc().init()
+        for text, font, alpha in (
+            (word + " ", self.font, 1.0),
+            (content.control_key, self.quiet_font, QUIET_ALPHA),
+        ):
+            look = {"NSFont": font, "NSColor": _colour(ink, alpha)}
+            both.appendAttributedString_(
+                NSAttributedString.alloc().initWithString_attributes_(text, look)
+            )
+        self.chip_label.setAttributedStringValue_(both)
+
+    def _colour_bars(self) -> None:
+        resting = self.content is not None and self.content.shape == "resting"
+        self.bars.set_colour(_cg(self.tokens["rest" if resting else "bars"]))
 
     def _apply_glyph(self, content: PillContent) -> None:
         tokens = self.tokens
@@ -815,9 +849,12 @@ class OverlayController:
         self.label.setLineBreakMode_(3 if content.partial else 4)  # TruncatingHead / Tail
         self.label.setStringValue_(content.text)
         self.quiet.setStringValue_(self._quiet_text(content))
-        self.chip_label.setStringValue_(content.control_text if content.control == "chip" else "")
+        self._write_chip(content)
+        self._colour_bars()
         if content.live:
             self.bars.still()
+        elif content.shape == "resting":
+            self.bars.flat()
         self.second_label.setStringValue_(content.second_text)
         self.second_target.pending = content.second
         self.second_button.setToolTip_(content.second_text or None)
@@ -848,6 +885,8 @@ class OverlayController:
         parts: list[tuple[NSView, float]] = []
         if content.shape == "listening":
             parts += [(self.mic, GLYPH), (self.bars_view, BARS_W)]
+        elif content.shape == "resting":
+            parts.append((self.bars_view, BARS_W))
         elif content.shape == "working":
             parts.append((self.dots_view, DOTS_W))
         elif content.shape in {"pasted", "copied", "check"}:
@@ -877,11 +916,12 @@ class OverlayController:
         content = self.content
         if content is None:
             return
-        tight = content.control == "stop"
+        # What ends a pill in a button is concentric with the pill's own end.
+        tight = content.control == "stop" or bool(content.second)
         limit = content.max_width
         parts = self._row(content, detail=True)
         row = pill_row([w for _, w in parts], tight_end=tight)
-        if row.width > limit and content.detail and not content.clock and content.shape != "held":
+        if row.width > limit and content.detail and not content.clock and not content.second:
             parts = self._row(content, detail=False)  # the detail goes first
             row = pill_row([w for _, w in parts], tight_end=tight)
         if row.width > limit and any(view is self.label for view, _ in parts):
@@ -1342,22 +1382,28 @@ def run_overlay(state_queue: Any, action_queue: Any) -> None:
     app = NSApplication.sharedApplication()
     app.setActivationPolicy_(NSApplicationActivationPolicyAccessory)
     controller = OverlayController(action_queue)
-    card: list[Any] = []  # a coding agent's question, made for the first one
+    # In the pill's place, each made for the first one: a coding agent's question, and an earlier
+    # dictation stepped back to.
+    cards: dict[str, Any] = {}
 
     def show(state: dict[str, Any]) -> None:
-        question = card_content(state)
-        if question is None:
-            if card:
-                card[0].hide()
+        content = card_content(state) or recall_content(state)
+        wanted = state["kind"] if content is not None else ""
+        for kind, card in cards.items():
+            if kind != wanted:
+                card.hide()
+        if content is None:
             controller.show(state)
             return
-        if not card:
-            from .macos_question import QuestionCard
-
-            card.append(QuestionCard(action_queue))
+        if wanted not in cards:
+            if wanted == "question":
+                from .macos_question import QuestionCard as Card
+            else:
+                from .macos_recall import RecallCard as Card
+            cards[wanted] = Card(action_queue)
         controller.hide()
-        card[0].show(question)
-        controller._announce(question.spoken)
+        cards[wanted].show(content)
+        controller._announce(content.spoken)
 
     def poll(_timer) -> None:
         while True:

@@ -78,7 +78,7 @@ const PANE_GROUPS = {
     ];
   },
   rewriting: (c) => [editGroup(c.settings), styleGroup(c.settings), rewriteGroup(c.settings), transformsGroup(c.settings)],
-  keys: (c) => [["", [...talkKeyRows(c.service), ...c.sw("keys"), ...c.opt(...(mac() ? ["note_key", "talk_button"] : ["talk_button"]))]]],
+  keys: (c) => [["", [...talkKeyRows(c.service), ...c.sw("keys"), ...c.opt(...(mac() ? ["note_key", "pause_key", "talk_button"] : ["talk_button"]))]]],
   meetings: (c) => [
     ["", [...c.opt("meeting_detection"), ...calendarDetectionNote(c.settings, c.options), ...c.opt("always_record"), ...c.sw("calls"), ...recentCallRows(c.settings)]],
     ["Transcript", [...meetingModelRows(S.speech, c.service), ...c.sw("transcript")]],

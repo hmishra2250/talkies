@@ -35,6 +35,8 @@ const SETTING_WORDS = {
   spoken_commands: "punctuation comma full stop period new line",
   spoken_code: "camel snake case programming developer",
   spoken_numbers: "digits port version developer",
+  hide_words_in_menu: "menu bar privacy screen sharing hidden recent",
+  pause_key: "hold break stop hotkey",
   latin_hindi: "hinglish roman script devanagari transliterate",
   file_mentions: "at file path claude code cursor",
   learn_from_edits: "correction dictionary vocabulary words",
