@@ -17,10 +17,11 @@ said, so whoever searches looks for the words first, and for the day when nobody
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 
 from .fold import fold
+from .terms import stem
 
 # A quoted phrase or a run without spaces, either with a minus or a filter's name before it.
 _PIECE = re.compile(
@@ -99,6 +100,20 @@ def looking(typed: str, *, today: date | None = None) -> Looking:
         since=since,
         until=until,
     )
+
+
+def other_forms(looked: Looking) -> Looking | None:
+    """The same search for other forms of its words: "pricing" finds the call about the price.
+    None where none of them has another. A phrase in quotes is meant as it is written."""
+
+    def begins(word: str) -> str:
+        start = stem(fold(word)) if word.isascii() and word.isalpha() and len(word) > 4 else ""
+        return start if len(start) > 3 and fold(word).startswith(start) else word
+
+    words = tuple(begins(word) for word in looked.words)
+    if all(fold(a) == fold(b) for a, b in zip(words, looked.words, strict=True)):
+        return None
+    return replace(looked, words=words)
 
 
 def day_or_month(said: str, today: date) -> tuple[date, date] | None:

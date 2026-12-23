@@ -48,7 +48,7 @@ function updateHistory() {
   draw(
     list,
     above +
-    (found && S.hist.total ? `<p class="count" role="status">${fmt(S.hist.total)} ${plural(S.hist.total, "result")}${readAsDay()}</p>` : "") +
+    (found && S.hist.total ? `<p class="count" role="status">${fmt(S.hist.total)} ${plural(S.hist.total, "result")}${readAsDay()}${S.hist.forms ? " with other forms of what you typed" : ""}</p>` : "") +
     groups
       .map(
         ([label, items], i) =>

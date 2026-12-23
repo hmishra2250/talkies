@@ -143,7 +143,7 @@ async function loadHistory({ reset = false, append = false } = {}) {
     const items = response.items || [];
     S.hist.items = append ? [...S.hist.items, ...items] : items;
     S.hist.shownFor = asked;
-    if (!append) Object.assign(S.hist, { total: response.total ?? null, held: response.held || null, day: response.day || null });
+    if (!append) Object.assign(S.hist, { total: response.total ?? null, held: response.held || null, day: response.day || null, forms: Boolean(response.forms) });
     S.hist.hasMore = Boolean(response.has_more);
     S.hist.next = response.next_before_id;
     S.hist.nextAt = response.next_before_at || "";

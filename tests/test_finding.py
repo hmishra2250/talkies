@@ -162,3 +162,40 @@ def test_a_day_typed_plainly_is_the_day_when_nobody_said_it(store, monkeypatch) 
     assert found["day"]["used"] is False
     assert "day" not in finding.find(store, "pricing friday")  # nothing from then
     assert "day" not in finding.find(store, "pricing")
+
+
+def test_a_word_finds_the_call_about_it_in_another_form(store) -> None:
+    call = _save(store, 1, "is the price all right", "meeting", metadata={"title": "Pilot"})
+    walk = _save(store, 2, "back and forth on it", "note", metadata={"title": "Walk, pricing"})
+    for day in range(3, 12):
+        _save(store, day, "Who owns the pricing page?")
+    other = _save(store, 12, "The pricing page is late")
+    looked = finding.find(store, "pricing")
+    # The one called so, then the one where only another form was said.
+    assert [row["id"] for row in looked["titled"]] == [walk, call]
+    assert looked["titled"][0]["found"]["where"] == "title"
+    assert looked["titled"][1]["found"]["passage"][1] == "price"
+    # The same words dictated nine times are one row; all of them are counted.
+    assert [row["id"] for row in looked["said"]] == [other, other - 1]
+    assert looked["total"] == 11
+
+
+def test_other_forms_are_looked_for_only_where_nobody_said_this_one(store) -> None:
+    _save(store, 1, "We launched it")
+    looked = finding.find(store, "launching")
+    assert looked["total"] == 1 and len(looked["said"]) == 1
+    assert finding.find(store, '"was launching"')["total"] == 0  # quotes mean these very words
+    assert finding.find(store, "ran")["total"] == 0
+
+
+def test_history_says_that_it_shows_other_forms(store) -> None:
+    _save(store, 1, "We launched it, and launches are fun")
+    handle = start_dashboard(FakeService(store), port=0, token=TOKEN)
+    try:
+        answer = _read_json(f"{handle.url}api/history?query=launching")
+        assert answer["forms"] is True and answer["total"] == 1
+        # The whole words are marked, not only how they start.
+        assert answer["items"][0]["found"]["passage"][1::2] == ["launched", "launches"]
+        assert "forms" not in _read_json(f"{handle.url}api/history?query=launched")
+    finally:
+        handle.shutdown()

@@ -104,11 +104,13 @@ def test_a_private_meeting_is_found_so_by_the_user_alone(
     assert "Good morning." in capsys.readouterr().out
 
 
-def test_voice_notes_by_their_notes_and_dictations_by_their_words(store: TranscriptStore) -> None:
+def test_voice_notes_by_title_and_notes_and_dictations_by_their_words(
+    store: TranscriptStore,
+) -> None:
     note = _save(store, "note", summary="- second pile sounds hollow", title="Quay")
     _save(store, "dictation", title="hollow")
     assert _ids(store, "hollow") == [note]
-    assert _ids(store, "quay") == []  # the window shows a voice note without a title
+    assert _ids(store, "quay") == [note]
 
 
 def test_odd_metadata_is_no_reason_to_fail(store: TranscriptStore) -> None:

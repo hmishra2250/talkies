@@ -13,7 +13,9 @@ match and what follows it.
 
 from __future__ import annotations
 
+import re
 from bisect import bisect_right
+import re
 from collections.abc import Iterator, Sequence
 from itertools import accumulate, pairwise
 from typing import Any
@@ -80,12 +82,29 @@ def found_all(item: dict[str, Any], words: Sequence[str]) -> dict[str, Any] | No
     return best[1] if best else None
 
 
+def to_word_ends(found: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Found by the start of a word (looking.other_forms): the whole word is marked."""
+
+    if not found or "passage" not in found:
+        return found
+    passage = list(found["passage"])
+    for i in range(1, len(passage) - 1, 2):
+        rest = re.match(r"\w*", passage[i + 1])
+        ends = rest.group() if rest else ""
+        passage[i], passage[i + 1] = passage[i] + ends, passage[i + 1][len(ends) :]
+    at = found.get("at")
+    if isinstance(at, dict) and isinstance(at.get("quote"), list):
+        at = {**at, "quote": passage[1::2]}
+    return {**found, "passage": passage, **({"at": at} if at else {})}
+
+
 def _places(item: dict[str, Any]) -> Iterator[tuple[str, str, dict[str, Any] | None]]:
     """What can be shown of an item, line by line, in the order ``found`` looks through it."""
 
     metadata = item["metadata"]
-    if item["mode"] == "meeting":
+    if item["mode"] in ("meeting", "note"):
         yield title(metadata), "title", {}
+    if item["mode"] == "meeting":
         for name in names(metadata):
             yield name, "name", _at(_first_said(item, name)).get("at", {})
     for where, notes in (("notes", metadata.get("summary")), ("mine", metadata.get("notes"))):

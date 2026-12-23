@@ -40,7 +40,7 @@ VOICE_NOTES_APP = "Voice notes"
 # PRAGMA user_version once the folders below are in place. Each step only adds (a table, a
 # column, an index) in one transaction, so a database is never left half changed, and an older
 # Talkies can still open it: it reads the columns it knows and never sees the rest.
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 MAX_FOLDER_NAME = 60
 MAX_FOLDER_RULE = 100
 # What tells whether an item's text was changed: a correction sets edited_at. When it was made too:
@@ -321,7 +321,7 @@ class TranscriptStore:
             since = connection.execute("SELECT 1 FROM meta WHERE key = 'written_over_since'")
             self.has_remains = since.fetchone() is None
             version = connection.execute("PRAGMA user_version").fetchone()[0]
-            if version < 3:  # folded without the names of those invited (_about)
+            if version < 4:  # folded without a voice note's title (_about)
                 connection.execute("DELETE FROM search_about")
             if version < SCHEMA_VERSION:
                 connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
@@ -2332,8 +2332,7 @@ def _about(mode: str, *parts: bytes | None) -> str:
 
     title, names, invited, summary, notes = (_readable(part or b"") for part in parts)
     lines = [*plain_lines(summary), *plain_lines(notes)]
-    if mode == "meeting":
-        lines = _named(title, names, invited) + lines
+    lines = (_named(title, names, invited) if mode == "meeting" else [title]) + lines
     return SEARCH_SEPARATOR.join(fold(line) for line in lines)
 
 

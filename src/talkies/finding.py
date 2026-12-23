@@ -13,7 +13,7 @@ from typing import Any
 
 from . import found
 from .fold import fold
-from .looking import Looking, by_day, looking
+from .looking import Looking, by_day, looking, other_forms
 
 TITLED = 4  # meetings and voice notes
 SAID = 6  # dictations
@@ -38,19 +38,55 @@ def read_as_day(
     return (looked if said else read.looked), day
 
 
+def in_any_form(store: Any, looked: Looking, **among: Any) -> tuple[Looking, bool]:
+    """``looked``, or the same words in other forms where nobody said them in this one: whether
+    it is those."""
+
+    forms = other_forms(looked)
+    if forms is None or store.search(looked=looked, about=True, limit=1, **among):
+        return looked, False
+    found_so = bool(store.search(looked=forms, about=True, limit=1, **among))
+    return (forms, True) if found_so else (looked, False)
+
+
 def find(store: Any, typed: str) -> dict[str, Any]:
     looked = looking(typed) if typed.strip() else None
     if not looked:
         return dict(NOTHING)
     looked, day = read_as_day(store, typed, looked, include_discarded=False)
+    looked, started = in_any_form(store, looked)
+    titled = _titled(store, looked, TITLED, started)
+    if len(titled) < TITLED and (forms := other_forms(looked)):
+        # "pricing" was dictated often, and the call was about the price: after those that say it
+        # as it was typed.
+        there = {row["id"] for row in titled}
+        others = [row for row in _titled(store, forms, TITLED * 2, True) if row["id"] not in there]
+        titled += others[: TITLED - len(titled)]
+    # The same few words are dictated again and again: the newest stands for them.
+    said: dict[str, dict[str, Any]] = {}
+    among = {"about": True, "include_discarded": False, "mode": "dictation", "limit": SAID * 10}
+    for row in store.search(looked=looked, **among):
+        said.setdefault(fold(str(row.get("text") or "")), row)
+    # As History counts them, which is where "Show all" leads.
+    total = len(store.search(looked=looked, about=True, brief=True))
+    return {
+        "titled": titled,
+        "said": [_row(row, looked.words, started) for row in list(said.values())[:SAID]],
+        "total": total,
+        **({"day": day} if day else {}),
+    }
 
-    def matching(**among: Any) -> list[dict[str, Any]]:
-        return store.search(looked=looked, about=True, include_discarded=False, **among)
+
+def _titled(store: Any, looked: Looking, most: int, started: bool) -> list[dict[str, Any]]:
+    """The meetings and voice notes ``looked`` finds: those called so, then the newest.
+    ``started``: by how the words start (looking.other_forms)."""
 
     long = [
         int(row["id"])
         for mode in ("meeting", "note")
-        for row in matching(mode=mode, brief=True)[:TITLES_READ]
+        for row in store.search(
+            looked=looked, about=True, include_discarded=False, mode=mode, brief=True
+        )[:TITLES_READ]
     ]
     words = [fold(word) for word in looked.words]
     titles = store.titles(long)
@@ -60,17 +96,9 @@ def find(store: Any, typed: str) -> dict[str, Any]:
         return not words or not all(word in title for word in words)
 
     newest = sorted(long, key=lambda ident: titles.get(ident, ("", ""))[1], reverse=True)
-    first = sorted(newest, key=not_called)[:TITLED]
-    rows = {int(row["id"]): row for row in store.search(ids=first, limit=TITLED)} if first else {}
-    said = matching(mode="dictation", limit=SAID)
-    # As History counts them, which is where "Show all" leads.
-    total = len(store.search(looked=looked, about=True, brief=True))
-    return {
-        "titled": [_row(rows[ident], looked.words) for ident in first if ident in rows],
-        "said": [_row(row, looked.words) for row in said],
-        "total": total,
-        **({"day": day} if day else {}),
-    }
+    first = sorted(newest, key=not_called)[:most]
+    rows = {int(row["id"]): row for row in store.search(ids=first, limit=most)} if first else {}
+    return [_row(rows[ident], looked.words, started) for ident in first if ident in rows]
 
 
 def by_id(store: Any, ids: list[int]) -> dict[str, Any]:
@@ -80,7 +108,7 @@ def by_id(store: Any, ids: list[int]) -> dict[str, Any]:
     return {"rows": [_row(row, ()) for row in rows]}
 
 
-def _row(row: dict[str, Any], words: tuple[str, ...]) -> dict[str, Any]:
+def _row(row: dict[str, Any], words: tuple[str, ...], started: bool = False) -> dict[str, Any]:
     try:
         metadata = json.loads(str(row.get("metadata_json") or "{}"))
     except json.JSONDecodeError:
@@ -100,6 +128,8 @@ def _row(row: dict[str, Any], words: tuple[str, ...]) -> dict[str, Any]:
         where = {"where": "title", "passage": found.around_all(title, words)}
     elif words:
         where = found.found_all(whole, words)
+    if started:
+        where = found.to_word_ends(where)
     begins = " ".join(text[: BEGINS_CHARS * 2].split())
     if len(begins) > BEGINS_CHARS:
         begins = begins[:BEGINS_CHARS].rsplit(" ", 1)[0] + "…"
