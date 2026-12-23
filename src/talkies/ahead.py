@@ -153,6 +153,8 @@ class AheadTranscript(LiveTranscript):
         import numpy as np
 
         count = len(samples) // self._frame
+        if not count:
+            return np.zeros(0, dtype=np.float32)
         frames = samples[: count * self._frame].reshape(count, -1)
         return np.sqrt((frames**2).mean(axis=1))
 

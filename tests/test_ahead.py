@@ -91,6 +91,19 @@ def test_any_sound_since_the_pause_has_the_audio_transcribed_again(
     assert live.used == 0
 
 
+@pytest.mark.parametrize(("level", "passes"), [(0.0, 1), (0.3, 2)])
+def test_the_key_let_go_a_few_samples_after_the_pass(recording, level, passes) -> None:
+    """Less than one window of loudness came after it."""
+
+    live, words = dictating(recording)
+    append(recording, np.concatenate((tone(2), silence(0.3))))
+    step(live)
+    append(recording, np.full(100, level, dtype=np.float32))
+    assert [segment.text for segment in live.finish()][0] == "word"
+    assert len(words.heard) == passes
+    assert live.used == (passes == 1)
+
+
 def test_a_room_s_noise_is_still_a_pause(recording) -> None:
     noise = np.random.default_rng(1).normal(0, 0.002, RATE).astype(np.float32)
     live, words = dictating(recording)
