@@ -331,9 +331,12 @@ function modeNote(item) {
   return `<p class="why">Dictated in ${esc(mode.name)}${MODE_WHY[mode.why] ? `: ${MODE_WHY[mode.why]}` : ""}.</p>`;
 }
 
-// History: a mode's rewrite that went in unchecked because Talkies took its instruction to ask
-// for something new. A wrong guess turns the check off, so it is said where it matters.
+// History: a rewrite that went in unchecked because Talkies took its instruction to ask for
+// something new. A wrong guess turns the check off, so it is said where it matters. A mode has a
+// choice to change; a transform and Rewrite by app only have their instruction, in Settings.
 function uncheckedNote(rewrite) {
-  if (rewrite.kind !== "mode" || rewrite.guessed !== "new") return "";
-  return ` Not checked against your words: this mode writes something new. <button type="button" class="link" data-action="mode-show" data-name="${esc(rewrite.name)}">Change that</button>`;
+  if (rewrite.guessed !== "new") return "";
+  const unchecked = (what, link) => ` Not checked against your words: this ${what} writes something new. <button type="button" class="link" ${link}</button>`;
+  if (rewrite.kind === "mode") return unchecked("mode", `data-action="mode-show" data-name="${esc(rewrite.name)}">Change that`);
+  return unchecked("rewrite", `data-page-link="settings">See its instruction in ${esc(pageLabel("settings"))} › ${rewrite.name ? "Transforms" : "Rewrite by app"}`);
 }

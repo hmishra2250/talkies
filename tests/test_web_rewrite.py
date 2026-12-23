@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 from test_web_app import run_page
 
 SETTINGS = """
@@ -180,6 +181,47 @@ return { before, after: page().includes(note) };
 """,
     )
     assert result == {"before": True, "after": False}  # put back, it is the user's words again
+
+
+@pytest.mark.parametrize(
+    ("fields", "group"),
+    [("", "Rewrite by app"), ('kind: "transform", name: "Reply", ', "Transforms")],
+)
+def test_history_says_when_another_rewrite_went_in_unchecked_by_a_guess(
+    tmp_path: Path, fields: str, group: str
+) -> None:
+    guessed = f'model: "qwen3", {fields}guessed: "new",'
+    result = run_page(
+        tmp_path,
+        HISTORY.replace('model: "qwen3",', guessed)
+        + f"""
+const note = "Not checked against your words: this rewrite writes something new.";
+const place = `${{pageLabel("settings")}} › {group}`;
+const link = `data-page-link="settings">See its instruction in ${{place}}<`;
+return {{ note: page().includes(note), link: page().includes(link),
+  change: page().includes("Change that") }};
+""",
+    )
+    assert result == {"note": True, "link": True, "change": False}  # nothing to choose there
+
+
+def test_history_says_when_a_transform_of_a_selection_went_in_unchecked(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        HISTORY.replace('mode: "dictation"', 'mode: "command"').replace(
+            "metadata: { transform: record } };",
+            """metadata: { transform_name: "Reply", instruction: "Write a reply", model: "qwen3",
+    selection_chars: 20, guessed: "new" } };""",
+        )
+        + """
+const note = "Not checked against your words: this rewrite writes something new.";
+const free = page().includes(note) && page().includes("› Transforms<");
+item.metadata.guard = { code: "refusal", reason: "The model declined" };
+updateHistory();
+return { free, held: page().includes(note) };
+""",
+    )
+    assert result == {"free": True, "held": False}  # held back, it did not go in
 
 
 def test_history_says_why_a_dictation_went_in_as_spoken(tmp_path: Path) -> None:

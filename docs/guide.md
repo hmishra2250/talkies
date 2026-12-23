@@ -388,6 +388,7 @@ answers and replies, where there is nothing to compare: only a refusal is caught
 you send it. Talkies guesses which from the instruction, and says it is a guess. Choose the other
 if it is wrong: your choice stays when you change the instruction, until you press **Guess
 again**. When a dictation went in unchecked by a guess, History says so, with a link to the mode.
+It says the same of Rewrite by app and transforms, which always go by the guess.
 
 With a Whisper that knows many languages, a mode can also have its own language; Parakeet and
 Qwen3-ASR hear the language for themselves.
@@ -531,7 +532,8 @@ example written into it can end up in your text unnoticed.
 A mode's prompt can be misread. Of 50 invented ones the rules had not been built on (December
 2026), 24 only tidied, and for all of those an answer was still stopped; of the 26 that asked for
 something new, 6 were read as asking for less, so some of what they wrote would be held back. If
-that happens to a mode of yours, put what you want in a short sentence that starts with the verb.
+that happens to a mode of yours, choose **Writes something new** for it on the Modes page. For
+Rewrite by app and transforms, put what you want in a short sentence that starts with the verb.
 
 In Command Mode and transforms of a selection, the selection is left as it is and the model's
 version is in History. Selected program code, and an instruction with nothing selected, are only

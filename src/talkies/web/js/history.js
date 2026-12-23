@@ -221,7 +221,7 @@ function detailCard(item) {
   note += modeNote(item);
   if (item.metadata?.spoken_edit) note += spokenEditNote(item, busy);
   if (item.mode === "command" && item.metadata?.instruction) {
-    note = `<p class="why">You said <b>“${esc(item.metadata.instruction)}”</b>${item.metadata.selection_chars ? ` to ${fmt(item.metadata.selection_chars)} selected characters` : ""}, and ${esc(item.metadata.model || "the local model")} wrote this.${item.metadata.guard ? ` It wasn’t pasted: ${heldReason(item.metadata.guard)}.` : ""}</p>`;
+    note = `<p class="why">You said <b>“${esc(item.metadata.instruction)}”</b>${item.metadata.selection_chars ? ` to ${fmt(item.metadata.selection_chars)} selected characters` : ""}, and ${esc(item.metadata.model || "the local model")} wrote this.${item.metadata.guard ? ` It wasn’t pasted: ${heldReason(item.metadata.guard)}.` : uncheckedNote({ guessed: item.metadata.guessed, name: item.metadata.transform_name })}</p>`;
   }
   // A meeting as said, line by line and by speaker, until the user edits its text.
   const segments = item.mode === "meeting" && !item.edited ? item.metadata?.segments || [] : [];

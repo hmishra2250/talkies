@@ -737,8 +737,7 @@ await click({ action: "mode-guess", name: "Sure" });
 await click({ action: "mode-copy", name: "Sure" });
 const sent = H.sent("/api/modes").map((request) => request.body);
 const note = uncheckedNote({ kind: "mode", name: "A <b>", guessed: "new" });
-const quiet = [{ kind: "mode", name: "A", writes: "new" }, { kind: "transform", guessed: "new" }]
-  .map(uncheckedNote);
+const quiet = uncheckedNote({ kind: "mode", name: "A", writes: "new" });
 await click({ action: "mode-show", name: "Ask" });
 return { shown, sent, note, quiet, open: S.modeOpen };
 """,
@@ -754,7 +753,7 @@ return { shown, sent, note, quiet, open: S.modeOpen };
     assert guess == {"name": "Sure", "fields": {"writes": None}}
     assert copied["fields"]["writes"] == "edit"
     assert "this mode writes something new" in result["note"] and "A &lt;b&gt;" in result["note"]
-    assert result["quiet"] == ["", ""] and result["open"] == "Ask"
+    assert result["quiet"] == "" and result["open"] == "Ask"
 
 
 @pytest.mark.skipif(NODE is None, reason="node runs the window's script")

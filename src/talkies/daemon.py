@@ -3661,12 +3661,11 @@ class TalkiesService:
             )
             publish({"kind": "error", "message": "Selection too long", "detail": "Select less"})
             return {"ok": False, "error": message}
+        answers = self._asks_for_an_answer(instruction)
         try:
             result, who = self._edit_text(
                 EDIT_SYSTEM,
-                command_prompt(
-                    instruction, selection, answers=self._asks_for_an_answer(instruction)
-                ),
+                command_prompt(instruction, selection, answers=answers),
                 label=name,
                 started_at=started_at,
                 edit=edit,
@@ -3685,6 +3684,8 @@ class TalkiesService:
             "transform_name": name,
             "instruction": instruction,
             "selection_chars": len(selection),
+            # Not compared with the selection, by a reading of the instruction: History says so.
+            **({"guessed": "new"} if answers and self.config.behavior.check_edits else {}),
             **who,
             "timing": timing,
             **({} if verdict.ok else {"guard": verdict.record()}),
