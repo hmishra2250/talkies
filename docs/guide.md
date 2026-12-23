@@ -1618,7 +1618,6 @@ app adds a menu bar icon and a window that shows the pages, so nothing opens in 
   libraries still made for it, which Talkies hasn't been tested with.
 - **Xcode Command Line Tools** (`xcode-select --install`): the installer compiles Talkies.app's
   small launcher with `clang`.
-- **Homebrew** for `ffmpeg` (the installer runs `brew install ffmpeg` when it is missing).
 - **About 1.5 GB of free memory** and 3 GB of disk for the speech models (Parakeet v3, 2.5 GB,
   and Whisper `small.en`, the fallback).
 
@@ -1855,7 +1854,8 @@ precisions only for CUDA (CTranslate2 can't load them on the CPU). **Records wit
 unless you change it: the ffmpeg program on Linux, and on a Mac Talkies' own microphone helper,
 which keeps every sample however busy the computer is. The ffmpeg program loses about a tenth of
 the microphone's sound on a Mac, whatever it is used by, so there it records only if you choose
-it, and Settings says so; the built-in recorder (PyAV) stands in where the helper can't be built
+it, and Settings says so (it is offered where the program is installed: `brew install ffmpeg`);
+the built-in recorder (PyAV) stands in where the helper can't be built
 (no Xcode Command Line Tools). The `TALKIES_RECORDER` environment variable, set, overrides the
 setting, and Settings then doesn't offer it. Rates other than 16 kHz turn off live
 transcription and the pill's live words, since the speech models hear 16 kHz.
@@ -2010,8 +2010,11 @@ On Ubuntu, Talkies restarts on the new version when you next open it. It never d
 is being recorded, transcribed or written up: the window says that an update is waiting until then.
 
 A download that can't be checked is refused, and Talkies says why. A disk image that isn't signed by
-a registered developer can't update itself: download the new one from the release's page. In a
-terminal, `talkies update --check` only says whether there is one, and `--previews` counts
+a registered developer can't update itself: download the new one from the release's page. One
+download runs at a time: while the window is downloading, `talkies update` in a terminal says so and
+leaves it alone, and the other way round.
+
+In a terminal, `talkies update --check` only says whether there is one, and `--previews` counts
 preview releases too.
 
 ## Uninstall

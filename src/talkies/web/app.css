@@ -812,7 +812,7 @@ html[data-skin="gnome"] .two > div > .sh:first-child { margin-top: 24px; }
 .scroller[data-fill] { overflow: hidden; -webkit-mask-image: none; mask-image: none; }
 .page[data-layout="split"] { height: 100%; display: grid; grid-template-columns: minmax(0, 1fr) clamp(380px, 36%, 620px); column-gap: 20px; }
 .page[data-layout="split"] > .list { overflow-y: auto; min-height: 0; padding-bottom: 1px; scrollbar-width: thin; }
-.page[data-layout="split"] > .reading { min-height: 0; }
+.page[data-layout="split"] .reading { min-height: 0; } /* or a long item would not scroll in its pane */
 html[data-skin="gnome"] .page[data-layout="split"] { display: flex; flex-direction: column; }
 html[data-skin="gnome"] .page[data-layout="split"] > .cols { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) clamp(330px, 36%, 620px); column-gap: 20px; }
 html[data-skin="gnome"] .page[data-layout="split"] .list { overflow-y: auto; min-height: 0; scrollbar-width: thin; }

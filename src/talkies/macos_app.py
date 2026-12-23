@@ -453,8 +453,8 @@ def daemon_command(python: str | None = None) -> list[str]:
 def daemon_environment(base: dict[str, str] | None = None) -> dict[str, str]:
     """The environment for the daemon child.
 
-    LaunchServices starts apps with a bare PATH, but recording needs ffmpeg, which is usually in
-    Homebrew's prefix.
+    LaunchServices starts apps with a bare PATH, but programs people installed for Talkies to use
+    (Claude Code, Codex, ffmpeg if they chose it) are usually in Homebrew's prefix.
     """
 
     env = dict(os.environ if base is None else base)

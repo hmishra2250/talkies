@@ -231,6 +231,7 @@ def test_an_install_from_source_gets_the_library_versions_in_uv_lock(tmp_path) -
     for script in ("install.sh", "install-macos.sh"):
         text = (ROOT / "scripts" / script).read_text()
         assert "\nscripts/install-tool.sh" in text and "uv tool install" not in text
+    assert "ffmpeg" not in text  # a Mac records and reads files without the program
 
 
 @pytest.mark.parametrize(

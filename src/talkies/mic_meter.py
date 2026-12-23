@@ -24,7 +24,7 @@ import time
 from collections.abc import Callable
 from typing import Any, Protocol
 
-from .audio import AudioError, _input_args, recorder_kind
+from .audio import AudioError, FfmpegMissing, _input_args, recorder_kind
 from .config import AudioConfig
 from .overlay import mic_level
 from .platform import IS_MACOS
@@ -62,7 +62,7 @@ class _FfmpegSource:
                 command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE
             )
         except FileNotFoundError as exc:
-            raise AudioError("ffmpeg is not installed") from exc
+            raise FfmpegMissing from exc
 
     def read(self) -> bytes | None:
         assert self._process.stdout is not None

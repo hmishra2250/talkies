@@ -37,6 +37,22 @@ class AudioError(RuntimeError):
     pass
 
 
+class FfmpegMissing(AudioError):
+    """The ffmpeg program is to record and isn't here: how to get it. On a Mac only somebody who
+    chose it needs it, so the way back is said first."""
+
+    title = "The ffmpeg program isn’t installed"  # a notification's, instead of "went wrong"
+
+    def __init__(self) -> None:
+        super().__init__(
+            "Talkies is set to record with the ffmpeg program, which isn’t on this Mac. Set "
+            "Records with to Automatic in Settings › Advanced, or run: brew install ffmpeg"
+            if IS_MACOS
+            else "Talkies records with the ffmpeg program, which isn’t installed. Run: "
+            "sudo apt install ffmpeg"
+        )
+
+
 def avfoundation_audio_devices(run: callable = subprocess.run) -> list[str]:
     try:
         result = run(
@@ -526,7 +542,7 @@ class AudioRecorder:
         """Start capturing into ``destination``, or onto the end of it when ``sink`` is it."""
 
         if not shutil.which("ffmpeg"):
-            raise AudioError("ffmpeg is required but was not found")
+            raise FfmpegMissing
         destination.parent.mkdir(parents=True, exist_ok=True)
         monitor, tap = self._speaker_side(self._call_too)
         command = recording_command(

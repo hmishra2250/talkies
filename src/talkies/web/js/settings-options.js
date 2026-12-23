@@ -143,6 +143,9 @@ const MAC_OPTION_WARNINGS = {
   recorder: { ffmpeg: "On a Mac the ffmpeg program loses about a tenth of what you say. Choose Automatic unless you are testing it." },
 };
 
+// The recorder chosen (in config.toml, or before it was uninstalled) isn't here: nothing records.
+const noFfmpeg = () => `The ffmpeg program isn’t on ${where()}, so nothing can be recorded. ${mac() ? "Choose Automatic, or run: brew install ffmpeg" : "Choose another, or run: sudo apt install ffmpeg"}`;
+
 // ``offered``: the values this computer has for some (settings.choices). A setting with only
 // one is left out, unless what is chosen isn't one of them (a config from another computer):
 // then it shows, so another can be picked.
@@ -156,7 +159,8 @@ function optionRows(options, keys, offered = {}) {
       if (key === "talk_button" && S.hotkey?.talk_button_reaches_apps) detail += ". The app in front gets the click too: a browser also goes back or forward";
       if (here(key) && Array.isArray(choices)) choices = choices.filter(([v]) => here(key).includes(v));
       const value = options[key];
-      const warning = mac() ? MAC_OPTION_WARNINGS[key]?.[value] : "";
+      const missing = key === "recorder" && value === "ffmpeg" && here(key) && !here(key).includes(value);
+      const warning = missing ? noFfmpeg() : mac() ? MAC_OPTION_WARNINGS[key]?.[value] : "";
       let control;
       if (Array.isArray(choices)) {
         const named = OPTIONS[key][2].find?.(([v]) => String(v) === String(value))?.[1];

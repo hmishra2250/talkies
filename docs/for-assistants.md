@@ -14,7 +14,7 @@ models (about 2.5 GB on Apple Silicon, 1.6 GB on Linux).
 
 1. Check what is there: `talkies --version`, then `talkies doctor`. If both work, go to
    [Connect](#connect-yourself).
-2. macOS 14 or later (first `xcode-select --install`, and Homebrew or `ffmpeg`):
+2. macOS 14 or later (first `xcode-select --install`):
    `git clone https://github.com/hmishra2250/talkies.git && cd talkies && ./scripts/install-macos.sh`
 3. Ubuntu or Debian with GNOME (it uses `sudo apt`):
    `git clone https://github.com/hmishra2250/talkies.git && cd talkies && ./install.sh`

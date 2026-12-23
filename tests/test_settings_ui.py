@@ -783,6 +783,24 @@ return { ffmpeg: row("ffmpeg"), auto: row("auto") };
 
 
 @needs_node
+def test_settings_says_how_to_get_the_ffmpeg_program_that_is_chosen_and_gone(
+    tmp_path: Path,
+) -> None:
+    look = """
+const row = (recorder, here) => optionRows({ recorder }, ["recorder"], { recorder: here }).join("");
+return { gone: row("ffmpeg", ["auto", "pyav"]), here: row("ffmpeg", ["auto", "ffmpeg", "pyav"]),
+  auto: row("auto", ["auto", "pyav"]) };
+"""
+    for search, command in (
+        ("?shell=native", "brew install ffmpeg"),
+        ("?skin=gnome", "sudo apt install ffmpeg"),
+    ):
+        shown = run_page(tmp_path, PAGE + look, search=search)
+        assert command in shown["gone"] and "nothing can be recorded" in shown["gone"]
+        assert command not in shown["here"] + shown["auto"]
+
+
+@needs_node
 def test_advanced_on_a_mac_shows_what_a_mac_can_change(tmp_path: Path) -> None:
     mac = run_page(
         tmp_path,
