@@ -101,6 +101,10 @@ const READS = {
   search_transcripts: "Searched your transcripts",
   list_folders: "Listed your folders",
   prompt: "Was given a meeting you chose",
+  week: "Was given the week’s calls",
+  get_decisions: "Read what was decided",
+  get_action_items: "Read what is to do",
+  ask_user_by_voice: "Was given your spoken answer",
 };
 
 // "sent 8 times, put into another app once".
@@ -137,7 +141,7 @@ function tripMissing(trip, items) {
   const never = items.some((item) => item.lost);
   if (!never && !items.some((item) => item.unsaved)) return "";
   if (trip.why === "edit") return trip.state === "going" ? "" : "The edit isn’t in History";
-  if (trip.why === "rewrite") return never ? "The dictation itself couldn’t be saved" : "A dictation that isn’t in History yet";
+  if (trip.why === "rewrite") return never ? "The dictation itself couldn’t be saved" : "A dictation that isn’t in History";
   return never ? "The recording itself couldn’t be saved" : "A recording that wasn’t saved, or is still going";
 }
 

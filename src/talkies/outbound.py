@@ -332,6 +332,7 @@ def to_company(gate: Any, prompt: str, *, who: str, via: str) -> Trip:
 
 READING_ON = 15 * 60.0  # reads of the same thing this close together are one row
 _readings: dict[tuple[Any, ...], tuple[int, float]] = {}
+_reading = threading.Lock()  # an MCP server may answer two requests at once
 
 
 def read_by(client: str, what: str, count: int, items: Iterable[ledger.Item] = ()) -> None:
@@ -341,17 +342,18 @@ def read_by(client: str, what: str, count: int, items: Iterable[ledger.Item] = (
     trip = Trip(READ, client, "read", what, count, "MCP", tuple(items))
     check(trip)
     key = (client, what, trip.items)
-    row, at = _readings.get(key, (0, 0.0))
-    try:
-        if not row or time.monotonic() - at > READING_ON or not ledger.more(row, count):
-            row = ledger.add(**_columns(trip), state=ledger.DONE)
-    except Exception as exc:  # noqa: BLE001 - as in leave
-        LOG.exception("The record of what left this computer couldn't be written")
-        raise NotRecorded(
-            "Talkies couldn’t write this reading in its record of what left this computer "
-            f"({exc}), so it gave nothing"
-        ) from exc
-    _readings[key] = (row, time.monotonic())
+    with _reading:
+        row, at = _readings.get(key, (0, 0.0))
+        try:
+            if not row or time.monotonic() - at > READING_ON or not ledger.more(row, count):
+                row = ledger.add(**_columns(trip), state=ledger.DONE)
+        except Exception as exc:  # noqa: BLE001 - as in leave
+            LOG.exception("The record of what left this computer couldn't be written")
+            raise NotRecorded(
+                "Talkies couldn’t write this reading in its record of what left this computer "
+                f"({exc}), so it gave nothing"
+            ) from exc
+        _readings[key] = (row, time.monotonic())
 
 
 # Connecting --------------------------------------------------------------------------------------

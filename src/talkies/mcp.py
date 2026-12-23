@@ -725,9 +725,11 @@ class Server:
     def _note_reading(self, tool: str, text: str, structured: dict[str, Any]) -> None:
         """In the record of what left this computer (outbound.py), before the client has it:
         which tool, how many words of the user's, and of which meetings. An answer with none
-        of either ("nothing is being recorded", nothing new said) isn't a reading."""
+        of either ("nothing is being recorded", nothing new said) isn't a reading. What the user
+        answers a question with goes to the assistant too, though it is no meeting's."""
 
-        count = _marked_words(text)
+        answer = structured.get("answer")
+        count = _marked_words(text) + (outbound.words(answer) if isinstance(answer, str) else 0)
         items = _items_read(structured)
         if count or any(number is not None for number, _made in items) or structured.get("folders"):
             outbound.read_by(self.client, tool, count, items)
@@ -739,8 +741,13 @@ class Server:
         arguments = params.get("arguments") or {}
         if not isinstance(arguments, dict):
             raise JsonRpcError(INVALID_PARAMS, "Prompt arguments must be an object")
+        if refused := outbound.refused(outbound.Trip(outbound.READ, self.client, "read", "prompt")):
+            return _prompt_problem(refused)
         if name == WEEK:
-            return self._week(arguments)
+            try:
+                return self._week(arguments)
+            except outbound.Blocked as exc:  # it couldn't be recorded: nothing of it is given
+                return _prompt_problem(str(exc))
         request: dict[str, Any] = {"command": "meeting_context"}
         if name == "write_up":
             template = find(str(arguments.get("template") or "general"))
@@ -756,11 +763,7 @@ class Server:
                     request["minutes"] = float(minutes)
                 except (TypeError, ValueError) as exc:
                     raise JsonRpcError(INVALID_PARAMS, "minutes must be a number") from exc
-        trip = outbound.Trip(outbound.READ, self.client, "read", "prompt")
-        if refused := outbound.refused(trip):
-            response: dict[str, Any] = {"ok": False, "error": refused}
-        else:
-            response = self._request(request)
+        response = self._request(request)
         if response.get("ok"):
             item = response.get("item")
             try:
@@ -771,14 +774,9 @@ class Server:
                     [(item[0], str(item[1]))] if item else [],
                 )
             except outbound.Blocked as exc:
-                response = {"ok": False, "error": str(exc)}
+                return _prompt_problem(str(exc))
         if not response.get("ok"):
-            # Not a protocol error: the client shows this text, which says what to do.
-            text = _daemon_problem(response)
-            return {
-                "description": text,
-                "messages": [{"role": "user", "content": {"type": "text", "text": text}}],
-            }
+            return _prompt_problem(_daemon_problem(response))
         title = next(prompt["title"] for prompt in PROMPTS if prompt["name"] == name)
         return {
             "description": title,
@@ -1239,6 +1237,8 @@ class Server:
                 older = _plural(len(rows) - len(blocks), "older meeting")
                 request += f" {older} didn't fit; list_meetings has them."
             text = _wrapped(request, "\n\n".join(blocks))
+            given = [outbound.item(row) for row in rows[: len(blocks)]]
+            outbound.read_by(self.client, WEEK, outbound.words(*blocks), given)
         return {
             "description": "Talkies: This Week's Calls",
             "messages": [{"role": "user", "content": {"type": "text", "text": text}}],
@@ -1591,6 +1591,16 @@ def _prompts() -> list[dict[str, Any]]:
 
 def _error(request_id: Any, code: int, message: str) -> dict[str, Any]:
     return {"jsonrpc": "2.0", "id": request_id, "error": {"code": code, "message": message}}
+
+
+def _prompt_problem(text: str) -> dict[str, Any]:
+    """A prompt that can't be given. Not a protocol error: the client shows this text, which
+    says what to do."""
+
+    return {
+        "description": text,
+        "messages": [{"role": "user", "content": {"type": "text", "text": text}}],
+    }
 
 
 def _daemon_problem(response: dict[str, Any]) -> str:
