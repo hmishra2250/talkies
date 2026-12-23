@@ -1167,7 +1167,7 @@ Useful defaults:
 | `transcription.beam_size` | `1` | Whisper's decoding beam size (1 to 10); Parakeet doesn't use it |
 | `transcription.vad_filter` | `true` | Whisper skips stretches without speech. Its voice detector misses some quiet and whispered speech; a fix waits on a guard against Whisper making up words in loud noise |
 | `transcription.initial_prompt` | `""` | Words Whisper should expect; a "Glossary: ..." list is also spelled your way ([How dictionary spelling works](#how-dictionary-spelling-works)) |
-| `transcription.model_idle_timeout_seconds` | `1800` | Keeps the model loaded this long after the last dictation (about 1 GB of memory); `0` keeps it always |
+| `transcription.model_idle_timeout_seconds` | `1800` | Keeps the model loaded this long after the last dictation (about 1 GB of memory), then gives its memory back while Talkies goes on listening for the talk key; the next dictation records at once and waits for the model to load. `0` keeps it always. `60`, the default of earlier versions, is read as `1800` |
 | `transcription.cpu_threads` | `0` | CPU threads for transcription; `0` picks 4–8 by core count |
 | `audio.recorder` | `"auto"` | `"auto"` (the ffmpeg program where there is one, else, on a Mac, PyAV in-process), `"ffmpeg"` or `"pyav"` |
 | `audio.sample_rate`, `audio.channels` | `16000`, `1` | What dictations and notes record at; meetings are always stereo (you and the call) |
