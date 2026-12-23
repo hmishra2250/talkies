@@ -43,6 +43,7 @@ DEFAULT_MAC_LOCK_KEY = "space"
 DEFAULT_MAC_CANCEL_KEY = "Escape"
 DEFAULT_MAC_NOTE_KEY = "n"
 DEFAULT_MAC_PAUSE_KEY = "p"  # with Control and Command
+DEFAULT_MAC_AGENT_KEY = "j"  # the same
 
 # macOS virtual keycodes (Carbon kVK_*) mapped to X11-style names, so bindings keep the same
 # vocabulary and validation on both platforms. Unlisted keys are reported as keycode:N.
@@ -201,6 +202,7 @@ _GENERIC_FLAGS = {
 assert set(_GENERIC_FLAGS) == set(GENERIC_MODIFIERS)
 
 
+NEXT_AGENT = "next_agent"  # agents.NEXT
 # 1 to 4 by where they are, on the row and on the number pad: a French keyboard types "&" with
 # the key that says 1.
 _DIGITS = {18: 1, 19: 2, 20: 3, 21: 4, 83: 1, 84: 2, 85: 3, 86: 4}
@@ -301,6 +303,7 @@ class MacHotkeyListener(HotkeyListener):
         cancel_key: str | None = DEFAULT_MAC_CANCEL_KEY,
         note_key: str | None = DEFAULT_MAC_NOTE_KEY,
         pause_key: str | None = DEFAULT_MAC_PAUSE_KEY,
+        agent_key: str | None = DEFAULT_MAC_AGENT_KEY,
         shortcuts: dict[str, str] | None = None,
         talk_button: str | None = None,
     ) -> None:
@@ -342,6 +345,7 @@ class MacHotkeyListener(HotkeyListener):
         self._note_keycode = note_keycode
         self._chord = Chord()  # the paste-last shortcut, held: stepping back (stepback.py)
         self._pause_letter = pause_key  # with Control and Command, while something can be paused
+        self._agent_letter = agent_key  # the same, while a coding agent waits
         self._typed_at = float("-inf")  # when a key that is no modifier last went down
         self._shortcuts = dict(MAC_COMMAND_SHORTCUTS if shortcuts is None else shortcuts)
         # Transforms' shortcuts: keycode -> the modifier flags it is one with (swallowed, so
@@ -413,6 +417,11 @@ class MacHotkeyListener(HotkeyListener):
         """The letter that pauses, or goes on, with Control and Command; None: none."""
 
         self._pause_letter = key
+
+    def set_agent_key(self, key: str | None) -> None:
+        """The letter that goes to a waiting agent, with Control and Command; None: none."""
+
+        self._agent_letter = key
 
     def _deaf(self, when: float) -> list[HotkeyAction]:
         # An earlier dictation shown for as long as the keys are down: nobody will hear them go up.
@@ -755,6 +764,8 @@ class MacHotkeyListener(HotkeyListener):
         letter = keylayout.current.letter(keycode) or ""
         if letter and letter == self._pause_letter:
             return "toggle_pause" if self.pausable() else None
+        if letter and letter == self._agent_letter:
+            return NEXT_AGENT if self.agents_wait() else None
         return self._shortcuts.get(letter)
 
     # ---- the tap itself ------------------------------------------------------------

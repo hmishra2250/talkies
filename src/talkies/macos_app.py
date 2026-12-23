@@ -23,7 +23,7 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -865,6 +865,43 @@ def said_item(row: dict[str, Any], prefix: str = "", **fields: Any) -> MenuItem:
     )
 
 
+def agent_items(rows: dict[str, Any], letter: str) -> Iterator[MenuItem]:
+    """A row for each coding agent that waits (agents.py), the longest first: the shortcut's."""
+
+    for number, row in enumerate(rows.get("agents") or []):
+        key = {"key": letter, "modifiers": "ctrl+cmd"} if letter and not number else {}
+        yield MenuItem(str(row.get("text")), "goToAgent:", represented=str(row.get("id")), **key)
+
+
+def agents_waiting(state: MenuState, status: dict[str, Any]) -> str:
+    """The number beside the menu bar's icon; "" for none, and while Talkies doesn't answer, as
+    the last one heard may be wrong by now."""
+
+    count = len((status.get("menu") or {}).get("agents") or []) if state.available else 0
+    return str(count) if count else ""
+
+
+def number_beside_icon(item: Any, number: str) -> None:
+    """The number of agents waiting, at the right of the menu bar's icon (AppKit)."""
+
+    from AppKit import (
+        NSFont,
+        NSImageLeft,
+        NSImageOnly,
+        NSSquareStatusItemLength,
+        NSVariableStatusItemLength,
+    )
+
+    button = item.button()
+    item.setLength_(NSVariableStatusItemLength if number else NSSquareStatusItemLength)
+    button.setImagePosition_(NSImageLeft if number else NSImageOnly)
+    size = float(NSFont.menuBarFontOfSize_(0).pointSize()) - 1
+    button.setFont_(NSFont.monospacedDigitSystemFontOfSize_weight_(size, 0.23))  # medium
+    button.setTitle_(number)
+    waiting = "1 agent waits" if number == "1" else f"{number} agents wait"
+    button.setAccessibilityLabel_(f"Talkies, {waiting} for you" if number else "Talkies")
+
+
 def next_item(event: dict[str, Any], state: MenuState) -> MenuItem:
     """The next meeting in the calendar, with Join when it has a link."""
 
@@ -932,6 +969,7 @@ def menu_items(
         status.get("model_ready") is False or status.get("model_upgrade") or downloading
     ):
         add_model_item(add, status)
+    items.extend(agent_items(rows, str(status.get("agent_key") or "")) if state.available else ())
     if said:
         items.append(said_item(said[0], "Last: ", key="v", modifiers="ctrl+cmd", enabled=pastes))
     if state.available and rows.get("next"):
@@ -1499,6 +1537,7 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
             self.pending_view = None
             self.native_guessed = False  # the SwiftUI window was opened before the port was known
             self.icon_key = None
+            self.agents_shown = ""  # the number beside the icon
             self.header_item = None
             self.mic = "unknown"
             self.live_panel = None  # macos_live_panel, made when first shown
@@ -1609,6 +1648,10 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
             if key != self.icon_key:
                 self.icon_key = key
                 self.statusItem.button().setImage_(symbol(state.icon, state.fallback))
+            agents = agents_waiting(state, self.core.last_good_status)
+            if agents != self.agents_shown:
+                self.agents_shown = agents
+                number_beside_icon(self.statusItem, agents)
             tooltip = state.tooltip or state.title
             if self.core.last_error:
                 tooltip = f"{tooltip}\nLast error: {self.core.last_error}"
@@ -1664,6 +1707,9 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
 
         def pasteSaid_(self, sender):  # noqa: N802
             self.core.dispatch(menu_rows.paste_request(sender.representedObject()))
+
+        def goToAgent_(self, sender):  # noqa: N802
+            self.core.dispatch(menu_rows.agent_request(sender.representedObject()))
 
         def joinNext_(self, sender):  # noqa: N802
             self.core.dispatch(menu_rows.join_request(sender.representedObject()))

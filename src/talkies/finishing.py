@@ -227,6 +227,7 @@ class Delivery:
     aside: bool = False  # not pasted but copied: a newer dictation is under way
     needs_accessibility: bool = False  # ... which macOS must allow first
     last: LastPaste | None = None  # pasted: what Undo acts on
+    sent: bool = False  # ... and Return pressed after it
     metadata: dict[str, Any] = field(default_factory=dict)  # added to the row by the delivery
 
     @property
@@ -293,6 +294,8 @@ def finish(run: Finish, capture: Capture) -> Response:
     record_timing(run, capture, words, saved)
     follow_up(run, capture, words, saved, delivery)
     announce(run, words, saved, delivery, rewrite)
+    if delivery.sent:
+        run.service.agents.sent()  # the answer to an agent they were taken to: and back
     return respond(run, words, saved, delivery)
 
 
@@ -699,6 +702,7 @@ def press_return_only(run: Finish, capture: Capture, words: Words) -> Response:
             run.publish({"kind": "quiet", "message": "Return not pressed", "detail": "Focus moved"})
         else:
             run.publish({"kind": "quiet", "message": "Pressed Return"})
+            service.agents.sent()
     except InjectionError as exc:
         run.notify("Couldn’t press Return", str(exc), urgency="critical")
     return _nothing_pasted(run, words)
@@ -1018,6 +1022,7 @@ def deliver(run: Finish, words: Words, transcript_id: int | None) -> Delivery:
                 urgency="low",
             )
         if route.paste:
+            delivery = replace(delivery, sent=bool(route.submit and pressed))
             run.history_out = not note_on_row(service.store.set_delivery, transcript_id, "pasted")
             paste = remember_paste(service, text, transcript_id, submit=route.submit)
             delivery = replace(delivery, last=paste)

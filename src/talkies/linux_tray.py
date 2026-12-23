@@ -619,6 +619,8 @@ class TrayIcon:
             self.core.dispatch(mode_request(state, "meeting"))
         elif action == "pasteSaid:":
             self.core.dispatch(menu_rows.paste_request(item.represented))
+        elif action == "goToAgent:":
+            self.core.dispatch(menu_rows.agent_request(item.represented))
         elif action == "joinNext:":
             self.core.dispatch(menu_rows.join_request(item.represented))
         elif action in REQUESTS:

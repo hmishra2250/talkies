@@ -72,7 +72,7 @@ FILES = [
 # Every other command: it records, changes something, opens the window, or is about the service.
 ACTS = {
     *("toggle", "note", "command", "meeting", "start", "stop", "cancel", "undo", "ask"),
-    *("pause", "resume"),
+    *("pause", "resume", "next-agent"),
     *("private", "write-up", "dashboard", "shadow", "import-wispr", "export-benchmark"),
     *("benchmark", "transcribe", "download-model", "install", "setup", "restart", "doctor"),
     *("mcp", "agent-waiting", "daemon", "tray", "app", "build-app", "update", "uninstall"),

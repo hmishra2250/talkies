@@ -1335,6 +1335,9 @@ def build_parser() -> argparse.ArgumentParser:
     connect.add_argument(
         "--yes", action="store_true", help="make the change without asking (it is still shown)"
     )
+    subparsers.add_parser(
+        "next-agent", help="go to the coding agent that has waited longest for you, or the next one"
+    )
     waiting = subparsers.add_parser(
         "agent-waiting",
         help="for a coding agent's hook: notify that it needs you (see docs/agent-loop.md)",
@@ -1480,7 +1483,7 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     outbound.guard()  # nothing connects off this computer unrecorded, from here on
     ending = args.command in {"stop", "cancel"}  # with nothing running, there is nothing to end
-    pausing = args.command in {"pause", "resume"}  # nor to pause
+    pausing = args.command in {"pause", "resume", "next-agent"}  # nor to pause, nor anyone waiting
     stop = None if ending or pausing or only_reads(args) else _first_run(args.command)
     if stop is not None:
         return stop
@@ -1684,6 +1687,8 @@ def main(argv: list[str] | None = None) -> int:
         request = {"command": "start", "mode": args.mode}
     elif args.command in {"pause", "resume"}:
         return _pause(args.command)
+    elif args.command == "next-agent":
+        return print_response(ask_running({"command": "next_agent"}))
     elif args.command == "undo":
         request = {"command": "undo", "transcript_id": args.transcript_id}
     elif args.command == "context":

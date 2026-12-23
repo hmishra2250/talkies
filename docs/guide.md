@@ -353,6 +353,17 @@ when it starts again. The time limit for dictations counts only the time recorde
 the key held there is no pause: letting go ends it. Another letter for the key, or none, is chosen
 in Settings, Keys (`behavior.pause_key`). The same key pauses a voice note or a meeting.
 
+### When coding agents wait for you
+
+Claude Code, Codex and Cursor can tell Talkies when they stop and need you, through a hook you add
+once ([Hear that it waits](agent-loop.md#hear-that-it-waits-then-dictate)). The menu bar icon then
+has the number that wait beside it, and the menu a line for each: "webshop, Claude Code, has a
+question, 4 min". **⌃⌘J** on a Mac brings the terminal of the one that has waited longest to the
+front, in tmux, Terminal and iTerm2 the very pane or tab. Say your answer, end with "press enter",
+and you are taken back to where you were. The key again goes to the next one. Another letter for it,
+or none, is chosen in Settings, Keys (`behavior.agent_key`); while no agent waits it does nothing
+here and reaches the app you're in. [More about it](agent-loop.md#go-there-and-back).
+
 ### Which microphone
 
 Settings › Speech › Microphone lists the microphones connected, best for dictation first, and offers
@@ -2024,6 +2035,7 @@ Useful defaults:
 | `behavior.talk_button` | `"off"` | A mouse's side button that talks as the hold key does, beside it: `"back"`, `"forward"` or `"off"` (Settings, Keys) |
 | `behavior.note_key` | `"n"` | macOS: held with the talk key, records a voice note; `""` for none |
 | `behavior.pause_key` | `"p"` | macOS: with Control and Command, pauses a hands-free dictation, a voice note or a meeting, and goes on with it; `""` for none |
+| `behavior.agent_key` | `"j"` | macOS: with Control and Command, goes to the coding agent that has waited longest, then the next; `""` for none |
 | `behavior.spoken_commands` | `true` | "Comma", "full stop", "question mark" and "new line" are written as marks (not in meetings) |
 | `behavior.spoken_code` | `false` | "Snake case user id", "dash dash force" and "src slash index dot ts" are written as `user_id`, `--force` and `src/index.ts` in dictations ([Spoken code](#spoken-code)). The Exact cleanup always does |
 | `behavior.spoken_numbers` | `true` | "Port eighty eighty" is written as port 8080 in dictations: versions, ports, line and issue numbers, model names and sizes ([Spoken code](#spoken-code)) |
@@ -2222,6 +2234,7 @@ talkies import-wispr    # Wispr Flow's dictionary, and --history
 talkies mcp             # MCP server for Claude Code, Codex, Claude Desktop (see docs/mcp.md)
 talkies mcp install claude-code   # connect it, after a yes (or claude-desktop, codex, cursor;
                         # --print, --remove, --yes)
+talkies next-agent      # go to the coding agent that has waited longest, or the next one
 talkies agent-waiting   # for a coding agent's hook: notify that it needs you (see docs/agent-loop.md)
 talkies dashboard       # open the window (--no-open prints the URL)
 talkies download-model  # download a speech model: auto, voices, or a model name

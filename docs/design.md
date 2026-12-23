@@ -164,6 +164,9 @@ under the pointer.
   its key) and Finish. Nothing on it is the live colour, as the microphone is closed.
 - **Stepping back** (⌃⌘ held, V tapped again): a card 420 wide in the pill's place, always the same
   size: two lines of what was said, "Slack, 18:46 · 2 of 9" under them, and how to paste or leave.
+- **At an agent** (⌃⌘J): the folder's name in the label's weight and why it waits, quieter, for 5 s.
+  Words only, at most 460 wide. The number beside the menu bar icon is the one count Talkies shows:
+  it is there only while an agent waits, in the menu bar's own font and colour.
 - **A question's options**: up to four lines under the question, each its number in an 18 px key cap
   and its words in the quiet weight, so that the question is read first. The whole line is the
   button.

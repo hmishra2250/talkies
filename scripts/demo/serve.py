@@ -248,6 +248,7 @@ def quiet() -> None:
     import socket
 
     from talkies import (
+        apps,
         capture,
         daemon,
         first_run,
@@ -260,6 +261,7 @@ def quiet() -> None:
         media,
         mic,
         ocr,
+        terminals,
     )
     from talkies.audio import AudioError
     from talkies.first_run import FirstRun
@@ -294,6 +296,11 @@ def quiet() -> None:
 
     injector.TextInjector.inject = inject
     macos_pasteboard.copy_this_mac_only = macos_pasteboard.put_temporary = copied
+
+    # No window of this computer comes forward, and no terminal is asked for its tabs.
+    apps._mac_forward = lambda _target: None
+    terminals.Terminals.reach = lambda *_args: terminals.Reached(terminals.NO_WINDOW)
+    terminals.Terminals.put_back = lambda *_args: None
 
     # Nothing of this computer is opened, muted, restarted or asked for its permission.
     begin = subprocess.Popen.__init__

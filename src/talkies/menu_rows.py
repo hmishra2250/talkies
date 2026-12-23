@@ -144,5 +144,9 @@ def paste_request(transcript_id: str | None) -> dict[str, Any]:
     return {"command": "paste_said", "transcript_id": int(transcript_id or 0), "or_copy": True}
 
 
+def agent_request(number: str | None) -> dict[str, Any]:
+    return {"command": "go_to_agent", "id": int(number or 0)}
+
+
 def join_request(event: str | None) -> dict[str, Any]:
     return {"command": "join_meeting", "event": event or ""}

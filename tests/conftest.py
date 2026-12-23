@@ -26,6 +26,7 @@ from talkies import (
     project_folder,
     qwen,
     speech_model,
+    terminals,
 )
 
 _REAL_HOME = Path.home()
@@ -52,7 +53,7 @@ def linux_platform(request, monkeypatch):
     """
     if request.node.get_closest_marker("macos"):
         return
-    for module in (apps, audio, cli, daemon, injector, install, media, platform):
+    for module in (apps, audio, cli, daemon, injector, install, media, platform, terminals):
         monkeypatch.setattr(module, "IS_MACOS", False)
 
 

@@ -261,6 +261,9 @@ class BehaviorConfig:
     # On a Mac, Control and Command with this key pause what is being recorded without a key held,
     # and go on with it. Empty for none.
     pause_key: str = "p"
+    # On a Mac, Control and Command with this key go to the coding agent that has waited longest,
+    # while one waits (agents.py). Empty for none.
+    agent_key: str = "j"
     # A mouse's side button that talks as the hold key does, beside it: "back", "forward" or
     # "off" (hotkeys.TALK_BUTTONS). The app in front doesn't get the click, except on Wayland.
     talk_button: str = "off"
@@ -425,6 +428,7 @@ TEXTS: dict[str, int] = {
     "shadow_model": 500,
     "note_key": 1,
     "pause_key": 1,
+    "agent_key": 1,
     "initial_prompt": 1000,
     "default_mode": 40,
 }
@@ -707,6 +711,8 @@ hold_hotkey = true
 note_key = "n"
 # On a Mac, Control + Command + this key pauses a recording, and goes on with it ("" for none).
 pause_key = "p"
+# On a Mac, Control + Command + this key goes to the coding agent waiting longest ("" for none).
+agent_key = "j"
 # A mouse's side button that talks as the hold key does: "back", "forward" or "off".
 talk_button = "off"
 # Seconds a rewrite by app (below) may take before the dictation is pasted as spoken.

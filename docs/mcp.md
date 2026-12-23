@@ -299,7 +299,8 @@ args = ["mcp"]
 ### Be told when a coding agent waits
 
 `talkies agent-waiting` can show a notification when Claude Code, Codex or Cursor has stopped and
-needs you. You add it as a hook yourself: see [agent-loop.md](agent-loop.md).
+needs you, and lets Talkies count the agents that wait and take you to them. You add it as a hook
+yourself: see [agent-loop.md](agent-loop.md).
 
 > **Keep permission checks on.** Don't run a session that reads meeting transcripts with
 > permission checks bypassed (`claude --dangerously-skip-permissions`, or

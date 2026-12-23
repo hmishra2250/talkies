@@ -602,6 +602,31 @@ def test_the_pause_key_follows_the_setting() -> None:
     assert listener._on_event(macos._KEY_DOWN, 38, CONTROL_COMMAND, False) is False
 
 
+J_KEY = 38
+
+
+def test_control_command_j_is_talkies_only_while_an_agent_waits() -> None:
+    actions: list[str] = []
+    listener = macos.MacHotkeyListener(actions.append)
+    # Nobody waits: Xcode's Jump to Definition, for one, has the key.
+    assert listener._on_event(macos._KEY_DOWN, J_KEY, CONTROL_COMMAND, False) is False
+    listener._on_event(macos._KEY_UP, J_KEY, 0, False)
+    listener.agents_wait = lambda: True
+    assert listener._on_event(macos._KEY_DOWN, J_KEY, CONTROL_COMMAND, False) is True
+    assert listener._on_event(macos._KEY_DOWN, J_KEY, CONTROL_COMMAND, True) is True
+    assert listener._on_event(macos._KEY_UP, J_KEY, 0, False) is True
+    assert listener._on_event(macos._KEY_DOWN, J_KEY, 0x100000, False) is False  # ⌘J
+    drain_all(listener)
+    assert actions == ["next_agent"]
+    listener._on_event(macos._KEY_UP, J_KEY, 0, False)
+    listener.set_agent_key("g")
+    assert listener._on_event(macos._KEY_DOWN, J_KEY, CONTROL_COMMAND, False) is False
+    assert listener._on_event(macos._KEY_DOWN, 5, CONTROL_COMMAND, False) is True
+    listener._on_event(macos._KEY_UP, 5, 0, False)
+    listener.set_agent_key(None)
+    assert listener._on_event(macos._KEY_DOWN, 5, CONTROL_COMMAND, False) is False
+
+
 def test_a_digit_answers_a_question_that_offers_as_many(monkeypatch) -> None:
     actions: list[str] = []
     listener = macos.MacHotkeyListener(actions.append)

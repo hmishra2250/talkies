@@ -71,6 +71,23 @@ STATES: dict[str, dict[str, Any]] = {
         "hint": "1 to 4, or hold right ⌥ to say it, Esc to decline",
         "options": ["Postgres", "SQLite", "MySQL", "The one the tests already use, whatever"],
     },
+    "agent": {
+        **{"kind": "agent", "message": "webshop"},
+        "detail": "Claude Code has a question · 4 min",
+    },
+    "agent-long": {
+        **{"kind": "agent", "message": "invoice-importer-experiments"},
+        "detail": "Claude Code needs your permission · 1 h 12 min",
+    },
+    "agent-no-tabs": {
+        **{"kind": "agent", "message": "webshop is in Ghostty"},
+        "detail": "Talkies can’t pick its tab there",
+    },
+    "agent-asks-macos": {
+        **{"kind": "agent", "message": "macOS may ask about Terminal"},
+        "detail": "That lets Talkies pick the agent’s tab",
+    },
+    "agent-back": {"kind": "done", "message": "Back in Visual Studio Code"},
     "pasted": {"kind": "done", "message": "42 words", "detail": "→ Slack", "pasted": True},
 }
 GROUND = {"light": "#E4E7E8", "dark": "#0E1516"}

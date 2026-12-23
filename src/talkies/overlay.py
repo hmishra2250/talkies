@@ -500,7 +500,8 @@ def _read_actions(handle: OverlayHandle) -> None:
 #   kind          live | handsfree | paused | work | done | quiet | error | info: what the pill
 #                 looks like; held: a dictation not pasted, waiting for the user to say where;
 #                 question: a coding agent's, drawn as a card in its place (question_card.py);
-#                 recall: an earlier dictation, stepped back to, on another (stepback.py; Mac only)
+#                 recall: an earlier dictation, stepped back to, on another (stepback.py; Mac only);
+#                 agent: the coding agent the user has been taken to, and why it waits (agents.py)
 #   status        the older coarse state (recording | transcribing | ready | cancelled | hidden);
 #                 "hidden" hides the overlay whatever the kind
 #   message       the bold label ("Listening", "42 words", "Didn't catch that")
@@ -528,6 +529,7 @@ KINDS = (
     "held",
     "question",
     "recall",
+    "agent",
 )
 ACTIONS = (
     "",
@@ -567,6 +569,7 @@ _KIND_STATUSES = {
     "held": "ready",
     "question": "ready",
     "recall": "ready",
+    "agent": "ready",
 }
 _KIND_MESSAGES = {
     "live": "Listening",
@@ -580,6 +583,7 @@ _KIND_MESSAGES = {
     "held": "Not pasted",
     "question": "An assistant asks",
     "recall": "An earlier dictation",
+    "agent": "An agent waits",
 }
 _KIND_ACTIONS = {
     "live": "cancel",
@@ -820,7 +824,7 @@ def pill_content(
             shape = "check"
     elif kind == "paused":
         shape = "resting"
-    elif held:
+    elif held or kind == "agent":
         shape = "held"  # words only, and why: cut to fit, where a detail would be dropped
     elif kind == "error" or message.casefold() in _PILL_MISSES:
         shape = "error"
@@ -844,7 +848,13 @@ def pill_content(
         control_name=_PILL_CONTROL_NAMES.get(action, ""),
         # The words so far change every second or so: VoiceOver hears "Listening", once.
         spoken=(
-            f"Not pasted. {detail}. {message}" if held else _PILL_SPOKEN[kind] if words else text
+            f"Not pasted. {detail}. {message}"
+            if held
+            else f"{message}. {detail}"
+            if kind == "agent"
+            else _PILL_SPOKEN[kind]
+            if words
+            else text
         )
         or _PILL_SPOKEN.get(kind, ""),
         auto_hide_ms=state["auto_hide_ms"],
@@ -852,7 +862,7 @@ def pill_content(
         second=state["second_action"],
         second_text=_PILL_SECOND_TEXT.get(state["second_action"], ""),
         max_width=PILL_HELD_MAX_WIDTH
-        if held or state["second_action"]
+        if held or kind == "agent" or state["second_action"]
         else PILL_WORDS_MAX_WIDTH
         if words
         else PILL_MAX_WIDTH,
