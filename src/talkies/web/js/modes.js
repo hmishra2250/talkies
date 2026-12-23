@@ -79,7 +79,7 @@ function modeCard(mode, view) {
 function modeAbout(mode) {
   if (MODE_ABOUT[mode.name] && mode.built_in) return MODE_ABOUT[mode.name];
   const level = MODE_LEVELS.find(([value]) => value === mode.level)?.[1] || "";
-  const how = mode.level === "settings" ? "The cleanup in Settings" : `${level} cleanup`;
+  const how = mode.level === "settings" ? "The cleanup in Settings" : `${mode.level === "none" ? "No" : level} cleanup`;
   return [how, mode.instruction ? `then “${modeBrief(mode.instruction)}”` : "", mode.language_name ? `in ${mode.language_name}` : ""].filter(Boolean).join(", ");
 }
 
