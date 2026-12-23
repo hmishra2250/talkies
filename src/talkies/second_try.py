@@ -39,8 +39,9 @@ THIN = 2.2
 # Seconds all the tries for one recording may take together. None is begun after that; one under
 # way can't be stopped, so the wait can be longer by one pass over a piece.
 LIMIT = 5.0
-# Seconds of speech without words from which the pill says that words may be missing. Under this it
-# is as likely a cough or a breath, and only History says it. Chosen, not measured.
+# Seconds of speech without words in one piece from which Talkies says that words may be missing.
+# Under this it is as likely a cough or a breath, and several of those in a long dictation don't
+# add up to a word. Chosen, not measured.
 WORTH_SAYING = 1.0
 
 Results = list[tuple[Any, ...]]
@@ -109,11 +110,19 @@ class Tries:
         self._left = LIMIT
         self._cancelled = threading.Event()
         self.unheard = 0.0  # seconds of speech that no way found words in
+        self.missing = 0.0  # ... of which in pieces with WORTH_SAYING of it or more
 
     def give_up(self) -> None:
         """The recording was cancelled: no more tries, once the pass under way is over."""
 
         self._cancelled.set()
+
+    def noted(self) -> dict[str, float]:
+        """What the recording's details say of the speech without words. With ``words_missing``
+        the pill and History say so too, and History offers to transcribe it again."""
+
+        said = {"seconds_without_words": self.unheard, "words_missing": self.missing}
+        return {key: round(seconds, 1) for key, seconds in said.items() if seconds}
 
     def again(self, transcribe: SegmentTranscriber, mono: Any) -> tuple[str, Results] | None:
         """Which of WAYS found words in ``mono``, for which ``transcribe`` gave none, and what:
@@ -151,7 +160,9 @@ class Tries:
                 best = name, found
             if _words(found) >= THIN * speech:
                 break
-        self.unheard += missed if best else speech
+        missed = missed if best else speech
+        self.unheard += missed
+        self.missing += missed if missed >= WORTH_SAYING else 0.0
         if best is None:
             LOG.warning("No words for %.1f s of speech, whichever way it was tried", speech)
         else:
@@ -177,8 +188,7 @@ class Tries:
         again = self.again(samples, mono) if samples is not None else None
         if again is not None:
             text = " ".join(str(result[2]).strip() for result in again[1])
-            hole = {"seconds_without_words": round(self.unheard, 1)} if self.unheard else {}
-            return text, {"second_try": again[0], **hole}
+            return text, {"second_try": again[0], **self.noted()}
         if self.unheard or speech_seconds(mono) >= ENOUGH:
             return "", {"speech_without_words": True}
         return None

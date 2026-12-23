@@ -97,13 +97,15 @@ def test_audio_without_speech_is_not_pressed_for_words() -> None:
 def _dictate(
     tmp_path, monkeypatch, engine, sound, live: bool = True, polled: bool = False, configure=None
 ):
-    """A dictation of ``sound``. ``polled``: its first piece is taken while it is recorded."""
+    """A dictation of ``sound``. ``polled``: a piece is taken while it is recorded; of a list,
+    each part becomes a piece as it comes."""
 
     class Records(FakeRecorder):
         def start(self, path: Path, **_options) -> None:
             super().start(path)
-            recorded(path, sound)
+            recorded(path, parts[0])
 
+    parts = sound if isinstance(sound, list) else [sound]
     states: list[dict] = []
     instance = service(tmp_path, monkeypatch)
     monkeypatch.setattr("talkies.daemon.publish", states.append)
@@ -113,6 +115,9 @@ def _dictate(
     instance.recorder, instance.transcriber = Records(), engine
     instance.handle({"command": "start", "mode": "dictation"})
     if polled:
+        instance.active.live.step()
+    for part in parts[1:]:
+        append(instance.active.path, part)
         instance.active.live.step()
     return instance, instance.handle({"command": "stop"}), states
 
@@ -281,8 +286,36 @@ def _with_a_hole(tmp_path, monkeypatch, seconds: float = 2.0, configure=None):
 def test_a_cough_without_words_is_not_said_on_the_pill(tmp_path, monkeypatch) -> None:
     _engine, instance, finished, states = _with_a_hole(tmp_path, monkeypatch, 0.4)
     assert states[-1]["detail"] != "Words may be missing"
-    row = instance.store.get(finished["transcript_id"])
-    assert 0 < json.loads(row["metadata_json"])["seconds_without_words"] < 1
+    metadata = json.loads(instance.store.get(finished["transcript_id"])["metadata_json"])
+    assert 0 < metadata["seconds_without_words"] < 1 and "words_missing" not in metadata
+
+
+def test_three_coughs_in_a_long_dictation_say_nothing(tmp_path, monkeypatch) -> None:
+    """Each in a piece of its own: together over the limit, none by itself."""
+
+    def loud(mono: np.ndarray) -> float:
+        return float((np.abs(mono) > 0.1).mean()) * len(mono) / RATE
+
+    class Coughs(Skips):
+        """Has words for a piece with speech; hears nothing in a cough, whichever way."""
+
+        def transcribe_samples(self, mono):
+            self.given.append(round(loud(mono), 1))
+            return [(0.6, 1.0, PLENTY)] if loud(mono) > 2 else []
+
+    monkeypatch.setattr(second_try, "find_speech", lambda mono, _rate: [(0.0, loud(mono))])
+    said = np.concatenate((tone(11.6), silence(0.4)))
+    cough = np.concatenate((silence(5), tone(0.6), silence(6.4)))
+    engine = Coughs()
+    instance, finished, states = _dictate(
+        tmp_path, monkeypatch, engine, [said, cough, said, cough, said, cough, said], polled=True
+    )
+    assert sum(seconds > 2 for seconds in engine.given) == 4  # the pieces with speech
+    assert finished["text"].count("quite enough words") == 4
+    metadata = json.loads(instance.store.get(finished["transcript_id"])["metadata_json"])
+    assert metadata["seconds_without_words"] >= second_try.WORTH_SAYING
+    assert "words_missing" not in metadata
+    assert states[-1]["detail"] != "Words may be missing"
 
 
 def test_copied_words_that_may_not_be_all_say_so_too(tmp_path, monkeypatch) -> None:
@@ -318,13 +351,13 @@ def test_transcribing_again_changes_the_text_only_for_more_words(tmp_path, monke
     assert states[-1]["message"] == "No more words"
     row = instance.store.get(transcript_id)
     assert row["text"] == finished["text"] and row["status"] == "pasted"
-    assert json.loads(row["metadata_json"])["seconds_without_words"]
+    assert json.loads(row["metadata_json"])["words_missing"]
 
     engine.transcribe = lambda _path: (f"{PLENTY} and the rest of it", {"model": "p"})
     assert instance.handle(retry)["ok"]
     row = instance.store.get(transcript_id)
     assert row["text"].endswith("the rest of it")
-    assert "seconds_without_words" not in json.loads(row["metadata_json"])
+    assert "words_missing" not in json.loads(row["metadata_json"])
 
 
 def test_a_whole_recording_without_words_is_not_tried_again(tmp_path) -> None:

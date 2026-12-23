@@ -1772,8 +1772,8 @@ class TalkiesService:
             return None
         engine = active.transcriber or self.transcriber
         way = getattr(live, "way", "pieces")
-        # Seconds of speech that have no words in the text: a hole in it (or all of it).
-        unheard = getattr(getattr(live, "tries", None), "unheard", 0.0) if way != "whole" else 0.0
+        # The speech that has no words in the text: a hole in it (or all of it).
+        tries = getattr(live, "tries", None) if way != "whole" else None
         metadata = {
             "language": self.config.transcription.language,
             "duration": (datetime.now().astimezone() - active.started_at).total_seconds(),
@@ -1781,7 +1781,7 @@ class TalkiesService:
             "backend": engine.backend,
             "live": True,
             **({"way": way} if isinstance(live, whole.WholeTranscript) else {}),
-            **({"seconds_without_words": round(unheard, 1)} if unheard else {}),
+            **(tries.noted() if tries is not None else {}),
             **(
                 {"channels": "separate" if live.by_channel else "mixed"}
                 if active.mode == "meeting"
@@ -3730,7 +3730,7 @@ class TalkiesService:
             )
         previous = json.loads(str(item.get("metadata_json") or "{}"))
         found, before = len(raw_text.split()), len(str(item.get("raw_text") or "").split())
-        if model is None and previous.get("seconds_without_words") and found <= before:
+        if model is None and previous.get("words_missing") and found <= before:
             # Asked for the words that were missing: a text with no more of them isn't better.
             publish({"kind": "quiet", "message": "No more words", "detail": "Text unchanged"})
             raise NoTranscriptError("No more words were found. The text is unchanged.")

@@ -225,9 +225,10 @@ function inputsEnded(item) {
   }).join("");
 }
 
-// A dictation in which some speech gave no words (second_try.py), until the user edits its text.
+// A dictation in which enough speech gave no words to say so (second_try.py, WORTH_SAYING), until
+// the user edits its text.
 function missingNote(item, busy) {
-  const seconds = item.metadata?.seconds_without_words;
+  const seconds = item.metadata?.words_missing;
   if (item.mode !== "dictation" || item.edited || !(seconds > 0)) return "";
   const about = seconds < 1.5 ? "About a second" : `About ${Math.round(seconds)} seconds`;
   const why = `${about} of speech gave no words, so some may be missing.`;

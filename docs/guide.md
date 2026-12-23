@@ -43,8 +43,8 @@ speech in a dictation, Talkies then gives it the audio again a little differentl
 five seconds in all. If no words come back either way, the pill says so and the recording is kept
 in History.
 
-When only part of a dictation gave no words, the rest is pasted, and the pill says **Words may be
-missing** if that part had a second of speech or more. History says how much it was. If the
+When one part of a dictation has a second of speech or more and gave no words, the rest is pasted
+and the pill says **Words may be missing**. History says how much speech it was. If the
 recording was kept (Settings, "Keeps dictation audio"), **Transcribe again** there goes over all of
 it, and the text changes only when more words come back.
 

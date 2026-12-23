@@ -10,7 +10,7 @@ HISTORY = """
 const at = new Date(Date.now() - 60000).toISOString();
 let item = { id: 5, mode: "dictation", status: "saved", text: "The build is green",
   raw_text: "The build is green", app_name: "Slack", words: 4, created_at: at,
-  audio_path: "/kept/a.wav", metadata: { seconds_without_words: 3.2 } };
+  audio_path: "/kept/a.wav", metadata: { seconds_without_words: 3.6, words_missing: 3.2 } };
 H.routes["/api/history"] = () => ({ ok: true, items: [item] });
 H.routes["/api/transcripts/5/retry"] = () => {
   item = { ...item, text: "The build is green and the tests pass", words: 8,

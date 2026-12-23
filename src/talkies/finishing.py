@@ -801,8 +801,7 @@ def _announce_dictation(
         # Said as an edit, but the text before can't be checked: pasted as said.
         fallback = f"Not edited: {refused[:1].lower()}{refused[1:]}"
     undo = {"action": "undo_paste"} if route.paste else {}
-    unheard = words.metadata.get("seconds_without_words", 0.0)
-    if unheard >= second_try.WORTH_SAYING and not words.metadata.get("send_held"):
+    if words.metadata.get("words_missing") and not words.metadata.get("send_held"):
         # Before a rewrite that didn't happen: History says that too, and there the words are all
         # there. It also offers to transcribe the recording again.
         run.notify(WORDS_MISSING, f"{count} {'pasted' if route.paste else 'copied'}", urgency="low")
