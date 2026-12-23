@@ -623,9 +623,9 @@ def test_a_rewrite_that_left_is_listed_though_the_dictation_couldnt_be_saved(
     tmp_path, monkeypatch
 ) -> None:
     instance = _rewriting(tmp_path, monkeypatch)
-    _failing_saves(instance, monkeypatch, times=2)  # nor as one to transcribe again
+    _failing_saves(instance, monkeypatch, times=2)  # nor once it was pasted
     done = _dictate(instance, monkeypatch, "send me the file", app="Mail")
-    assert done["ok"] is False and instance.injector.value == ""
+    assert done["ok"] and instance.injector.value == "Rewritten."
     assert instance.store.recent(5) == []
     page = outbound.page(instance.store.get, meeting_title)
     (trip,) = page["trips"]
@@ -637,17 +637,24 @@ def test_a_rewrite_that_left_is_listed_though_the_dictation_couldnt_be_saved(
     again = _dictate(instance, monkeypatch, "send me the other file", app="Mail")
     ours = [trip["items"][0]["id"] for trip in ledger.trips()]
     assert again["ok"] and ours == [again["transcript_id"], ledger.LOST]
+    # Its sound is there, and comes back at the next start: the record points to that.
+    _write_wav(Path(done["audio_path"]), seconds=2)
+    started = TalkiesService(Config())
+    (back,) = [row for row in started.store.recent(5) if row["status"] == "failed"]
+    ours = [trip["items"][0]["id"] for trip in ledger.trips()]
+    assert ours == [again["transcript_id"], back["id"]]
+    assert "lost" not in outbound.page(started.store.get, meeting_title)["trips"][1]["items"][0]
 
 
-def test_a_rewrite_that_left_points_to_the_audio_kept_when_the_save_failed(
+def test_a_rewrite_that_left_points_to_the_dictation_saved_after_the_paste(
     tmp_path, monkeypatch
 ) -> None:
     instance = _rewriting(tmp_path, monkeypatch)
     _failing_saves(instance, monkeypatch, times=1)
     done = _dictate(instance, monkeypatch, "send me the file", app="Mail")
-    assert done["ok"] is False and "Raw audio was kept" in done["error"]
+    assert done["ok"] and instance.injector.value == "Rewritten."
     (row,) = instance.store.recent(5)
-    assert row["status"] == "failed"
+    assert (row["status"], row["text"]) == ("pasted", "Rewritten.")
     (trip,) = outbound.page(instance.store.get, meeting_title)["trips"]
     assert trip["items"][0]["id"] == row["id"] and trip["items"][0]["title"]
 
