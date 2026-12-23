@@ -474,3 +474,17 @@ def test_another_level_starts_from_its_own_switches() -> None:
 def test_a_change_that_cannot_be_says_why(name, fields, how, error) -> None:
     with pytest.raises(ValueError, match=error):
         modes.changed(MINE, name, fields, **how)
+
+
+def test_modes_stay_in_the_order_they_were_made(tmp_path) -> None:
+    """The window lists them as they come: one made last mustn't move at the next start."""
+
+    path = tmp_path / "config.toml"
+    made: dict = {}
+    for name in ("Release notes", "Émile", "Client email"):
+        made, _mode = modes.changed(made, name, {"level": "light"}, adding=True)
+        save_modes(made, path)
+    assert list(load_config(path).modes) == ["Release notes", "Émile", "Client email"]
+    renamed, _mode = modes.changed(load_config(path).modes, "Email", {}, previous="Émile")
+    save_modes(renamed, path)
+    assert list(load_config(path).modes) == ["Release notes", "Email", "Client email"]
