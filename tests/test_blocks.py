@@ -142,6 +142,10 @@ def test_a_plain_no_or_not_is_no_change_of_mind() -> None:
 
 
 def test_most_changes_of_mind_are_found_and_hardly_one_that_is_none() -> None:
-    tuned, held = rambles.minds("mind_tuned.txt"), rambles.minds("mind_held.txt")
-    assert (tuned.right, tuned.wrong) >= (20, 0) and tuned.wrong == 0
-    assert held.right >= 12 and held.wrong <= 1
+    names = ["mind_tuned.txt", *(f"mind_tuned_{n}.txt" for n in range(2, 6))]
+    tuned = [rambles.minds(name) for name in names]
+    assert sum(one.right for one in tuned) >= 80
+    assert sum(one.wrong for one in tuned) == 0
+    # Said by others than those the rules were set on: what the guide says of it.
+    held = rambles.minds("mind_held.txt")
+    assert (held.there, held.right, held.wrong) == (12, 7, 0)

@@ -1,0 +1,71 @@
+### invoice export
+Okay, the invoice export. Finance download everything by hand at the moment and it takes them a morning. «I want a button that makes one big spreadsheet with a sheet for every month.» Put it at the top right of the invoices page, next to the filter. The dates have to be real dates, because last time they were text and nobody could sort them. Hmm, thinking about it, a sheet for every month is a pain to add up. Make it one sheet with a month column. And the file name should have the date in it.
+
+### image uploads
+Users upload photos that are far too big. «Resize them in the browser before they go up, I think, that saves everybody the bandwidth.» Keep the original name in the database. If it isn't a picture say so before the upload starts, not after. No wait, resizing in the browser means a different result on every phone. Do it on the server, with the library we already have. Two sizes, small and large. And strip the location out of the picture, that one is important.
+
+### retry policy
+The payment calls fail now and then. «Retry them three times.» Wait a second between each and double it every time. Log each attempt with the order number. Actually, make that five times, the bank is slow on Mondays. When it still fails after that, put the order on hold and tell the customer in plain words.
+
+### search box
+The search box on the shop. It searches when you press return and it should search while you type. «Let's bring in Elasticsearch for it.» Show the product picture beside the name, and the price. If there's nothing found, show what's popular. You know what, we have four hundred products. We don't need Elasticsearch. A plain SQL query with an index on the name is plenty. Make sure an empty box shows nothing and not everything.
+
+### team offsite
+So the offsite. «I was going to book the place in Porto again, everyone liked it.» We are fourteen people and we need one big room and two small ones. Vegetarian food for five. Let me check... flights to Porto have doubled since last year. Let's go to Ghent, most of us can take the train. Two nights, not three, and nothing planned on the first evening.
+
+### date picker
+The date picker is terrible on a phone. «We should write our own.» It needs to know about holidays and it should start the week on Monday for everybody except the Americans. Then the time field, that can stay as it is. Actually, writing our own is a trap, I've done it twice. Use the one that comes with the browser and colour the holidays underneath it. Test it with a screen reader.
+
+### delete account
+Somebody wants their account gone, we have to do that properly. «When they press delete, remove everything straight away.» Send them an email that says it's done. And the invoices, those we have to keep for ten years, so take the name off everywhere else. Hang on, straight away is dangerous, people press it by mistake. Give them fourteen days to change their mind and remove it then. In those days they can't log in but they can write to us.
+
+### sidebar
+The sidebar has eleven things in it. «I'd group them under three headings.» «And the headings can fold.» The icons can go. Put the search at the very top because that's what people use. Oh, and settings at the bottom. Scratch the headings. If we take out what nobody clicks there are six left, and six don't need headings. Look at the numbers first and tell me which five go.
+
+### database backup
+Backups. «They run at midnight.» That's when the reports run too, and both get slow. Move them to four in the morning. Keep seven daily ones and four weekly ones. And once a month restore one to a fresh machine and see whether it really works, because a backup nobody has restored isn't a backup.
+
+### api tokens
+We need tokens for the API. «They should never expire, people hate it when their script stops.» Show the token once and then only the last four letters. One person can have several, each with a name. Hmm, never expire, the security people will not like that. A year, then, and we send an email a month before. And log what each one is used for, by day.
+
+### logo
+Notes for the designer. The logo is fine but it's too detailed when it's small. «For the small one just use the letter.» On dark backgrounds the blue is too dark. So make a lighter blue for those. Although, the letter alone could be anybody's. Keep the bird and take out the feathers. I need it as an SVG and in three sizes by the end of the week.
+
+### queue worker
+The worker takes one job at a time and that's why it's slow. «Run ten of them.» Each one needs its own connection. And when one dies the job has to go back in the queue, at the front. Ten is too many for that machine, it has four cores. Four workers. Then measure it again and tell me how long the queue gets at nine in the morning.
+
+### wedding speech
+Right, the speech. «Start with the story about the boat.» Then how they met, but short, because her mother will tell it as well. Something about his cooking. Don't say anything about the job. I'm not sure about the boat, his parents don't know that story. Start with the airport instead. And end with the toast, everybody up, one sentence.
+
+### caching headers
+The front page is slow for people far away. «Cache it for a day.» The pictures can be cached for a year because their names change. Don't cache anything for somebody who is logged in. Oh, but the prices are on the front page, a day is too long. An hour. And add a way to clear it by hand when we make a mistake.
+
+### tests in CI
+CI takes forty minutes. «Only run the browser tests at night.» Split the unit tests over four machines. Cache the dependencies, it downloads them every single time. No, I take that back about the browser tests, last month they were the ones that caught it. Run them on every pull request but only in one browser. And show the ten slowest tests at the end.
+
+### newsletter form
+On the signup form, ask for the email and nothing else. «A checkbox for the terms.» One button. When it worked, say so in the same place, no new page. My lawyer says a line under the button does it, so no checkbox. A line, small, with a link to the terms. If the address is wrong say it when they leave the field.
+
+### mobile menu
+The menu on the phone. «Let's use a hamburger.» The first page people want is their orders. Then the basket. Rather than a hamburger, put a bar at the bottom with four things, orders, basket, search and me. Everything else can go under me. It mustn't cover the button on the payment page.
+
+### rename project
+We're renaming the thing. «The new name is Harbour.» Change it in the readme, in the package and on the website. The old address has to forward for at least a year. Ah, no, Harbour is taken, there's a company in Leeds. Call it Quay. Don't rename the database tables, nobody sees those.
+
+### plain bug
+When you press save twice you get two copies. Not every time, only when the network is slow. Turn the button off while it's saving, and turn it on again if it fails. I don't want a spinner, just grey it out. There's no need to touch the server. And while you're there, the cancel button should ask first if something was changed, not just throw it away.
+
+### house rules for the agent
+Don't add new dependencies. Don't rewrite tests to make them pass. If something isn't clear, ask me, instead of guessing. Use the names that are there already and not new ones. No comments that say what the code does. I'd rather have three small commits than one big one. Actually read the design document before you start, it's in the docs folder.
+
+### meeting room screens
+The screens by the meeting rooms show the wrong time since Sunday. It's not the network, I checked that. I think it's the time zone, they were set up by hand. Set them to follow the server. The one on the third floor is not broken, it's just off. And no more stickers on them, please.
+
+### customer reply
+Hello Ines, thanks for writing. The delay wasn't your fault, the parcel was sent to our old address. We've sent a new one today and it should be there on Thursday, not later than Friday. You don't need to send anything back. If it doesn't fit, use the label in the box. I'm sorry it took so long, that's not how we want to work.
+
+### reading speed
+People don't read the help page, they search it. The titles are questions, which is good, but not the questions people ask. Take the hundred last searches and use those words. Short answers, no pictures unless you can't say it without one. What they want is the answer and not the background. Too much text is worse than none. Then we look again in a month.
+
+### log viewer
+The log viewer. It should open at the end, not at the beginning. Colour the errors. Let me filter by level and by time. I actually like the font, keep that. It doesn't have to be fast with a million lines, ten thousand is fine. Copying a line should copy the whole line and not just what you see. No settings.

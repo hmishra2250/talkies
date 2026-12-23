@@ -34,7 +34,7 @@ let view = {
     said("So no, not Redis, use Postgres.", "So no, not Redis,", 30),
   ],
   blocks: [0, 3, 5],
-  changes: [{ old: [2], new: [5] }],
+  changes: [{ old: [2], new: [5], sure: true }],
 };
 H.routes["/api/look?id=7"] = () => view;
 H.routes["/api/look"] = () => view;
@@ -120,7 +120,17 @@ def test_keeping_both_is_an_answer_too_and_return_sends_at_once(tmp_path: Path) 
         tmp_path,
         """key("k"); const line = mind(); key("Enter"); return [line, asked.at(-1).look];""",
     )
-    assert seen == ["You changed your mind once. Both stay in.", "paste"]
+    assert seen == ["", "paste"]
+
+
+def test_where_it_isnt_certain_it_asks(tmp_path: Path) -> None:
+    seen = look(
+        tmp_path,
+        """view = { ...view, changes: [{ old: [2], new: [5], sure: false }] };
+        await openLook(7); const asks = mind(); key("Enter"); return [asks, L.said];""",
+    )
+    assert seen[0].startswith("Did you change your mind?")
+    assert seen[1].startswith("Something you may have taken back is still in.")
 
 
 def test_leaving_out_the_new_one_by_mistake_is_said_even_when_both_were_to_stay(
@@ -135,7 +145,7 @@ def test_leaving_out_the_new_one_by_mistake_is_said_even_when_both_were_to_stay(
         return [alone, held, rows(), mind()];""",
     )
     alone, held, moved, last = seen
-    assert alone.startswith("What you said instead is left out. This is still in")
+    assert alone.startswith("Only what you took back is still in")
     assert held == ["size"]
     assert moved == ["5", "0+1+2", "3+4"]
     assert last.startswith("What you took back now comes last")

@@ -8,7 +8,7 @@ left out by itself, and nothing in the text is changed.
 No model. A sentence turns ("actually", "scratch", "too many", "on second thought"), what it turns
 against was asked for before, and it names it: by its word, by a number or a day of the same kind,
 or as "that". The rules were set on invented dictations (tests/fixtures/rambles, tuned_*.txt and
-mind_tuned.txt) and tried on others (mind_held.txt); how many they find is in docs/guide.md.
+mind_tuned*.txt) and tried on others (mind_held.txt); how many they find is in docs/guide.md.
 """
 
 from __future__ import annotations
@@ -28,6 +28,7 @@ class Change:
 
     old: tuple[int, ...]  # what was taken back: said first, and still there
     new: tuple[int, ...]  # where it is taken back, and what takes its place
+    sure: bool = True  # False: it comes back to it and asks for something else, and says no more
 
 
 _WORD = re.compile(r"[^\W_][\w'’.+#/-]*[\w+#]|\w")
@@ -40,8 +41,9 @@ _MONTHS = _set(
 )
 _NUMBERS = _set(
     """
-    one two three four five six seven eight nine ten eleven twelve fifteen twenty thirty forty
-    fifty sixty seventy eighty ninety hundred thousand half once twice
+    one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen
+    sixteen eighteen twenty thirty forty fifty sixty seventy eighty ninety hundred thousand
+    half once twice
     """
 )
 _SPANS = _set("minute hour day week month year night morning midnight noon")
@@ -49,7 +51,7 @@ _OFTEN = _set("hourly daily weekly monthly yearly never always")
 
 _LEAD = (
     r"^[\s\"“]*(?:(?:okay|ok|so|and|but|then|well|oh|ah|also|now|right|yeah|please"
-    r"|for [^,.]{3,30},)"
+    r"|(?:for|when|if|on|in|at|as) [^,.]{3,40},)"
     r"[\s,.…]+)*"
 )
 # Something is asked for or decided.
@@ -58,17 +60,34 @@ _ASKS = re.compile(
     r"|we should|we could|(?:i|we)(?:'ll| will) \w+|it should|they should|should be"
     r"|i think (?:we|it|all)|i(?:'m| am| was) (?:going to|thinking|gonna)|i was|really wanted"
     r"|the obvious thing|has to|have to|can (?:do|be|go|take|have|stay)|must"
+    r"|the \w+ (?:can|should|could|will) \w+"
     r"|my (?:first |own )?(?:idea|plan|guess|thought)"
-    r"|the (?:simple |easy |obvious )?(?:idea|plan|way) is)\b",
+    r"|the (?:simple |easy |obvious )?(?:idea|plan|way) is)\b"
+    # "We call them, the moment it happens.", and not "We run it today".
+    r"|(?:^|[,.] |\bso |\band )we (?!.*\b(?:today|already|still|currently|at the moment)\b)"
+    r"(?!are|were|have|had|met|got|went|did|do|can|said|saw|sent|left"
+    r"|made|know|knew|think|thought|already|\w+ed\b)[a-z]+\b",
     re.IGNORECASE,
 )
-_DOES = (
-    r"(?:use|put|make|add|send|show|run|cut|call|name|rename|move|change|replace|remove|take|keep"
-    r"|give|set|write|do|start|begin|build|create|split|resize|cache|retry|try|colou?r|group|store"
-    r"|save|load|open|close|turn|switch|go|book|order|buy|ship|publish|merge|round|sort|limit"
-    r"|allow|let|have|only|just|leave|drop|delete|test|check|ask|tell|bring|wait|log|print|sign)"
+_VERB = _set(
+    """
+    accept add align allow animate answer ask attach begin block book bring build buy cache call
+    change charge check choose clean close collapse colour color compress convert copy count create
+    cut delete deploy describe disable do double download draw drop embed enable encrypt explain
+    export extract fade filter find fix fold follow forward give go group grow have hide highlight
+    hire hold host ignore import include increase index install invite just keep leave let limit
+    link list load lock log look lower make mark measure meet merge migrate move name offer only
+    open order paint parse pay pick plant play print publish pull push put raise read record
+    redirect redo reduce refresh reject reload remove rename replace reset resize restart retry
+    return round run save sell send set shorten show shrink sign skip slide sort split stack start
+    stop store support swap switch take tell test throw track translate trim try turn update
+    upgrade upload use validate wrap write
+    """
 )
-_ORDERS = re.compile(rf"{_LEAD}{_DOES}\b(?! (?:me|you|sure)\b(?! (?:a|the|one)))", re.IGNORECASE)
+_DOES = f"(?:{'|'.join(sorted(_VERB))}|wait(?= (?:a|for|until|one|two)))"
+_ORDERS = re.compile(
+    rf"(?:{_LEAD}|\bjust ){_DOES}\b(?! (?:me|you|sure)\b(?! (?:a|the|one)))", re.IGNORECASE
+)
 # A thing wanted, by itself: "A checkbox for the terms.", "Weekly, an hour each."
 _THING = re.compile(
     rf"{_LEAD}(?:a|an|every|weekly|daily|monthly|python|{'|'.join(sorted(_NUMBERS - {'half'}))})\b",
@@ -85,8 +104,8 @@ _TURNS = re.compile(
 )
 _TURNS_IN = re.compile(
     r"\b(?:on second thoughts?|on reflection|after all|now that i think|i take (?:that|it) back"
-    r"|scratch (?:that|the)|instead(?! of)|though[.!]?$|i'd rather(?! .* than)|changed my mind"
-    r"|no,? wait)\b|, no[,.]",
+    r"|scratch (?:that|the)|instead(?! of)|though[.!]?$|i'd rather(?! .* than)"
+    r"|changed my mind|no,? wait)\b|, no[,.]|^though\b",
     re.IGNORECASE,
 )
 # What speaks against a thing.
@@ -94,14 +113,16 @@ _DOUBTS = re.compile(
     r"\b(?:too (?!small to|big to)\w+|won't (?:work|do|help|like)|will not (?:work|like|help)"
     r"|not sure about|a pain|a trap|a mistake|dangerous|is taken|a holiday|says? nothing"
     r"|nobody will|(?:don't|doesn't|do not) need|could be anybody|go(?:es)? to die|have doubled"
-    r"|a bad idea|not going to work|can't do|cannot do|the problem with|better|don't have (?!to)"
+    r"|a bad idea|not going to work|can't do|cannot do|the problem with|be better|don't have (?!to)"
     r"|(?:it|that) wasn't|means a different|won't)\b",
     re.IGNORECASE,
 )
 # What may speak against one, when its word comes back in the same sentence.
 _GRUMBLES = re.compile(
-    r"n't\b|\b(?:not|nobody|never|too|breaks?|fails?|away|less than|hard|slow|expensive|ugly"
-    r"|risky|wrong|problem|trouble|hate|annoying|confusing|means|cannot)\b",
+    r"n't\b|\b(?:not|nobody|never|too|breaks?|fails?|gets? old|taken|away|less than|hard|slow"
+    r"|expensive|ugly"
+    r"|risky|wrong|problem|trouble|hate|annoying|confusing|means|cannot"
+    r"|cheap|silly|odd|weird|stupid|useless|pointless|clumsy|bitten|sounds? like)\b",
     re.IGNORECASE,
 )
 # "Twelve, then.", "Four workers."
@@ -109,12 +130,15 @@ _VALUE = re.compile(rf"{_LEAD}(?:make (?:it|that|them) )?[^,.;:!?]+(?:,? then\b[
 # "scratch the headings", "so no island", "not Redis", "instead of a drawing"
 _NAMES_IT = re.compile(
     r"\b(?:forget(?: about)?|scratch|never ?mind|not|no|instead of|rather than"
-    r"|(?:it|that) (?:wasn't|isn't)|(?:don't|do not) (?:think we |actually |really )?(?:want|need)"
-    r"(?: to have| to use)?|i take (?:that|it) back about),? (?P<old>[^,.;:!?…]+)",
+    r"|(?:it|that) (?:wasn't|isn't)|doesn't have to be|never"
+    r"|(?:don't|do not) (?:think we |actually |really )?(?:want|need)"
+    r"(?: to have| to use)?|i take (?:that|it) back about),? (?P<old>(?:(?! then\b)[^,.;:!?…])+)",
     re.IGNORECASE,
 )
 _WITHDRAWS = re.compile(
-    r"\b(?:forget(?: about)?|scratch|never ?mind|so not?|after all|i take (?:that|it) back)\b"
+    r"\b(?:forget(?: about)?|scratch|never ?mind|so not?|then (?:there's )?no|after all"
+    r"|doesn't have to be"
+    r"|i take (?:that|it) back)\b"
     r"|\b(?:we|i) (?:don't|do not) (?:want|need)\b",
     re.IGNORECASE,
 )
@@ -124,6 +148,14 @@ _THAT = re.compile(
     r"[.,]|no,? not that|strike that)",
     re.IGNORECASE,
 )
+# There is one of it: its name, its beginning, its end.
+_ONCE = re.compile(
+    r"(?:^|(?<=, ))(?:(?:call|name) (?:it|them)|(?:start|begin|end) with)\b", re.IGNORECASE
+)
+_STAYS = re.compile(r"\bthe (?P<old>\w+(?: \w+)?) stays?\b", re.IGNORECASE)
+_OUT = re.compile(r"\b(?:throw|remove|delete|drop|sell|take .*out|get rid)\b", re.IGNORECASE)
+_FORBIDS = re.compile(rf"{_LEAD}(?:don't|do not|never|not?|nothing)\b", re.IGNORECASE)
+_STOPS = re.compile(rf"{_LEAD}(?:no|wait|hang on|hold on)[,.… ]", re.IGNORECASE)
 _AS_IT_WAS = re.compile(
     r"\b(?:leave|keep) (?P<old>.+?) (?:as (?:it|they) (?:is|was|are|were))\b", re.I
 )
@@ -136,7 +168,15 @@ _SETTLES = re.compile(
 # "So not weekly, every two weeks.", "..., so make it Go"
 _PLACED = re.compile(
     rf"(?:^|[,.;…:] *|\b(?:so|then|and) )(?:(?:it's|it is|it was|that's) |{_DOES}\b"
-    r"|(?:a|an|one|two|three|four|five|six|ten|every|in|on|at) \w)",
+    r"|(?:a|an|one|two|three|four|five|six|ten|every|in|on|at|by|as) \w)",
+    re.IGNORECASE,
+)
+
+
+# "So we don't take it down."
+_UNDOES = re.compile(
+    r"\b(?:so|then|actually|no),? (?:(?:i|we|you|let's) )?(?:don't|do not|won't|will not|not)"
+    r" (?P<old>[^,.;:!?…]+)",
     re.IGNORECASE,
 )
 
@@ -146,9 +186,18 @@ class _Line:
     text: str
     words: list[str]
     stems: frozenset[str]  # its telling words, without endings
+    pairs: frozenset[tuple[str, str]]  # any two words beside each other, not both of the smallest
     values: frozenset[tuple[str, str]]  # its numbers, days and spans: (kind, value)
     wants: bool  # something is asked for in it
     asks: bool  # ... or it is a thing, or a number, by itself: "A checkbox for the terms."
+
+
+def _root(word: str) -> str:
+    """ "skip" of "skipping" too."""
+
+    stem = _stem(word)
+    twice = len(stem) > 3 and stem[-1] == stem[-2] and stem[-1] not in "aeiouls"
+    return stem[:-1] if twice else stem
 
 
 def _kind(word: str) -> str:
@@ -173,11 +222,40 @@ def _read(text: str) -> _Line:
     return _Line(
         text,
         words,
-        frozenset(_stem(one) for one in words if len(one) > 1 and one not in COMMON),
+        frozenset(_root(one) for one in words if len(one) > 1 and one not in COMMON),
+        frozenset(
+            pair for pair in zip(words, words[1:], strict=False) if not _TINY.issuperset(pair)
+        ),
         frozenset(_values(words)),
         wants,
-        wants or bool(_THING.search(text)),
+        wants or bool(_THING.search(text)) or _bare(words),
     )
+
+
+_TINY = _set(
+    """
+    the a an of to in on at for with and or but that it is are was be i we you they this so do
+    if as by not no don't it's that's there all one them what when can have has
+    """
+)
+
+
+def _bare(words: list[str]) -> bool:
+    """A few words without a verb: "As a CSV.", "Fourteen days.", "Every night at two." """
+
+    return 1 < len(words) <= 6 and not _VERBS & set(words) and words[0] not in _OPENS
+
+
+_VERBS = _set(
+    """
+    is are was were be been am it it's that that's there there's i i'm we we're they they're he
+    she you has have had do does did don't doesn't didn't can can't could would will won't goes
+    works came went said says
+    """
+)
+_OPENS = _set(
+    "the no not never same nothing nobody okay ok so then and but what who how why when if"
+)
 
 
 def _values(words: list[str]) -> set[tuple[str, str]]:
@@ -204,7 +282,7 @@ def _of(said: str) -> set[str]:
         r"\s(?:because|that|which|when|if|and|but|for|in|on|at|to|with|is|are|was|either)\s", said
     )[0]
     words = [word.casefold().removesuffix("'s") for word in _WORD.findall(said)][:5]
-    return {_stem(one) for one in words if (len(one) > 1 and one not in COMMON) or _kind(one)}
+    return {_root(one) for one in words if (len(one) > 1 and one not in COMMON) or _kind(one)}
 
 
 def changes(sentences: Sequence[str]) -> list[Change]:
@@ -213,25 +291,37 @@ def changes(sentences: Sequence[str]) -> list[Change]:
     lines = [_read(one) for one in sentences]
     often = Counter(stem for line in lines for stem in line.stems)
     found: list[Change] = []
-    plain: list[bool] = []  # whether the words name what is taken back: "not Redis"
+    plain = False  # whether the last one names what is taken back: "not Redis"
     for at, line in enumerate(lines):
-        if found and at in found[-1].new:
+        last = found[-1] if found else None
+        inside = last is not None and at in last.new
+        if last and inside and last.sure:
             continue
-        close = bool(found) and at - found[-1].new[-1] <= 3
-        gone = {n for one in found for n in one.old}
-        said = [n for n in range(at) if n not in gone or (close and n in found[-1].old)]
+        close = last is not None and at - last.new[-1] <= 3
+        gone = {n for one in found for n in one.old if one.sure or not close or one is not last}
         # What took something back is itself taken back only further on.
-        said = [n for n in said if not any(n in one.new and n >= at - 3 for one in found)]
-        named = _named(line, lines, said)
-        old = named or _taken_back(lines, at, often, [n for n in said if n not in gone])
+        fresh = {n for one in found for n in one.new if n >= at - 3 and (one.sure or not close)}
+        said = [n for n in range(at) if n not in fresh]
+        again = [n for n in said if n not in gone or (close and last and n in last.old)]
+        said = [n for n in said if n not in gone]
+        named = _named(line, lines, again)
+        sure = named or _taken_back(lines, at, often, said)
+        before = [n for n in said if not (last and n in (*last.old, *last.new) and close)]
+        old = sure or (set() if inside else _perhaps(lines, at, often, before))
         if not old:
             continue
-        change = Change(tuple(sorted(old)), tuple(sorted({at, _instead(lines, at)})))
-        if named and close and (set(found[-1].old) & old or not plain[-1]):
-            found[-1], plain[-1] = change, True  # "Hmm, that won't help. So not an index."
+        change = Change(tuple(sorted(old)), tuple(sorted({at, _instead(lines, at)})), bool(sure))
+        # "Hmm, that won't help. So not an index.": the plainer one says it.
+        if (
+            last
+            and close
+            and sure
+            and (not last.sure or (named and (not plain or named & {*last.old})))
+        ):
+            found[-1] = change
         else:
             found.append(change)
-            plain.append(bool(named))
+        plain = bool(named)
     return found
 
 
@@ -254,8 +344,11 @@ def _alternative(line: _Line, *, after: bool) -> bool:
 
     if after:
         heading = len(line.words) <= 3 and line.words[0] in {"the", "and"}
-        then = re.match(r"\W*(?:\w+\W+){1,6}?then\W*$|\W*(?:better|rather)\b", line.text, re.I)
+        then = r"\W*(?:\w+\W+){1,6}?then(?:\W*$|,)|\W*(?:better|rather)\b"
+        then = re.match(then, line.text, re.IGNORECASE)
         return bool(line.asks or then or _SETTLES.search(line.text)) and not heading
+    if re.search(r"\b(?:no|wait)\W*$", line.text, re.IGNORECASE):
+        return False  # "And five workers, no, wait."
     rest = _NAMES_IT.sub(" ", re.sub(r"\bon (?:second thoughts?|reflection)\b", "", line.text))
     return any(one.search(rest) for one in (_ASKS, _PLACED, _SETTLES))
 
@@ -286,23 +379,68 @@ def _taken_back(lines: list[_Line], at: int, often: Counter[str], earlier: list[
                 or _against(before, lines, [one for one in asked if one < at - 1], often)
                 or _against(before, lines, far, often, least=1.0)
                 or _against(line, lines, asked, often)
+                or _said_alike(line, lines, asked)
             )
-    if doubts and (follows or _alternative(line, after=False)):
+    forbids = _FORBIDS.match(line.text)
+    if doubts and not forbids and (follows or _alternative(line, after=False)):
         return _against(line, lines, asked, often)
-    forbids = re.match(rf"{_LEAD}(?:don't|do not|never|no|nothing)\b", line.text, re.IGNORECASE)
-    if follows and not line.asks and not forbids and _GRUMBLES.search(line.text):
-        far = [one for one in asked if one < at - 1]
-        if found := _against(line, lines, far, often, least=1.0):
-            return found
     if len(line.words) <= 5 and _VALUE.match(line.text):  # "Nine is too little. Twelve, then."
-        found = _of_its_kind(line, lines, [one for one in earlier if one < at - 1])
-        if found and lines[at - 1].values & {pair for one in found for pair in lines[one].values}:
-            return found
+        new, doubted = line.values, lines[at - 1].values - line.values
+        if {kind for kind, _ in new} & {kind for kind, _ in doubted} - {"span"}:
+            for one in reversed([one for one in earlier if one < at - 1]):
+                if lines[one].values & doubted:
+                    return {one}
+    if once := _ONCE.search(line.text):
+        for one in reversed([one for one in asked if one < at - 1]):
+            if once[0].casefold() in lines[one].text.casefold():
+                return {one}
+    short = len(line.words) <= 6 and (line.words[-1:] == ["then"] or line.words[:1] == ["so"])
+    if short:  # "Friday at ten, then.", "So thirty seconds."
+        return _of_its_kind(line, lines, asked)
+    if _SETTLES.search(line.text) and (found := _of_its_kind(line, lines, asked)):
+        return found  # "so seven days is enough"
     if turns:
         return _of_its_kind(line, lines, asked) or (
             _against(line, lines, asked, often) if follows or line.asks else set()
         )
     return _of_its_kind(line, lines, asked) if line.words[:1] == ["make"] else set()
+
+
+def _perhaps(lines: list[_Line], at: int, often: Counter[str], earlier: list[int]) -> set[int]:
+    """What may be taken back there: the speaker is asked."""
+
+    line = lines[at]
+    asked = [one for one in earlier if lines[one].asks]
+    follows = at + 1 < len(lines) and _alternative(lines[at + 1], after=True)
+    if stays := _STAYS.search(line.text):  # "Okay, the bikes stay until summer."
+        out = [one for one in asked if _OUT.search(lines[one].text) and one < at - 1]
+        return {one for one in out if _of(stays["old"]) & lines[one].stems}
+    if re.match(r"so (?:an?|by|in|on|just|only) ", line.text, re.IGNORECASE):
+        return _against(line, lines, [one for one in asked if one < at - 1], often, least=1.0)
+    # "Dana can't do ten. Half past nine works for everyone."
+    after = lines[at + 1].values if at + 1 < len(lines) else frozenset()
+    for one in reversed(asked) if _GRUMBLES.search(line.text) else ():
+        doubted = {pair for pair in lines[one].values & line.values if pair[0] != "span"}
+        others = {kind for kind, _ in after - line.values}
+        if one < at - 1 and doubted and others & {kind for kind, _ in doubted}:
+            return {one}
+    if _SETTLES.search(line.text):  # "The big one." and then "The small one is enough."
+        which = re.search(r"\bthe (\w+) one\b", line.text, re.IGNORECASE)
+        for one in reversed(earlier) if which else ():
+            other = re.match(rf"{_LEAD}the (\w+) one\b", lines[one].text, re.IGNORECASE)
+            if other and other[1].casefold() != which[1].casefold():
+                return {one}
+    if not asked or not follows or line.wants or _FORBIDS.match(line.text):
+        return set()
+    # It comes back to what was asked for, and then something else is asked for.
+    far = [one for one in asked if one < at - 1]
+    if not _GRUMBLES.search(line.text):
+        far = [one for one in far if lines[one].wants or at - one < 5]
+    if found := _against(line, lines, far, often, least=1.0, counted=False):
+        return found
+    if _STOPS.search(line.text):  # "Oh wait, then it jumps all the time. Keep the names."
+        return {next((one for one in reversed(asked) if lines[one].wants), asked[-1])}
+    return set()
 
 
 def _named(line: _Line, lines: list[_Line], earlier: list[int]) -> set[int]:
@@ -319,19 +457,42 @@ def _named(line: _Line, lines: list[_Line], earlier: list[int]) -> set[int]:
             one
             for one in earlier
             if thing <= lines[one].stems | {value for _kind_, value in lines[one].values}
+            # "No accounts." and later "no accounts" are of one mind.
+            and not any(thing <= _of(no["old"]) for no in _NAMES_IT.finditer(lines[one].text))
         ]
         wanted = [one for one in said if lines[one].wants]
         if said and (turns or withdraws):
-            return set(wanted or said[:1])
+            return set(wanted or [_about(lines, said[0], line)])
+        if _alternative(line, after=False):
+            wanted = wanted or [one for one in said if lines[one].asks]
         if wanted and _alternative(line, after=False):
             return set(wanted)
         if wanted and re.match(rf"{_LEAD}no ", line.text, re.IGNORECASE):  # "No queue."
             return set(wanted)
+    if undone := _UNDOES.search(line.text):
+        words = {word.casefold() for word in _WORD.findall(undone["old"])}
+        if len(words) > 1:
+            return {one for one in earlier if lines[one].wants and words <= set(lines[one].words)}
     return set()
 
 
+def _about(lines: list[_Line], one: int, line: _Line) -> int:
+    """ "There's a switch in the bar. Move it to the settings.": the second asks for it."""
+
+    after = lines[one + 1] if one + 1 < len(lines) else None
+    there = re.match(rf"{_LEAD}(?:there(?:'s| is| are)|we have|you get)\b", lines[one].text, re.I)
+    asked = there and after is not None and after is not line and after.wants
+    return one + 1 if asked and {"it", "them"} & set(after.words) else one
+
+
 def _against(
-    line: _Line, lines: list[_Line], asked: list[int], often: Counter[str], least: float = 0.5
+    line: _Line,
+    lines: list[_Line],
+    asked: list[int],
+    often: Counter[str],
+    least: float = 0.5,
+    *,
+    counted: bool = True,
 ) -> set[int]:
     """What was asked for in the words that are doubted now: the last that shares the most."""
 
@@ -339,11 +500,24 @@ def _against(
     for one in asked:
         both = lines[one].stems & line.stems
         worth = sum(1.0 / (often[stem] - 1) for stem in both if often[stem] > 1)
-        worth += sum(1.0 for kind, _ in lines[one].values & line.values if kind != "span") * 0.8
-        worth += sum(0.6 for kind, _ in lines[one].values & line.values if kind == "span")
+        if counted:
+            values = lines[one].values & line.values
+            worth += sum(0.6 if kind == "span" else 0.8 for kind, _ in values)
+        # "straight away" and "our own" are everyday words, but not twice by chance.
+        worth += 0.6 * len(lines[one].pairs & line.pairs)
         if worth and worth >= most:
             best, most = one, worth
     return {best} if most >= least else set()
+
+
+def _said_alike(line: _Line, lines: list[_Line], asked: list[int]) -> set[int]:
+    """ "No, I'll go to Peter's instead": the last "I'll" before it."""
+
+    who = next((word for word in line.words if word in _WHO), "")
+    return next(({one} for one in reversed(asked) if who and who in lines[one].words), set())
+
+
+_WHO = _set("i'll i'd we'll we'd let's we")
 
 
 def _of_its_kind(line: _Line, lines: list[_Line], asked: list[int]) -> set[int]:
@@ -370,7 +544,7 @@ def _counted(line: _Line) -> set[str]:
     """What its numbers count: "times" of "three times"."""
 
     return {
-        _stem(after)
+        "time" if _kind(after) or after == "seconds" else _root(after)
         for word, after in zip(line.words, line.words[1:], strict=False)
-        if _kind(word) == "number" and not _kind(after)
+        if _kind(word) == "number" and _kind(after) in {"", "span"}
     }

@@ -113,18 +113,19 @@ function lookMind() {
   const all = lookMinds();
   if (!all.length) return "";
   const open = all.filter((one) => one.open);
-  const times = ["once", "twice"][all.length - 1] || `${all.length} times`;
   if (!open.length) {
-    const both = all.filter((one) => one.still.length).length;
-    const what = !both ? "What you took back is left out" : both === all.length ? "Both stay in" : `${fmt(both)} of what you took back ${both === 1 ? "stays" : "stay"} in`;
-    return `<p class="lk-done">You changed your mind ${times}. ${what}.</p>`;
+    // Where both stay it may have been none.
+    const out = all.filter((one) => !one.still.length).length;
+    if (!out) return "";
+    const times = ["once", "twice"][out - 1] || `${fmt(out)} times`;
+    return `<p class="lk-done">You changed your mind ${times}. What you took back is left out.</p>`;
   }
   const one = open[0];
   const head = one.alone
-    ? "What you said instead is left out. This is still in"
+    ? "Only what you took back is still in"
     : one.last
       ? "What you took back now comes last"
-      : `You changed your mind${all.length > 1 ? `, ${one.n + 1} of ${all.length}` : ""}`;
+      : `${one.sure ? "You changed your mind" : "Did you change your mind?"}${all.length > 1 ? `${one.sure ? "," : ""} ${one.n + 1} of ${all.length}` : ""}`;
   const quote = (name, numbers, mark, what) => `<dt>${name}</dt><dd><button type="button" class="lk-quote" data-look-do="mind" data-s="${numbers[0]}" title="Show it"><span class="lk-s ${mark}">${esc(lookSaid(numbers))}</span></button></dd>`;
   return `<div class="lk-change"><div class="lk-choose"><p>${head}</p><button type="button" class="btn" data-look-do="drop"><span>Leave out the first</span>${lookKey("d")}</button>${one.alone || one.last ? "" : `<button type="button" class="btn" data-look-do="both"><span>Keep both</span>${lookKey("k")}</button>`}</div>
     <dl>${quote("First", one.still, "lk-took")}${quote("Then", one.new, "lk-now")}</dl></div>`;
@@ -333,7 +334,7 @@ async function lookUse() {
   if (open.length && !L.warned) {
     // Never sent by oversight: Return stops here once, and says why.
     lookTo(open[0].still[0]);
-    Object.assign(L, { warned: true, said: `${open.length === 1 ? "Something you took back is" : `${fmt(open.length)} things you took back are`} still in. D leaves it out. Return again ${L.view.way === "copy" ? "copies" : "pastes"} it as it is.` });
+    Object.assign(L, { warned: true, said: `${open.length === 1 ? `Something you ${open[0].sure ? "" : "may have "}${open[0].sure ? "took" : "taken"} back is` : `${fmt(open.length)} things you took back are`} still in. D leaves it out. Return again ${L.view.way === "copy" ? "copies" : "pastes"} it as it is.` });
     paintLook();
     return;
   }

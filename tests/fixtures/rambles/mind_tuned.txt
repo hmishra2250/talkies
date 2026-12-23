@@ -93,3 +93,33 @@ The first part reads well. The second part has too many numbers, take half of th
 
 ### no change, a problem
 The sync stops after an hour. Not always, but often enough. It isn't the token, that lasts a day. Restarting helps for a while. I think something keeps the connection open. Look at the log from Thursday, that's a good one, and not the one from Friday. Then tell me what you think before you change anything.
+
+### tooltips
+Every button should say what it does. «Put a tooltip on each of them.» Short, three words at most. The shortcut goes in it as well. Hmm, tooltips don't exist on a phone. Write it under the icon instead. The settings page can stay as it is.
+
+### export format
+Let people take their data out. «As a CSV.» All of it, not only what's on the page. Mail it to them when it's ready. A CSV can't hold the comments. JSON then, one file for each project. And say how big it will be.
+
+### cron
+The clean up has to run by itself. «Every night at two.» It deletes what's older than ninety days. Write down how many. Two is when the backup runs. Make it four. If it fails try again the next night and don't wake anybody.
+
+### names of the modes
+There are three modes. «Call them fast, normal and careful.» Each has a line under it that says what it does. Fast, normal and careful sounds like a washing machine. Call them quick, everyday and thorough. The key to switch is M.
+
+### the letter
+Write to the landlord. «Tell him we'll leave at the end of May.» The heating has been off since Sunday and that's the third time. I've got the photos. Actually don't say anything about leaving yet. Just the heating, and that we pay less until it works. Friendly, but clear.
+
+### animation
+When a card opens, «let it grow from where it was.» A fifth of a second. The rest of the page gets darker. Growing looks cheap when the card is long, I tried it. Fade it in. And nothing moves for people who asked for less motion.
+
+### where to host
+We need a place for the demo. «I'd put it on Heroku.» It has to be up all the time and it can be slow. A password so nobody finds it by accident. Heroku isn't free any more. Let's use the old laptop in the office. Send me the address when it's there.
+
+### tests first
+«Begin with the tests.» There are none for the parser and that's what breaks. Use the twenty files that failed. You know what, begin with the parser itself, it's so short that you'll rewrite it anyway. The tests come right after. Keep the function names.
+
+### no change, more instructions
+Use the existing button and not a new one. The text is too small on a phone, make it bigger. Don't make the header bigger. It takes two seconds to load, and one second is what I want. When there's nothing to show, say so. The list should never jump. Check it in Safari too, it was broken there last time.
+
+### no change, a walk through
+You open the app and there are two buttons. The left one records. When you press it the timer starts, and it doesn't stop until you press it again. People press it twice by accident. I'd like it to ignore the second press for half a second. The right button opens the list. That one works.

@@ -199,7 +199,9 @@ class LookOver:
                 for one in pieces
             ],
             "blocks": list(numbers)[:-1],  # the sentence each begins with
-            "changes": [{"old": one.old, "new": one.new} for one in _changes(found)],
+            "changes": [
+                {"old": one.old, "new": one.new, "sure": one.sure} for one in _changes(found)
+            ],
             "left": left["as"] if left and left["stamp"] == _stamp(row) else None,
         }
 

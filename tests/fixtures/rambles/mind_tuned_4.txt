@@ -1,0 +1,56 @@
+### push notifications
+We need to tell people when their order ships. «Send a push notification.» With the name of the parcel service in it. And a link to where it is. Most people have those turned off, I looked at the numbers. So an email, and the push only for the ones who said yes. Not at night, please.
+
+### sorting
+The list of projects is sorted by name. «I'd sort it by date, newest first.» Pinned ones stay at the top. Oh wait, then the list moves around every time somebody touches something, that drives people mad. Keep the names, but put the three you used last above it. The search looks at all of them.
+
+### onboarding call
+Every new customer gets a call. «I'll do them myself.» Half an hour, on a Tuesday or a Thursday. We ask what they used before. That's twenty calls a month, I can't do that. Lena does them, and I sit in on the first five. Put a link to the calendar in the welcome mail.
+
+### licence
+Before we make this public it needs a licence. «MIT, like everything else.» Put the name of the company in and not mine. Check that nothing we use forbids it. Hmm, no, with MIT somebody can just sell it. Let's go with the AGPL. And add a line about it in the readme.
+
+### error page
+When something breaks people see a white page. «Show them the error message, all of it.» Give it a number so we can find it in the log. A button that goes back. Though the message can have the database password in it, I've seen that. So only the number, never the message. And mail me when it happens more than ten times an hour.
+
+### the picture on the front page
+There's a photo of an office on the front page. «Swap it for a screenshot.» In light and dark, depending on what they use. The text next to it is fine. A screenshot gets old every time we change something. Use a drawing of the main screen. It mustn't be bigger than a hundred kilobytes.
+
+### the meeting on friday
+I have to move the meeting. «Let's say Friday at three.» Tell Maria and Joe, and the people from the bank. They need the numbers before. Ah, Joe leaves at noon on Fridays. Friday at ten, then. Book the big room, the small one has no screen.
+
+### logging
+We log everything and nobody finds anything. «Write only the errors.» With the time, the user and the request. One line each, so I can search. I thought about it over lunch, only errors is too little, you need to see what came before. Keep the last hundred lines in memory and write them out when there's an error. Delete them after thirty days.
+
+### pull request
+Open a pull request when you're done. «Against main.» With a picture of before and after. Say in one line why. Oh, and it's not against main, it's against the release branch, we ship from there this week. Ask Sam for the review.
+
+### holidays
+We want to go away in October. «Greece, I thought, for the sun.» Ten days, not more, because of the school. Somewhere we don't need a car. The flights are crazy that week. Doesn't have to be Greece. We could take the train to the lakes. I'll ask your sister about the dog.
+
+### input field
+The amount field takes anything. «Only allow digits.» If it's empty the button is grey. Show the currency behind it. People paste amounts from their bank, with dots and commas. Digits only would break that. Accept what they paste and clean it up yourself. And don't let it go below zero.
+
+### api answers
+The API gives back the whole customer every time. «Let the caller say which fields they want.» It has to stay as it is for the old version. Document it with one example. I don't think anybody will use the fields thing, honestly. Make a short answer and a long one. The short one is the default.
+
+### the shed
+The shed is full. «We throw out the old bikes.» The tools go on the wall. I need hooks, about twenty. The boys want to keep the bikes, they'll repair them, they say. Okay, the bikes stay until summer. The paint can go, it's all dried up.
+
+### dark mode switch
+There's a switch for dark mode in the top bar. «Move it to the settings.» Most people set it once. It should follow the system when you've never touched it. You know, if it follows the system we don't need a switch at all. Take it out. And check the charts in the dark, the lines are hard to see.
+
+### no change, a bug report
+I press export and nothing happens. No error, no file. It worked last week. I'm on the new version, not the beta. If I reload the page it works once and then never again. It's not the browser, I tried two. The file should be called report and then the date. Please look at it before Thursday.
+
+### no change, rules
+Keep the public functions as they are. The internal ones you can rename. Don't add a cache, we had one and it was wrong half the time. Five lines that are clear are better than one that's clever. If a comment is wrong, delete it instead of fixing it. I want to read the diff in one go, so keep it under three hundred lines.
+
+### no change, thinking about a name
+The name should be short. It should be easy to say on the phone. Not an English word, because those are all taken. Something with an a at the end. It doesn't have to mean anything. My favourite isn't on the list, and that's fine. Ask ten people to write it down after they've heard it once.
+
+### no change, two customers
+The first customer wants invoices in two languages. The second one doesn't care, they only want them on time. We can do both, it isn't much work. The template has room for a second line. I don't want a setting for each customer. Start with the one that pays, that's the second. Nobody has asked for French yet.
+
+### no change, a day
+I started at seven, not at eight as usual. The build was red and it wasn't my change. After lunch we looked at the new design. It's better than the old one but the menu is too wide. I said I'd make a list. I haven't made it yet. Tomorrow is the dentist and then the call with Oslo.
