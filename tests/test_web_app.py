@@ -1,6 +1,7 @@
 """The window's page (web/js) run in node with a small stand-in for the browser.
 
-tests/web_harness.js loads the page's scripts and runs a scenario against it; see there for what is modelled.
+tests/web_harness.js loads the page's scripts and runs a scenario against them; see there for
+what is modelled.
 """
 
 from __future__ import annotations

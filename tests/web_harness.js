@@ -4,7 +4,7 @@
 
    Usage: node web_harness.js index.html scenario.js. The scenario is the body of an async function
    that gets H (this harness) and sees the scripts' top-level names (S, go, load, ...); whatever it
-   returns is printed as JSON. Only what app.js touches is modelled: elements keep their HTML as
+   returns is printed as JSON. Only what they touch is modelled: elements keep their HTML as
    a string, and querySelector finds [data-region]/[data-input] elements by looking for them in
    it. Timers are fake: H.advance(ms) moves the clock. fetch answers from H.routes.
 
