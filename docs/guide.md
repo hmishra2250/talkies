@@ -351,7 +351,7 @@ A mode is a way to dictate, with a name. Three come ready, and there is nothing 
 | Mode | What it does |
 | --- | --- |
 | **Everyday** (default) | The cleanup, styles and rewrites chosen in Settings |
-| **Exact** | For when every word counts. Only "um" and "uh" are left out: "like", repeats and corrections stay, with no lists, styles, snippets, rewrites or model, and Talkies doesn't read the window. Spoken punctuation, your dictionary and a closing "press enter" still work, as Settings has them |
+| **Exact** | For when every word counts. Only "um" and "uh" are left out: "like", repeats and corrections stay, with no lists, styles, snippets, rewrites or model, and Talkies doesn't read the window. [Code said aloud](#spoken-code) is written as code, and [names from a project](#names-from-your-projects) you allowed are spelled its way. Spoken punctuation, numbers as digits, your dictionary, @ mentions and a closing "press enter" work as Settings has them |
 | **Polished** | The Polished [cleanup level](#cleanup-levels), whatever level Settings has. It needs a model under [Edit text with](#who-edits-text), and sends the dictation away if that is Claude Code or Codex |
 
 Talkies uses the mode whose shortcut you hold, then the one you picked for the next dictation,
@@ -405,7 +405,8 @@ An instruction over 4,000 characters there is never cut, since half of one can a
 else. It isn't used, and the Modes page, `talkies mode`, the pill and the log say so.
 
 `level` is `"settings"` (the cleanup Settings has), `"exact"` or a cleanup level. A switch named
-as under `[behavior]`, or `snippets` or `styles`, changes that part only.
+as under `[behavior]`, such as `spoken_code` or `file_mentions`, or `snippets`, `styles` or
+`project_names`, changes that part only.
 
 ## Transforms
 

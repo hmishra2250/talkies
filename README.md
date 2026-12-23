@@ -404,10 +404,10 @@ Notion itself.**
   Three come ready: Fix grammar, Make it formal, Make it shorter. The rewrite replaces the
   selection only in the field and place you selected it; if you moved elsewhere meanwhile, it is
   left on the clipboard.
-- **Edit text with** (Settings › AI editing): who does Command Mode, transforms, Rewrite by app
-  and Polished. A model on your computer (Ollama or LM Studio) by default, or Claude Code or
-  Codex on the plan you already pay for. Choosing one shows exactly what it sends and waits for
-  you to confirm. Measured on a Mac for a short edit: Claude Code about 2.5–3 seconds, Codex
+- **Edit text with** (Settings › AI editing): who does Command Mode, transforms, a mode's rewrite,
+  Rewrite by app and Polished. A model on your computer (Ollama or LM Studio) by default, or Claude
+  Code or Codex on the plan you already pay for. Choosing one shows exactly what it sends and waits
+  for you to confirm. Measured on a Mac for a short edit: Claude Code about 2.5–3 seconds, Codex
   about 7 seconds. The pill shows the edit working, with a Cancel button.
 
 </details>

@@ -6,7 +6,7 @@
 
 const MODE_ABOUT = {
   Everyday: "The cleanup, styles and rewrites chosen in Settings",
-  Exact: "For when every word counts: only “um” and “uh” are left out, and nothing is restyled or rewritten",
+  Exact: "For when every word counts: only “um” and “uh” are left out, code said aloud is written as code, and nothing is restyled or rewritten",
   Polished: "Standard cleanup, then a model smooths it",
 };
 const MODE_LEVELS = [
