@@ -16,6 +16,7 @@ some start still tests that then this to today tonight we week when with word wr
 works working write written written up us use uses was went were what will would your my our man
 claw click git hands hub lab rabbit graph draw great meet meeting monday morning note notes
 page plan point question run saw sandbox home brew cast roll sales force flow there their each
+ask express wide from which
 """
 
 
@@ -305,6 +306,51 @@ class TestTheToolOrTheWords:
     def test_two_that_tell_are_not_enough(self) -> None:
         (offer,) = find(said("Look at it in click up.", "Then use click up.", "Click up again."))
         assert (offer.name, offer.repairs) == ("ClickUp", 0)
+
+
+class TestAWordOfItsOwn:
+    """A codec is also what a recogniser makes of Codex."""
+
+    RIGHT = ("Then ask Codex again.", "Look at Codex today.")
+
+    @pytest.mark.parametrize("word", ["codec", "codecs"])
+    def test_a_codec_is_told_by_the_word_before(self, word: str) -> None:
+        sound = (f"Look at the {word} here.", f"Which {word} is it?", f"Start the {word} again.")
+        tool = (f"Look at it in {word}.", f"Then use {word} here.", f"Build it with {word} again.")
+        (offer,) = find(said(*sound, *self.RIGHT))
+        assert (offer.name, forms(offer), offer.repairs) == ("Codex", {word: 3}, 0)
+        (offer,) = find(said(*tool, *self.RIGHT))
+        assert (offer.name, forms(offer), offer.repairs) == ("Codex", {word: 3}, 3)
+        assert find(said(*sound)) == []  # with no Codex anywhere, a codec is a codec
+
+    @pytest.mark.parametrize(
+        ("word", "name"),
+        [("Jennings", "Jenkins"), ("Sybase", "Supabase"), ("Shapiro", "Zapier")],
+    )
+    def test_a_person_or_a_brand_is_not_ticked(self, word: str, name: str) -> None:
+        lines = (f"Look at it with {word}.", f"Then ask {word} again.", f"It is from {word}.")
+        assert find(said(*lines)) == []
+        (offer,) = find(said(*lines, f"Then use {name} here.", f"Start {name} again."))
+        assert (offer.name, forms(offer), offer.repairs) == (name, {word: 3}, 0)
+
+    @pytest.mark.parametrize("word", ["webpage", "Astro", "expresses", "widest"])
+    def test_a_word_that_is_right_is_not_offered(self, word: str) -> None:
+        lines = (f"Look at the {word} here.", f"Then the {word} again.", f"The {word} is there.")
+        assert find(said(*lines)) == []
+
+
+def test_a_verb_before_a_name_is_no_part_of_it() -> None:
+    """Written for "go claud code", the name would take the "go" with it."""
+
+    lines = ("Then go claud code again.", "We go claud code here.", "Now go claud code today.")
+    (offer,) = find(said(*lines), {"Claude Code": "Claude Code"}, ["Claude Code"])
+    assert (offer.name, forms(offer)) == ("Claude Code", {"claud code": 3})
+
+
+def test_talkies_is_one_of_the_names() -> None:
+    lines = ("Look at it in talkeys.", "Then use talkeys here.", "Start talkeys again.")
+    (offer,) = find(said(*lines))
+    assert (offer.name, offer.source, offer.repairs) == ("Talkies", "tool", 3)
 
 
 class TestNotOffered:

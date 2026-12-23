@@ -34,7 +34,7 @@ from .text import (
     learn_corrections,
 )
 from .tool_names import AFTER_THE, ALSO_SAID, TOOL_NAMES, UNTOLD
-from .trade_words import TRADE_WORDS
+from .trade_words import CODECS, NEAR_A_TOOL, TRADE_WORDS
 
 LISTED = 10  # the most offered at once: a list to answer, not to work through
 FORMS = 50  # of one name: more than anybody's, and the window folds those after the eighth
@@ -142,7 +142,8 @@ class _Use:
     days: set[str] = field(default_factory=set)
     inside: int = 0  # uses inside a sentence, where a capital means something
     named: int = 0  # those of them with one
-    before: Counter[str] = field(default_factory=Counter)  # the words before a tool's two
+    # The words before it, where they tell a tool from ordinary words.
+    before: Counter[str] = field(default_factory=Counter)
 
     def add(self, spelling: str, index: int, day: str, *, first: bool = False) -> None:
         self.spellings[spelling] += 1
@@ -188,12 +189,15 @@ class _Words:
             if english and sum(map(_everyday, longer)) < 0.5 * len(longer):
                 words = []
             self.said.append(words)
-            for word, start, _ in words:
+            for place, (word, start, _) in enumerate(words):
                 # A capital that starts a sentence is no spelling of its own.
                 first = not start or item.heard[:start].rstrip(" \t\"“'(")[-1:] in "\n.!?:"
                 if first and word[1:].islower() and not _odd(word.lower()):
                     word = word.lower()
-                self.uses[word.casefold()].add(word, index, item.day, first=first)
+                key = word.casefold()
+                self.uses[key].add(word, index, item.day, first=first)
+                if key in CODECS and place and item.heard[words[place - 1][2] : start] == " ":
+                    self.uses[key].before[words[place - 1][0].casefold()] += 1
 
     def odd(self) -> list[str]:
         """The words that are no English word: likely names, or what was made of them."""
@@ -211,6 +215,11 @@ def _odd(key: str) -> bool:
     if len(key) < 4 or not _LATIN.fullmatch(key) or key in TRADE_WORDS or not known_word("the"):
         return False
     if everyday_word(key) or key.endswith(("ly", "ness", "able", "ment", "ments")):
+        return False
+    # "Expresses", "widest".
+    if key.endswith(("es", "est")) and any(
+        len(root) > 3 and everyday_word(root) for root in (key[:-2], key.removesuffix("est"))
+    ):
         return False
     # "Unmerged", "reindex", "nonblocking": a word with something put before it.
     for start in ("un", "re", "pre", "non", "sub", "multi", "auto", "anti", "over", "mis", "de"):
@@ -385,11 +394,12 @@ def _single_words(
             ]
         else:
             continue
-        # "Kubernete" is Kubernetes, which itself ends so; "Vercels" is no misspelling of Vercel.
+        # "Kubernete" is Kubernetes, which itself ends so; "Vercels" is no misspelling of Vercel,
+        # nor "Astro" of Astro.js.
         near = [
             (key, name)
             for key, name in near
-            if key.startswith(letters) or not _inflected(letters, key)
+            if (key.startswith(letters) and key != f"{letters}js") or not _inflected(letters, key)
         ]
         if near:
             best = max(near, key=lambda pair: _alike(letters, pair[0]))
@@ -489,8 +499,8 @@ def _phrases(
                     continue
                 name, alike = name_of(letters)
                 if name and known <= made_of[name]:
-                    if known and last > first + 1:
-                        # "grafanna clout today": the name, and the word after it.
+                    if last > first + 1:
+                        # "Grafanna clout today", "go claud code": the name, and a word beside it.
                         fewer = [name_of(squashed("".join(p))) for p in (part[1:], part[:-1])]
                         if any(other == name and score >= alike for other, score in fewer):
                             continue
@@ -510,9 +520,11 @@ def _keys(forms: dict[str, dict[str, _Use]]) -> set[str]:
 
 def _is_ordinary(form: str) -> bool:
     """Whether a form is made of ordinary words, or takes one of the small words beside a name with
-    it: "Kriya and"."""
+    it ("Kriya and"), or may be a word or name of its own ("Jennings")."""
 
     parts = form.casefold().replace("-", " ").split()
+    if len(parts) == 1 and parts[0] in NEAR_A_TOOL:
+        return True
     beside = len(parts) > 1 and not _SMALL.isdisjoint((parts[0], parts[-1]))
     return beside or not any(map(_odd, parts))
 
@@ -530,8 +542,8 @@ _BEFORE_WORDS = one_of(
 
 
 def _means_the_tool(name: str, use: _Use) -> bool:
-    """Whether "click up" is ClickUp, by the words before it: at least three speak for the tool, and
-    twice as many as speak against it."""
+    """Whether "click up" is ClickUp, or "codecs" Codex, by the words before it: at least three
+    speak for the tool, and twice as many as speak against it."""
 
     if name in UNTOLD:
         return False
@@ -560,7 +572,8 @@ def _offer(name: str, source: str, uses: list[_Use], words: _Words) -> Offer | N
             ordinary = also_said and not (use.titled or _means_the_tool(name, use))
             maybe += use.count if also_said else 0
         else:
-            ordinary = _is_ordinary(use.written)
+            told = use.written.casefold() in CODECS and _means_the_tool(name, use)
+            ordinary = _is_ordinary(use.written) and not told
         if use.count >= WRONG or not ordinary:
             forms.append(Form(use.written, use.count, ordinary))
     sure = [form for form in forms if not form.ordinary]

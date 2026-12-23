@@ -31,10 +31,10 @@ _NAMES = (
     "React Native, Redis, Redshift, Replit, Rollup, Roo Code, Salesforce, SendGrid, shadcn, "
     "Shopify, SKILL.md, Solr, SonarQube, Sourcegraph, Splunk, SQLAlchemy, SQLite, Streamlit, "
     "Supabase, SvelteKit, SWE-agent, SwiftUI, systemd, Tabnine, Tailscale, Tailwind, Tailwind "
-    "CSS, Tauri, TensorFlow, Terraform, Tiptap, tmux, Trello, tRPC, Turborepo, Twilio, TypeORM, "
-    "TypeScript, Typesense, Uvicorn, Vercel, Visual Studio Code, Vitest, vLLM, VS Code, Vue.js, "
-    "Vuex, WebAssembly, Webflow, Webpack, WebRTC, WebSocket, WhatsApp, WireGuard, WordPress, "
-    "Xcode, YouTube, Zapier, Zendesk, Zustand"
+    "CSS, Talkies, Tauri, TensorFlow, Terraform, Tiptap, tmux, Trello, tRPC, Turborepo, Twilio, "
+    "TypeORM, TypeScript, Typesense, Uvicorn, Vercel, Visual Studio Code, Vitest, vLLM, VS Code, "
+    "Vue.js, Vuex, WebAssembly, Webflow, Webpack, WebRTC, WebSocket, WhatsApp, WireGuard, "
+    "WordPress, Xcode, YouTube, Zapier, Zendesk, Zustand"
 )
 TOOL_NAMES = tuple(_NAMES.split(", "))
 

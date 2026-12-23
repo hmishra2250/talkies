@@ -22,6 +22,7 @@ TRADE_WORDS = one_of(
     " rustfmt gofmt golang javac clang cmake makefile makefiles dockerfile dockerfiles"
     " docstring docstrings shebang stdin stdout stderr stdio argv kwargs args env envs dotenv"
     # Files and formats.
+    " webpage webpages addr"
     " readme changelog changelogs favicon favicons json jsonl yaml toml html css scss csv tsv pdf"
     " pdfs svg svgs jpeg jpegs webp gitignore dockerignore lockfile lockfiles tarball tarballs"
     " gzip symlink symlinks symlinked filename filenames filepath filepaths filesystem filesystems"
@@ -67,4 +68,15 @@ TRADE_WORDS = one_of(
     " crowdsource crowdsourced screencast screencasts livestream livestreams webinar webinars"
     # Spoken.
     " gonna wanna gotta kinda sorta dunno lemme gimme okay yeah yep nope hmm haha"
+)
+
+# Of audio and video work, and what a recogniser makes of Codex. The word before tells which:
+# "with codecs" is hardly ever said of the first (tried on public comments).
+CODECS = one_of("codec codecs")
+# Words, brands and people as near to a tool's name as its misspellings are: Jennings and Jenkins,
+# Sybase and Supabase. Offered for it, but only the user can say. Found by looking up the 20,000
+# most used words of the web.
+NEAR_A_TOOL = CODECS | one_of(
+    "adler atari forrester grande jennings kelkoo knox nightlife regis sandisk shapiro sybase tori"
+    " turin valium"
 )
