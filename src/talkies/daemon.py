@@ -1601,9 +1601,7 @@ class TalkiesService:
         if recovered:
             LOG.warning("Recovered %d untranscribed recording(s) into history", len(recovered))
         for row in filter(None, map(self.store.get, recovered)):
-            outbound.saved(
-                row["id"], started_at=row["created_at"], get=self.store.get, followed=True
-            )
+            outbound.saved(row["id"], started_at=row["created_at"], get=self.store.get, found=True)
 
     def _prune_audio(self) -> None:
         """Delete the audio kept longer than Settings says, for each kind of recording."""
