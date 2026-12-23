@@ -183,7 +183,6 @@ def test_delete_permanently_over_the_window_api(tmp_path: Path, monkeypatch) -> 
 def test_a_retry_and_a_permanent_delete_never_run_together(tmp_path: Path, monkeypatch) -> None:
     instance = service(tmp_path, monkeypatch)
     meeting, files = _meeting_with_files(instance)
-    instance.store.set_status(meeting, "cancelled")
     deleted: dict[str, object] = {}
 
     class DeletingTranscriber:
@@ -191,7 +190,9 @@ def test_a_retry_and_a_permanent_delete_never_run_together(tmp_path: Path, monke
         backend = "stub"
 
         def transcribe(self, _path):
-            # The user deletes it while it is being transcribed again: refused for now.
+            # The user discards it, then deletes it, while it is being transcribed again: the
+            # second is refused for now.
+            instance.store.set_status(meeting, "cancelled")
             try:
                 instance.delete_permanently(meeting)
             except ValueError as exc:
@@ -199,12 +200,12 @@ def test_a_retry_and_a_permanent_delete_never_run_together(tmp_path: Path, monke
             return "The launch slips two weeks.", {"model": "stub"}
 
     instance.transcriber = DeletingTranscriber()
-    assert instance.handle({"command": "retry_transcript", "transcript_id": meeting})["ok"]
+    retried = instance.handle({"command": "retry_transcript", "transcript_id": meeting})
+    assert retried["ok"] is False and "discarded" in retried["error"]
     assert "still working on it" in str(deleted["error"])
-    assert instance.store.get(meeting) is not None
-    # Once it is done (a new transcription is saved, not discarded), it can be discarded and
-    # deleted, and nothing writes its note back.
-    instance.store.set_status(meeting, "cancelled")
+    row = instance.store.get(meeting)
+    assert row["status"] == "cancelled" and row["text"] == "Them: The launch slips a week."
+    # Once it is done it can be deleted, and nothing writes its note back.
     assert instance.handle({"command": "delete_permanently", "transcript_id": meeting})["ok"]
     assert not any(path.exists() for path in files)
 

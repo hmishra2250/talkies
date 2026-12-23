@@ -10,13 +10,7 @@ A file goes through these states, one file at a time after the first:
     voices        it is in History; the people speaking are being told apart
     done          or ``failed``, with why
 
-The speech model is shared with dictation, and dictation comes first. A model works on one
-piece of audio at a time, so what matters is never to have more than one piece in front of a
-dictation: each piece is asked for by itself, and none is asked for from the moment a dictation
-starts until its words are pasted. The most a dictation can wait is what was left of one piece
-when its key went down, and that passes while the user speaks. While a meeting or a voice note
-records, whose live transcript needs the model every few seconds, files take at most half of
-the time.
+The speech model is shared with dictation, and dictation comes first: turns.py.
 
 Nothing is kept of a file that is cancelled or fails, nor of one under way when Talkies stops:
 the user has it, and can add it again.
@@ -38,7 +32,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, BinaryIO
 
-from . import decode, speech_model
+from . import decode, speech_model, turns
 from .config import data_dir
 from .live import LiveTranscript, format_segments
 from .store import write_note
@@ -64,8 +58,6 @@ PIECE_SECONDS = (10.0, 12.0)  # (enough for a piece, the most)
 LONG_PIECE_SECONDS = (20.0, 25.0)
 SLOW_SECONDS = 1.5
 READ_SECONDS = 60.0  # read from the WAV at a time
-TURN_SECONDS = 0.05  # how often a file looks whether it may go on
-REST_MAX_SECONDS = 10.0
 ESTIMATE_AFTER_SECONDS = 2.0  # measured for this long before a time left is given
 
 WORKING = ("receiving", "waiting", "reading", "transcribing", "saving", "voices")
@@ -358,21 +350,12 @@ class FileJobs:
         """Wait until a file may ask the model for a piece; how long that was. ``last`` is how
         long the last piece took."""
 
-        service = self.service
-        began = time.monotonic()
-        rest_until = began + min(last, REST_MAX_SECONDS)
-        while True:
+        def check() -> None:
             job.check()
             if self._closed:
                 raise _Cancelled
-            active = service.active
-            if active is not None and active.mode in ("meeting", "note"):
-                if active.pauses.since is not None or time.monotonic() >= rest_until:
-                    break
-            elif active is None and not service._operation_lock.locked():
-                break  # (held from a dictation's key going up until its words are pasted)
-            time.sleep(TURN_SECONDS)
-        return time.monotonic() - began
+
+        return turns.wait(self.service, last, check)
 
     def measured(self, speed: float) -> None:
         self._speed = speed

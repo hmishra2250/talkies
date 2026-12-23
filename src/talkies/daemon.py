@@ -60,6 +60,7 @@ from . import (
     shortfall,
     speech_model,
     systap,
+    turns,
     update_flow,
     wayland,
 )
@@ -120,7 +121,7 @@ from .dictionary_offers import DictionaryOffers
 from .edit_contract import contract_for
 from .edit_guard import KEPT, UNCHECKED, Verdict, judge
 from .engine_process import make_transcriber
-from .finishing import app_label, words_label
+from .finishing import app_label
 from .hotkeys import HotkeyListener, XInputHotkeyListener
 from .ics import Event
 from .injector import (
@@ -183,6 +184,7 @@ from .recording_health import inspect_audio
 from .service_modes import KEY_PREFIX, ServiceModes
 from .store import (
     EMPTY_WAV_BYTES,
+    TEXT_COLUMNS,
     TranscriptStore,
     _wav_seconds,
     is_private,
@@ -591,6 +593,19 @@ def _model_label(model: object) -> str | None:
     return speech_model.version_label(speech_model.disk_name(str(model))) if model else None
 
 
+def _changed_since(item: dict[str, Any], now: dict[str, Any] | None) -> str:
+    """Why the new transcription of ``item``, the row as it was when it began, isn't saved over
+    the row as it is ``now``: what the user did meanwhile stays. "" when nothing was done."""
+
+    if now is None:
+        return "Transcript not found"
+    if now["status"] == "cancelled":
+        return "It was discarded meanwhile, so it was left as it is"
+    if any(now[key] != item[key] for key in TEXT_COLUMNS):
+        return "Its text was changed meanwhile, so it was left as it is"
+    return ""
+
+
 def _careful(transcriber: Any) -> Any:
     """The transcriber's slower, careful pass (Parakeet's beam search), for the stretches of a
     meeting its first pass left without words; None when it has none."""
@@ -919,6 +934,7 @@ class TalkiesService:
         # Recordings being transcribed again, and ones being deleted permanently (under
         # _writing_lock): one never runs while the other does.
         self._retrying: set[int] = set()
+        self._retry_lock = threading.Lock()  # one recording is transcribed again at a time
         self._deleting: set[int] = set()
         # The speech model: downloaded or not (looked up now and then), and its download.
         self.download = speech_model.Download()
@@ -1001,7 +1017,8 @@ class TalkiesService:
     def _meeting_engine(self) -> tuple[Any, str | None]:
         """The transcriber a meeting uses (one starting now, or one transcribed again), and why
         it isn't the model chosen for meetings when it can't be (dictation's is used instead).
-        Called under the operation lock (start, Transcribe again, Settings).
+        Called under the operation lock (start, Settings), and by what takes turns with it
+        (a file added, Transcribe again).
 
         Empty (Same as dictation), or a choice that comes to the model dictation has loaded with
         the same settings, is dictation's own transcriber: one model in memory, not two. Another
@@ -1040,8 +1057,8 @@ class TalkiesService:
 
     def _drop_meeting(self, *, now: bool = True) -> None:
         """Let go of the transcriber made for meetings. ``now`` (under the operation lock): it
-        is closed at once unless the meeting recording or being saved uses it; else, or from
-        another thread, once nothing transcribes."""
+        is closed at once unless the meeting recording or being saved uses it, or a recording is
+        being transcribed again; else, or from another thread, once nothing transcribes."""
 
         with self._meeting_lock:
             meeting, self._meeting = self._meeting, None
@@ -1053,7 +1070,7 @@ class TalkiesService:
             for recording in (self.active, self._finishing)
             if recording is not None
         }
-        if now and id(engine) not in pinned:
+        if now and id(engine) not in pinned and not self._retrying:
             try:
                 engine.close()
             except Exception:  # noqa: BLE001 - only letting go of it
@@ -1148,10 +1165,12 @@ class TalkiesService:
 
     def _model_idle(self) -> bool:
         """Nothing is transcribing, or about to: a recording's live transcription holds on to
-        the transcriber it started with, and a stop or retry holds the operation lock."""
+        the transcriber it started with, as a recording transcribed again does, and a stop holds
+        the operation lock."""
 
         warming = self._warming_thread is not None and self._warming_thread.is_alive()
-        return self.active is None and not self._operation_lock.locked() and not warming
+        busy = self.active is not None or self._operation_lock.locked() or self._retrying
+        return not busy and not warming
 
     def _close_retired(self) -> None:
         """Let go of replaced transcribers (v2 holds about 2 GB on the GPU) once they are idle."""
@@ -1382,11 +1401,14 @@ class TalkiesService:
         try:
             if self.active is not None or self._finishing:  # one began since
                 return False
-            old = [self._replace_transcriber()]
-            with self._meeting_lock:
-                if self._meeting is not None:
-                    old.append(self._meeting[1])
-                    self._meeting = None
+            with self._writing_lock:  # a retry says it began under this, then takes its model
+                if self._retrying:
+                    return False
+                old = [self._replace_transcriber()]
+                with self._meeting_lock:
+                    if self._meeting is not None:
+                        old.append(self._meeting[1])
+                        self._meeting = None
         finally:
             self._operation_lock.release()
         threading.Thread(
@@ -1438,7 +1460,7 @@ class TalkiesService:
         return {
             "ok": True,
             "state": "recording" if active else "idle",
-            # A stop or retry holds the operation lock while it transcribes.
+            # A stop holds the operation lock while it transcribes.
             "busy": self._operation_lock.locked(),
             "mode": active.mode if active else None,
             "hands_free": bool(active and active.hands_free),
@@ -3495,7 +3517,7 @@ class TalkiesService:
             text=text,
             raw_text=str(row.get("raw_text") or ""),
             metadata={"transform": record},
-            status=str(row.get("status") or "saved"),
+            status=None,  # as it is now: it may have been discarded meanwhile
             note_path=None,
             keep=tuple(key for key in metadata if key != "transform"),
         )
@@ -3818,15 +3840,21 @@ class TalkiesService:
         """Transcribe a saved recording again, with the configured model or ``model``.
 
         With ``model``, a comparison already made with it is used as it is (no second wait).
+        Outside the operation lock, so the talk key records at once: it asks the model for one
+        piece at a time, and for none while a dictation is under way (turns.py). The window that
+        asked says how it went, not the pill, which may be showing a dictation.
         """
 
         with self._writing_lock:
             if transcript_id in self._deleting:
                 raise RuntimeError("It is being deleted")
+            if transcript_id in self._retrying:
+                raise RuntimeError("Talkies is still working on it: try again when that's done")
             self._retrying.add(transcript_id)
         try:
-            LOG.info("Retry started history=%d", transcript_id)
-            result = self._retry_transcript(transcript_id, model)
+            with self._retry_lock:
+                LOG.info("Retry started history=%d", transcript_id)
+                result = self._retry_transcript(transcript_id, model)
             LOG.info("Retry saved history=%d", transcript_id)
             return result
         except Exception as exc:
@@ -3849,7 +3877,14 @@ class TalkiesService:
             )
             raise
         finally:
-            self._retrying.discard(transcript_id)
+            with self._writing_lock:
+                self._retrying.discard(transcript_id)
+
+    def _retry_turn(self, last: float) -> None:
+        """Wait until a recording transcribed again may ask the model for its next piece."""
+
+        self._last_model_activity = time.monotonic()
+        turns.wait(self, last, lambda: None)
 
     def _retry_transcript(self, transcript_id: int, model: str | None) -> dict[str, Any]:
         item = self.store.get(transcript_id)
@@ -3858,6 +3893,8 @@ class TalkiesService:
         path = Path(str(item["audio_path"])) if item.get("audio_path") else None
         if path is None or not path.is_file():
             raise RuntimeError("The audio for this transcript is no longer available")
+        if item["status"] == "cancelled":
+            raise RuntimeError("It was discarded: restore it to transcribe it again")
         compared = self._compared.pop((transcript_id, model), None) if model else None
         # A meeting goes through the model chosen for meetings, as when it was recorded.
         engine, notice = self._engine_for(item)
@@ -3868,21 +3905,20 @@ class TalkiesService:
         elif model and model != self._name_of(engine):
             raw_text, metadata = self._transcribe_with(model, path, item)
         else:
-            publish({"kind": "work", "message": "Transcribing"})
             if notice:
                 LOG.warning("Meeting model: %s", notice)
                 notify("Transcribing with dictation’s model", notice, urgency="normal")
             try:
                 raw_text, metadata = _transcribe_again(
-                    engine, path, item, by_channel=self._channels_apart()
+                    turns.InTurns(engine, self._retry_turn),
+                    path,
+                    item,
+                    by_channel=self._channels_apart(),
                 )
                 notice = notice or getattr(engine, "notice", None)
                 if notice:
                     metadata = {**metadata, "model_notice": notice}
             except Exception as exc:
-                publish(
-                    {"kind": "error", "message": "Couldn’t transcribe", "detail": "Audio saved"}
-                )
                 missing = self._model_missing(exc)
                 if missing is not exc:
                     raise missing from exc
@@ -3892,7 +3928,6 @@ class TalkiesService:
         metadata = {key: value for key, value in metadata.items() if key != "_loaded_now"}
         text = self._clean_retranscription(item, raw_text)
         if not text.strip():
-            publish({"kind": "error", "message": "No speech recognized", "detail": "Audio saved"})
             raise NoTranscriptError(
                 "No speech recognized. The recording and previous text are unchanged."
             )
@@ -3997,8 +4032,9 @@ class TalkiesService:
         # the names of the voices. Read again now: they may have changed while this ran (the
         # store keeps them from the row as it is when saving, too).
         current = self.store.get(transcript_id)
-        if current is None:  # deleted meanwhile: nothing to save, and no note to write
-            raise RuntimeError("Transcript not found")
+        if problem := _changed_since(item, current):  # nothing to save, and no note to write
+            raise RuntimeError(problem)
+        assert current is not None
         previous = json.loads(str(current.get("metadata_json") or "{}"))
         kept = {key: previous[key] for key in KEPT_ON_RETRY if key in previous}
         if metadata.get("segments"):
@@ -4039,16 +4075,14 @@ class TalkiesService:
             status="saved" if text else "failed",
             note_path=note_path,
             keep=KEPT_ON_RETRY,
+            was=item,
         )
+        if updated is None:  # in the moment since it was looked at above
+            if note_path is not None and note_path != existing:
+                note_path.unlink(missing_ok=True)
+            problem = _changed_since(item, self.store.get(transcript_id))
+            raise RuntimeError(problem or "It changed meanwhile, so its text was left as it is")
         note_error = self._sync_note(transcript_id) if note_path else ""
-        if note_error:
-            publish({"kind": "error", "message": "Couldn’t update the note", "detail": note_error})
-        elif text:
-            publish(
-                {"kind": "done", "message": words_label(len(text.split())), "detail": "Transcribed"}
-            )
-        else:
-            publish({"kind": "quiet", "message": "Didn’t catch that", "detail": "Audio saved"})
         if note_error:
             updated = self.store.get(transcript_id) or updated
         return {
@@ -7346,6 +7380,16 @@ class TalkiesService:
                 return self._handle_unlocked(command, request)
             except (ValueError, RuntimeError, OSError) as exc:
                 return {"ok": False, "error": str(exc)}
+        if command == "retry_transcript":
+            # Outside the operation lock: it can take minutes, and the talk key works meanwhile.
+            # The window that asked shows any failure; the recording and its text are unchanged.
+            try:
+                return self.retry_transcript(
+                    int(request["transcript_id"]),
+                    str(request["model"]) if request.get("model") else None,
+                )
+            except Exception as exc:  # noqa: BLE001
+                return {"ok": False, "error": str(exc)}
         if command in questions.COMMANDS:
             # Outside the operation lock, and at once: an agent asks after its question twice a
             # second, while the answer to it is being transcribed too.
@@ -7402,6 +7446,7 @@ class TalkiesService:
                     self.active
                     or self._writing_up
                     or self._separating
+                    or self._retrying
                     or self.files.busy
                     or self.download.running
                 ):
@@ -7534,11 +7579,6 @@ class TalkiesService:
                 return self.paste_last()
             if command == "copy_last":
                 return self.paste_last(paste=False)
-            if command == "retry_transcript":
-                return self.retry_transcript(
-                    int(request["transcript_id"]),
-                    str(request["model"]) if request.get("model") else None,
-                )
             if command == "paste_transcript":
                 what = request.get("what")
                 return self.copy_transcript(
@@ -7606,7 +7646,7 @@ class TalkiesService:
                 LOG.info("Nothing sent: %s (%s)", command, exc)
                 publish({"kind": "quiet", "message": "Nothing sent", "detail": str(exc)})
                 return {"ok": False, "error": str(exc)}
-            if isinstance(exc, RecordingSavedError) or command == "retry_transcript":
+            if isinstance(exc, RecordingSavedError):
                 return {"ok": False, "error": str(exc)}
             LOG.exception("Request failed: %s", command)
             title = getattr(exc, "title", "Something went wrong")  # mic.MicrophoneRefused has one
