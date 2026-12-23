@@ -211,6 +211,26 @@ def _maybe(user: MicUser) -> MeetingSignal | None:
     )
 
 
+def why_not(user: MicUser) -> str:
+    """Why something that uses the microphone isn't taken for a call, for the log: what a call
+    that was missed looked like. Says what kind of titles there were, never a title."""
+
+    if user.app_id not in BROWSERS:
+        return "not an app known for calls"
+    if user.call_state in ("prejoin", "ended"):
+        return "in a Meet lobby" if user.call_state == "prejoin" else "on a Meet page after a call"
+    if not user.titles:
+        seen = "no window title could be read"
+    elif any(MEET_WINDOW.search(title) for title in user.titles):
+        seen = "a Meet title, but no sign of being in the call"
+    elif any(re.search(r"\bmeet\b", title, re.I) for title in user.titles):
+        seen = "a title that mentions Meet, but isn't a room's"
+    else:
+        count = len(user.titles)
+        seen = f"{count} title{'' if count == 1 else 's'}, none of a call"
+    return f"{seen}; {'it plays sound' if user.plays else 'it plays nothing'}"
+
+
 def _call_of(user: MicUser) -> MeetingSignal | None:
     if user.app_id in CALL_APPS:
         return MeetingSignal(CALL_APPS[user.app_id], user.app_id, user.pid)

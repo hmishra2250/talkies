@@ -10,6 +10,7 @@ import pytest
 
 from talkies.call_log import KEPT, CallLog
 
+FIREFOX = ("Firefox", "2 titles, none of a call; it plays sound")
 START = datetime(2026, 12, 23, 19, 31, tzinfo=timezone(timedelta(hours=1)))
 
 
@@ -91,18 +92,18 @@ def test_a_call_that_waited_and_one_that_was_too_short(log, now) -> None:
 def test_an_app_that_shows_no_call_is_told_once_it_has_gone_on(log, now) -> None:
     """What a call Talkies missed looks like."""
 
-    log.strangers(["Firefox"])
+    log.strangers([FIREFOX])
     now.later(seconds=20)
-    log.strangers(["Firefox"])
+    log.strangers([FIREFOX])
     assert said(log) == []
     now.later(seconds=60)
-    log.strangers(["Firefox"])
+    log.strangers([FIREFOX])
     now.later(minutes=43)
     log.strangers([])
     assert said(log) == [
         "Firefox used the microphone at 19:31 for 44 minutes: Talkies saw no call in it"
     ]
-    log.strangers(["Firefox"])  # a voice search
+    log.strangers([FIREFOX])  # a voice search
     now.later(seconds=5)
     log.strangers([])
     assert len(said(log)) == 1
@@ -157,3 +158,20 @@ def test_every_decision_is_one_line_in_the_log(log, now, caplog) -> None:
         "Call recording: Zoom (you)",
         "Call ended: Zoom, 2.4 s after it was last seen, as its window closed",
     ]
+
+
+def test_a_missed_call_leaves_what_it_looked_like(log, now, caplog) -> None:
+    caplog.set_level(logging.INFO, logger="talkies.call_log")
+    log.strangers([FIREFOX, ("OBS", "not an app known for calls")])
+    now.later(seconds=90)
+    log.strangers([FIREFOX])
+    log.strangers([("Firefox", "no window title could be read; it plays nothing")])
+    log.strangers([])
+    assert [record.getMessage() for record in caplog.records] == [
+        "Not a call: OBS uses the microphone (not an app known for calls)",
+        "Not a call: Firefox uses the microphone (2 titles, none of a call; it plays sound)",
+        "Not a call: OBS used the microphone for 90 s",
+        "Not a call: Firefox uses the microphone (no window title could be read; it plays nothing)",
+        "Not a call: Firefox used the microphone for 90 s",
+    ]
+    assert CallLog(log.path, now=now).entries[-1]["why"].startswith("no window title")

@@ -122,7 +122,8 @@ class CallWatch:
             self.log.dropped()
         strangers = getattr(watcher.signs, "strangers", None)
         if strangers is not None:
-            self.log.strangers([_app_name(user.app_id) for user in strangers()][:1])
+            others = [(_app_name(user.app_id), meetings.why_not(user)) for user in strangers()]
+            self.log.strangers(others)
 
     def started(self) -> None:
         self._offered, self._owed, self._reminded, self._handled = None, None, False, False

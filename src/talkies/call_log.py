@@ -51,7 +51,7 @@ class CallLog:
         self.accepted: dict[str, int] = {}
         self.asked: list[str] = []  # apps "Always record" was offered for: once each
         self._open: dict[str, Any] | None = None  # the call going on now
-        self._stranger: dict[str, Any] | None = None
+        self._strangers: dict[str, dict[str, Any]] = {}  # app -> its entry
         self._read()
 
     # ---- what happened -------------------------------------------------------------------
@@ -122,28 +122,34 @@ class CallLog:
                 self.entries[-1]["note"] = text
                 self._write()
 
-    def strangers(self, apps: list[str]) -> None:
-        """The apps that record from the microphone now and show no call: noted when that
-        changes, and kept once one has gone on for a while."""
+    def strangers(self, apps: list[tuple[str, str]]) -> None:
+        """The apps that record from the microphone now and show no call, each with why it isn't
+        taken for one: noted when that changes, and kept once one has gone on for a while."""
 
-        name = apps[0] if apps else ""
+        now = dict(reversed(apps))  # an app's first, when it is there twice
         with self._lock:
-            before = self._stranger
-            if before is not None and before["app"] == name:
-                if not before.get("kept") and self._since(before["at"]) >= STRANGER_SECONDS:
-                    before["kept"] = True
-                    self._add(before)
-                return
-            if before is not None:
-                before["ended"] = self._stamp()
-                seconds = self._since(before["at"])
-                LOG.info("Not a call: %s used the microphone for %.0f s", before["app"], seconds)
-                if before.pop("kept", False):
-                    self._add(before)
-            self._stranger = None
-            if name:
-                self._stranger = {"app": name, "at": self._stamp(), "what": "stranger"}
-                LOG.info("Not a call: %s uses the microphone, and shows none", name)
+            for app in [app for app in self._strangers if app not in now]:
+                entry = self._strangers.pop(app)
+                entry["ended"] = self._stamp()
+                seconds = self._since(entry["at"])
+                LOG.info("Not a call: %s used the microphone for %.0f s", app, seconds)
+                if self._holds(entry):
+                    self._add(entry)
+            for app, why in now.items():
+                entry = self._strangers.get(app)
+                if entry is None:
+                    entry = {"app": app, "at": self._stamp(), "what": "stranger", "why": ""}
+                    self._strangers[app] = entry
+                if entry["why"] != why:
+                    entry["why"] = why
+                    LOG.info("Not a call: %s uses the microphone (%s)", app, why)
+                    if self._holds(entry):
+                        self._write()
+                if not self._holds(entry) and self._since(entry["at"]) >= STRANGER_SECONDS:
+                    self._add(entry)
+
+    def _holds(self, entry: dict[str, Any]) -> bool:
+        return any(kept is entry for kept in self.entries)
 
     # ---- "Always record" -----------------------------------------------------------------
 
@@ -225,7 +231,7 @@ class CallLog:
         return self._open
 
     def _add(self, entry: dict[str, Any]) -> None:
-        if not any(kept is entry for kept in self.entries):
+        if not self._holds(entry):
             self.entries.append(entry)
         oldest = self.now() - timedelta(days=KEPT_DAYS)
         self.entries = [e for e in self.entries if _time(e["at"]) >= oldest][-KEPT:]

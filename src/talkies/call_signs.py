@@ -74,6 +74,7 @@ class CallSigns:
         self.quiet = quiet
         self.clock = clock
         self.users: list[MicUser] = []  # as the last look found them
+        self.blind = False  # whether the last look failed
         self._call: MeetingSignal | None = None  # the call the rest is about
         self._window_seen = False
         self._title_seen = 0.0  # when a browser's window last showed the call
@@ -86,9 +87,15 @@ class CallSigns:
     def sense(self) -> MeetingSignal | None:
         try:
             self.users = list(self._list() if self._list else meetings.microphone_users())
-        except Exception:
-            LOG.debug("Could not list microphone users", exc_info=True)
-            self.users = []
+        except Exception as exc:
+            # Blind, no call is ever seen: said in the log, once each time it begins and ends.
+            if not self.blind:
+                LOG.warning("Can't tell what uses the microphone: %s", type(exc).__name__)
+            self.users, self.blind = [], True
+            return None
+        if self.blind:
+            LOG.info("Can tell what uses the microphone again")
+            self.blind = False
         return meetings.current_meeting(self.users)
 
     def steady(self, call: MeetingSignal) -> bool:

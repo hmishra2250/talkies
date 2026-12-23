@@ -418,7 +418,9 @@ as a browser that may be in a call.
 
 `callwatch.py` keeps an offer in reach (`status()["call_unrecorded"]`), asks about "Always
 record", and joins a call's two parts (`joining.py`); `call_log.py` keeps the last 30 decisions
-for 14 days in `calls.json` in the state folder, apps and times only.
+for 14 days in `calls.json` in the state folder, apps, times and reasons, never a title.
+What uses the microphone and isn't taken for a call is logged with why ("Not a call: Firefox uses
+the microphone (2 titles, none of a call; it plays nothing)"), and so is not being able to look.
 
 Attribute each microphone user to its *responsible* app (`responsibility_get_pid_responsible_for_pid`) before matching bundle ids:
 Chrome captures in helper processes and Safari and every web view in `com.apple.WebKit.GPU`
