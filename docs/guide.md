@@ -160,12 +160,13 @@ names of functions, classes and variables. Ignored files, links, `.env` and file
 they hold a secret are never opened. The names stay on this computer, one private file for each
 project, until you press **Delete them** or take the folder back.
 
-A phrase becomes a name only when it was clearly said as one (its ending, or a word such as
-"file", "component" or "function" beside it, or letters that make no English) and the project
-spells it one way only. "Update the user profile" stays English. History lists each name written
-under the dictation, with **Don't do this**: those words are then left as you say them, everywhere,
-until you remove that line on the Dictionary page. The same page counts, from History on this
-computer, how many of the dictations made there had a name spelled for you.
+A phrase becomes a name only when it was clearly said as one (its ending, or a word such as "file",
+"component" or "function" beside it, or letters that make no English) and the project spells it one
+way only. "Update the user profile" stays English. History lists each name written under the
+dictation, with **Don't do this**: those words are then left as you say them, everywhere, until you
+remove that line on the Dictionary page. The same page counts, from History on this computer, how
+many of the dictations made there had a name spelled for you. **Transcribe again** writes the same
+names for the same words, from what History noted, without looking at the project.
 
 Talkies finds the folder from the program running in the terminal's front tab (or tmux's active
 pane), or from the title of the editor's window. Over ssh or in a container there are no names. On
