@@ -720,8 +720,15 @@ CAPTURE_COMMANDS = frozenset(
 # of its own: `talkies toggle`, the menu's Stop and the look at how long a recording runs all wait
 # for this one.
 ANSWERED_IN_TURN = CAPTURE_COMMANDS | {"pause", "resume", "shutdown"}
-# How long that thread waits for a client to send its request, or to take an answer from it.
-REQUEST_SECONDS = 5.0
+# How long that thread waits for a client to send its request, or to take an answer from it: they
+# send it as they connect. One that is slower is read, and answered, on a thread.
+AT_ONCE_SECONDS = 0.25
+REQUEST_SECONDS = 10.0  # for the rest of a request, there
+ANSWER_SECONDS = 60.0  # for an answer to be taken, there
+ANSWERS_AT_ONCE = 32  # how many threads: a script gone wild is told that Talkies is busy
+SHUTDOWN_SECONDS = 25.0  # how long shutdown waits for what is being done: `restart` gives it 30
+LAST_ANSWERS_SECONDS = 2.0  # what Talkies gives the answers under way as it ends
+BUSY = "Talkies is busy"
 UPDATE_HOLD_SECONDS = 60.0  # how long an installer's hold refuses new recordings, at most
 # The pill's level meter: the peak of the last tenth of a second, sent about 12 times a second.
 LEVEL_WINDOW_SECONDS = 0.1
@@ -1041,6 +1048,7 @@ class TalkiesService:
         self._alternate: tuple[str, Any] | None = None  # (model, transcriber) to compare with
         self._alternate_used = 0.0
         self._compare_lock = threading.Lock()
+        self._notes_lock = threading.Lock()  # two assistants may add to the same notes at once
         self._compared: dict[tuple[int, str], tuple[str, dict[str, Any]]] = {}
         # A meeting's voices are read, changed and saved whole by naming one and by telling
         # them apart: one at a time, or the later would save the voices the earlier replaced.
@@ -5111,7 +5119,7 @@ class TalkiesService:
         if refused := self._assistant_refusal(request or {}, row):
             raise ValueError(refused)
         path = Path(str(row["note_path"])) if row.get("note_path") else None
-        with notefile.lock(path) if path else contextlib.nullcontext():
+        with notefile.lock(path) if path else self._notes_lock:
             row = self.store.get(transcript_id)
             if row is None:
                 raise ValueError("That recording no longer exists")
@@ -8277,22 +8285,23 @@ class TalkiesService:
             if refused := self._assistant_refusal(request, target):
                 return {"ok": False, "error": refused}
             text = str(request.get("text") or "")
-            if appending:
-                # Added to what is there (an assistant's note), not in place of it.
-                added = text.strip()
-                if not added:
-                    return {"ok": False, "error": "There is no note to add"}
-                text = target.notes.rstrip() + ("\n\n" if target.notes.strip() else "") + added
-            if len(text) > MEETING_NOTES_CHARS:
-                # Refused, not cut: a cut would drop the newest lines while reporting success.
-                return {
-                    "ok": False,
-                    "error": f"Notes are limited to {MEETING_NOTES_CHARS:,} characters; "
-                    "these were not saved",
-                }
-            target.notes = text
-            self._write_sidecar(target)
-            return {"ok": True, "chars": len(target.notes)}
+            with self._notes_lock:
+                if appending:
+                    # Added to what is there (an assistant's note), not in place of it.
+                    added, there = text.strip(), target.notes
+                    if not added:
+                        return {"ok": False, "error": "There is no note to add"}
+                    text = there.rstrip() + ("\n\n" if there.strip() else "") + added
+                if len(text) > MEETING_NOTES_CHARS:
+                    # Refused, not cut: a cut would drop the newest lines while reporting success.
+                    return {
+                        "ok": False,
+                        "error": f"Notes are limited to {MEETING_NOTES_CHARS:,} characters; "
+                        "these were not saved",
+                    }
+                target.notes = text
+                self._write_sidecar(target)
+            return {"ok": True, "chars": len(text)}
         if command == "name_live_voice":
             # A voice on the call named while the meeting records (or is being saved).
             target = self._taking_notes(lambda one: one.speakers is not None, request)
@@ -8408,7 +8417,7 @@ class TalkiesService:
         elif not self._take_operation(command):
             if request.get("source") == "hotkey":
                 self._say({"kind": "error", "message": "Talkies is busy", "detail": "Try again"})
-            return {"ok": False, "error": "Talkies is busy"}
+            return {"ok": False, "error": BUSY}
         try:
             named = request.get("recording")
             if named and (self.active is None or self.active.capture_id != named):
@@ -8774,6 +8783,7 @@ class Daemon:
         self.hotkeys: HotkeyListener | None = None
         self.key_watch = KeyWatch(self._listening)
         self._failed_at: dict[str, float] = {}  # the loop's jobs that failed, when last logged
+        self._answering: set[threading.Thread] = set()  # only the loop's thread adds to it
 
     def _listening(self) -> bool | None:
         """Whether the talk key is listened for; None when Settings has it off."""
@@ -9031,10 +9041,36 @@ class Daemon:
             return listener[0]
         return None
 
+    def _serve_requests(self) -> None:
+        """The loop: what comes over the socket, and between that what is seen to now and then."""
+
+        assert self.server is not None
+        while self.running:
+            self._between_requests()
+            if not self.running:
+                break
+            try:
+                connection, _ = self.server.accept()
+            except TimeoutError:
+                continue
+            except OSError:
+                if not self.running:
+                    break
+                raise
+            with connection:
+                response = self._serve_connection(connection)
+                if response.get("shutdown"):
+                    self.running = False
+
     def _serve_connection(self, connection: socket.socket) -> dict[str, Any]:
-        """Answer one request. A client that hangs up early must not take the daemon down, nor one
-        that says nothing keep the next waiting. {} when a thread answers it: all but what is
-        ANSWERED_IN_TURN, and of that the end of a recording, whose text is waited for."""
+        """Answer one request. A client that hangs up early must not take the daemon down, and one
+        that says nothing, or doesn't read its answer, keeps nobody else waiting.
+
+        What is ANSWERED_IN_TURN is done here, one after another. Anything else is done and
+        answered on a thread of its own, and {} returned: beside other requests, as the window's
+        always were. Who waits for each answer before asking for the next, as every client of
+        Talkies does, has them done in that order. The text of a recording that ends is waited for
+        on a thread too."""
 
         # The socket is 0600 in a 0700 folder, so only its owner can connect. Ask the kernel
         # as well, refusing anyone else (and anyone it can't name): a request can start the
@@ -9046,64 +9082,128 @@ class Daemon:
                 connection.sendall(b'{"ok": false, "error": "Not Talkies\' owner"}\n')
             return {}
         try:
-            payload, until = b"", time.monotonic() + REQUEST_SECONDS
-            while not payload.endswith(b"\n") and len(payload) < 1_048_576:
-                connection.settimeout(max(0.01, until - time.monotonic()))
-                chunk = connection.recv(65536)
-                if not chunk:
-                    break
-                payload += chunk
+            payload, whole = self._read_request(connection, b"", AT_ONCE_SECONDS)
         except OSError as exc:
             LOG.warning("Client disconnected before sending a request: %s", exc)
             return {}
         answer: Any
-        try:
-            request = json.loads(payload.decode("utf-8"))
-            answer = functools.partial(self.service.begin, request)
-            if request.get("command") in ANSWERED_IN_TURN:
-                answer = answer()
-        except Exception as exc:
-            answer = {"ok": False, "error": f"Invalid request: {exc}"}
-        if callable(answer) and self._answer_apart(connection, answer):
-            return {}
-        response = self._waited_for(answer)
-        connection.settimeout(REQUEST_SECONDS)
-        self._reply(connection, response)
-        return response
+        begun = False
+        if not whole:
 
-    def _answer_apart(self, connection: socket.socket, answer: Callable[[], Any]) -> bool:
-        """Have a thread wait for ``answer`` and send it, for as long as either takes. False if
-        there can be no thread: it is then waited for here, rather than not given."""
+            def answer(own: socket.socket) -> Any:
+                sent, whole = self._read_request(own, payload, REQUEST_SECONDS)
+                if not whole:
+                    return {"ok": False, "error": "The request didn't come within its time"}
+                return self.service.begin(json.loads(sent.decode("utf-8")))
 
-        try:
-            waiting = connection.dup()  # the caller closes its own
-        except OSError as exc:
-            LOG.warning("Answering a request without a thread: %s", exc)
+        else:
+            try:
+                request = json.loads(payload.decode("utf-8"))
+                if request.get("command") in ANSWERED_IN_TURN:
+                    done, begun = self.service.begin(request), True
+                    if request["command"] == "shutdown" and not done.get("shutdown"):
+                        done = functools.partial(self._shut_down, request)
+                    answer = (lambda *_own: done()) if callable(done) else done
+                else:
+
+                    def answer(_own: socket.socket) -> Any:
+                        return self.service.begin(request)
+
+            except Exception as exc:
+                answer = {"ok": False, "error": f"Invalid request: {exc}"}
+        if callable(answer):
+            if self._answer_apart(connection, answer, always=begun):
+                return {}
+            # No thread for it. The words of a recording that has ended are waited for even so.
+            answer = self._waited_for(answer) if begun else {"ok": False, "error": BUSY}
+        connection.settimeout(AT_ONCE_SECONDS)
+        self._reply(connection, answer)
+        return answer
+
+    @staticmethod
+    def _read_request(
+        connection: socket.socket, payload: bytes, seconds: float
+    ) -> tuple[bytes, bool]:
+        """``payload`` with what the client sends within ``seconds``, and whether that is all."""
+
+        until = time.monotonic() + seconds
+        while not payload.endswith(b"\n") and len(payload) < 1_048_576:
+            left = until - time.monotonic()
+            if left <= 0:
+                return payload, False
+            connection.settimeout(left)
+            try:
+                chunk = connection.recv(65536)
+            except TimeoutError:
+                return payload, False
+            if not chunk:
+                break
+            payload += chunk
+        return payload, True
+
+    def _answer_apart(self, connection: socket.socket, answer: Any, *, always: bool) -> bool:
+        """Have a thread wait for ``answer`` and send it. False if there can be none: too many
+        are at it (but for one that is ``always`` answered), or the computer has no more."""
+
+        if not always and len(self._answering) >= ANSWERS_AT_ONCE:
+            LOG.debug("Refused a request: %d are being answered", len(self._answering))
             return False
-        waiting.settimeout(None)
+        try:
+            own = connection.dup()  # the caller closes its own
+        except OSError as exc:
+            LOG.warning("No thread for a request: %s", exc)
+            return False
 
         def later() -> None:
-            with waiting:
-                self._reply(waiting, self._waited_for(answer))
+            try:
+                with own:
+                    response = self._waited_for(answer, own)
+                    own.settimeout(ANSWER_SECONDS)
+                    self._reply(own, response)
+                if response.get("shutdown"):
+                    self.running = False
+            finally:
+                self._answering.discard(threading.current_thread())
 
+        thread = threading.Thread(target=later, name="talkies-reply", daemon=True)
+        self._answering.add(thread)
         try:
-            threading.Thread(target=later, name="talkies-reply", daemon=True).start()
+            thread.start()
         except RuntimeError as exc:
-            waiting.close()
-            LOG.warning("Answering a request without a thread: %s", exc)
+            self._answering.discard(thread)
+            own.close()
+            LOG.warning("No thread for a request: %s", exc)
             return False
         return True
 
     @staticmethod
-    def _waited_for(answer: Any) -> dict[str, Any]:
-        """The answer itself, from one that has still to be asked or waited for."""
+    def _waited_for(answer: Any, *given: Any) -> dict[str, Any]:
+        """The answer itself: ``answer`` has still to be asked for with what is ``given``, and may
+        then have to be waited for as well (the end of a recording)."""
 
         try:
-            while callable(answer):
-                answer = answer()
+            answer = answer(*given)
+            return answer() if callable(answer) else answer
         except Exception as exc:
             return {"ok": False, "error": f"Invalid request: {exc}"}
-        return answer
+
+    def _shut_down(self, request: dict[str, Any]) -> dict[str, Any]:
+        """Shutdown asked for while something is being done: once that is, or refused in the end."""
+
+        until = time.monotonic() + SHUTDOWN_SECONDS
+        while True:
+            answer = self.service.begin(request)
+            if answer.get("shutdown") or time.monotonic() >= until:
+                return answer
+            time.sleep(0.1)
+
+    def _let_answers_go(self) -> None:
+        """At the end, a moment for what is about to be answered. A model still at work is left:
+        its client is told that Talkies has gone, and the threads end with Talkies."""
+
+        until = time.monotonic() + LAST_ANSWERS_SECONDS
+        for thread in list(self._answering):
+            thread.join(max(0.0, until - time.monotonic()))
 
     @staticmethod
     def _reply(connection: socket.socket, response: dict[str, Any]) -> None:
@@ -9193,24 +9293,10 @@ class Daemon:
             LOG.info("Talkies dashboard listening at %s", self.dashboard.url)
         self.service.warm_model_in_background()  # ready for the first dictation after login
         try:
-            while self.running:
-                self._between_requests()
-                if not self.running:
-                    break
-                try:
-                    connection, _ = self.server.accept()
-                except TimeoutError:
-                    continue
-                except OSError:
-                    if not self.running:
-                        break
-                    raise
-                with connection:
-                    response = self._serve_connection(connection)
-                    if response.get("shutdown"):
-                        self.running = False
+            self._serve_requests()
         finally:
             self._finish_active_recording()
+            self._let_answers_go()
             self.service.injector.settle()  # the user's clipboard, after a paste just made
             self._stop_companions()
             self.service.speakers.restore().result(timeout=10)

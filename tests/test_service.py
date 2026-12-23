@@ -478,14 +478,13 @@ def test_daemon_survives_a_client_that_hangs_up_before_the_reply(command, monkey
         replied.set()
 
     monkeypatch.setattr(Daemon, "_reply", staticmethod(noted))
-    daemon = Daemon.__new__(Daemon)
     answer = {"ok": True, "state": "idle"}
 
     def begin(_request) -> dict:
         client.close()
         return answer
 
-    daemon.service = SimpleNamespace(begin=begin)
+    daemon = Daemon(SimpleNamespace(begin=begin))
     client, server = socket.socketpair()
     with server:
         client.sendall(json.dumps({"command": command}).encode() + b"\n")
@@ -3048,8 +3047,7 @@ def test_the_socket_refuses_another_user(monkeypatch) -> None:
     handled: list[object] = []
     sent: list[bytes] = []
     monkeypatch.setattr(daemon_module, "peer_uid", lambda connection: os.getuid() + 1)
-    daemon = Daemon.__new__(Daemon)
-    daemon.service = SimpleNamespace(begin=handled.append)
+    daemon = Daemon(SimpleNamespace(begin=handled.append))
     connection = SimpleNamespace(
         recv=lambda size: b'{"command": "paste_last"}\n', sendall=sent.append
     )
