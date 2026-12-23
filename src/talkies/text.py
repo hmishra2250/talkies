@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections import Counter
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
-from .project_terms import Project, apply_project_terms
+from .project_terms import Project, apply_project_terms, everyday_word, one_of
 from .spoken_code import write_code
 from .spoken_marks import keep_mentions, release
 
@@ -1118,6 +1119,7 @@ def learn_corrections(
     vocabulary: list[str] | None = None,
     *,
     limit: int = 3,
+    skipped: Counter[str] | None = None,
 ) -> list[dict[str, str]]:
     """Dictionary entries an edit suggests: words the user fixed by hand.
 
@@ -1127,6 +1129,7 @@ def learn_corrections(
     GitHub). Ordinary word fixes ("their" -> "there"), rewrites, dates and days, and words the
     dictionary already has are left out. ``{"heard", "written"}``; heard equals written when
     the word alone is enough (its spacing or case was wrong, and apply_vocabulary fixes that).
+    ``skipped`` counts why the other changes were left out, for the log: never the words.
     """
 
     from difflib import SequenceMatcher
@@ -1141,12 +1144,21 @@ def learn_corrections(
     matcher = SequenceMatcher(None, [bare(w) for w in old], [bare(w) for w in new], autojunk=False)
     # A rewrite, not a fix: too much changed to say which word was misheard.
     kept = sum(block.size for block in matcher.get_matching_blocks())
+    skipped = Counter() if skipped is None else skipped
     if len(old) - kept > max(3, 0.4 * len(old)):
+        skipped["rewritten"] += 1
         return []
+    english = _is_english(new)
     known_heard = {phrase.casefold() for phrase in replacements or {}}
     found: list[dict[str, str]] = []
     for tag, i1, i2, j1, j2 in matcher.get_opcodes():
-        if tag != "replace" or i2 - i1 > 3 or j2 - j1 > 3:
+        if tag == "equal":
+            continue
+        if tag != "replace":
+            skipped["words added" if tag == "insert" else "words deleted"] += 1
+            continue
+        if i2 - i1 > 3 or j2 - j1 > 3:
+            skipped["too many words"] += 1
             continue
         heard, written = _closest_span(
             [bare(word) for word in old[i1:i2]], [bare(word) for word in new[j1:j2]]
@@ -1156,21 +1168,30 @@ def learn_corrections(
             continue
         # Markup, or numbers: "$45,000" -> "45,000 dollars" is formatting, not a misheard word.
         if re.search(r"[<>$€£\d]", heard) or re.search(r"[<>]|^\d", written):
+            skipped["a number or markup"] += 1
             continue
         if heard.casefold() in known_heard or written.casefold() in _NOT_LEARNED:
+            skipped["in the dictionary, or a date"] += 1
             continue
         sentence_start = j1 == 0 or new[j1 - 1].rstrip("\"')”’").endswith((".", "!", "?", ":"))
         if heard.casefold() == written.casefold() and (
             heard[1:] == written[1:] or written.islower()
         ):
+            skipped["only its capitals"] += 1
             continue  # only the first letter's case (a sentence start), or lower-cased
-        if not _looks_like_a_term(written, sentence_start):
+        if not _looks_like_a_term(written, sentence_start) and not (
+            # "test" -> "pytest" would write every test so.
+            english and _is_no_english_word(written) and _squash(heard) not in _squash(written)
+        ):
+            skipped["an everyday word"] += 1
             continue
         # Already fixed next time: the dictionary spells it this way from what was heard.
         if vocabulary and apply_vocabulary(f"so {heard}", vocabulary)[3:] == written:
+            skipped["in the dictionary, or a date"] += 1
             continue
         similar = SequenceMatcher(None, _squash(heard), _squash(written)).ratio()
         if similar < 0.5:
+            skipped["sounds different"] += 1
             continue
         # Spacing or case alone: the word on its own is enough, unless it was heard all in
         # lowercase, which apply_vocabulary leaves alone (it may be a command).
@@ -1181,12 +1202,42 @@ def learn_corrections(
     return found[:limit]
 
 
+# Typed for speed or tone: spellings of everyday words, not terms.
+_INFORMAL = one_of(
+    "gonna wanna gotta kinda sorta dunno lemme gimme cuz coz tho thru thx thanx pls plz lol btw"
+    " idk imo omg asap yeah yep yup nope hmm haha okay alright hey hiya abt cos tbh"
+)
+
+
+def _is_no_english_word(written: str) -> bool:
+    """A term typed in lowercase, as they are in a terminal ("redis", "pytest", "nginx"): letters
+    that make no English word, nor a form of one."""
+
+    words = written.casefold().split()
+    return all(re.fullmatch(r"[a-z][a-z0-9]{2,}", word) for word in words) and any(
+        word not in _INFORMAL and not everyday_word(word) for word in words
+    )
+
+
+def _is_english(words: list[str]) -> bool:
+    """Whether most of the longer words are English ones. In another language every ordinary
+    fix would look like a term; without the system's word list nothing can be said."""
+
+    longer = [word for each in words if len(word := each.strip(_EDGE_PUNCTUATION)) > 3]
+    known = sum(everyday_word(word.casefold()) for word in longer if word.isalpha())
+    return known_word("the") and (not longer or known >= 0.5 * len(longer))
+
+
 def _closest_span(heard: list[str], written: list[str]) -> tuple[str, str]:
     """The parts of a changed stretch that correspond: "and use effect" -> "in useEffect"
-    gives ("use effect", "useEffect"), leaving out the small word changed beside it."""
+    gives ("use effect", "useEffect"), leaving out the small word changed beside it. Words
+    that became one are taken whole: "pie test" -> "pytest" is not about "test"."""
 
     from difflib import SequenceMatcher
 
+    whole = " ".join(heard), " ".join(written)
+    if len(written) == 1 and SequenceMatcher(None, *map(_squash, whole)).ratio() >= 0.75:
+        return whole
     best = (" ".join(heard), " ".join(written))
     score = -1.0
     for a in range(len(heard)):

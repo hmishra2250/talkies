@@ -17,6 +17,7 @@ import sys
 import threading
 import time
 import traceback
+from collections import Counter
 from collections.abc import Callable, Collection
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, replace
@@ -608,18 +609,20 @@ LEARNED_KEPT = 20
 
 def watch_field(
     target: str | None, pasted: str, on_region: Callable[[str], None], stop: threading.Event
-) -> None:
+) -> str:
     """Watch the field a dictation was pasted into (field_watch.watch): through Accessibility on a
-    Mac, through AT-SPI in the Linux helper (linux_context.watch_edits)."""
+    Mac, through AT-SPI in the Linux helper (linux_context.watch_edits). Says how it ended."""
 
     if IS_MACOS:
         field = context.field(target)
-        if field is not None:
-            field_watch.watch(field, pasted, on_region, stop)
-        return
+        return (
+            field_watch.UNREADABLE
+            if field is None
+            else field_watch.watch(field, pasted, on_region, stop)
+        )
     from .linux_context import watch_edits
 
-    watch_edits(pasted, on_region, stop, window=target)
+    return watch_edits(pasted, on_region, stop, window=target)
 
 
 CALL_LOST = "Not hearing the call"
@@ -6023,7 +6026,9 @@ class TalkiesService:
 
         def work() -> None:
             try:
-                watch_field(target, pasted, found, stop)
+                ended = watch_field(target, pasted, found, stop)
+                # So that learning nothing can be told from seeing nothing. Never the words.
+                LOG.info("Watched for a fix: %s", ended)
             except Exception as exc:  # noqa: BLE001 - learning is optional
                 # Said in the log (the kind of failure, never the field's text): a watch that
                 # fails every time otherwise looks like one that found nothing.
@@ -6038,14 +6043,24 @@ class TalkiesService:
         Settings' Dictionary and History, and said in a notification."""
 
         replacements = dict(self.config.replacements)
+        skipped: Counter[str] = Counter()
         pairs = learn_corrections(
             pasted,
             region,
             replacements,
             vocabulary_terms(self.config.transcription.initial_prompt, replacements),
+            skipped=skipped,
         )
         added = []
         with self._learned_lock:
+            # A fix changed again meanwhile: only how it is now is offered.
+            fixes = {(pair["heard"], pair["written"]) for pair in pairs}
+            self._learned = [
+                item
+                for item in self._learned
+                if item["transcript_id"] != transcript_id
+                or (item["heard"], item["written"]) in fixes
+            ]
             known = {(item["heard"], item["written"]) for item in self._learned}
             for pair in pairs:
                 if (pair["heard"], pair["written"]) in known:
@@ -6056,8 +6071,12 @@ class TalkiesService:
             del self._learned[:-LEARNED_KEPT]
             if added:
                 self._learned_revision += 1
-        # Counts only: what was written in the app is never logged.
-        LOG.info("Fixed in the app: %d new suggestion(s)", len(added))
+        # Counts and reasons only: what was written in the app is never logged.
+        LOG.info(
+            "Fixed in the app: %d new suggestion(s)%s",
+            len(added),
+            "".join(f"; not offered: {why} ({n})" for why, n in sorted(skipped.items())),
+        )
         if added:
             # Never the words themselves: a notification can be logged, and is seen by others.
             where = f" in {app}" if app else ""

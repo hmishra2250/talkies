@@ -282,7 +282,7 @@ def _words(text: str) -> list[_Heard]:
     ]
     for word in found:
         word.meant = _SAID_AS.get(word.key, "")
-        word.strange = len(word.key) > 3 and not _ordinary(word.key)
+        word.strange = len(word.key) > 3 and not everyday_word(word.key)
     for one, two in zip(found, found[1:], strict=False):
         between = text[one.end : two.start]
         one.join = between if between in (" ", ".", "/", "_", "-") else ""
@@ -308,7 +308,7 @@ _BRANDS = one_of(
 )
 
 
-def _ordinary(word: str) -> bool:
+def everyday_word(word: str) -> bool:
     """An everyday word (so its being in a name proves nothing). Without the system's word list
     every word outside _JARGON is taken for one."""
 
@@ -522,7 +522,7 @@ def _name_meant(said: _Said, names: list[Name]) -> str | None:
 
     if said.path:
         names = [name for name in names if name.kind in ("file", "folder", "branch", "package")]
-        name = _usual(names, 4)
+        name = _only(names)
         cue = None
     else:
         # A document is said with its ending, or as a file: its title is English.
@@ -532,7 +532,7 @@ def _name_meant(said: _Said, names: list[Name]) -> str | None:
         best = max(fits, default=0)
         fitting = [name for name, fit in zip(names, fits, strict=False) if fit and fit == best]
         cue = cue if fitting else None
-        name = _usual(fitting or names, 2 if cue else 4)
+        name = _only(fitting or names)
     if name is None:
         return None
     written = _as_said(name, said.key)
@@ -570,20 +570,12 @@ def _stem(name: Name) -> str:
     return stem if dot and stem else name.text
 
 
-def _usual(names: list[Name], times: int) -> Name | None:
-    """The one spelling these letters have in the project; None when it has several and none is
-    used ``times`` as much as the next."""
+def _only(names: list[Name]) -> Name | None:
+    """The one spelling these letters have in the project; None when it has several: then which
+    was meant can't be told, however often each is used."""
 
-    spellings: dict[str, list[Name]] = {}
-    for name in names:
-        spellings.setdefault(_stem(name), []).append(name)
-    uses = sorted(
-        ((sum(name.seen for name in group), spelling) for spelling, group in spellings.items()),
-        reverse=True,
-    )
-    if not uses or (len(uses) > 1 and uses[0][0] < times * uses[1][0]):
-        return None
-    return spellings[uses[0][1]][0]
+    spellings = {_stem(name) for name in names}
+    return names[0] if len(spellings) == 1 else None
 
 
 def _as_said(name: Name, key: str) -> str:
@@ -617,7 +609,7 @@ def _strength(said: _Said, name: Name, written: str, cue: str | None) -> int:
     # Written half as code already, by the recogniser: "userProfile card".
     if any(_HUMP.search(word.text) and word.key not in _BRANDS for word in said.words):
         return 3
-    unusual = sum(not _ordinary(word) for word in words)
+    unusual = sum(not everyday_word(word) for word in words)
     strength = 2 * (cue is not None) + min(unusual, 2)
     strength += (len(parts) > 2) + (len(parts) > 3) + (aligned and words[-1] in _CODE_NOUNS)
     strength -= not aligned
@@ -653,7 +645,7 @@ def _strength_of_one(heard: str, written: str, cue: str | None) -> int:
         # them: only the first letter may change, or the words be parted ("order_total").
         alike = word != written.casefold() or (heard[1:] == written[1:] and heard[0].islower())
         return 3 if alike and written != written.casefold().replace("_", "") else 0
-    if len(word) < 7 or _ordinary(word) or _compound(word, parts):
+    if len(word) < 7 or everyday_word(word) or _compound(word, parts):
         return 0
     # "Fastrepl" is a company; "Authprovider" ends as names in code do.
     return 1 + (cue is not None or parts[-1] in _CODE_NOUNS)
@@ -662,7 +654,7 @@ def _strength_of_one(heard: str, written: str, cue: str | None) -> int:
 def _compound(word: str, parts: list[str]) -> bool:
     """Two everyday words that English also writes as one: "filename", "timestamp"."""
 
-    return len(parts) == 2 and all(_ordinary(part) for part in parts) and len(word) < 12
+    return len(parts) == 2 and all(everyday_word(part) for part in parts) and len(word) < 12
 
 
 # ---- files as "@path" ----------------------------------------------------------------------------
