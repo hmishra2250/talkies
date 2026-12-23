@@ -107,6 +107,41 @@ class TranscriptStore:
                 )
                 """
             )
+            # Finding by meaning (meaning.py): what each line of a meeting is about, as numbers.
+            # Only filled where the user asked for it. A meeting's go with it when it is
+            # deleted, made private or discarded, or its words change, whichever Talkies or
+            # tool does that: the triggers are the database's own.
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS line_vectors (
+                    transcript_id INTEGER PRIMARY KEY,
+                    model TEXT NOT NULL,
+                    lines_key TEXT NOT NULL,
+                    vectors BLOB NOT NULL
+                )
+                """
+            )
+            connection.execute("DROP TRIGGER IF EXISTS transcripts_deleted_vectors")
+            connection.execute(
+                """CREATE TRIGGER transcripts_deleted_vectors AFTER DELETE ON transcripts
+                   BEGIN DELETE FROM line_vectors WHERE transcript_id = old.id; END"""
+            )
+            connection.execute("DROP TRIGGER IF EXISTS transcripts_changed_vectors")
+            connection.execute(
+                f"""CREATE TRIGGER transcripts_changed_vectors
+                    AFTER UPDATE OF text, status, edited_at, metadata_json ON transcripts
+                    WHEN EXISTS (SELECT 1 FROM line_vectors WHERE transcript_id = new.id)
+                     AND (new.text IS NOT old.text OR new.edited_at IS NOT old.edited_at
+                          OR NOT EXISTS (SELECT 1 FROM transcripts
+                                         WHERE id = new.id AND {self._ASKABLE})
+                          OR (new.metadata_json IS NOT old.metadata_json AND
+                              CASE WHEN json_valid(new.metadata_json)
+                                        AND json_valid(old.metadata_json)
+                                   THEN json_extract(new.metadata_json, '$.segments')
+                                        IS NOT json_extract(old.metadata_json, '$.segments')
+                                   ELSE 1 END))
+                    BEGIN DELETE FROM line_vectors WHERE transcript_id = new.id; END"""
+            )
             # Folders the user files dictations, notes and meetings in. ``rule``: meetings whose
             # title contains it (any case) are filed here when saved, if not filed already.
             connection.execute(
@@ -516,6 +551,77 @@ class TranscriptStore:
                 )
             }
         return [rows[meeting_id] for meeting_id in meeting_ids if meeting_id in rows]
+
+    # Finding by meaning (meaning.py). Every read and write of the numbers asks again whether
+    # Ask may read the meeting: one made private while its lines were read is never kept.
+
+    def without_vectors(self, model: str) -> list[int]:
+        """The meetings Ask may read whose lines ``model`` has not read yet, newest first."""
+
+        with self._connect() as connection:
+            waiting = [
+                row[0]
+                for row in connection.execute(
+                    """SELECT id FROM transcripts WHERE mode = 'meeting' AND id NOT IN
+                         (SELECT transcript_id FROM line_vectors WHERE model = ?)
+                       ORDER BY julianday(created_at) DESC, id DESC""",
+                    (model,),
+                )
+            ]
+            if not waiting:
+                return []
+            marks = ", ".join("?" for _ in waiting)
+            allowed = {
+                row[0]
+                for row in connection.execute(
+                    f"SELECT id FROM transcripts WHERE id IN ({marks}) AND {self._ASKABLE}",
+                    waiting,
+                )
+            }
+        return [meeting_id for meeting_id in waiting if meeting_id in allowed]
+
+    def keep_vectors(self, row: dict[str, object], model: str, key: str, vectors: bytes) -> bool:
+        """Keep what ``model`` made of a meeting's lines, unless the meeting is not as ``row``
+        any more (its words changed, it was made private): it is read again then, or never."""
+
+        with self._connect() as connection:
+            kept = connection.execute(
+                f"""INSERT OR REPLACE INTO line_vectors (transcript_id, model, lines_key, vectors)
+                    SELECT id, ?, ?, ? FROM transcripts
+                    WHERE id = ? AND text = ? AND metadata_json = ? AND edited_at IS ?
+                      AND {self._ASKABLE}""",
+                (
+                    model,
+                    key,
+                    vectors,
+                    row["id"],
+                    row["text"],
+                    row["metadata_json"],
+                    row.get("edited_at"),
+                ),
+            )
+        return kept.rowcount > 0
+
+    def line_vectors(self, model: str) -> Iterator[tuple[int, str, bytes]]:
+        """What is kept of each meeting Ask may read: its id, its lines' key and vectors."""
+
+        with self._connect() as connection:
+            yield from connection.execute(
+                f"""SELECT v.transcript_id, v.lines_key, v.vectors FROM line_vectors v
+                    WHERE v.model = ? AND v.transcript_id IN
+                      (SELECT id FROM transcripts WHERE {self._ASKABLE})""",
+                (model,),
+            )
+
+    def forget_vectors(self, transcript_id: int | None = None) -> int:
+        """Delete one meeting's vectors, or every meeting's; how many meetings had some."""
+
+        with self._connect() as connection:
+            if transcript_id is None:
+                return connection.execute("DELETE FROM line_vectors").rowcount
+            return connection.execute(
+                "DELETE FROM line_vectors WHERE transcript_id = ?", (transcript_id,)
+            ).rowcount
 
     def last_dictation(self) -> dict[str, object] | None:
         """The newest non-empty dictation made in Talkies, cancelled or not.

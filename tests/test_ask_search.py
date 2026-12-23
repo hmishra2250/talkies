@@ -240,14 +240,26 @@ def test_two_orders_are_merged_by_place() -> None:
 
 def test_a_ranking_by_meaning_adds_what_words_miss(store: TranscriptStore) -> None:
     boat = _save(store, "We sail at dawn. The regatta is on.")
+    other = _save(store, "The wind is better on Sunday.")
+    secret = _save(store, "The wind is a secret.", private=True)
 
     class ByMeaning:
         name = "meaning"
 
         def rank(self, query, cut):  # noqa: ANN001, ANN202
-            return [p for p in cut if "sail" in p.text]
+            return [p for p in cut if "wind" in p.text]
 
-    found = ask.search(store, "When is the regatta race?", meaning=ByMeaning())
+        def meetings(self) -> list[int]:
+            return [other, secret]
+
+    asked: list[str] = []
+    found = ask.search(
+        store, "When is the regatta race?", meaning=lambda q: asked.append(q) or ByMeaning()
+    )
+    assert {p.meeting_id for p in found.ranked} == {boat, other}  # what is private stays out
+    assert found.searched == 3 and asked == ["When is the regatta race?"]
+    # And when it can't be told, the words are searched as ever.
+    found = ask.search(store, "When is the regatta race?", meaning=lambda _q: None)
     assert [p.meeting_id for p in found.ranked] == [boat]
 
 

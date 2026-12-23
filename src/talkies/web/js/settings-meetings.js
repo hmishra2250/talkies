@@ -1,5 +1,27 @@
 "use strict";
 
+/* "Finds answers by meaning" (meaning.py): on needs a model, which nothing downloads until the
+   button here is pressed; then how far the meetings have been read. */
+function meaningRows(label, detail, on) {
+  const state = S.service?.meaning || {};
+  const size = sizeLabel(state.size);
+  const download = state.download || {};
+  const fetching = ["downloading", "loading", "failed"].includes(download.state) && !state.ready;
+  const asking = S.meaningAsked && !state.ready && !fetching;
+  const reading = on && state.ready && state.waiting ? `. ${fmt(state.waiting)} ${state.waiting === 1 ? "meeting" : "meetings"} still to read, in the background` : "";
+  const rows = [
+    `<div class="fr"><span><b>${esc(label)}</b><span class="s">${esc(detail)}${esc(reading)}</span></span><button type="button" class="sw" role="switch" aria-checked="${on || asking}" data-action="${on || state.ready ? "option" : "meaning-ask"}" data-key="search_by_meaning" aria-label="${esc(label)}"><span></span></button></div>`,
+  ];
+  if (fetching) {
+    rows.push(speechDownloadRow(download, "meaning-download"));
+  } else if (asking || (on && !state.ready)) {
+    rows.push(
+      `<div class="fr"><span><b>${esc(state.label || "The model")} isn’t downloaded yet${size ? ` (${esc(size)})` : ""}</b><span class="s">Downloaded once from Hugging Face. It then reads your meetings on ${where()}, and nothing is sent anywhere</span></span><span class="acts" style="margin:0"><button type="button" class="btn pri" data-action="meaning-download">Download and use</button><button type="button" class="btn" data-action="meaning-cancel">Cancel</button></span></div>`,
+    );
+  }
+  return rows;
+}
+
 /* "Write meeting notes with": a model on this computer, or a subscription CLI that is installed
    (Claude Code, Codex). Choosing a CLI says where meetings will go and waits for one click. */
 function notesGroup(settings) {

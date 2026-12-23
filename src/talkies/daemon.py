@@ -39,6 +39,7 @@ from . import (
     macos_notify,
     macos_pasteboard,
     macos_window,
+    meaning,
     name_cues,
     nano,
     notefile,
@@ -938,6 +939,12 @@ class TalkiesService:
         # The speech model: downloaded or not (looked up now and then), and its download.
         self.download = speech_model.Download()
         self._download_for = "dictation"  # or "meetings": which model the download is for
+        # Ask finds lines by meaning too, once Settings has turned it on (meaning.py).
+        self.meaning = meaning.Meaning(
+            self.store,
+            wanted=lambda: self.config.behavior.search_by_meaning,
+            busy=lambda: bool(self._finishing or self._separating) or not self._model_idle(),
+        )
         self._model_ready: bool | None = None
         self._model_upgrade: str | None = None  # the default, offered while another stands in
         self._model_checked = float("-inf")
@@ -1345,8 +1352,8 @@ class TalkiesService:
             return False  # a restart would kill the write-up before it is saved
         if self._separating:
             return False  # or "Telling the voices apart…" would never finish
-        if self.download.running:
-            return False  # a restart would stop the speech model's download
+        if self.download.running or self.meaning.download.running:
+            return False  # a restart would stop the model's download
         # stop() clears self.active before transcribing, so an in-flight request is
         # the only signal that recycling now would kill a transcription mid-way.
         if self._operation_lock.locked():
@@ -1381,6 +1388,7 @@ class TalkiesService:
             "model_upgrade": self._model_upgrade,
             "model_download": self.download.snapshot(),
             "model_download_for": self._download_for,
+            "meaning": self.meaning.snapshot(),
             "backend": self.transcriber.backend if self.transcriber.loaded else None,
             "dashboard_url": self.dashboard_url,
             "hold_key": self.config.behavior.hold_key,
@@ -5845,6 +5853,7 @@ class TalkiesService:
             ),
             timeout=ASK_TIMEOUT,
             gate=self._send_gate,
+            meaning=self.meaning.near,
         )
 
     # Chat about a meeting (chat.py) -------------------------------------------------------------
@@ -6598,6 +6607,8 @@ class TalkiesService:
             self.speakers.prepare()
         if key == "restore_clipboard":
             self.injector.restore_clipboard = value
+        if key == "search_by_meaning":
+            self.meaning.switched(value)
         if key == "learn_from_edits" and not value:
             self._watch_token += 1  # the watch running now reports nothing more
             self._edit_watch.set()
@@ -7149,6 +7160,10 @@ class TalkiesService:
                 return {"ok": False, "error": str(exc)}
         if command == "download_model":
             # Outside the operation lock: it only starts the download's thread.
+            if request.get("for") == "meaning":
+                started = self.meaning.fetch()
+                self.set_option("search_by_meaning", True)
+                return {**self.status(), "started": started}
             return self.download_model(meetings=request.get("for") == "meetings")
         if command == "live_transcript":
             # Read-only, and wanted most while a long meeting is busy being saved.
@@ -7297,7 +7312,8 @@ class TalkiesService:
                 # The installer is about to quit Talkies: agree only when nothing is under way,
                 # and from then on refuse new recordings, so none starts in the gap between
                 # this answer and the quit (one did, and was cut off).
-                if self.active or self._writing_up or self._separating or self.download.running:
+                downloading = self.download.running or self.meaning.download.running
+                if self.active or self._writing_up or self._separating or downloading:
                     return {"ok": True, "held": False}
                 self._held_until = time.monotonic() + UPDATE_HOLD_SECONDS
                 return {"ok": True, "held": True}
@@ -7626,6 +7642,7 @@ class Daemon:
             self.dashboard.shutdown()
             self.dashboard = None
         self.service.shadow.close()  # llama-server, if the shadow cleanup started it
+        self.service.meaning.close()
         stop_overlay()
 
     def _pill_action(self, action: str) -> None:
@@ -7847,6 +7864,7 @@ class Daemon:
                 self.service.rank_microphones_if_due()
                 self.service.release_alternate_if_idle()
                 self.service.shadow.stop_if_idle()
+                self.service.meaning.tick()
                 try:
                     self.service.switch_to_downloaded_model()
                 except Exception:

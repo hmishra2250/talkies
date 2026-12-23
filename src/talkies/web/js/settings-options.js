@@ -25,6 +25,7 @@ const SWITCHES = [
   ["separate_speakers", "Tells the people on a call apart", "After a meeting, each voice gets its own label", "meetings"],
   ["live_speakers", "Labels the speakers during the call", "Speaker 1, 2… in the live transcript, on one core at most and about 0.7 GB of memory; told apart again after the meeting", "meetings"],
   ["remember_voices", "Remembers the voices you name", "Names them in later meetings; voiceprints stay on this device", "meetings"],
+  ["search_by_meaning", "Finds answers by meaning", "Ask your meetings finds “The release goes live on Monday” when you ask when you’ll ship. Private meetings are never read", "meetings"],
   ["stop_with_call", "Stops recording when the call ends", "When Talkies sees a Zoom, Teams or Meet call end, the meeting recording stops and is saved", "meetings"],
   ["open_live_panel", "Opens the live panel when a meeting starts", "The live transcript and the meeting’s chat in a small window, kept above the others where the desktop allows it. Show Live Panel in the top bar’s menu opens it any time", "meetings"],
   ["separate_channels", "Transcribes your mic and the call separately", "In meetings: keeps more of two people talking at once, and takes about 1.6× the processing time", "meetings"],
@@ -49,6 +50,7 @@ function switchRows(switches, group, { skip = null, only = null } = {}) {
   return SWITCHES.filter((spec) => wanted(spec) && spec[0] in switches && (mac() || !MAC_SWITCHES.has(spec[0]))).flatMap(([key, label, detail]) => {
     if (mac() && MAC_DETAILS[key]) detail = MAC_DETAILS[key];
     const on = Boolean(switches[key]);
+    if (key === "search_by_meaning") return meaningRows(label, detail, on);
     const row = `<div class="fr"><span><b>${esc(label)}</b>${detail ? `<span class="s">${esc(detail)}</span>` : ""}</span><button type="button" class="sw" role="switch" aria-checked="${on}" data-action="option" data-key="${key}" aria-label="${esc(label)}"><span></span></button></div>`;
     const screen = key === "screen_ocr" && on ? S.service?.screen_recording : null;
     if (!screen || screen === "unknown") return [row];
@@ -139,15 +141,13 @@ async function setValue(key, value) {
   updatePage();
 }
 
-async function setOption(button) {
-  const key = button.dataset.key;
-  const value = button.getAttribute("aria-checked") !== "true";
+async function setOption(button, key = button.dataset.key, value = button.getAttribute("aria-checked") !== "true") {
   button.setAttribute("aria-checked", String(value));
   try {
     const response = await sendJson("/api/options", "POST", { key, value });
     S.settings = response.settings || S.settings;
     // These show or hide a setting of their own.
-    if (key === "keep_dictation_audio" || key === "separate_speakers") updatePage();
+    if (["keep_dictation_audio", "separate_speakers", "search_by_meaning"].includes(key)) updatePage();
     if (key === "screen_ocr" && value) setTimeout(loadHealth, 1500); // macOS has asked by then
     if (response.settings?.pending) showToast("Saved. It applies once this recording ends");
   } catch (error) {

@@ -294,6 +294,14 @@ class Ranking(Protocol):
         where they were not already."""
 
 
+class Finder(Ranking, Protocol):
+    """A ranking of one question that also knows of meetings its words don't find (by meaning:
+    meaning.py)."""
+
+    def meetings(self) -> list[int]:
+        """Meetings that may answer it, best first."""
+
+
 class Lexical:
     """By the words the question and a passage share (see the module's docstring)."""
 

@@ -1,6 +1,8 @@
 """How well Ask finds the answer, on invented meetings (testset.py): run from the repository with
 ``PYTHONPATH=src python scripts/ask_eval/run.py``.
 
+``--model <folder>`` adds the search by meaning (meaning.py): the folder that holds its files.
+
 Each half's questions are asked of all the meetings of both halves together, with small talk
 mixed in so that a meeting is more than one passage. For every way of searching it reports:
 
@@ -19,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import random
+import sys
 import tempfile
 import time
 from collections import defaultdict
@@ -26,7 +29,7 @@ from pathlib import Path
 
 import testset
 
-from talkies import ask
+from talkies import ask, meaning
 from talkies.passages import Passage
 from talkies.store import TranscriptStore
 
@@ -102,6 +105,28 @@ def save(store: TranscriptStore, meeting: testset.Meeting, *, edited: bool) -> i
     return saved
 
 
+def by_meaning(store: TranscriptStore, folder: Path) -> meaning.Meaning:
+    """The index of every meeting's lines, built as Talkies builds it."""
+
+    # This checkout's worker, which an isolated Python (-I) would look for where Talkies is
+    # installed.
+    meaning.python_command = lambda module, *args: [sys.executable, "-m", module, *args]
+    index = meaning.Meaning(
+        store,
+        wanted=lambda: True,
+        busy=lambda: False,
+        worker=meaning.Worker(folder=lambda: folder),
+        here=lambda: True,
+    )
+    began = time.perf_counter()
+    index.tick()
+    index.wait()
+    took = time.perf_counter() - began
+    left = len(store.without_vectors(meaning.MODEL))
+    print(f"Lines read for their meaning in {took:.0f} s; {left} meetings left out\n")
+    return index
+
+
 def answers(passage: Passage, wanted: list[tuple[int, str]]) -> bool:
     text = passage.text.replace("\n", " ")  # a corrected transcript has its own lines
     return any(passage.meeting_id == meeting and said in text for meeting, said in wanted)
@@ -123,11 +148,17 @@ def main() -> None:
                 ids[meeting.key] = save(store, meeting, edited=number % 6 == 5)
                 said_at |= {(meeting.key, second): said for second, _, said in meeting.lines}
         ways: dict[str, dict] = {"lexical": {"expand": False}, "expanded": {"expand": True}}
+        if options.model:
+            index = by_meaning(store, options.model)
+            ways["by meaning, no other words"] = {"expand": False, "meaning": index.near}
+            ways["hybrid"] = {"meaning": index.near}
         questions = halves[options.half][1]
         print(f"{options.half}: {len(questions)} questions over {len(ids)} meetings\n")
         head = f"{'':10}{'':10}{'n':>4}{'recall@5':>10}{'MRR':>7}{'line':>7}"
         for name, how in ways.items():
             report(name, store, questions, ids, said_at, how, head, options.misses)
+        if options.model:
+            index.close()
 
 
 def report(name, store, questions, ids, said_at, how, head, misses) -> None:  # noqa: ANN001
@@ -157,14 +188,11 @@ def report(name, store, questions, ids, said_at, how, head, misses) -> None:  # 
         if misses and not 0 < first <= 5:
             print(f"  {name} missed ({first or 'not found'}): {question.kind} | {question.text}")
     took = (time.perf_counter() - began) / len(questions)
-    print(head)
+    print(f"{name}\n{head}")
     everything = [score for kind in scores.values() for score in kind]
     for kind, rows in [*scores.items(), ("all", everything)]:
         means = [sum(column) / len(rows) for column in zip(*rows, strict=True)]
-        print(
-            f"{name if kind == 'all' else '':10}{kind:10}{len(rows):>4}"
-            f"{means[0]:>10.2f}{means[1]:>7.2f}{means[2]:>7.2f}"
-        )
+        print(f"{'':10}{kind:10}{len(rows):>4}{means[0]:>10.2f}{means[1]:>7.2f}{means[2]:>7.2f}")
     print(
         f"{'':10}no answer: nothing found for {nothing} of {none}, loosely related for {loose};"
         f" wrongly so for {wrongly} of {len(everything)}. {took * 1000:.0f} ms a question.\n"
