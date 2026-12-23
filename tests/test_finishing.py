@@ -5,12 +5,16 @@ from __future__ import annotations
 
 import json
 import logging
+from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
 
 import pytest
 from test_service import EmptyRecorder, FakeInjector, SilentTranscriber, _write_wav, service
 
+from talkies import finishing
+from talkies.cleanup import CLEANUP_SWITCHES, LEVEL_SWITCHES, CleanupProfile
+from talkies.config import Config
 from talkies.injector import InjectionError
 from talkies.store import recording_sidecar
 
@@ -485,9 +489,9 @@ def test_a_message_sent_leaves_nothing_to_watch_or_edit(tmp_path, monkeypatch) -
     assert "watch edits" not in steps.names() and instance._typed is None
 
 
-def test_the_paste_goes_where_the_dictation_began(tmp_path, monkeypatch) -> None:
-    # The injector checks the target against what is in front; Undo and a spoken edit then go
-    # by where it was really sent.
+def test_the_paste_is_told_where_the_dictation_began(tmp_path, monkeypatch) -> None:
+    # Return goes only there. Undo goes by what is in front after the paste, and a spoken edit
+    # by where the paste was really sent.
     instance = service(tmp_path, monkeypatch)
     instance.injector.pasted_into = "77"
     _start(instance)
@@ -529,3 +533,86 @@ def test_each_kind_of_audio_is_kept_by_its_own_setting(tmp_path, monkeypatch, mo
     assert _row(instance, finished["transcript_id"])[0]["audio_path"] == (
         str(path) if keep else None
     )
+
+
+# ---- the cleanup profile and the route ---------------------------------------------------------
+
+
+def test_a_profile_follows_settings_and_the_kind_of_recording() -> None:
+    config = Config()
+    config.behavior.spoken_edits = True
+    config.behavior.press_enter_command = True
+    config.behavior.cleanup_level = "polished"
+    config.replacements = {"sam": "Samira"}
+    config.snippets = {"my link": "https://cal.example/me"}
+    config.transforms = {"Slack": "Make it short"}
+    dictation = CleanupProfile.from_config(config, "dictation")
+    assert dictation.spoken_edits and dictation.press_enter_command and dictation.polish
+    assert dictation.styles == config.styles and dictation.transforms == config.transforms
+    note = CleanupProfile.from_config(config, "note")
+    assert note.backtrack and note.spoken_commands and note.snippets == config.snippets
+    meeting = CleanupProfile.from_config(config, "meeting")
+    # What someone said in a meeting stays as they said it, but for fillers and spelling.
+    assert meeting.remove_fillers and meeting.replacements == config.replacements
+    assert not (meeting.backtrack or meeting.spoken_commands or meeting.spoken_lists)
+    assert meeting.snippets == {}
+    for other in (note, meeting):
+        assert not (other.spoken_edits or other.press_enter_command or other.polish)
+        assert other.styles is None and other.transforms == {}
+
+
+def test_every_switch_a_level_sets_is_in_the_profile() -> None:
+    profile = CleanupProfile()
+    for switches in LEVEL_SWITCHES.values():
+        chosen = replace(profile, **switches)
+        assert {key: getattr(chosen, key) for key in CLEANUP_SWITCHES} == switches
+
+
+def test_a_dictation_is_cleaned_as_its_profile_says_not_as_settings_do(
+    tmp_path, monkeypatch
+) -> None:
+    # Settings has everything on; this recording's profile has it all off.
+    instance = service(tmp_path, monkeypatch)
+    behavior = instance.config.behavior
+    behavior.press_enter_command = behavior.spoken_edits = True
+    instance.config.replacements = {"sam": "Samira"}
+    instance.config.snippets = {"my link": "https://cal.example/me"}
+    instance.config.transforms = {"Mail": "Make it short"}
+    monkeypatch.setattr("talkies.daemon.window_app_name", lambda _target: "Mail")
+    exact = CleanupProfile(context_awareness=False)
+    monkeypatch.setattr(CleanupProfile, "from_config", lambda _config, _mode: exact)
+
+    def no_model(*_args, **_kwargs):
+        raise AssertionError("no model is asked")
+
+    monkeypatch.setattr("talkies.daemon.find_model", no_model)
+    said = "Um, tell sam comma my link. Scratch that. Press enter."
+    _start(instance, said=said)
+    assert instance.handle({"command": "stop"})["text"] == said
+    assert instance.injector.value == said and instance.injector.submitted == 0
+
+
+@pytest.mark.parametrize(
+    ("mode", "cancelled", "text", "goes"),
+    [
+        ("dictation", False, "hello", True),
+        ("dictation", True, "hello", False),
+        ("dictation", False, "", False),
+        ("note", False, "hello", False),
+        ("meeting", False, "hello", False),
+    ],
+)
+def test_only_a_dictation_with_words_goes_anywhere(
+    tmp_path, monkeypatch, mode, cancelled, text, goes
+) -> None:
+    instance = service(tmp_path, monkeypatch)
+    _start(instance, mode)
+    run = finishing.Finish(
+        instance, instance.active, cancelled, lambda _state: None, lambda *_a, **_k: None
+    )
+    words = finishing.Words("hello", {}, text=text, submit=True)
+    route = finishing.choose_route(run, words)
+    assert route == (finishing.Route("42", paste=True, submit=True) if goes else None)
+    instance.config.behavior.paste = False
+    route = finishing.choose_route(run, replace(words, submit=False))
+    assert route == (finishing.Route("42", paste=False) if goes else None)

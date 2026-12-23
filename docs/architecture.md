@@ -18,6 +18,13 @@ The CLI remains cheap enough for the GNOME fallback shortcut. The daemon owns re
 starts the X11 hold-key listener, starts the localhost dashboard, serves a `0600` Unix socket under
 the Talkies runtime directory, and warms the speech model when recording starts.
 
+What happens once the key is let go is in `finishing.py`, one stage after another: stop the recorder,
+transcribe, clean, rewrite, save, paste, say so. `finish()` lists them in order, with every way a
+recording can end early. A `CleanupProfile` (`cleanup.py`) holds every choice about the words, and
+`choose_route()` alone decides where the text goes. `recording.py` has the state one recording
+carries; `daemon.py` starts and watches it, and keeps the recorder, models, history and injector the
+stages use.
+
 Model loading uses faster-whisper in offline mode after download. After
 `transcription.model_idle_timeout_seconds` seconds of idle time, the daemon replaces its own process
 to release model, CUDA, and VAD memory that ordinary Python cleanup may not return to the OS.
