@@ -379,8 +379,15 @@ Keep it short all the same: a model on your computer may miss rules in a long on
 seconds before your words are pasted as the mode cleaned them (`transform_timeout_seconds`).
 Claude Code and Codex have 30, and send the dictation away. What a model makes of it is
 [checked](#kept-your-words) by one reading of the whole instruction: a single line that asks for a
-reply, or for a name or number to be changed, loosens the check for every dictation in that mode.
-Leave out examples with real names or numbers, which can end up in your text.
+name or number to be changed loosens the check for every dictation in that mode. Leave out examples
+with real names or numbers, which can end up in your text.
+
+**What the model does** says how an answer is checked. **Edits what I say** compares it with your
+words, and pastes yours if it seems to lose or change something. **Writes something new** is for
+answers and replies, where there is nothing to compare: only a refusal is caught, so read it before
+you send it. Talkies guesses which from the instruction, and says it is a guess. Choose the other
+if it is wrong: your choice stays when you change the instruction, until you press **Guess
+again**. When a dictation went in unchecked by a guess, History says so, with a link to the mode.
 
 With a Whisper that knows many languages, a mode can also have its own language; Parakeet and
 Qwen3-ASR hear the language for themselves.
@@ -406,7 +413,8 @@ else. It isn't used, and the Modes page, `talkies mode`, the pill and the log sa
 
 `level` is `"settings"` (the cleanup Settings has), `"exact"` or a cleanup level. A switch named
 as under `[behavior]`, such as `spoken_code` or `file_mentions`, or `snippets`, `styles` or
-`project_names`, changes that part only.
+`project_names`, changes that part only. `writes` is what the model does with the instruction,
+`"edit"` or `"new"`; without it Talkies guesses.
 
 ## Transforms
 

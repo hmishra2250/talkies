@@ -166,6 +166,22 @@ return { before, sent: H.sent("/api/transcripts/5/transform").map((r) => r.body)
     }
 
 
+def test_history_says_when_a_modes_guess_let_a_rewrite_in_unchecked(tmp_path: Path) -> None:
+    by_mode = 'model: "qwen3", kind: "mode", name: "Ask", guessed: "new",'
+    result = run_page(
+        tmp_path,
+        HISTORY.replace('model: "qwen3",', by_mode)
+        + """
+const note = "Not checked against your words: this mode writes something new.";
+const before = page().includes(note) && page().includes('data-action="mode-show" data-name="Ask"');
+await click({ action: "xform-undo" });
+await H.advance(0);
+return { before, after: page().includes(note) };
+""",
+    )
+    assert result == {"before": True, "after": False}  # put back, it is the user's words again
+
+
 def test_history_says_why_a_dictation_went_in_as_spoken(tmp_path: Path) -> None:
     result = run_page(
         tmp_path,

@@ -361,6 +361,12 @@ async function onClick(event) {
     case "mode-open":
       openMode(target.dataset.name);
       break;
+    case "mode-show":
+      showMode(target.dataset.name);
+      break;
+    case "mode-guess":
+      await changeMode({ name: target.dataset.name, fields: { writes: null } });
+      break;
     case "mode-next":
       await nextMode(target.dataset.name);
       break;
