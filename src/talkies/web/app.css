@@ -2332,6 +2332,6 @@ html[data-skin="gnome"] :is(.lk-foot, .lk-head) .btn { height: 28px; padding: 0 
 html[data-skin="gnome"] :is(.lk-foot, .lk-head) kbd, html[data-skin="gnome"] .lk-k { min-width: 18px; height: 20px; padding: 0 5px; font-size: 12px; }
 html[data-skin="gnome"] .lk-move .btn + .btn { padding-left: 0; }
 html[data-look], html[data-look] body { background: transparent; }
-html[data-look] :is(.ground, .app, .toast, .pal-out) { display: none; }
+html[data-look] :is(.ground, .app, .pal-out) { display: none; }
 html[data-look] .lk-box { inset: 0; width: auto; max-height: none; transform: none; box-shadow: none; }
 @media (prefers-contrast: more) { .lk-list li[aria-selected="true"] { outline: 2px solid var(--accInk); outline-offset: -2px; } }

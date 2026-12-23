@@ -321,14 +321,15 @@ lookHost.addEventListener("click", (event) => {
   }
 });
 
+// A block has been played to its end: its button says Play again.
+nodes.player.addEventListener("pause", () => L.view && paintLook({ follow: false }));
+
 // The card over any app: the menu bar app says which recording (macos_look.py), or its address does.
 function bootLook() {
   nodes.player.addEventListener("ended", () => {
     S.playing = null;
     if (L.view) paintLook({ follow: false });
   });
-  nodes.player.addEventListener("timeupdate", () => soundTick());
-  nodes.player.addEventListener("pause", () => L.view && paintLook({ follow: false }));
   const first = Number(params.get("id"));
   if (first) openLook(first);
 }
