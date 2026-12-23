@@ -958,8 +958,13 @@ def test_a_live_chat_is_not_sent_once_its_saved_meeting_is_discarded(
 
     def saved_and_discarded() -> None:  # while the CLI starts
         instance.active = None
-        meeting = saved_meeting(instance, chat_thread=recording.chat_thread)
-        instance._in_history(recording, meeting, {})
+        meeting = instance._put_in_history(
+            recording,
+            {"chat_thread": recording.chat_thread},
+            text="Friday it is",
+            audio_path=None,
+            note_path=None,
+        )
         instance.store.set_status(meeting, "cancelled")
 
     cli.on_start = saved_and_discarded

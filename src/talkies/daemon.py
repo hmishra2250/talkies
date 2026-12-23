@@ -1093,9 +1093,9 @@ class TalkiesService:
             return self._meeting[1], self._meeting[1].notice
 
     def _drop_meeting(self, *, now: bool = True) -> None:
-        """Let go of the transcriber made for meetings. ``now``: it is closed at once unless the
-        meeting recording or being saved uses it, or a request on another thread may (Transcribe
-        again); else once nothing transcribes."""
+        """Let go of the transcriber made for meetings. ``now``: it is closed at once (_close_apart)
+        unless the meeting recording or being saved uses it, or a request on another thread may
+        (Transcribe again); else once nothing transcribes."""
 
         with self._meeting_lock:
             meeting, self._meeting = self._meeting, None
@@ -1109,10 +1109,7 @@ class TalkiesService:
         }
         elsewhere = self._operation_lock.locked() and self._operator != threading.get_ident()
         if now and id(engine) not in pinned and not elsewhere:
-            try:
-                engine.close()
-            except Exception:  # noqa: BLE001 - only letting go of it
-                LOG.debug("Closing the model made for meetings", exc_info=True)
+            self._close_apart([engine], "replaced")
             return
         self._retired.append(engine)
         self._close_retired()
@@ -1226,11 +1223,7 @@ class TalkiesService:
             retired, self._retired = self._retired, []
         finally:
             self._capture_lock.release()
-        for old in retired:
-            try:
-                old.close()
-            except Exception:  # noqa: BLE001 - only letting go of it
-                LOG.debug("Closing the transcriber replaced by the new model", exc_info=True)
+        self._close_apart(retired, "replaced")
 
     def switch_to_downloaded_model(self, now: float | None = None) -> None:
         """Move to the default model once it is on disk (from ``talkies download-model`` in a
@@ -1435,9 +1428,7 @@ class TalkiesService:
 
         New, unloaded transcribers take the place of the loaded ones, under the operation lock
         and the capture lock, so no recording can be holding one that is let go. The old ones are
-        closed after it, on a thread of their own: a key pressed meanwhile starts recording at
-        once, and loads the new one as it speaks, and the thread that calls this goes on answering
-        commands."""
+        closed after it (_close_apart)."""
 
         if not self.should_release_model(now):
             return False
@@ -1449,13 +1440,25 @@ class TalkiesService:
                 if self._meeting is not None:
                     old.append(self._meeting[1])
                     self._meeting = None
-        threading.Thread(
-            target=self._close_idle, args=(old,), name="talkies-release", daemon=True
-        ).start()
+        self._close_apart(old, "idle")
         return True
 
+    def _close_apart(self, engines: list[Any], why: str) -> None:
+        """Close speech models that nothing uses any more, on a thread of their own, as one may
+        take seconds: a key pressed meanwhile starts recording at once, and loads the new one as
+        it speaks, whatever locks the caller holds, and the thread that answers commands goes on
+        doing so."""
+
+        closing = threading.Thread(
+            target=self._close_engines, args=(engines, why), name="talkies-release", daemon=True
+        )
+        try:
+            closing.start()
+        except RuntimeError:  # no thread to be had: later is better than a meeting not started
+            self._close_engines(engines, why)
+
     @staticmethod
-    def _close_idle(engines: list[Any]) -> None:
+    def _close_engines(engines: list[Any], why: str) -> None:
         started = time.perf_counter()
         while engines:
             try:
@@ -1463,9 +1466,11 @@ class TalkiesService:
                 if ending is not None:  # a model in a process of its own: until that has ended
                     ending.join()
             except Exception:  # noqa: BLE001 - only letting go of it
-                LOG.debug("Closing an idle speech model", exc_info=True)
+                LOG.debug("Closing the %s speech model", why, exc_info=True)
         gc.collect()
-        LOG.info("Released the idle speech model's memory in %.1f s", time.perf_counter() - started)
+        LOG.info(
+            "Released the %s speech model's memory in %.1f s", why, time.perf_counter() - started
+        )
 
     def prune_audio_if_due(self, now: float | None = None) -> None:
         current_time = now if now is not None else time.monotonic()
@@ -3185,16 +3190,20 @@ class TalkiesService:
         timer.daemon = True
         timer.start()
 
-    def _in_history(
-        self, active: ActiveRecording, transcript_id: int, metadata: dict[str, Any]
-    ) -> None:
-        """Its row is written, with ``metadata``. Marked private as that was done: the row too."""
+    def _put_in_history(self, active: ActiveRecording, metadata: dict[str, Any], **row: Any) -> int:
+        """Write its row in History, and return the row's number. Private pressed at that moment
+        (set_private) comes either before the row, which is then private from the start, or after
+        it, and finds the row to change: nothing ever reads it as not private in between."""
 
         with self._saving_lock:
+            if active.private:
+                metadata = {**metadata, "private": True}
+            transcript_id = self.store.save(
+                mode=active.mode, metadata=metadata, app_name=active.app_name, **row
+            )
             active.history_saved, active.transcript_id = True, transcript_id
-            if active.private and not metadata.get("private"):
-                self.store.update_metadata(transcript_id, {"private": True})
         self._number_trips(active, transcript_id)
+        return transcript_id
 
     def _number_trips(self, active: ActiveRecording, transcript_id: int | None) -> None:
         """What left this computer about a recording before it was in History (its rewrite, its
@@ -3247,18 +3256,16 @@ class TalkiesService:
             **({"pauses": active.pauses.gaps} if active.pauses.gaps else {}),
         }
         # Preserve the WAV and its sidecar until the transaction has committed.
-        key = self.store.save(
-            mode=active.mode,
+        key = self._put_in_history(
+            active,
+            metadata,
             text="",
             raw_text=raw_text,
             audio_path=None if empty else path,
             note_path=None,
-            metadata=metadata,
             status="failed",
             duration_seconds=duration,
-            app_name=active.app_name,
         )
-        self._in_history(active, key, metadata)
         with contextlib.suppress(OSError):
             recording_sidecar(path).unlink(missing_ok=True)
         LOG.warning(

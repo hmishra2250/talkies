@@ -181,7 +181,7 @@ def test_a_new_recording_does_not_swap_the_model_under_the_one_being_transcribed
     assert talkies.pasted == ["old words 1", "new words 1"]
     assert eventually(lambda: talkies.idle)
     talkies.switch_to_downloaded_model()
-    assert old.closed and not new.closed
+    assert eventually(lambda: old.closed) and not new.closed
 
 
 def test_a_key_pressed_as_an_idle_model_is_let_go_records_with_the_new_one(

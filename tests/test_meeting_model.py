@@ -11,6 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from mac_keyboard import eventually
 from test_pickers import V2, V3, _have, _resolve
 from test_service import FakeTranscriber, service
 from test_web_app import NODE, SPEECH, run_page
@@ -207,7 +208,7 @@ def test_a_change_during_a_meeting_applies_at_the_next_meeting(tmp_path: Path, m
     assert not first.closed  # nothing replaced it yet
     assert _model(instance, _record(instance, "meeting")) == V2
     instance.switch_to_downloaded_model(now=0.0)
-    assert first.closed  # let go once the next meeting had its own
+    assert eventually(lambda: first.closed)  # let go once the next meeting had its own
 
 
 def test_the_same_model_for_both_is_shared_not_loaded_twice(tmp_path: Path, monkeypatch) -> None:
@@ -289,7 +290,7 @@ def test_a_meeting_begun_while_another_is_transcribed_again_leaves_its_model(
     assert instance.active.transcriber is instance.transcriber
     instance.handle({"command": "stop"})
     instance.switch_to_downloaded_model(now=0.0)
-    assert engine.closed
+    assert eventually(lambda: engine.closed)
 
 
 def test_a_language_the_meeting_model_doesnt_know_puts_meetings_back_on_dictations(
@@ -386,7 +387,7 @@ def test_choosing_dictations_model_to_match_meetings_lets_the_meeting_copy_go(
     _set(instance, "model", V3)
     assert instance._meeting is None
     instance.switch_to_downloaded_model(now=0.0)
-    assert meeting.closed  # one v3 in memory, dictation's
+    assert eventually(lambda: meeting.closed)  # one v3 in memory, dictation's
     instance.handle({"command": "start", "mode": "meeting"})
     assert instance.active.transcriber is instance.transcriber
 
