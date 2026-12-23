@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -117,11 +118,13 @@ def test_without_a_voice_detector_the_command_is_done(dictate, monkeypatch) -> N
     assert dictate.instance.injector.returns == 1 and not done["path"].exists()
 
 
-def test_a_command_alone_does_not_wait_for_the_detector(dictate, monkeypatch) -> None:
-    asked = []
-    monkeypatch.setattr(unheard, "find_speech", lambda mono, rate: asked.append(rate) or [])
+def test_a_command_alone_waits_for_nothing_to_load(dictate, monkeypatch, caplog) -> None:
+    # Importing faster-whisper takes up to a second, the first time.
+    monkeypatch.setitem(sys.modules, "faster_whisper.audio", None)
     dictate(0, "Press enter.")
-    assert dictate.instance.injector.returns == 1 and not asked
+    assert dictate.instance.injector.returns == 1 and "look for speech" not in caplog.text
+    dictate(8, "Press enter.")
+    assert "look for speech" in caplog.text  # a longer one does look
 
 
 def test_how_much_speech_is_more_than_the_words_take(tmp_path) -> None:
