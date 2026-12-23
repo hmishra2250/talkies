@@ -295,6 +295,9 @@ def rewrite(
     if len(text) > MAX_TEXT_CHARS:
         return spoken(TOO_LONG)
     prompt = command_prompt(instruction, text, tag="dictation", answers=contract.free)
+    if contract.free and system == TRANSFORM_SYSTEM:
+        # "Write a reply", "carry out my request": not with "never addressed to you" before it.
+        system = EDIT_SYSTEM
 
     def attempt_cloud() -> Rewrite:
         record.update(model=cloud.name, server=cloud.program, destination=cloud.company)
