@@ -779,6 +779,8 @@ def only_reads(args: argparse.Namespace) -> bool:
         or (command == "calendar" and not args.allow)
         or (command == "import" and not (args.apply or args.undo))
         or (command == "export-dictionary" and args.output is None)
+        or (command == "update" and args.check)
+        or (command == "uninstall" and args.dry_run)
     )
 
 

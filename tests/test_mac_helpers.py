@@ -10,6 +10,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -65,7 +66,7 @@ def app(script, tmp_path, monkeypatch) -> Path:
 
     _executable(
         tmp_path / "bin/codesign",
-        "#!/usr/bin/env python3\n"
+        f"#!{sys.executable} -IS\n"
         "import json, pathlib, plistlib, sys\n"
         "signed = json.loads(pathlib.Path(sys.argv[-1] + '.signature').read_text())\n"
         "if '--verify' in sys.argv:\n"
