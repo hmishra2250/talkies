@@ -1,0 +1,585 @@
+"""Audio and video files added in the window, transcribed and kept in History.
+
+A file goes through these states, one file at a time after the first:
+
+    receiving     the window is sending it (dashboard.py); it is written to a folder of its own
+    waiting       another file is ahead of it
+    reading       its sound is being decoded (decode.py), and the copy sent is then deleted
+    transcribing  in pieces of at most 25 s, with a progress and a measured time left
+    saving        for a moment
+    voices        it is in History; the people speaking are being told apart
+    done          or ``failed``, with why
+
+The speech model is shared with dictation, and dictation comes first. A model works on one
+piece of audio at a time, so what matters is never to have more than one piece in front of a
+dictation: each piece is asked for by itself, and none is asked for from the moment a dictation
+starts until its words are pasted. The most a dictation can wait is what was left of one piece
+when its key went down, and that passes while the user speaks. While a meeting or a voice note
+records, whose live transcript needs the model every few seconds, files take at most half of
+the time.
+
+Nothing is kept of a file that is cancelled or fails, nor of one under way when Talkies stops:
+the user has it, and can add it again.
+"""
+
+from __future__ import annotations
+
+import errno
+import logging
+import os
+import re
+import secrets
+import shutil
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+from typing import Any, BinaryIO
+
+from . import decode, speech_model
+from .config import data_dir
+from .live import LiveTranscript, format_segments
+from .store import write_note
+
+LOG = logging.getLogger(__name__)
+
+# The most one file may be. Only its sound is kept (115 MB an hour), but the whole file has to
+# arrive first: 4 GB is about two hours of a screen recording or a phone's video in 1080p.
+MAX_BYTES = 4 * 1024**3
+# The longest: more than any meeting or lecture, and telling voices apart holds all of a
+# recording in memory (230 MB an hour).
+MAX_SECONDS = 6 * 3600.0
+SPARE_BYTES = 1024**3  # left free on the disk, whatever the file's size
+BLOCK_BYTES = 1024 * 1024
+STALL_SECONDS = 60.0  # a file announced and not sent, or stopped half way, is given up
+KEPT_JOBS = 30  # finished ones listed until dismissed, the oldest dropped first
+
+# Each piece ends at the quietest moment of its last 4 s, as a meeting's do (live.py). The first
+# are the length a meeting's live transcript uses. Where the model takes them quickly (on a GPU),
+# the rest are longer, which gives it more to go on; where one takes more than SLOW_SECONDS (on a
+# processor) they stay short, so that a dictation never waits long for one.
+PIECE_SECONDS = (10.0, 12.0)  # (enough for a piece, the most)
+LONG_PIECE_SECONDS = (20.0, 25.0)
+SLOW_SECONDS = 1.5
+READ_SECONDS = 60.0  # read from the WAV at a time
+TURN_SECONDS = 0.05  # how often a file looks whether it may go on
+REST_MAX_SECONDS = 10.0
+ESTIMATE_AFTER_SECONDS = 2.0  # measured for this long before a time left is given
+
+WORKING = ("receiving", "waiting", "reading", "transcribing", "saving", "voices")
+CANCELLABLE = ("receiving", "waiting", "reading", "transcribing")
+
+
+class FileError(ValueError):
+    """A file that can't be taken or transcribed, said for the user."""
+
+
+class _Cancelled(BaseException):
+    """Not an Exception: the transcript keeps what it has heard when a part of it fails."""
+
+
+@dataclass(slots=True)
+class Job:
+    id: str
+    name: str  # as the user knows it: "Interview with Asha.mp4"
+    bytes: int
+    path: Path  # the copy the window sent
+    state: str = "receiving"
+    received: int = 0
+    progress: float | None = None  # of this state, 0 to 1
+    seconds: float | None = None  # how long it plays
+    eta: float | None = None  # seconds left to transcribe
+    transcript_id: int | None = None
+    error: str = ""
+    sending: bool = False  # the window's request for it is open
+    touched: float = field(default_factory=time.monotonic)
+    cancelled: threading.Event = field(default_factory=threading.Event)
+    stop: Callable[[], None] | None = None  # kills the process decoding it
+
+    @property
+    def title(self) -> str:
+        return Path(self.name).stem.strip() or self.name
+
+    def check(self) -> None:
+        if self.cancelled.is_set():
+            raise _Cancelled
+
+    def public(self) -> dict[str, Any]:
+        progress = self.progress
+        if self.state == "receiving":
+            progress = self.received / self.bytes
+        return {
+            "id": self.id,
+            "name": self.name,
+            "bytes": self.bytes,
+            "state": self.state,
+            "progress": None if progress is None else round(min(progress, 1.0), 3),
+            "seconds": self.seconds,
+            "eta": None if self.eta is None else round(self.eta),
+            "transcript_id": self.transcript_id,
+            "error": self.error,
+            "can_cancel": self.state in CANCELLABLE,
+        }
+
+
+class FileJobs:
+    """The files added since Talkies started: what the window lists, and the thread that works
+    through them. The thread is there only while there is something to do."""
+
+    def __init__(self, service: Any, folder: Path) -> None:
+        self.service = service
+        self.folder = folder  # Talkies' own, emptied when it starts serving (clear_leftovers)
+        self._lock = threading.Lock()
+        self._jobs: dict[str, Job] = {}  # in the order added
+        self._thread: threading.Thread | None = None
+        self._speed: float | None = None  # seconds of sound a second, by the last file
+        self._closed = False
+
+    def clear_leftovers(self) -> None:
+        """Delete what a crash or a forced quit left. Only for the Talkies that serves, before a
+        window can send it a file: another process may make a service of its own, and must not
+        delete what this one is working on."""
+
+        shutil.rmtree(self.folder, ignore_errors=True)
+
+    # ---- what the window asks ------------------------------------------------------------------
+
+    @property
+    def busy(self) -> bool:
+        """Something would be lost if Talkies restarted now."""
+
+        self._expire()
+        with self._lock:
+            return any(job.state in WORKING for job in self._jobs.values())
+
+    def listing(self) -> dict[str, Any]:
+        self._expire()
+        with self._lock:
+            jobs = [job.public() for job in self._jobs.values()]
+        return {"ok": True, "files": jobs, "max_bytes": MAX_BYTES}
+
+    def add(self, name: Any, size: Any) -> dict[str, Any]:
+        """Make room for a file the window is about to send, or say why it can't come."""
+
+        if not isinstance(size, int) or isinstance(size, bool) or size <= 0:
+            raise FileError("This file is empty")
+        if size > MAX_BYTES:
+            raise FileError(
+                f"This file is {_size(size)}, and the most Talkies takes is {_size(MAX_BYTES)}. "
+                "Save only its sound first (Export As, Audio Only, in most players)."
+            )
+        if not self.service.model_ready():
+            raise FileError("Download the speech model first")
+        if time.monotonic() < self.service._held_until:
+            raise FileError("Talkies is being updated. Add the file again in a minute.")
+        self.folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if shutil.disk_usage(self.folder).free < size + SPARE_BYTES:
+            raise FileError(f"There isn’t enough free space on the disk for {_size(size)}")
+        label = " ".join(re.sub(r"[\x00-\x1f\x7f/\\]+", " ", str(name or "")).split())[-200:]
+        suffix = Path(label).suffix.lower()
+        key = secrets.token_hex(8)
+        path = self.folder / f"{key}{suffix if re.fullmatch(r'[.][a-z0-9]{1,5}', suffix) else ''}"
+        job = Job(id=key, name=label or "Recording", bytes=size, path=path)
+        with self._lock:
+            if self._closed:
+                raise FileError("Talkies is stopping")
+            self._jobs[key] = job
+            finished = [k for k, j in self._jobs.items() if j.state not in WORKING]
+            for old in finished[: max(0, len(self._jobs) - KEPT_JOBS)]:
+                del self._jobs[old]
+        return {"ok": True, "file": job.public()}
+
+    def receive(self, key: str, stream: BinaryIO, length: int) -> dict[str, Any]:
+        """The file itself, ``length`` bytes of ``stream``, written as they come."""
+
+        with self._lock:
+            job = self._jobs.get(key)
+            if job is None or job.state != "receiving" or job.sending:
+                raise FileError("Talkies isn’t expecting this file")
+            if length != job.bytes:
+                raise FileError("This file changed while it was being added")
+            job.sending = True
+        try:
+            handle = os.open(job.path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(handle, "wb") as out:
+                while job.received < length:
+                    job.check()
+                    block = stream.read(min(BLOCK_BYTES, length - job.received))
+                    if not block:
+                        raise FileError("The whole file didn’t arrive. Add it again.")
+                    out.write(block)
+                    job.received += len(block)
+                    job.touched = time.monotonic()
+        except _Cancelled as exc:
+            self._forget(job)
+            raise FileError("Cancelled") from exc
+        except Exception as exc:
+            problem = _said(exc, "The whole file didn’t arrive. Add it again.")
+            self._fail(job, problem)
+            raise FileError(problem) from exc
+        with self._lock:
+            # Cancelled after the last block's check: while it is being sent, the copy is left
+            # to be cleaned up here, and from here on it isn't.
+            cancelled = job.cancelled.is_set()
+            job.sending = False
+            if not cancelled:
+                job.state = "waiting"
+                if self._thread is None:
+                    self._thread = threading.Thread(target=self._work, name="talkies-files")
+                    self._thread.daemon = True
+                    self._thread.start()
+        if cancelled:
+            self._forget(job)
+            raise FileError("Cancelled")
+        return {"ok": True, "file": job.public()}
+
+    def cancel(self, key: str) -> dict[str, Any]:
+        """Stop a file, or take a finished one off the list."""
+
+        with self._lock:
+            job = self._jobs.get(key)
+            if job is None:
+                return {"ok": True}
+            if job.state in ("saving", "voices"):
+                raise FileError("It’s in History already; its voices are being told apart")
+            under_way = job.sending or job.state in ("reading", "transcribing")
+            job.cancelled.set()
+            stop = job.stop
+            del self._jobs[key]
+        if stop is not None:
+            stop()
+        if not under_way:  # else whoever has it cleans up when it notices
+            self._forget(job)
+        return {"ok": True}
+
+    def close(self) -> None:
+        """Talkies is stopping: nothing half done stays behind."""
+
+        with self._lock:
+            self._closed = True
+            jobs, self._jobs = list(self._jobs.values()), {}
+            thread = self._thread
+        for job in jobs:
+            job.cancelled.set()
+            if job.stop is not None:
+                job.stop()
+        if thread is not None:
+            thread.join(timeout=5)
+        shutil.rmtree(self.folder, ignore_errors=True)
+
+    # ---- the thread ----------------------------------------------------------------------------
+
+    def _work(self) -> None:
+        while True:
+            with self._lock:
+                job = next((job for job in self._jobs.values() if job.state == "waiting"), None)
+                if job is None or self._closed:
+                    self._thread = None
+                    return
+                job.state = "reading"
+            wav = self.folder / f"{job.id}-sound.wav"
+            try:
+                self._run(job, wav)
+            except _Cancelled:
+                self._forget(job)
+            except Exception as exc:
+                if job.cancelled.is_set():  # killed while it was read
+                    self._forget(job)
+                else:
+                    LOG.warning("File not transcribed: %s", exc, exc_info=not _expected(exc))
+                    self._fail(job, _said(exc, "Something went wrong"))
+            finally:
+                wav.unlink(missing_ok=True)
+
+    def _run(self, job: Job, wav: Path) -> None:
+        clock = time.monotonic()
+
+        def read(done: float, total: float | None) -> None:
+            job.progress = done / total if total else None
+
+        def started(kill: Callable[[], None]) -> None:
+            job.stop = kill
+            if job.cancelled.is_set():
+                kill()
+
+        try:
+            job.seconds = decode.to_wav(
+                job.path, wav, max_seconds=MAX_SECONDS, progress=read, started=started
+            )
+        finally:
+            job.stop = None
+            job.path.unlink(missing_ok=True)
+        job.check()
+        LOG.info("File read: %.0f s of sound in %.1f s", job.seconds, time.monotonic() - clock)
+        job.progress = 0.0
+        job.eta = job.seconds / self._speed if self._speed else None
+        job.state = "transcribing"
+        clock = time.monotonic()
+        transcript = _Transcript(self, job, wav)
+        transcript.run()
+        took = time.monotonic() - clock
+        LOG.info(
+            "File transcribed: %.0f s of sound in %.1f s, waiting %.1f s of them for recordings",
+            job.seconds,
+            took,
+            transcript.waited,
+        )
+        sound = self._save(job, wav, transcript, took)
+        job.progress = job.eta = None
+        if sound is not None:
+            job.state = "voices"
+            _tell_voices_apart(self.service, job.transcript_id, sound)
+        job.state = "done"
+
+    def _save(self, job: Job, wav: Path, transcript: _Transcript, took: float) -> Path | None:
+        """Put it in History; its sound, when voices are to be told apart in it."""
+
+        if not transcript.segments():
+            raise FileError("No speech was heard in this file")
+        with self._lock:
+            job.check()
+            job.state = "saving"
+        now = datetime.now().astimezone()
+        stamp = now.strftime("%Y-%m-%d_%H-%M-%S-%f")
+        sound = data_dir() / "recordings" / f"{stamp}-meeting.wav"
+        sound.parent.mkdir(parents=True, exist_ok=True)
+        os.replace(wav, sound)
+        try:
+            return _keep(self.service, job, sound, transcript, now, took)
+        except BaseException:
+            sound.unlink(missing_ok=True)
+            raise
+
+    # ---- taking turns with recordings ----------------------------------------------------------
+
+    def turn(self, job: Job, last: float) -> float:
+        """Wait until a file may ask the model for a piece; how long that was. ``last`` is how
+        long the last piece took."""
+
+        service = self.service
+        began = time.monotonic()
+        rest_until = began + min(last, REST_MAX_SECONDS)
+        while True:
+            job.check()
+            if self._closed:
+                raise _Cancelled
+            active = service.active
+            if active is not None and active.mode in ("meeting", "note"):
+                if active.pauses.since is not None or time.monotonic() >= rest_until:
+                    break
+            elif active is None and not service._operation_lock.locked():
+                break  # (held from a dictation's key going up until its words are pasted)
+            time.sleep(TURN_SECONDS)
+        return time.monotonic() - began
+
+    def measured(self, speed: float) -> None:
+        self._speed = speed
+
+    # ---- ends ----------------------------------------------------------------------------------
+
+    def _fail(self, job: Job, problem: str) -> None:
+        job.path.unlink(missing_ok=True)
+        with self._lock:
+            job.sending = False
+            job.state, job.error = "failed", problem
+            job.progress = job.eta = None
+
+    def _forget(self, job: Job) -> None:
+        job.path.unlink(missing_ok=True)
+        with self._lock:
+            self._jobs.pop(job.id, None)
+
+    def _expire(self) -> None:
+        """A file announced whose sending never began: the window was closed."""
+
+        now = time.monotonic()
+        with self._lock:
+            for job in list(self._jobs.values()):
+                announced = job.state == "receiving" and not job.sending
+                if announced and now - job.touched > STALL_SECONDS:
+                    del self._jobs[job.id]
+
+
+class _Transcript(LiveTranscript):
+    """A decoded file, transcribed as a meeting's live transcript is, as fast as it is let."""
+
+    def __init__(self, jobs: FileJobs, job: Job, wav: Path) -> None:
+        self.jobs, self.job = jobs, job
+        self.waited = 0.0
+        self._began = 0.0
+        self._last = 0.0  # how long the last piece took, without the waiting
+        engine, _notice = self.engine()
+        careful = getattr(engine, "transcribe_words", None) is not None
+        super().__init__(
+            wav,
+            self._hear,
+            chunk_seconds=PIECE_SECONDS[0],
+            max_chunk_seconds=PIECE_SECONDS[1],
+            fill_holes=self._hear_again if careful else None,
+            read_seconds=READ_SECONDS,
+        )
+
+    def engine(self) -> tuple[Any, str | None]:
+        """The model meetings are transcribed with, asked for each piece: Settings may change
+        it meanwhile, and a file shouldn't keep the old one in memory for an hour."""
+
+        return self.jobs.service._meeting_engine()
+
+    def run(self) -> None:
+        engine, _notice = self.engine()
+        load = getattr(engine, "load", None)
+        if load is not None and not getattr(engine, "loaded", True):
+            self._wait()
+            load()  # before the clock starts: a slow start says nothing about the rest
+        began = time.monotonic()
+        self._began = began
+        while self.unread():
+            self.step()
+        self.step(final=True)
+        done = time.monotonic() - began - self.waited
+        if self.job.seconds and done >= ESTIMATE_AFTER_SECONDS:
+            self.jobs.measured(self.job.seconds / done)
+
+    def _estimate(self) -> None:
+        took, total = time.monotonic() - self._began, self.job.seconds
+        done = self._pending_start  # up to where the next piece starts
+        if not total:
+            return
+        self.job.progress = done / total
+        if done and took >= ESTIMATE_AFTER_SECONDS:
+            self.job.eta = max(0.0, total - done) * took / done
+
+    def _wait(self) -> None:
+        self.waited += self.jobs.turn(self.job, self._last)
+
+    def _transcribe_chunk(self, chunk: Any, start: float) -> None:
+        waited, clock = self.waited, time.monotonic()
+        super()._transcribe_chunk(chunk, start)
+        self._last = time.monotonic() - clock - (self.waited - waited)
+        quick = self._last * LONG_PIECE_SECONDS[1] / max(len(chunk) / self.rate, 1.0)
+        length = LONG_PIECE_SECONDS if quick <= SLOW_SECONDS else PIECE_SECONDS
+        self.chunk_seconds, self.max_chunk_seconds = length
+        self.jobs.service._last_model_activity = time.monotonic()
+        self._estimate()
+
+    def _hear(self, mono: Any) -> list[tuple[Any, ...]]:
+        self._wait()
+        engine, _notice = self.engine()
+        words = getattr(engine, "transcribe_words", None)
+        return (words or engine.transcribe_samples)(mono)
+
+    def _hear_again(self, mono: Any) -> list[tuple[Any, ...]]:
+        self._wait()
+        engine, _notice = self.engine()
+        words = getattr(engine, "transcribe_words", None)
+        return words(mono, careful=True) if words else []
+
+
+# ---- the service's part ----------------------------------------------------------------------
+
+
+def _keep(
+    service: Any, job: Job, sound: Path, transcript: _Transcript, now: datetime, took: float
+) -> Path | None:
+    """The History row and Markdown note of a transcribed file, as a meeting's are made: what
+    was said, with the user's dictionary applied and nothing reformatted."""
+
+    engine, notice = transcript.engine()
+    heard = [segment.as_dict() for segment in transcript.segments()]
+    segments = service._clean_segments(heard)
+    raw_text = " ".join(str(segment["text"]) for segment in heard)
+    text = service._clean_retranscription({"mode": "meeting"}, raw_text)
+    if not text.strip():
+        raise FileError("No speech was heard in this file")
+    keep = service.config.behavior.keep_meeting_audio
+    voices = service._can_separate_voices([{"speaker": "them"}])
+    model = service._name_of(engine)
+    file = {"name": job.name, "bytes": job.bytes}
+    note = write_note(
+        "meeting", format_segments(segments), sound if keep else None, now,
+        model=speech_model.version_label(model), title=job.title, file=job.name,
+    )  # fmt: skip
+    metadata = {
+        "file": file,
+        "title": job.title,
+        "segments": segments,
+        "model": model,
+        "backend": getattr(engine, "backend", ""),
+        "language": service.config.transcription.language,
+        "timing": {"transcribe": round(took, 1)},
+        **({"model_notice": notice} if notice else {}),
+        # Kept only until the voices are told apart: a restart meanwhile deletes it.
+        **({"voices_audio": str(sound)} if voices and not keep else {}),
+    }
+    job.transcript_id = service.store.save(
+        mode="meeting",
+        text=text,
+        raw_text=raw_text,
+        audio_path=sound if keep else None,
+        note_path=note,
+        metadata=metadata,
+        duration_seconds=job.seconds,
+        created_at=now,
+    )
+    service._file_meeting(job.transcript_id)
+    if voices:
+        return sound
+    if not keep:
+        sound.unlink(missing_ok=True)
+    return None
+
+
+def _tell_voices_apart(service: Any, transcript_id: int, sound: Path) -> None:
+    """In this thread, so that the next file waits: both would want every core."""
+
+    service._separating.add(transcript_id)
+    try:
+        service._separate_voices(transcript_id, sound)
+    except Exception:  # the transcript is in History, which says that this failed
+        LOG.exception("Telling the voices in a file apart failed")
+    finally:
+        row = service.store.get(transcript_id)
+        if row is None or not row.get("audio_path"):  # kept only for this, or deleted meanwhile
+            sound.unlink(missing_ok=True)
+            if row is not None:
+                service.store.update_metadata(transcript_id, {}, drop=("voices_audio",))
+        service._separating.discard(transcript_id)
+
+
+def with_side(metadata: dict[str, Any]) -> list[dict[str, Any]]:
+    """A saved transcript's lines; a file's as those of a call's other side, which is where
+    voices are told apart."""
+
+    lines = metadata.get("segments") or []
+    if not metadata.get("file"):
+        return lines
+    return [{**line, "speaker": "them"} for line in lines]
+
+
+def without_side(metadata: dict[str, Any], lines: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """And back: nobody in a file is "Them", as nobody in it is "You". ``metadata`` is that of
+    the transcript the lines are of."""
+
+    return [{**line, "speaker": None} for line in lines] if metadata.get("file") else lines
+
+
+def _size(count: int) -> str:
+    if count >= 1024**3:
+        return f"{count / 1024**3:.1f} GB".replace(".0 GB", " GB")
+    return f"{max(1, round(count / 1024**2))} MB"
+
+
+def _expected(exc: BaseException) -> bool:
+    return isinstance(exc, FileError | decode.DecodeError)
+
+
+def _said(exc: BaseException, otherwise: str) -> str:
+    if _expected(exc):
+        return str(exc)
+    if isinstance(exc, OSError) and exc.errno == errno.ENOSPC:
+        return "The disk is full"
+    if isinstance(exc, OSError):
+        return otherwise
+    return str(exc) or otherwise

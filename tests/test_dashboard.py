@@ -1097,6 +1097,30 @@ def test_settings_reset_puts_the_pill_back(tmp_path: Path) -> None:
     assert service.requests == [{"command": "reset_pill"}]
 
 
+def test_settings_updates_steps_reach_the_service_only_when_clicked(tmp_path: Path) -> None:
+    service = FakeService(TranscriptStore(tmp_path / "history.sqlite3"))
+    handle = start_dashboard(service, port=0, token=TOKEN)
+    try:
+        _read_json(f"{handle.url}api/update")
+        for step in ("check", "download", "cancel", "install", "copy", "page"):
+            assert _send_json(f"{handle.url}api/update/{step}", "POST", {})["ok"] is True
+        # A page elsewhere can't start one: the key and this origin, as for every write.
+        bare = Request(f"{handle.url}api/update/install", data=b"{}", method="POST")
+        assert _status(bare)[0] in {401, 403}
+        assert _status(Request(f"{handle.url}api/update/check"))[0] in {401, 403, 404}
+    finally:
+        handle.shutdown()
+    assert [request["command"] for request in service.requests] == [
+        "update_status",
+        "update_check",
+        "update_download",
+        "update_cancel",
+        "update_install",
+        "update_copy",
+        "update_page",
+    ]
+
+
 def test_a_window_gone_mid_request_prints_no_traceback(capsys) -> None:
     from talkies import dashboard
 
@@ -1256,5 +1280,33 @@ def test_missing_audio_remains_visible_as_failed_without_retry_audio(tmp_path: P
         assert failures["recovery_counts"]["all"] == 0
         retryable = _read_json(f"{handle.url}api/history?recovery=all")
         assert retryable["items"] == []
+    finally:
+        handle.shutdown()
+
+
+def test_the_window_pauses_a_recording_and_shows_where_it_was_paused(tmp_path: Path) -> None:
+    store = TranscriptStore(tmp_path / "history.sqlite3")
+    segments = [
+        {"start": 0.0, "end": 2.0, "text": "Before.", "speaker": "you", "words": [["Before.", 0]]},
+        {"start": 7.0, "end": 9.0, "text": "After.", "speaker": "you"},
+    ]
+    metadata = {"segments": segments, "pauses": [{"at": 6.0, "seconds": 300.0}]}
+    store.save(mode="meeting", text="x", audio_path=None, note_path=None, metadata=metadata)
+    service = FakeService(store)
+    handle = start_dashboard(service, port=0, token=TOKEN)
+    try:
+        for command in ("pause", "resume"):
+            url = f"{handle.url}api/meeting/{command}"
+            assert _status(_post(url, {}))[0] == 200
+            assert service.requests[-1]["command"] == command
+            # Another page, or another program, has no key and can do neither.
+            count = len(service.requests)
+            bare = Request(url, data=b"{}", method="POST")
+            bare.add_header("Content-Type", "application/json")
+            assert _status(bare)[0] in {401, 403} and len(service.requests) == count
+        [item] = _read_json(f"{handle.url}api/history?mode=meeting")["items"]
+        shown = item["metadata"]["segments"]
+        assert [line.get("after_pause") for line in shown] == [None, 300.0]
+        assert "words" not in shown[0]
     finally:
         handle.shutdown()

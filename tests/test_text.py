@@ -365,7 +365,13 @@ def test_vocabulary_comes_from_the_glossary_and_the_dictionary() -> None:
         ),
         ("I pushed it to github.", "I pushed it to GitHub.", [("github", "GitHub")]),
         ("The PostgresQL table.", "The PostgreSQL table.", [("PostgreSQL", "PostgreSQL")]),
-        ("Run cube control apply.", "Run kubectl apply.", []),  # lowercase: an everyday word?
+        # Typed in lowercase, as terms are in a terminal: no English word, so a term.
+        ("Run cube control apply.", "Run kubectl apply.", [("cube control", "kubectl")]),
+        ("restart radish now", "restart redis now", [("radish", "redis")]),
+        ("Radish is down again.", "Redis is down again.", [("Radish", "Redis")]),
+        ("run pie test on the parser", "run pytest on the parser", [("pie test", "pytest")]),
+        # The last word fixed, and what the shell printed after it.
+        ("echo restart radish", "echo restart redis\nOK", [("radish", "redis")]),
         (
             "Scale it with kubanetes now.",
             "Scale it with Kubernetes now.",
@@ -390,12 +396,36 @@ def test_an_edit_suggests_dictionary_entries(before, after, learned) -> None:
         ("Ship it on the 12 please.", "Ship it on the 12th please."),
         ("We should go now.", "Honestly, let's leave this for Monday and talk to Sam then."),
         ("<ol> <li>The repo.</li></ol>", "1. The repo."),
+        ("Run the test again.", "Run the tests again."),
+        ("Run test on the parser.", "Run pytest on the parser."),  # not every "test" is meant
+        ("We are going to ship it.", "We are gonna ship it."),
+        ("Is it cashed in the browser?", "Is it cached in the browser?"),
+        # Another language: every fix would look like a term.
+        ("Ich habe dem Mann gesehen und gegrüßt", "Ich habe den Mann gesehen und gegrüßt"),
     ],
 )
 def test_an_edit_suggests_nothing_for_ordinary_changes(before, after) -> None:
     from talkies.text import learn_corrections
 
     assert learn_corrections(before, after) == []
+
+
+def test_why_a_fix_was_not_offered_is_counted_without_the_words() -> None:
+    from collections import Counter
+
+    from talkies.text import learn_corrections
+
+    why: Counter[str] = Counter()
+    learn_corrections("I think their right", "I think they're right", skipped=why)
+    learn_corrections("Is it done", "Is it done then", skipped=why)
+    learn_corrections("Ask Kriya.", "Ask Priya.", {"kriya": "Priya"}, skipped=why)
+    learn_corrections("We should go now.", "Let's talk to Sam on Monday then.", skipped=why)
+    assert why == {
+        "an everyday word": 1,
+        "words added": 1,
+        "in the dictionary, or a date": 1,
+        "rewritten": 1,
+    }
 
 
 def test_an_edit_suggests_nothing_the_dictionary_already_fixes() -> None:

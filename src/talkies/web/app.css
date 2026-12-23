@@ -418,6 +418,7 @@ html[data-skin="gnome"] .btn.icon { width: 34px; padding: 0; }
 .more > summary { list-style: none; }
 .more > summary::-webkit-details-marker { display: none; }
 .more[open] > .menu-pop { display: flex; }
+.acts.end { flex-wrap: nowrap; margin-left: auto; }
 .menu-pop {
   display: none;
   position: absolute;
@@ -637,6 +638,21 @@ html[data-skin="gnome"] .page[data-layout="split"] .list { overflow-y: auto; min
 html[data-skin="gnome"] .day { height: 20px; margin: 0 0 10px; font-size: 14.5px; line-height: 20px; font-weight: 700; }
 html[data-skin="gnome"] .day ~ .day { margin-top: 24px; }
 .list > .older { margin-top: 16px; }
+.day:has(> .link) { display: flex; justify-content: space-between; gap: 12px; }
+
+/* Files being transcribed, above the days: a name, where it has got to, and Cancel or Open. */
+.files { margin-bottom: 24px; }
+.row.file { align-items: center; }
+.row.file .say { -webkit-line-clamp: 1; }
+.row.file .app-n { font-variant-numeric: tabular-nums; }
+.row.file.failed .app-n { color: var(--danger); }
+.row.file .acts { flex-wrap: nowrap; }
+
+/* A file dragged over the window. */
+.drop { position: fixed; inset: 12px; z-index: 40; display: grid; place-items: center; border: 2px dashed var(--accInk); border-radius: 18px; background: color-mix(in srgb, var(--solid) 88%, transparent); pointer-events: none; }
+.drop[hidden] { display: none; }
+.drop p { margin: 0; padding: 20px 28px; border-radius: 14px; background: var(--solid); text-align: center; font-size: 20px; line-height: 28px; font-weight: var(--ui-strong); }
+.drop span { display: block; font-size: 13px; line-height: 20px; font-weight: 400; color: var(--ink2); }
 
 /* The reading pane: the one raised surface, a fill and a shadow, no outline. Its top is the first
    group's top (the day header and its gap above), its bottom the list's. */
@@ -654,8 +670,8 @@ html[data-skin="gnome"] .day ~ .day { margin-top: 24px; }
 html[data-skin="gnome"] .det { border-radius: 12px; box-shadow: var(--cardsh); padding: 16px; margin-top: 30px; height: calc(100% - 30px); }
 @keyframes pane-in { from { opacity: 0; transform: translateY(4px); } }
 .dh { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-size: 12.5px; line-height: 16px; }
-.dh b { font-weight: var(--ui-strong); }
-.dh span { color: var(--ink2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.dh b { min-width: 0; font-weight: var(--ui-strong); overflow-wrap: anywhere; }
+.dh span { flex: none; color: var(--ink2); font-variant-numeric: tabular-nums; white-space: nowrap; }
 html[data-skin="gnome"] .dh { font-size: 13px; line-height: 18px; }
 html[data-skin="gnome"] .dh b { font-weight: 700; }
 .txt { margin: 12px 0 16px; font-size: 17px; line-height: 26px; white-space: pre-wrap; overflow-wrap: anywhere; max-width: 64ch; }
@@ -762,6 +778,8 @@ mark.at { padding: 1px 3px; margin: 0 -3px; -webkit-box-decoration-break: clone;
 .ln .who small .link { font: inherit; }
 
 .mtg { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(260px, 1fr); gap: 0 20px; align-items: start; }
+.mtg > div > .sh:first-child, [data-region="mtg-brief"] > .sh:first-child { margin-top: 28px; }
+html[data-skin="gnome"] .mtg > div > .sh:first-child, html[data-skin="gnome"] [data-region="mtg-brief"] > .sh:first-child { margin-top: 24px; }
 .lines { max-height: min(62vh, 560px); overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding-right: 4px; }
 .ln { display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 12px; }
 .ln .who { font-size: 12px; line-height: 16px; font-weight: var(--ui-strong); color: var(--ink2); padding-top: 3px; display: flex; flex-direction: column; overflow-wrap: anywhere; }
@@ -787,10 +805,14 @@ mark.at { padding: 1px 3px; margin: 0 -3px; -webkit-box-decoration-break: clone;
   .ln.v4 .who { color: #8fb8f0; }
   .ln.v5 .who { color: #d8cc5c; }
 }
+/* Where the recording was paused, between the lines said before it and after. */
+.ln-gap { margin: 2px 0; display: flex; align-items: center; gap: 10px; font-size: 12px; line-height: 16px; color: var(--ink2); }
+.ln-gap::before, .ln-gap::after { content: ""; flex: 1; height: 1px; background: var(--hair); }
 .det .lines { max-height: none; overflow: visible; margin: 12px 0 16px; }
 .det .ln { grid-template-columns: 84px minmax(0, 1fr); }
 .clock { display: inline-flex; align-items: center; color: var(--ink2); font-variant-numeric: tabular-nums; }
 .live-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--aqua); display: inline-block; margin-right: 8px; }
+.live-dot.off { background: transparent; box-shadow: inset 0 0 0 1.5px var(--ink2); }
 .speakers { margin: 0 0 16px; display: grid; gap: 6px; }
 .speakers .vrow { grid-template-columns: 84px minmax(70px, auto) minmax(120px, 200px); align-items: center; margin: 0; }
 .speakers .vrow .who { padding-top: 0; }
@@ -1042,6 +1064,19 @@ html[data-skin="gnome"][data-side="open"] .sidebar { display: flex; position: fi
 .addform.stack .form-state { margin: 0; }
 .addform.stack .acts { justify-content: flex-start; }
 .addform label .s.err { color: var(--danger); }
+/* One field and its button. */
+@media (min-width: 701px) { .addform.one { grid-template-columns: minmax(0, 1fr) auto; } }
+/* A name Talkies keeps misspelling: its spelling, the forms with a tick each, and the answer. */
+.addform.missp { align-items: start; }
+.addform.missp + .missp { box-shadow: inset 0 1px 0 var(--hair); }
+.missp fieldset { min-width: 0; margin: 0; padding: 0; border: 0; display: grid; gap: 4px; }
+.missp legend { padding: 0; font-size: 11.5px; line-height: 16px; color: var(--ink2); }
+.addform.missp .form-tick { display: flex; gap: 8px; align-items: baseline; font-size: 13px; line-height: 20px; color: var(--ink); }
+.missp .form-tick input { flex: none; margin: 0; align-self: start; margin-top: 4px; }
+.missp .form-tick .s { font-size: 11.5px; color: var(--ink2); }
+.missp .acts { margin: 20px 0 0; }
+html[data-skin="gnome"] .missp legend, html[data-skin="gnome"] .missp .form-tick .s { font-size: 13px; }
+html[data-skin="gnome"] .addform.missp .form-tick { font-size: 15px; }
 .tag { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 6px; font-size: 11px; line-height: 16px; color: var(--ink2); box-shadow: inset 0 0 0 1px var(--hair); vertical-align: 1px; }
 .form-state.err { color: var(--danger); }
 .folder-row { margin: 0 0 4px; }
@@ -1060,6 +1095,13 @@ html[data-skin="gnome"][data-side="open"] .sidebar { display: flex; position: fi
 /* Settings > Calendar: the address on a line of its own, under what it does. */
 .grp > .fr + .calform { box-shadow: inset 0 1px 0 var(--hair); }
 .fr.calform { grid-template-columns: minmax(0, 1fr); row-gap: 8px; }
+
+/* Settings, Updates: the rows an answer from GitHub brings, the command to run and the notes. */
+[data-region="updates"] + .fr { box-shadow: inset 0 1px 0 var(--hair); }
+.fr.tall { align-items: start; }
+.cmd { display: block; margin-top: 6px; padding: 6px 8px; border-radius: 6px; background: var(--hover); font-weight: 400; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.update-notes { max-height: 260px; overflow-y: auto; margin: 8px 0 0; font-size: 12.5px; user-select: text; -webkit-user-select: text; }
+.update-notes > :first-child { margin-top: 0; }
 .calform .acts { display: flex; gap: 8px; margin: 0; }
 .calform .field { flex: 1; min-width: 0; }
 

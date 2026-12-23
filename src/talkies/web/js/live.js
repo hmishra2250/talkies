@@ -49,7 +49,7 @@ function mountLive() {
   const last = S.meetings?.[0];
   if (S.live?.active) {
     nodes.page.innerHTML = `<div class="lp">
-      <div class="lp-head"><span class="live-dot"></span><b data-region="lp-title"></b><span class="aside" data-region="lp-clock"></span>
+      <div class="lp-head"><span data-region="lp-dot"></span><b data-region="lp-title"></b><span class="aside" data-region="lp-clock"></span><span data-region="lp-pause"></span>
         <span class="seg flat lp-copy" role="group" aria-label="Copy the transcript"><button type="button" data-action="lp-copy" title="Copy the meeting so far">${svg("copy")}All</button><button type="button" data-action="lp-copy" data-minutes="5" title="Copy the last 5 minutes">Last 5 min</button></span></div>
       <div class="live-audio-warning" role="status" data-region="live-audio-warning" hidden></div>
       <div class="lines lp-lines" data-region="lp-lines" aria-live="polite"></div>
@@ -86,7 +86,11 @@ function updateLive() {
     const title = region("lp-title");
     if (title) title.textContent = live.mode === "note" ? "Voice note" : meetingTitle(live);
     const clock = region("lp-clock");
-    if (clock) clock.textContent = fmtDur(live.elapsed);
+    if (clock) clock.textContent = `${live.paused ? "Paused at " : ""}${fmtDur(live.elapsed)}`;
+    for (const [name, html] of [["lp-dot", recordingDot(live.paused)], ["lp-pause", pauseButton(Boolean(live.paused), { small: true })]]) {
+      const place = region(name);
+      if (place && place.dataset.html !== html) place.innerHTML = place.dataset.html = html;
+    }
     const lines = region("lp-lines");
     if (lines) {
       updateLiveLines(lines, live, { copy: true });

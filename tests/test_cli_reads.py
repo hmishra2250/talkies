@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from talkies import cli
+from talkies import cli, updater
 from talkies.importers import move
 
 # What each asks a Talkies that runs; None for those that read History's or a settings file.
@@ -39,6 +39,7 @@ READS = {
     "templates show general": None,
     "import": None,
     "export-dictionary": None,
+    "uninstall --dry-run": None,
 }
 ASKS = [line for line, asked in READS.items() if asked]
 # The same commands, told to do something: these may start it, as may the rest of ACTS.
@@ -64,13 +65,17 @@ FILES = [
     "import superwhisper --apply",
     "import superwhisper --undo",
     "export-dictionary words.csv",
+    "uninstall",
+    "update",
+    "update --yes",
 ]
 # Every other command: it records, changes something, opens the window, or is about the service.
 ACTS = {
     *("toggle", "note", "command", "meeting", "start", "stop", "cancel", "undo", "ask"),
+    *("pause", "resume"),
     *("private", "write-up", "dashboard", "shadow", "import-wispr", "export-benchmark"),
     *("benchmark", "transcribe", "download-model", "install", "setup", "restart", "doctor"),
-    *("mcp", "agent-waiting", "daemon", "tray", "app", "build-app"),
+    *("mcp", "agent-waiting", "daemon", "tray", "app", "build-app", "update", "uninstall"),
 }
 
 
@@ -215,6 +220,21 @@ def test_the_same_command_told_to_do_something_still_starts_it(
     assert not cli.only_reads(cli.build_parser().parse_args(line.split()))
     cli.main(line.split())
     assert started == ["daemon"]
+
+
+def test_looking_for_an_update_asks_github_and_starts_nothing(
+    folder: Path, started: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked = []
+
+    def check(*_a: object, **_k: object) -> None:
+        asked.append("github")
+        raise updater.UpdateError("GitHub didn't answer")
+
+    monkeypatch.setattr(updater, "check", check)
+    assert cli.only_reads(cli.build_parser().parse_args(["update", "--check"]))
+    assert cli.main(["update", "--check"]) == 1
+    assert asked == ["github"] and started == []
 
 
 def test_every_command_is_known_to_read_or_to_act() -> None:

@@ -21,9 +21,9 @@ function spark(values, from, to) {
   return `<div class="spk"><svg viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true"><path d="M${points.join(" L")}" fill="none" stroke="var(--barNow)" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round"/></svg></div><div class="spkl"><span>${esc(from)}</span><b>${esc(to)}</b></div>`;
 }
 
-// A meeting's name: its calendar event's, else the call app's ("Zoom call"), else "Meeting".
+// A meeting's name: the one the user gave it (or the file it was made from), its calendar event's, else the call app's ("Zoom call"), else "Meeting".
 function meetingTitle(item, fallback = "Meeting") {
-  const title = (item?.metadata?.calendar?.title || item?.calendar?.title || "").trim();
+  const title = String(item?.metadata?.title || item?.metadata?.calendar?.title || item?.calendar?.title || "").trim();
   if (title) return title;
   const app = item?.app_name || item?.app; // a saved meeting, or the live one
   return app ? `${app} call` : fallback;

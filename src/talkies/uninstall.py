@@ -1,0 +1,278 @@
+"""``talkies uninstall``: take Talkies out of this user's account, and say what is left.
+
+It undoes what setup did: the background service or login item, the keyboard shortcuts, the app
+grid entry, the app a source install built, and the helpers and runtimes Talkies made for itself.
+Then it names the one step it can't do from inside the program (dragging the app to the Bin, or
+``apt remove``).
+
+Recordings, history, notes and settings are never part of that. They stay where they are, and are
+listed with their sizes. ``--delete-data`` deletes them, and the speech models, only after a phrase
+is typed at a terminal: there is no flag that skips the question, so a script can't.
+"""
+
+from __future__ import annotations
+
+import argparse
+import ast
+import os
+import shutil
+import subprocess
+import sys
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from . import install, macos_bundle, macos_window, package
+from .config import config_dir, data_dir, runtime_dir, state_dir
+from .platform import IS_MACOS
+
+PHRASE = "delete my recordings"
+MEDIA_KEYS = "org.gnome.settings-daemon.plugins.media-keys"
+
+
+class NotNow(RuntimeError):
+    """Talkies is recording or saving something: uninstalling would lose it."""
+
+
+@dataclass(slots=True)
+class Plan:
+    """What goes, what stays, and what the user does last."""
+
+    program: list[Path] = field(default_factory=list)
+    data: list[tuple[str, Path]] = field(default_factory=list)
+    models: list[Path] = field(default_factory=list)
+    last_step: str = ""
+
+
+def model_folders() -> list[Path]:
+    """The speech and speaker models in the Hugging Face cache that Talkies downloads. Other
+    programs may use the same ones, which is why they are listed by name."""
+
+    from . import diarize, nano, nemotron, parakeet, qwen
+
+    repos = {repo for pair in parakeet.MODELS.values() for repo in pair}
+    repos |= {qwen.REPO, nano.REPO, nemotron.MODEL[0], diarize.SEGMENTATION[0]}
+    repos |= {diarize.EMBEDDING[0], "Systran/faster-whisper-small.en"}
+    try:
+        from huggingface_hub import constants
+
+        cache = Path(constants.HF_HUB_CACHE)
+    except ImportError:
+        cache = Path.home() / ".cache/huggingface/hub"
+    folders = [cache / f"models--{repo.replace('/', '--')}" for repo in sorted(repos)]
+    return [folder for folder in folders if folder.is_dir()]
+
+
+def _ours(app: Path) -> bool:
+    """Whether ``app`` is a Talkies.app that a source install built (macos_bundle.build_app), and
+    not something else at that path."""
+
+    return (app / "Contents/Resources" / macos_bundle._FINGERPRINT_FILE).is_file()
+
+
+def plan(home: Path | None = None) -> Plan:
+    home = home or Path.home()
+    made = Plan()
+    if IS_MACOS:
+        app = macos_bundle.running_bundle()
+        built = macos_bundle.default_app_path()
+        made.program = [install.login_agent_path(), install.launch_agent_path()]
+        if _ours(built):
+            made.program.append(built)
+        made.last_step = f"Drag {app} to the Bin" if app else "Run: uv tool uninstall talkies-local"
+        logs = home / "Library/Logs/talkies"
+    else:
+        units = home / ".config/systemd/user"
+        made.program = [
+            units / "talkies.service",
+            units / "talkies.service.before-package",
+            units / install.TRAY_SERVICE,
+            *install._user_entry_paths(home),
+        ]
+        made.last_step = (
+            "Run: sudo apt purge talkies"
+            if package.info()
+            else "Run: uv tool uninstall talkies-local"
+        )
+        logs = None
+        # Without it, the package installed again would think this account is set up.
+        made.program.append(install.setup_mark())
+    # What Talkies built or downloaded to run, which sits beside the recordings.
+    made.program += [data_dir() / "bin", data_dir() / "runtimes", state_dir() / "updates"]
+    made.program = [path for path in made.program if path.exists() or path.is_symlink()]
+    made.data = [
+        (label, path)
+        for label, path in (
+            ("Recordings, meetings and voice notes", data_dir()),
+            ("History, voiceprints and chats", state_dir()),
+            ("Settings, dictionary and templates", config_dir()),
+            ("Logs", logs),
+        )
+        if path is not None and path.is_dir()
+    ]
+    made.models = model_folders()
+    return made
+
+
+def size_of(path: Path) -> int:
+    total = 0
+    for folder, _folders, files in os.walk(path):
+        for name in files:
+            try:
+                total += os.lstat(os.path.join(folder, name)).st_size
+            except OSError:
+                continue
+    return total
+
+
+def _label(size: int) -> str:
+    return f"{size / 1e9:.1f} GB" if size >= 1e9 else f"{size / 1e6:.0f} MB"
+
+
+def _delete(path: Path) -> None:
+    if path.is_dir() and not path.is_symlink():
+        shutil.rmtree(path)
+    else:
+        path.unlink(missing_ok=True)
+
+
+def _run(command: list[str], **_options: Any) -> subprocess.CompletedProcess[str]:
+    try:
+        return subprocess.run(command, check=False, capture_output=True, text=True)
+    except OSError as exc:  # no systemd or gsettings here
+        return subprocess.CompletedProcess(command, 127, "", str(exc))
+
+
+def remove_shortcuts(run: Callable[..., Any] = _run) -> int:
+    """Take Talkies' shortcuts out of GNOME's custom ones, leaving the user's others in order."""
+
+    ours = {
+        install.KEYBINDING_PATH,
+        install.CONTEXT_KEYBINDING_PATH,
+        install.NOTE_KEYBINDING_PATH,
+    }
+    listed = run(["gsettings", "get", MEDIA_KEYS, "custom-keybindings"])
+    if listed.returncode != 0:
+        return 0
+    try:
+        paths = [str(item) for item in ast.literal_eval(listed.stdout.strip().removeprefix("@as "))]
+    except (ValueError, SyntaxError):
+        return 0
+    kept = [path for path in paths if path not in ours]
+    if len(kept) == len(paths):
+        return 0
+    value = repr(kept) if kept else "@as []"
+    if run(["gsettings", "set", MEDIA_KEYS, "custom-keybindings", value]).returncode != 0:
+        return 0
+    for path in ours & set(paths):
+        run(["gsettings", "reset-recursively", f"{MEDIA_KEYS}.custom-keybinding:{path}"])
+    return len(paths) - len(kept)
+
+
+def stop(run: Callable[..., Any] = _run, quit_app: Callable[[], str] | None = None) -> None:
+    """Stop Talkies for good, or NotNow while it is recording or saving."""
+
+    outcome = (quit_app or _quit)()
+    if outcome == "busy":
+        raise NotNow("Talkies is recording, or saving something. Stop it first, then try again")
+    if outcome == "stuck":
+        raise NotNow("Talkies didn't quit. Quit it from its menu first, then try again")
+    if IS_MACOS:
+        install.retire_daemon_launch_agent(run)
+        return
+    run(["systemctl", "--user", "disable", "--now", "talkies.service", install.TRAY_SERVICE])
+
+
+def _quit() -> str:
+    if not IS_MACOS:
+        return "busy" if install.busy() else "quit"  # systemctl stops it (stop)
+    outcome = install.quit_running_app()
+    if outcome in {"none", "quit"}:
+        macos_window.quit_running()  # a program of its own, inside the app
+    return outcome
+
+
+def remove(made: Plan, run: Callable[..., Any] = _run) -> list[str]:
+    """Delete the program's own files; returns what couldn't be."""
+
+    failed = []
+    for path in made.program:
+        try:
+            _delete(path)
+        except OSError as exc:
+            failed.append(f"{path}: {exc.strerror or exc}")
+    if not IS_MACOS:
+        run(["systemctl", "--user", "daemon-reload"])
+        remove_shortcuts(run)
+    return failed
+
+
+def add_parser(subparsers: Any) -> None:
+    parser = subparsers.add_parser(
+        "uninstall", help="take Talkies out of this account; your recordings stay"
+    )
+    parser.add_argument("--dry-run", action="store_true", help="only list what would go and stay")
+    parser.add_argument(
+        "--delete-data",
+        action="store_true",
+        help="also delete recordings, history, settings and models, after asking you to type it",
+    )
+
+
+def _confirmed(answer: Callable[[str], str]) -> bool:
+    try:
+        return answer(f'Type "{PHRASE}" to delete them, or press Return to keep them: ') == PHRASE
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return False
+
+
+def command(
+    args: argparse.Namespace,
+    *,
+    run: Callable[..., Any] = _run,
+    quit_app: Callable[[], str] | None = None,
+    answer: Callable[[str], str] | None = None,
+) -> int:
+    made = plan()
+    print("This takes out of your account:" if not args.dry_run else "This would go:")
+    print("  the background service, login item and keyboard shortcuts")
+    for path in made.program:
+        print(f"  {path}")
+    kept = [*made.data, *(("Speech model", path) for path in made.models)]
+    if kept:
+        print("\nAnd leaves, unless you delete it yourself:")
+        for label, path in kept:
+            print(f"  {label}: {path} ({_label(size_of(path))})")
+    if args.dry_run:
+        print(f"\nLast, by you: {made.last_step}")
+        return 0
+    delete = False
+    if args.delete_data and kept:
+        if answer is None and not sys.stdin.isatty():
+            print("talkies: --delete-data asks first, so it needs a terminal", file=sys.stderr)
+            return 2
+        print("\nEverything listed above would be deleted. It can't be undone.")
+        delete = _confirmed(answer or input)
+        if not delete:
+            print("Your files stay.")
+    print()
+    try:
+        stop(run, quit_app)
+    except NotNow as exc:
+        print(f"talkies: {exc}", file=sys.stderr)
+        return 1
+    failed = remove(made, run)
+    if delete:
+        for path in [*(path for _label_, path in made.data), *made.models, runtime_dir()]:
+            try:
+                if path.exists():
+                    _delete(path)
+            except OSError as exc:
+                failed.append(f"{path}: {exc.strerror or exc}")
+        print("Your recordings, history, settings and Talkies' models are deleted.")
+    for line in failed:
+        print(f"talkies: couldn't delete {line}", file=sys.stderr)
+    print(f"Talkies is out of your account. Last step: {made.last_step}")
+    return 1 if failed else 0

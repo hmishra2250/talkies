@@ -296,8 +296,9 @@ def test_the_menu_while_a_meeting_records() -> None:
     tray, bus, *_ = make_tray(recording("meeting"))
     found = labels(bus)
     assert found[0].startswith("Recording a meeting  1:0")  # the elapsed time, after the title
-    assert found[2:7] == [
+    assert found[2:8] == [
         "Stop and Save",
+        "Pause Recording",
         "Cancel Recording",
         "Record Voice Note",
         "Stop Meeting Recording",
@@ -307,6 +308,18 @@ def test_the_menu_while_a_meeting_records() -> None:
     items = {label: props for label, props, _children in entries(layout(bus)[1])}
     assert items["Record Voice Note"]["enabled"] is False
     assert bus.get(ITEM_PATH, "IconName") == "talkies-tray-live"
+
+
+def test_the_menu_while_a_meeting_is_paused() -> None:
+    paused = {**recording("meeting"), "paused": True, "recorded": 754.0}
+    tray, bus, daemon, *_ = make_tray(paused)
+    found = labels(bus)
+    assert found[0] == "Meeting paused  12:34"
+    assert "Resume Recording" in found and "Pause Recording" not in found
+    assert bus.get(ITEM_PATH, "IconName") == "talkies-tray-work"  # not the live icon
+    assert tray.tooltip == "Meeting paused. Nothing is being recorded."
+    click(bus, "Resume Recording")
+    assert daemon.requests == [{"command": "resume"}]
 
 
 def test_when_the_daemon_is_not_running_the_menu_says_so() -> None:
@@ -379,6 +392,7 @@ def test_each_item_at_rest_sends_the_daemon_its_request(label, expected) -> None
     ("label", "expected"),
     [
         ("Stop and Save", {"command": "stop"}),
+        ("Pause Recording", {"command": "pause"}),
         ("Cancel Recording", {"command": "cancel"}),
         ("Stop Meeting Recording", {"command": "stop"}),
         ("Paste Meeting So Far", {"command": "paste_context"}),
@@ -401,6 +415,13 @@ def test_a_disabled_item_does_nothing() -> None:
     click(bus, "Record Voice Note")
     bus.invoke(MENU_PATH, "Event", 1, "clicked", Variant("s", ""), 0)  # the status line
     assert daemon.requests == []
+
+
+def test_check_for_updates_asks_the_service_and_opens_settings() -> None:
+    _tray, bus, daemon, windows, _quits = make_tray({**READY, "update": {"state": "idle"}})
+    click(bus, "Check for Updates…")
+    assert daemon.requests == [{"command": "update_check", "source": "menu"}]
+    assert windows == ["settings"]
 
 
 def test_open_talkies_shortcuts_and_quit() -> None:

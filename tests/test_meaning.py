@@ -303,6 +303,53 @@ def test_a_row_with_broken_metadata_can_still_be_changed(
     assert not _kept(store)
 
 
+def test_a_private_meeting_sqlite_cannot_read_is_never_read_or_counted(
+    store: TranscriptStore, index: meaning.Meaning
+) -> None:
+    # NaN is JSON to Python and not to SQLite, which then can't see that it is private.
+    _save(store, "The release is a secret.", private=True, level=float("nan"))
+    _save(store, "So was the last release.", days_ago=200, private=True, level=float("nan"))
+    _read_all(index)
+    assert index.worker.read == [] and not _kept(store)
+    state = index.snapshot()
+    assert (state["waiting"], state["older"]) == (0, 0)
+
+
+def test_a_dictation_is_saved_while_meetings_are_compared_with_a_question(
+    store: TranscriptStore, index: meaning.Meaning, monkeypatch
+) -> None:
+    # A query left open while the meetings are looked in keeps every save waiting, then fails it.
+    count = 2 * store._ASK_BATCH + 5
+    meetings = [_save(store, "The release is on Monday.") for _ in range(count)]
+    _read_all(index)
+    alike, saved = meaning._alike, []
+
+    def dictating(*given):  # noqa: ANN002, ANN202
+        with sqlite3.connect(store.database, timeout=0) as connection:
+            connection.execute(
+                "INSERT INTO transcripts (created_at, mode, text, metadata_json, status) "
+                "VALUES ('2026-12-01T10:00:00', 'dictation', 'hello', '{}', 'pasted')"
+            )
+        saved.append(1)
+        return alike(*given)
+
+    monkeypatch.setattr(meaning, "_alike", dictating)
+    found = ask.search(store, "Are we shipping soon?", expand=False, meaning=index.near)
+    assert len(saved) == count and found.ranked[0].meeting_id in meetings
+
+
+def test_unread_meetings_are_looked_up_a_few_at_a_time_in_order(
+    store: TranscriptStore, monkeypatch
+) -> None:
+    monkeypatch.setattr(store, "_ASK_BATCH", 2)
+    kept = [_save(store, f"Talk {days}.", days_ago=days) for days in (0, 1, 2, 3, 4)]
+    _save(store, "Not this one.", days_ago=1, private=True)
+    older = [_save(store, f"Old talk {days}.", days_ago=days) for days in (100, 101, 102)]
+    assert store.without_vectors("m", days=90) == kept
+    assert store.without_vectors("m") == [*kept, *older]
+    assert store.older_without_vectors("m", 90) == (3, 3 * 3600.0)
+
+
 # When it works ----------------------------------------------------------------------------------
 
 

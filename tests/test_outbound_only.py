@@ -72,6 +72,12 @@ MAY_IMPORT = {
     "speech_model.py": {"huggingface_hub": "inside outbound.download, and the cache's folder"},
     "transcriber.py": {"huggingface_hub": "looks in the cache"},
     "transforms.py": {"http.client": "an exception's name"},
+    "uninstall.py": {"huggingface_hub": "the cache's folder"},
+    "updater.py": {
+        "http.client": "an exception's name",
+        "urllib.request": "builds the request, and refuses a redirect away from GitHub; "
+        "outbound.urlopen sends it",
+    },
     "writeup.py": {
         "http.client": "a model server on this computer (is_loopback)",
         "socket": "hangs up on that server at the deadline",
@@ -119,15 +125,16 @@ MAY_START = {
     ("companion.py", "open"): "open_target, whose callers are checked above",
     ("companion.py", "xdg-open"): "open_target, whose callers are checked above",
     ("companion.py", "gio"): "open_target, whose callers are checked above",
+    ("hush.py", "osascript"): "the sound output's mute, and pausing the players on this Mac",
     ("install.py", "open"): "Talkies.app",
     ("macos.py", "open"): "System Settings",
     ("macos.py", "osascript"): "a notification, on this Mac",
     ("macos_window.py", "open"): "Talkies' own window",
     ("mcp_install.py", "claude"): "`claude mcp add` and `remove`, which the user typed a command "
     "for: they change Claude Code's own settings and carry no words",
-    ("media.py", "osascript"): "mutes the speakers",
     ("project_names.py", "git"): "lists a repository's files and branches with no protocol "
     "allowed (protocol.allow=never) and no hook run, so it can't fetch",
+    ("updater.py", "open"): "the new Talkies.app",
     ("qwen.py", "uv"): "found here; run inside outbound.download (_install)",
 }
 # Where a cloud program is run by a path that was looked up, not by its name.
@@ -139,6 +146,8 @@ MAY_RUN_CLOUD = {
 
 # Every host named in the source, and what it is there for.
 HOSTS = {
+    "api.github.com": "updater.py, inside its trip",
+    "github.com": "the releases' page: outbound.open_target opens it, and the updater's downloads",
     "api.notion.com": "destinations.py, inside deliver's trip",
     "chatgpt.com": "ask_assistant opens it, inside its trip",
     "claude.ai": "ask_assistant opens it, inside its trip",
@@ -329,7 +338,8 @@ def test_what_stays_here_passes(source) -> None:
 # Programs of Talkies' own that run on the system's Python for GTK, or read another app's files:
 # they load no library that could connect by itself, and what they do is read above.
 NO_GUARD = {
-    "eds_calendar.py", "gnome_window.py", "gtk_pill.py", "importers/wispr.py",
+    "decode.py",  # it lets FFmpeg open files only (protocol_whitelist)
+    "eds_calendar.py", "gnome_window.py", "gtk_pill.py", "importers/wispr.py", "keylayout.py",
     "linux_clipboard.py", "linux_context.py", "linux_tray.py", "wayland_helper.py", "wispr.py",
 }  # fmt: skip
 
