@@ -246,6 +246,32 @@ def test_what_a_rewrite_writes_is_guessed_until_the_user_says(talkies, monkeypat
     assert len(asked) == 4
 
 
+HINDI = "तो हम बुधवार को भेजते हैं।"
+
+
+def test_an_edit_the_user_says_it_is_may_still_be_a_translation(talkies, monkeypatch) -> None:
+    """What else the instruction asks of an edit is read from it: a rewording can't change the
+    language, and a translation that was asked for must be able to pass."""
+
+    _set(
+        talkies,
+        "Hindi",
+        instruction="Translate it to Hindi and answer the question in it.",
+        writes="edit",
+    )
+    _model(monkeypatch, HINDI)
+    done = _dictate(talkies, dictation_mode="Hindi")
+    assert done["text"] == HINDI and "guard" not in _rewrite(talkies, done)
+
+
+def test_an_edit_the_user_says_it_is_never_lets_a_reply_in(talkies, monkeypatch) -> None:
+    _set(talkies, "Reply", instruction="Write a reply to this.", writes="edit")
+    _model(monkeypatch, ANSWER)
+    held = _dictate(talkies, dictation_mode="Reply")
+    assert held["text"] == CLEAN and _rewrite(talkies, held)["proposed"] == ANSWER
+    assert _rewrite(talkies, held)["guard"]
+
+
 def test_without_the_check_nothing_is_called_a_guess(talkies, monkeypatch) -> None:
     _model(monkeypatch, ANSWER)
     talkies.config.behavior.check_edits = False

@@ -8,7 +8,7 @@ S.move = { apps: null, busy: "", found: null, on: {}, undoing: "", error: "", do
 const MOVE_ONE = { words: "word", replacements: "replacement", snippets: "snippet", styles: "style", modes: "mode", apps: "app", dictations: "dictation", notes: "file", meetings: "meeting", audio: "recording" };
 const MOVE_WHAT = {
   words: "Spelled your way",
-  styles: "How dictations read in an app",
+  styles: "How dictations read in an app. They’re listed under Style by app",
   dictations: "In History and Insights, at the time you said them",
   notes: "In Voice notes, with the file’s name",
   meetings: "With speakers, notes and summaries. An assistant you’ve connected can read them, like any meeting",

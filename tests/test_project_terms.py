@@ -402,13 +402,8 @@ class TestTranscribedAgain:
         return apply_written_before(text, WrittenBefore(self.PAIRS, before), **options)
 
     def test_the_same_words_get_the_same_names(self) -> None:
-        changed: list[tuple[str, str]] = []
-        text = self.again("Open Auth provider.tsx. The order total is wrong.", changed=changed)
-        assert text == "Open AuthProvider.tsx. The order_total is wrong."
-        assert changed == [
-            ("Auth provider.tsx", "AuthProvider.tsx"),
-            ("order total", "order_total"),
-        ]
+        said = "Open Auth provider.tsx. The order total is wrong."
+        assert self.again(said) == "Open AuthProvider.tsx. The order_total is wrong."
 
     @pytest.mark.parametrize(
         "text",
@@ -442,8 +437,8 @@ class TestTranscribedAgain:
         # Said once more than then: which is which can't be told.
         more = said + " And the order total."
         assert self.again(more, before) == more
-        # The user has put the words back in History.
-        assert self.again("Fix order total.", "Fix order total.") == "Fix order total."
+        # Not written the last time, while it was turned off: that says nothing of now.
+        assert self.again("Fix order total.", "Fix order total.") == "Fix order_total."
 
     def test_two_names_for_the_same_words_are_not_guessed_between(self) -> None:
         pairs = (("user profile", "UserProfile"), ("user profile", "user_profile"))

@@ -36,7 +36,7 @@ from http.client import HTTPException
 from typing import Any
 
 from . import outbound
-from .edit_contract import FREE, REWORD, TIDY, Contract, contract_for
+from .edit_contract import FREE, REWORD, TIDY, Contract, contract_for, edits_for
 from .edit_guard import GOOD, UNCHECKED, check, unmarked
 from .llm import CLI_PROVIDERS, ProviderError, SendingOff, cli_provider
 from .llm.cli import Gate, find_cli
@@ -241,8 +241,8 @@ def _contract(instruction: str, writes: str) -> Contract:
 
     if writes == "new":
         return FREE
-    contract = contract_for(instruction)
-    return REWORD if writes == "edit" and contract.free else contract
+    # "edit": what the instruction asks of an edit (a translation, a list), never something new.
+    return edits_for(instruction) if writes == "edit" else contract_for(instruction)
 
 
 def rewrite(
