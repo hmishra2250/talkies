@@ -40,7 +40,7 @@ from typing import Any, BinaryIO
 
 from . import decode, speech_model
 from .config import data_dir
-from .live import LiveTranscript, format_segments
+from .live import LiveTranscript, format_segments, speech_finder
 from .store import write_note
 
 LOG = logging.getLogger(__name__)
@@ -421,6 +421,7 @@ class _Transcript(LiveTranscript):
             chunk_seconds=PIECE_SECONDS[0],
             max_chunk_seconds=PIECE_SECONDS[1],
             fill_holes=self._hear_again if careful else None,
+            speech=self._speech_in,
             read_seconds=READ_SECONDS,
         )
 
@@ -480,6 +481,9 @@ class _Transcript(LiveTranscript):
         engine, _notice = self.engine()
         words = getattr(engine, "transcribe_words", None)
         return words(mono, careful=True) if words else []
+
+    def _speech_in(self, mono: Any, rate: int) -> list[tuple[float, float]]:
+        return speech_finder(self.engine()[0])(mono, rate)
 
 
 # ---- the service's part ----------------------------------------------------------------------

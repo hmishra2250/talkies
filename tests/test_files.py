@@ -216,6 +216,25 @@ def test_pieces_are_long_only_where_the_model_is_quick(talkies, monkeypatch) -> 
     assert max(talkies.transcriber.asked) <= 12.0
 
 
+def test_speech_without_words_is_looked_for_in_the_models_own_process(talkies, monkeypatch) -> None:
+    """Where it has one: the service then loads no voice detector for a file."""
+
+    here, there = [], []
+    monkeypatch.setattr("talkies.live.find_speech", lambda *given: here.append(given) or [])
+
+    class WithHoles(Engine):
+        def transcribe_words(self, _samples: Any, *, careful: bool = False) -> list[Any]:
+            return [(0.0, 1.0, "Good morning", [0.2, 0.6])]  # and nothing after it
+
+        def speech(self, _samples: Any, rate: int) -> list[Any]:
+            there.append(rate)
+            return []
+
+    talkies.transcriber = WithHoles()
+    assert finished(talkies, add(talkies))["state"] == "done"
+    assert there and set(there) == {RATE} and not here
+
+
 def test_cancelling_leaves_nothing(talkies) -> None:
     going, on = threading.Event(), threading.Event()
 
