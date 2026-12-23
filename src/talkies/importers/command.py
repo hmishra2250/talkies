@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+import textwrap
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -168,8 +169,11 @@ def _preview(found: dict[str, Any], kinds: list[str], args: argparse.Namespace) 
     for shown in found["kinds"]:
         size = f", {_size(shown['bytes'])}" if shown.get("bytes") else ""
         here = f", {shown['already']:,} already here" if shown["already"] else ""
-        off = "" if shown["key"] in kinds or not shown["new"] else f"  (--also {shown['key']})"
+        also = "modes,apps" if shown["key"] == "apps" and "modes" not in kinds else shown["key"]
+        off = "" if shown["key"] in kinds or not shown["new"] else f"  (--also {also})"
         print(f"  {shown['name']:<24}{shown['new']:,} new{here}{size}{off}")
+        if shown["new"] and shown.get("note"):
+            print(textwrap.fill(shown["note"], 88, initial_indent="    ", subsequent_indent="    "))
         for sample in shown["samples"]:
             print(f"      {sample}")
     if found["left"]:

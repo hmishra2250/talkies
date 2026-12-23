@@ -326,6 +326,23 @@ def test_a_transform_of_the_selection_asks_with_its_instruction(
     metadata = json.loads(row["metadata_json"])
     assert row["mode"] == "command" and row["app_name"] == "Mail"
     assert metadata["transform_name"] == "Make it formal" and metadata["selection_chars"] == 15
+    assert "guessed" not in metadata  # checked against the selection
+
+
+@pytest.mark.parametrize("check", [True, False])
+def test_a_transform_that_writes_something_new_is_recorded_as_unchecked(
+    tmp_path: Path, monkeypatch, check: bool
+) -> None:
+    instance = service(tmp_path, monkeypatch)
+    instance.config.behavior.check_edits = check
+    instance.config.named_transforms["Reply"] = "Write a reply to this."
+    _local(monkeypatch, "Thanks, Tuesday works for me.")
+    instance.injector.copy_selection = lambda: "can we meet on tuesday"
+    done = instance.handle({"command": "transform", "name": "Reply"})
+    assert done["ok"] and done["text"] == "Thanks, Tuesday works for me."
+    metadata = json.loads(instance.store.get(done["transcript_id"])["metadata_json"])
+    # With the check off there is no guess that turned it off.
+    assert metadata.get("guessed") == ("new" if check else None)
 
 
 def test_a_selection_changed_meanwhile_is_not_replaced(tmp_path: Path, monkeypatch) -> None:

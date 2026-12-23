@@ -1503,7 +1503,7 @@ class TranscriptStore:
         }
 
     def dictated_apps(self, limit: int = 40) -> list[str]:
-        """The apps dictated into, the most used first: Settings offers them for Rewrite by app."""
+        """The apps dictated into, the most used first: Settings offers them by name."""
 
         with self._connect() as connection:
             rows = connection.execute(

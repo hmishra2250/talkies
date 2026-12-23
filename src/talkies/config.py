@@ -390,8 +390,13 @@ MODE_SWITCHES = (
     "snippets",
     "styles",
 )
-# one of a few values (its level: as Settings has the cleanup, as spoken, or one of the levels),
-MODE_CHOICES: dict[str, tuple[str, ...]] = {"level": ("settings", "exact", *LEVELS)}
+# one of a few values (its level: as Settings has the cleanup, as spoken, or one of the levels;
+# what its rewrite writes: an edit of what was said, or something new, and without it Talkies
+# goes by the instruction),
+MODE_CHOICES: dict[str, tuple[str, ...]] = {
+    "level": ("settings", "exact", *LEVELS),
+    "writes": ("edit", "new"),
+}
 # text, at most this long (an instruction may have several lines, the others one),
 MODE_TEXTS: dict[str, int] = {"instruction": 4_000, "language": 10, "key": 60}
 # and lists: the apps it applies in, by name and by kind (text.CATEGORIES, but for "other").
@@ -657,6 +662,7 @@ default_mode = "Everyday"
 # one line each, such as:
 # "Client email" = {{ level = "polished", apps = ["Mail"], key = "Control+Alt+e" }}
 # "Exact" = {{ kinds = ["code"] }}
+# "Ask" = {{ instruction = "Answer my question in two sentences.", writes = "new" }}
 [modes]
 
 [window]

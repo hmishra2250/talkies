@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 from test_web_app import run_page
 
 SETTINGS = """
@@ -164,6 +165,93 @@ return { before, sent: H.sent("/api/transcripts/5/transform").map((r) => r.body)
         "after": True,
         "again": True,
     }
+
+
+def test_history_says_when_a_modes_guess_let_a_rewrite_in_unchecked(tmp_path: Path) -> None:
+    by_mode = 'model: "qwen3", kind: "mode", name: "Ask", guessed: "new",'
+    result = run_page(
+        tmp_path,
+        HISTORY.replace('model: "qwen3",', by_mode)
+        + """
+const note = "Not checked against your words: this mode writes something new.";
+const before = page().includes(note) && page().includes('data-action="mode-show" data-name="Ask"');
+await click({ action: "xform-undo" });
+await H.advance(0);
+return { before, after: page().includes(note) };
+""",
+    )
+    assert result == {"before": True, "after": False}  # put back, it is the user's words again
+
+
+@pytest.mark.parametrize(
+    ("fields", "group"),
+    [("", "Rewrite by app"), ('kind: "transform", name: "Reply", ', "Transforms")],
+)
+def test_history_says_when_another_rewrite_went_in_unchecked_by_a_guess(
+    tmp_path: Path, fields: str, group: str
+) -> None:
+    guessed = f'model: "qwen3", {fields}guessed: "new",'
+    result = run_page(
+        tmp_path,
+        HISTORY.replace('model: "qwen3",', guessed)
+        + f"""
+const note = "Not checked against your words: this rewrite writes something new.";
+const place = `${{pageLabel("settings")}} › {group}`;
+const link = `"settings" data-group="{group}">See its instruction in ${{place}}<`;
+return {{ note: page().includes(note), link: page().includes(link),
+  change: page().includes("Change that") }};
+""",
+    )
+    assert result == {"note": True, "link": True, "change": False}  # nothing to choose there
+
+
+def test_a_link_to_a_group_of_settings_opens_it_there_once(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        SETTINGS
+        + """
+const went = [];
+const find = nodes.page.querySelector.bind(nodes.page);
+nodes.page.querySelector = (selector) => {
+  const found = find(selector);
+  if (found) found.scrollIntoView = () => went.push(selector);
+  return found;
+};
+const dataset = { pageLink: "settings", group: "Rewrite by app" };
+await onClick({ target: { closest: (sel) => (sel === "[data-page-link]" ? { dataset } : null) } });
+await H.advance(0);
+const linked = { page: S.page, to: [...new Set(went)] };
+went.length = 0;
+go("home");
+await H.advance(0);
+go("settings"); // from the sidebar: at the top, as ever
+await H.advance(0);
+return { linked, later: went.length };
+""",
+    )
+    assert result == {
+        "linked": {"page": "settings", "to": ['[data-region="group Rewrite by app"]']},
+        "later": 0,
+    }
+
+
+def test_history_says_when_a_transform_of_a_selection_went_in_unchecked(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        HISTORY.replace('mode: "dictation"', 'mode: "command"').replace(
+            "metadata: { transform: record } };",
+            """metadata: { transform_name: "Reply", instruction: "Write a reply", model: "qwen3",
+    selection_chars: 20, guessed: "new" } };""",
+        )
+        + """
+const note = "Not checked against your words: this rewrite writes something new.";
+const free = page().includes(note) && page().includes("› Transforms<");
+item.metadata.guard = { code: "refusal", reason: "The model declined" };
+updateHistory();
+return { free, held: page().includes(note) };
+""",
+    )
+    assert result == {"free": True, "held": False}  # held back, it did not go in
 
 
 def test_history_says_why_a_dictation_went_in_as_spoken(tmp_path: Path) -> None:

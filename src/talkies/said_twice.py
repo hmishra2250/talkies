@@ -15,8 +15,11 @@ from .project_terms import one_of
 # Said twice on purpose: "had had", "that that", "very very", "no no", "bye bye".
 _ON_PURPOSE = one_of(
     "had that very no yes bye really so well is"
-    # "sorry sorry sorry", "please please", "dot dot dot" (an ellipsis said aloud).
-    " sorry please dot ha"
+    # "sorry sorry sorry", "please please".
+    " sorry please ha"
+    # Signs said aloud: "dash dash dry run", "dot dot dot", "a equals equals b".
+    " dash hyphen minus slash backslash dot equals equal star asterisk colon plus underscore"
+    " ampersand pipe backtick tilde hash"
     # Digits read out: "GH four four seven", "twenty twenty three", "double one one".
     " zero oh one two three four five six seven eight nine ten eleven twelve twenty thirty forty"
     " fifty sixty seventy eighty ninety hundred thousand"

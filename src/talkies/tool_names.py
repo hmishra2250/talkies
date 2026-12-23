@@ -45,3 +45,8 @@ _ALSO_SAID = (
     "Webflow"
 )
 ALSO_SAID = frozenset(_ALSO_SAID.split(", "))
+# The word before tells which is meant ("in click up", "to click up"), except for these: "with open
+# code" and "an open API" are said of both.
+UNTOLD = frozenset({"OpenAPI", "OpenCode", "OpenHands"})
+# Never "a click up" or "the click up" but for the tool. "The sales force" is one of people.
+AFTER_THE = frozenset({"ClickUp"})

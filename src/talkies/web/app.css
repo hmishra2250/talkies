@@ -931,8 +931,12 @@ html[data-skin="gnome"] .addform textarea.field { height: 36px; min-height: 36px
 .talk-key select.field { flex: 0 1 200px; }
 /* Rewrite by app: the add or edit form is the group's last row, on the rows' inner keyline. */
 .grp > .xform { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto; }
-.grp > .fr + .xform { box-shadow: inset 0 1px 0 var(--hair); }
-.xform select.pop { width: 100%; max-width: none; }
+.grp > .fr + .xform, .grp > .fr + .styleform { box-shadow: inset 0 1px 0 var(--hair); }
+.xform select.pop, .styleform select.pop { width: 100%; max-width: none; }
+/* Style by app: an app of its own, with a choice as wide as the kinds' and a way to remove it. */
+.own-style b { overflow-wrap: anywhere; }
+.own-style .acts { margin: 0; flex-wrap: nowrap; }
+@media (max-width: 639px) { .fr.own-style { grid-template-columns: minmax(0, 1fr); row-gap: 8px; } }
 /* Transforms: name and shortcut side by side, the instruction under them, full width. */
 .grp > .txform { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 .txform .wide, .txform > .acts { grid-column: 1 / -1; }
@@ -1074,6 +1078,9 @@ html[data-skin="gnome"][data-side="open"] .sidebar { display: flex; position: fi
 .addform.missp .form-tick { display: flex; gap: 8px; align-items: baseline; font-size: 13px; line-height: 20px; color: var(--ink); }
 .missp .form-tick input { flex: none; margin: 0; align-self: start; margin-top: 4px; }
 .missp .form-tick .s { font-size: 11.5px; color: var(--ink2); }
+.missp details { font-size: 13px; line-height: 20px; }
+.missp details > .form-tick { margin-top: 4px; }
+.missp summary { color: var(--accInk); }
 .missp .acts { margin: 20px 0 0; }
 html[data-skin="gnome"] .missp legend, html[data-skin="gnome"] .missp .form-tick .s { font-size: 13px; }
 html[data-skin="gnome"] .addform.missp .form-tick { font-size: 15px; }
