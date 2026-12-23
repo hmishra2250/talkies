@@ -657,7 +657,7 @@ remember_voices = true
 # (EmbeddingGemma 2, 207 MB), which Settings downloads; everything stays on this computer.
 search_by_meaning = false
 # Read meetings from before the last 90 days for that too. Otherwise they are found by their words
-# alone. About two minutes of processor time for an hour of talk, on mains power only.
+# alone. Per hour of talk, about 3 minutes of an Apple M5's processor, on mains power only.
 search_by_meaning_older = false
 # Your dictionary words are spelled your way when the transcript nearly has them.
 spell_vocabulary = true
