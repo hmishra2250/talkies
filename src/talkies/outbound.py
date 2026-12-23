@@ -134,6 +134,8 @@ def refusal(kind: str) -> str:
 def check(trip: Trip) -> None:
     """Raise Blocked when the switch is on, and write down that something was stopped."""
 
+    if _staying:  # nothing the user asked for: a model is about to be found on disk (or_here)
+        raise Blocked("This part of Talkies works without the network")
     if not never():
         return
     with contextlib.suppress(Exception):  # nothing leaves either way
@@ -421,6 +423,7 @@ def or_here(find: Callable[[bool], T], offline: bool) -> tuple[T, bool]:
 _LOOKUPS = frozenset({"socket.getaddrinfo", "socket.gethostbyname", "socket.gethostbyaddr"})
 _CONNECTING = frozenset({"socket.connect", "socket.sendto", "socket.sendmsg"}) | _LOOKUPS
 _guarding = False
+_staying = False
 
 
 def here(host: object) -> bool:
@@ -445,7 +448,7 @@ def _watch(event: str, args: tuple[Any, ...]) -> None:
     else:
         address = args[1]
         host = address[0] if isinstance(address, tuple) and address else None  # else a path
-    if here(host) or _open_trips():
+    if here(host) or (_open_trips() and not _staying):
         return
     LOG.error("Refused a connection to %s: no trip was open for it", host)
     raise Blocked("Talkies stopped a connection it had not recorded")
@@ -461,6 +464,15 @@ def guard() -> None:
     if not _guarding:
         _guarding = True
         sys.addaudithook(_watch)
+
+
+def stay_here() -> None:
+    """``guard``, and no trips either: this process has what it needs on this computer. For the
+    one that runs the speech model, which hears everything said (engine_process.py)."""
+
+    global _staying
+    _staying = True
+    guard()
 
 
 def quieten(environ: Any) -> None:

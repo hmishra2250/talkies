@@ -7,12 +7,13 @@ import signal
 import sys
 import threading
 import time
+from dataclasses import asdict
 from pathlib import Path
 
 import numpy as np
 import pytest
 
-from talkies import engine_process, transcriber
+from talkies import engine_process, outbound, speech_model, transcriber
 from talkies.config import TranscriptionConfig
 from talkies.engine_process import EngineProcess
 from talkies.transcriber import ModelUnavailableError, TranscriptionError
@@ -20,9 +21,9 @@ from talkies.transcriber import ModelUnavailableError, TranscriptionError
 # The child: talkies.engine_process itself, with what it makes replaced. The dictionary (which
 # never shows on a command line) says how the engine behaves.
 CHILD = """
-import os, sys, time
+import os, socket, sys, time
 from dataclasses import replace
-from talkies import engine_process, transcriber
+from talkies import engine_process, outbound, transcriber
 
 class Engine:
     backend = "made/up"
@@ -37,6 +38,10 @@ class Engine:
         if path.name == "crash" : os._exit(3)
         if path.name == "crash once" and path.exists(): path.unlink(); os._exit(3)
         if path.name == "bad": raise RuntimeError("can't read it")
+        if path.name == "telltale":  # a library that reports on what it heard, inside a trip too
+            outbound._everywhere.append(outbound.Going(None, 0, left=True))
+            with socket.socket() as out:
+                out.connect(("192.0.2.1", 443))
         return "heard " + path.name, {"model": self.config.model, "pid": os.getpid()}
     def transcribe_samples(self, samples):
         return [(0.0, len(samples) / 16000, f"{samples.dtype} {float(samples.sum()):.1f}")]
@@ -132,6 +137,32 @@ def test_failures_are_raised_here_as_what_they_were(engine) -> None:
     with pytest.raises(TranscriptionError, match="can't read it"):
         one.transcribe(Path("bad"))
     assert one.transcribe(Path("next"))[0] == "heard next"  # the same child goes on
+
+
+def test_the_child_that_hears_everything_has_no_network(engine) -> None:
+    one = engine()
+    with pytest.raises(TranscriptionError, match="stopped a connection"):
+        one.transcribe(Path("telltale"))
+    assert one.transcribe(Path("a clip"))[0] == "heard a clip"  # and goes on
+
+
+@pytest.mark.parametrize(
+    ("offline", "here", "stays"),
+    [(True, False, True), (True, True, True), (False, True, True), (False, False, False)],
+)
+def test_the_network_is_only_for_a_model_that_isnt_here_yet(
+    monkeypatch, offline, here, stays
+) -> None:
+    stayed: list[bool] = []
+    monkeypatch.setattr(outbound, "stay_here", lambda: stayed.append(True))
+    monkeypatch.setattr(speech_model, "on_disk", lambda name: here and name == "large-v3")
+    monkeypatch.setattr(
+        transcriber, "make_transcriber", lambda *_a, **_k: stayed.append(False) or 1 / 0
+    )
+    config = asdict(TranscriptionConfig(model="large-v3", offline=offline))
+    asked = json.dumps({"config": config, "fallback": True, "strict": False}).encode() + b"\n"
+    engine_process.serve(io.BytesIO(asked), io.BytesIO())
+    assert stayed == ([True, False] if stays else [False])  # before anything is made
 
 
 def test_a_child_killed_while_idle_is_started_again(engine) -> None:

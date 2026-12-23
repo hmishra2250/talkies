@@ -564,7 +564,8 @@ def _changes_allowed() -> bool:
 
 
 def _asking_allowed() -> bool:
-    return _allowed("mcp_ask_by_voice")
+    # An answer goes to the agent, so with "Never send anything" on there is nothing to ask.
+    return _allowed("mcp_ask_by_voice") and not outbound.never()
 
 
 def _default_store() -> TranscriptStore | None:
@@ -585,12 +586,12 @@ class Server:
     ) -> None:
         self._request = request or _daemon_request
         self._store = store
-        self.client = outbound.client_name(None)  # who reads, once it has said (initialize)
         self._allow_changes = allow_changes or _changes_allowed
         self._allow_asking = allow_asking or _asking_allowed
         self._clock = clock
         self._text_only = False  # until a client in TEXT_ONLY_CLIENTS introduces itself
         self._client = ""  # the name it gave
+        self._reader = outbound.client_name(None)  # and as the record of what left names it
         # Requests that wait for the user, each on a thread of its own: set when no longer wanted.
         self._waiting: dict[Any, threading.Event] = {}
         self._call = threading.local()  # .id: the request this thread is answering
@@ -658,12 +659,12 @@ class Server:
 
     def dispatch(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
         if method == "initialize":
-            self.client = outbound.client_name(params.get("clientInfo"))
             requested = params.get("protocolVersion")
             client = params.get("clientInfo")
             name = client.get("name") if isinstance(client, dict) else None
             self._text_only = name in TEXT_ONLY_CLIENTS if isinstance(name, str) else False
             self._client = name if isinstance(name, str) else ""
+            self._reader = outbound.client_name(client)
             return {
                 "protocolVersion": (
                     requested if requested in SUPPORTED_VERSIONS else LATEST_VERSION
@@ -697,7 +698,7 @@ class Server:
             raise JsonRpcError(INVALID_PARAMS, "Tool arguments must be an object")
         try:
             # Before anything else: with the switch on, no question is shown to the user either.
-            if refused := outbound.refused(outbound.Trip(outbound.READ, self.client, "read")):
+            if refused := outbound.refused(outbound.Trip(outbound.READ, self._reader, "read")):
                 raise ToolError(refused)
             if name in {tool["name"] for tool in WRITE_TOOLS} and not self._allow_changes():
                 raise ToolError(CHANGES_OFF)
@@ -732,7 +733,7 @@ class Server:
         count = _marked_words(text) + (outbound.words(answer) if isinstance(answer, str) else 0)
         items = _items_read(structured)
         if count or any(number is not None for number, _made in items) or structured.get("folders"):
-            outbound.read_by(self.client, tool, count, items)
+            outbound.read_by(self._reader, tool, count, items)
 
     def get_prompt(self, params: dict[str, Any]) -> dict[str, Any]:
         name = params.get("name")
@@ -741,7 +742,9 @@ class Server:
         arguments = params.get("arguments") or {}
         if not isinstance(arguments, dict):
             raise JsonRpcError(INVALID_PARAMS, "Prompt arguments must be an object")
-        if refused := outbound.refused(outbound.Trip(outbound.READ, self.client, "read", "prompt")):
+        if refused := outbound.refused(
+            outbound.Trip(outbound.READ, self._reader, "read", "prompt")
+        ):
             return _prompt_problem(refused)
         if name == WEEK:
             try:
@@ -768,7 +771,7 @@ class Server:
             item = response.get("item")
             try:
                 outbound.read_by(
-                    self.client,
+                    self._reader,
                     "prompt",
                     outbound.words(response["text"]),
                     [(item[0], str(item[1]))] if item else [],
@@ -1238,7 +1241,7 @@ class Server:
                 request += f" {older} didn't fit; list_meetings has them."
             text = _wrapped(request, "\n\n".join(blocks))
             given = [outbound.item(row) for row in rows[: len(blocks)]]
-            outbound.read_by(self.client, WEEK, outbound.words(*blocks), given)
+            outbound.read_by(self._reader, WEEK, outbound.words(*blocks), given)
         return {
             "description": "Talkies: This Week's Calls",
             "messages": [{"role": "user", "content": {"type": "text", "text": text}}],

@@ -123,6 +123,8 @@ MAY_START = {
     ("mcp_install.py", "claude"): "`claude mcp add` and `remove`, which the user typed a command "
     "for: they change Claude Code's own settings and carry no words",
     ("media.py", "osascript"): "mutes the speakers",
+    ("project_names.py", "git"): "lists a repository's files and branches with no protocol "
+    "allowed (protocol.allow=never) and no hook run, so it can't fetch",
     ("qwen.py", "uv"): "found here; run inside outbound.download (_install)",
 }
 # Where a cloud program is run by a path that was looked up, not by its name.

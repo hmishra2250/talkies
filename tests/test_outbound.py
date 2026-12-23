@@ -731,16 +731,68 @@ def test_the_weeks_calls_are_recorded_with_each_meeting_given(tmp_path, monkeypa
     assert len(ledger.trips()) == 1  # no calls, nothing given
 
 
-def test_an_answer_the_user_speaks_to_an_assistant_is_a_reading() -> None:
-    # The tool that asks (ask_user_by_voice) gives the answer outside the markers, as "answer".
-    talkies = mcp.Server()
-    asked = {"question": "Ship today?", "status": "answered", "answer": "yes, after lunch"}
-    talkies._note_reading("ask_user_by_voice", "The user answered by voice: …", asked)
-    talkies._note_reading(
-        "ask_user_by_voice", "No answer.", {**asked, "status": "over", "answer": None}
-    )
+ASKED = _ask("ask_user_by_voice", question="Ship today?")
+
+
+def _answering(*states: dict[str, Any]) -> tuple[list[str], Any]:
+    """The daemon's side of a question (questions.py): what it was asked, and its answers."""
+
+    asked: list[str] = []
+    left = [{"state": "waiting"}, *states]
+
+    def request(payload: dict[str, Any]) -> dict[str, Any]:
+        asked.append(payload["command"])
+        return {"ok": True, "id": 1, "reason": None, "answer": None, **left.pop(0)}
+
+    return asked, request
+
+
+def _ask_by_voice(request: Any) -> dict[str, Any]:
+    # Not through run(): the end of its input is the client leaving, which withdraws a question.
+    talkies = mcp.Server(request=request, allow_asking=lambda: True)
+    talkies.dispatch("initialize", HELLO["params"])
+    return talkies.dispatch("tools/call", ASKED["params"])
+
+
+def test_an_answer_the_user_speaks_to_an_assistant_is_recorded(monkeypatch) -> None:
+    monkeypatch.setattr(mcp, "ASK_POLL_SECONDS", 0)
+    _asked, request = _answering({"state": "answered", "answer": "yes, after lunch"})
+    assert "yes, after lunch" in json.dumps(_ask_by_voice(request))
     (trip,) = ledger.trips()
-    assert (trip["what"], trip["words"], trip["times"]) == ("ask_user_by_voice", 3, 1)
+    assert (trip["who"], trip["what"], trip["words"]) == ("Claude Code", "ask_user_by_voice", 3)
+    assert b"lunch" not in ledger.path().read_bytes()
+    _asked, request = _answering({"state": "no_answer", "reason": "declined"})
+    _ask_by_voice(request)
+    assert len(ledger.trips()) == 1  # declined: nothing was given
+
+
+def test_no_question_is_shown_with_the_switch_on(monkeypatch) -> None:
+    monkeypatch.setattr(mcp, "ASK_POLL_SECONDS", 0)
+    listing = {"jsonrpc": "2.0", "id": 4, "method": "tools/list"}
+    never(False)
+    save_setting("behavior", "mcp_ask_by_voice", True)
+    assert "ask_user_by_voice" in json.dumps(run([listing]))
+    never()
+    asked, request = _answering({"state": "answered", "answer": "yes, after lunch"})
+    hello, tools, refused = run([HELLO, listing, ASKED], request=request)
+    assert "ask_user_by_voice" not in json.dumps([hello, tools])
+    text = refused["result"]["content"][0]["text"]
+    assert refused["result"]["isError"] and "“Never send anything”" in text
+    assert asked == []  # refused before the daemon hears of it
+
+
+def test_an_answer_isnt_given_when_the_switch_went_on_meanwhile(monkeypatch) -> None:
+    monkeypatch.setattr(mcp, "ASK_POLL_SECONDS", 0)
+    _asked, answer = _answering({"state": "answered", "answer": "yes, after lunch"})
+
+    def request(payload: dict[str, Any]) -> dict[str, Any]:
+        if payload["command"] == "voice_answer":
+            never()
+        return answer(payload)
+
+    reply = _ask_by_voice(request)
+    assert reply["isError"] and "lunch" not in json.dumps(reply)
+    assert [trip["state"] for trip in ledger.trips()] == ["blocked"]
 
 
 def test_two_readings_at_once_are_both_counted_on_one_row() -> None:
