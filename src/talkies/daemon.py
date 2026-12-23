@@ -191,6 +191,7 @@ from .project_terms import WrittenBefore
 from .project_words import ProjectWords
 from .recording import (
     MIC_SILENT,
+    MIC_STOPPED,
     SILENCE_CHECK_SECONDS,
     ActiveRecording,
     LastPaste,
@@ -3171,6 +3172,11 @@ class TalkiesService:
                 LOG.info("Not stopped at its limit: %s", _in_short(ended.get("error")))
             return
         warning = None
+        # Before it opened, hearing.py says so and looks for another.
+        opened = active.hearing is None or active.hearing.opened
+        refusal = getattr(self.recorder, "refusal", None)
+        if active.mode != "meeting" and opened and not refusal and self._microphone_stopped():
+            warning = MIC_STOPPED
         # A meeting writes nothing until the speaker capture runs too, so it gets longer.
         grace = SILENCE_CHECK_SECONDS * (2.4 if active.mode == "meeting" else 1.0)
         if elapsed >= grace:
@@ -3182,7 +3188,7 @@ class TalkiesService:
                 channels=channels,
             )
             stalled = written < (elapsed - grace + SILENCE_CHECK_SECONDS) * 0.4
-            if peak < SILENT_PEAK or stalled:
+            if warning is None and (peak < SILENT_PEAK or stalled):
                 warning = MIC_SILENT
             minute = int(elapsed // 60)
             if minute > active.progress_minute or (warning == MIC_SILENT) != (
@@ -3204,7 +3210,7 @@ class TalkiesService:
             if ending.get("input") != "microphone":
                 continue
             call_gone = any(other.get("input") == "call" for other in endings)
-            if refusal := getattr(self.recorder, "refusal", None):
+            if refusal:
                 # macOS asked as this recording began, and the answer was no.
                 active.silent_noticed = True
                 going_on = active.mode == "meeting" and not call_gone
@@ -3219,6 +3225,12 @@ class TalkiesService:
                     "Your microphone stopped",
                     f"Your microphone stopped at {_clock(ending.get('at'))}"
                     + ("." if call_gone else "; the call kept recording."),
+                    urgency="critical",
+                )
+            elif opened:
+                notify(
+                    "Your microphone stopped",
+                    "Talkies has what you said until then. Say the rest again.",
                     urgency="critical",
                 )
         if active.mode == "meeting":
@@ -3263,6 +3275,13 @@ class TalkiesService:
         if not isinstance(endings, list):
             return []
         return [dict(ending) for ending in list(endings) if isinstance(ending, dict)]
+
+    def _microphone_stopped(self) -> bool:
+        """Whether the microphone ended by itself, since the last pause if there was one."""
+
+        before = getattr(self.recorder, "_ended_before", 0)
+        endings = self._input_endings()[before:]
+        return any(ending.get("input") == "microphone" for ending in endings)
 
     def set_hands_free(self) -> dict[str, Any]:
         """The hold key was locked mid-recording: keep recording after it is released."""
@@ -3828,10 +3847,13 @@ class TalkiesService:
         result = edits.apply(spoken, current, previous)
         if result is None:
             return None
-        if heard[2].get("words_missing") or unheard.missing(path, heard[1], active.transcriber):
-            # Said after speech that gave no words: not known to be about the dictation before.
+        unsure = heard[2].get("words_missing") or active.cut_short
+        if unsure or unheard.missing(path, heard[1], active.transcriber):
+            # Said after speech that gave no words, or not to its end: not known to be about the
+            # dictation before.
             active.failure_stage = "no_output"
-            what = "Not edited: some speech gave no words"
+            why = "the microphone stopped" if active.cut_short else "some speech gave no words"
+            what = f"Not edited: {why}"
             return self._save_failed_recording(active, what, raw_text=heard[1], pill="Not edited")
         response: dict[str, Any] = {
             "ok": True,
@@ -5878,17 +5900,16 @@ class TalkiesService:
             )
             if paste:
                 self.store.set_delivery(transcript_id, "pasted")
-            if paste or not self.config.behavior.paste:
-                detail = "Replaced" if selection else "Typed"
-                self._say({"kind": "done", "message": "Done", "detail": detail})
-            else:
-                self._say(
-                    {"kind": "done", "message": "Copied", "detail": "Paste it where you want"}
-                )
+            did, detail = "Done", "Replaced" if selection else "Typed"
+            if not paste and self.config.behavior.paste:
+                did, detail = "Copied", "Paste it where you want"
                 notify(
                     "The result is on the clipboard",
                     "The selection changed while the model worked, so nothing was replaced",
                 )
+            if active.cut_short:  # the instruction, before its end
+                did, detail = finishing.WORDS_MISSING, detail if paste else "Copied"
+            self._say({"kind": "done", "message": did, "detail": detail})
         except InjectionError as exc:
             error = str(exc)
             notify("Couldn’t paste the result", error, urgency="critical")

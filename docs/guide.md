@@ -147,7 +147,9 @@ Return**.
 
 If the microphone delivers silence (muted, or the wrong input device) for 2.5 seconds, the pill
 says "Microphone is silent" and a notification says where to look; it clears as soon as sound
-arrives.
+arrives. If the microphone goes while you speak (a headset that drops), the pill says "Mic stopped".
+What was heard until then is pasted or saved, and the pill says **Words may be missing**, unless you
+had finished by then (it went less than half a second before the end).
 
 ### Dictating again at once
 

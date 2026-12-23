@@ -246,13 +246,16 @@ def finish(run: Finish, capture: Capture) -> Response:
         return edited  # it changed the dictation before, or was kept because it couldn't safely
     words = expand(run, edited, profile)
     words = add_details(run, capture, words)
-    if words.submit and words.text.strip() and words.metadata.get("words_missing"):
+    some_missing = run.active.cut_short or words.metadata.get("words_missing")
+    if words.submit and words.text.strip() and some_missing:
         # Never sent with some of it missing: the user reads it and presses Return themselves.
         words = replace(words, submit=False).noting(submitted=False, send_held=True)
     if not words.text.strip() and not cancelled:
         if words.submit:  # only "press enter"
             if part_unheard(run, capture, words):
-                why = "Return not pressed: some speech gave no words"
+                cut = run.active.cut_short
+                why = "the microphone stopped" if cut else "some speech gave no words"
+                why = f"Return not pressed: {why}"
                 return keep_for_retry(run, words, why, pill="Return not pressed")
             return press_return_only(run, capture, words)
         if _withdrawn(run, words, profile):  # "... never mind"
@@ -267,7 +270,9 @@ def finish(run: Finish, capture: Capture) -> Response:
                 what = NOTHING_HEARD
             elif words.metadata.get("speech_without_words"):
                 what = "Speech was heard, but no words came back"
-            if run.active.warning == MIC_SILENT:
+            if run.active.cut_short:
+                what += ". The microphone stopped"
+            elif run.active.warning == MIC_SILENT:
                 what += ". Check the microphone input"
         return keep_for_retry(run, words, what)
     rewrite = rewrite_for_app(run, words, profile)
@@ -616,7 +621,11 @@ def part_unheard(run: Finish, capture: Capture, words: Words) -> bool:
     recording holds more than the command, and doing it would throw that away."""
 
     known = bool(words.metadata.get("words_missing"))  # from the pieces, as it was spoken
-    return known or unheard.missing(capture.path, words.raw, run.active.transcriber)
+    return (
+        run.active.cut_short
+        or known
+        or unheard.missing(capture.path, words.raw, run.active.transcriber)
+    )
 
 
 def keep_for_retry(run: Finish, words: Words, message: str, *, pill: str | None = None) -> Response:
@@ -1189,6 +1198,8 @@ def announce(
             urgency="low",
         )
         label = "Note saved" if run.mode == "note" else "Meeting saved"
+        if run.active.cut_short:
+            label, count = WORDS_MISSING, label  # first: a detail goes when there is no room
         publish({"kind": "done", "message": label, "detail": count})
 
 
@@ -1249,7 +1260,7 @@ def _announce_dictation(
         # Said as an edit, but the text before can't be checked: pasted as said.
         fallback = f"Not edited: {refused[:1].lower()}{refused[1:]}"
     undo = {"action": "undo_paste"} if route.paste else {}
-    if words.metadata.get("words_missing"):
+    if run.active.cut_short or words.metadata.get("words_missing"):
         # Before a rewrite that didn't happen: History says that too, and there the words are all
         # there. It also offers to transcribe the recording again. That a message wasn't sent
         # comes before both; History says that it was held for the words.

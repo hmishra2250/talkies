@@ -6,8 +6,9 @@ length is compared with the clock at every stop, whichever recorder made it.
 
 The clock starts when the first audio is in the file, not when the key goes down: a microphone
 takes a moment to open, and a headset's seconds, which is no loss of this kind. Time paused
-doesn't count, nor time asleep (time.monotonic() stands still then). A recording whose microphone
-or call ended by itself is left alone: the user has been told of that already.
+doesn't count, nor time asleep (time.monotonic() stands still then). A meeting whose microphone or
+call ended by itself is left alone: the user has been told of that already. Any other recording ends
+where its microphone did (``active.cut_short``), and the pill says that words may be missing.
 """
 
 from __future__ import annotations
@@ -139,16 +140,19 @@ def missing(
     *,
     lost: float = 0.0,
     endings: list[dict[str, Any]] | None = None,
+    stopped: bool = False,
 ) -> dict[str, float] | None:
     """What History keeps of a recording that is short, or None when it isn't.
 
     ``lost``: seconds the recorder says it wrote silence for, sound it never got to write.
+    ``stopped``: its only microphone ended by itself. What is missing is then all at the end, and
+    worth saying however long the rest is.
     """
 
-    if expected is None or audio is None or endings:
+    if expected is None or audio is None or (endings and not stopped):
         return None
     short = max(0.0, expected - audio) + lost
-    if expected <= 0 or short <= max(SECONDS, SHARE * expected):
+    if expected <= 0 or short <= (SECONDS if stopped else max(SECONDS, SHARE * expected)):
         return None
     return {
         "recorded_seconds": round(expected, 2),
@@ -180,14 +184,16 @@ def check(
     notify: Callable[..., Any] | None,
 ) -> dict[str, float] | None:
     """Look at a recording that was just stopped. Each that is short is logged, and returned for
-    its row in History; the user is told of the first since Talkies started, with ``notify``."""
+    its row in History; the user is told of the first since Talkies started, with ``notify``. Of a
+    microphone that stopped the pill tells, each time."""
 
     if active.clock is None:
         return None
     lost = getattr(service.recorder, "lost_seconds", 0.0)
     if audio is not None:
         audio -= active.pauses.joins  # silence between two parts would hide as much loss
-    short = missing(active.clock.seconds, audio, lost=lost, endings=endings)
+    stopped = active.mode != "meeting" and any(e.get("input") == "microphone" for e in endings)
+    short = missing(active.clock.seconds, audio, lost=lost, endings=endings, stopped=stopped)
     if short is None:
         return None
     LOG.warning(
@@ -199,7 +205,8 @@ def check(
         short["missing_seconds"],
         short["missing_percent"],
     )
-    if notify is not None and not service.shortfall_told:
+    active.cut_short = stopped
+    if notify is not None and not stopped and not service.shortfall_told:
         service.shortfall_told = True
         on_ffmpeg = IS_MACOS and type(service.recorder).__name__ == "AudioRecorder"
         notify(*words(short, ffmpeg_on_mac=on_ffmpeg))
