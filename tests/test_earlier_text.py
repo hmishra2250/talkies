@@ -195,16 +195,26 @@ def test_an_item_with_damaged_metadata_is_still_listed() -> None:
         assert _normalise_transcript(row)["shown"] == earlier_text.shown(row)
 
 
-def test_the_earlier_text_goes_to_no_one(talkies, one, monkeypatch) -> None:
+def test_the_earlier_text_goes_to_no_one(talkies, one) -> None:
     """The window hears that there is one; an assistant hears nothing of it."""
 
     from test_mcp import call
 
     from talkies.dashboard import _normalise_transcript
 
+    def found(word: str) -> list[int]:
+        result = call("search_transcripts", {"query": word}, store=talkies.store)
+        assert result["isError"] is False
+        return [item["id"] for item in result["structuredContent"]["items"]]
+
+    assert found("first") == [one] and found("second") == []
     again(talkies, one, "Second text.")
     item = _normalise_transcript(talkies.store.get(one))
     assert item["metadata"]["before"] == {"newer": False, "corrected": False, "mode": None}
     assert "First text" not in json.dumps(item)
     read = json.dumps(call("get_transcript", {"id": one}, store=talkies.store))
     assert "Second text." in read and "first text" not in read.casefold()
+    # Nor by searching for a word that only the text not shown has, whichever that is.
+    assert found("first") == [] and found("second") == [one]
+    put_back(talkies, one)
+    assert found("first") == [one] and found("second") == []

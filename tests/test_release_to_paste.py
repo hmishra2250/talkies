@@ -116,7 +116,10 @@ def test_the_daemon_still_logs_what_is_read_from_it(tmp_path, monkeypatch, caplo
     found = bench.from_log(caplog.text)
     assert found["wall"] is not None and found["audio"] == pytest.approx(2.5, abs=0.01)
     assert found["quiet"] == pytest.approx(0.5, abs=0.02)
-    assert bench.LET_GO in Path(daemon.__file__).read_text(encoding="utf-8")
+    said = "Released the %s speech model's memory"
+    source = Path(daemon.__file__).read_text(encoding="utf-8")
+    assert said in source and '_close_apart(old, "idle")' in source
+    assert said % "idle" == bench.LET_GO
 
 
 def test_audio_lost_shows_beside_the_time() -> None:

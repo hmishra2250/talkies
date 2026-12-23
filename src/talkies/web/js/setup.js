@@ -506,7 +506,7 @@ function tryState(trial) {
     const heard = diff?.changed
       ? `<p class="heard">You said: ${diff.html}</p><p class="p dim">Talkies tidies as it writes. What it changed is always in History.</p>`
       : `<p class="heard">That’s what Talkies heard, word for word.</p>`;
-    const hand = trial.byHand ? '<p class="p dim">Pasting is turned off in Settings, so your words are on the clipboard. This page put them in the box for you.</p>' : "";
+    const hand = trial.byHand ? `<p class="p dim">Pasting is turned off in ${pageLabel("settings")}, so your words are on the clipboard. This page put them in the box for you.</p>` : "";
     return `${heard}${hand}<div class="acts">${again}</div>`;
   }
   return "";
