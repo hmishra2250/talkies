@@ -152,7 +152,7 @@ function detailCard(item) {
       <p class="why">${item.audio_path ? "The recording is saved. You can listen now or retry transcription later." : "No recording is available to retry."}</p>
       ${recoveryDetails(item)}
       ${item.text ? `<div class="sect">Partial transcript</div><div class="txt">${esc(item.text)}</div><p class="why">This transcript may be incomplete.</p>` : ""}
-      ${inputsEnded(item)}${discarded}${player(item)}
+      ${inputsEnded(item)}${audioMissing(item)}${discarded}${player(item)}
       <div class="acts" style="margin-top:16px">${item.audio_path ? `<button type="button" class="btn pri" data-action="retry"${busy ? " disabled" : ""}>${busy ? "Transcribing…" : "Retry transcription"}</button>` : ""}${statusButton(item)}</div>${folderRow([item.id], item.folder_id)}</div>`;
   }
   // Imported dictations: the other app's own formatting, not Talkies' dictionary, made the changes.
@@ -194,7 +194,7 @@ function detailCard(item) {
       ? '<button type="button" role="menuitem" data-action="restore">Restore</button><button type="button" role="menuitem" class="del" data-action="delete-ask">Delete permanently…</button>'
       : '<button type="button" role="menuitem" class="del" data-action="discard">Discard</button>',
   ].join("");
-  return `<div class="det">${head}${summary}${long && summary ? '<div class="sect">Transcript</div>' : ""}${text}${inputsEnded(item)}${discarded}${note}${shadowCard(item)}${learnedCard(item)}
+  return `<div class="det">${head}${summary}${long && summary ? '<div class="sect">Transcript</div>' : ""}${text}${inputsEnded(item)}${audioMissing(item)}${discarded}${note}${shadowCard(item)}${learnedCard(item)}
     ${long ? `<div class="acts" style="margin:0 0 4px">${privateSwitch(Boolean(item.metadata?.private), item.id)}<span class="note" style="margin:0">${item.metadata?.private ? "Kept away from AI assistants" : "Can be shared with AI assistants"}</span></div>` : ""}
     ${long && (!item.metadata?.private || localNotes()) ? writeUpRow(item.id, { privateOnly: Boolean(item.metadata?.private) }) : ""}
     ${long ? sendRow(item) : ""}
@@ -221,6 +221,13 @@ function inputsEnded(item) {
     }
     return `<p class="why">Your microphone stopped${esc(when)}${meeting && !gone.has("call") ? "; the call kept recording." : "."}</p>`;
   }).join("");
+}
+
+// Sound that never reached the file (shortfall.py): the words are those of the rest.
+function audioMissing(item) {
+  const m = item.metadata?.audio_missing;
+  if (!m || !(m.missing_seconds > 0)) return "";
+  return `<p class="why">About ${esc(fmtSeconds(m.missing_seconds))} of this recording’s ${esc(fmtSeconds(m.recorded_seconds))} was never captured, so some words may be missing.</p>`;
 }
 
 // A dictation the local model rewrote for its app (not one pasted as spoken, or put back).

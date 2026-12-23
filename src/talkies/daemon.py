@@ -45,6 +45,7 @@ from . import (
     nano,
     notefile,
     shadow,
+    shortfall,
     speech_model,
     systap,
     wayland,
@@ -155,6 +156,7 @@ from .recording_health import inspect_audio
 from .store import (
     EMPTY_WAV_BYTES,
     TranscriptStore,
+    _wav_seconds,
     is_private,
     meeting_title,
     recording_sidecar,
@@ -239,6 +241,7 @@ PARTIAL_WRITE_UP = (
 KEPT_ON_RETRY = (
     "notes",
     "inputs_ended",  # how it was recorded, which a new transcription doesn't change
+    "audio_missing",
     "title",
     "sends",
     "summary",
@@ -754,6 +757,7 @@ class TalkiesService:
         self.config = config or load_config()
         self.recorder = make_recorder(self.config.audio)
         self._recorder_for = self.config.audio.recorder  # Settings' choice it was made for
+        self.shortfall_told = False  # said once until Talkies restarts (finishing.stop_capture)
         # The model "auto" resolved to when the transcriber was made (before any fallback to
         # Whisper on loading), so a better one arriving on disk is noticed once.
         self._resolved_model = resolve_model(self.config.transcription)
@@ -1362,6 +1366,12 @@ class TalkiesService:
             if not self._microphone_gone(microphone):
                 raise
             self._record_with_default_microphone(destination, mode, microphone)
+        clock = shortfall.CaptureClock(
+            destination,
+            sample_rate=self.config.audio.sample_rate,
+            channels=2 if mode == "meeting" else self.config.audio.channels,
+        )
+        clock.start()
         if mode == "meeting" and getattr(self.recorder, "system_source", None) == "tap":
             self._check_system_audio_permission()
         live = None
@@ -1440,6 +1450,7 @@ class TalkiesService:
             transform=held,
             sample_rate=self.config.audio.sample_rate,
             channels=self.config.audio.channels,
+            clock=clock,
             # A meeting keeps the model it started with, dictation's too (a download may replace
             # that one meanwhile); a dictation or note reads dictation's again at the stop.
             transcriber=engine if pinned else None,
@@ -4225,8 +4236,14 @@ class TalkiesService:
         if self.config.behavior.sound_cues:
             self.speakers.play("stop")
         clock = time.perf_counter()
+        if active.clock is not None:
+            active.clock.stop()
         try:
             path = self.recorder.stop()
+            endings = self._input_endings()
+            shortfall.check(
+                self, active, _wav_seconds(path), endings, None if cancelled else notify
+            )
         finally:
             if active.live is not None:
                 active.live.cancel()

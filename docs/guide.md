@@ -79,6 +79,11 @@ system default replaced by another, the computer waking up) is opened again by i
 silence in place of the moment between. A microphone chosen by name that is unplugged for more
 than two seconds ends its recording, as before.
 
+At every stop Talkies compares the length of the audio with the time it recorded. If more than 2%
+and half a second are missing, the log and the recording in History say how much, and a
+notification says so the first time. Time paused, the moment a microphone takes to open and a
+microphone that was unplugged don't count.
+
 ### Spoken commands
 
 - Say "new line" or "new paragraph" to control layout, and punctuation by name where you want it:
