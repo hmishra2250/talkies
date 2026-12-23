@@ -41,7 +41,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import IO, Any
 
-from . import apart, notefile, outbound, outcomes, pauses, questions
+from . import apart, meeting_recall, notefile, outbound, outcomes, pauses, questions
 from .companion import MAX_CONTEXT_CHARS, PRESETS
 from .config import load_config, state_dir
 from .fold import fold, fold_find
@@ -252,6 +252,18 @@ _WHICH_MEETINGS: dict[str, Any] = {
     "additionalProperties": False,
 }
 
+_WHICH_ACTIONS: dict[str, Any] = {
+    **_WHICH_MEETINGS,
+    "properties": {
+        "mine": {
+            "type": "boolean",
+            "default": False,
+            "description": "Only the user's own: what they promised or have to do",
+        },
+        **_WHICH_MEETINGS["properties"],
+    },
+}
+
 TOOLS: list[dict[str, Any]] = [
     {
         "name": "live_meeting",
@@ -442,12 +454,12 @@ TOOLS: list[dict[str, Any]] = [
         "title": "Action items across meetings",
         "description": (
             "What is still to do from recent meetings, newest first, with the owner if one was "
-            "written down (You is the user), and the time, speaker and quote. For one subject or "
-            "person pass about. From write-ups (ticked items left "
-            "out); without one, the lines where someone took something on or was asked to, "
+            "written down (You is the user), and the time, speaker and quote. For what the user "
+            "promised pass mine; for one subject or person, about. From write-ups (ticked items "
+            "left out); without one, the lines where someone took something on or was asked to, "
             "labelled unconfirmed."
         ),
-        "inputSchema": _WHICH_MEETINGS,
+        "inputSchema": _WHICH_ACTIONS,
         "annotations": {"title": "Action items across meetings", **READ_ONLY},
     },
 ]
@@ -1273,6 +1285,8 @@ class Server:
             raise ToolError("about must be a few words")
         about = " ".join(about.split()).strip(QUOTES).strip() if about else ""
         days = None if about and arguments.get("days") is None else _days(arguments)
+        mine = kind == outcomes.ACTIONS and _flag(arguments, "mine", default=False)
+        what = f"{what} of the user's" if mine else what
         store = self._history()
         folder = self._folder(store, arguments) if store else None
         subject = apart.Subject.in_history(store, about, folder=folder) if about and store else None
@@ -1286,6 +1300,7 @@ class Server:
         else:
             rows = self._recent(store, days, folder) if store else []
             span = f"the last {_plural(days, 'day')}"
+        names = meeting_recall.your_names(map(outcomes.load_metadata, rows)) if mine else set()
         meetings: list[dict[str, Any]] = []
         blocks: list[str] = []
         without: list[int] = []
@@ -1293,6 +1308,10 @@ class Server:
         cut = 0
         for row in rows:
             found = _found(row, kind)
+            if mine:
+                others = meeting_recall.people(outcomes.load_metadata(row))
+                found.items = [item for item in found.items if _is_yours(item, names, others)]
+                found.left_out = 0  # of anybody's
             if subject:
                 title = meeting_title(row)
                 found.items = [item for item in found.items if _is_about(item, subject, title)]
@@ -2060,6 +2079,16 @@ def _found(row: dict[str, Any], kind: str) -> outcomes.Outcomes:
     found = outcomes.find(row, metadata, _named_voices(metadata.get("voices"), True), kind)
     found.items = [item for item in found.items if not item.done]
     return found
+
+
+def _is_yours(item: outcomes.Item, names: set[str], others: set[str]) -> bool:
+    """Whether an action item is the user's: as Home tells (meeting_recall.py), or, without a
+    write-up, something they took on themselves."""
+
+    if not item.text:
+        return item.heard == "taken on" and bool(item.line and item.line.speaker == "You")
+    text = f"{item.owner}: {item.text}" if item.owner else item.text
+    return meeting_recall.whose(text, names, others) == meeting_recall.YOU
 
 
 def _is_about(item: outcomes.Item, subject: apart.Subject, title: str) -> bool:

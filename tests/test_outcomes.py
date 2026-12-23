@@ -313,7 +313,7 @@ def test_private_and_discarded_meetings_are_left_out_everywhere(store: Transcrip
 
 def decided(result: dict[str, Any]) -> list[str]:
     meetings = result["structuredContent"]["meetings"]
-    return [item["text"] for meeting in meetings for item in meeting["items"]]
+    return [item.get("text", "") for meeting in meetings for item in meeting["items"]]
 
 
 def about(store: TranscriptStore, words: str, **arguments: Any) -> dict[str, Any]:
@@ -369,6 +369,22 @@ def test_action_items_about_a_person(store: TranscriptStore) -> None:
     save(store, [(3, "you", "Bye.")], summary=todo, title="Weekly", days_ago=40)
     result = call(store, "get_action_items", {"about": "Priya"})
     assert decided(result) == ["write the streaming reader, by this week", "send Priya the deck"]
+
+
+def test_only_the_users_own_action_items(store: TranscriptStore) -> None:
+    calendar = {"title": "Weekly", "you": "Ana Lopez", "attendees": []}
+    todo = "**Action items**\n- [ ] You: book a room\n- [ ] Priya: call\n- [ ] Ana: write it up\n"
+    written = save(store, [(3, "you", "Bye.")], summary=todo, calendar=calendar, days_ago=2)
+    said = [(5, "you", "I'll send the deck."), (9, "them-1", "I'll write the reader.")]
+    heard = save(store, said, days_ago=1)
+    mine = call(store, "get_action_items", {"mine": True})
+    assert decided(mine)[1:] == ["book a room", "write it up"]
+    first, second = mine["structuredContent"]["meetings"]
+    assert (first["id"], second["id"]) == (heard, written)
+    assert [item["quote"] for item in first["items"]] == ["I'll send the deck."]
+    assert "Open action items of the user's from the last 7 days" in text_of(mine)
+    everybody = call(store, "get_action_items")["structuredContent"]["meetings"]
+    assert [len(meeting["items"]) for meeting in everybody] == [2, 3]
 
 
 def test_only_the_newest_meetings_with_the_words_are_read_and_it_says_so(
