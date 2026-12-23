@@ -803,10 +803,13 @@ out, it finds only names it knows the spelling of, and ticks fewer forms.
 **Copy** puts saved text on the clipboard; paste it into the desired application. **Discard**
 keeps an item in History, marked discarded, but it no longer counts in your stats (Home and
 Insights), and Ask about your meetings, MCP and the dictionary's counts leave it out; its files
-stay. **Restore** undoes that. A discarded item also has **Delete permanently…** (in its **More**
-menu): after you confirm, it removes the item from History together with its recording, the
-sidecar beside it, its Markdown note, its voice samples and anything else Talkies keeps with it
-under the same name. That can't be undone. A file another History item also names is kept.
+stay. A discarded meeting isn't handed to Claude Code, Codex or another assistant either, nor sent
+to other tools after its write-up, even when you discard it while that is about to happen: a model
+on this computer can still write it up, and you can send it yourself. **Restore** undoes that. A
+discarded item also has **Delete permanently…** (in its **More** menu): after you confirm, it
+removes the item from History together with its recording, the sidecar beside it, its Markdown
+note, its voice samples and anything else Talkies keeps with it under the same name. That can't be
+undone. A file another History item also names is kept.
 
 ## Screen context
 
