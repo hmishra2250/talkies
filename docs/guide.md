@@ -113,6 +113,47 @@ A cased name ends at a pause, at a small word ("to", "in"), at a verb, or where 
 case". Talked about, these words stay words ("we argued about camel case", "a slash in the
 budget"), and "literal" before one keeps it: "literal dash".
 
+### Names from your projects
+
+When you dictate into a terminal or editor that works in a git repository, Talkies can spell names
+as that project does: "auth provider dot tsx" is written `AuthProvider.tsx`, "the user profile
+component" `UserProfile`, "the checkout redirect branch" `fix/checkout-redirect`, if they exist
+there.
+
+It asks first. The first time you dictate in a project, the Dictionary page asks once whether to
+use names from the folder it is in ("Use names from ~/Dev?"); you can allow the folder, that
+project only, or neither. Until then nothing in it is read. What an allowed folder gives is the
+names git tracks: files, folders, branches, and the packages listed in `package.json`,
+`pyproject.toml`, `Cargo.toml` or `requirements.txt`. **Those, and names inside the code**, chosen
+for a folder on the same page, is a second step: Talkies then opens the source files too, for the
+names of functions, classes and variables. Ignored files, links, `.env` and files that look as if
+they hold a secret are never opened. The names stay on this computer, one private file for each
+project, until you press **Delete them** or take the folder back.
+
+A phrase becomes a name only when it was clearly said as one (its ending, or a word such as
+"file", "component" or "function" beside it, or letters that make no English) and the project
+spells it one way only. "Update the user profile" stays English. History lists each name written
+under the dictation, with **Don't do this**: those words are then left as you say them, everywhere,
+until you remove that line on the Dictionary page.
+
+Talkies finds the folder from the program running in the terminal's front tab (or tmux's active
+pane), or from the title of the editor's window. Over ssh or in a container there are no names. On
+a Mac, a project in Documents, Desktop, Downloads or on another disk makes macOS ask too, once,
+when you allow it. **Writes files as @ mentions** (`behavior.file_mentions`; off by default) turns
+"look at file auth provider" into `look at @src/AuthProvider.tsx`, which coding agents open.
+
+In `config.toml` the folders are in `[project_folders]` and the words left alone in
+`[project_words_off]`:
+
+```toml
+[project_folders]
+"~/Dev" = "names"          # or "code": names inside the source files too
+"~/Dev/client" = "never"   # the deepest folder decides
+
+[project_words_off]
+"user profile" = "UserProfile"
+```
+
 ### Spoken edits
 
 Turn on "Edits your last dictation" in Settings (`behavior.spoken_edits`; off by default, see
@@ -483,7 +524,8 @@ current target.
 Corrections are made in the window: select a history item, choose **Fix a Word**, and save. When
 you fixed a name or term that sounds like what was heard ("Kriya" to Priya, "use effect" to
 useEffect, "github" to GitHub), Talkies offers to add it to the dictionary, so it comes out right
-next time. Nothing is added without a click. Everyday words ("their" to "they're"), days and
+next time. A term typed in lowercase counts when it is no English word ("radish" to redis). Nothing
+is added without a click. Everyday words ("their" to "they're"), days and
 dates, numbers, case and punctuation, rewrites, and words the dictionary already fixes are not
 suggested: run over 883 of Wispr Flow's own style edits it suggested one entry, and over the
 benchmark's misheard terms it suggested only the right words.
@@ -502,16 +544,18 @@ Talkies says which file still has it.
 
 Most fixes are made where the dictation landed, not in History. With **Learns from your fixes**
 (Settings › While you dictate, `behavior.learn_from_edits`, on by default) Talkies reads the field
-it pasted into once more a few seconds after the paste, and again when you move to another field
-or app (or the next dictation starts, or after a minute). It finds the dictation between the text
-that was around it, compares the two the same way, and offers what you fixed: a notification
+it pasted into again each second, until the dictation is gone from it (you sent the message),
+you move to another field or app, the next dictation starts, or a minute has passed. It finds the
+dictation between the text that was around it, also in the box a coding agent draws in a terminal,
+compares the two the same way, and offers what you fixed: a notification
 that names no word ("Add a word to your dictionary?"), and **Add** or **Not now** on the
 Dictionary page and on that item in History. Turning the switch off, or starting another
 recording, ends the watch at once. Only the
 dictation is compared; the rest of the field is read to find it and never kept, logged or sent,
 and neither is your edited text. Password fields are never read. A dictation you sent with
 "press enter" isn't watched. It reads the same field the same way as spelling names on screen
-does, twice per dictation, which is why it is on by default. On a Mac it needs Accessibility (as
+does, which is why it is on by default. The log says how each watch ended and why a change was not
+offered, never the words. On a Mac it needs Accessibility (as
 pasting does); on Linux, AT-SPI (see [Screen context](#screen-context)). Suggestions wait in
 memory until answered and are gone after a restart.
 
@@ -1143,6 +1187,7 @@ Useful defaults:
 | `behavior.spoken_commands` | `true` | "Comma", "full stop", "question mark" and "new line" are written as marks (not in meetings) |
 | `behavior.spoken_code` | `false` | "Snake case user id", "dash dash force" and "src slash index dot ts" are written as `user_id`, `--force` and `src/index.ts` in dictations ([Spoken code](#spoken-code)). The Exact cleanup always does |
 | `behavior.spoken_numbers` | `true` | "Port eighty eighty" is written as port 8080 in dictations: versions, ports, line and issue numbers, model names and sizes ([Spoken code](#spoken-code)) |
+| `behavior.file_mentions` | `false` | "At file auth provider" is written as `@src/AuthProvider.tsx`, in projects whose names may be read ([Names from your projects](#names-from-your-projects)) |
 | `behavior.restore_clipboard`, `behavior.clipboard_restore_delay_ms` | `true`, `350` | Puts back what was on the clipboard after pasting, after this many milliseconds: every format it held (text with its formatting, an image, files), and not if you copied something else meanwhile. On Linux under Xorg, several formats at once need GTK 4 for the system Python (python3-gi, as Ubuntu has); without it the text alone goes back |
 | `behavior.keep_dictation_audio` | `true` | Keeps dictation audio for correction, replay, and benchmarks |
 | `behavior.dictation_audio_retention_days` | `14` | Prunes retained dictation audio after 14 days (not a failed or untranscribed one's) |
@@ -1239,6 +1284,7 @@ Whisper `small.en`. Set `transcription.model = "whisper:small.en"` to use Whispe
 | Qwen3-ASR's runtime (when you download it) | `~/.local/share/talkies/runtimes/qwen3-asr/` |
 | Calendar address copy (when you use one) | `~/.local/state/talkies/calendar/` |
 | Meeting chats; the empty folder each chat's CLI runs in | `~/.local/state/talkies/chats/`; `~/.local/state/talkies/chat-sessions/` |
+| Names from the projects you allow (0600); the folders asked about | `~/.local/state/talkies/projects/`; `~/.local/state/talkies/project-folders.json` |
 | Where you dragged the pill, per screen | `~/.local/state/talkies/pill-position` |
 | Logs (macOS) | `~/Library/Logs/talkies/` |
 

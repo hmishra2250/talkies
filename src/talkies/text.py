@@ -4,6 +4,7 @@ import re
 import unicodedata
 from collections import Counter
 from collections.abc import Iterable
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -822,31 +823,31 @@ def apply_vocabulary(text: str, vocabulary: list[str] | set[str]) -> str:
     texts in place of 5.
     """
 
-    from difflib import SequenceMatcher
-
-    words = sorted(
-        {word.strip() for word in vocabulary if len(_squash(word)) >= 2},
-        key=lambda word: -len(word),
-    )
-    if not words or not text:
+    if not text:
         return text
-    squashed = {_squash(word): word for word in words}
+    squashed, names = _prepared(tuple(vocabulary))
+    if not squashed:
+        return text
     tokens = list(_VOCABULARY_TOKEN.finditer(text))
+    letters = [_squash(token.group()) for token in tokens]
+    # Only words joined by one space or hyphen are read together: never across punctuation.
+    joined = [
+        b.start() - a.end() == 1 and text[a.end()] in " -"
+        for a, b in zip(tokens, tokens[1:], strict=False)
+    ]
     out: list[str] = []
     position = 0
     index = 0
     while index < len(tokens):
         replaced = False
         for size in (3, 2, 1):
+            if index + size > len(tokens) or not all(joined[index : index + size - 1]):
+                continue
+            target = squashed.get("".join(letters[index : index + size]))
+            if target is None and size > 1:
+                continue
             group = tokens[index : index + size]
-            if len(group) < size:
-                continue
-            # Only words joined by spaces or hyphens: never across punctuation.
-            gaps = [text[a.end() : b.start()] for a, b in zip(group, group[1:], strict=False)]
-            if any(not re.fullmatch(r"[ -]", gap) for gap in gaps):
-                continue
             heard = text[group[0].start() : group[-1].end()]
-            target = squashed.get(_squash(heard))
             # Case alone is left as heard when it's all lowercase: in a terminal "kubectl" or
             # "typescript" may be a command, and capitalising it would break the command.
             if target is not None and heard.casefold() == target.casefold() and heard.islower():
@@ -859,7 +860,7 @@ def apply_vocabulary(text: str, vocabulary: list[str] | set[str]) -> str:
             ):
                 target = None
             if target is None and size == 1:
-                target = _near_name(text, group[0], words, SequenceMatcher)
+                target = _near_name(text, group[0], names)
             if target is not None and heard != target:
                 out.append(text[position : group[0].start()] + target)
                 position = group[-1].end()
@@ -869,6 +870,62 @@ def apply_vocabulary(text: str, vocabulary: list[str] | set[str]) -> str:
         if not replaced:
             index += 1
     return "".join(out) + text[position:]
+
+
+# A name of the dictionary: as written, without case, and its letters as bits.
+_Known = tuple[str, str, int]
+
+
+@lru_cache(maxsize=4)
+def _prepared(vocabulary: tuple[str, ...]) -> tuple[dict[str, str], dict[int, list[_Known]]]:
+    """The dictionary ready to be looked up, once for each version of it: an imported one can
+    hold thousands of words. The words by their letters alone, and the names by their length."""
+
+    words = sorted(
+        {word.strip() for word in vocabulary if len(_squash(word)) >= 2},
+        key=lambda word: (-len(word), word),
+    )
+    names: dict[int, list[_Known]] = {}
+    for word in words:
+        # Names only: acronyms like API match only exactly ("April" is not "API").
+        if word[:1].isupper() and not word.isupper() and word.isalpha():
+            folded = word.casefold()
+            names.setdefault(len(word), []).append((word, folded, _letters(folded)))
+    return {_squash(word): word for word in words}, names
+
+
+def _letters(word: str) -> int:
+    """Which letters a word has, as bits. Two letters may share one, which only makes words
+    look more alike than they are."""
+
+    mask = 0
+    for letter in word:
+        mask |= 1 << (ord(letter) & 63)
+    return mask
+
+
+def _replace_words(text: str, replacements: dict[str, str]) -> str:
+    """The dictionary's phrases replaced, in its order, whole words in any case."""
+
+    def special(value: str) -> bool:  # the two letters that re and casefold pair differently
+        return "ı" in value or "İ" in value
+
+    folded, odd = text.casefold(), special(text)
+    for source, target in replacements.items():
+        # Looked for first: a pattern for each of thousands of phrases would take a tenth of a
+        # second for every dictation.
+        if not (odd or special(source) or source.casefold() in folded):
+            continue
+        replaced = re.sub(
+            _whole_word(source),
+            lambda _, replacement=target: replacement,
+            text,
+            flags=re.IGNORECASE,
+        )
+        if replaced != text:
+            text = replaced
+            folded, odd = text.casefold(), special(text)
+    return text
 
 
 def vocabulary_terms(initial_prompt: str, replacements: dict[str, str]) -> list[str]:
@@ -917,21 +974,29 @@ def _in_longer_name(text: str, token: re.Match[str]) -> bool:
     return after is not None and name(after.group(1))
 
 
-def _near_name(text: str, token: re.Match[str], words: list[str], matcher: Any) -> str | None:
+def _near_name(text: str, token: re.Match[str], names: dict[int, list[_Known]]) -> str | None:
+    from difflib import SequenceMatcher
+
     heard = token.group()
     starts_sentence = _starts_sentence(text, token.start())
     if starts_sentence or not heard[:1].isupper() or len(heard) < 5 or not heard.isalpha():
         return None
     best, score = None, 0.0
-    for word in words:
-        # Names only (acronyms like API match only exactly: "April" is not "API"), and about
-        # the same length ("Graph" is not "GraphQL").
-        name = word[:1].isupper() and not word.isupper() and word.isalpha()
-        if not name or abs(len(word) - len(heard)) > 1:
-            continue
-        ratio = matcher(None, heard.casefold(), word.casefold()).ratio()
-        if ratio > score:
-            best, score = word, ratio
+    folded = heard.casefold()
+    mine = _letters(folded)
+    # Of about the same length ("Graph" is not "GraphQL"), the longest first.
+    for length in (len(heard) + 1, len(heard), len(heard) - 1):
+        for word, known, theirs in names.get(length, ()):
+            # 0.8 alike is 0.4 of the letters of both, so a few that the other lacks rule it out.
+            most = min(
+                len(folded) - (mine & ~theirs).bit_count(),
+                len(known) - (theirs & ~mine).bit_count(),
+            )
+            if most < 0.4 * (len(folded) + len(known)) - 1e-9:
+                continue
+            ratio = SequenceMatcher(None, folded, known).ratio()
+            if ratio > score:
+                best, score = word, ratio
     # 0.8 keeps "Jithub" -> GitHub and "Kriya" -> Priya; over 2,400 real dictations, 0.7 also
     # turned "Mishra" into "Aisha" and "Huyen" into "Nguyen".
     if score < 0.8 or known_word(heard) or _in_longer_name(text, token):
@@ -1508,13 +1573,8 @@ def normalize_text(
     value = release(value)
     if lists:
         value = "\n".join(format_lists(line) for line in value.split("\n"))
-    for source, target in (replacements or {}).items():
-        value = re.sub(
-            _whole_word(source),
-            lambda _, replacement=target: replacement,
-            value,
-            flags=re.IGNORECASE,
-        )
+    if replacements:
+        value = _replace_words(value, replacements)
     value = re.sub(r" *\n *", "\n", value)
     value = re.sub(r"\n{3,}", "\n\n", value)
     value = value.strip()
