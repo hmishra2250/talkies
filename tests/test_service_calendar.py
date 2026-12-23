@@ -407,8 +407,9 @@ def test_calendar_mode_records_calendar_meetings_and_offers_other_calls(
     instance.check_meetings()
     instance.check_meetings()
     assert instance.active is None
+    wait_for(lambda: instance.store.search(mode="meeting"))  # saved in its turn, a moment later
     saved = instance.store.search(mode="meeting")
-    assert saved and json.loads(saved[0]["metadata_json"])["calendar"]["title"] == "Launch sync"
+    assert json.loads(saved[0]["metadata_json"])["calendar"]["title"] == "Launch sync"
     # A personal call: not in the calendar, so only offered.
     call.signal = WHATSAPP
     instance.check_meetings()
