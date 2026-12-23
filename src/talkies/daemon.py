@@ -108,6 +108,7 @@ from .config import (
     save_replacements,
     save_setting,
     save_snippets,
+    save_styles,
     save_transforms,
     section_of,
     secure_user_dirs,
@@ -117,7 +118,8 @@ from .config import (
 )
 from .dashboard import DashboardHandle, start_dashboard
 from .dictionary_offers import DictionaryOffers
-from .edit_guard import KEPT, UNCHECKED, Verdict, contract_for, judge
+from .edit_contract import contract_for
+from .edit_guard import KEPT, UNCHECKED, Verdict, judge
 from .engine_process import make_transcriber
 from .finishing import app_label, words_label
 from .hotkeys import HotkeyListener, XInputHotkeyListener
@@ -170,6 +172,7 @@ from .overlay import (
 )
 from .platform import IS_MACOS
 from .project_folder import FrontProject
+from .project_terms import WrittenBefore
 from .project_words import ProjectWords
 from .recording import (
     MIC_SILENT,
@@ -3468,6 +3471,8 @@ class TalkiesService:
         elif profile.rewrite is not None:
             app, (label, saved) = app_name or "", profile.rewrite
             extra = {"kind": "mode", "name": label}
+            if profile.writes:
+                extra["writes"] = profile.writes
             if len(saved) > modes.MAX_INSTRUCTION_CHARS:  # config.toml's: whole, or not at all
                 record = {"app": app, "instruction": saved, "original": text, **extra}
                 reason = modes.TOO_LONG
@@ -3522,6 +3527,7 @@ class TalkiesService:
                 system=EDIT_SYSTEM if explicit else TRANSFORM_SYSTEM,
                 record=extra,
                 guard=behavior.check_edits,
+                writes=str(extra.get("writes") or ""),
             )
         if result.fallback:
             why = result.metadata.get("error") or result.fallback
@@ -3733,11 +3739,16 @@ class TalkiesService:
             kind = record.get("kind")
             held = own = None
             if kind == "mode":
-                # The mode's instruction as it is now, or as it was if it has none any more.
+                # The mode's instruction as it is now, or as it was if it has none any more, and
+                # what that writes with it, so the answer is checked the same way.
                 name = str(record.get("name") or "")
                 now = modes.find(name, self.modes.all())
-                match = (name, (now and now.instruction) or str(record.get("instruction") or ""))
-                own = CleanupProfile(rewrite=match)
+                if now and now.instruction:
+                    match, writes = (name, now.instruction), now.writes
+                else:
+                    match = (name, str(record.get("instruction") or ""))
+                    writes = str(record.get("writes") or "")
+                own = CleanupProfile(rewrite=match, writes=writes)
             elif kind == "transform":
                 # The transform as it is now, or as it was if it has since been removed.
                 held = find_transform(str(record.get("name") or ""), self.config.named_transforms)
@@ -3945,12 +3956,11 @@ class TalkiesService:
             )
             self._say({"kind": "error", "message": "Selection too long", "detail": "Select less"})
             return {"ok": False, "error": message}
+        answers = self._asks_for_an_answer(instruction)
         try:
             result, who = self._edit_text(
                 EDIT_SYSTEM,
-                command_prompt(
-                    instruction, selection, answers=self._asks_for_an_answer(instruction)
-                ),
+                command_prompt(instruction, selection, answers=answers),
                 label=name,
                 started_at=started_at,
                 edit=edit,
@@ -3969,6 +3979,8 @@ class TalkiesService:
             "transform_name": name,
             "instruction": instruction,
             "selection_chars": len(selection),
+            # Not compared with the selection, by a reading of the instruction: History says so.
+            **({"guessed": "new"} if answers and self.config.behavior.check_edits else {}),
             **who,
             "timing": timing,
             **({} if verdict.ok else {"guard": verdict.record()}),
@@ -4174,25 +4186,61 @@ class TalkiesService:
             finally:
                 self._last_model_activity = time.monotonic()
         metadata = {key: value for key, value in metadata.items() if key != "_loaded_now"}
-        text = self._clean_retranscription(item, raw_text)
+        names: list[tuple[str, str]] = []
+        text = self._clean_retranscription(item, raw_text, names)
         if not text.strip():
             self._say({"kind": "error", "message": "No speech recognized", "detail": "Audio saved"})
             raise NoTranscriptError(
                 "No speech recognized. The recording and previous text are unchanged."
             )
+        if self._names_written(item) is not None:  # History marks them, as after a dictation
+            named = [pair for pair in dict.fromkeys(names) if pair[1] in text]
+            metadata = {**metadata, "project_words": named}
         return self._save_retranscription(item, path, raw_text, text, metadata)
 
-    def _clean_retranscription(self, item: dict[str, Any], raw_text: str) -> str:
-        """As it was cleaned the first time: in its mode, with the settings of now."""
-
+    def _profile_of(self, item: dict[str, Any]) -> CleanupProfile:
         chosen = modes.of_row(json.loads(str(item.get("metadata_json") or "{}")), self.config)
-        profile = modes.of_recording(chosen, self.config, item["mode"])
-        return self._cleaned(raw_text, profile, app_name=item.get("app_name"))
+        return modes.of_recording(chosen, self.config, item["mode"])
 
-    def _cleaned(self, raw_text: str, profile: CleanupProfile, *, app_name: str | None) -> str:
+    def _names_written(self, item: dict[str, Any]) -> WrittenBefore | None:
+        """The names of a project it was spelled with: the project isn't read again."""
+
+        if not self._profile_of(item).project_names:
+            return None
+        noted = json.loads(str(item.get("metadata_json") or "{}")).get("project_words")
+        return self.project_words.written_before(noted, str(item.get("text") or ""))
+
+    def _clean_retranscription(
+        self,
+        item: dict[str, Any],
+        raw_text: str,
+        names: list[tuple[str, str]] | None = None,
+    ) -> str:
+        """As it was cleaned the first time: in its mode, with the settings of now. The names
+        written as in the project it was dictated into are added to ``names``."""
+
+        return self._cleaned(
+            raw_text,
+            self._profile_of(item),
+            app_name=item.get("app_name"),
+            before=self._names_written(item),
+            changed=names,
+        )
+
+    def _cleaned(
+        self,
+        raw_text: str,
+        profile: CleanupProfile,
+        *,
+        app_name: str | None,
+        before: WrittenBefore | None = None,
+        changed: list[tuple[str, str]] | None = None,
+    ) -> str:
         """All of ``profile``'s cleanup but the model's, for text that isn't being dictated."""
 
-        text = self._normalised(raw_text, profile, app_name=app_name)
+        text = self._normalised(
+            raw_text, profile, app_name=app_name, before=before, changed=changed
+        )
         if profile.press_enter_command:
             text, _submit = take_submit_command(text)  # never presses keys
         if profile.snippets:
@@ -4208,11 +4256,12 @@ class TalkiesService:
         app_name: str | None,
         context: list[str] | None = None,
         front: FrontProject | None = None,
+        before: WrittenBefore | None = None,
         changed: list[tuple[str, str]] | None = None,
     ) -> str:
         """What was recognised, cleaned as ``profile`` says; its snippets come later, once a
-        closing "press enter" is off. The names written as the project in ``front`` spells them
-        are added to ``changed``."""
+        closing "press enter" is off. The names written as the project in ``front`` spells them,
+        or as they were written ``before``, are added to ``changed``."""
 
         return normalize_text(
             raw_text,
@@ -4239,6 +4288,7 @@ class TalkiesService:
             mentions=profile.file_mentions,
             leave=self.config.project_words_off,
             changed=changed,
+            before=before,
         )
 
     @staticmethod
@@ -6925,6 +6975,27 @@ class TalkiesService:
         self.config.styles = {**self.config.styles, category: style}
         return {"ok": True, "styles": self.config.styles}
 
+    def set_app_style(self, app: str, style: str | None) -> dict[str, Any]:
+        """Give one app a style of its own (the same app in any case), or with None take it
+        away, so that it reads like its kind again."""
+
+        app = " ".join(app.split())
+        if not app or len(app) > 100:
+            raise ValueError("The app's name must be 1–100 characters")
+        if style is not None and style not in STYLES:
+            raise ValueError(f"Not a style: {style}")
+        values = {
+            name: saved
+            for name, saved in self.config.styles.items()
+            if name in CATEGORIES or name.casefold() != app.casefold()
+        }
+        if style is not None:
+            # Some Linux apps are called what a kind is: VS Code's window is "code".
+            values[app.capitalize() if app in CATEGORIES else app] = style
+        save_styles(values)
+        self.config.styles = values
+        return {"ok": True, "styles": values}
+
     def set_option(self, key: str, value: object) -> dict[str, Any]:
         """Turn one of the behaviour switches on or off, now and in config.toml."""
 
@@ -7442,7 +7513,9 @@ class TalkiesService:
 
     def _handle_unlocked(self, command: str, request: dict[str, Any]) -> dict[str, Any]:
         if command == "import":
-            return importers.handle(request, self.config, self.store, self._remove_imported)
+            return importers.handle(
+                request, self.config, self.store, self._remove_imported, self.modes.update
+            )
         if command == "models":
             return self.models()
         if command == "speech_settings":
@@ -7983,6 +8056,11 @@ class TalkiesService:
                 )
             if command == "remove_replacement":
                 return self.update_replacement(str(request.get("phrase", "")), None)
+            if command == "set_app_style":
+                style = request.get("style")
+                return self.set_app_style(
+                    str(request.get("app", "")), None if style is None else str(style)
+                )
             if command == "set_style":
                 return self.set_style(
                     str(request.get("category", "")), str(request.get("style", ""))

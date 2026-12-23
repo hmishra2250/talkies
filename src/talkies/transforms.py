@@ -36,7 +36,8 @@ from http.client import HTTPException
 from typing import Any
 
 from . import outbound
-from .edit_guard import GOOD, REWORD, TIDY, UNCHECKED, check, contract_for, unmarked
+from .edit_contract import FREE, REWORD, TIDY, Contract, contract_for
+from .edit_guard import GOOD, UNCHECKED, check, unmarked
 from .llm import CLI_PROVIDERS, ProviderError, SendingOff, cli_provider
 from .llm.cli import Gate, find_cli
 from .writeup import LocalModel, command_prompt
@@ -224,6 +225,26 @@ class Rewrite:
         return "guard" in self.metadata
 
 
+def guess(instruction: str) -> str:
+    """What an instruction seems to ask for: "edit", or "new" for an answer or a reply, which
+    has nothing to be compared with."""
+
+    try:
+        return "new" if contract_for(instruction).free else "edit"
+    except Exception as exc:
+        LOG.warning("Reading an instruction failed: %s", type(exc).__name__)
+        return "edit"  # as rewrite has it then
+
+
+def _contract(instruction: str, writes: str) -> Contract:
+    """What the model's answer may change, by the user's choice where there is one."""
+
+    if writes == "new":
+        return FREE
+    contract = contract_for(instruction)
+    return REWORD if writes == "edit" and contract.free else contract
+
+
 def rewrite(
     text: str,
     app: str,
@@ -241,6 +262,7 @@ def rewrite(
     system: str = TRANSFORM_SYSTEM,
     record: dict[str, Any] | None = None,
     guard: bool = True,
+    writes: str = "",
 ) -> Rewrite:
     """Apply ``instruction`` to the dictation, within ``timeout`` seconds.
 
@@ -252,7 +274,9 @@ def rewrite(
 
     With ``guard`` (behavior.check_edits), an answer that is no edit of the dictation is held
     back: the dictation comes back as spoken, and the record has the answer ("proposed") and
-    what was wrong with it ("guard").
+    what was wrong with it ("guard"). What may change is read from the instruction, unless the
+    user has said what it ``writes``: "edit", or "new", which only a refusal can fail. Where
+    "new" was only the guess, the record says so ("guessed"), for History to show.
     """
 
     started = time.perf_counter()
@@ -266,10 +290,12 @@ def rewrite(
     # Polished may only tidy; what else may change is read from the user's own instruction.
     polish = record.get("kind") == "polish"
     try:
-        contract, unchecked = TIDY if polish else contract_for(instruction), False
+        contract, unchecked = TIDY if polish else _contract(instruction, writes), False
     except Exception as exc:
         LOG.warning("Reading an instruction failed: %s", type(exc).__name__)
         contract, unchecked = REWORD, True
+    if guard and contract.free and not writes:
+        record["guessed"] = "new"
 
     def edited(answer: str) -> Rewrite:
         """The model's answer, once it is known to be an edit of what was said."""

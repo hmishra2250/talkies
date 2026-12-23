@@ -99,16 +99,25 @@ function updateMisspelled() {
     : "";
 }
 
+const FORMS_SHOWN = 8;
+
 function misspelledForm(offer) {
-  const forms = offer.forms
-    .map((form) => `<label class="form-tick"><input type="checkbox" name="form" value="${esc(form.written)}"${form.ordinary ? "" : " checked"}><span>“${esc(form.written)}” <span class="s">${fmt(form.count)}×${form.ordinary ? " · ordinary words, which a tick would change everywhere" : ""}</span></span></label>`)
-    .join("");
+  // The rest are folded, and said to be there: Add takes the ticks among them too.
+  const rest = offer.forms.slice(FORMS_SHOWN);
+  const ticked = rest.filter((form) => !form.ordinary).length;
+  const more = rest.length ? `<details><summary>${fmt(rest.length)} more, ${fmt(ticked)} of them ticked to begin with</summary>${misspelledTicks(rest)}</details>` : "";
   const label = offer.source === "guess" ? "Is it spelled so?" : "Write";
   return `<form class="addform missp" data-form="misspelled" data-offered="${esc(offer.name)}">
     <label>${label}<input class="field" name="name" maxlength="100" required value="${esc(offer.name)}" autocomplete="off" spellcheck="false"></label>
-    <fieldset><legend>When it hears</legend>${forms}</fieldset>
+    <fieldset><legend>When it hears</legend>${misspelledTicks(offer.forms.slice(0, FORMS_SHOWN))}${more}</fieldset>
     <div class="acts"><button type="submit" class="btn pri">Add</button><button type="button" class="btn" data-action="misspelled-refuse" data-offered="${esc(offer.name)}">Not this one</button></div>
   </form>`;
+}
+
+function misspelledTicks(forms) {
+  return forms
+    .map((form) => `<label class="form-tick"><input type="checkbox" name="form" value="${esc(form.written)}"${form.ordinary ? "" : " checked"}><span>“${esc(form.written)}” <span class="s">${fmt(form.count)}×${form.ordinary ? " · ordinary words, which a tick would change everywhere" : ""}</span></span></label>`)
+    .join("");
 }
 
 /* Project names (project_words.py): dictation into a terminal or editor spelled with the names of

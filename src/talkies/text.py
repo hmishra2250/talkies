@@ -10,7 +10,14 @@ from typing import Any
 
 from . import said_twice
 from .other_languages import words_not_sounds
-from .project_terms import Project, apply_project_terms, everyday_word, one_of
+from .project_terms import (
+    Project,
+    WrittenBefore,
+    apply_project_terms,
+    apply_written_before,
+    everyday_word,
+    one_of,
+)
 from .spoken_code import write_code
 from .spoken_marks import keep_mentions, release
 from .spoken_numbers import write_numbers
@@ -971,13 +978,14 @@ def _letters(word: str) -> int:
 
 
 def _replace_words(text: str, replacements: dict[str, str]) -> str:
-    """The dictionary's phrases replaced, in its order, whole words in any case."""
+    """The dictionary's phrases replaced, whole words in any case. Those of more words come first,
+    or "grafanna" would leave nothing of "grafanna clout" to find; otherwise in its order."""
 
     def special(value: str) -> bool:  # the two letters that re and casefold pair differently
         return "ı" in value or "İ" in value
 
     folded, odd = text.casefold(), special(text)
-    for source, target in replacements.items():
+    for source, target in sorted(replacements.items(), key=lambda entry: -entry[0].count(" ")):
         # Looked for first: a pattern for each of thousands of phrases would take a tenth of a
         # second for every dictation.
         if not (odd or special(source) or source.casefold() in folded):
@@ -1607,13 +1615,14 @@ def normalize_text(
     directory: Path | None = None,
     leave: Iterable[str] = (),
     changed: list[tuple[str, str]] | None = None,
+    before: WrittenBefore | None = None,
 ) -> str:
     """What was recognised, cleaned as the switches say. ``code`` writes code said aloud
     (spoken_code.py), and ``numbers`` the numbers a developer reads as digits
     (spoken_numbers.py). Names of the ``project`` in front are spelled as it does
     (project_terms.py), but for the phrases in ``leave``, and each is added to ``changed`` as
     (heard, written); with ``mentions`` "at file ..." is written as ``@path``, from
-    ``directory``."""
+    ``directory``. Without a project, ``before`` has the names to write again."""
 
     value = re.sub(r"[ \t]+", " ", text).strip()
     if tics and has_indic(value):
@@ -1661,6 +1670,15 @@ def normalize_text(
             changed=changed,
             mentions=mentions,
             directory=directory,
+        )
+    elif before is not None:
+        value = apply_written_before(
+            value,
+            before,
+            keep=(*(vocabulary or ()), *asked),
+            leave=leave,
+            changed=changed,
+            mentions=mentions,
         )
     if context:
         value = apply_context(value, context, vocabulary=vocabulary)

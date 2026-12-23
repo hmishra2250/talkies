@@ -889,6 +889,16 @@ class _DashboardContext:
             raise DashboardError(HTTPStatus.BAD_REQUEST, str(response.get("error")))
         return self.settings()
 
+    def set_app_style(self, app: str, style: str | None) -> dict[str, object]:
+        """One app's own style, or None: like the other apps of its kind."""
+
+        if not hasattr(self.target, "handle"):
+            raise DashboardError(HTTPStatus.NOT_IMPLEMENTED, "Settings require the service")
+        response = self.target.handle({"command": "set_app_style", "app": app, "style": style})
+        if not response.get("ok"):
+            raise DashboardError(HTTPStatus.BAD_REQUEST, str(response.get("error")))
+        return self.settings()
+
     def _shadow_stats(self) -> dict[str, object] | None:
         """This week's shadow counts, for the line under Settings' switch; None without a store
         that keeps them."""
@@ -1134,9 +1144,15 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                 return
             if parsed.path == "/api/styles":
                 payload = self._read_json()
-                settings = self.server.context.set_style(
-                    str(payload.get("category", "")), str(payload.get("style", ""))
-                )
+                style = payload.get("style")
+                if "app" in payload:
+                    settings = self.server.context.set_app_style(
+                        str(payload["app"]), None if style is None else str(style)
+                    )
+                else:
+                    settings = self.server.context.set_style(
+                        str(payload.get("category", "")), str(style or "")
+                    )
                 self._send_json({"ok": True, "settings": settings})
                 return
             if parsed.path == "/api/options":

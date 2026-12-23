@@ -10,7 +10,7 @@ import pytest
 from talkies import atspi_bus, linux_context
 
 STATES = SimpleNamespace(ACTIVE=1, EDITABLE=7, FOCUSED=12, SHOWING=25, FAR=40)
-ROLES = {1: "frame", 2: "panel", 3: "text", 4: "label", 5: "password-text"}
+ROLES = {1: "frame", 2: "panel", 3: "text", 4: "label", 5: "password-text", 60: "terminal"}
 A = atspi_bus.A11Y
 
 
@@ -118,6 +118,58 @@ def test_a_password_isnt_read_over_the_bus_either(monkeypatch) -> None:
     desk = _desktop(monkeypatch, role=5)
     assert linux_context.read_here(pid=40) == ["Plan", "To Priya"]
     assert not any(method.endswith("GetText") for *_who, method in desk.asked)
+
+
+class TestTheFieldWatched:
+    """linux_context.AtspiField, which the watch for fixes reads (test_field_watch.py has a
+    stand-in for it): a terminal gives all it has scrolled past, and only its end is read."""
+
+    LIMIT = linux_context.VALUE_LIMIT
+    LINE = "$ claude\n> ask Kriya about it"
+
+    def terminal(self, monkeypatch, text: str, caret: int, role: int = 60):
+        desk = _desktop(monkeypatch, role=role)
+        body = desk.nodes[":1.4", "/body"]
+        body.update(text=text, caret=caret)
+        return body, linux_context.AtspiField(linux_context._atspi(), 40)
+
+    def test_a_long_text_is_read_from_its_end_and_the_cursor_counted_from_there(
+        self, monkeypatch
+    ) -> None:
+        above = "".join(f"line {number}\n" for number in range(30_000))
+        text = above + self.LINE
+        assert len(text) > self.LIMIT + 1000
+        body, field = self.terminal(monkeypatch, text, len(text) - len(" about it"))
+        read = field.read()
+        assert len(read) == self.LIMIT and read == text[-self.LIMIT :]
+        assert read[: field.cursor()].endswith("> ask Kriya")
+        assert field.focused()
+
+        # More is written: the part read moves along, and the cursor with it.
+        body["text"] = text = text + "\n" + "* reading the code\n" * 50 + "> "
+        body["caret"] = len(text)
+        assert field.read() == text[-self.LIMIT :] and field.cursor() == self.LIMIT
+        body["caret"] = 12  # scrolled up, before the part that was read
+        assert field.cursor() == 0
+
+    @pytest.mark.parametrize("over", [0, 1])
+    def test_at_the_limit(self, monkeypatch, over: int) -> None:
+        text = "a" + "b" * (self.LIMIT + over - 1)
+        _, field = self.terminal(monkeypatch, text, len(text))
+        assert field.read() == text[over:] and field.cursor() == self.LIMIT
+
+    def test_a_short_text_is_read_whole(self, monkeypatch) -> None:
+        _, field = self.terminal(monkeypatch, self.LINE, 5)
+        assert (field.read(), field.cursor()) == (self.LINE, 5)
+
+    def test_nothing_is_read_where_nothing_may_or_can_be(self, monkeypatch) -> None:
+        body, field = self.terminal(monkeypatch, "hunter2", 7, role=5)
+        assert field.read() is None  # a password
+        body, field = self.terminal(monkeypatch, self.LINE, 5)
+        body["text"] = None  # it has no text any more
+        assert field.read() is None
+        elsewhere = linux_context.AtspiField(linux_context._atspi(), 7)  # not in front
+        assert (elsewhere.read(), elsewhere.cursor(), elsewhere.focused()) == (None, None, False)
 
 
 def test_states_past_the_first_word_are_told_apart() -> None:

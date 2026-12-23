@@ -33,11 +33,11 @@ from .text import (
     known_word,
     learn_corrections,
 )
-from .tool_names import ALSO_SAID, TOOL_NAMES
+from .tool_names import AFTER_THE, ALSO_SAID, TOOL_NAMES, UNTOLD
 from .trade_words import TRADE_WORDS
 
 LISTED = 10  # the most offered at once: a list to answer, not to work through
-FORMS = 8  # the most forms shown for one name
+FORMS = 50  # of one name: more than anybody's, and the window folds those after the eighth
 DICTATIONS = 3  # a name comes up in at least so many, on two days
 WRONG = 2  # and is written wrong at least so often
 
@@ -73,6 +73,14 @@ class Offer:
     def repairs(self) -> int:
         return sum(form.count for form in self.forms if not form.ordinary)
 
+    @property
+    def weight(self) -> int:
+        """What it is ranked by: its repairs. "Click up", ticked or not, may all be ClickUp, and
+        unticked it would come last."""
+
+        also_said = self.source == TOOL and self.name in ALSO_SAID
+        return sum(form.count for form in self.forms) if also_said else self.repairs
+
 
 def find(
     dictated: Iterable[Dictated],
@@ -104,7 +112,7 @@ def find(
         if offer := _offer(name, source, uses, words):
             offers.append(offer)
     offers += _guesses(words, taken | _keys(forms), pause)
-    offers.sort(key=lambda offer: (-offer.repairs, -sum(form.count for form in offer.forms)))
+    offers.sort(key=lambda offer: (-offer.weight, -sum(form.count for form in offer.forms)))
     return offers[:limit]
 
 
@@ -134,6 +142,7 @@ class _Use:
     days: set[str] = field(default_factory=set)
     inside: int = 0  # uses inside a sentence, where a capital means something
     named: int = 0  # those of them with one
+    before: Counter[str] = field(default_factory=Counter)  # the words before a tool's two
 
     def add(self, spelling: str, index: int, day: str, *, first: bool = False) -> None:
         self.spellings[spelling] += 1
@@ -440,12 +449,19 @@ def _phrases(
         by_sound[_sound(squashed(name))].append((squashed(name), name))
     lengths = {len(key) for group in by_sound.values() for key, _ in group}
     shortest, longest = min(lengths, default=0) - 2, max(lengths, default=0) + 3
-    single = {heard for group in forms.values() for heard in group}
-    single |= {squashed(name) for name, _ in names if " " not in name}
+    # What is taken for a name of one word already, by its letters: only a longer name that has
+    # that name in it can still claim it ("grafanna clout" is Grafana Cloud).
+    single = {squashed(name): squashed(name) for name, _ in names if " " not in name}
+    single |= {heard: squashed(name) for name, group in forms.items() for heard in group}
+    made_of = {
+        name: {squashed(word) for word in name.split()} if " " in name else set[str]()
+        for name, _ in names
+    }
+    in_longer = set().union(*made_of.values())
     found: dict[tuple[str, str], _Use] = defaultdict(_Use)
 
     @lru_cache(maxsize=200_000)
-    def name_of(letters: str) -> str:
+    def name_of(letters: str) -> tuple[str, float]:
         best, score = "", 0.0
         sound = _sound(letters)
         # Four consonants that agree say more than two: "cube cuddle" for kubectl.
@@ -454,7 +470,7 @@ def _phrases(
             alike = 1.0 if letters == key else _alike(letters, key)
             if alike >= least and alike > score:
                 best, score = name, alike
-        return best
+        return best, score
 
     for index, (item, said) in enumerate(zip(items, words.said, strict=True)):
         if not index % 20:
@@ -466,14 +482,24 @@ def _phrases(
                     break
                 part = [word.casefold() for word, *_ in said[first : last + 1]]
                 letters = squashed("".join(part))
-                if len(letters) > longest or any(word in single for word in part):
+                known = {single[word] for word in part if word in single}
+                if len(letters) > longest or not known <= in_longer:
                     break
                 if len(letters) < shortest or letters in refused or _SMALL.issuperset(part):
                     continue
-                if name := name_of(letters):
+                name, alike = name_of(letters)
+                if name and known <= made_of[name]:
+                    if known and last > first + 1:
+                        # "grafanna clout today": the name, and the word after it.
+                        fewer = [name_of(squashed("".join(p))) for p in (part[1:], part[:-1])]
+                        if any(other == name and score >= alike for other, score in fewer):
+                            continue
                     phrase = item.heard[said[first][1] : said[last][2]]
                     if phrase.casefold() != name.casefold():
-                        found[name, " ".join(part)].add(phrase, index, item.day)
+                        use = found[name, " ".join(part)]
+                        use.add(phrase, index, item.day)
+                        if first and item.heard[said[first - 1][2] : said[first][1]] == " ":
+                            use.before[said[first - 1][0].casefold()] += name in ALSO_SAID
     for (name, phrase), use in found.items():
         forms[name][phrase] = use
 
@@ -491,12 +517,38 @@ def _is_ordinary(form: str) -> bool:
     return beside or not any(map(_odd, parts))
 
 
+# Before the name of a tool ("in home brew") and before the ordinary words ("a home brew", "to roll
+# up"). Tried on public comments: some with the names written right, others with the two words.
+_BEFORE_A_NAME = one_of("in on into inside from via using use used through with")
+_THE = one_of(
+    "a an the my your our their its his her this that these those any some no every each another"
+)
+_BEFORE_WORDS = one_of(
+    "to i you we they he she it just then can could will would should must might please let's let"
+    " don't not do does did didn't now quickly"
+)
+
+
+def _means_the_tool(name: str, use: _Use) -> bool:
+    """Whether "click up" is ClickUp, by the words before it: at least three speak for the tool, and
+    twice as many as speak against it."""
+
+    if name in UNTOLD:
+        return False
+    here = _BEFORE_A_NAME | _THE if name in AFTER_THE else _BEFORE_A_NAME
+    speaks_for = sum(count for word, count in use.before.items() if word in here)
+    against = _BEFORE_WORDS | _THE - here
+    speaks_against = sum(count for word, count in use.before.items() if word in against)
+    return speaks_for >= 3 and speaks_for >= 2 * speaks_against
+
+
 def _offer(name: str, source: str, uses: list[_Use], words: _Words) -> Offer | None:
     """The offer for a name whose spelling is known, if there is enough to go by."""
 
     right = words.uses.get(name.casefold()) if " " not in name else None
     said = right.count if right else 0
     forms = []
+    maybe = 0  # "click up", of which nobody but the user can say whether it is the tool
     # Written with other capitals ("Github"): the name alone in the dictionary puts that right.
     if right and source != DICTIONARY:
         for spelling, count in right.spellings.items():
@@ -504,7 +556,9 @@ def _offer(name: str, source: str, uses: list[_Use], words: _Words) -> Offer | N
                 forms.append(Form(spelling, count))
     for use in uses:
         if squashed(use.written) == squashed(name):  # "git hub" can be nothing but the name
-            ordinary = source == TOOL and name in ALSO_SAID and not use.titled
+            also_said = source == TOOL and name in ALSO_SAID
+            ordinary = also_said and not (use.titled or _means_the_tool(name, use))
+            maybe += use.count if also_said else 0
         else:
             ordinary = _is_ordinary(use.written)
         if use.count >= WRONG or not ordinary:
@@ -515,7 +569,8 @@ def _offer(name: str, source: str, uses: list[_Use], words: _Words) -> Offer | N
     days = set().union(*(use.days for use in uses), right.days if right else ())
     if len(dictations) < DICTATIONS or len(days) < 2 or not forms:
         return None
-    if wrong < WRONG and not (said >= WRONG and sum(form.count for form in forms) >= DICTATIONS):
+    used = said >= WRONG and sum(form.count for form in forms) >= DICTATIONS
+    if wrong < WRONG and not used and maybe < DICTATIONS:
         # Only ordinary words: they are the name misheard only if the name is used at all.
         return None
     return Offer(name, source, _shown(forms), said)
