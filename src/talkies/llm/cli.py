@@ -356,7 +356,12 @@ def run_cli(
         if gate is not None:
             ending.callback(gate(kill))
         # Written down now: nothing has been given to the CLI yet.
-        going = ending.enter_context(outbound.leave(trip))
+        going = ending.enter_context(outbound.leave(trip, left=False))
+        going.stop = kill
+        # Turned on since the first look, perhaps before this run was there to be stopped.
+        if outbound.never():
+            raise SendingOff(outbound.refusal(trip.kind))
+        going.left = True
     except BaseException as exc:
         kill()
         process.wait()
@@ -364,7 +369,6 @@ def run_cli(
         if isinstance(exc, outbound.Blocked):
             raise SendingOff(str(exc)) from None
         raise
-    going.stop = kill
     timer = threading.Timer(timeout, expire)
     timer.daemon = True
     writer = threading.Thread(target=feed, name="talkies-llm-stdin", daemon=True)

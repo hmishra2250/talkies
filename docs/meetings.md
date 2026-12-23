@@ -632,8 +632,9 @@ lines closest to a question are ranked, and that order is merged with the one by
 **Privacy.** Private and discarded meetings are left out in the database query itself, and looked
 for again just before anything is sent. A preview first says which meetings would be sent, and to
 whom: nothing leaves the computer with a local model; with Claude Code or Codex the excerpts, with
-the meetings' titles and dates, go to Anthropic or OpenAI. A meeting made private or edited while
-it was being searched stops the question.
+the meetings' titles and dates, go to Anthropic or OpenAI. A meeting made private, discarded or
+edited while it was being searched stops the question, and so does one made private or discarded
+while Claude Code or Codex is starting.
 
 **How well it finds** (`scripts/ask_eval`; invented meetings, nobody's real ones). A question
 counts as found when a line that answers it is in the first five passages; MRR is one over the

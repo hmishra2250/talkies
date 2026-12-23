@@ -12,7 +12,6 @@ instead, as before. A recording is never held up by a build: until there is a he
 
 from __future__ import annotations
 
-import functools
 import hashlib
 import logging
 import re
@@ -156,14 +155,15 @@ class MicSource(PipeSource):
         sample_rate: int,
         channels: int,
         instead: Callable[[], Source] | None = None,
+        heard: Heard | None = None,
     ) -> None:
         """``instead`` opens the microphone another way, for a device the helper finds and then
-        can't start."""
+        can't start. ``heard`` takes what the helper says."""
 
         assert process.stdout is not None and process.stderr is not None
         super().__init__(process.stdout, sample_rate=sample_rate, began=self._when)
         self.process = process
-        self.heard = Heard()
+        self.heard = Heard() if heard is None else heard
         self._channels = channels
         self._stopping = False
         self._instead = instead
@@ -287,6 +287,7 @@ def start(
     sample_rate: int,
     channels: int = 1,
     instead: Callable[[], Source] | None = None,
+    heard: Heard | None = None,
 ) -> MicSource:
     """Start capturing ``microphone`` ([audio] microphone); AudioError when it can't be."""
 
@@ -296,7 +297,9 @@ def start(
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     )
-    source = MicSource(process, sample_rate=sample_rate, channels=channels, instead=instead)
+    source = MicSource(
+        process, sample_rate=sample_rate, channels=channels, instead=instead, heard=heard
+    )
     try:
         source.wait_found()
     except BaseException:
@@ -329,29 +332,35 @@ class NativeRecorder(PyAVRecorder):
 
         return next((heard.refusal for heard in self.heard if heard.refusal), None)
 
-    def _microphone(self, rate: int, channels: int) -> Source:
-        through_pyav = functools.partial(PyAVRecorder._microphone, self, rate, channels)
-        helper = ready()
-        if helper is None:
-            self._build()
-        else:
-            began = time.monotonic()
-            try:
-                source = start(
-                    helper,
-                    self.config.microphone,
-                    sample_rate=rate,
-                    channels=channels,
-                    instead=through_pyav,
-                )
-            except OSError as exc:  # it can't be run at all: PyAV can still record
-                LOG.warning("Could not run %s: %s", helper, exc)
+    def _microphone(self, rate: int, channels: int) -> Callable[[], Source]:
+        through_pyav = PyAVRecorder._microphone(self, rate, channels)
+        device, heard = self.config.microphone, Heard()
+        self.heard.append(heard)  # here, for once it opens the list may be another recording's
+
+        def open_it() -> Source:
+            helper = ready()
+            if helper is None:
+                self._build()
             else:
-                LOG.info("Microphone helper answered in %.3f s", time.monotonic() - began)
-                self.heard.append(source.heard)
-                return source
-        LOG.warning("Recording the microphone through PyAV, which can lose sound when busy")
-        return through_pyav()
+                began = time.monotonic()
+                try:
+                    source = start(
+                        helper,
+                        device,
+                        sample_rate=rate,
+                        channels=channels,
+                        instead=through_pyav,
+                        heard=heard,
+                    )
+                except OSError as exc:  # it can't be run at all: PyAV can still record
+                    LOG.warning("Could not run %s: %s", helper, exc)
+                else:
+                    LOG.info("Microphone helper answered in %.3f s", time.monotonic() - began)
+                    return source
+            LOG.warning("Recording the microphone through PyAV, which can lose sound when busy")
+            return through_pyav()
+
+        return open_it
 
     def _build(self) -> None:
         """Build the helper for the next recording, if that hasn't failed for this source."""

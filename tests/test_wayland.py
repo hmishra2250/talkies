@@ -1,3 +1,4 @@
+import os
 import struct
 import sys
 from pathlib import Path
@@ -383,6 +384,63 @@ def test_ctrl_shortcut_does_not_start_a_recording() -> None:
     assert captured == []
 
 
+def test_a_mouse_side_button_talks_and_its_other_buttons_say_nothing() -> None:
+    captured: list[str] = []
+    keys = listener(captured, talk_button="back")
+    keys.feed("mouse", 0x113, 1)  # BTN_SIDE
+    keys._emit(keys.machine.tick(5))
+    keys.feed("mouse", 0x110, 1)  # a click while talking is not a shortcut
+    keys.feed("mouse", 0x110, 0)
+    keys.feed("mouse", 0x114, 1)  # the other side button
+    keys.feed("mouse", 0x113, 0)
+    assert captured == ["start", "stop"]
+
+
+def test_unplugging_the_mouse_lets_go_of_its_button() -> None:
+    captured: list[str] = []
+    keys = listener(captured, talk_button="forward")
+    keys._open["mouse"] = os.open(os.devnull, os.O_RDONLY)
+    keys.feed("mouse", 0x114, 1)
+    keys._emit(keys.machine.tick(5))
+    keys._drop("mouse")
+    assert captured == ["start", "stop"]
+
+
+def test_mice_are_opened_only_when_a_button_talks(tmp_path, monkeypatch) -> None:
+    keyboard, mouse = tmp_path / "event3", tmp_path / "event5"
+    keyboard.touch()
+    mouse.touch()
+    asked: list[tuple[int, ...]] = []
+    monkeypatch.setattr(
+        evdev_keys, "hear_only", lambda _fd, codes: asked.append(tuple(sorted(codes)))
+    )
+    keys = evdev_keys.EvdevHotkeyListener(
+        lambda _command: None,
+        keyboards=lambda: [str(keyboard)],
+        mice=lambda: [str(keyboard), str(mouse)],
+    )
+    keys._rescan()
+    assert set(keys._open) == {str(keyboard)} and asked == []
+    keys.set_talk_button("back")
+    keys._rescan()
+    assert set(keys._open) == {str(keyboard), str(mouse)}
+    assert asked == [(0x113, 0x114)]  # of the mouse: its side buttons, never its movement
+    keys.set_talk_button("off")
+    keys._rescan()
+    assert set(keys._open) == {str(keyboard)}
+    keys._drop(str(keyboard))
+
+
+def test_mice_are_told_from_keyboards() -> None:
+    text = (
+        'N: Name="A keyboard"\nH: Handlers=sysrq kbd event3 leds\n\n'
+        'N: Name="A mouse"\nH: Handlers=mouse0 event5\n\n'
+        'N: Name="A receiver"\nH: Handlers=sysrq kbd mouse1 event7\n'
+    )
+    assert evdev_keys.keyboard_devices(text) == ["/dev/input/event3", "/dev/input/event7"]
+    assert evdev_keys.mouse_devices(text) == ["/dev/input/event5", "/dev/input/event7"]
+
+
 def test_capture_names_the_key_pressed() -> None:
     keys = listener([])
     keys.begin_capture()
@@ -572,7 +630,7 @@ def test_daemon_uses_the_keyboards_on_wayland(monkeypatch) -> None:
     monkeypatch.setattr("talkies.daemon.IS_MACOS", False)
     monkeypatch.setenv("XDG_SESSION_TYPE", "wayland")
     monkeypatch.setattr(evdev_keys, "readable_keyboards", lambda paths=None: ["/dev/input/event3"])
-    service = SimpleNamespace(config=Config(), handle=lambda _r: None)
+    service = SimpleNamespace(config=Config(), begin=lambda _r: None)
     made = Daemon(service=service)._create_hotkey_listener()
     assert isinstance(made, EvdevHotkeyListener)
     monkeypatch.setattr(evdev_keys, "readable_keyboards", lambda paths=None: [])
@@ -586,7 +644,7 @@ def test_daemon_keeps_xinput_on_x11(monkeypatch) -> None:
     monkeypatch.setattr("talkies.daemon.IS_MACOS", False)
     monkeypatch.setenv("XDG_SESSION_TYPE", "x11")
     monkeypatch.setenv("DISPLAY", ":1")
-    service = SimpleNamespace(config=Config(), handle=lambda _r: None)
+    service = SimpleNamespace(config=Config(), begin=lambda _r: None)
     assert isinstance(Daemon(service=service)._create_hotkey_listener(), XInputHotkeyListener)
 
 
