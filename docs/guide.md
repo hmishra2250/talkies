@@ -669,14 +669,24 @@ every measurement are in [meetings.md](meetings.md).
     being recorded, else the latest (`--meeting ID` for another, `--preset catch_up`, `--show`,
     `--clear`; `--yes` agrees to the first-use confirmation).
 - **Ask about your meetings.** On the Meetings page, type a question; Talkies searches your past
-  meetings on this computer, sends the matching excerpts to the model that writes up notes, and
-  answers with citations ([M1], [M2]) that open each meeting. Private meetings are never
-  searched. With a local model nothing leaves the computer; with Claude Code or Codex the
-  excerpts go to Anthropic or OpenAI. Words are matched ignoring case and accents, as History's
-  search does ("Elodie" finds Élodie, "STRASSE" finds Straße). As many of the best excerpts are
-  sent as fit the model's window with the instructions, each meeting's header and the question,
-  leaving about 2,000 characters for the answer (a local model reads about 24,000 characters at
-  once); a window too small for even one excerpt says so instead.
+  meetings on this computer, sends the matching lines to the model that writes up notes, and
+  shows its answer with the lines it rests on: **12:43 Priya**. Point at one, or reach it with
+  Tab, to read what was said; select it to open the meeting at that line, and hear it if the audio
+  is kept.
+  - Every citation is checked against the lines that were sent. One the model made up is removed,
+    and a point left without any is marked **no source**. A transcript you corrected, and an old or
+    imported one, has no times: its lines are quoted without one.
+  - Ask in English, Hindi or Hinglish, whichever the meeting was in. Names such as `C++`, `node.js`
+    and `APP-341` are searched as written, case and accents are ignored ("Elodie" finds Élodie), and
+    common other words for a thing are tried too.
+  - **Finds answers by meaning** (Settings › Meetings, off by default) also finds lines that share
+    no word with the question. It downloads a model once, when you press the button (207 MB, from
+    Hugging Face), then reads your meetings on this computer in the background: about two minutes
+    of processor time for an hour of talk. Turning it off deletes what it kept of them.
+  - Private meetings are never searched, read or sent. With a local model nothing leaves the
+    computer; with Claude Code or Codex the lines, with their meetings' titles and dates, go to
+    Anthropic or OpenAI. As many of the best excerpts are sent as fit the model's window, 40,000
+    characters at most; a window too small for even one says so instead.
 - **Write-ups.** **Write up** in History or on the Meetings page (or `talkies write-up`) turns the
   transcript and your notes into a summary, decisions and action items, from a template (general,
   standup, 1:1, interview, customer call). Who writes it is chosen in Settings › Write meeting
@@ -1086,6 +1096,7 @@ Useful defaults:
 | `behavior.live_speakers` | `false` | With `separate_speakers` and Nemotron, labels the call's speakers during the meeting too |
 | `behavior.speaker_separation` | `"auto"` | How: `"auto"` (Nemotron once downloaded, else classic), `"nemotron"`, or `"classic"` (pyannote segmentation and clustering) |
 | `behavior.remember_voices` | `true` | Recognises people on the call you named in earlier meetings |
+| `behavior.search_by_meaning` | `false` | Ask your meetings also finds lines by what they mean, once its model is downloaded in Settings (EmbeddingGemma 2, 207 MB; see [Meetings](#meetings)) |
 | `behavior.separate_channels` | `false` | Transcribes your microphone and the call each by itself (see [Meetings](#meetings)) |
 | `behavior.calendar_names` | `false` | Names meetings after the calendar event under way, and offers its invitees as speaker names |
 | `behavior.calendar_source` | `"system"` | `"system"` (Calendar on macOS, GNOME Calendar on Linux) or `"ics"` |
