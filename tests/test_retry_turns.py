@@ -3,6 +3,7 @@ did to the item meanwhile stays."""
 
 from __future__ import annotations
 
+import contextlib
 import threading
 import time
 import wave
@@ -14,7 +15,7 @@ import numpy as np
 import pytest
 from test_service import service
 
-from talkies import daemon, model_turns, parakeet
+from talkies import daemon, files, model_turns, parakeet
 from talkies.config import TranscriptionConfig
 
 RATE = 16000
@@ -88,17 +89,24 @@ class Running:
         return self.answer
 
 
-def test_the_talk_key_pressed_during_a_retry_records_at_once(
-    talkies, tmp_path: Path, monkeypatch
-) -> None:
-    waiting = threading.Event()
+@pytest.fixture
+def waiting(monkeypatch) -> threading.Event:
+    """Set each time somebody looked whether it is their turn at the model, and it wasn't."""
+
+    looked = threading.Event()
 
     def sleep(seconds: float) -> None:
-        waiting.set()  # the retry looked, and it isn't its turn
+        looked.set()
         time.sleep(seconds)
 
     clock = SimpleNamespace(monotonic=time.monotonic, sleep=sleep)
     monkeypatch.setattr(model_turns, "time", clock)
+    return looked
+
+
+def test_the_talk_key_pressed_during_a_retry_records_at_once(
+    talkies, tmp_path: Path, waiting
+) -> None:
     key = saved(talkies, tmp_path)
     retry = Running(talkies, key)
 
@@ -118,6 +126,102 @@ def test_the_talk_key_pressed_during_a_retry_records_at_once(
     assert len(pieces) > 2 and max(pieces) <= 25.0 and sum(pieces) == pytest.approx(60, abs=0.1)
     text = " ".join(f"Piece {number}." for number in range(1, len(pieces) + 1))
     assert talkies.store.get(key)["text"] == text
+
+
+@pytest.mark.parametrize("meanwhile", ["", "note"])
+@pytest.mark.parametrize("spoken", ["waits its turn", "is being ended"])
+def test_no_piece_is_asked_for_while_words_already_spoken_wait(
+    talkies, tmp_path: Path, waiting, spoken: str, meanwhile: str
+) -> None:
+    """From a key going up until its words are pasted the operation lock is free for moments,
+    and a note begun meanwhile leaves the dictation before it still to be pasted."""
+
+    key = saved(talkies, tmp_path)
+    if meanwhile:
+        talkies.active = SimpleNamespace(mode=meanwhile, pauses=SimpleNamespace(since=1.0))
+    if spoken == "is being ended":
+        talkies._ending = True
+    else:
+        talkies._finishing.append(SimpleNamespace(mode="dictation", transcriber=None))
+    answer: dict[str, Any] = {}
+    retry = threading.Thread(target=lambda: answer.update(again(talkies, key)))
+    retry.start()
+    try:
+        assert waiting.wait(60)
+        assert talkies.transcriber.pieces == [] and not talkies._operation_lock.locked()
+    finally:
+        talkies._ending = False
+        talkies._finishing.clear()
+        retry.join(60)
+        talkies.active = None
+    assert answer["ok"] and len(talkies.transcriber.pieces) > 2
+
+
+def test_a_file_and_a_retry_take_turns_and_never_have_two_pieces_out(
+    talkies, tmp_path: Path, waiting
+) -> None:
+    retry = Running(talkies, saved(talkies, tmp_path))
+    file = files.Job("a", "a.mp3", 1, Path("a"))
+    seen: list[int] = []
+
+    def a_piece_of_the_file() -> None:
+        with talkies.files.turn(file):
+            seen.append(len(talkies.transcriber.pieces))
+            waiting.clear()
+            assert waiting.wait(60)  # the retry wants its next piece, and doesn't get it
+            seen.append(len(talkies.transcriber.pieces))
+
+    other = threading.Thread(target=a_piece_of_the_file)
+    other.start()
+    assert waiting.wait(60)  # the file wants one while the retry's is out
+    assert seen == []
+    assert retry.finish()["ok"]
+    other.join(60)
+    # The file had come before the retry asked again, so the retry's second piece came after it.
+    assert seen == [1, 1] and len(talkies.transcriber.pieces) > 2
+    assert talkies.model_turns._line == []
+
+
+def test_a_file_no_longer_wanted_leaves_the_line(talkies, tmp_path: Path, waiting) -> None:
+    file = files.Job("a", "a.mp3", 1, Path("a"))
+    file.cancelled.set()
+    with pytest.raises(files._Cancelled), talkies.files.turn(file):
+        pass
+    assert talkies.model_turns._line == []
+    assert again(talkies, saved(talkies, tmp_path))["ok"]
+
+
+def test_after_a_piece_a_meeting_has_the_model_as_long_whoever_asked(talkies) -> None:
+    turns = talkies.model_turns
+    turns._rest_until = time.monotonic() + 3600
+    talkies.active = SimpleNamespace(mode="meeting", pauses=SimpleNamespace(since=None))
+    try:
+        assert not turns._free()
+        turns._rest_until = 0.0
+        with turns.turn():
+            began = time.monotonic()
+            time.sleep(0.02)
+        assert turns._rest_until >= began + 0.04
+    finally:
+        talkies.active = None
+
+
+@pytest.mark.parametrize("channels", [1, 2])
+def test_a_long_recording_is_mixed_to_one_channel_a_part_at_a_time(
+    tmp_path: Path, monkeypatch, channels: int
+) -> None:
+    monkeypatch.setattr(model_turns, "READ_FRAMES", 7 * RATE)
+    frames = int(30.5 * RATE)
+    sound = np.random.default_rng(1).integers(-32768, 32768, (frames, channels), dtype="<i2")
+    path = tmp_path / "long.wav"
+    with wave.open(str(path), "wb") as out:
+        out.setparams((channels, 2, RATE, 0, "NONE", ""))
+        out.writeframes(sound.tobytes())
+    with path.open("ab") as out:
+        out.write(b"\x01")  # cut off within a sample
+    mixed = model_turns._more_than_a_piece(path)
+    whole = (sound.astype(np.float32) / 32768.0).mean(axis=1)
+    assert mixed.dtype == np.float32 and np.array_equal(mixed, whole)
 
 
 def test_a_retry_shows_nothing_on_the_pill(talkies, tmp_path: Path, monkeypatch) -> None:
@@ -231,8 +335,14 @@ def test_pieces_asked_for_in_turn_give_what_the_model_gives_at_once(monkeypatch)
     monkeypatch.setattr(parakeet, "use_mlx", lambda: True)
     monkeypatch.setattr(parakeet, "_release_memory", lambda: None)
     monkeypatch.setattr(model, "_recognise", recognise)
-    looked: list[float] = []
-    in_turns = model_turns.InTurns(model, looked.append)
+    looked: list[int] = []
+
+    @contextlib.contextmanager
+    def turn():
+        looked.append(1)
+        yield
+
+    in_turns = model_turns.InTurns(model, turn)
 
     def words(found: list[tuple[Any, ...]]) -> list[str]:
         return " ".join(str(result[2]) for result in found).split()

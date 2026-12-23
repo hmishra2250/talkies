@@ -997,6 +997,7 @@ class TalkiesService:
         # The daemon's: turns the hold-key listener on or off (Settings, behavior.hold_hotkey).
         self.hold_hotkey_changed: Callable[[bool], None] | None = None
         # Audio and video files added in the window.
+        self.model_turns = model_turns.ModelTurns(self)  # a file's pieces, a retry's
         self.files = files.FileJobs(self, data_dir() / "added-files")
         # Dictionary entries suggested by fixes made where a dictation was pasted (field_watch.py),
         # waiting for the user: {"heard", "written", "transcript_id", "app"}. Memory only.
@@ -4185,12 +4186,6 @@ class TalkiesService:
             with self._writing_lock:
                 self._retrying.discard(transcript_id)
 
-    def _retry_turn(self, last: float) -> None:
-        """Wait until a recording transcribed again may ask the model for its next piece."""
-
-        self._last_model_activity = time.monotonic()
-        model_turns.wait(self, last, lambda: None)
-
     def _retry_transcript(self, transcript_id: int, model: str | None) -> dict[str, Any]:
         item = self.store.get(transcript_id)
         if not item:
@@ -4215,7 +4210,7 @@ class TalkiesService:
                 notify("Transcribing with dictation’s model", notice, urgency="normal")
             try:
                 raw_text, metadata = _transcribe_again(
-                    model_turns.InTurns(engine, self._retry_turn),
+                    model_turns.InTurns(engine, self.model_turns.turn),
                     path,
                     item,
                     by_channel=self._channels_apart(),

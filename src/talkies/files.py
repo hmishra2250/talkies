@@ -27,12 +27,13 @@ import shutil
 import threading
 import time
 from collections.abc import Callable
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any, BinaryIO
 
-from . import decode, model_turns, speech_model
+from . import decode, speech_model
 from .config import data_dir
 from .live import LiveTranscript, format_segments
 from .store import write_note
@@ -346,16 +347,15 @@ class FileJobs:
 
     # ---- taking turns with recordings ----------------------------------------------------------
 
-    def turn(self, job: Job, last: float) -> float:
-        """Wait until a file may ask the model for a piece; how long that was. ``last`` is how
-        long the last piece took."""
+    def turn(self, job: Job) -> AbstractContextManager[float]:
+        """Have the model for one piece of a file, once it may; how long that took to come."""
 
         def check() -> None:
             job.check()
             if self._closed:
                 raise _Cancelled
 
-        return model_turns.wait(self.service, last, check)
+        return self.service.model_turns.turn(check)
 
     def measured(self, speed: float) -> None:
         self._speed = speed
@@ -392,7 +392,6 @@ class _Transcript(LiveTranscript):
         self.jobs, self.job = jobs, job
         self.waited = 0.0
         self._began = 0.0
-        self._last = 0.0  # how long the last piece took, without the waiting
         engine, _notice = self.engine()
         careful = getattr(engine, "transcribe_words", None) is not None
         super().__init__(
@@ -416,8 +415,8 @@ class _Transcript(LiveTranscript):
         engine, _notice = self.engine()
         load = getattr(engine, "load", None)
         if load is not None and not getattr(engine, "loaded", True):
-            self._wait()
-            load()  # before the clock starts: a slow start says nothing about the rest
+            with self.jobs.turn(self.job):
+                load()  # before the clock starts: a slow start says nothing about the rest
         began = time.monotonic()
         self._began = began
         while self.unread():
@@ -436,30 +435,29 @@ class _Transcript(LiveTranscript):
         if done and took >= ESTIMATE_AFTER_SECONDS:
             self.job.eta = max(0.0, total - done) * took / done
 
-    def _wait(self) -> None:
-        self.waited += self.jobs.turn(self.job, self._last)
-
     def _transcribe_chunk(self, chunk: Any, start: float) -> None:
         waited, clock = self.waited, time.monotonic()
         super()._transcribe_chunk(chunk, start)
-        self._last = time.monotonic() - clock - (self.waited - waited)
-        quick = self._last * LONG_PIECE_SECONDS[1] / max(len(chunk) / self.rate, 1.0)
+        took = time.monotonic() - clock - (self.waited - waited)
+        quick = took * LONG_PIECE_SECONDS[1] / max(len(chunk) / self.rate, 1.0)
         length = LONG_PIECE_SECONDS if quick <= SLOW_SECONDS else PIECE_SECONDS
         self.chunk_seconds, self.max_chunk_seconds = length
         self.jobs.service._last_model_activity = time.monotonic()
         self._estimate()
 
     def _hear(self, mono: Any) -> list[tuple[Any, ...]]:
-        self._wait()
-        engine, _notice = self.engine()
-        words = getattr(engine, "transcribe_words", None)
-        return (words or engine.transcribe_samples)(mono)
+        with self.jobs.turn(self.job) as waited:
+            self.waited += waited
+            engine, _notice = self.engine()
+            words = getattr(engine, "transcribe_words", None)
+            return (words or engine.transcribe_samples)(mono)
 
     def _hear_again(self, mono: Any) -> list[tuple[Any, ...]]:
-        self._wait()
-        engine, _notice = self.engine()
-        words = getattr(engine, "transcribe_words", None)
-        return words(mono, careful=True) if words else []
+        with self.jobs.turn(self.job) as waited:
+            self.waited += waited
+            engine, _notice = self.engine()
+            words = getattr(engine, "transcribe_words", None)
+            return words(mono, careful=True) if words else []
 
 
 # ---- the service's part ----------------------------------------------------------------------

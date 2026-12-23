@@ -11,10 +11,13 @@ most half of the time.
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import logging
+import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import Any
 
@@ -26,39 +29,70 @@ LOG = logging.getLogger(__name__)
 TURN_SECONDS = 0.05  # how often it is looked whether the work may go on
 REST_MAX_SECONDS = 10.0
 RATE = chunks.SAMPLE_RATE
+READ_FRAMES = 60 * RATE
 
 
-def wait(service: Any, last: float, check: Callable[[], None]) -> float:
-    """Wait until the model may be asked for a piece; how long that was. ``last`` is how long the
-    last piece took. ``check`` raises when the work is no longer wanted."""
+class ModelTurns:
+    """The one line for pieces that no key is held for: a file and a recording transcribed again
+    may run at the same time, and never have two pieces out between them."""
 
-    began = time.monotonic()
-    rest_until = began + min(last, REST_MAX_SECONDS)
-    while True:
-        check()
+    def __init__(self, service: Any) -> None:
+        self._service = service
+        self._line: list[object] = []  # who asks, in the order they came
+        self._lock = threading.Lock()
+        self._rest_until = 0.0  # after the last piece, whoever it was for
+
+    @contextlib.contextmanager
+    def turn(self, check: Callable[[], None] = lambda: None) -> Iterator[float]:
+        """Have the model for one piece, once it is this one's turn: how long that took to come.
+        ``check`` raises when the work is no longer wanted."""
+
+        mine = object()
+        came = time.monotonic()
+        with self._lock:
+            self._line.append(mine)
+        try:
+            while True:
+                check()
+                with self._lock:
+                    first = self._line[0] is mine
+                if first and self._free():  # and it stays first until its piece is done
+                    break
+                time.sleep(TURN_SECONDS)
+            began = time.monotonic()
+            try:
+                yield began - came
+            finally:
+                ended = time.monotonic()
+                self._rest_until = ended + min(ended - began, REST_MAX_SECONDS)
+        finally:
+            with self._lock:
+                self._line.remove(mine)
+
+    def _free(self) -> bool:
+        """No dictation is under way, and a meeting or voice note has had its half."""
+
+        service = self._service
         active = service.active  # looked at first: as it ends it is in the next two
         # Words already spoken come first: a recording being ended, or waiting for its turn.
         if service._ending or service._finishing:
-            pass
-        elif active is not None and active.mode in ("meeting", "note"):
-            if active.pauses.since is not None or time.monotonic() >= rest_until:
-                break
-        elif active is None and not service._operation_lock.locked():
-            break
-        time.sleep(TURN_SECONDS)
-    return time.monotonic() - began
+            return False
+        if active is None:
+            return not service._operation_lock.locked()
+        if active.mode not in ("meeting", "note"):
+            return False
+        return active.pauses.since is not None or time.monotonic() >= self._rest_until
 
 
 class InTurns:
     """A speech model that waits its turn before each piece of a recording. The pieces are cut
     where Parakeet cuts a long recording itself (chunks.py); they are only asked for one at a
-    time. A Whisper, which would take the recording whole, gets the same pieces. ``turn`` waits,
-    given how long the last piece took. All else is the model's own."""
+    time. A Whisper, which would take the recording whole, gets the same pieces. ``turn`` is held
+    for each (ModelTurns.turn). All else is the model's own."""
 
-    def __init__(self, engine: Any, turn: Callable[[float], Any]) -> None:
+    def __init__(self, engine: Any, turn: Callable[[], AbstractContextManager[Any]]) -> None:
         self._engine = engine
         self._turn = turn
-        self._last = 0.0
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._engine, name)
@@ -88,12 +122,8 @@ class InTurns:
         }
 
     def _ask(self, call: Callable[..., Any], *args: Any) -> Any:
-        self._turn(self._last)
-        began = time.monotonic()
-        try:
+        with self._turn():
             return call(*args)
-        finally:
-            self._last = time.monotonic() - began
 
     def _segments(self, samples: Any) -> list[tuple[Any, ...]]:
         found = self._in_pieces(self._engine.transcribe_samples, samples, timed=False)
@@ -170,11 +200,25 @@ def _more_than_a_piece(path: Path) -> Any:
             from faster_whisper.audio import decode_audio
 
             return decode_audio(str(path), sampling_rate=RATE)
-        import numpy as np
-
-        sound = path.read_bytes()[offset:]
-        frames = np.frombuffer(sound[: len(sound) - len(sound) % (2 * channels)], dtype="<i2")
-        return (frames.astype(np.float32) / 32768.0).reshape(-1, channels).mean(axis=1)
+        return _mono(path, offset, channels)
     except Exception as exc:  # noqa: BLE001 - the model takes the file whole, or says what is wrong
         LOG.warning("Couldn't take a recording in pieces: %s", type(exc).__name__)
         return None
+
+
+def _mono(path: Path, offset: int, channels: int) -> Any:
+    """The channels of a 16-bit WAV mixed into one, a part at a time: an hour in stereo would
+    take 1.4 GB for a moment at once, and 230 MB as it is returned."""
+
+    import numpy as np
+
+    size = 2 * channels
+    mixed = np.zeros((path.stat().st_size - offset) // size, dtype=np.float32)
+    with path.open("rb") as handle:
+        handle.seek(offset)
+        for first in range(0, len(mixed), READ_FRAMES):
+            sound = handle.read(min(READ_FRAMES, len(mixed) - first) * size)
+            part = np.frombuffer(sound[: len(sound) - len(sound) % size], dtype="<i2")
+            part = (part.astype(np.float32) / 32768.0).reshape(-1, channels).mean(axis=1)
+            mixed[first : first + len(part)] = part
+    return mixed
