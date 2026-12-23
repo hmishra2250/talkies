@@ -337,6 +337,19 @@ def test_a_recording_the_user_asked_for_that_cannot_start_shows_on_the_pill(
     assert refusing.shown == [CANT] * 2 and refusing.said == [NO_MICROPHONE] * 2
 
 
+def test_the_pill_does_not_say_cant_record_while_something_is_recorded(desk, monkeypatch) -> None:
+    """An error after the recording began: it goes on, and the notification says what failed."""
+
+    def broken(*_args, **_kwargs) -> None:
+        raise OSError("the list of calls can't be written")
+
+    desk.call()
+    monkeypatch.setattr(desk.calls, "recording", broken)
+    assert not desk.ask("record_meeting")["ok"]
+    assert desk.service.active is not None and "Something went wrong" in desk.said
+    assert "Can’t record" not in [state.get("message") for state in desk.shown]
+
+
 def test_a_stop_that_waited_does_not_end_the_next_recording(desk, monkeypatch) -> None:
     desk.call()
     desk.ask("record_meeting")

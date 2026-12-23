@@ -8706,7 +8706,7 @@ class TalkiesService:
                 command,
                 exc,
                 request,
-                starting=starts and command != "transform",
+                starting=starts and command != "transform" and self.active is None,
                 again=detector,
             )
         finally:
