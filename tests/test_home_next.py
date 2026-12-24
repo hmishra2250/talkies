@@ -196,6 +196,9 @@ def test_the_next_call_is_found_hours_before_with_its_brief(tmp_path, monkeypatc
     instance.calendar.system = lambda _start, _end: [call]
     found = instance.handle(ask)
     assert found["event"]["title"] == "Design review" and found["brief"]["meetings"] == []
+    assert (
+        instance.handle({"command": "home_recall"})["next"] is None
+    )  # hours away: not on Home yet
     instance.calendar.forget()
     instance.calendar.system = lambda _start, _end: []
     assert instance.handle(ask)["event"] is None
@@ -206,6 +209,27 @@ def test_the_next_call_is_found_hours_before_with_its_brief(tmp_path, monkeypatc
     instance.calendar.forget()
     instance.calendar.system = refused
     assert instance.handle(ask)["state"] == "permission"
+
+
+def test_home_has_the_next_meeting_as_soon_as_it_was_asked_for(tmp_path, monkeypatch) -> None:
+    """The calendar is looked at once a minute: turned on just before a call, Home hadn't it."""
+
+    instance = service(tmp_path, monkeypatch)
+    now = datetime.now().astimezone().replace(microsecond=0)
+    soon = now + timedelta(minutes=4)
+    call = Event(
+        uid="u1",
+        title="Stand-up",
+        start=soon,
+        end=soon + timedelta(minutes=15),
+        attendees=(Attendee(name="Priya Raman", email="priya@example.com"),),
+    )
+    instance.config.behavior.calendar_names = instance.config.behavior.meeting_brief = True
+    instance.calendar.system = lambda _start, _end: [call]
+    assert instance.handle({"command": "home_recall"})["next"] is None
+    instance.handle({"command": "next_call"})
+    assert instance.handle({"command": "home_recall"})["next"]["title"] == "Stand-up"
+    assert not instance._briefed  # it is still announced, by the look that does that
 
 
 def ended(**metadata) -> dict:

@@ -62,6 +62,7 @@ async function openNextCall({ on = false } = {}) {
 
 async function lookNextCall() {
   window.clearTimeout(nextCall.timer);
+  const waited = nextCall.now?.state === "permission";
   try {
     nextCall.now = await getJson("/api/next-call");
     nextCall.error = "";
@@ -71,6 +72,10 @@ async function lookNextCall() {
   drawNextCall();
   // macOS's own question stays up until it is answered: looked at again meanwhile.
   if (callSheet.open && nextCall.asked && nextCall.now?.state === "permission") nextCall.timer = window.setTimeout(lookNextCall, 2000);
+  if (waited && nextCall.now?.state === "ok") {
+    await loadRecall(); // allowed: Home has the next meeting behind the sheet
+    updatePage();
+  }
 }
 
 async function turnCalendarOn() {

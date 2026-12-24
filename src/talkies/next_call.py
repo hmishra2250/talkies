@@ -34,6 +34,9 @@ def _next_call(service: Any, _request: dict[str, Any]) -> dict[str, Any]:
         coming = service.calendar.next_meetings(now, WITHIN)
     except calendars.CalendarError as exc:
         return {"ok": True, "state": exc.state, "message": str(exc)}
+    # Home has it now too, not at the next look in the background, a minute away. That look
+    # announces it, if it is near.
+    service.check_calendar(now, announce=False)
     if not coming:
         return {"ok": True, "state": "ok", "event": None}
     event = calendars.as_meta(coming[0], source=service.calendar.source_name())
