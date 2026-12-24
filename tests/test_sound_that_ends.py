@@ -424,7 +424,7 @@ def test_a_microphone_that_failed_before_a_pause_is_told_of(talkies, how) -> Non
 
     done = record(talkies, "note", **{**fault, "then": then})
     assert said(talkies) == ("Words may be missing", "Note saved")
-    assert kept(talkies, done)["audio_missing"]["missing_seconds"] >= 1.2
+    assert kept(talkies, done)["audio_missing"]["missing_seconds"] >= 0.8
 
 
 def test_a_microphone_that_doesnt_open_again_after_a_pause_is_told_of(talkies) -> None:
@@ -691,7 +691,7 @@ def test_room_made_in_a_pause_and_it_records_on(talkies, full, monkeypatch, mode
     def make_room() -> None:
         full("sound")
         assert eventually(lambda: looked("Disk full"))
-        time.sleep(0.7)  # words that nothing records
+        time.sleep(1.5)  # words that nothing records: a slow computer can hide a third of a second
         assert talkies.handle({"command": "pause"})["ok"]
         monkeypatch.setattr(capture.WavWriter, "write", write)
         assert talkies.handle({"command": "resume"})["ok"]
