@@ -1542,8 +1542,9 @@ dictation, to tell you that there is a list (the notification names no word). Di
 what was brought over from another app are left out as well.
 
 A name that is always heard as the same ordinary word can't be found this way, nor can ticket
-numbers. Without the system's word list, which many Linux systems leave out, it finds only names it
-knows the spelling of, and ticks fewer forms.
+numbers. Without the system's word list it finds only names it knows the spelling of, and ticks fewer
+forms. A small Linux install may lack one: `sudo apt install wamerican` adds it, as Talkies' own
+installer does.
 
 </details>
 

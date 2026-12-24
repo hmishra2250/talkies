@@ -223,6 +223,16 @@ def test_the_source_install_asks_for_every_package_the_deb_depends_on() -> None:
     assert {"python3-gi-cairo", "gir1.2-gtk-3.0"} <= _install_packages()
 
 
+def test_both_ways_to_install_bring_a_word_list_where_there_is_none() -> None:
+    """Names are told from ordinary words by the system's list (text.common_word). Any language's
+    will do, so one that is there is left alone."""
+
+    script = (SCRIPTS / "install.sh").read_text()
+    assert "[[ -e /usr/share/dict/words ]] || missing_packages+=(wamerican)\n" in script
+    recommends = re.search(r"^Recommends: (.*)$", (SCRIPTS / "package-linux.sh").read_text(), re.M)
+    assert recommends and "wamerican | wordlist" in recommends.group(1).split(", ")
+
+
 def test_the_source_install_looks_for_missing_packages_not_only_commands() -> None:
     script = (SCRIPTS / "install.sh").read_text()
     assert "dpkg-query -W -f='${db:Status-Status}'" in script

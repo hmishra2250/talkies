@@ -61,6 +61,10 @@ else
   done
 fi
 
+# The system's list of words, by which Talkies tells a name from an ordinary word. Any language's
+# will do; Ubuntu's desktop has one, a small install has none.
+[[ -e /usr/share/dict/words ]] || missing_packages+=(wamerican)
+
 if [[ ${#missing_packages[@]} -gt 0 ]]; then
   if ! command -v apt-get >/dev/null 2>&1; then
     printf 'Talkies currently supports automatic dependency installation on Debian/Ubuntu.\n' >&2

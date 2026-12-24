@@ -1335,7 +1335,8 @@ def common_word(word: str) -> bool:
     """A word of the language (lowercase in the system word list), so never someone's name.
 
     macOS ships /usr/share/dict/words, with names capitalised and ordinary words in lowercase;
-    without it (most Linux systems) nothing counts as common and the other checks still hold.
+    without it (a small Linux install; scripts/install.sh adds it) nothing counts as common and the
+    other checks still hold.
     """
 
     global _COMMON, _LISTED_NAMES
