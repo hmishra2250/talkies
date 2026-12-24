@@ -75,7 +75,7 @@ function updateLiveLines(lines, live, { copy = false } = {}) {
   if (warning) {
     const message = live.call_lost
       ? "Call audio disconnected. Check your output device."
-      : live.remote_silent ? "Only mic audio. If others are speaking, check your call output." : "";
+      : live.remote_silent ? "No sound from the call, only your microphone. If others are talking, check the call app’s own speaker volume." : "";
     if (warning.textContent !== message) warning.textContent = message;
     warning.hidden = !message;
   }

@@ -2,8 +2,10 @@ import os
 import struct
 import threading
 import time
+import types
 import wave
 
+import numpy as np
 import pytest
 
 from talkies import audio, capture, systap
@@ -136,6 +138,41 @@ def test_the_tap_pipe_is_read_in_whole_samples() -> None:
         assert source.read() == b"\x02\x00"
         os.close(write_end)
         assert source.read() is None  # the helper stopped
+
+
+def test_sound_avfoundation_lost_is_silence_where_it_was(monkeypatch) -> None:
+    """Ten buffers of 0.1 s of which it kept seven: the file is a second long all the same, and
+    what follows a gap is where it was said."""
+
+    clock = [100.0]
+    monkeypatch.setattr(capture.time, "monotonic", lambda: clock[0])
+
+    def source(loses: bool) -> capture.DeviceSource:
+        one = object.__new__(capture.DeviceSource)
+        one.began, one._heard, one.lost_seconds, one._loses = None, 0.0, 0.0, loses
+        one._frame_bytes, one._rate = 2, 16000
+        one._container = types.SimpleNamespace(close=lambda: None)
+        one._resampler = types.SimpleNamespace(resample=lambda frame: [frame])
+        frame = types.SimpleNamespace(
+            samples=1600, sample_rate=16000, to_ndarray=lambda: np.full(1600, 1000, "<i2")
+        )
+        one._packets = iter([types.SimpleNamespace(decode=lambda: [frame])] * 7)
+        return one
+
+    def heard(one: capture.DeviceSource) -> np.ndarray:
+        out = b""
+        for at in (0, 1, 2, 5, 6, 8, 9):  # 3, 4 and 7 were replaced before they were read
+            clock[0] = 100.0 + 0.1 * (at + 1)
+            out += one.read()
+        return np.frombuffer(out, "<i2")
+
+    mac = source(True)
+    pcm = heard(mac)
+    assert len(pcm) == 16000 and mac.lost_seconds == pytest.approx(0.3)
+    assert [bool(pcm[i * 1600 + 800]) for i in range(10)] == [
+        True, True, True, False, False, True, True, False, True, True,
+    ]  # fmt: skip
+    assert len(heard(source(False))) == 7 * 1600  # PulseAudio's comes late, not never
 
 
 # ---- the recorder, with fake devices -----------------------------------------------------------

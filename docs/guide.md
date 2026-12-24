@@ -1833,7 +1833,17 @@ every measurement are in [meetings.md](meetings.md).
   priority, but about 0.7 GB of memory while the meeting records, which is why it is off
   by default.
 - **Lines.** A line is split where the speaker changes (Parakeet times each word), but a reply of
-  a word or two over someone else stays in their line.
+  a word or two over someone else stays in their line, and so does a word too quiet or too mixed
+  to say whose it is.
+- **No sound from the call.** Turning the Mac's volume down or muting it changes nothing: Talkies
+  hears the call before that. The call app's own speaker volume is another matter: at zero, Zoom
+  hands over silence, to Talkies too. If the call's side has been wholly silent for 20 seconds while
+  something plays, Talkies connects to the sound anew; after 30 seconds it tells you once. What the
+  microphone hears meanwhile is written down all the same. Such lines say **Mic** at first, as they
+  can be anybody's, until the voices in them are told apart: yours become "You" (Talkies knows your
+  voice from kept dictation audio), a person heard on the call before keeps their voice, and others
+  are "Room 1", "Room 2". That happens after the meeting, and during it with **Labels the speakers
+  during the call** on.
 - **Cleanup.** Meeting lines keep verbal tics, backtracking, spoken commands, lists and snippets
   as said. "Um" and "uh" are dropped when that switch is on, and your dictionary's spellings
   apply.

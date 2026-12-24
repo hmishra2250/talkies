@@ -90,8 +90,8 @@ def ready() -> Path | None:
     """The helper if it is there and up to date; nothing is built or launched here.
 
     Also one this process hasn't launched yet, as after an update that builds it again while
-    Talkies runs. Its first launch can take a moment, which a recording waits for on a thread of
-    its own (LateSource). PyAV in its place lost a fifth of the microphone for a whole call.
+    Talkies runs: a recording launches it then (NativeRecorder). PyAV in its place lost a fifth
+    of the microphone for a whole call, to save 0.2 s at its start.
     """
 
     from .macos_bundle import bundled_helper
@@ -344,6 +344,10 @@ class NativeRecorder(PyAVRecorder):
 
         def open_it() -> Source:
             helper = ready()
+            # On a thread of its own (LateSource), which can wait for a first launch. One that
+            # doesn't run here is found out by it, too.
+            if helper is not None and not systap.launch_once(helper, "--list"):
+                helper = None
             if helper is None:
                 self._build()
             else:

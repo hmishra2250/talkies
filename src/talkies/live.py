@@ -754,8 +754,7 @@ class LiveTranscript:
             mic = samples[-self.rate :, 0]
             # Once said, it stands until the call is heard again: not for each pause in the talk.
             self._remote_silent = self._remote_gap_open and (
-                self._remote_silent
-                or float(((mic - mic.mean()) ** 2).mean()) ** 0.5 >= SILENCE_RMS
+                self._remote_silent or float(((mic - mic.mean()) ** 2).mean()) ** 0.5 >= SILENCE_RMS
             )
 
     def remote_silent(self) -> bool:
