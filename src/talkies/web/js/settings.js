@@ -256,11 +256,12 @@ function voiceRows({ switches, sw, opt }) {
 
 // Each kind of audio that is kept says for how long, under its own switch.
 function keptRows({ switches, sw, opt }) {
+  const ask = S.keep.ask?.body.setting === "dictation_text_retention_days" ? [`<div class="fr keep-fr">${keepConfirm()}</div>`] : [];
   const rows = sw("recordings").flatMap((row) => {
     const kind = row.match(/data-key="keep_(dictation|note|meeting)_audio"/)?.[1];
     return kind && switches[`keep_${kind}_audio`] ? [row, ...opt(`${kind}_audio_retention_days`)] : [row];
   });
-  return rows.length ? [...keepRow(), ...rows] : rows;
+  return rows.length ? [...keepRow(), ...opt("dictation_text_retention_days"), ...ask, ...rows] : rows;
 }
 
 function historyRows() {

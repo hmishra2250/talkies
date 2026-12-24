@@ -163,3 +163,61 @@ def test_a_note_no_longer_names_a_recording_that_is_gone(tmp_path) -> None:
     assert note.count("- Audio: ") == 1  # the user's own line stays; the fact is gone
     assert "- Recorded: " in note and "Tea at four." in note
     notefile.forget_audio(tmp_path / "gone.md", "x.wav")  # a note the user deleted: nothing
+
+
+def test_old_dictations_go_whole_only_when_chosen_and_said_yes_to(tmp_path, monkeypatch) -> None:
+    """Somebody dictating about pupils wants the words gone after a week, not only the sound."""
+
+    instance = service(tmp_path, monkeypatch)
+    store, folder = instance.store, tmp_path / "audio"
+    old, new = saved(store, folder, "dictation", 9), saved(store, folder, "dictation", 2)
+    failed = saved(store, folder, "dictation", 9, status="failed", text="")
+    discarded = saved(store, folder, "dictation", 9, status="cancelled")
+    filed = saved(store, folder, "dictation", 9)
+    store.move_to_folder([filed], store.create_folder("Parents")["id"])
+    note, meeting = saved(store, folder, "note", 9), saved(store, folder, "meeting", 9)
+    sound = Path(audio_of(store, old))
+    everything = {old, new, failed, discarded, filed, note, meeting}
+    left = lambda: {one for one in everything if store.get(one)}  # noqa: E731
+
+    assert instance.prune_words() == 0 and left() == everything  # as Talkies comes: always
+
+    wanted = {"command": "set_retention", "setting": retention.WORDS, "days": 7}
+    reply = instance.handle(wanted)
+    assert reply["ok"] and reply["saved"] is False and reply["deletes_words"] == 3
+    assert reply["deletes"] == 0 and reply["retention"]["words"] == 0
+    assert instance.prune_words() == 0 and left() == everything
+
+    reply = instance.handle({**wanted, "confirmed": True})
+    assert reply["saved"] and load_config().behavior.dictation_text_retention_days == 7
+    assert instance._last_words_prune == float("-inf")  # the loop sees to it in a moment
+    assert instance.prune_words() == 3
+    assert left() == {new, filed, note, meeting} and not sound.exists()
+    found = {row["id"] for row in store.search(query="tea", limit=20)}
+    assert filed in found and old not in found
+    assert instance.prune_words() == 0
+
+
+def test_a_longer_time_chosen_meanwhile_stops_the_deleting(tmp_path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    ids = [saved(instance.store, tmp_path / "audio", "dictation", 9) for _ in range(3)]
+    instance.config.behavior.dictation_text_retention_days = 7
+    after = instance._after_deleting
+
+    def second_thoughts(row):
+        instance.config.behavior.dictation_text_retention_days = 0
+        return after(row)
+
+    monkeypatch.setattr(instance, "_after_deleting", second_thoughts)
+    assert instance.prune_words() == 1
+    assert [bool(instance.store.get(one)) for one in ids] == [False, True, True]
+
+
+def test_one_being_transcribed_again_is_left_for_the_next_time(tmp_path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    busy = saved(instance.store, tmp_path / "audio", "dictation", 9)
+    instance.config.behavior.dictation_text_retention_days = 7
+    instance._retrying.add(busy)
+    assert instance.prune_words() == 0 and instance.store.get(busy)
+    instance._retrying.discard(busy)
+    assert instance.prune_words() == 1 and not instance._deleting

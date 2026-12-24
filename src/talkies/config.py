@@ -123,6 +123,9 @@ class BehaviorConfig:
     clipboard_restore_delay_ms: int = 350
     keep_dictation_audio: bool = True
     dictation_audio_retention_days: int = 14
+    # Dictations older than this are deleted whole, words and all; 0 keeps them always. Not those
+    # in a folder, and no meeting or voice note (retention.py).
+    dictation_text_retention_days: int = 0
     # Voice note and meeting audio is kept until these many days have passed; 0 keeps it always.
     # The text stays, and one that failed keeps its audio (retention.py has the three together).
     keep_note_audio: bool = True
@@ -436,6 +439,7 @@ CHOICES: dict[str, tuple[str | int, ...]] = {
 # A number: (section, int or float, lowest, highest).
 NUMBERS: dict[str, tuple[str, type, float, float]] = {
     "dictation_audio_retention_days": ("behavior", int, 0, 3650),
+    "dictation_text_retention_days": ("behavior", int, 0, 3650),
     "note_audio_retention_days": ("behavior", int, 0, 3650),
     "meeting_audio_retention_days": ("behavior", int, 0, 3650),
     "left_retention_days": ("behavior", int, 0, 3650),
@@ -647,6 +651,9 @@ restore_clipboard = true
 clipboard_restore_delay_ms = 350
 keep_dictation_audio = true
 dictation_audio_retention_days = 14
+# Days to keep dictations at all, words included; 0 keeps them always. Those in a folder stay.
+# Typed here, older ones are deleted at the next start without asking; Settings asks first.
+dictation_text_retention_days = 0
 keep_note_audio = true
 # Days to keep voice note and meeting audio; 0 keeps it always. The text stays. Typed here,
 # audio already older is deleted at the next start without asking; Settings asks first.

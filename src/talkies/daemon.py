@@ -990,6 +990,8 @@ class TalkiesService:
         self._at_start("Recovering recordings", self._recover_audio)
         self._last_audio_prune = time.monotonic()
         self._last_left_prune = float("-inf")
+        self._last_words_prune = float("-inf")
+        self._words_pruning = threading.Lock()  # one clean-up of old dictations at a time
         self._search_thread: threading.Thread | None = None  # ready_search_if_idle
         self._search_again = float("-inf")
         self.active: ActiveRecording | None = None
@@ -1690,6 +1692,70 @@ class TalkiesService:
         for mode, key in retention.DAYS.items():
             days = getattr(self.config.behavior, key)
             self.store.prune_audio(days, mode, busy=self._separating | self._retrying)
+
+    def prune_words_if_due(self, now: float | None = None) -> None:
+        """Old dictations go, words and all, if the user chose to keep them for a time only. On a
+        thread of its own: the first time there may be thousands, one by one."""
+
+        current_time = now if now is not None else time.monotonic()
+        if current_time - self._last_words_prune < 3600:
+            return
+        self._last_words_prune = current_time
+        if self.config.behavior.dictation_text_retention_days:
+            threading.Thread(
+                target=self.prune_words, name="talkies-words-prune", daemon=True
+            ).start()
+
+    def prune_words(self) -> int:
+        """Delete the dictations older than chosen; how many. The number is read again for each, so
+        that a longer time chosen meanwhile stops it at once."""
+
+        if not self._words_pruning.acquire(blocking=False):
+            return 0
+        gone = 0
+        try:
+            chosen = lambda: self.config.behavior.dictation_text_retention_days  # noqa: E731
+            for transcript_id in self.store.old_dictations(chosen()):
+                with self._writing_lock:
+                    if transcript_id in self._retrying or transcript_id in self._writing_up:
+                        continue  # the next time
+                    self._deleting.add(transcript_id)
+                try:
+                    with self._privacy_lock:
+                        for cancel in self._sending.pop(transcript_id, set()):
+                            cancel()
+                        deleted = self.store.delete_old_dictation(transcript_id, chosen())
+                finally:
+                    with self._writing_lock:
+                        self._deleting.discard(transcript_id)
+                if deleted is not None:
+                    self._after_deleting(deleted)
+                    gone += 1
+        except Exception:
+            LOG.exception("Deleting old dictations failed")
+        finally:
+            self._words_pruning.release()
+        if gone:
+            LOG.info("Deleted %d dictations older than Settings keeps them", gone)
+        return gone
+
+    def _after_deleting(self, deleted: dict[str, Any]) -> list[Path]:
+        """What is held of an item whose row is gone, and its files; those that couldn't be."""
+
+        transcript_id = int(deleted["id"])
+        self.drop_held(transcript_id)
+        self.replaced.forget(transcript_id)
+        for key in [key for key in self._compared if key[0] == transcript_id]:
+            self._compared.pop(key, None)  # its id may be given to the next recording
+        # Whose files are whose is only worth asking about one that has some: of thousands of old
+        # dictations hardly any still has.
+        files = (
+            deleted.get("audio_path")
+            or deleted.get("note_path")
+            or deleted.get("mode") != "dictation"
+        )
+        in_use = self.store.files_in_use() if files else set()
+        return notefile.delete_meeting_assets(deleted, in_use=in_use)
 
     def prune_left_if_due(self, now: float | None = None) -> None:
         """Old lines of the record of what left go, if the user chose to keep them for a time. On
@@ -6851,11 +6917,7 @@ class TalkiesService:
                 self._deleting.discard(transcript_id)
         if deleted is None:
             raise ValueError("It was restored meanwhile, so it wasn't deleted")
-        self.drop_held(transcript_id)
-        self.replaced.forget(transcript_id)
-        for key in [key for key in self._compared if key[0] == transcript_id]:
-            self._compared.pop(key, None)  # its id may be given to the next recording
-        left = notefile.delete_meeting_assets(deleted, in_use=self.store.files_in_use())
+        left = self._after_deleting(deleted)
         # Its chat goes too, as Clear chat deletes it: the thread, and the copy Claude Code or
         # Codex kept (a copy that can't be deleted now is tried again at the next clear).
         kept = self._drop_meeting_chat(deleted)
@@ -8473,6 +8535,8 @@ class TalkiesService:
             self.speakers.restore()  # what a dictation under way did; the next does as chosen
         if key in retention.DAYS.values():
             self._last_audio_prune = float("-inf")  # the service's loop prunes in a moment
+        if key == retention.WORDS:
+            self._last_words_prune = float("-inf")
         if key == "left_retention_days":
             self._last_left_prune = time.monotonic()  # in an hour: a slip can be put right
         if key == "meeting_detection" and value != "auto":
@@ -9763,6 +9827,7 @@ class Daemon:
         for what, step in (
             ("Deleting old audio", service.prune_audio_if_due),
             ("Clearing the record of what left", service.prune_left_if_due),
+            ("Deleting old dictations", service.prune_words_if_due),
             ("Looking at the microphones", service.rank_microphones_if_due),
             ("Releasing the model compared with", service.release_alternate_if_idle),
             ("Stopping the shadow editor", service.shadow.stop_if_idle),

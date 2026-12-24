@@ -2266,6 +2266,42 @@ class TranscriptStore:
                     pruned += 1
         return pruned
 
+    # Said into an app, or an instruction for a selection: not in a folder, which is where one is
+    # put to be kept.
+    _OLD_DICTATION = "mode IN ('dictation', 'command') AND created_at < ? AND folder_id IS NULL"
+
+    def old_dictations(self, retention_days: int) -> list[int]:
+        """Those that are to go, words and all, after so many days (retention.WORDS); 0: none."""
+
+        if retention_days <= 0:
+            return []
+        with self._connect() as connection:
+            rows = connection.execute(
+                f"SELECT id FROM transcripts WHERE {self._OLD_DICTATION} ORDER BY id",
+                (self._prune_cutoff(retention_days),),
+            ).fetchall()
+        return [int(row[0]) for row in rows]
+
+    def delete_old_dictation(
+        self, transcript_id: int, retention_days: int
+    ) -> dict[str, object] | None:
+        """Delete one of ``old_dictations``: the row as it was, for its files to be removed. None,
+        and nothing deleted, if it isn't one any more (put in a folder meanwhile, say)."""
+
+        if retention_days <= 0:
+            return None
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            connection.row_factory = sqlite3.Row
+            row = connection.execute(
+                f"SELECT * FROM transcripts WHERE id = ? AND {self._OLD_DICTATION}",
+                (transcript_id, self._prune_cutoff(retention_days)),
+            ).fetchone()
+            if row is None:
+                return None
+            connection.execute("DELETE FROM transcripts WHERE id = ?", (transcript_id,))
+        return dict(row)
+
     # A dictation's shadow version (shadow.py): one with text, and no error.
     _SHADOWED = (
         "mode = 'dictation' AND json_valid(metadata_json) "

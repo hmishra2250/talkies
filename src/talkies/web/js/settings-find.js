@@ -100,6 +100,7 @@ const SETTING_WORDS = {
   keep_dictation_audio: "recordings save delete storage",
   keep_note_audio: "recordings save delete storage",
   keep_meeting_audio: "recordings save delete storage",
+  dictation_text_retention_days: "retention delete words text after days week month automatically forget erase privacy",
   dictation_audio_retention_days: "retention delete after days storage disk space",
   note_audio_retention_days: "retention delete after days storage disk space",
   meeting_audio_retention_days: "retention delete after days storage disk space",

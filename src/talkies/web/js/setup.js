@@ -482,7 +482,7 @@ function viewKeep() {
     return;
   }
   const until = now.preset === "custom" ? `Talkies keeps what you say so that you can find it, copy it or hear it again. ${stepDone("keep") ? "Your own choice" : "Until you choose"}: ${esc(keepNow(now))}.` : `You can change this any time in ${pageLabel("settings")}.`;
-  paint("step-main", `<p class="p">${until}</p>${keepChoices()}<p class="p dim">${keepNote(now)}</p>`);
+  paint("step-main", `<p class="p">${until}</p>${keepChoices()}<p class="p dim">The words of dictations can go by themselves too, after a day, a week or a month: choose that in ${pageLabel("settings")}, Privacy.</p><p class="p dim">${keepNote(now)}</p>`);
 }
 
 /* ---------- the rehearsal ---------- */

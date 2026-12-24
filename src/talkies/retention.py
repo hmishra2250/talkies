@@ -6,9 +6,11 @@ so nothing new decides what is deleted: the switches decide whether audio is sav
 the three numbers of days decide when saved audio is pruned (store.prune_audio). Settings that
 match no preset are "custom", which is also what a fresh install is until somebody chooses.
 
-The text is always kept, and so is the audio of a recording that failed: it is all there is of
-it, and Retry needs it. No preset reaches what has already left Talkies: text pasted into an app,
-a meeting sent to a destination or an assistant, a file the user copied. The window says so.
+None of them deletes text. A fourth number does, for dictations only and never unless chosen
+(WORDS): an old dictation goes whole, words, audio and all, unless it was put in a folder. Until
+then the audio of a recording that failed is kept: it is all there is of it, and Retry needs it.
+No preset reaches what has already left Talkies: text pasted into an app, a meeting sent to a
+destination or an assistant, a file the user copied. The window says so.
 """
 
 from __future__ import annotations
@@ -32,6 +34,7 @@ DAYS = {
     "meeting": "meeting_audio_retention_days",
 }
 VOICES = "remember_voices"
+WORDS = "dictation_text_retention_days"  # 0: always
 
 
 def settings_for(preset: str, days: int = DEFAULT_DAYS) -> dict[str, bool | int]:
@@ -73,6 +76,7 @@ def current(behavior: Any) -> dict[str, Any]:
         # None: that audio isn't kept. 0: always. Else for that many days.
         "audio": {mode: days[mode] if keeps[mode] else None for mode in KEEPS},
         "voices": voices,
+        "words": int(getattr(behavior, WORDS, 0) or 0),
     }
 
 
@@ -84,13 +88,19 @@ def deletes_now(store: Any, wanted: dict[str, bool | int]) -> int:
     )
 
 
+def words_deleted_now(store: Any, wanted: dict[str, bool | int]) -> int:
+    """How many dictations would be deleted, words and all, as soon as ``wanted`` is saved."""
+
+    return len(store.old_dictations(int(wanted.get(WORDS, 0))))
+
+
 def one_setting(key: str, days: int) -> dict[str, bool | int]:
     """One kind's number of days, changed by itself in Settings."""
 
-    if key not in DAYS.values():
+    if key not in {*DAYS.values(), WORDS}:
         raise ValueError(f"Not a number of days to keep audio: {key}")
     if isinstance(days, bool) or not isinstance(days, int) or not 0 <= days <= LONGEST_DAYS:
-        raise ValueError(f"Keep audio for up to {LONGEST_DAYS} days, or 0 for always")
+        raise ValueError(f"Keep it for up to {LONGEST_DAYS} days, or 0 for always")
     return {key: days}
 
 
@@ -102,13 +112,14 @@ def save(
     set_option: Callable[[str, object], object],
     confirmed: bool = False,
 ) -> dict[str, Any]:
-    """Save these settings. When audio already saved is older than the days chosen, saving would
-    delete it: nothing changes then until the user has been told how much and says yes."""
+    """Save these settings. When audio, or dictations, already saved are older than the days
+    chosen, saving would delete them: nothing changes then until the user has been told how much
+    and says yes."""
 
     changed = {key: value for key, value in wanted.items() if getattr(behavior, key) != value}
-    doomed = deletes_now(store, changed)
-    if doomed and not confirmed:
-        return {"saved": False, "deletes": doomed}
+    doomed, words = deletes_now(store, changed), words_deleted_now(store, changed)
+    if (doomed or words) and not confirmed:
+        return {"saved": False, "deletes": doomed, "deletes_words": words}
     for key, value in changed.items():
         set_option(key, value)
-    return {"saved": True, "deletes": doomed}
+    return {"saved": True, "deletes": doomed, "deletes_words": words}

@@ -124,6 +124,7 @@ def test_every_setting_in_every_section_is_in_the_window() -> None:
         ("dictation_text", "whole"),
         ("dictation_audio_retention_days", 30),
         ("dictation_audio_retention_days", 0),
+        ("dictation_text_retention_days", 7),
         ("left_retention_days", 90),
         ("left_retention_days", 0),
         ("max_dictation_minutes", 30),
@@ -999,3 +1000,57 @@ return { device: select("device").includes(">NVIDIA graphics card (CUDA) (not on
         search="?skin=gnome",
     )
     assert result == {"device": True, "auto": True}
+
+
+def test_deleting_dictations_after_a_week_says_how_many_and_waits(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        """
+let days = 0, asked = [];
+const retention = () => ({ preset: "everything", days: 30, words: days, voices: true,
+  audio: { dictation: 0, note: 0, meeting: 0 } });
+H.routes["/api/settings"] = () => ({ ok: true, settings: { retention: retention(),
+  switches: { keep_dictation_audio: true }, options: { dictation_text_retention_days: days } } });
+H.routes["/api/retention"] = ({ body }) => {
+  asked.push(body);
+  const saved = !body.days || Boolean(body.confirmed);
+  if (saved) days = body.days;
+  return { ok: true, saved, deletes: 0, deletes_words: body.days ? 12 : 0 };
+};
+await loadSettings();
+go("settings");
+await H.advance(0);
+const page = () => nodes.page.innerHTML;
+const ask = () => page().match(/<div class="keep-ask"[^>]*><p><b>([^<]*)/)?.[1] || "";
+const KEY = "dictation_text_retention_days";
+const choose = async (value) => {
+  onChange({ target: { dataset: { input: "option", key: KEY }, value } });
+  await H.advance(0);
+};
+const press = (action) => {
+  const button = { dataset: { action } };
+  return onClick({ target: { closest: (sel) => (sel === "[data-action]" ? button : null) } });
+};
+const out = {};
+await choose("7");
+out.asks = [ask(), days];
+await press("keep-cancel");
+out.kept = [ask(), days];
+await choose("7");
+await press("keep-confirm");
+await H.advance(0);
+out.gone = [ask(), days, keepSentence().slice(0, 57)];
+out.asked = asked.length;
+return out;
+""",
+    )
+    assert result == {
+        "asks": ["This deletes 12 dictations now, words and all.", 0],
+        "kept": ["", 0],
+        "gone": [
+            "",
+            7,
+            "The words of a dictation stay on this Mac for 1 week, and",
+        ],
+        "asked": 3,
+    }

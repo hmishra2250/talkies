@@ -221,7 +221,13 @@ asked in setup and before your first meeting, and is at the top of **Settings ‚Ü
 | **All text, and audio for** 1 week to 1 year | Deleted once it is that old | Recognised in later meetings |
 | **Only the text** | Deleted once it's written down | Not remembered |
 
-The text always stays until you delete it. Each choice only sets ordinary settings (the switches
+The text stays until you delete it, unless you choose otherwise for dictations: **Keeps dictations
+for** (below the choice) deletes older ones for good, words and all, after a day, a week, a month, 3
+months or a year. Voice notes, meetings and any dictation you put in a folder stay. It says how many
+it would delete at once and waits for you; after that it looks every hour. Insights and Your year
+count only what is there.
+
+Each of the three choices only sets ordinary settings (the switches
 and days under **Recordings**, and **Remembers the voices you name**), so you can change any of
 them by itself; the choice then reads **Your own choice**. Until you choose, dictation audio is
 kept for 14 days, and note and meeting audio until you delete it.
@@ -2441,6 +2447,7 @@ Useful defaults:
 | `behavior.keep_dictation_audio` | `true` | Keeps dictation audio for correction, replay, and benchmarks |
 | `behavior.dictation_audio_retention_days` | `14` | Prunes retained dictation audio after 14 days (not a failed or untranscribed one's); `0` for never. Settings says how many recordings a shorter time would delete the audio of, and waits for you; a number typed into `config.toml` doesn't: audio already older goes at the next `talkies restart` |
 | `behavior.keep_note_audio`, `behavior.keep_meeting_audio` | `true` | Keeps note and meeting audio; `false` keeps only the text |
+| `behavior.dictation_text_retention_days` | `0` | Deletes dictations older than this many days for good, words and audio, except those in a folder; `0` keeps them always. Settings says how many that is now, and waits for you; a number typed into `config.toml` doesn't |
 | `behavior.note_audio_retention_days`, `behavior.meeting_audio_retention_days` | `0` | Prunes that audio after this many days, the text staying (not a failed or untranscribed one's); `0` for never ([What Talkies keeps](#what-talkies-keeps)). Settings says how many recordings a shorter time would delete the audio of, and waits for you; a number typed into `config.toml` doesn't: audio already older goes at the next `talkies restart` |
 | `behavior.remove_fillers` | `true` | Drops um, uh, er and hmm (Whisper's own words stay in history as the raw text); also in meetings. "Um" and "er" stay where they are words: German "um drei Uhr", Portuguese "um caf√©", Dutch and Scandinavian "er" |
 | `behavior.backtrack` | `true` | "Scratch that" and "never mind" take back the last sentence; "at 2, actually 3" keeps only the correction (not in meetings) |

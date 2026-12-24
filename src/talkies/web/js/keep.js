@@ -24,7 +24,7 @@ function keepNow(now) {
     const audio = `${names.join(" and ")} audio`;
     return days === null ? `no ${audio}` : days ? `${audio} for ${keepSpan(days)}` : `${audio} until you delete it`;
   });
-  return `all text, ${parts.join(", and ")}`;
+  return `${now.words ? `the words of dictations for ${keepSpan(now.words)}, all other text` : "all text"}, ${parts.join(", and ")}`;
 }
 
 function keepNote(now) {
@@ -36,6 +36,9 @@ function keepConfirm() {
   const ask = S.keep.ask;
   if (!ask) return "";
   const n = ask.deletes;
+  if (ask.words) {
+    return `<div class="keep-ask" role="alert"><p><b>This deletes ${fmt(ask.words)} ${plural(ask.words, "dictation")} now, words and all.</b> ${ask.words === 1 ? "It is" : "They are"} older than ${esc(keepSpan(ask.body.days))}, and in no folder. This can’t be undone.</p><span class="acts"><button type="button" class="btn del" data-action="keep-confirm" data-focus="keep-confirm">Delete ${ask.words === 1 ? "it" : "them"}</button><button type="button" class="btn" data-action="keep-cancel">Keep ${ask.words === 1 ? "it" : "them"}</button></span></div>`;
+  }
   return `<div class="keep-ask" role="alert"><p><b>This deletes the audio of ${fmt(n)} ${plural(n, "recording")} now.</b> ${n === 1 ? "It is" : "They are"} older than ${esc(keepSpan(ask.body.days))}. The text stays. This can’t be undone.</p><span class="acts"><button type="button" class="btn del" data-action="keep-confirm" data-focus="keep-confirm">Delete the audio</button><button type="button" class="btn" data-action="keep-cancel">Keep it</button></span></div>`;
 }
 
@@ -77,7 +80,7 @@ function keepRow() {
       .map(([key, name]) => `<option value="${key}"${key === current ? " selected" : ""}>${esc(name)}</option>`)
       .join("")}</select></div>`,
   ];
-  if (ask) rows.push(`<div class="fr keep-fr">${keepConfirm()}</div>`);
+  if (ask && !ask.words) rows.push(`<div class="fr keep-fr">${keepConfirm()}</div>`);
   return rows;
 }
 
@@ -103,7 +106,7 @@ async function saveKeep(body, { confirmed = false, step = true } = {}) {
   try {
     const response = await sendJson("/api/retention", "POST", { ...body, ...(confirmed ? { confirmed } : {}) });
     if (response.saved === false) {
-      S.keep.ask = { body, deletes: Number(response.deletes) || 0 };
+      S.keep.ask = { body, deletes: Number(response.deletes) || 0, words: Number(response.deletes_words) || 0 };
     } else {
       S.keep.ask = null;
       if (S.setup && !body.setting && !S.setup.steps.includes("keep")) S.setup.steps.push("keep");
@@ -111,11 +114,12 @@ async function saveKeep(body, { confirmed = false, step = true } = {}) {
       // Taken back, it asks again if that would delete anything.
       const put = (to) => async () => {
         await saveKeep(to, { step: false });
-        return S.keep.ask ? "That would delete audio: see the question on this page" : "";
+        return S.keep.ask ? "That would delete something: see the question on this page" : "";
       };
-      if (confirmed) cannot("The audio was deleted, which can’t be undone");
+      if (confirmed) cannot(`${Number(response.deletes_words) ? "Those dictations were" : "The audio was"} deleted, which can’t be undone`);
       else if (step && !was) cannot("What Talkies kept before was a choice of your own: set it by hand");
       if (!step) return;
+      if (confirmed && Number(response.deletes_words)) staleLists();
       if (confirmed || !was) showToast("Saved");
       else did({ said: "What Talkies keeps is changed", undone: "Talkies keeps what it did before", back: put(was), again: put(body) });
     }
@@ -124,7 +128,8 @@ async function saveKeep(body, { confirmed = false, step = true } = {}) {
     showToast(error.message, "error");
   }
   redrawKeep();
-  if (S.keep.ask) nodes.page.querySelector('[data-action="keep-confirm"]')?.focus();
+  // Return must not delete a year of words by itself.
+  if (S.keep.ask) nodes.page.querySelector(`[data-action="${S.keep.ask.words ? "keep-cancel" : "keep-confirm"}"]`)?.focus();
 }
 
 function redrawKeep() {
@@ -149,7 +154,7 @@ function keepChange(target) {
     if (target.value === "custom") return true;
     const [preset, days] = target.value.split(":");
     saveKeep({ preset, days: Number(days) || S.settings?.retention?.days || 30 });
-  } else if (kind === "option" && target.dataset.key?.endsWith("_audio_retention_days")) {
+  } else if (kind === "option" && /^(dictation_text|\w+_audio)_retention_days$/.test(target.dataset.key || "")) {
     saveKeep({ setting: target.dataset.key, days: Number(target.value) });
   } else {
     return false;

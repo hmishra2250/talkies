@@ -126,6 +126,7 @@ const OPTIONS = {
   read_key: ["Shortcut", "Reads the text you selected, or your last dictation. Press it again to stop", ""],
   read_voice: ["Voice", "One of this computer’s own; nothing is sent anywhere", ""],
   read_speed: ["Speed", "", [0.8, 1, 1.25, 1.5, 2].map((speed) => [speed, `${speed}×`])],
+  dictation_text_retention_days: ["Keeps dictations for", "Older ones are deleted for good, words and all. Those in a folder stay, and so do voice notes and meetings", [[0, "Always"], [365, "1 year"], [90, "3 months"], [30, "1 month"], [7, "1 week"], [1, "1 day"]]],
   dictation_audio_retention_days: ["Keeps dictation audio for", "Older audio is deleted; the text stays", RETENTION_DAYS],
   note_audio_retention_days: ["Keeps voice note audio for", "Older audio is deleted; the text stays", RETENTION_DAYS],
   meeting_audio_retention_days: ["Keeps meeting audio for", "Older audio is deleted; the transcript, your notes and the write-up stay", RETENTION_DAYS],

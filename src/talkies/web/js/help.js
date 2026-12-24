@@ -116,8 +116,8 @@ const QUESTIONS = [
     () => `<p>Everything you say is kept in History, also when no text field had the cursor.${mac() ? ` ${keysHtml("⌃", "⌘", "V")} writes the last one again, wherever the cursor is.` : ""}</p><div class="acts">${pageButton("history", "Open History")}</div>`],
   ["leaves", `What leaves ${where()}?`, ["privacy", "private", "who can hear", "is it safe", "company", "cloud", "internet", "upload", "data", "gdpr"],
     () => `<p>${S.settings?.switches?.never_send ? "Nothing: Never send anything is on." : "Nothing you say, unless you choose a service that needs it, such as Claude for write-ups. Speech is turned into text here, without the internet."} Whatever does leave is listed, with the time and where it went.</p><div class="acts">${pageButton("left", "See the list")}${settingButton("never_send", "Never send anything")}</div>`],
-  ["kept", "How long is what I say kept?", ["delete", "retention", "keep", "stored", "erase", "how long", "forget"],
-    () => `<p>${esc(keepSentence())} You can discard anything in History, and delete it for good there.</p><div class="acts">${settingButton("keep", "Change it")}</div>`],
+  ["kept", "How long is what I say kept?", ["delete after a week", "delete", "retention", "keep", "stored", "erase", "how long", "forget"],
+    () => `<p>${esc(keepSentence())} You can discard anything in History, and delete it for good there.</p><div class="acts">${settingButton("dictation_text_retention_days", "Change it")}</div>`],
   ["tidy", "Can it write more tidily, or exactly what I said?", ["tidy", "clean", "exact", "word for word", "um", "too much", "changes my words", "grammar"],
     () => `<p>Choose how much Talkies tidies: from only the words, to leaving out “um” and what you took back. History always has what you really said.</p><div class="acts">${settingButton("cleanup_level", "How much to clean up")}</div>`],
   ["call", "How do I record a call?", ["meeting", "zoom", "teams", "record", "call", "notes of a meeting"],
@@ -129,9 +129,10 @@ const QUESTIONS = [
 function keepSentence() {
   const now = S.settings?.retention;
   if (!now) return `It stays on ${where()} until you delete it.`;
-  if (now.preset === "text_only") return `The words stay on ${where()} until you delete them. The sound isn’t kept.`;
-  if (now.preset === "everything") return `The words and the sound stay on ${where()} until you delete them.`;
-  return `The words stay on ${where()} until you delete them${now.days ? `, the sound for ${keepSpan(now.days)}` : ""}.`;
+  const words = now.words ? `The words of a dictation stay on ${where()} for ${keepSpan(now.words)}, and are then deleted by themselves.` : `The words stay on ${where()} until you delete them. You can also have dictations deleted by themselves after a week or a month.`;
+  const days = now.audio?.dictation;
+  const sound = days === null ? "The sound isn’t kept." : days ? `The sound is kept for ${keepSpan(days)}.` : "The sound is kept as long.";
+  return `${words} ${sound}`;
 }
 
 function helpQuestions() {
