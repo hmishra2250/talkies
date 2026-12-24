@@ -164,6 +164,37 @@ def busy_with(service: Any) -> str:
     return ""
 
 
+def cut_short(service: Any) -> list[str]:
+    """What quitting now would cut short, a sentence for each, as the user is asked about it."""
+
+    said = []
+    active = service.active
+    if active is not None:
+        what = {"meeting": "A meeting", "note": "A voice note"}.get(active.mode, "A dictation")
+        said.append(f"{what} is being recorded. It would end here, and not be transcribed.")
+    if service._finishing:
+        said.append("What you said last is still being transcribed. It would not be pasted.")
+    if service._edits:
+        said.append("A model is still editing your text. That would be lost.")
+    if service._writing_up:
+        said.append("A meeting’s notes are still being written. They would be lost.")
+    if service._separating:
+        said.append("Talkies is still telling a meeting’s voices apart. That would be lost.")
+    if service._retrying:
+        said.append("A recording is still being transcribed again.")
+    if service.files.busy:
+        said.append("A file is still being transcribed.")
+    if service.download.running or service.meaning.download.running:
+        said.append("A model is still downloading.")
+    if service.takeout.running:
+        said.append("Talkies is still taking everything out.")
+    if service.questions.waiting:
+        said.append("A coding agent is waiting for your answer.")
+    if active is not None or service._finishing:
+        said.append("The sound is kept: Try again in History transcribes it later.")
+    return said
+
+
 def _app_running() -> bool:
     """Whether the Mac's menu bar app is there: it starts the service again when it ends."""
 

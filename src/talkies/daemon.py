@@ -775,6 +775,8 @@ ANSWER_SECONDS = 60.0  # for an answer to be taken, there
 ANSWERS_AT_ONCE = 32
 LAST_ANSWERS_SECONDS = 2.0  # what Talkies gives the answers under way as it ends
 BUSY = "Talkies is busy"
+# Asked to end, or pause, a recording that is over: nothing is done, and nothing went wrong.
+RECORDING_ENDED = {"ok": False, "error": "That recording has ended", "ended": True}
 WORD_SECONDS = 0.5  # a start that failed sooner has no word in it: the key's click and the room
 UPDATE_HOLD_SECONDS = 60.0  # how long an installer's hold refuses new recordings, at most
 # The pill's level meter: the peak of the last tenth of a second, sent about 12 times a second.
@@ -1833,6 +1835,8 @@ class TalkiesService:
             "mode": active.mode if active else None,
             "hands_free": bool(active and active.hands_free),
             "started_at": active.started_at.isoformat() if active else None,
+            # Its name, for who asks to stop, cancel or pause this one and no other.
+            "recording_id": active.capture_id if active else None,
             # A meeting or note can be paused. Its clock shows the time since it started less the
             # seconds away, and stands at the seconds recorded while it is paused.
             "paused": bool(active and active.pauses.since),
@@ -4539,6 +4543,12 @@ class TalkiesService:
             # A CLI still running (the caller gave up waiting) is stopped, and one not yet
             # started never sends.
             edit.close()
+
+    def _has_ended(self, named: object) -> bool:
+        """Whether the recording a request names isn't the one under way any more."""
+
+        active = self.active
+        return bool(named) and (active is None or active.capture_id != named)
 
     def cancel_edit(self) -> bool:
         """Stop every edit a model is doing now; whether there was one."""
@@ -9171,6 +9181,8 @@ class TalkiesService:
             return {**self.status(), **rows}
         if command == "open_permissions":
             return open_permissions()
+        if command == "cut_short":  # the menu's Quit asks first
+            return {"ok": True, "cut_short": window_home.cut_short(self)}
         if command in window_home.COMMANDS:
             return window_home.run(self, request)
         if self.first_run.trying_key(request):
@@ -9243,6 +9255,8 @@ class TalkiesService:
             # Outside the operation lock too: a pause means now, whatever else is under way.
             try:
                 with self._capture_lock:
+                    if self._has_ended(request.get("recording")):
+                        return dict(RECORDING_ENDED)
                     if command == "pause":
                         return pauses.pause(self, publish)
                     if command == "toggle_pause":
@@ -9414,10 +9428,15 @@ class TalkiesService:
             # Outside the operation lock, and at once: an agent asks after its question twice a
             # second, while the answer to it is being transcribed too.
             return self.questions.handle(command, request)
-        if command == "cancel" and not self.active and self.cancel_edit():
+        if command == "cancel_edit":
+            # The menu's Cancel Editing: never the recording begun since, nor a question.
+            return {"ok": True, "cancelled": "edit" if self.cancel_edit() else ""}
+        # One that names its recording is for that recording alone, though it has ended.
+        loose = command == "cancel" and not self.active and not request.get("recording")
+        if loose and self.cancel_edit():
             # A model editing text holds the operation lock: Cancel reaches it without.
             return {"ok": True, "cancelled": "edit"}
-        if command == "cancel" and not self.active and self.questions.decline():
+        if loose and self.questions.decline():
             return {"ok": True, "cancelled": "question"}
         if command == "toggle":
             try:
@@ -9442,10 +9461,10 @@ class TalkiesService:
             return {"ok": False, "error": BUSY}
         detector, starts = request.get("source") == "detector", False
         try:
-            named = request.get("recording")
-            if named and (self.active is None or self.active.capture_id != named):
-                # A time limit, or a call that ended: about a recording that has ended since.
-                return {"ok": False, "error": "That recording has ended"}
+            if self._has_ended(request.get("recording")):
+                # A time limit, a call that ended or the menu's Stop: about a recording that has
+                # ended since.
+                return dict(RECORDING_ENDED)
             note = bool(self.active and self.active.mode == "note")
             ends_recording = (
                 command in {"stop", "cancel"}
