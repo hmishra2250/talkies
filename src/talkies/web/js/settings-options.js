@@ -41,7 +41,7 @@ const SWITCHES = [
   ["search_by_meaning_older", "Reads older meetings too", "When off, meetings from before the last 90 days are found by their words alone", "finding"],
   ["stop_with_call", "Stops recording when the call ends", "When a Zoom, Teams or Meet call ends, the meeting is saved", "calls"],
   ["open_live_panel", "Opens the live panel when a meeting starts", "The live transcript and the meeting’s chat, in a small window", "calls", "It stays above the others where the desktop allows it. Show Live Panel in the top bar’s menu opens it any time."],
-  ["never_send", "Never send anything", "Stops every way out, whatever else is chosen. Dictation works as before", "privacy", "Write-ups, edits and answers by Claude or Codex, Slack, Notion and webhooks, assistants reading from Talkies, handing a meeting to an app, calendar addresses, and downloads."],
+  ["never_send", "Never send anything", "Also stops whatever you turn on later. Dictation works as before", "privacy", "Write-ups, edits and answers by Claude or Codex, Slack, Notion and webhooks, assistants reading from Talkies, handing a meeting to an app, calendar addresses, and downloads."],
   ["hide_words_in_menu", "Hides my words in the menu", "For when others see your screen: it says how many words you said, not which", "privacy"],
   ["offline", "Never goes online to transcribe", "When off, a speech model that isn’t here may be downloaded as it loads", "network", "The Download button works either way."],
   ["mcp_allow_changes", "Lets AI assistants rename speakers and add notes", "When off, assistants can only read", "assistants", "Through Talkies’ MCP server (talkies mcp), in Claude Code, Codex and others. Never in private or discarded meetings."],

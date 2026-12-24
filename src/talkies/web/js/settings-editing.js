@@ -71,7 +71,7 @@ function privacyNote(settings) {
   if (shadow === "claude" || shadow === "codex") {
     sent.push(`each dictation goes to ${shadow === "claude" ? "Anthropic" : "OpenAI"} for a second cleanup`);
   }
-  if (!sent.length) return `Audio and text stay on ${where()} unless you send them somewhere, and the speech model runs locally.`;
+  if (!sent.length) return `Nobody is given your words now: audio and text stay on ${where()}, and the speech model runs here. A button that sends something says so, and to whom.`;
   return `Audio stays on ${where()}, and the speech model runs locally; ${sent.join(", and ")}, as chosen above. Other text stays here unless you send it somewhere.`;
 }
 
