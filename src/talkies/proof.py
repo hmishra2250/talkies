@@ -918,7 +918,11 @@ class Transcript:
         if claim.owner:
             window.answer = self._taken_up(claim, first, window.answer)
         if claim.owner and not self._by(claim, first, window.answer):
-            if self._unnamed(first, last) and claim.owner != "you":
+            if (
+                self._maybe_you(claim, first, window.answer)
+                if claim.owner == "you"
+                else self._unnamed(first, last)
+            ):
                 window.unsure = True
             else:
                 against.append(("owner", claim.owner))
@@ -1094,6 +1098,18 @@ class Transcript:
             and self._near(at, first, last)
         ]
         return max(last, theirs[0]) if theirs else last
+
+    def _maybe_you(self, claim: _Claim, first: int, last: int) -> bool:
+        """Whether "Mic" says there that they'll do it, and nobody else does: whoever the user's
+        microphone heard while the call was silent, so it may be the user."""
+
+        said = self.said[first : last + 1]
+        return any(
+            piece.speaker == "Mic" and _COMMITS.search(_plain(piece.text)) for piece in said
+        ) and not any(
+            piece.speaker not in ("You", "Mic") and self._takes(piece, claim, {"you"})
+            for piece in said
+        )
 
     def _asked_you(self, first: int, last: int) -> bool:
         return any(

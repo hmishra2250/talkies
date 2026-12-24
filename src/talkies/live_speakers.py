@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import contextlib
 import json
 import logging
 import os
@@ -100,7 +101,7 @@ class Recording:
         # [first, last) frames taken from it instead, the same stretches live.py labels "mic".
         self._swapped: list[list[int]] = []
         self._zero_from: int | None = None  # where the silence under way began
-        self._sounded = False  # the call has been heard
+        self._sounded = False  # the call has been heard, or is known to be on
 
     def _header(self) -> tuple[int, int, int] | None:
         from .live import wav_data_offset
@@ -152,6 +153,14 @@ class Recording:
         self._read += len(samples)
         return samples
 
+    def call_began(self, at: float) -> None:
+        """As LiveTranscript.call_began: from ``at`` on, silence counts though nothing was heard."""
+
+        if not self._sounded:
+            self._sounded = True
+            if self._zero_from is not None:
+                self._zero_from = max(self._zero_from, int(at * self.rate))
+
     def _follow(self, samples: Any) -> bool:
         """Note where the call's side is silent in the next ``samples``, after it was heard, as
         LiveTranscript._track_remote does. Whether any of them are the microphone's now."""
@@ -201,8 +210,10 @@ def listen(
     print_every: float = PRINT_EVERY_SECONDS,
     session: Any = None,
     extractor: Any = None,
+    calls: list[float] | None = None,
 ) -> None:
     """Follow the recording until ``stopped``, saying each step's probabilities as they come.
+    ``calls`` gets the second a call began at, once one is known to be on.
 
     ``say`` gets dicts: ``{"frames": n, "probs": ...}`` (the next frames of 10 ms, float16 in
     base64), ``{"prints": {column: [...]}, "seconds": {column: s}}`` for voices heard long
@@ -219,6 +230,8 @@ def listen(
     printed = time.monotonic()
     while True:
         last = stopped.is_set()
+        while calls:
+            recording.call_began(calls.pop(0))
         samples = recording.new()
         if recording.channels == 1:  # a microphone alone: no call to tell apart
             say({"error": "The call isn't recorded on a channel of its own"})
@@ -285,11 +298,14 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     outbound.guard()
     stopped = threading.Event()
+    calls: list[float] = []
 
     def until_closed() -> None:
         # The daemon closes this process's input to stop it, or by quitting: either way the
-        # rest is heard and the process ends.
-        sys.stdin.read()
+        # rest is heard and the process ends. All it ever says is when a call began.
+        for line in sys.stdin:
+            with contextlib.suppress(ValueError):
+                calls.append(float(line))
         stopped.set()
 
     threading.Thread(target=until_closed, name="talkies-live-stdin", daemon=True).start()
@@ -299,7 +315,7 @@ def main(argv: list[str] | None = None) -> int:
         sys.stdout.flush()
 
     try:
-        listen(args.path, args.channel, say, stopped, threads=args.threads)
+        listen(args.path, args.channel, say, stopped, threads=args.threads, calls=calls)
     except Exception as exc:  # noqa: BLE001 - said, so the daemon stops waiting for labels
         LOG.warning("Live speakers stopped: %s", exc)
         say({"error": str(exc) or type(exc).__name__})
@@ -341,6 +357,7 @@ class LiveSpeakers:
         self._turns: tuple[int, list[diarize.Turn]] = (-1, [])
         self._order: dict[int, str] = {}  # Nemotron's column -> the voice shown for it
         self._room: dict[int, str] = {}  # the same, of those heard on the microphone alone
+        self._rooms = 0  # numbers given to them: never twice, for a name may be typed for one
         self.you: list[float] | None = None  # the user's voice, from their dictations
         self._labelled: dict[tuple[float, float, str], list[dict[str, Any]]] = {}
         self._child: subprocess.Popen[str] | None = None
@@ -359,6 +376,16 @@ class LiveSpeakers:
         )
         self._reader = threading.Thread(target=self._read, name="talkies-live-voices", daemon=True)
         self._reader.start()
+
+    def call_began(self, at: float) -> None:
+        """Tell the process that a call is on, from ``at`` seconds in (Recording.call_began)."""
+
+        child = self._child
+        if child is not None and child.stdin is not None:
+            # Ended meanwhile, it needs no telling: the voices are told apart after the meeting.
+            with contextlib.suppress(OSError, ValueError):
+                child.stdin.write(f"{at}\n")
+                child.stdin.flush()
 
     def _read(self) -> None:
         import numpy as np
@@ -498,10 +525,13 @@ class LiveSpeakers:
             user = best if alike[best] >= diarize.YOU_SIMILARITY else None
         for column in heard:
             if column == user or column in self._order:
-                self._room.pop(column, None)
+                before = self._room.pop(column, "")
+                if column != user and (typed := self.names.pop(before, "")):
+                    # Heard on the call since: the name typed for them goes along.
+                    self.names.setdefault(self._order[column], typed)
             elif column not in self._room and (len(heard) > 1 or user is not None):
-                number = max((int(v.rsplit("-", 1)[-1]) for v in self._room.values()), default=0)
-                self._room[column] = f"room-{number + 1}"
+                self._rooms += 1
+                self._room[column] = f"room-{self._rooms}"
         out = []
         for line, column in zip(labelled, columns, strict=True):
             if column is None:
@@ -617,6 +647,10 @@ class LiveSpeakers:
         return self.error is None
 
 
+def _heard_on(line: dict[str, Any]) -> Any:
+    return line.get("heard") or line.get("speaker")
+
+
 def carry_live_names(
     segments: list[dict[str, Any]],
     voices: dict[str, Any],
@@ -664,7 +698,8 @@ def carry_live_names(
         if not old.get("voice"):
             continue
         for new in segments:
-            if not new.get("voice") or new.get("speaker") != old.get("speaker"):
+            # On the microphone alone, somebody live only in the room can be known as a caller now.
+            if not new.get("voice") or _heard_on(new) != _heard_on(old):
                 continue
             start = max(float(new["start"]), float(old["start"]))
             end = min(float(new["end"]), float(old["end"]))

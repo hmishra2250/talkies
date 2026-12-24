@@ -1726,7 +1726,8 @@ every measurement are in [meetings.md](meetings.md).
   not appear. An automatic recording stops when Talkies detects the call has ended: about 3
   seconds after the app quits, its meeting window closes or its sound stops, and about 15 when
   all there is to see is that it let go of the microphone. While you are muted and the others are
-  still heard it goes on, whatever the window shows. In a browser that sound can be another
+  still heard it goes on, whatever the window shows, and in Zoom for as long as its meeting window
+  is open, however silent everybody is. In a browser that sound can be another
   tab's: if a video plays as you close a call's tab, the recording can go on for up to about five
   minutes, so stop it yourself then.
   An offer you miss isn't lost: while the call lasts and isn't recorded, the menu bar or tray
@@ -1816,6 +1817,10 @@ every measurement are in [meetings.md](meetings.md).
 - **People in the room.** People in the room with you, on your microphone, are told apart from
   you after the meeting ("In the room") once Talkies knows your voice, which it learns from your
   kept dictation audio; without that they stay "You".
+- **Lines that say "Mic".** They begin 12 seconds into the call's silence, also in a call that was
+  silent from its start; a meeting in a room, without a call, stays "You". Once told apart they keep
+  who said them when you transcribe again. A to-do of yours that rests on a "Mic" line is shown as
+  one to check, since somebody else may have said it.
 - **How voices are told apart.** `behavior.speaker_separation`: `"auto"` (the default) uses Nemotron
   to find who spoke when, with voiceprints splitting anyone it ran together, once Nemotron is
   downloaded; `"nemotron"` asks for it; `"classic"` uses pyannote segmentation and clustering. A

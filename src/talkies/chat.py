@@ -164,6 +164,11 @@ def _header(view: MeetingView) -> str:
         )
     elif any(s.get("speaker") for s in view.segments):
         line += ' "You" is the user; "Them" is the other side of the call.'
+    if any(s.get("speaker") == "mic" for s in view.segments):
+        line += (
+            ' "Mic" is whoever the user\'s microphone heard while the call was silent: perhaps the '
+            "user, perhaps somebody else."
+        )
     return line
 
 

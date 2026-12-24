@@ -329,7 +329,8 @@ class NativeRecorder(PyAVRecorder):
     def lost_seconds(self) -> float:
         """Sound of this recording (or the last) that was lost and written as silence."""
 
-        return sum(heard.lost_seconds for heard in self.heard)
+        through_pyav = PyAVRecorder.lost_seconds.fget(self)
+        return sum(heard.lost_seconds for heard in self.heard) + through_pyav
 
     @property
     def refusal(self) -> str | None:

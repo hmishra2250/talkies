@@ -704,15 +704,22 @@ def _carry_voices(
     segments: list[dict[str, Any]], previous: list[dict[str, Any]] | None
 ) -> list[dict[str, Any]]:
     """The voices on an earlier transcript's lines, on a new transcript's lines of the same
-    recording: each line takes the voice heard longest while it was said, on its own side."""
+    recording: each line takes the voice heard longest while it was said, on its own side.
+
+    A line heard on the microphone alone takes the side found for it as well, the user's own too:
+    the new transcript says only "mic", or "you" where nothing showed that a call was on."""
 
     out = []
     for segment in segments:
         item = {key: value for key, value in segment.items() if key != "voice"}
-        heard: dict[str, float] = {}
+        heard: dict[tuple[str, str], float] = {}  # (voice, side found for the microphone's)
+        only_mic = 0.0
         for old in previous or []:
+            from_mic = "mic" in (old.get("speaker"), old.get("heard"))
             if (
-                not old.get("voice")
+                item.get("speaker") not in ("mic", "you")
+                if from_mic
+                else not old.get("voice")
                 or not item.get("speaker")
                 or old.get("speaker") != item["speaker"]
             ):
@@ -721,17 +728,24 @@ def _carry_voices(
                 float(item["start"]), float(old["start"])
             )
             if overlap > 0:
-                heard[str(old["voice"])] = heard.get(str(old["voice"]), 0.0) + overlap
+                who = (str(old.get("voice") or ""), str(old["speaker"]) if from_mic else "")
+                heard[who] = heard.get(who, 0.0) + overlap
+                only_mic += overlap if from_mic else 0.0
+        if only_mic >= live_speakers.NAME_COVERAGE * (float(item["end"]) - float(item["start"])):
+            item["speaker"] = "mic"  # until one of them is clear, below
         if heard:
             # Retry can change the line boundaries. A sliver of the previous
             # speaker or an ambiguous overlap cannot identify the new line.
             ranked = sorted(heard.items(), key=lambda pair: pair[1], reverse=True)
-            voice, overlap = ranked[0]
+            (voice, side), overlap = ranked[0]
             duration = float(item["end"]) - float(item["start"])
             if overlap >= live_speakers.NAME_COVERAGE * duration and (
                 len(ranked) == 1 or overlap >= live_speakers.NAME_MARGIN * ranked[1][1]
             ):
-                item["voice"] = voice
+                if side in ("you", "them"):
+                    item = diarize.from_microphone(item, voice or None)
+                elif voice:
+                    item["voice"] = voice
         out.append(item)
     return out
 
@@ -2741,6 +2755,7 @@ class TalkiesService:
         if mode not in DETECTING and event.kind == "started":
             return None  # off: only the end of the call detection recorded matters
         if event.kind == "started":
+            self.calls.on_during(active, event.signal)
             if event.evidence == NAMED and self.calls.got_a_name(app):
                 return event
             self.calls.started()
@@ -5678,12 +5693,13 @@ class TalkiesService:
             LOG.warning("Couldn't note what the recording was set to: %s", exc)
 
     def _can_separate_voices(self, segments: list[dict[str, Any]]) -> bool:
-        sides = {segment.get("speaker") for segment in segments}
+        sides = {segment.get(key) for segment in segments for key in ("speaker", "heard")}
         return (
             self.config.behavior.separate_speakers
             # The call's voices; or, with nobody on the call, people sharing the microphone,
-            # told apart once the user's own voice is known.
-            and ("them" in sides or ("you" in sides and self._your_voice_known()))
+            # told apart once the user's own voice is known; or whoever was heard on the
+            # microphone alone while the call was silent.
+            and (sides & {"them", "mic"} or ("you" in sides and self._your_voice_known()))
             and diarize.available(method=self.config.behavior.speaker_separation)
         )
 
@@ -6203,9 +6219,10 @@ class TalkiesService:
         metadata = json.loads(str(row.get("metadata_json") or "{}"))
         previous = metadata.get("voices") or {}
         before = files.with_side(metadata)
-        segments, voices = diarize.label(
-            before if room is None else diarize.as_heard(before), result
-        )
+        # Without the microphone's pass, a caller's lines from there would be looked for on the
+        # silent call: nobody's until it works. The others keep who they were given to (below).
+        heard = diarize.as_heard(before, side="them" if room is None else "")
+        segments, voices = diarize.label(heard, result)
         kept_room: dict[str, Any] = {}
         if room is not None:
             segments, room_voices = diarize.label_room(segments, room, you)
