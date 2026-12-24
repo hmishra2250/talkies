@@ -2037,8 +2037,9 @@ notes as they will read them: your name where the write-up says "You" (asked onc
 **Your name** in Settings, General), no Markdown signs, and neither your own notes nor the transcript unless
 you add them. A line no source was found for is marked beside the paper, for you alone; press any
 line to leave it out. Press it twice, or <kbd>Return</kbd> on it, to say it in other words this one
-time, and type a few words of your own above the title: neither changes the notes, and neither is
-kept. **Copy** (C) keeps headings and lists in Mail, Slack or Word, and is clean text
+time, and type a few words of your own above the title (just begin to type, with any letter but C, E
+and P): neither changes the notes, and neither is kept, except that a Send that failed has them until
+you try it again. **Copy** (C) keeps headings and lists in Mail, Slack or Word, and is clean text
 in a plain field. **Email** (E) opens a new message in your mail program, which you send yourself;
 notes too long for that are copied, and an empty message opens to paste them into. **Save as PDF** (P)
 is there on a Mac. A private one can be copied, on this Mac alone, and saved, but isn't put in an
