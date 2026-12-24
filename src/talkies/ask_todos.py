@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from . import brief, due, meeting_recall, outcomes
+from . import brief, due, meeting_recall, outcomes, proof
 from .apart import Subject
 from .ask import QUESTION_CHARS, evidence, source
 from .passages import Line, meeting_lines, row_metadata
@@ -229,7 +229,9 @@ def _lines(row: dict[str, Any]) -> dict[str, tuple[Line, ...]]:
     written = summary.splitlines()
     items = brief.actions(summary)
     spoken = meeting_lines(row, metadata)
-    places = outcomes.places([text for _number, text, _done in items], spoken)
+    before = proof.first_words(metadata)  # what the user has corrected is where it was said
+    said = [before.get(text.strip()) or text for _number, text, _done in items]
+    places = outcomes.places(said, spoken)
     found: dict[str, tuple[Line, ...]] = {}
     for (number, text, _done), place in zip(items, places, strict=True):
         note = Line(written[number].strip(), "notes")

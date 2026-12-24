@@ -157,6 +157,24 @@ def with_notes_added(note: str, text: str) -> str:
     return note + section
 
 
+def with_my_notes(note: str, before: str, after: str) -> str:
+    """The note with its "## My notes" as the user has typed them in Talkies since. A section they
+    have changed or taken out in their editor stays as they left it there."""
+
+    old, new = transcript_body(before.strip()), transcript_body(after.strip())
+    headings = _headings(note, MY_NOTES_HEADING.strip())
+    if not headings:
+        return note if old or not new else with_notes_added(note, after)
+    start = headings[0].end()
+    following = _SECTION.search(note, start)
+    end = following.start() if following else len(note)
+    if note[start:end].strip() != old.strip():
+        return note
+    if not new:
+        return note[: headings[0].start()] + note[end:]
+    return f"{note[:start]}\n\n{new}\n\n{note[end:]}"
+
+
 MODEL_FACT = "- Transcribed with: "
 # The facts Talkies writes under a note's title: "# Title", a blank line, then "- " lines.
 _FACTS = re.compile(r"\A# [^\n]*\n\n((?:- [^\n]*\n)+)")
@@ -248,10 +266,12 @@ def update(
     summary: str | None = None,
     stale: bool = False,
     add_notes: str | None = None,
+    my_notes: tuple[str, str] | None = None,
     model: str | None = None,
 ) -> bool:
     """Put a new transcript and/or write-up in an existing note, keeping everything else;
-    ``add_notes`` goes at the end of its "## My notes" (an assistant's note, say).
+    ``add_notes`` goes at the end of its "## My notes" (an assistant's note, say); ``my_notes``
+    is those before and after the user changed them (with_my_notes).
     ``model``: the speech model that transcribed it, named among the facts at the top.
 
     False if there is no note there (the user deleted or moved it): nothing is written.
@@ -271,6 +291,8 @@ def update(
             changed = with_transcript(changed, transcript)
         if add_notes:
             changed = with_notes_added(changed, add_notes)
+        if my_notes:
+            changed = with_my_notes(changed, *my_notes)
         if model:
             changed = with_model(changed, model)
         if changed != note:

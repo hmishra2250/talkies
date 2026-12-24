@@ -330,6 +330,12 @@ KEPT_ON_RETRY = (
     # The transcript a write-up was made from (its fingerprint): a new transcription that
     # differs marks the write-up as made before the transcript was corrected.
     "summary_basis",
+    # By the words of its lines: when a to-do was done, the day set for it, what a line the user
+    # corrected first said, and that they did (corrections.py).
+    "ticked",
+    "due",
+    "reworded",
+    "corrected",
     "private",
     "dictation_mode",  # what it is cleaned as, this time and the next (modes.of_row)
     "project_words",  # and the names it is spelled with (ProjectWords.written_before)
@@ -1113,6 +1119,7 @@ class TalkiesService:
         self._sidecar_lock = threading.Lock()  # nothing else is waited for with it
         self._compared: dict[tuple[int, str], tuple[str, dict[str, Any]]] = {}
         self.replaced = Replaced()  # texts replaced in the window, for ⌘Z there
+        self.rewritten: dict[int, str] = {}  # the key there to a meeting's notes before the last
         # A meeting's voices are read, changed and saved whole by naming one and by telling
         # them apart: one at a time, or the later would save the voices the earlier replaced.
         self._voices_lock = threading.RLock()
@@ -7015,9 +7022,11 @@ class TalkiesService:
         transcript_id: int | None = None,
         template: str = DEFAULT_TEMPLATE,
         assistant: str | None = None,
+        replace_corrected: bool = False,
     ) -> dict[str, Any]:
         """Notes for a meeting: handed to Claude or ChatGPT, or written by a local model or a
-        subscription CLI (Claude Code, Codex)."""
+        subscription CLI (Claude Code, Codex). ``replace_corrected``: the user has said that
+        notes they corrected by hand may be replaced."""
 
         chosen = resolve_template(template)
         template = chosen.id
@@ -7036,6 +7045,12 @@ class TalkiesService:
         with self._writing_lock:
             if meeting_id in self._writing_up:
                 raise RuntimeError("Already writing up this meeting")
+            now = earlier_text.metadata_of(self.store.get(meeting_id) or {})
+            if now.get("corrected") and not replace_corrected:
+                raise ValueError(
+                    "You have corrected these notes by hand, and new ones would replace that. "
+                    "Write them up again on the meeting’s page: it asks first"
+                )
             self._writing_up.add(meeting_id)
         try:
             may_leave = self._notes_may_leave()
@@ -7145,7 +7160,12 @@ class TalkiesService:
                         # What it was made from: a correction meanwhile marks it (notefile).
                         "summary_basis": notefile.fingerprint(row.get("text")),
                     },
+                    drop=("reworded", "corrected"),  # those of the one it replaces
                 )
+                if earlier.get("summary"):  # for ⌘Z: the page asks for it once this is done
+                    after = earlier_text.metadata_of(self.store.get(meeting_id) or {})
+                    key = self.replaced.keep_notes(meeting_id, earlier, after)
+                    self.rewritten[meeting_id] = key
                 note_error = self._sync_note(meeting_id)
                 if note_error:
                     self._say(
@@ -7398,6 +7418,27 @@ class TalkiesService:
         """For the dashboard, once it has put a text back (taking_back.py)."""
 
         return self._sync_note(transcript_id)
+
+    def sync_my_notes(self, transcript_id: int, before: str) -> str:
+        """Bring the "## My notes" of a recording's Markdown file in line with its History row,
+        which had ``before``. "" when done, else a sentence for the user (_sync_note)."""
+
+        row = self.store.get(transcript_id)
+        if row is None or not row.get("note_path"):
+            return ""
+        path = Path(str(row["note_path"]))
+        with notefile.lock(path):
+            row = self.store.get(transcript_id) or {}
+            after = str(earlier_text.metadata_of(row).get("notes") or "")
+            try:
+                notefile.update(path, my_notes=(before, after))
+            except notefile.NoteWriteError as exc:
+                LOG.warning("Updating the note of #%s failed: %s", transcript_id, exc.reason)
+                return (
+                    f"Saved in Talkies, but its Markdown note couldn’t be updated "
+                    f"({exc.reason}): {path.name} still has the earlier version."
+                )
+        return ""
 
     def correct_text(self, transcript_id: int, text: str) -> dict[str, Any] | None:
         """The user's correction in History, kept in History and in the meeting's or voice
@@ -8868,6 +8909,7 @@ class TalkiesService:
                 else None,
                 template=str(request.get("template") or DEFAULT_TEMPLATE),
                 assistant=str(request["assistant"]) if request.get("assistant") else None,
+                replace_corrected=request.get("replace") is True,
             )
         if command == "ask_meetings":
             answer = self.ask_meetings(

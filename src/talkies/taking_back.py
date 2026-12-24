@@ -3,6 +3,7 @@
 A correction in History, a rewrite and a new transcription each replace an item's text with all that
 belongs to it: the words as heard, the mark of a correction, the rewrite's record. The window can't
 put that back from what it shows, so the service keeps what was there, and gives it a key to that.
+So it does with a write-up that was corrected or written again, and with the user's own notes.
 
 In memory alone, never on the disk: the last few, gone when Talkies stops, and gone at once with an
 item that is deleted for good (daemon.delete_permanently). Nothing here delays a deletion.
@@ -24,6 +25,21 @@ COLUMNS = ("text", "raw_text", "edited_at")
 BESIDE = {"private", "title", "notes", "note_times", "chat_thread", "sends", "shapes"}
 CHANGED = "Its text has changed since, so it was left as it is"
 GONE = "That can’t be taken back any more"
+NOTES_CHANGED = "The notes have changed since, so they were left as they are"
+# What a write-up is, and the user's own notes; and what is kept by the words of its to-dos, where
+# another of them may have been ticked since (corrections.py).
+WRITE_UP = (
+    "summary",
+    "summary_template",
+    "summary_model",
+    "summary_partial",
+    "summary_parts",
+    "summary_basis",
+    "reworded",
+    "corrected",
+)
+NOTES = (*WRITE_UP, "notes", "note_times")
+BY_WORDS = ("ticked", "due")
 
 
 class Swap(NamedTuple):
@@ -37,6 +53,18 @@ class Swap(NamedTuple):
     now_about: dict[str, Any]
 
 
+class Notes(NamedTuple):
+    """A recording's write-up or the user's own notes to put back, as ``Swap`` does its text. The
+    keys are those that changed; None is one that isn't there. ``ticked`` and ``due``: their
+    entries that changed."""
+
+    transcript_id: int
+    was: dict[str, Any]
+    now: dict[str, Any]
+    was_by_words: dict[str, dict[str, Any]]
+    now_by_words: dict[str, dict[str, Any]]
+
+
 def _about(row: Mapping[str, Any]) -> dict[str, Any]:
     try:
         found = json.loads(str(row.get("metadata_json") or "{}"))
@@ -45,10 +73,14 @@ def _about(row: Mapping[str, Any]) -> dict[str, Any]:
     return found if isinstance(found, dict) else {}
 
 
+def _entries(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
 class Replaced:
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._kept: OrderedDict[str, Swap] = OrderedDict()
+        self._kept: OrderedDict[str, Swap | Notes] = OrderedDict()
 
     def keep(self, before: Mapping[str, Any] | None, after: Mapping[str, Any] | None) -> str:
         """The key to ``before``, an item's row before a change made in the window; "" when its
@@ -72,7 +104,67 @@ class Replaced:
             )
         )
 
-    def _add(self, swap: Swap) -> str:
+    def keep_notes(
+        self,
+        transcript_id: int,
+        before: Mapping[str, Any],
+        after: Mapping[str, Any],
+        *,
+        since: str = "",
+    ) -> str:
+        """The key to a recording's notes ``before`` a change to them alone, both its whole
+        metadata; "" when nothing changed. ``since``: the key of a change this one goes on with, as
+        the next words typed in the same field do: one step back is then both."""
+
+        changed = [key for key in NOTES if before.get(key) != after.get(key)]
+        was = {key: before.get(key) for key in changed}
+        now = {key: after.get(key) for key in changed}
+        with self._lock:
+            earlier = self._kept.pop(since, None) if since else None
+        if isinstance(earlier, Notes) and earlier.transcript_id == transcript_id:
+            was, now = {**was, **earlier.was}, {**earlier.now, **now}
+        if not was:
+            return ""
+        by_words: tuple[dict[str, Any], dict[str, Any]] = ({}, {})
+        for key in BY_WORDS:
+            old, new = (_entries(about.get(key)) for about in (before, after))
+            words = [one for one in {**old, **new} if old.get(one) != new.get(one)]
+            if words:
+                by_words[0][key] = {one: old.get(one) for one in words}
+                by_words[1][key] = {one: new.get(one) for one in words}
+        return self._add(Notes(transcript_id, was, now, *by_words))
+
+    def own_notes(self, key: str) -> str | None:
+        """The user's own notes that putting ``key`` back replaces, None if it isn't about them."""
+
+        with self._lock:
+            kept = self._kept.get(key)
+        return (
+            str(kept.now["notes"] or "")
+            if isinstance(kept, Notes) and "notes" in kept.now
+            else None
+        )
+
+    def _put_notes_back(self, store: Any, key: str, notes: Notes) -> tuple[int, str]:
+        def change(metadata: dict[str, Any]) -> dict[str, Any]:
+            if any(metadata.get(name) != value for name, value in notes.now.items()):
+                raise ValueError(NOTES_CHANGED)
+            changes = dict(notes.was)
+            for name, entries in notes.was_by_words.items():
+                changed = {**_entries(metadata.get(name)), **entries}
+                changes[name] = {k: v for k, v in changed.items() if v is not None}
+            return changes
+
+        if store.rework_metadata(notes.transcript_id, change) is None:
+            raise ValueError(GONE)
+        with self._lock:
+            self._kept.pop(key, None)
+        turned = Notes(
+            notes.transcript_id, notes.now, notes.was, notes.now_by_words, notes.was_by_words
+        )
+        return notes.transcript_id, self._add(turned)
+
+    def _add(self, swap: Swap | Notes) -> str:
         key = secrets.token_urlsafe(12)
         with self._lock:
             self._kept[key] = swap
@@ -88,6 +180,8 @@ class Replaced:
             swap = self._kept.get(key)
         if swap is None:
             raise ValueError(GONE)
+        if isinstance(swap, Notes):
+            return self._put_notes_back(store, key, swap)
         if not store.swap_text(swap.transcript_id, swap.now, swap.was, swap.was_about):
             raise ValueError(CHANGED if store.get(swap.transcript_id) else GONE)
         with self._lock:

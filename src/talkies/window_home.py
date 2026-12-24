@@ -18,6 +18,7 @@ from . import (
     answerers,
     brief,
     calendars,
+    corrections,
     day,
     did,
     look_over,
@@ -393,10 +394,12 @@ COMMANDS: dict[str, Callable[[Any, dict[str, Any]], dict[str, Any]]] = {
     **panel.COMMANDS,
 }
 # The pages with a module of their own.
-for _page in (words, things, look_over, share):
+for _page in (words, things, look_over, share, corrections):
     READS |= _page.READS
     WRITES |= _page.WRITES
     COMMANDS |= _page.COMMANDS
+
+LIMITS = {**things.LIMITS, **corrections.LIMITS}  # the most a page may send, where that is much
 
 
 def run(service: Any, request: dict[str, Any]) -> dict[str, Any]:

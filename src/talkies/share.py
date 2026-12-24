@@ -198,7 +198,7 @@ def _markdown(
             header = False
             continue
         known = found.get(number, [])
-        sourced = not known or any(one.proof.places for one in known)
+        sourced = not known or any(one.proof.places or one.yours for one in known)
         if line.lstrip().startswith("|"):
             if _TABLE_RULE.match(line):
                 continue
@@ -227,7 +227,7 @@ def _markdown(
         whole = "".join(one.raw for one in known).strip() == line.strip()
         if whole and len(known) > 1:
             some = [
-                part(f"{name}.{at}", one.raw, sourced=bool(one.proof.places))
+                part(f"{name}.{at}", one.raw, sourced=bool(one.proof.places or one.yours))
                 for at, one in enumerate(known)
             ]
         else:

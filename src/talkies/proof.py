@@ -22,7 +22,7 @@ import math
 import re
 from collections import OrderedDict
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from itertools import pairwise
 from threading import Lock
@@ -71,6 +71,7 @@ BY_THEM = 0.5
 JOIN_SECONDS = 4.0
 PIECE_CHARS = 240
 KEPT = 64  # write-ups whose passages are remembered
+REWORDED = "reworded"  # in a meeting's metadata: first_words
 
 _ENDS = re.compile(r"[.?!…।॥。？！][\"'”’)]*$")
 _SENTENCE_END = re.compile(r"(?<=[.!?।])(?<!\b[A-Z]\.)(?<!\be\.g\.)(?<!\bi\.e\.)\s+(?=[^\sa-z])")
@@ -216,6 +217,7 @@ class Written:
     raw: str
     item: str = ""  # as brief.py names it, if it is a decision or an action item
     proof: Proof = NONE
+    yours: bool = False  # the user wrote it, not the model (corrections.py)
 
 
 def pieces(row: dict[str, Any], metadata: dict[str, Any]) -> list[Piece]:
@@ -1457,6 +1459,34 @@ def transcript(row: dict[str, Any], metadata: dict[str, Any]) -> Transcript:
     return Transcript(pieces(row, metadata), people=people, you="" if "@" in you else you)
 
 
+def first_words(metadata: dict[str, Any]) -> dict[str, str]:
+    """What the lines the user has corrected said when they were written, by what they say now
+    (corrections.py); "" for one they wrote."""
+
+    kept = metadata.get(REWORDED)
+    return {str(k): str(v) for k, v in kept.items()} if isinstance(kept, dict) else {}
+
+
+def rests_on(said: Transcript, text: str, first: str | None, *, kind: str = "") -> Proof:
+    """The passage of a line that said ``first`` before the user put it better: where that was
+    said. Where another number, day, name or a "not" is in it now, the place of the new words,
+    or else the old one as a place to look."""
+
+    if not first:
+        return said.prove(text, kind=kind)
+    kept = said.prove(first, kind=kind)
+    if kept.places and _claims(first) == _claims(text):
+        return kept
+    found = said.prove(text, kind=kind)
+    return found if found.places else replace(kept, sure=False)
+
+
+def _claims(text: str) -> tuple[Any, ...]:
+    facts, owner = _facts(text), _OWNER.match(text)
+    denied = bool(_AGAINST.search(text))
+    return facts.numbers, facts.dates, owner.group(1).casefold() if owner else "", denied
+
+
 def of_meeting(row: dict[str, Any]) -> list[Written]:
     """The lines of a saved recording's write-up, each with what it rests on. Remembered until its
     words, its voices' names or its write-up change."""
@@ -1476,10 +1506,12 @@ def of_meeting(row: dict[str, Any]) -> list[Written]:
         said = transcript(row, metadata)
         kinds = brief.sections(summary)
         kind = {text: name for name in ("decisions", "actions") for text, _done in kinds[name]}
+        before = first_words(metadata)
         for one in lines(summary):
             text = one.item or one.raw
-            proof = said.prove(text, kind=kind.get(one.item, ""))
-            found.append(Written(one.line, one.raw, one.item, proof))
+            first = before.get(text.strip())
+            proof = rests_on(said, text, first, kind=kind.get(one.item, ""))
+            found.append(Written(one.line, one.raw, one.item, proof, yours=first == ""))
     with _lock:
         _kept[key] = found
         while len(_kept) > KEPT:
@@ -1504,6 +1536,7 @@ def for_window(row: dict[str, Any]) -> dict[str, Any]:
                 "line": one.line,
                 "raw": one.raw,
                 **({"item": one.item} if one.item else {}),
+                **({"yours": True} if one.yours else {}),
                 "sure": one.proof.sure,
                 "places": [_shown(place, timed) for place in one.proof.places],
             }
