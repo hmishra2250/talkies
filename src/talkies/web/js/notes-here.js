@@ -170,9 +170,9 @@ function drawNotesHere() {
     ? `“Never send anything” is on, so Talkies opens no page, starts no other app and downloads nothing. ${here.runner.state === "absent" ? "You can install Ollama yourself, or turn that off." : `You can do it in ${here.runner.name} yourself, or turn that off.`}`
     : here?.phase === "failed" ? here.error : answering.error;
   const body = known
-    ? `${hereSteps(here)}${trouble ? `<p class="note ${never ? "" : "err"}" role="alert">${esc(trouble)}</p>` : ""}${hereBusy() ? '<p class="note">You can close this. It goes on, and the notes appear with the meeting.</p>' : hereExpect(here)}`
+    ? `${hereSteps(here)}${trouble ? `<p class="note ${never ? "" : "err"}" role="alert">${esc(trouble)}</p>` : ""}${hereBusy() ? '<p class="note">You can close this. It goes on, and the notes appear with the meeting.</p>' : never ? "" : hereExpect(here)}`
     : `<p class="note">Looking at what is on ${where()}…</p>`;
-  const html = `<h2>${hereLabel()}</h2>${stays}${body}<div class="acts sheet-end">${hereBusy() ? "" : '<button type="button" class="link here-other" data-do="here-other">Other ways</button>'}<button type="button" class="btn" data-do="close" data-focus="here-close">Close<kbd>esc</kbd></button>${known ? herePrimary(here) : ""}</div>`;
+  const html = `<h2>${hereLabel()}</h2>${stays}${body}<div class="acts sheet-end">${known && !hereBusy() ? '<button type="button" class="link here-other" data-do="here-other">Other ways</button>' : ""}<button type="button" class="btn" data-do="close" data-focus="here-close">Close<kbd>esc</kbd></button>${known ? herePrimary(here) : ""}</div>`;
   if (answering.html === html) return;
   answering.html = html;
   const focus = answererSheet.contains(document.activeElement) ? document.activeElement : null;

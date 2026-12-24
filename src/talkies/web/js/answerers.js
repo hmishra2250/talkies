@@ -20,6 +20,8 @@ function needModel() {
 }
 
 const answererSheet = document.querySelector("#answerers");
+// The page under the sheet has keys of its own: there Escape would leave the meeting.
+answererSheet.addEventListener("keydown", (event) => event.stopPropagation());
 answererSheet.addEventListener("click", (event) => {
   if (event.target === answererSheet) closeAnswerers(); // beside the sheet
   const button = event.target.closest?.("[data-do]");
@@ -27,6 +29,8 @@ answererSheet.addEventListener("click", (event) => {
 });
 answererSheet.addEventListener("close", () => {
   window.clearTimeout(answering.timer);
+  // What opened it is another button by now, once the download shows in its place.
+  if (answering.notes && document.activeElement === document.body) nodes.page.querySelector('[data-focus="notes-here"]')?.focus();
   answering.notes = null;
 });
 

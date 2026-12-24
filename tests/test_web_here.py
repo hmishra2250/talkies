@@ -61,16 +61,20 @@ def test_the_sheet_says_what_comes_how_big_how_long_and_what_to_expect(tmp_path:
         tmp_path,
         SHEET
         + """
-await openNotesHere(7);
+const opening = openNotesHere(7);
+const looking = answererSheet.innerHTML;
+await opening;
 const first = answererSheet.innerHTML;
 runner = { ...runner, state: "no_model" };
 await lookNotesHere();
 const second = answererSheet.innerHTML;
 runner = { ...runner, state: "stopped", do: "", run: "ollama serve" };
 await lookNotesHere();
-return { first, second, third: answererSheet.innerHTML };
+return { looking, first, second, third: answererSheet.innerHTML };
 """,
     )
+    # The one button there is before it knows, so that the cursor goes on to the one that starts.
+    assert result["looking"].count("<button") == 1 and 'data-do="close"' in result["looking"]
     first = result["first"]
     for said in (
         "Gemma 3 4B, from Google",
@@ -115,6 +119,26 @@ return { waiting, fetching, sent: H.sent("/api/notes-here").map((r) => r.body),
     for shown in result["fetching"].values():
         assert "1.2 of 3.3 GB, about 3 min left" in shown and 'aria-valuenow="36"' in shown
     assert result["model"] == "gemma3:4b-talkies"  # found by itself, with the sheet closed
+
+
+def test_keys_pressed_in_a_sheet_are_not_for_the_page_under_it(tmp_path: Path) -> None:
+    """Escape in it left the meeting, and the sheet stayed."""
+
+    result = run_page(
+        tmp_path,
+        SHEET
+        + """
+const goesOn = (el) => {
+  let on = true;
+  for (const each of el.listeners.keydown || []) {
+    each({ key: "Escape", target: el, stopPropagation: () => { on = false; } });
+  }
+  return on;
+};
+return [goesOn(answererSheet), goesOn(callSheet)];
+""",
+    )
+    assert result == [False, False]
 
 
 def test_the_sheet_opened_again_while_it_downloads_shows_the_download(tmp_path: Path) -> None:

@@ -40,6 +40,7 @@ callSheet.addEventListener("click", (event) => {
   else if (button?.dataset.do === "allow") askForCalendar();
   else if (button || event.target.closest?.("[data-action], [data-page-link]")) callSheet.close();
 });
+callSheet.addEventListener("keydown", (event) => event.stopPropagation()); // not for the page under it
 callSheet.addEventListener("close", () => window.clearTimeout(nextCall.timer));
 
 async function openNextCall({ on = false } = {}) {
@@ -96,7 +97,7 @@ async function askForCalendar() {
 const WHAT_CALENDAR_GIVES = () => [
   "<b>Your next meeting on Home</b>, within the hour before it, with what was decided last time and what is still open. Five minutes before, Talkies reminds you.",
   "<b>Names for your recordings</b>: each gets its event’s name, and who was invited is offered when you name the voices.",
-  "<b>An offer to record</b> as a meeting starts. Nothing records without a click.",
+  "<b>An offer to record</b> as a meeting starts, or to open its call and record it.",
 ];
 
 function howSoon(start) {
