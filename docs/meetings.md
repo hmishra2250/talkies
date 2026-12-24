@@ -814,7 +814,7 @@ recorded meetings and no calendar is offered that once, in one line on Home and 
 
 **The meeting that just ended** is one line on Home, with what it needs next: **Name the voices**,
 **Write notes** or **Read them**. It goes once the meeting has been opened, or after a day
-(`meeting_recall.ended`). Private meetings are never on Home.
+(`meeting_recall.ended`). A private meeting has no such line.
 
 **Sources** (`behavior.calendar_source`):
 

@@ -1974,15 +1974,17 @@ body:has(.mt .listen) .toast { bottom: 96px; }
 .det .listen { position: sticky; z-index: 2; bottom: -12px; margin: 0 -12px 12px; padding: 8px 12px; gap: 8px; border-radius: 14px; background: var(--solid); box-shadow: inset 0 0 0 1px var(--hair); }
 
 /* By the page's own width: the two skins and the folding sidebar leave it different ones. */
-@container meeting (max-width: 800px) {
+@container meeting (max-width: 880px) {
   .mt-find { flex-basis: 170px; }
-  .mt-acts .what { display: none; }
+  .mt-acts .what, .mt-bar :is(.seg, .mt-acts) kbd { display: none; }
 }
-@container meeting (max-width: 600px) {
-  .mt-sheet { padding: 20px 18px 24px; }
+@container meeting (max-width: 680px) {
   .mt-bar { flex-wrap: wrap; }
   .mt-acts { margin-left: auto; }
   .mt-find { flex-basis: 100%; order: 3; }
+}
+@container meeting (max-width: 600px) {
+  .mt-sheet { padding: 20px 18px 24px; }
   .who-row { grid-template-columns: 28px minmax(0, 1fr); }
   .who-name { grid-column: 2; }
   .turn { column-gap: 8px; }
