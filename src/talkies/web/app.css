@@ -1818,7 +1818,7 @@ html[data-aside] .toast { z-index: 60; }
 .mt-q { height: 28px; padding: 0 4px 0 10px; border-radius: 14px; display: flex; align-items: center; gap: 7px; background: var(--grp); box-shadow: inset 0 0 0 1px var(--hair); }
 .mt-q > svg { width: 13px; height: 13px; color: var(--ink2); }
 .mt-q input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; outline: 0; background: none; font-size: 12.5px; -webkit-appearance: none; appearance: none; }
-.mt-q input::placeholder { color: var(--ink2); }
+.mt-q input::placeholder { color: var(--ink2); text-overflow: ellipsis; }
 .mt-q:focus-within { outline: 2px solid var(--accInk); outline-offset: 1px; }
 .mt-q [data-region="mt-hits"] { flex: none; display: flex; align-items: center; }
 .mt-q .n { margin-right: 2px; font-size: 11.5px; color: var(--ink2); font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -1976,7 +1976,7 @@ body:has(.mt .listen) .toast { bottom: 96px; }
 /* By the page's own width: the two skins and the folding sidebar leave it different ones. */
 @container meeting (max-width: 880px) {
   .mt-find { flex-basis: 170px; }
-  .mt-acts .what, .mt-bar :is(.seg, .mt-acts) kbd { display: none; }
+  .mt-acts .what, .mt-bar kbd { display: none; }
 }
 @container meeting (max-width: 680px) {
   .mt-bar { flex-wrap: wrap; }

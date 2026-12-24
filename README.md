@@ -27,7 +27,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/home-dark.png">
-  <img src="docs/images/home.png" alt="The Talkies window's Home page: 1,866 words this week, a bar chart of words per day for two weeks, and the three most recent dictations into Slack, Visual Studio Code and Mail.">
+  <img src="docs/images/home.png" alt="The Talkies window's Home page: One thing due today, a dictation to try again, the call that just ended with Name the voices, open to-dos that play where they were said, and the last dictations, each copied with a number key.">
 </picture>
 
 <sub>Every screenshot here comes from a demo profile with invented people, meetings and words.</sub>
@@ -84,8 +84,8 @@ decisions and open to-dos.
 </td>
 </tr>
 <tr>
-<td><img src="docs/images/history.png" alt="History: today's dictations listed on the left; on the right, a Slack dictation that a local model rewrote, with what was actually said, Use what you said and Rewrite again buttons, an audio waveform, and words, pace, length and model."></td>
-<td><img src="docs/images/meeting-speakers.png" alt="A meeting in History: transcript lines labelled You, Ines and Speaker 2, then a Speakers list with talk time, a name field for each voice, and an It's Maya suggestion for the unnamed voice."></td>
+<td><img src="docs/images/history.png" alt="History: today's dictations on the left with the icons of the apps they went to; on the right a prompt for a coding agent under the headings Goal, What I see, Leave alone and Done when, a player, and Copy, Fix a word, Play and Discard."></td>
+<td><img src="docs/images/meeting-speakers.png" alt="A recorded call's transcript page: Who are these? with a line to play and a name field for each of three voices, It's Ines Duarte offered for the one who introduced themselves, and a timeline of who spoke when."></td>
 </tr>
 <tr>
 <td valign="top">
@@ -109,8 +109,8 @@ it remembers what you asked.
 </td>
 </tr>
 <tr>
-<td><img src="docs/images/meeting-notes.png" alt="A meeting in History with written-up notes: Summary, Decisions and Action items, marked Written up by Ollama with llama3.2, followed by the transcript with lines by Maya, You and Leo."></td>
-<td><img src="docs/images/ask-meetings.png" alt="The Meetings page: the question What did we decide about the launch date? answered with citations M1 and M2, the two source meetings listed below, then the Ask about the last meeting panel with Claude and ChatGPT presets and Write up controls."></td>
+<td><img src="docs/images/meeting-notes.png" alt="A meeting's notes: In short, Decisions and Action items written by a local model, a line the user typed kept above them with the moment it was said, and No source beside a line nothing was found for."></td>
+<td><img src="docs/images/ask-meetings.png" alt="The Meetings page: the question What did we decide about single sign-on? answered in two sentences that link to 1:00 and 1:05 of the meeting, those two lines quoted below, then folders and past meetings."></td>
 </tr>
 <tr>
 <td valign="top">
@@ -134,8 +134,8 @@ what it counted. All computed from your own history, on your computer.
 </td>
 </tr>
 <tr>
-<td><img src="docs/images/dictionary.png" alt="The Dictionary page: an Add a word form, then a table of words such as Kubernetes, kubectl, PostgreSQL and TypeScript with what Talkies hears and how many times each was used."></td>
-<td><img src="docs/images/insights.png" alt="The Insights page for a month: 6,313 words, a words-per-day bar chart, speaking pace and fixes-needed trend lines, words by app, and a heat map of when you talk."></td>
+<td><img src="docs/images/dictionary.png" alt="The Dictionary page: a field to add a word or a name, words such as kubectl, Postgres and Tomasz with what Talkies hears instead and how often each was used, and three snippets below."></td>
+<td><img src="docs/images/insights.png" alt="The Insights page for a month: It keeps getting Tomasz wrong, with a button to always write it right, 9,303 words and the time that typing would have taken, a words-per-day chart, and words by app."></td>
 </tr>
 <tr>
 <td valign="top">
@@ -160,8 +160,8 @@ once, or from the next recording for the recorder and the speech model.
 </td>
 </tr>
 <tr>
-<td><img src="docs/images/voice-notes.png" alt="The Voice notes page: notes grouped by day with their word count and length, a Record a voice note button, and a line saying notes are saved as Markdown in ~/.local/share/talkies/notes."></td>
-<td><img src="docs/images/settings.png" alt="The Settings page: Language English, Speech model Automatic loaded on mlx/gpu, Microphone System default, then switches for pasting, leaving out um and uh, verbal tics, corrections, press enter, spoken lists, dictionary spelling, names on screen, muting, tones, live words, and telling people on a call apart."></td>
+<td><img src="docs/images/voice-notes.png" alt="The Voice notes page: notes by day on the left; on the right one of them as said, with Tidy, List, Message and Prompt for an agent to choose from, and a player."></td>
+<td><img src="docs/images/settings.png" alt="The Settings page: nine panes from General to Advanced with a search above them, and General open with help, setup, text size, background, your name and updates."></td>
 </tr>
 </table>
 

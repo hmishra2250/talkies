@@ -141,6 +141,17 @@ WRITTEN_AGAIN = {
 - [ ] Priya: ask the two people who stopped what happened""",
 }
 
+# What it answers in "Ask about your meetings": each sentence, and words of the line it cites.
+ANSWERS = {
+    "What did we decide about single sign-on?": [
+        (
+            "It ships in February, not January, because you didn't want to rush it",
+            "February is realistic",
+        ),
+        ("Priya is fine with that as long as the date holds", "it stays February"),
+    ],
+}
+
 # What the made-up model says (serve.py, --model): (how the note begins, what is asked) -> answer.
 SHAPES = {
     ("So thinking about search", "Tidy this voice note"): (

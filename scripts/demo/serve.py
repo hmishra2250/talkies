@@ -607,7 +607,11 @@ def invented_ollama() -> None:
         )
         return has["model"]
 
-    def complete(self, _system, _prompt, *, timeout) -> str:
+    another = daemon.LocalProvider.complete
+
+    def complete(self, system, prompt, *, timeout) -> str:
+        if not has["model"]:  # that of --model
+            return another(self, system, prompt, timeout=timeout)
         time.sleep(4)
         return data.WRITTEN
 
@@ -650,11 +654,18 @@ def made_up_model() -> None:
     from talkies.llm import local
     from talkies.writeup import LocalModel
 
+    def cited(prompt: str, said: str) -> str:
+        line = re.search(rf"\[?(L\d+)\b[^\n]*{re.escape(said)}", prompt)
+        return f" [{line[1]}]." if line else "."
+
     def chat(_local, _system, prompt, **_kwargs) -> str:
         time.sleep(2)
         for (begins, asked), answer in data.SHAPES.items():
             if begins in prompt and asked in prompt.split("<", 1)[0]:
                 return answer
+        for asked, parts in data.ANSWERS.items():
+            if asked in prompt:
+                return " ".join(f"{text}{cited(prompt, said)}" for text, said in parts)
         for begins, answer in data.WRITTEN_AGAIN.items():
             if begins in prompt:
                 return answer
