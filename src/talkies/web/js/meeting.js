@@ -337,10 +337,10 @@ let drawn = null;
 function drawLines(item, segments) {
   const at = S.at?.id === item.id ? S.at : null;
   const { voices } = item.metadata || {};
-  const same = drawn && drawn.box === region("mt-lines") && drawn.segments === segments && drawn.voices === voices && drawn.at === at && drawn.text === item.text && drawn.audio === item.audio_path;
+  const same = drawn && drawn.box === region("mt-lines") && drawn.segments === segments && drawn.voices === voices && drawn.at === at && drawn.text === item.text && drawn.audio === item.audio_path && drawn.todo === S.lineTodo;
   if (!same) {
     const box = region("mt-lines");
-    drawn = { box, segments, voices, at, text: item.text, audio: item.audio_path, paras: [] };
+    drawn = { box, segments, voices, at, text: item.text, audio: item.audio_path, todo: S.lineTodo, paras: [] };
     if (segments.length) {
       const turns = turnsOf(segments, voices);
       const cited = at?.kind === "said" ? (seg) => speakerLabel(seg, voices) === at.speaker && seg.start >= at.start && seg.end <= at.end : () => false;
@@ -350,7 +350,7 @@ function drawLines(item, segments) {
           drawn.paras.push(entry);
           const time = clock(para.start);
           const when = item.audio_path ? `<button type="button" class="when" data-action="play-at" data-start="${para.start}" tabindex="-1" aria-label="Play from ${time}">${time}</button>` : `<span class="when">${time}</span>`;
-          return `${when}${i ? "" : `<b class="who">${esc(turn.who) || "Somebody"}</b>`}<p data-para="${entry.index}">${paraHtml(entry)}</p>`;
+          return `${when}${i ? "" : `<b class="who">${esc(turn.who) || "Somebody"}</b>`}<p data-para="${entry.index}">${paraHtml(entry)}</p>${lineMore(entry.index, turn.who || "Somebody", time)}${lineForm(entry.index)}`;
         });
         return `${turn.gap}<div class="turn ${turn.tint}" data-voice="${esc(turn.key)}">${paras.join("")}</div>`;
       });

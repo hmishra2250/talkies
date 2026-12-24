@@ -2676,3 +2676,44 @@ html[data-skin] .nsh .seg button.cant { font-weight: 400; color: var(--ink3); }
 .more-on { margin-top: 20px; }
 .more-on > summary { width: fit-content; border-radius: 6px; font-size: 13px; color: var(--accInk); font-weight: var(--ui-strong); cursor: default; }
 .more-on > summary:focus-visible { outline: 2px solid var(--accInk); outline-offset: 3px; }
+
+/* ---------- calls by client, to-dos by hand, names to choose (clients.js, own-todos.js, names.js) ---------- */
+
+.mtg-in { display: flex; flex-wrap: wrap; gap: 6px; }
+.mtg-in .chip { display: inline-flex; align-items: center; gap: 7px; max-width: 220px; height: 28px; padding: 0 12px; border-radius: 14px; font-size: 13px; }
+.mtg-in .chip > span { color: var(--ink2); font-weight: 400; font-variant-numeric: tabular-nums; }
+/* Quiet: the page's one accent is the button that records. */
+.mtg-in .chip[aria-pressed="true"] { background: var(--sel); color: var(--ink1); font-weight: var(--ui-strong); box-shadow: none; }
+.mtg-in + .mtg-sums > * > .sh:first-child, .mtg-past > :is(.mtg-in, .mtg-sums) + .day { margin-top: 24px; }
+.mtg-in + .note { margin-top: 24px; }
+.mtg-sums .sh { align-items: center; }
+.mtg-sums .sh h3 { margin: 0; font-size: 13px; line-height: 16px; font-weight: var(--ui-strong); }
+
+.mem-b.plain:hover { background: none; }
+.mem > .own-x { align-self: flex-end; width: 28px; height: 28px; margin: 0 2px 4px 0; }
+.mem > .own-x:not(:has(~ .due-b)) { margin-right: 10px; } /* a finished one has no calendar */
+.mem > .own-x svg { width: 14px; height: 14px; }
+.own-add { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 14px 0 0; animation: proof-in var(--t-sel) var(--ease); }
+.own-add .field { flex: 1 1 260px; min-width: 0; }
+.own-add .note { flex: 1 0 100%; margin: 0; }
+
+.turn { grid-template-columns: 44px minmax(0, 1fr) 28px; }
+.turn .ln-more { grid-column: 3; width: 28px; height: 28px; margin: -2px 0; opacity: 0; transition: opacity var(--t-sel) var(--ease); }
+.turn .who + p + .ln-more { margin-top: -8px; }
+.turn .ln-more svg { width: 16px; height: 16px; }
+.turn p:hover + .ln-more, .turn .ln-more:is(:hover, :focus-visible, [aria-expanded="true"]) { opacity: 1; }
+.ln-todo { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 6px; animation: proof-in var(--t-sel) var(--ease); }
+.ln-todo .field { flex: 1 1 240px; min-width: 0; }
+@media (hover: none) { .turn .ln-more { opacity: 1; } }
+
+.names { position: fixed; z-index: 36; padding: 5px; border-radius: 12px; background: var(--solid); box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.18), 0 12px 30px -10px rgba(0, 0, 0, 0.4); }
+.names [role="option"] { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 5px 10px; border-radius: 7px; font-size: 13px; line-height: 18px; }
+.names [role="option"]:hover { background: var(--hover); }
+.names [aria-selected="true"] { background: var(--rowsel); }
+.names b { font-weight: 500; overflow-wrap: anywhere; }
+.names small { flex: none; font-size: 12px; color: var(--ink2); }
+
+html[data-skin="gnome"] .mtg-in .chip { height: 32px; border-radius: 16px; font-size: 14px; }
+html[data-skin="gnome"] .mem > .own-x { width: 32px; height: 32px; margin: 0 2px 2px 0; }
+html[data-skin="gnome"] .names [role="option"] { padding: 7px 10px; font-size: 14px; }
+@media (prefers-reduced-motion: reduce) { .own-add, .ln-todo { animation: none; } .turn .ln-more { transition: none; } }

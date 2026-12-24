@@ -767,6 +767,10 @@ function onChange(event) {
     S.year.facts[event.target.dataset.key] = event.target.checked;
     updateYear();
   }
+  if (event.target.dataset.input === "folder-tick") {
+    tickTodo(S.mtgIn.page?.todos[Number(event.target.dataset.index)], Boolean(event.target.checked));
+    return;
+  }
   if (event.target.dataset.input === "todo-tick") {
     tickTodo(S.todos.items?.[Number(event.target.dataset.index)], Boolean(event.target.checked));
     return;

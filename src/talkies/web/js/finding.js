@@ -244,6 +244,10 @@ function rowsNow(typed) {
       if (good && good.tier <= OTHER_NAME) add({ ...choice, id: `${command.id} ${choice.id}`, detail: command.short }, good, 0.5, choice.id);
     }
   }
+  for (const folder of folderPlaces()) {
+    const fit = fitsName(typed, { name: folder.name, own: true });
+    if (fit) add(folder, fit, 0.4, folder.id);
+  }
   for (const page of pageCommands()) {
     const fit = fitsName(typed, page);
     if (fit) add(commandRow(page, fit.by), fit, 1, page.id);
@@ -416,13 +420,16 @@ function pageKeys() {
       ["From line to line of the notes", flat("↑", "↓")],
       hear,
       ["Open the transcript there, on it", flat("O")],
+      ["Make a line a to-do, on it", flat("T")],
       ...(canShare(openThing()) ? [["Share the notes", flat("S")]] : []),
     ],
     todos: [
       ["Up and down", flat("↑", "↓")],
       ["Tick it off, on its box", flat("space")],
+      ["Add one", flat("N")],
       ["Set the day it is due", flat("D")],
       ["Hear where it was said", flat("P")],
+      ["Remove one you added", caps(["BackSpace"])],
       ["Copy the list", flat("C")],
     ],
     day: [["The day before, the day after", flat("←", "→")], ["Copy as an update", flat("C")]],

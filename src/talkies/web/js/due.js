@@ -90,10 +90,10 @@ function closeDue() {
 
 // ``day``: 2026-12-31, or "" for none, whatever its words say. It is kept with the meeting.
 async function putDue(item, day) {
-  const { due } = await sendJson("/api/todos/due", "POST", { meeting_id: item.meeting_id, text: item.text, day });
+  const { due } = await sendJson("/api/todos/due", "POST", { ...todoSent(item), day });
   item.due = due || undefined;
   staleLists();
-  loadProofs([item.meeting_id], { again: true }); // its write-up says the day too
+  if (item.meeting_id) loadProofs([item.meeting_id], { again: true }); // its write-up says the day too
   // Undone from another page, or once the list was loaded again: that one shows it as well.
   for (const one of S.todos.items || []) if (todoKey(one) === todoKey(item)) one.due = item.due;
   if (S.page === "todos") updatePage();

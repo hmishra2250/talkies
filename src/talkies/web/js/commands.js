@@ -211,6 +211,7 @@ const COMMANDS = [
   { id: "never-send", group: CHANGE, name: () => (S.settings?.switches?.never_send ? "Allow sending again" : "Never send anything"), also: ["offline", "private", "privacy", "cloud", "local only"], icon: "lock", rare: true, when: () => "never_send" in (S.settings?.switches || {}), here: () => S.page === "left", run: () => setNeverSend(!S.settings.switches.never_send) },
   { id: "word", group: CHANGE, name: "Add a word to the dictionary", also: ["vocabulary", "spelling", "new word", "name"], icon: "book", when: () => !S.offline, here: () => S.page === "dictionary", ask: { hint: "The word, or what is heard -> what is meant", does: (typed) => wordSaid(typed), run: addWord } },
   { id: "snippet", group: CHANGE, name: "Add a snippet", also: ["shortcut text", "template", "expansion"], icon: "book", here: () => S.page === "dictionary", run: () => toField("dictionary", '[name="trigger"]') },
+  { id: "todo-add", group: CHANGE, name: "Add a to-do", also: ["task", "reminder", "action item", "remember to"], icon: "tick", when: () => !S.offline, here: () => S.page === "todos", ask: ownAsk },
   { id: "folder", group: CHANGE, name: "New folder", also: ["project", "make a folder", "create"], icon: "folder", when: () => !S.offline, ask: newFolderAsk([]) },
   { id: "pill", group: CHANGE, name: "Put the pill back in its place", also: ["reset the pill", "overlay position"], icon: "again", rare: true, when: () => !S.offline, run: () => press("pill-reset") },
 
