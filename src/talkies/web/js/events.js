@@ -607,6 +607,7 @@ async function onClick(event) {
     case "fold-new":
       S.fold = { open: true, editing: null, name: "", rule: "", error: "" };
       updatePage();
+      nodes.page.querySelector('[data-input="fold-name"]')?.focus();
       break;
     case "fold-edit": {
       const folder = S.folders.find((f) => f.id === Number(target.dataset.id));

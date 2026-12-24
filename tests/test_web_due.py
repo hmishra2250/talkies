@@ -125,3 +125,22 @@ return { strip, set, closed, again, none, stays: S.dueOpen === key, refused: lis
         ["2026-12-28", "Monday"],
         ["2027-01-01", "Friday"],
     ]
+
+
+def test_the_calendar_stays_in_its_row_while_the_words_below_are_open(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        TODOS
+        + """
+const said = { speaker: "You", start: 5, end: 9 };
+const places = [{ ...said, turns: [{ ...said, text: "I call." }] }];
+S.proofs.set(9, { audio: true, basis: "",
+  lines: [{ item: "You: call the venue", sure: true, places }] });
+S.heard = { id: 9, n: 0 };
+updateTodos();
+const row = region("todo-list").innerHTML.split('<li class="mem')
+  .find((one) => one.includes('class="proof"'));
+return ["mem-w", "due-b", 'class="proof"'].map((part) => row.indexOf(part));
+""",
+    )
+    assert -1 not in result and result == sorted(result)

@@ -76,10 +76,18 @@ async function moveToFolder(ids, folderId, name = "") {
   if (showsItem()) updateHistory();
 }
 
+// "New folder…" was chosen: its name is typed at once. The menu took the mouse's release, so the
+// page would wait for that before it draws the field.
+function askFolderName(ids) {
+  S.newFolder = { ids, name: "" };
+  pressedAt = 0;
+  updateHistory();
+  nodes.page.querySelector('[data-input="new-folder-name"]')?.focus();
+}
+
 async function chooseFolder(select, ids) {
   if (select.value === "new") {
-    S.newFolder = { ids, name: "" };
-    updateHistory();
+    askFolderName(ids);
     return;
   }
   if (select.value === "-") return;

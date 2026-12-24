@@ -2525,7 +2525,7 @@ span.ty-at { color: var(--ink2); font-size: 12px; font-variant-numeric: tabular-
 .due.now { font-weight: var(--ui-strong); color: var(--ink1); }
 .due-in { font-size: 12px; color: var(--ink2); white-space: nowrap; }
 /* The calendars stand in one column at the right edge, whatever the to-do has beside its words. */
-.mem > .due-b { align-self: flex-end; width: 28px; height: 28px; margin: 0 10px 7px 0; }
+.mem > .due-b { align-self: flex-end; width: 28px; height: 28px; margin: 0 10px 4px 0; }
 .mem-w:has(~ .due-b) .mem-b { border-radius: 10px; } /* it ends before the row does */
 .mem > .due-b svg { width: 16px; height: 16px; }
 .mem > .due-b[aria-expanded="true"] { background: var(--sel); color: var(--ink1); }
@@ -2535,7 +2535,7 @@ span.ty-at { color: var(--ink2); font-size: 12px; font-variant-numeric: tabular-
 .due-on .field { width: 136px; font: inherit; font-size: 13px; font-variant-numeric: tabular-nums; }
 .due-on .btn { height: 28px; }
 .due-set .link { margin-left: 8px; }
-html[data-skin="gnome"] .mem > .due-b { width: 32px; height: 32px; margin: 0 6px 5px 0; }
+html[data-skin="gnome"] .mem > .due-b { width: 32px; height: 32px; margin: 0 6px 2px 0; }
 html[data-skin="gnome"] .due-set { margin-left: 42px; }
 html[data-skin="gnome"] .due-set :is(.chip, .field, .btn) { height: 32px; font-size: 13.5px; }
 html[data-skin="gnome"] .due-set .chip { border-radius: 16px; }

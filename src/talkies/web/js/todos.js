@@ -25,17 +25,18 @@ function saidIn(item) {
   return `${esc(item.title)}, ${esc(day)}`;
 }
 
-// Its words and its meeting, with where it was said: a to-do's or a decision's line.
-function memLine(item, words) {
+// Its words and its meeting, with where it was said: a to-do's or a decision's line. ``beside``: what
+// stands at the row's end, before the card with the words, which has a row to itself.
+function memLine(item, words, beside = "") {
   const { button, card } = proofParts(item);
-  return `<div class="mem-w${button ? " timed" : ""}"><button type="button" class="mem-b" data-focus="mem-${item.meeting_id}-${esc(item.text)}" ${meetingLink(item)}><span class="say">${esc(words)}</span><span class="app-n">${dueWord(item)}${saidIn(item)}</span></button>${button}</div>${card}`;
+  return `<div class="mem-w${button ? " timed" : ""}"><button type="button" class="mem-b" data-focus="mem-${item.meeting_id}-${esc(item.text)}" ${meetingLink(item)}><span class="say">${esc(words)}</span><span class="app-n">${dueWord(item)}${saidIn(item)}</span></button>${button}</div>${beside}${card}`;
 }
 
 // A to-do with its box, here and on Home. ``input``: which list the box is in. ``words``: how it
 // is said there, when not as in the write-up.
 function todoItem(item, index, input, words = item.text) {
   const done = Boolean(item.done);
-  return `<li class="mem${done ? " done" : ""}"><input type="checkbox" class="check" data-input="${input}" data-index="${index}" data-focus="tick-${index}"${done ? " checked" : ""} aria-label="Done: ${esc(words)}">${memLine(item, words)}${input === "todo-tick" ? dueButton(item) : ""}</li>`;
+  return `<li class="mem${done ? " done" : ""}"><input type="checkbox" class="check" data-input="${input}" data-index="${index}" data-focus="tick-${index}"${done ? " checked" : ""} aria-label="Done: ${esc(words)}">${memLine(item, words, input === "todo-tick" ? dueButton(item) : "")}</li>`;
 }
 
 // Ticks it in its meeting's write-up; back as it was if that fails.
