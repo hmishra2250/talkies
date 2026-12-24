@@ -143,8 +143,8 @@ what it counted. All computed from your own history, on your computer.
 ### Voice notes
 
 Press a shortcut, think out loud, press it again. The note is kept as Markdown and audio, and
-never pasted anywhere. Read it as you said it, tidied, as a list, a message, or a prompt for an
-agent.
+never pasted anywhere. The list is on the left and the note beside it: read it as you said it,
+tidied, as a list, a message, or a prompt for an agent.
 
 </td>
 <td valign="top">
@@ -154,7 +154,7 @@ agent.
 Nine panes in plain words, and a search that knows other names for things ("um" finds how much to
 clean up). Speech model, language and microphone; one cleanup level (None, Light, Standard,
 Polished, or Custom for each switch); meetings and who writes them up; who edits text; your
-calendar; how long audio is kept; style and rewrite by app. Every setting is here, and applies at
+calendar; how long words and audio are kept; style and rewrite by app. Every setting is here, and applies at
 once, or from the next recording for the recorder and the speech model.
 
 </td>
@@ -537,9 +537,11 @@ Every command: [CLI reference](docs/guide.md#cli-reference).
   accounts can't read your transcripts through it.
 - **Your folders are private.** Talkies runs with umask 077 and, when the service starts, makes its
   folders 0700 and their files 0600, repairing what older versions left readable.
-- **Audio retention.** Saved dictation audio expires after 14 days by default; voice note and
-  meeting audio is kept until you delete it. Settings › Privacy › Recordings changes both, with one choice
-  for everything or a switch and a time for each.
+- **How long things are kept.** Saved dictation audio expires after 14 days by default; voice note
+  and meeting audio is kept until you delete it. Settings › Privacy › Recordings changes both, with
+  one choice for everything or a switch and a time for each. The words stay until you delete them,
+  or, if you choose it there, dictations are deleted whole after a day, a week, a month or longer,
+  except those in a folder.
   If transcription fails or returns no text, Talkies keeps the recording locally for retry even
   when normal audio retention is off. Delete the item to remove the recording.
 - **Recover a recording.** Open History › Needs a look, listen, then press **Try again**.
@@ -679,6 +681,16 @@ Not unless you send it. Transcription is local. The exceptions are the ones you 
 meeting notes, for editing text or for the shadow cleanup, sending notes to Slack, Notion or a
 webhook, and MCP. Settings › Privacy shows each time it happened, and has one switch to stop all
 of it.
+
+</details>
+
+<details>
+<summary><b>I spoke and nothing appeared. Why?</b></summary>
+
+Open **Help** (⌘K, "help"; on a Mac also in the Help menu). It looks at the microphone, the
+permissions, the speech model and what became of your last dictation, and says which one it was and
+what to do. Your words are in History unless it says otherwise. See
+[Help](docs/guide.md#help-when-nothing-appears).
 
 </details>
 

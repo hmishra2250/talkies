@@ -213,7 +213,7 @@ aren't counted.
 ## What Talkies keeps
 
 One choice covers the audio of dictations, voice notes and meetings, and the voices you name. It is
-asked in setup and before your first meeting, and is at the top of **Settings → Recordings**:
+asked in setup and before your first meeting, and is at the top of **Settings → Privacy → Recordings**:
 
 | Choice | Audio | Voices you name |
 | --- | --- | --- |
@@ -227,10 +227,10 @@ months or a year. Voice notes, meetings and any dictation you put in a folder st
 it would delete at once and waits for you; after that it looks every hour. Insights and Your year
 count only what is there.
 
-Each of the three choices only sets ordinary settings (the switches
-and days under **Recordings**, and **Remembers the voices you name**), so you can change any of
-them by itself; the choice then reads **Your own choice**. Until you choose, dictation audio is
-kept for 14 days, and note and meeting audio until you delete it.
+Each of the three choices only sets ordinary settings (the switches and days under **Recordings**,
+and **Remembers the voices you name**), so you can change any of them by itself; the choice then
+reads **Your own choice**. Until you choose, dictation audio is kept for 14 days, and note and
+meeting audio until you delete it.
 
 - A choice that would delete audio you already have says how many recordings first, and waits for
   you.
@@ -2554,8 +2554,9 @@ uses the model at once, without a restart.
 The same paths are used on macOS and Linux. Cancelled dictations are saved in history so they can
 be undone or corrected. Dictation audio is kept for 14 days by default, then pruned from history
 rows; note and meeting audio is kept until you delete it, unless you
-[choose otherwise](#what-talkies-keeps). Never pruned is the audio of a dictation that failed or was recovered after a crash (it can still be
-transcribed again), or one with no transcript at all: it stays until you discard it.
+[choose otherwise](#what-talkies-keeps). Never pruned is the audio of a dictation that failed or was
+recovered after a crash (it can still be transcribed again), or one with no transcript at all: it
+stays until you discard it, or until the whole dictation is older than you keep dictations for.
 Talkies' folders are private to your account (0700, files 0600). The window's data is served on
 `127.0.0.1` only, and each request needs a key made at each launch (see
 [architecture.md](architecture.md)).
