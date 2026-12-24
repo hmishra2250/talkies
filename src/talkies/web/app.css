@@ -507,10 +507,10 @@ button.gcap { border: 0; }
   box-shadow: inset 0 0 0 0.5px var(--glRim), inset 0 0.5px 0 var(--glEdge), 0 3px 10px -6px rgba(0, 0, 0, 0.3); }
 .seg button { border: 0; background: none; padding: 0 12px; border-radius: 12px; font-size: 12.5px; color: var(--ink2); font-weight: 500; white-space: nowrap;
   transition: background-color var(--t-sel) var(--ease); }
-.seg button[aria-pressed="true"] { background: var(--solid); color: var(--ink1); font-weight: var(--ui-strong); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16); }
+.seg button:is([aria-pressed="true"], [aria-selected="true"]) { background: var(--solid); color: var(--ink1); font-weight: var(--ui-strong); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16); }
 html[data-skin="gnome"] .seg { height: auto; border-radius: 9px; padding: 2px; gap: 0; background: var(--hover); box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
 html[data-skin="gnome"] .seg button { padding: 5px 12px; border-radius: 7px; font-weight: 600; font-size: 13.5px; }
-html[data-skin="gnome"] .seg button[aria-pressed="true"] { background: var(--grp); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12); }
+html[data-skin="gnome"] .seg button:is([aria-pressed="true"], [aria-selected="true"]) { background: var(--grp); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12); }
 /* In the page (not the toolbar) a segmented control is flat: no glass on content. */
 .seg.flat { height: 28px; background: var(--hover); box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
 .seg.flat button { border-radius: 11px; }
@@ -2370,7 +2370,7 @@ html[data-skin="gnome"] .toast:not([data-tone="error"]) { background: linear-gra
 .thrown > .grp { margin-top: 8px; }
 /* In the dark the chosen one of a few is lighter than what it lies on, and a switch's knob shows. */
 @media (prefers-color-scheme: dark) {
-  .seg button[aria-pressed="true"], html[data-skin="gnome"] .seg button[aria-pressed="true"] { background: rgba(255, 255, 255, 0.16); }
+  .seg button:is([aria-pressed="true"], [aria-selected="true"]), html[data-skin="gnome"] .seg button:is([aria-pressed="true"], [aria-selected="true"]) { background: rgba(255, 255, 255, 0.16); }
   .sw:not([aria-checked="true"]) { background: rgba(160, 166, 172, 0.42); }
 }
 

@@ -174,7 +174,7 @@ function tabsHtml(item, tab, wide) {
   const tabs = MEETING_TABS.filter(([key]) => key !== "words" || !wide);
   const on = wide && tab === "words" ? "notes" : tab;
   return `<span class="seg flat" role="tablist" aria-label="Show">${tabs
-    .map(([key, label, press]) => `<button type="button" role="tab" data-action="mt-tab" data-value="${key}" data-focus="tab-${key}" aria-selected="${key === on}" aria-pressed="${key === on}" title="${label} (${press})">${label}<kbd aria-hidden="true">${press}</kbd></button>`)
+    .map(([key, label, press]) => `<button type="button" role="tab" data-action="mt-tab" data-value="${key}" data-focus="tab-${key}" aria-selected="${key === on}" title="${label} (${press})">${label}<kbd aria-hidden="true">${press}</kbd></button>`)
     .join("")}</span>`;
 }
 

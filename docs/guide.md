@@ -62,9 +62,10 @@ note**; for your first 20 dictations, how to use the key is the headline instead
 when a word came out wrong. While a meeting or a voice note records, that leads, with **Stop and save**.
 
 What needs a look or is offered is one card, a line each. A recording from the last week that wasn't
-written, though its sound is kept, is one of them, with **Try again**. So is the meeting that just ended, with what it needs next (**Name
-the voices**, **Write notes** or **Read them**), until you open it or a day has passed. The number beside History in the sidebar counts the same ones, and is the only
-number there.
+written, though its sound is kept, is one of them, with **Try again**; the number beside History in
+the sidebar counts these, and is the only number there. So is the meeting that just ended, with what
+it needs next (**Name the voices**, **Write notes** or **Read them**), until you open it or a day
+has passed.
 
 Below are your last four dictations, each with its number: pressing it, on the page or on the
 keyboard, copies that one. If a model can answer, a box to ask your meetings a question follows
