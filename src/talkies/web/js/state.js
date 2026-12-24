@@ -93,6 +93,7 @@ const S = {
   chat: { key: "", target: null, loaded: false, thread: null, busy: false, model: null, consent: "", history_note: "", unavailable: "", private: false, draft: "", since: 0, pendingConsent: null, confirmClear: false, error: "" },
   chatTarget: null, // { transcript_id } or { started_at }: the meeting whose chat the page shows
   notesModel: undefined, // the model that writes up meetings: null when none is running
+  notesHere: null, // the way to notes written here, for whoever has no model yet (notes-here.js)
   notesPending: null, // a cloud provider chosen in Settings, waiting for the user to confirm
   templates: [], // write-up templates: built in, then the user's own (/api/templates)
   template: "general",

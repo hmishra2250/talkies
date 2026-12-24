@@ -546,8 +546,9 @@ invented owners or dates.
   background; the write-up goes in the meeting's metadata and as `## Summary` at the top of its
   Markdown note. A local model reads at most 24,000 characters at a time, so a longer meeting
   is written up in parts: notes on each part ("part 2 of 5" while it works), then the write-up
-  from those notes. Ollama's default context is 4,096 tokens; raise `OLLAMA_CONTEXT_LENGTH` for
-  long meetings.
+  from those notes. Below 24 GB of video memory Ollama gives a model 4,096 tokens to read in, less
+  than such a part: a model
+  Talkies fetched itself has 8,192 (below); for your own, raise `OLLAMA_CONTEXT_LENGTH`.
 - **With Claude Code or Codex** (Settings > Meetings > Write meeting notes with, `behavior.notes_provider`
   `"claude-cli"` or `"codex-cli"`): the CLI the user already has writes it, the transcript going
   to Anthropic or OpenAI. Talkies says so and saves nothing until the user confirms the choice.
@@ -555,6 +556,25 @@ invented owners or dates.
 - **With Claude or ChatGPT**: the whole meeting (up to 120,000 characters) handed over like
   Ask: prefilled in Claude Desktop when it fits, otherwise on the clipboard. This only opens the
   assistant; its answer stays there and is not saved with the meeting.
+
+**Write notes on this Mac** (`notes_here.py`, `js/notes-here.js`). Where nothing here can write yet,
+this is the first choice under "Not written up yet"; Claude and ChatGPT come after it, as those who
+would be given the transcript. Its sheet says what is fetched, how big it is and how long that
+takes. One press then does the rest, and the notes that were asked for are written by themselves:
+
+1. Ollama isn't installed: its download page opens in the browser, and Talkies looks every few
+   seconds until it is there. Installing it is the user's own step.
+2. It is installed and not running: Talkies starts it. On Linux, or without its app, the sheet
+   shows the command instead.
+3. It has no model: Talkies asks Ollama (`/api/pull`, on this computer) for one that leaves room
+   for a call: Gemma 3 12B (8.1 GB) from 24 GB of memory, Gemma 3 4B (3.3 GB) from 12 GB, else
+   Llama 3.2 3B (2 GB). It then makes a copy with room for 8,192 tokens, `gemma3:4b-talkies`, which
+   shares the same file. A model that is there already is used as it is, and nothing is fetched.
+
+The sheet can be closed meanwhile: the meeting's page shows how far it is, and **Stop** ends it
+(Ollama keeps what it has, so the next try goes on from there). All of it is on the list of what
+left, and none of it happens while **Never send anything** is on, which the sheet then says. How good
+the notes of these models are hasn't been measured, and the sheet says that too.
 
 A new transcription of the recording keeps the user's notes, the write-up and the private flag.
 
@@ -762,6 +782,16 @@ Everything here is off until the user turns it on in Settings › Connections: *
 your calendar** (`behavior.calendar_names`) and **Briefs you before meetings**
 (`behavior.meeting_brief`). `talkies calendar` says whether the calendar can be read and what is
 next; `talkies calendar --next` prints the next meeting's brief.
+
+**Finding it** (`next_call.py`, `js/next-call.js`). Cmd-K finds **Show the next meeting in your calendar**
+by "next call", "agenda", "brief" or "prepare": the next one within 12 hours, with its brief. With
+the calendar off it says what turning it on gives, and turns both switches on. Somebody with two or more
+recorded meetings and no calendar is offered that once, in one line on Home and on Meetings, until
+**Not now**.
+
+**The meeting that just ended** is one line on Home, with what it needs next: **Name the voices**,
+**Write notes** or **Read them**. It goes once the meeting has been opened, or after a day
+(`meeting_recall.ended`). Private meetings are never on Home.
 
 **Sources** (`behavior.calendar_source`):
 

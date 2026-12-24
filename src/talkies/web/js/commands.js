@@ -181,7 +181,7 @@ const COMMANDS = [
   { id: "again-in", group: THIS, name: "Transcribe again in another mode", also: ["redo", "exact", "polished"], icon: "again", when: () => Boolean(openThing()) && canAgain(openThing()) && S.again?.id === S.sel && S.again.offered && S.again.modes.length > 1, choices: () => againChoices(openThing()) },
   { id: "play", group: THIS, name: () => (S.playing === S.sel ? "Stop playing" : "Play the recording"), also: ["listen", "audio", "hear"], icon: "play", when: () => Boolean(openThing()?.audio_path), here: () => true, run: () => press("play") },
   { id: "rename", group: THIS, name: "Rename", also: ["title", "name"], icon: "pen", when: () => isLong(openThing()), here: () => true, run: () => { press("title-edit"); nodes.page.querySelector('[data-input="title-text"]')?.focus(); } },
-  { id: "write-up", group: THIS, name: "Write up the notes", also: ["summarise", "summarize", "summary", "minutes"], icon: "note", when: () => canWriteUp(openThing()), here: () => true, detail: () => S.notesModel?.model || "", run: () => press("write-up", { id: String(S.sel), with: "local" }) },
+  { id: "write-up", group: THIS, name: "Write up the notes", also: ["summarise", "summarize", "summary", "minutes"], icon: "note", when: () => canWriteUp(openThing()), here: () => true, detail: () => S.notesModel?.model || `On ${where()}`, run: () => (S.notesModel ? press("write-up", { id: String(openThing().id), with: "local" }) : press("notes-here", { id: String(openThing().id) })) },
   { id: "move", group: THIS, name: "Move to a folder", also: ["file", "project", "organise"], icon: "folder", when: () => Boolean(openThing()), here: () => true, detail: () => openThing()?.folder || "", choices: () => folderChoices([S.sel], openThing()?.folder_id ?? null) },
   { id: "share-open", group: THIS, name: "Share the notes", also: ["send notes", "email", "mail", "pdf", "slack", "notion", "webhook", "send to an app", "export"], icon: "share", keys: ["s"], when: () => canShare(openThing()), here: () => true, run: () => press("share-open") },
   { id: "save-as", group: THIS, name: "Save as a file", also: ["export", "download", "markdown", "subtitles"], icon: "save", when: () => isLong(openThing()) && Boolean(openThing().text), choices: () => fileFormats(openThing()).map(([format, name]) => ({ id: `save ${format}`, icon: "file", name, run: () => press("save-as", { format }) })) },
@@ -201,6 +201,7 @@ const COMMANDS = [
   { id: "redo", group: FIND, name: "Redo", also: ["do it again"], icon: "redo", keys: ["mod+shift+z"], rare: true, get hidden() { return !lastStep("redo"); }, detail: () => lastStep("redo")?.said || "", run: () => takeBack("redo") },
   { id: "find", group: FIND, name: () => (S.page === "dictionary" ? "Search the dictionary" : "Search this page"), also: ["find", "look for"], icon: "search", keys: ["mod+f", "/"], rare: true, run: findOnPage },
   { id: "back", group: FIND, name: "Back", also: ["previous"], icon: "back", keys: ["mod+["], rare: true, when: () => ownWindow, run: () => goBack() || window.history.back?.() },
+  { id: "next-call", group: FIND, name: "Show the next meeting in your calendar", also: ["next call", "brief", "briefing", "prepare", "agenda", "upcoming", "schedule", "what’s next", "before the call"], icon: "calendar", when: () => !S.offline && Boolean(S.settings?.calendar), detail: () => (calendarOn() ? S.recall?.next?.title || "With its brief" : "Your calendar is off"), run: () => openNextCall() },
   { id: "filter", group: FIND, name: "Show only some of History", also: ["filter", "failed", "meetings only"], icon: "filter", when: () => S.page === "history", choices: () => histFilters().map(([key, name]) => ({ id: `filter ${key}`, icon: "filter", name, checked: key === S.hist.filter, run: () => setHistFilter(key) })) },
   { id: "range", group: FIND, name: "Change the dates shown", also: ["week", "month", "all time", "range"], icon: "chart", when: () => S.page === "insights", here: () => true, choices: () => INSIGHT_RANGES.map(([days, name]) => ({ id: `range ${days}`, icon: "chart", name, checked: days === S.insightDays, run: () => setRange(days) })) },
 
@@ -260,7 +261,8 @@ const can = (command) => !command.when || Boolean(command.when());
 const commandName = (command) => (typeof command.name === "function" ? command.name() : command.name);
 
 function canWriteUp(item) {
-  if (!isLong(item) || !item.text || !S.notesModel || S.writing.includes(item.id)) return false;
+  if (!isLong(item) || !item.text || S.writing.includes(item.id)) return false;
+  if (!S.notesModel) return nobodyAnswers() && item.status !== "cancelled";
   return !(S.notesModel.cloud && (item.metadata?.private || item.status === "cancelled"));
 }
 

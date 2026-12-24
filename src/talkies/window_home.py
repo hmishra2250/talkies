@@ -23,6 +23,8 @@ from . import (
     did,
     look_over,
     meeting_recall,
+    next_call,
+    notes_here,
     panel,
     retention,
     share,
@@ -220,6 +222,7 @@ def _home_recall(service: Any, _request: dict[str, Any]) -> dict[str, Any]:
         "ok": True,
         **recalled,
         "next": _next_meeting(service),
+        "ended": meeting_recall.ended(rows),
         "to_retry": service.store.to_retry(),
     }
 
@@ -238,7 +241,7 @@ def _next_meeting(service: Any) -> dict[str, Any] | None:
     except (KeyError, ValueError):
         return None
     line = None
-    if made := coming.get("brief"):
+    if made := coming.get("brief") or next_call.last_time(service, coming):
         line = meeting_recall.worth_knowing(service._shown_brief(made), event)
     return {
         **{key: event.get(key) or "" for key in ("title", "start", "end", "uid")},
@@ -394,7 +397,7 @@ COMMANDS: dict[str, Callable[[Any, dict[str, Any]], dict[str, Any]]] = {
     **panel.COMMANDS,
 }
 # The pages with a module of their own.
-for _page in (words, things, look_over, share, corrections):
+for _page in (words, things, look_over, share, corrections, notes_here, next_call):
     READS |= _page.READS
     WRITES |= _page.WRITES
     COMMANDS |= _page.COMMANDS

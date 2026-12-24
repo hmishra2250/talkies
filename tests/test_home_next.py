@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import json
 from datetime import date, datetime, timedelta
 
 import pytest
 from test_service import service
 
-from talkies import meeting_recall, store
+from talkies import calendars, meeting_recall, store
 from talkies.ics import Attendee, Event
 from talkies.store import TranscriptStore
 
@@ -153,3 +154,119 @@ def test_the_charts_bars_cover_every_day_of_the_range_once(days: int, spans: int
     assert bars[0]["notes"] == 1 and len(bars) <= 31
     if spans:
         assert len(bars) == spans
+
+
+def test_the_brief_of_the_next_meeting_is_on_home_without_the_reminder(
+    tmp_path, monkeypatch
+) -> None:
+    """Settings says that the calendar alone shows what was decided last time."""
+
+    instance = service(tmp_path, monkeypatch)
+    instance.store.save(
+        text="hello",
+        mode="meeting",
+        status="saved",
+        duration_seconds=60,
+        audio_path=None,
+        note_path=None,
+        metadata={
+            "calendar": {"title": "Design review"},
+            "summary": "## Decisions\n- The launch stays on January 20.",
+        },
+        created_at=datetime.now().astimezone() - timedelta(days=7),
+    )
+    instance.config.behavior.meeting_brief = False
+    coming, _opened = expecting(instance, monkeypatch)
+    assert coming["line"]["text"] == "Decided last time: The launch stays on January 20"
+
+
+def test_the_next_call_is_found_hours_before_with_its_brief(tmp_path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    ask = {"command": "next_call"}
+    assert instance.handle(ask) == {"ok": True, "state": "off"}  # and no calendar was read
+    now = datetime.now().astimezone().replace(microsecond=0)
+    call = Event(
+        uid="u1",
+        title="Design review",
+        start=now + timedelta(hours=5),
+        end=now + timedelta(hours=6),
+        attendees=(Attendee(name="Priya Raman", email="priya@example.com"),),
+    )
+    instance.config.behavior.calendar_names = True
+    instance.calendar.system = lambda _start, _end: [call]
+    found = instance.handle(ask)
+    assert found["event"]["title"] == "Design review" and found["brief"]["meetings"] == []
+    assert (
+        instance.handle({"command": "home_recall"})["next"] is None
+    )  # hours away: not on Home yet
+    instance.calendar.forget()
+    instance.calendar.system = lambda _start, _end: []
+    assert instance.handle(ask)["event"] is None
+
+    def refused(_start, _end):
+        raise calendars.CalendarError("Talkies needs access", "permission")
+
+    instance.calendar.forget()
+    instance.calendar.system = refused
+    assert instance.handle(ask)["state"] == "permission"
+
+
+def test_home_has_the_next_meeting_as_soon_as_it_was_asked_for(tmp_path, monkeypatch) -> None:
+    """The calendar is looked at once a minute: turned on just before a call, Home hadn't it."""
+
+    instance = service(tmp_path, monkeypatch)
+    now = datetime.now().astimezone().replace(microsecond=0)
+    soon = now + timedelta(minutes=4)
+    call = Event(
+        uid="u1",
+        title="Stand-up",
+        start=soon,
+        end=soon + timedelta(minutes=15),
+        attendees=(Attendee(name="Priya Raman", email="priya@example.com"),),
+    )
+    instance.config.behavior.calendar_names = instance.config.behavior.meeting_brief = True
+    instance.calendar.system = lambda _start, _end: [call]
+    assert instance.handle({"command": "home_recall"})["next"] is None
+    instance.handle({"command": "next_call"})
+    assert instance.handle({"command": "home_recall"})["next"]["title"] == "Stand-up"
+    assert not instance._briefed  # it is still announced, by the look that does that
+
+
+def ended(**metadata) -> dict:
+    began = NOW - timedelta(minutes=metadata.pop("ago", 50))
+    return {
+        "id": metadata.pop("id", 7),
+        "mode": "meeting",
+        "status": metadata.pop("status", "saved"),
+        "app_name": "Zoom",
+        "created_at": began.isoformat(),
+        "duration_seconds": 1800,
+        "metadata_json": json.dumps(metadata),
+    }
+
+
+def test_a_meeting_that_just_ended_says_what_it_needs() -> None:
+    voices = {"them-1": {"name": None}, "them-2": {"name": "Priya"}, "them-3": {"name": ""}}
+    rows = [ended(voices=voices), ended(id=8, voices=voices, summary="## Summary\nIt went well.")]
+    first, second = meeting_recall.ended(rows, now=NOW)
+    assert (first["title"], first["unnamed"], first["written"]) == ("Zoom call", 2, False)
+    assert datetime.fromisoformat(first["ended_at"]) == NOW - timedelta(minutes=20)
+    assert second["written"] is True
+    # While the voices are still being told apart there is nobody to name yet.
+    busy = ended(voices=voices, voices_status="working")
+    assert meeting_recall.ended([busy], now=NOW)[0]["unnamed"] == 0
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        ended(ago=26 * 60),  # more than a day since it ended
+        ended(ago=10),  # it hasn't ended: its start and length say it goes on
+        ended(private=True),
+        ended(status="failed"),  # said by its own line
+        ended(status="cancelled"),
+        ended(file="talk.m4a"),  # a file that was added
+    ],
+)
+def test_what_is_no_call_that_just_ended_is_not_on_home(row) -> None:
+    assert meeting_recall.ended([row], now=NOW) == []

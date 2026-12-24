@@ -10,6 +10,8 @@ function writeUpRow(id, { live = false, privateOnly = false } = {}) {
     .filter((t) => t.builtin !== false)
     .map(option)
     .join("")}${own.length ? `<optgroup label="Your templates">${own.map(option).join("")}</optgroup>` : ""}</select>`;
+  // Nothing here can write them yet: the way to that comes first (notes-here.js).
+  if (id != null && !live && nobodyAnswers()) return hereFirst(id, select, { privateOnly, shut: Boolean(S.settings?.switches?.never_send) });
   const writing = id != null && S.writing.includes(id);
   const at = id != null ? ` data-id="${id}"` : "";
   // The model that writes them here: on this computer, or a subscription CLI (never for a

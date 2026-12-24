@@ -62,7 +62,8 @@ note**; for your first 20 dictations, how to use the key is the headline instead
 when a word came out wrong. While a meeting or a voice note records, that leads, with **Stop and save**.
 
 What needs a look or is offered is one card, a line each. A recording from the last week that wasn't
-written, though its sound is kept, is one of them, with **Try again**. The number beside History in the sidebar counts the same ones, and is the only
+written, though its sound is kept, is one of them, with **Try again**. So is the meeting that just ended, with what it needs next (**Name
+the voices**, **Write notes** or **Read them**), until you open it or a day has passed. The number beside History in the sidebar counts the same ones, and is the only
 number there.
 
 Below are your last four dictations, each with its number: pressing it, on the page or on the
@@ -70,7 +71,9 @@ keyboard, copies that one. If a model can answer, a box to ask your meetings a q
 (`/`). A local model answers at once; with a cloud one, the Meetings page first says what would be
 sent, and waits for its button. When nothing on your computer can answer, the Meetings page says so,
 and **Set it up** there lists what Talkies found (Ollama, LM Studio, Claude Code, Codex), how each is
-now, and which of them send words out, and to whom.
+now, and which of them send words out, and to whom. For notes there is a shorter way: open a meeting
+and press **Write notes on this Mac** (**on this computer** on Linux). It says which model, how big it
+is and how long it takes, gets it with [Ollama](https://ollama.com), and writes the notes when it is there.
 
 **Still to do** is the open action items in your meetings' write-ups from the last 30 days; the
 decisions are below the whole list, under **Decided lately**. Your own come first: those that begin with "You", as write-ups call
@@ -1933,7 +1936,7 @@ every measurement are in [meetings.md](meetings.md).
   names a meeting after the calendar event under way when it starts, matched by time and by the
   call's link or app, and keeps who was invited. The Speakers list then offers the invitees as
   names, and "It's <name>" when one voice and one invitee are left. **Briefs you before
-  meetings** shows, in the hour before a meeting and while it records, earlier meetings with the
+  meetings** (Cmd-K, "next call", shows the next one at any time, or turns both on) shows, in the hour before a meeting and while it records, earlier meetings with the
   same name or people and their decisions and open action items from write-ups, with a
   notification five minutes before. The brief uses no model. A call your calendar has a
   meeting for (its call link is for that app, or the call's window shows its name) is offered
@@ -2084,7 +2087,7 @@ time. The record never holds the words themselves.
 | Slack, Notion, or a webhook's address | You pressed Send, or turned on auto-send |
 | Claude, ChatGPT or the app in front | You put a meeting into it: **Ask**, or pasting the meeting's context |
 | Claude Code, Codex, Cursor and others | An assistant read something through Talkies' MCP server, was given a prompt from it (the week's calls, say), or was told what you answered by voice. Reading the same thing again within 15 minutes is one line, counted |
-| Downloads and links, under their own heading | Models from Hugging Face, what Qwen3-ASR or Nano needs from PyPI, a calendar's address, a call link you opened with Join. Nothing of yours is sent for these; the other end sees your internet address |
+| Downloads and links, under their own heading | Models from Hugging Face, a model Ollama fetches for your notes, what Qwen3-ASR or Nano needs from PyPI, a calendar's address, a call link you opened with Join. Nothing of yours is sent for these; the other end sees your internet address |
 
 **Never send anything** (off as Talkies comes; `behavior.never_send`) stops every one of those,
 downloads too, from the moment you turn it on: a write-up or a rewrite being answered by Claude

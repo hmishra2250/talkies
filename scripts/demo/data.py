@@ -649,3 +649,17 @@ def dictations(now: datetime, weeks: int = 9, seed: int = 7) -> list[dict]:
         seconds = round(len(text.split()) / 2.5, 1)
         made.append({"text": text, "app": app, "at": at, "seconds": seconds, "fixed": False})
     return sorted(made, key=lambda row: row["at"])
+
+
+# What the made-up model writes of the Google Meet call that has no notes yet.
+WRITTEN = """## Summary
+Ines showed the new onboarding screens. They are to make clear, before anything is pressed, that nothing leaves the computer.
+
+## Decisions
+- The first version leaves out the animation and takes two weeks.
+- The second screen gets the dark green of the first.
+
+## Action items
+- [ ] Ines: change the green on the second screen
+- [ ] You: test it again on Tuesday with five new people
+"""

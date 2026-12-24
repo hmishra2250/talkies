@@ -40,8 +40,8 @@ function askPanel(title) {
   const last = S.meetings?.[0];
   const isPrivate = live ? S.live.private : Boolean(last?.metadata?.private);
   if (isPrivate) {
-    return `<div class="sh"><h2>${title}</h2></div><div class="grp pad"><div class="panel-h"><span class="note" style="margin:0">This meeting is private, so Talkies won’t hand it to Claude, ChatGPT or other assistants.${localNotes() && !live ? " You can still write up notes on this computer." : ""}</span>${privateSwitch(true, live ? null : last?.id)}</div>
-      ${!live && localNotes() ? writeUpRow(last?.id ?? null, { privateOnly: true }) : ""}</div>`;
+    return `<div class="sh"><h2>${title}</h2></div><div class="grp pad"><div class="panel-h"><span class="note" style="margin:0">This meeting is private, so Talkies won’t hand it to Claude, ChatGPT or other assistants.${(localNotes() || nobodyAnswers()) && !live ? " You can still write up notes on this computer." : ""}</span>${privateSwitch(true, live ? null : last?.id)}</div>
+      ${!live && (localNotes() || nobodyAnswers()) ? writeUpRow(last?.id ?? null, { privateOnly: true }) : ""}</div>`;
   }
   // After the meeting, Ask and Copy name the meeting shown, not "the newest recording".
   const which = !live && last ? ` data-id="${last.id}"` : "";

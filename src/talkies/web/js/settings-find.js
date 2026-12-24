@@ -84,7 +84,7 @@ const SETTING_WORDS = {
   notes_model_url: "ollama lm studio llama address port",
   "template-new": "summary format prompt sections",
   "folder-new": "organise organize group project",
-  calendar_names: "google outlook event title invite",
+  calendar_names: "google outlook event title invite next call next meeting upcoming agenda brief prepare",
   calendar_source: "google outlook ical ics",
   meeting_brief: "prepare agenda reminder",
   meeting_reminder: "notification join alert",

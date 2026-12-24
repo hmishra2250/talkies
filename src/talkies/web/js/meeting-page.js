@@ -59,7 +59,7 @@ function updateMeetings() {
         idle,
         (live.detected
           ? `<div class="sh"><h2>${esc(live.detected)} call in progress</h2></div><div class="grp pad"><p class="dim" style="margin:0">Record it to get a live transcript you can hand to Claude or ChatGPT mid-call.</p></div>`
-          : "") + upcomingCard(live.upcoming),
+          : "") + upcomingCard(live.upcoming) + calendarLine(),
       );
     }
   }

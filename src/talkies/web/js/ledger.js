@@ -107,6 +107,7 @@ const WHY = {
   update_download: "To download a new version",
   update_page: "To read about a new version",
   get_answerer: "To get a program that answers questions",
+  notes_model: "To get a model that writes notes here",
 };
 // What an assistant did, by the tool it used (mcp.py).
 const READS = {

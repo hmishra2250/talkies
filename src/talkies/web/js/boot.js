@@ -35,6 +35,8 @@ function boot() {
   nodes.page.addEventListener("change", onChange);
   nodes.page.addEventListener("paste", pasteWords);
   nodes.banner.addEventListener("click", onClick);
+  // These two lie over the page, and have links to a setting and to earlier meetings.
+  for (const sheet of [answererSheet, callSheet]) sheet.addEventListener("click", onClick);
   nodes.toast.addEventListener("click", (event) => {
     const button = event.target.closest("button");
     if (!button) return;

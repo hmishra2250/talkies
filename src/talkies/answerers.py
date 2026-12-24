@@ -163,6 +163,8 @@ def start(runner_id: str) -> str:
     runner = next((each for each in RUNNERS if each.id == runner_id), None)
     if runner is None:
         raise ValueError("Talkies can’t open that")
+    if outbound.never():  # what it does by itself, looking for updates say, isn't seen from here
+        raise outbound.Blocked(f"Not started: {outbound.switch()}. Open {runner.name} yourself")
     app, command = _application(runner.app), _command(runner.command)
     quiet: dict[str, Any] = {
         "stdin": subprocess.DEVNULL,

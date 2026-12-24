@@ -222,6 +222,8 @@ async function loadNotesModel({ fresh = false } = {}) {
   } catch {
     S.notesModel = null;
   }
+  // Nobody can write: whether a model is on its way, asked for before this page was opened.
+  if (!S.notesModel && !S.notesHere) await loadNotesHere();
 }
 
 async function refreshWritten(ids) {

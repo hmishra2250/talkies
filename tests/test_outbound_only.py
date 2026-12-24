@@ -66,6 +66,11 @@ MAY_IMPORT = {
     "nano.py": {"huggingface_hub": "inside outbound.download"},
     "meaning.py": {"huggingface_hub": "inside outbound.download"},
     "nemotron.py": {"huggingface_hub": "inside outbound.download"},
+    "notes_here.py": {
+        "http.client": "asks Ollama on 127.0.0.1 to fetch a model, inside its trip",
+        "socket": "hangs up on Ollama when that is stopped",
+        "urllib.request": "builds a request; writeup._fetch_json sends it to 127.0.0.1",
+    },
     "parakeet.py": {"huggingface_hub": "inside outbound.download"},
     "qwen.py": {"huggingface_hub": "inside outbound.download"},
     "shadow.py": {
@@ -123,7 +128,8 @@ PROGRAMS = {
     "xdg-open",
 }  # fmt: skip
 MAY_START = {
-    ("answerers.py", "open"): "Ollama or LM Studio, on this Mac, when its button is pressed",
+    ("answerers.py", "open"): "Ollama or LM Studio, on this Mac, when its button or Write notes "
+    "on this Mac is pressed; refused while nothing may be sent, as they look for updates",
     ("cli.py", "open"): "Talkies.app",
     ("cli.py", "xdg-open"): "Talkies' own window page, on this computer",
     ("cli.py", "gio"): "Talkies' own window page, on this computer",
