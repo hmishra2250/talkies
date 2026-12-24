@@ -6225,7 +6225,7 @@ class TalkiesService:
         segments, voices = diarize.label(heard, result)
         kept_room: dict[str, Any] = {}
         if room is not None:
-            segments, room_voices = diarize.label_room(segments, room, you)
+            segments, room_voices = diarize.label_room(segments, room, you, voices)
             voices.update(room_voices)
             segments, mic_voices = diarize.label_only_mic(segments, room, you, voices)
             voices.update(mic_voices)

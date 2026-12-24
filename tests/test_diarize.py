@@ -274,6 +274,24 @@ def test_someone_in_the_room_is_told_apart_from_the_user_by_the_users_voice() ->
     assert voices == {"room-1": {"name": None, "seconds": 40.0, "embedding": [0.0, 1.0, 0.0]}}
 
 
+def test_a_caller_the_microphone_hears_too_keeps_one_name() -> None:
+    you = [0.95, 0.31, 0.0]
+    call = {"them-1": {"embedding": [0.0, 0.9, 0.436]}, "them-2": {"embedding": [0.0, 0.0, 1.0]}}
+    lines, voices = diarize.label_room(_room_segments(), _mic(), you, call)
+    assert [(s["text"], s["speaker"], s.get("voice")) for s in lines] == [
+        ("mine", "you", None),
+        ("theirs", "them", "them-1"),
+        ("call", "them", "them-1"),
+        ("mine again", "you", None),
+    ]
+    assert voices == {}
+    # Told apart again, the same; and somebody not on the call is still in the room.
+    again, _voices = diarize.label_only_mic(diarize.as_heard(lines), _mic(), you, call)
+    assert again == lines
+    lines, voices = diarize.label_room(_room_segments(), _mic(), you, {"them-2": call["them-2"]})
+    assert lines[1]["voice"] == "room-1" and set(voices) == {"room-1"}
+
+
 def test_the_microphone_is_left_alone_unless_the_user_is_surely_there() -> None:
     segments = _room_segments()
     plain = [{k: v for k, v in s.items()} for s in segments]

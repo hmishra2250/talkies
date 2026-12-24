@@ -1383,14 +1383,18 @@ def label_only_mic(
 
 
 def label_room(
-    segments: list[dict[str, Any]], result: dict[str, Any], you: list[float] | None
+    segments: list[dict[str, Any]],
+    result: dict[str, Any],
+    you: list[float] | None,
+    voices: dict[str, Any] | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """The user's lines split between the user and people in the room with them.
 
     ``result`` is ``separate`` on the microphone; ``you`` the user's voice (from dictations).
-    The user's own lines keep no voice ("You"); others' get "room-1", "room-2"... Nothing
-    changes unless the user's voice is found on the microphone and someone else is clearly
-    heard in the user's lines.
+    The user's own lines keep no voice ("You"); others' get "room-1", "room-2"... Somebody also
+    heard on the call (``voices``), in the room with the user or over their speakers, keeps the
+    voice they have there: one person, one name. Nothing changes unless the user's voice is found
+    on the microphone and someone else is clearly heard in the user's lines.
     """
 
     unchanged = [
@@ -1428,8 +1432,17 @@ def label_room(
         return unchanged, {}
     kept = [turn for turn in turns if str(turn[2]) in room | {user}]
     labelled = assign(unchanged, kept, side="you")
+    callers: dict[str, str] = {}
+    for key in sorted(room, key=lambda key: -heard[key]):
+        alike = [
+            (similarity(found[key].get("embedding"), value.get("embedding")), other)
+            for other, value in (voices or {}).items()
+            if other.startswith("them-") and other not in callers.values()
+        ]
+        if alike and max(alike)[0] >= RECOGNISE_SIMILARITY:
+            callers[key] = max(alike)[1]
     order: dict[str, str] = {}
-    for segment in labelled:
+    for at, segment in enumerate(labelled):
         voice = segment.get("voice")
         if segment.get("speaker") != "you" or not voice:
             continue
@@ -1437,10 +1450,13 @@ def label_room(
         if number == user:
             del segment["voice"]  # the user: "You", as before
             continue
+        if number in callers:
+            labelled[at] = from_microphone(segment, callers[number])
+            continue
         if voice not in order:
             order[voice] = f"room-{len(order) + 1}"
         segment["voice"] = order[voice]
-    voices = {
+    new_voices = {
         new: {
             "name": None,
             "seconds": found[old.rsplit("-", 1)[-1]].get("seconds"),
@@ -1448,7 +1464,7 @@ def label_room(
         }
         for old, new in order.items()
     }
-    return labelled, voices
+    return labelled, new_voices
 
 
 def enroll(paths: list[Path], *, offline: bool = True, threads: int = 2) -> dict[str, Any] | None:
