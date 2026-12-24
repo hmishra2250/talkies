@@ -47,6 +47,10 @@ MOST_APART_SECONDS = 600
 # How far one side of a call may fall behind the other before that is written without it. What a
 # busy computer holds up comes within a second or two; a microphone that is stuck, never.
 STUCK_SECONDS = 10.0
+# avfoundation keeps one waiting buffer and replaces it, read or not, so a busy computer loses some
+# (mic.swift). Once this much is missing it is written as silence, there and then: what follows
+# keeps its place against the other side of a call.
+MISSING_SECONDS = 0.1
 
 
 def wav_header(sample_rate: int, channels: int, data_bytes: int | None = None) -> bytes:
@@ -253,6 +257,11 @@ class DeviceSource:
         self._stream = self._container.streams.audio[0]
         self._packets = None
         self.began: float | None = None
+        # Only avfoundation loses sound; what PulseAudio holds back comes later, all of it.
+        self._loses = macos
+        self._heard = 0.0  # seconds given out since ``began``, silence for what was lost included
+        self.lost_seconds = 0.0
+        self._frame_bytes, self._rate = 2 * channels, sample_rate
         self._resampler = av.AudioResampler(
             format="s16", layout=_layout(channels), rate=sample_rate
         )
@@ -274,10 +283,24 @@ class DeviceSource:
             return None
         out = bytearray()
         for frame in packet.decode():
+            seconds = frame.samples / frame.sample_rate
+            now = time.monotonic()
             if self.began is None:  # it has just been captured
-                self.began = time.monotonic() - frame.samples / frame.sample_rate
+                self.began = now - seconds
+            out += self._missing(now - seconds)
             out += self._convert(self._resampler.resample(frame))
+            self._heard += seconds
         return bytes(out)
+
+    def _missing(self, captured: float) -> bytes:
+        """Silence for the sound lost before what was ``captured`` just now."""
+
+        short = captured - (self.began or captured) - self._heard
+        if not self._loses or short < MISSING_SECONDS:
+            return b""
+        self._heard += short
+        self.lost_seconds += short
+        return bytes(round(short * self._rate) * self._frame_bytes)
 
     def flush(self) -> bytes:
         """What the device has already captured and the resampler still holds."""
@@ -299,6 +322,9 @@ class DeviceSource:
 
     def close(self) -> None:
         self._container.close()
+        if self.lost_seconds:
+            LOG.warning("The microphone lost %.1f s of sound, silence now", self.lost_seconds)
+            self.lost_seconds = 0.0
 
 
 class LateSource:

@@ -96,6 +96,11 @@ class Recording:
         self.path, self.channel = path, channel
         self._format: tuple[int, int, int] | None = None
         self._read = 0  # frames read by ``new``
+        # While the call's side is silent the people are heard on the microphone, if anywhere:
+        # [first, last) frames taken from it instead, the same stretches live.py labels "mic".
+        self._swapped: list[list[int]] = []
+        self._zero_from: int | None = None  # where the silence under way began
+        self._sounded = False  # the call has been heard
 
     def _header(self) -> tuple[int, int, int] | None:
         from .live import wav_data_offset
@@ -121,6 +126,11 @@ class Recording:
         usable = len(data) - len(data) % (2 * channels)
         frames = np.frombuffer(data[:usable], dtype="<i2").reshape(-1, channels)
         side = frames[:, min(self.channel, channels - 1)]
+        for begin, end in self._swapped:
+            a, b = max(0, begin - first), min(len(side), end - first)
+            if a < b:
+                side = side.copy() if side.base is not None else side
+                side[a:b] = frames[a:b, 0]
         return side.astype(np.float32) / 32768.0
 
     @property
@@ -137,8 +147,40 @@ class Recording:
 
     def new(self) -> Any:
         samples = self._frames(self._read, None)
+        if self.channel == 1 and self.channels == 2 and self._follow(samples):
+            samples = self._frames(self._read, len(samples))  # part of it from the microphone
         self._read += len(samples)
         return samples
+
+    def _follow(self, samples: Any) -> bool:
+        """Note where the call's side is silent in the next ``samples``, after it was heard, as
+        LiveTranscript._track_remote does. Whether any of them are the microphone's now."""
+
+        import numpy as np
+
+        from .live import REMOTE_ZERO_SECONDS, SILENCE_RMS
+
+        if not len(samples):
+            return False
+        zero, swapped = samples == 0, False
+        edges = [0, *(np.flatnonzero(zero[1:] != zero[:-1]) + 1), len(samples)]
+        for left, right in zip(edges, edges[1:], strict=False):
+            if not zero[left]:
+                self._zero_from = None
+                part = samples[left:right]
+                self._sounded |= float((part**2).mean()) ** 0.5 >= SILENCE_RMS
+                continue
+            if self._zero_from is None:
+                self._zero_from = self._read + left
+            begin = self._zero_from + int(REMOTE_ZERO_SECONDS * self.rate)
+            end = self._read + right
+            if self._sounded and end > begin:
+                if self._swapped and self._swapped[-1][0] == begin:
+                    self._swapped[-1][1] = end
+                else:
+                    self._swapped.append([begin, end])
+                swapped = True
+        return swapped
 
     def __len__(self) -> int:
         return self._read
@@ -274,6 +316,11 @@ class LiveSpeakers:
     ``label(segments)`` gives the live transcript's lines from the call their voices, and the
     voices: "them-1", "them-2"... numbered by their first line, and kept so for the rest of the
     meeting. ``names`` are the names the user typed during the call.
+
+    While the call's side is silent the process hears the microphone in its place (Recording),
+    and the lines from there ("mic") get voices too: a person heard on the call before keeps
+    theirs, others are "room-1", "room-2"..., and ``you``, the user's voice when it is known,
+    makes the user's lines "You" once enough of them was heard.
     """
 
     def __init__(self, path: Path, *, channel: int = 1) -> None:
@@ -293,6 +340,8 @@ class LiveSpeakers:
         self._lock = threading.Lock()
         self._turns: tuple[int, list[diarize.Turn]] = (-1, [])
         self._order: dict[int, str] = {}  # Nemotron's column -> the voice shown for it
+        self._room: dict[int, str] = {}  # the same, of those heard on the microphone alone
+        self.you: list[float] | None = None  # the user's voice, from their dictations
         self._labelled: dict[tuple[float, float, str], list[dict[str, Any]]] = {}
         self._child: subprocess.Popen[str] | None = None
         self._reader: threading.Thread | None = None
@@ -389,7 +438,8 @@ class LiveSpeakers:
         labelled: list[dict[str, Any]] = []
         for segment in segments:
             start, end = float(segment["start"]), float(segment["end"])
-            if end > until or segment.get("speaker") != "them":
+            side = segment.get("speaker")
+            if end > until or side not in {"them", "mic"}:
                 labelled.append({k: v for k, v in segment.items() if k != "voice"})
                 continue
             # A line well before the end of what was heard keeps its voice: worked out once.
@@ -397,7 +447,7 @@ class LiveSpeakers:
             pieces = self._labelled.get(key)
             if pieces is None:
                 near = [t for t in raw if t[1] >= start - 1.5 and t[0] <= end + 1.5]
-                pieces = diarize.assign([segment], near, side="them")
+                pieces = diarize.assign([segment], near, side=side)
                 if end <= until - SETTLED_SECONDS:
                     self._labelled[key] = pieces
             labelled += [dict(piece) for piece in pieces]
@@ -413,7 +463,8 @@ class LiveSpeakers:
                 if column not in self._order:
                     self._order[column] = f"them-{len(self._order) + 1}"
                 segment["voice"] = self._order[column]
-            order = dict(self._order)
+            labelled = self._only_mic(labelled)
+            order = self._order | self._room
         voices: dict[str, Any] = {}
         for column, key in order.items():
             voices[key] = {
@@ -428,6 +479,40 @@ class LiveSpeakers:
             if key in voices and not voices[key]["name"]:
                 voices[key].update(fields)
         return labelled, voices
+
+    def _only_mic(self, labelled: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """The lines heard on the microphone alone given to who said them, as after the meeting
+        (``diarize.label_only_mic``). One voice alone, not known to be the user's, stays "Mic"."""
+
+        columns = [
+            int(str(line["voice"]).rsplit("-", 1)[-1])
+            if line.get("speaker") == "mic" and line.get("voice")
+            else None
+            for line in labelled
+        ]
+        heard = list(dict.fromkeys(column for column in columns if column is not None))
+        user = None
+        if self.you and heard:
+            alike = {c: diarize.similarity(self.prints.get(c), self.you) for c in heard}
+            best = max(alike, key=alike.__getitem__)
+            user = best if alike[best] >= diarize.YOU_SIMILARITY else None
+        for column in heard:
+            if column == user or column in self._order:
+                self._room.pop(column, None)
+            elif column not in self._room and (len(heard) > 1 or user is not None):
+                number = max((int(v.rsplit("-", 1)[-1]) for v in self._room.values()), default=0)
+                self._room[column] = f"room-{number + 1}"
+        out = []
+        for line, column in zip(labelled, columns, strict=True):
+            if column is None:
+                out.append(line)
+            elif column == user:
+                out.append(diarize.from_microphone(line, None))
+            elif voice := self._order.get(column) or self._room.get(column):
+                out.append(diarize.from_microphone(line, voice))
+            else:
+                out.append({k: v for k, v in line.items() if k != "voice"})
+        return out
 
     def _recognise(self, voices: dict[str, Any], known: dict[str, dict[str, Any]]) -> None:
         """Names remembered voices give the voices heard long enough, as after a meeting
@@ -469,7 +554,7 @@ class LiveSpeakers:
         no such voice yet, or the meeting is already being saved."""
 
         with self._lock:
-            if self.sealed or voice not in self._order.values():
+            if self.sealed or voice not in {*self._order.values(), *self._room.values()}:
                 return False
             name = " ".join(str(name or "").split())[:60]
             if name:

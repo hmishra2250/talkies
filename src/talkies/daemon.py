@@ -810,6 +810,9 @@ def watch_field(
 
 CALL_LOST = "Not hearing the call"
 ONLY_MIC = "Only mic audio"
+# A call that works is never wholly silent this long: in seven recorded ones the longest stretch of
+# exact silence was 15 s, and in one whose sound was lost 87 s and 11 minutes.
+CALL_SILENT_SECONDS = 30.0
 _MIC_HINT = (
     "Talkies hears nothing. Check the input device in System Settings › Sound, and that the "
     "microphone isn’t muted."
@@ -2295,6 +2298,12 @@ class TalkiesService:
                 LOG.exception("Couldn't read the voices remembered")
         speakers = live_speakers.LiveSpeakers(recording.path)
         try:
+            # Only as remembered: learning it from dictations takes a while (_your_voice).
+            if samples := self.store.voice_samples("you"):
+                speakers.you = next(iter(diarize.profiles(samples).values()))["embedding"]
+        except Exception:  # noqa: BLE001 - the user's lines are a voice like the others
+            LOG.exception("Couldn't read the user's voice")
+        try:
             speakers.start()
         except Exception as exc:  # noqa: BLE001 - its voices are told apart after the meeting
             LOG.warning("Couldn't tell the call's voices apart live: %s", exc)
@@ -3495,8 +3504,19 @@ class TalkiesService:
                         f"{problem} Stop the meeting and record it again to hear both sides.",
                         urgency="critical",
                     )
-            elif silent and warning is None:
-                warning = ONLY_MIC
+            elif silent:
+                warning = warning or ONLY_MIC
+                quiet = active.live.remote_silent_seconds() if active.live else 0.0
+                if quiet >= CALL_SILENT_SECONDS and not active.call_silent_noticed:
+                    active.call_silent_noticed = True
+                    app = active.app_name or "the call app"
+                    notify(
+                        "No sound from the call",
+                        f"Talkies hears only your microphone. If others are talking, check the "
+                        f"speaker volume in {app} itself: at zero there, nothing reaches Talkies. "
+                        "Your Mac’s own volume doesn’t matter.",
+                        urgency="critical",
+                    )
         if active.mode == "dictation" and limit > 0 and elapsed >= limit - LIMIT_WARNING_SECONDS:
             warning = f"Stopping in {max(1, round(limit - elapsed))} s"
         if warning == MIC_SILENT and not active.silent_noticed:
@@ -6103,7 +6123,12 @@ class TalkiesService:
             you = None if self._from_file(transcript_id) else self._your_voice()
             # One process, the call first: two at once each loaded the models and fought
             # over the cores (see diarize.run_channels).
-            channels = (1, 0) if you is not None else (1,)
+            # Not so for what was heard on the microphone alone, the call silent: there it can be
+            # anybody, and nobody is called "You" without the user's voice (label_only_mic).
+            row = self.store.get(transcript_id) or {}
+            lines = json.loads(str(row.get("metadata_json") or "{}")).get("segments") or []
+            only_mic = any("mic" in (s.get("speaker"), s.get("heard")) for s in lines)
+            channels = (1, 0) if you is not None or only_mic else (1,)
             shown = [0.0]
 
             def progress(channel: int, done: float) -> None:
@@ -6178,11 +6203,15 @@ class TalkiesService:
         metadata = json.loads(str(row.get("metadata_json") or "{}"))
         previous = metadata.get("voices") or {}
         before = files.with_side(metadata)
-        segments, voices = diarize.label(before, result)
+        segments, voices = diarize.label(
+            before if room is None else diarize.as_heard(before), result
+        )
         kept_room: dict[str, Any] = {}
         if room is not None:
             segments, room_voices = diarize.label_room(segments, room, you)
             voices.update(room_voices)
+            segments, mic_voices = diarize.label_only_mic(segments, room, you, voices)
+            voices.update(mic_voices)
         else:
             # No pass on the microphone this time (it failed, or the user's voice is unknown):
             # its lines keep the room voices found before, and so do their names.

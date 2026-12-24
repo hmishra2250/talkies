@@ -1245,9 +1245,9 @@ def assign(
                 for a, b in zip(words, ends, strict=True)
             ]
             if 0 in labels:
-                # A tie is positive evidence of ambiguity. Even one contested
-                # word must survive the usual smoothing of short runs.
-                pieces = split_segment(item, labels, smooth=False)
+                # A tie is positive evidence of ambiguity: a stretch of it stays without a
+                # voice. A word or two goes with the line it is in.
+                pieces = split_segment(item, [label or None for label in labels], smooth=False)
             elif len({label for label in labels if label}) > 1:
                 pieces = [(piece, label or whole) for piece, label in split_segment(item, labels)]
         for piece, voice in pieces:
@@ -1286,6 +1286,99 @@ def label(
         if segment.get("voice") in order:
             segment["voice"] = order[segment["voice"]]
     return labelled, voices
+
+
+# A line heard on the microphone while the call's side was silent: anybody's, on either side of the
+# call. Once a voice is found for it, it is the user's or a voice's line like any other, and this
+# remembers where it came from, for the next time the voices are told apart.
+ONLY_MIC = {"heard": "mic"}
+
+
+def as_heard(segments: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Lines given a voice from the microphone alone as they were before: nobody's yet."""
+
+    return [
+        {k: v for k, v in s.items() if k not in {"voice", "heard"}} | {"speaker": "mic"}
+        if s.get("heard") == "mic"
+        else s
+        for s in segments
+    ]
+
+
+def from_microphone(segment: dict[str, Any], voice: str | None) -> dict[str, Any]:
+    """A line heard on the microphone alone, said by ``voice``, or by the user (None)."""
+
+    line = {k: v for k, v in segment.items() if k != "voice"} | ONLY_MIC
+    if voice is None:
+        return line | {"speaker": "you"}
+    return line | {"speaker": "them" if voice.startswith("them-") else "you", "voice": voice}
+
+
+def label_only_mic(
+    segments: list[dict[str, Any]],
+    result: dict[str, Any],
+    you: list[float] | None,
+    voices: dict[str, Any],
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """The lines heard on the microphone alone ("mic") given to who said them.
+
+    ``result`` is ``separate`` on the microphone, ``you`` the user's voice when it is known,
+    ``voices`` those already found in this meeting: a person heard on the call before it went
+    silent keeps their voice, and so does one in the room. Others become "room-2", "room-3"...
+    With one voice and nothing to say whose it is, the lines stay as they are.
+    """
+
+    found = result.get("voices") or {}
+    turns = result.get("turns") or []
+    if not found or not any(s.get("speaker") == "mic" for s in segments):
+        return segments, {}
+    placed = [
+        (piece, str(piece.get("voice") or "").removeprefix("mic-"))
+        for segment in segments
+        for piece in (
+            assign([segment], turns, side="mic") if segment.get("speaker") == "mic" else [segment]
+        )
+    ]
+    # In the order they first speak, each once.
+    heard = dict.fromkeys(key for piece, key in placed if piece.get("speaker") == "mic" and key)
+    prints = {key: (found.get(key) or {}).get("embedding") for key in heard}
+    likeness = {key: similarity(print_, you) if you else 0.0 for key, print_ in prints.items()}
+    user = max(likeness, key=likeness.__getitem__, default="")
+    if not user or likeness[user] < YOU_SIMILARITY:
+        user = ""
+        if len(heard) < 2:
+            return segments, {}
+    names: dict[str, str | None] = {}
+    new: dict[str, Any] = {}
+    taken = [int(key.rsplit("-", 1)[-1]) for key in voices if key.startswith("room-")]
+    for key in heard:
+        if key == user:
+            names[key] = None
+            continue
+        alike = [
+            (similarity(prints[key], value.get("embedding")), other)
+            for other, value in voices.items()
+            if other not in names.values()
+        ]
+        if alike and max(alike)[0] >= RECOGNISE_SIMILARITY:
+            names[key] = max(alike)[1]
+            continue
+        taken.append(max(taken, default=0) + 1)
+        names[key] = f"room-{taken[-1]}"
+        new[f"room-{taken[-1]}"] = {
+            "name": None,
+            "seconds": (found.get(key) or {}).get("seconds"),
+            "embedding": prints[key],
+        }
+    out = []
+    for piece, key in placed:
+        if piece.get("speaker") != "mic":
+            out.append(piece)
+        elif key in names:
+            out.append(from_microphone(piece, names[key]))
+        else:
+            out.append({k: v for k, v in piece.items() if k != "voice"})
+    return out, new
 
 
 def label_room(

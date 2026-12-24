@@ -87,20 +87,24 @@ def available(*, retry: bool = False) -> Path | None:
 
 
 def ready() -> Path | None:
-    """The helper if it is there, up to date and has been launched before, so that it starts at
-    once; nothing is built or launched here."""
+    """The helper if it is there and up to date; nothing is built or launched here.
+
+    Also one this process hasn't launched yet, as after an update that builds it again while
+    Talkies runs. Its first launch can take a moment, which a recording waits for on a thread of
+    its own (LateSource). PyAV in its place lost a fifth of the microphone for a whole call.
+    """
 
     from .macos_bundle import bundled_helper
 
     if (bundled := bundled_helper(HELPER_NAME)) is not None:
-        return bundled if systap.launched(bundled) else None
+        return bundled
     path = data_dir() / "bin" / HELPER_NAME
     try:
         built_from = path.with_suffix(".sha256").read_text().strip()
         current = path.exists() and built_from == hashlib.sha256(_source()).hexdigest()
     except OSError:
         return None
-    return path if current and systap.launched(path) else None
+    return path if current else None
 
 
 @dataclass(slots=True)
