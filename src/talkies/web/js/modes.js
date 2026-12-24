@@ -43,14 +43,16 @@ function modesPage() {
   const defaults = view.modes.map((m) => `<option value="${esc(m.name)}"${m.name === view.default ? " selected" : ""}>${esc(m.name)}</option>`).join("");
   const [label, detail] = OPTIONS.default_mode;
   return `<div class="modes">
-    <div class="head"><p class="lead">${esc(view.order)}</p><span class="acts"><button type="button" class="btn pri" data-action="mode-new">New mode</button></span></div>
+    <div class="head"><p class="lead">A mode is how your words are written: tidied, word for word, or polished. One is enough for most people, and Everyday is it.</p><span class="acts"><button type="button" class="btn pri" data-action="mode-new">New mode</button></span></div>
     <div class="grp" style="margin-top:16px">
       <div class="fr"><span><b>${esc(label)}</b><span class="s">${esc(detail)}</span></span><select class="pop" data-input="mode-default" aria-label="${esc(label)}">${defaults}</select></div>
     </div>
     <div class="sh"><h2>Your modes</h2></div>
     <div class="cols-2 mode-cards">${view.modes.map((mode) => modeCard(mode, view)).join("")}</div>
+    <details class="more-on"><summary>Which mode is used, and other ways to choose one</summary>
+    <p class="note">${esc(view.order)} ${modeKeysNote()}</p>
     <p class="note">A mode can have cue words too: a short list to speak through. ${esc(view.with_a_transform)}</p>
-    <p class="note">${modeKeysNote()} In a terminal, <code>talkies mode</code> lists these and <code>talkies mode Exact</code> picks one for the next dictation.</p></div>`;
+    <p class="note">In a terminal, <code>talkies mode</code> lists these and <code>talkies mode Exact</code> picks one for the next dictation.</p></details></div>`;
 }
 
 function modeKeysNote() {

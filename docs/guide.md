@@ -161,6 +161,18 @@ or, with a model that writes your notes, to ask your meetings.
 Esc, the same keys or a click elsewhere close it. **Settings, Keys** has another letter for it, or
 none. While it has one, the panel is kept ready, which takes about 40 MB of memory.
 
+### Help, when nothing appears
+
+**Help** (⌘K and "help", "not working" or "nothing appears"; also in Settings, General and, on a
+Mac, in the Help menu) looks for what is wrong instead of listing what might be. It goes through
+what a dictation needs, in order: the speech model, what macOS or your desktop allows, the talk
+key, pasting, the microphone, and what became of your last dictation. The first thing that is
+missing is its headline, with the one button that mends it. If nothing is missing it says so.
+
+Below are the questions people ask first, each with a short answer and the button that takes you
+there: how to dictate, stop, put a word right, teach it a name, find words that went astray, what
+leaves this computer. ⌘K finds them in your own words, such as "mistake" or "teach".
+
 ### By keyboard, and with bigger text
 
 ⌘K (Ctrl+K on Ubuntu) opens one field over any page. Type what you want to do, a setting's name, or

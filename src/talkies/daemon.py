@@ -8746,6 +8746,14 @@ class TalkiesService:
             granted["input_monitoring"] = True
         return granted
 
+    def _deaf_reason(self, subject: str) -> str:
+        """Why no key is heard. Allowed already, it isn't the permission: asking for it again, for
+        a "python3.12" somewhere, sent people to System Settings to find it switched on."""
+
+        if self._permissions().get("input_monitoring"):
+            return "Talkies isn’t listening to the keys right now. Restart it from its Help page."
+        return f"Allow Input Monitoring for {subject} in System Settings, Privacy & Security."
+
     def hotkey_info(self) -> dict[str, Any]:
         listener = self.hotkeys
         recommendation = listener.recommendation() if listener else None
@@ -8769,7 +8777,7 @@ class TalkiesService:
                 "recommendation_reason": (
                     _mac_hotkey_reason(self.config.behavior.hold_key)
                     if running
-                    else error or f"Allow Input Monitoring for {_permission_subject()}."
+                    else error or self._deaf_reason(_permission_subject())
                 ),
             }
         info = {

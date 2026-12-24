@@ -412,7 +412,7 @@ def test_a_narrow_window_keeps_the_place_and_the_keys_in_its_list(tmp_path: Path
         + """
 H.narrow = true;
 updateHistory();
-// The page the tests have finds one element at a time, by its data: the rows and the pane are these.
+// The page the tests have finds one element at a time, by its data: the rows and the pane are:
 const drawnRow = (id) => {
   const one = row(id);
   one.closest = (what) => (what.startsWith("[data-action") ? one : null);

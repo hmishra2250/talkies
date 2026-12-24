@@ -184,6 +184,7 @@ function commandRow(command, by = "") {
     detail: command.detail?.() || (command.setting ? `${pageLabel("settings")}, ${command.group}` : by),
     keys: command.caps || commandCaps(command),
     tone: command.tone,
+    sweeps: command.sweeps,
     choices: command.choices,
     ask: command.ask,
     run: () => {
@@ -230,7 +231,7 @@ function rowsNow(typed) {
   if (!typed) return [...rowsHere(), ...placeRows(4)];
   const all = [];
   const add = (row, fit, kind, id) => all.push({ row, fit, kind, used: howUsed(id), order: all.length });
-  for (const command of COMMANDS) {
+  for (const command of [...COMMANDS, ...helpCommands()]) {
     if (command.hidden || !can(command)) continue;
     const fit = fitsName(typed, { name: commandName(command), also: command.also });
     // "Copy" by itself doesn't say what, once it isn't under "This dictation".
@@ -254,7 +255,10 @@ function rowsNow(typed) {
     const fit = fitsName(typed, setting);
     if (fit) add(commandRow(setting), fit, 2, setting.id);
   }
-  all.sort((a, b) => a.fit.tier - b.fit.tier || b.used - a.used || a.kind - b.kind || a.fit.at - b.fit.at || a.order - b.order);
+  // Return takes the first: it is no place for what throws things away, unless it is asked for by
+  // how it begins ("dictate" is not "Discard everything I dictated today").
+  const last = (one) => Number(Boolean(one.row.sweeps) && !foldName(one.row.name).startsWith(foldName(typed).split(" ")[0]));
+  all.sort((a, b) => last(a) - last(b) || a.fit.tier - b.fit.tier || b.used - a.used || a.kind - b.kind || a.fit.at - b.fit.at || a.order - b.order);
   // What is only nearly it, or only spoken of, is for when nothing is called that.
   const named = all.filter((one) => one.fit.tier <= OTHER_NAME);
   const close = all.filter((one) => one.fit.tier === NEARLY);

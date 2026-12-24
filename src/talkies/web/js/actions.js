@@ -47,6 +47,10 @@ function goBack() {
     go(S.backTo || "settings");
     return true;
   }
+  if (S.page === "help") {
+    go(S.backTo || "home");
+    return true;
+  }
   if (S.page === "things") {
     go("settings");
     return true;

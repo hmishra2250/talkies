@@ -40,6 +40,8 @@ function mountPage() {
     mountYear();
   } else if (S.page === "things") {
     mountThings();
+  } else if (S.page === "help") {
+    mountHelp();
   } else {
     nodes.page.innerHTML = "";
   }
@@ -58,6 +60,7 @@ function updatePage() {
   else if (page === "year") updateYear();
   else if (page === "history" || page === "notes" || page === "meeting") updateHistory();
   else if (page === "things") updateThings();
+  else if (page === "help") updateHelp();
   else if (page === "dictionary") updateDictionary();
   else if (page === "shortcuts") updateShortcuts();
   else if (page === "meetings") updateMeetings();
@@ -226,8 +229,10 @@ function talkBig() {
       : `<h2 class="big">Press ${bigCaps(["Ctrl", "Super", "Space"])} and talk</h2><p class="lead">Click where the words should go first. Press it again to stop, and they are written there.</p>${putRight()}`;
   }
   const handsFree = mac() ? "To talk without holding it, add space." : "To talk without holding it, press it twice.";
-  return `<h2 class="big">Hold ${talkCaps()} and talk</h2><p class="lead">Click where the words should go first. Let go when you have finished, and they are written there. ${handsFree}</p>${putRight()}`;
+  return `<h2 class="big">Hold ${talkCaps()} and talk</h2><p class="lead">Click where the words should go first. Let go when you have finished, and they are written there. ${handsFree}</p>${putRight() || HELP_LINE}`;
 }
+
+const HELP_LINE = '<p class="lead"><button type="button" class="link" data-page-link="help">Nothing appears when you talk?</button></p>';
 
 function bigCaps(labels) {
   return `<span class="cap-run">${labels.map((label) => `<kbd class="cap">${esc(label)}</kbd>`).join("")}</span>`;

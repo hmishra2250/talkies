@@ -7,6 +7,7 @@
 // Other words people use for a row, by its name (data-row).
 const SETTING_WORDS = {
   setup: "onboarding welcome start over first run wizard",
+  help: "how do i broken not working nothing appears support question problem",
   text_size: "bigger larger font letters zoom magnify small big read see eyes enlarge",
   background: "theme dark light mode appearance colour color look gradient transparency",
   typing_wpm: "words per minute time saved insights",

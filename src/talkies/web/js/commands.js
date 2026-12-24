@@ -3,6 +3,7 @@
 /* Everything Talkies can be told to do from its window: one table, which the palette (⌘K), the
    window's keys, the sheet of keyboard shortcuts (?) and the shells' menus all read.
 
+   sweeps   it does away with much at once: never what Return takes, unless typed by its name
    name     what it does, or a function that says it as things stand
    also     other names people have for it
    icon     from IC
@@ -213,7 +214,7 @@ const COMMANDS = [
   { id: "folder", group: CHANGE, name: "New folder", also: ["project", "make a folder", "create"], icon: "folder", when: () => !S.offline, ask: newFolderAsk([]) },
   { id: "pill", group: CHANGE, name: "Put the pill back in its place", also: ["reset the pill", "overlay position"], icon: "again", rare: true, when: () => !S.offline, run: () => press("pill-reset") },
 
-  { id: "discard-today", group: CHANGE, name: "Discard everything I dictated today", also: ["delete today", "delete everything", "clear history", "erase", "remove"], icon: "bin", tone: "del", rare: true, when: () => !S.offline, detail: () => "Can be restored", run: () => discardToday() },
+  { id: "discard-today", group: CHANGE, name: "Discard everything I dictated today", also: ["delete today", "delete everything", "clear history", "erase", "remove"], icon: "bin", tone: "del", rare: true, sweeps: true, when: () => !S.offline, detail: () => "Can be restored", run: () => discardToday() },
   { id: "show-discarded", group: FIND, name: "Show what I discarded", also: ["trash", "bin", "deleted", "delete everything", "empty the trash", "restore"], icon: "bin", rare: true, when: () => !S.offline, run: () => { if (S.page !== "history") { go("history"); useList("history"); } return setHistFilter(DISCARDED); } },
 
   // The day page's update.
@@ -226,13 +227,13 @@ const COMMANDS = [
   { id: "import", group: ABOUT_APP, name: "Move from another app", also: ["import", "wispr flow", "superwhisper", "macwhisper"], icon: "save", rare: true, when: () => !S.offline, run: () => press("move-open") },
   { id: "bigger", group: ABOUT_APP, name: "Bigger text", also: ["text size", "font", "zoom in", "larger letters"], icon: "lines", rare: true, when: () => nativeShell, run: () => nativePost({ size: 1 }) },
   { id: "smaller", group: ABOUT_APP, name: "Smaller text", also: ["text size", "font", "zoom out"], icon: "lines", rare: true, when: () => nativeShell, run: () => nativePost({ size: -1 }) },
-  { id: "keys", group: ABOUT_APP, name: "Show keyboard shortcuts", also: ["keys", "help", "hotkeys", "cheat sheet"], icon: "kbd", keys: ["?", "mod+/"], rare: true, here: () => S.page === "shortcuts", run: () => openKeySheet() },
+  { id: "keys", group: ABOUT_APP, name: "Show keyboard shortcuts", also: ["keys", "hotkeys", "cheat sheet"], icon: "kbd", keys: ["?", "mod+/"], rare: true, here: () => S.page === "shortcuts", run: () => openKeySheet() },
 ];
 
 // Each page is a command too: the sidebar's, in its order, with ⌘1 to ⌘8, then the others.
 const PAGE_ALSO = {
   home: ["start", "today"], history: ["dictations", "transcripts", "past"], insights: ["stats", "statistics", "numbers", "words per minute"],
-  dictionary: ["vocabulary", "words", "snippets", "replacements"], notes: ["memos"], meetings: ["calls", "ask"], modes: ["exact", "polished"],
+  dictionary: ["vocabulary", "words", "names", "spelling", "snippets", "replacements"], notes: ["memos"], meetings: ["calls", "ask"], modes: ["exact", "polished"],
   shortcuts: ["talk key", "hotkeys"], settings: ["preferences", "options"], todos: ["tasks", "action items"], left: ["sent", "cloud", "privacy", "network"],
   day: ["yesterday", "stand-up", "standup", "what did I do", "week"], year: ["2026", "wrapped", "review", "picture"],
   things: ["export", "backup", "back up", "import", "disk space", "storage", "move to another computer"],
@@ -248,10 +249,11 @@ function pageCommands() {
     page("year", "chart", []),
     page("left", "out", []),
     page("things", "folder", []),
+    page("help", "ask", []),
   ];
 }
 
-const allCommands = () => [...COMMANDS, ...pageCommands()];
+const allCommands = () => [...COMMANDS, ...pageCommands(), ...helpCommands()];
 const can = (command) => !command.when || Boolean(command.when());
 const commandName = (command) => (typeof command.name === "function" ? command.name() : command.name);
 

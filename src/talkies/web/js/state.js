@@ -205,7 +205,7 @@ function route() {
   // An item opened from another page (Home's Recent, a meeting) opens as its own page when the
   // window is narrow; Back returns to where it was opened.
   S.reading = Boolean(S.arriving) && onList() && narrow();
-  S.backTo = S.reading ? S.arriving : S.page === "left" ? (from === "home" ? "home" : "settings") : "";
+  S.backTo = S.reading ? S.arriving : S.page === "left" ? (from === "home" ? "home" : "settings") : S.page === "help" ? (NAV.some((n) => n[0] === from) ? from : "home") : "";
   S.arriving = "";
   if (S.page !== "home") {
     leaveSetup();
@@ -260,6 +260,10 @@ async function poll() {
   }
   if (S.page === "left") await pollTrips();
   if (S.page === "home") await pollHome();
+  if (S.page === "help") {
+    await loadHelp();
+    if (S.page === "help") updateHelp();
+  }
 }
 
 async function load(page, { fresh = false } = {}) {
@@ -283,6 +287,8 @@ async function load(page, { fresh = false } = {}) {
       await Promise.all([loadTrips(), S.settings ? null : loadSettings()]);
     } else if (page === "things") {
       await Promise.all([loadThings(), S.settings ? null : loadSettings()]);
+    } else if (page === "help") {
+      await loadHelp();
     } else if (page === "todos") {
       await Promise.all([loadTodos(), S.recall ? null : loadRecall()]); // what was decided, below them
     } else if (page === "day") {

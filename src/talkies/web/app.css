@@ -2645,3 +2645,34 @@ html[data-skin] .nsh .seg button.cant { font-weight: 400; color: var(--ink3); }
 .mode-cues { display: flex; gap: 8px; align-items: center; }
 .mode-cues .field { flex: 1; min-width: 0; }
 .mode-cues .pop { flex: none; }
+
+
+/* ---------- Help (help.js) ---------- */
+
+.help-top { margin-bottom: 28px; }
+.checks { margin: 0 0 28px; padding: 0; list-style: none; }
+.help-top .acts { margin-top: 18px; }
+.hc > span:first-child > b { display: grid; grid-template-columns: 20px minmax(0, 1fr); align-items: center; column-gap: 10px; }
+.hc svg { width: 15px; height: 15px; color: var(--ok); }
+.hc .lost-dot { margin-left: 4px; }
+.hc .s { padding-left: 30px; }
+.hc .acts svg { color: inherit; }
+/* Rounded with the card at its ends only. */
+.grp.asked { overflow: hidden; }
+.qa + .qa { box-shadow: inset 0 1px 0 var(--hair); }
+.qa-a .keys { vertical-align: baseline; }
+.qa-q { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 44px; padding: 10px 16px; border: 0; background: none; color: var(--ink1); font: inherit; text-align: left; }
+.qa-q:hover { background: var(--hover); }
+.qa-q:focus-visible { outline: 2px solid var(--accInk); outline-offset: -3px; }
+.qa-q svg { flex: none; width: 12px; height: 12px; color: var(--ink2); transition: transform 0.16s ease; }
+.qa-q[aria-expanded="true"] { font-weight: 600; }
+.qa-q[aria-expanded="true"] svg { transform: rotate(180deg); }
+.qa-a { padding: 4px 16px 16px; max-width: 68ch; }
+.qa-a p { margin: 0 0 10px; line-height: 1.55; color: var(--ink2); }
+.qa-a .acts { margin-top: 12px; }
+@media (prefers-reduced-motion: reduce) { .qa-q svg { transition: none; } }
+
+/* What few people need to know, under what everybody does. */
+.more-on { margin-top: 20px; }
+.more-on > summary { width: fit-content; border-radius: 6px; font-size: 13px; color: var(--accInk); font-weight: var(--ui-strong); cursor: default; }
+.more-on > summary:focus-visible { outline: 2px solid var(--accInk); outline-offset: 3px; }

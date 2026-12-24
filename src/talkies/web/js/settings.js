@@ -57,7 +57,7 @@ function openPane(id) {
 /* What is in each pane. A switch says which group it belongs to itself (SWITCHES). */
 const PANE_GROUPS = {
   general: (c) => [
-    ["", [setupRow(), textSizeRow(), backgroundRow(c.settings), ...c.opt("your_name", "typing_wpm")]],
+    ["", [helpRow(), setupRow(), textSizeRow(), backgroundRow(c.settings), ...c.opt("your_name", "typing_wpm")]],
     S.update || "check_for_updates" in c.switches ? updatesGroup(c.switches) : null,
   ],
   speech: (c) => [
@@ -184,6 +184,10 @@ const toggle = (action, key, label, on) =>
   `<button type="button" class="sw" role="switch" aria-checked="${on}" data-action="${action}" data-key="${key}" aria-label="${esc(label)}"><span></span></button>`;
 
 /* ---------- rows of no group of their own ---------- */
+
+function helpRow() {
+  return settingRow("help", "Help", "Looks for what is wrong when nothing appears, and answers what people ask first", '<button type="button" class="btn" data-page-link="help">Open</button>');
+}
 
 function setupRow() {
   return settingRow(

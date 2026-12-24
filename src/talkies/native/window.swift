@@ -1404,6 +1404,7 @@ struct TalkiesWindowApp: App {
                 }
             }
             CommandGroup(replacing: .help) {
+                Button("Talkies Help") { bridge.command("help") }
                 Button("Keyboard Shortcuts") { bridge.command("keys") }
                     .keyboardShortcut("/")
             }
