@@ -2295,6 +2295,12 @@ while transcribing. The menu begins with what goes on:
 - **Next: Design review in 11 min**, with **Join and Record** when the event has a call link, if
   **Settings › Connections › Names meetings from your calendar** is on.
 
+The menu shows how things are as it opens, and goes with them while it is open. An item does what it
+said when you saw it, or nothing: **Stop and Save**, clicked just after the recording has ended,
+never starts or stops another. While something is recorded the menu says so, also when the
+recording before it is still being transcribed. **Last Error** goes after a minute, or once you
+record again.
+
 A private one never shows its words. When others see your screen, turn on **Settings → Privacy →
 Hides my words in the menu**: it then says how many words each has.
 
@@ -2306,7 +2312,14 @@ window that floats over the call, where macOS allows it over a full-screen Zoom;
 the meeting so far or its last 5 minutes, and each line and answer has its own; checked while
 it is open, and opened by itself as a meeting starts when Settings, Meetings says so), the
 permission status, **Check for Updates…**, **Open at Login**, and **Quit Talkies**, which also stops the background
-service. `talkies dashboard` opens the same window from a terminal.
+service and closes the window. `talkies dashboard` opens the same window from a terminal.
+
+**Quit Talkies** asks first when it would cut something short, such as a recording, words still
+being transcribed or a meeting's notes being written, and says what. The sound of a recording is
+kept either way: after the next start, **Try again** in History transcribes it. A window that holds
+changes you haven't saved doesn't close, and then Talkies stays open too and shows it to you. The
+same goes for the Linux top bar, which asks with GTK (`gir1.2-gtk-4.0` or `gir1.2-gtk-3.0`); without
+it, Talkies quits without asking.
 
 ### Meetings on macOS
 
