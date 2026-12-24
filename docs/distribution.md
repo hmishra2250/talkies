@@ -153,7 +153,8 @@ macOS or later.
    - **Input Monitoring**: for hearing the hold key.
 
    The menu shows which permissions are missing and opens the right pane in System Settings.
-   Accessibility and Input Monitoring take effect a couple of seconds after they are allowed.
+   Accessibility and Input Monitoring take effect a few seconds after they are allowed: Talkies
+   starts again by itself if macOS needs that, and its window says so.
 5. **The speech model.** It is not in the app. The first time, Talkies' Home page shows
    **Download the speech model** with its size (Parakeet v3 on Apple Silicon, about 2.5 GB) and a
    Download button, and the menu bar has **Download Speech Model…**. The download shows its

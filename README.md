@@ -207,8 +207,9 @@ menu bar and the Talkies window opens. It needs the Xcode Command Line Tools
 
 macOS asks for three permissions, each naming **Talkies**: **Input Monitoring** (hearing the hold
 key), **Accessibility** (pasting, and keeping fn and Esc to Talkies while you dictate) and
-**Microphone** (on your first recording). The talk key works a couple of seconds after you allow
-the first two; if it doesn't, run `talkies restart`. Details: [macOS guide](docs/guide.md#macos).
+**Microphone** (on your first recording). The talk key works a few seconds after you allow the first
+two: Talkies starts again by itself, and its window says so. After an update, a switch can look on
+and no longer count: turn it off and on again. Details: [macOS guide](docs/guide.md#macos).
 
 ### Linux (Ubuntu 24.04 or Debian 13 and newer, GNOME)
 
