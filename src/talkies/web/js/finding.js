@@ -429,7 +429,7 @@ function pageKeys() {
       ["Add one", flat("N")],
       ["Set the day it is due", flat("D")],
       ["Hear where it was said", flat("P")],
-      ["Remove one you added", caps(["BackSpace"])],
+      ["Remove one you added", flat(mac() ? "⌫" : "Backspace")],
       ["Copy the list", flat("C")],
     ],
     day: [["The day before, the day after", flat("←", "→")], ["Copy as an update", flat("C")]],

@@ -133,3 +133,31 @@ return { buttons, form, sent, closed: !lines().includes("line-todo") };
         "text": "Show Ines the screens", "meeting_id": 7, "start": 8, "end": 10,
     }  # fmt: skip
     assert result["closed"]
+
+
+def test_copying_says_what_it_leaves_out_of_a_private_meeting(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        OWN
+        + """
+own = [{ own: 1, text: "Ring Bo", say: "Ring Bo", whose: "you", group: "you", done: false,
+         older: false, meeting_id: 0, title: "", created_at: new Date().toISOString() },
+       { own: 2, text: "Find them", say: "Find them", whose: "you", group: "you", done: false,
+         older: false, meeting_id: 7, title: "Kickoff", private: true,
+         created_at: new Date().toISOString() }];
+H.routes["/api/todos/copy"] = () => ({ ok: true, copied: 1 });
+go("todos");
+await H.advance(0);
+const press = async () => {
+  todoListKey({ key: "c", target: nodes.page });
+  await H.advance(0);
+  return nodes.toast.textContent;
+};
+const one = await press();
+own = own.slice(0, 1);
+await loadTodos();
+return { one, none: await press() };
+""",
+    )
+    assert "1 to-do copied, without the one from a private meeting." in result["one"]
+    assert "1 to-do copied." in result["none"] and "private" not in result["none"]

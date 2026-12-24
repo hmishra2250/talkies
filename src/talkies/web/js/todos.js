@@ -148,7 +148,9 @@ function foldTodos(group) {
 async function copyTodos() {
   try {
     const { copied } = await sendJson("/api/todos/copy", "POST", { done: S.todos.done });
-    showToast(`${fmt(copied)} ${plural(copied, "to-do")} copied. Paste anywhere with ${mac() ? "⌘V" : "Ctrl+V"}.`);
+    const kept = (S.todos.items || []).filter((item) => item.private && Boolean(item.done) === S.todos.done).length;
+    const without = kept ? `, without the ${kept === 1 ? "one" : fmt(kept)} from a private meeting` : "";
+    showToast(`${fmt(copied)} ${plural(copied, "to-do")} copied${without}. Paste anywhere with ${mac() ? "⌘V" : "Ctrl+V"}.`);
   } catch (error) {
     showToast(error.message, "error");
   }
