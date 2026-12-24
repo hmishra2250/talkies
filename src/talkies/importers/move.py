@@ -185,12 +185,21 @@ def _read(app: App, folder: Path | None, config: Any, store: Any) -> _Plan:
         known = store.imported_ids(app.key) | _added_ids(entry)
         counted = dict.fromkeys(PAST.values(), 0)
         seen: set[str] = set()
+        # They come with the days they were said on: ones Talkies would delete within the hour, as
+        # old as they are, aren't brought in to begin with.
+        days = int(getattr(config.behavior, "dictation_text_retention_days", 0) or 0)
+        oldest = datetime.now().astimezone() - timedelta(days=days) if days else None
         for item in app.history(place, plan.left):
             if item.id in seen:
                 continue
             seen.add(item.id)
             if item.id in known:
                 counted[item.mode] += 1
+            elif oldest and item.mode == "dictation" and item.created_at.astimezone() < oldest:
+                plan.left.count(
+                    "dictation older than Talkies keeps them",
+                    "dictations older than Talkies keeps them",
+                )
             elif len(plan.items) >= MAX_HISTORY:
                 plan.left.count("more transcript", "more transcripts")
             else:

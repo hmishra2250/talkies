@@ -970,3 +970,17 @@ def test_dictionary_files_of_other_shapes(name, content, words, replacements, tm
 def test_a_file_that_is_no_dictionary_says_so(name, content, tmp_path: Path) -> None:
     with pytest.raises(ImportProblem):
         read_file(tmp_path, name, content)
+
+
+def test_dictations_older_than_talkies_keeps_them_are_not_brought_in(
+    store: TranscriptStore, tmp_path: Path
+) -> None:
+    """They come with their own dates: brought in, they were gone within the hour."""
+
+    root, _open = folder_of(tmp_path, "wispr")
+    config = Config()
+    assert counts(importers.preview("wispr", config, store, root))["dictations"] == 1
+    config.behavior.dictation_text_retention_days = 1
+    found = importers.preview("wispr", config, store, root)
+    assert not counts(found).get("dictations")
+    assert any("older than Talkies keeps them" in line for line in found["left"])
