@@ -9,6 +9,8 @@ message in the user's own mail program, or made a PDF (share_pdf.py). Talkies se
   another way for sure is left as it is, and marked.
 - What is wrong with a line is said to the user, never in what is given: that no source was found
   for it (proof.py), or that it still says "you". Any line can be left out.
+- For this one time, a line can say it another way, and a few words of the user's own go on top.
+  The notes stay as they are, and nothing of it is kept.
 - Neither the model's name nor the times it cites go in, nor Markdown's own signs.
 
 ``window_home`` lists the commands.
@@ -27,7 +29,7 @@ from datetime import datetime
 from typing import Any
 from urllib.parse import quote
 
-from . import brief, exports, macos_pasteboard, outbound, proof
+from . import brief, corrections, exports, macos_pasteboard, outbound, proof
 from .config import save_setting
 from .live import speaker_label
 from .platform import IS_MACOS
@@ -35,6 +37,9 @@ from .store import is_private, meeting_title
 
 PARTS = ("notes", "mine", "transcript")
 NAME_CHARS = 60
+TOP_CHARS = 2_000  # the user's own words on top
+LINE_CHARS = 4_000  # and a line in other words, of at most so many
+LINES = 500
 # A message is opened by a link that holds all of it. Mail takes any length, but where a browser
 # does the user's mail, its server refuses an address much over 8,000 characters.
 MAILTO_CHARS = 7_500
@@ -55,6 +60,7 @@ class Part:
     id: str
     text: str  # with Markdown's marks for bold, italics, code and links, and no others
     marks: tuple[str, ...] = ()
+    own: bool = False  # in the user's own words, this time
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,6 +86,25 @@ class Paper:
     subject: str
     facts: str
     blocks: list[Block] = field(default_factory=list)
+    top: str = ""  # what the user says to whoever gets it, above all of it
+
+    def said_as(self, words: dict[str, str]) -> Paper:
+        """With these lines in the user's own words, by their ids. A heading, and a table's row,
+        whose cells are one line, stay as they are."""
+
+        def put(part: Part) -> Part:
+            new = " ".join(words.get(part.id, "").split())
+            if not new or new == _shown_words(part.text):
+                return part
+            return Part(part.id, corrections.bold_again(_plain(new), part.text), own=True)
+
+        blocks = [
+            block
+            if block.kind in {"head", "row"}
+            else replace(block, parts=tuple(put(part) for part in block.parts))
+            for block in self.blocks
+        ]
+        return replace(self, blocks=blocks)
 
     def without(self, out: Iterable[str]) -> Paper:
         """What is given: without the lines left out, and the headings nothing is left under."""
@@ -95,7 +120,7 @@ class Paper:
             for number, block in enumerate(kept)
             if block.kind != "head" or _has_something(block, kept[number + 1 :])
         ]
-        return Paper(self.title, self.subject, self.facts, blocks)
+        return replace(self, blocks=blocks)
 
 
 def _has_something(head: Block, after: list[Block]) -> bool:
@@ -462,10 +487,19 @@ def _words(text: str) -> str:
     )
 
 
+def _shown_words(text: str) -> str:
+    """The words alone, as they are put in a field to be changed."""
+
+    return "".join(run.text for run in runs(text))
+
+
 def as_html(made: Paper) -> str:
     """For the clipboard: headings and lists, in the font of wherever it is pasted."""
 
-    out = ['<meta charset="utf-8">', f"<h2>{html.escape(made.title, quote=False)}</h2>"]
+    out = ['<meta charset="utf-8">']
+    if made.top:
+        out.append(f"<p>{html.escape(made.top, quote=False).replace(chr(10), '<br>')}</p>")
+    out.append(f"<h2>{html.escape(made.title, quote=False)}</h2>")
     out.append(f"<p>{html.escape(made.facts, quote=False)}</p>")
     lists: list[str] = []
     before = ""
@@ -515,7 +549,8 @@ def as_html(made: Paper) -> str:
 def as_text(made: Paper, *, title: bool = True) -> str:
     """For a plain field and a message: no signs of Markdown's."""
 
-    out = [made.title] if title else []
+    out = [made.top] if made.top else []
+    out += [made.title] if title else []
     out.append(made.facts)
     before = ""
     number: dict[int, int] = {}
@@ -546,7 +581,7 @@ def as_text(made: Paper, *, title: bool = True) -> str:
 def as_markdown(made: Paper) -> str:
     """For the tools of destinations.py, which put it in their own way; they have its title."""
 
-    out: list[str] = []
+    out: list[str] = [_plain(made.top)] if made.top else []
     before = ""
     for block in made.blocks:
         words = " ".join(part.text for part in block.parts)
@@ -619,7 +654,21 @@ def _made(service: Any, request: dict[str, Any], row: dict[str, Any], me: str) -
     lines = service._shown_segments(row, metadata) if "transcript" in (parts or ()) else []
     chosen = [str(one) for one in parts] if isinstance(parts, list) else ["notes"]
     half_days = request.get("half_days") is True
-    return paper(row, parts=chosen, me=me, lines=lines, half_days=half_days)
+    made = paper(row, parts=chosen, me=me, lines=lines, half_days=half_days)
+    return replace(made, top=_top(request.get("top"))).said_as(_own_words(request.get("words")))
+
+
+def _top(value: Any) -> str:
+    """The user's words on top, their lines as they were typed."""
+
+    lines = re.split(r"[\r\n]", str(value or "")[:TOP_CHARS])
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(" ".join(one.split()) for one in lines)).strip()
+
+
+def _own_words(value: Any) -> dict[str, str]:
+    if not isinstance(value, dict):
+        return {}
+    return {str(k)[:40]: str(v)[:LINE_CHARS] for k, v in list(value.items())[:LINES]}
 
 
 def _to(row: dict[str, Any], me: str) -> list[dict[str, str]]:
@@ -688,6 +737,8 @@ def show(service: Any, request: dict[str, Any]) -> dict[str, Any]:
                     {
                         "id": part.id,
                         "html": _inline(part.text, shown=True),
+                        "words": _shown_words(part.text),
+                        "own": part.own,
                         "marks": list(part.marks),
                         "out": part.id not in left,
                     }
@@ -770,7 +821,8 @@ def mail(service: Any, request: dict[str, Any]) -> dict[str, Any]:
 
 
 def paper_asked(value: Any) -> dict[str, Any] | None:
-    """What a send says of the paper it was shown as: its parts, the lines left out and the name."""
+    """What a send says of the paper it was shown as: its parts, the lines left out, the name, and
+    the user's own words."""
 
     if not isinstance(value, dict):
         return None
@@ -779,7 +831,8 @@ def paper_asked(value: Any) -> dict[str, Any] | None:
         for key in ("parts", "out")
         if isinstance(value.get(key), list)
     }
-    return {**listed, "name": _name(value.get("name"))}
+    own = {"top": _top(value.get("top")), "words": _own_words(value.get("words"))}
+    return {**listed, **own, "name": _name(value.get("name"))}
 
 
 def to_send(service: Any, row: dict[str, Any], paper: dict[str, Any]) -> str:
@@ -804,7 +857,7 @@ def pdf(service: Any, request: dict[str, Any]) -> dict[str, Any]:
 
 
 READS: dict[str, str] = {}
-_ASKED = ("id", "parts", "out", "name", "half_days", "basis", "to")
+_ASKED = ("id", "parts", "out", "name", "half_days", "basis", "to", "top", "words")
 WRITES = {
     "/api/share": ("share_show", _ASKED),
     "/api/share/copy": ("share_copy", _ASKED),

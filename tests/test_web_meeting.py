@@ -121,7 +121,7 @@ def test_the_transcript_is_turns_with_a_name_above_and_a_time_beside(tmp_path: P
     assert 'data-action="play-at" data-start="20"' in html
 
 
-def test_the_tab_last_used_is_kept_and_my_notes_has_one_when_there_are_some(tmp_path: Path) -> None:
+def test_the_tab_last_used_is_kept_and_my_notes_always_has_one(tmp_path: Path) -> None:
     result = run_page(
         tmp_path,
         MEETING
@@ -143,7 +143,7 @@ return { first, second, again, mine: html("mt-text"), copies: html("mt-acts") };
 """,
     )
     assert result["first"]["tab"] == "notes" and "It went <b>well</b>." in result["first"]["text"]
-    assert "My notes" not in result["first"]["tabs"]
+    assert "My notes" in result["first"]["tabs"]  # to type in, where nothing was
     assert result["second"] == result["again"] == "words"
     assert "ask about &lt;colours&gt;" in result["mine"]
     assert 'data-action="copy-mine"' in result["copies"]

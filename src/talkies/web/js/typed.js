@@ -39,7 +39,7 @@ function typedIn(item) {
   const who = item.metadata.summary_model || "a local model";
   return {
     group: (at) => groups.get(at) || "",
-    says: `<p class="why ty-says">${typedPen()}<span>Your own lines, as you typed them. The rest is by ${esc(who)}.${hear ? ` ${caps(["H"], true)} plays what was being said.` : ""}</span></p>`,
+    says: `<p class="why ty-says">${typedPen()}<span>Your own lines, as you typed them. The rest is by ${esc(who)}${item.metadata.corrected ? ", with your corrections" : ""}.${hear ? ` ${caps(["H"], true)} plays what was being said.` : ""}</span></p>`,
     rest: rest ? `<h4>Also noted</h4><ul>${rest}</ul>` : "",
   };
 }
@@ -47,7 +47,7 @@ function typedIn(item) {
 // My notes by themselves: as typed too, each with its time where one is known.
 function typedNotes(item, draw) {
   const mine = item.typed || [];
-  if (!mine.some((one) => typeof one.at === "number")) return draw(item.metadata.notes);
+  if (!mine.some((one) => typeof one.at === "number")) return draw(item.metadata.notes, null);
   let n = 0;
   return draw(item.metadata.notes, (_at, words, inline) => {
     // An assistant's line among them isn't in ``typed``, nor is a heading asked for here.

@@ -74,7 +74,7 @@ def _indent(line: str) -> int:
     return len(line) - len(line.lstrip())
 
 
-def _bold_again(words: str, was: str) -> str:
+def bold_again(words: str, was: str) -> str:
     """The page shows a line without the signs that make a part of it bold: those parts that are
     still there are bold again."""
 
@@ -123,7 +123,7 @@ def _said(mark: str, words: str, was: str) -> str:
                 plain = rest
     elif not was.startswith(">"):
         plain = _MAKES.sub("", plain)
-    return _bold_again(plain, was)
+    return bold_again(plain, was)
 
 
 def _under(lines: list[str], at: int, todos: bool) -> tuple[int, str]:

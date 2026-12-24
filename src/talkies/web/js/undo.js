@@ -43,7 +43,7 @@ async function takeBack(way) {
     showToast(way === "redo" ? "Nothing to redo" : TAKEN.why || "Nothing to undo");
     return;
   }
-  if (S.editing) {
+  if (S.editing || lineBox()) {
     showToast("Save or cancel the correction first");
     return;
   }

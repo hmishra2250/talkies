@@ -7,6 +7,7 @@ import base64
 import json
 import re
 import sys
+from dataclasses import replace
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -169,6 +170,89 @@ def ask(instance, what: str, ident: int, **more) -> dict:
     assert shown["ok"], shown
     more = {"name": shown["name"]["value"], "basis": shown["basis"], **more}
     return instance.handle({"command": f"share_{what}", "id": ident, **more})
+
+
+def parts_of(made: share.Paper) -> dict[str, share.Part]:
+    return {share._shown_words(part.text): part for block in made.blocks for part in block.parts}
+
+
+def test_a_line_said_another_way_reads_so_everywhere_and_the_notes_stay() -> None:
+    row = meeting()
+    made = share.paper(row, me="Sam")
+    ids = {words: part.id for words, part in parts_of(made).items()}
+    new = made.said_as(
+        {
+            ids["The importer gets a dry run before anything else"]: "A *dry* run <b>first</b>",
+            ids["In short: The pilot is going well."]: "In short: It goes  well",
+            ids["Decisions"]: "A heading stays",
+            ids["Leo: turn it on (done)"]: "   ",
+            "nowhere": "nothing",
+        }
+    )
+    text = share.as_text(new)
+    assert "• A *dry* run <b>first</b>\n" in text  # as it was typed: neither Markdown nor HTML
+    assert "A *dry* run &lt;b&gt;first&lt;/b&gt;" in share.as_html(new)
+    assert "<b>In short:</b> It goes well" in share.as_html(new)
+    assert "Decisions" in text and "A heading stays" not in text
+    assert "Leo: turn it on (done)" in text  # an emptied one is left out by its id, not here
+    assert row == meeting()
+
+
+def test_a_line_in_the_users_words_has_no_mark_of_a_missing_source() -> None:
+    made = share.paper(meeting(), me="Sam")
+    marked = next(p for b in made.blocks for p in b.parts if share.NO_SOURCE in p.marks)
+    new = made.said_as({marked.id: "Something else"})
+    part = next(p for b in new.blocks for p in b.parts if p.id == marked.id)
+    assert part.own and not part.marks
+    same = made.said_as({marked.id: f"  {share._shown_words(marked.text)} "})
+    assert same == made  # opened and saved as it was: nothing of it is the user's
+
+
+def test_the_users_own_words_come_first_in_all_that_is_given(given) -> None:
+    from talkies import share_pdf
+
+    instance, save, copied, opened = given
+    ident = save()
+    before = instance.store.get(ident)
+    plain = instance.handle({"command": "share_show", "id": ident})
+    line = next(
+        part
+        for block in plain["blocks"]
+        for part in block["parts"]
+        if part["words"].startswith("The importer")
+    )
+    own = {"top": " Hi *Priya*,\r\n\n\n\nhere <it> is ", "words": {line["id"]: "A dry run, first"}}
+    shown = instance.handle({"command": "share_show", "id": ident, **own})
+    part = next(p for b in shown["blocks"] for p in b["parts"] if p["id"] == line["id"])
+    assert part["own"] and part["words"] == "A dry run, first" and not line["own"]
+    assert shown["basis"] == plain["basis"]
+
+    assert ask(instance, "copy", ident, **own)["ok"]
+    html, text, _ = copied[-1]
+    assert text.startswith("Hi *Priya*,\n\nhere <it> is\n\nPilot review\n")
+    assert "• A dry run, first\n" in text and "<li>A dry run, first" in html
+    assert "<p>Hi *Priya*,<br><br>here &lt;it&gt; is</p>" in html
+    assert html.index("here &lt;it&gt; is") < html.index("Pilot review")
+
+    assert ask(instance, "mail", ident, **own)["ok"]
+    body = parse_qs(urlsplit(opened[-1]).query)["body"][0].replace("\r", "")
+    assert body.startswith("Hi *Priya*,\n\nhere <it> is\n\n") and "A dry run, first" in body
+
+    if sys.platform == "darwin":
+        made = replace(share.paper(meeting(), me="Sam"), top="Hi Priya").said_as(own["words"])
+        drawn = str(share_pdf._text(made)[0].string())
+        assert drawn.startswith("Hi Priya") and "A dry run, first" in drawn
+
+    # The notes are as they were, and the next time starts without any of it.
+    assert instance.store.get(ident)["metadata_json"] == before["metadata_json"]
+    assert "dry run, first" not in str(instance.handle({"command": "share_show", "id": ident}))
+
+
+def test_what_is_asked_for_is_held_to_its_size() -> None:
+    assert share._top(None) == share._top(" \n ") == ""
+    assert len(share._top("a" * 9_000)) == share.TOP_CHARS
+    assert share._own_words(["w1"]) == {} and share._own_words({"w1": 3}) == {"w1": "3"}
+    assert len(share._own_words({str(n): "x" for n in range(9_000)})) == share.LINES
 
 
 def test_the_name_is_offered_then_kept_with_the_first_copy(given) -> None:

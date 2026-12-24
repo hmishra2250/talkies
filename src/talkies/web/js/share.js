@@ -2,20 +2,25 @@
 
 /* Notes to give to a person: a sheet that shows them on paper, just as the other will read them
    (share.py), before anything happens. What stands on the paper is given; what stands beside it is
-   said to the user alone. Then they are copied, put in a new message in the user's own mail program,
-   or saved as a PDF. Slack, Notion and the like, once set up, go on to send.js. */
+   said to the user alone. A line can be left out, or said another way for this once, and a few words
+   of the user's own go on top; the notes stay as they are. Then they are copied, put in a new message
+   in the user's own mail program, or saved as a PDF. Slack, Notion and the like, once set up, go on
+   to send.js. */
 
 const shareSheet = document.querySelector("#share");
 const SHARE_PARTS = [["notes", "Write-up"], ["mine", "My notes"], ["transcript", "Transcript"]];
 const SHARE_KEYS = { c: "copy", e: "mail", p: "pdf" };
 const MANY_PEOPLE = 10; // more than this many are not addressed unless asked
-let sharing = null; // { id, parts, out, name, to, view, busy, error, asked }
+// top: what the user says above it; words: lines said another way, by id; saying: the one in a field.
+let sharing = null; // { id, parts, out, name, to, view, busy, error, asked, top, words, saying }
+const TWICE_MS = 220; // a second press within it is a double click
+let pressedLine = 0;
 
 const canShare = (item) => isLong(item) && Boolean(item.text) && !["failed", "cancelled"].includes(item.status);
 
 function openShare(item) {
   if (!canShare(item) || shareSheet.open) return;
-  sharing = { id: item.id, stale: Boolean(item.summary_stale), parts: item.metadata?.summary ? ["notes"] : [], out: new Set(), name: null, to: null, view: null, busy: "", error: "", asked: 0, line: "" };
+  sharing = { id: item.id, stale: Boolean(item.summary_stale), parts: item.metadata?.summary ? ["notes"] : [], out: new Set(), name: null, to: null, view: null, busy: "", error: "", asked: 0, line: "", top: "", words: {}, saying: "" };
   drawShare();
   shareSheet.showModal();
   shareSheet.focus(); // not Close: Return, pressed before the notes are there, would shut it
@@ -29,7 +34,7 @@ function closeShare() {
 
 // The time of day is written as the user's own clock has it.
 const HALF_DAYS = Boolean(new Intl.DateTimeFormat([], { hour: "numeric" }).resolvedOptions().hour12);
-const shareAsks = () => ({ id: sharing.id, ...(HALF_DAYS ? { half_days: true } : {}), parts: sharing.parts, out: [...sharing.out], ...(sharing.name === null ? {} : { name: sharing.name }) });
+const shareAsks = () => ({ id: sharing.id, ...(HALF_DAYS ? { half_days: true } : {}), parts: sharing.parts, out: [...sharing.out], ...(sharing.name === null ? {} : { name: sharing.name }), ...(sharing.top.trim() ? { top: sharing.top } : {}), ...(Object.keys(sharing.words).length ? { words: sharing.words } : {}) });
 
 async function loadShare() {
   const mine = sharing;
@@ -45,8 +50,9 @@ async function loadShare() {
   mine.error = error;
   if (answer) {
     // What was left out are lines of what was shown: another write-up has other lines.
-    if (mine.view && mine.view.basis !== answer.basis && mine.out.size) {
+    if (mine.view && mine.view.basis !== answer.basis && (mine.out.size || Object.keys(mine.words).length)) {
       mine.out.clear();
+      Object.assign(mine, { words: {}, saying: "" });
       mine.view = answer;
       return loadShare();
     }
@@ -60,17 +66,25 @@ async function loadShare() {
 /* ---------- the paper ---------- */
 
 function shareLine(part) {
+  if (sharing.saying === part.id) return `<textarea class="we-t" rows="1" data-share-words data-focus="share-words" data-id="${esc(part.id)}" aria-label="This line, this time. Return keeps it, Escape leaves it as it was" maxlength="4000">${esc(part.words)}</textarea>`;
   const marked = part.marks.length && !part.out ? " marked" : "";
-  return `<span class="sh-l${marked}${part.out ? " gone" : ""}" role="button" tabindex="${part.id === sharing.line ? 0 : -1}" data-share="line" data-id="${esc(part.id)}" aria-pressed="${part.out}" title="${part.out ? "Put back" : "Leave out"}">${part.html}</span>`;
+  return `<span class="sh-l${marked}${part.out ? " gone" : ""}" role="button" tabindex="${part.id === sharing.line ? 0 : -1}" data-share="line" data-id="${esc(part.id)}" aria-pressed="${part.out}" title="${part.out ? "Put back" : "Press to leave it out, press twice to reword it"}">${part.html}</span>`;
 }
 
 // Beside the paper: what the user should know of a line, and what to do about it.
 function shareMarks(block) {
   const seen = new Set();
   return block.parts
-    .filter((part) => (part.out || part.marks.length) && !seen.has(part.id) && seen.add(part.id))
-    .map((part) => `<p>${part.out ? "Left out" : part.marks.map(esc).join("<br>")} <button type="button" class="link" data-share="line" data-id="${esc(part.id)}" data-focus="mark-${esc(part.id)}">${part.out ? "Put back" : "Leave out"}</button></p>`)
+    .filter((part) => (part.out || part.own || part.marks.length) && !seen.has(part.id) && seen.add(part.id))
+    .map((part) => part.own && !part.out ? `<p>In your words <button type="button" class="link" data-share="as-it-was" data-id="${esc(part.id)}" data-focus="was-${esc(part.id)}">As it was</button></p>` : `<p>${part.out ? "Left out" : part.marks.map(esc).join("<br>")} <button type="button" class="link" data-share="line" data-id="${esc(part.id)}" data-focus="mark-${esc(part.id)}">${part.out ? "Put back" : "Leave out"}</button></p>`)
     .join("");
+}
+
+// Where the message begins: with a line of the user's own.
+function topHtml(view) {
+  const [to] = view.mail.to;
+  const name = view.mail.to.length === 1 ? to.name.split(" ")[0] : "";
+  return `<div class="sh-b sh-hi"><div><textarea data-share-top data-focus="share-top" rows="1" maxlength="2000" aria-label="Your own words on top" placeholder="${esc(name ? `Add a line on top: “Hi ${name}, here is what we said”` : "Add a line of your own on top")}" spellcheck="true">${esc(sharing.top)}</textarea></div><div class="sh-m"></div></div>`;
 }
 
 function sharePaper(view) {
@@ -87,9 +101,9 @@ function sharePaper(view) {
     const tag = block.kind === "head" ? "h4" : "p";
     lines.push(`<div class="sh-b ${block.kind}${block.kind === "row" && !block.depth ? " first" : ""}"><${tag}${block.depth && sign ? ` style="margin-left:${block.depth * 18}px"` : ""}>${sign ? `<i aria-hidden="true">${sign}</i>` : ""}${who}<span>${words}</span></${tag}><div class="sh-m">${block.kind === "head" ? "" : shareMarks(block)}</div></div>`);
   });
-  const marks = all.some((block) => block.kind !== "head" && block.parts.some((part) => part.marks.length || part.out));
+  const marks = all.some((block) => block.kind !== "head" && block.parts.some((part) => part.marks.length || part.own || part.out));
   const none = all.length ? "" : `<div class="sh-b"><p class="dim">${view.has.notes ? "Nothing is chosen to go in it." : "It has no write-up yet. Write it up first, or choose above what goes in."}</p><div class="sh-m"></div></div>`;
-  return `<div class="sh-paper${marks ? " marks" : ""}" role="group" aria-label="As others will read it. The arrow keys go from line to line, Space leaves one out"><div class="sh-b"><div><h3>${esc(view.title)}</h3><p class="sh-facts">${esc(view.facts)}</p></div><div class="sh-m"></div></div>${lines.join("")}${none}</div>`;
+  return `<div class="sh-paper${marks ? " marks" : ""}" role="group" aria-label="As others will read it. The arrow keys go from line to line, Space leaves one out, Return rewords it">${topHtml(view)}<div class="sh-b"><div><h3>${esc(view.title)}</h3><p class="sh-facts">${esc(view.facts)}</p></div><div class="sh-m"></div></div>${lines.join("")}${none}</div>`;
 }
 
 /* ---------- the sheet ---------- */
@@ -120,7 +134,7 @@ function shareHtml() {
       : '<button type="button" class="link" data-share="set-up">Set up Slack, Notion or a webhook</button>';
   const { mail } = view;
   const says = [
-    empty ? "" : "Press a line to leave it out.",
+    empty ? "" : `Press a line to leave it out. Press it twice, or ${mac() ? "↩" : "Enter"} on it, to reword it for this time only.`,
     stale ? "The write-up is from before the transcript was corrected." : "",
     nameless ? "Say what others call you, so that “You” isn’t read as them." : "",
     view.name.matters && !nameless && !view.name.kept ? "Your name is kept for the next time." : "",
@@ -142,15 +156,19 @@ function drawShare() {
   if (sharing.html === html) return;
   sharing.html = html;
   const focus = shareSheet.contains(document.activeElement) ? document.activeElement : null;
-  const typed = focus?.matches?.("[data-share-name]") ? [focus.selectionStart, focus.selectionEnd] : null;
+  const what = ["[data-share-name]", "[data-share-top]", "[data-share-words]"].find((one) => focus?.matches?.(one));
+  const typed = what ? [focus.selectionStart, focus.selectionEnd] : null;
+  const half = what === "[data-share-words]" ? focus.value : null; // half reworded: another part was drawn
   const top = shareSheet.querySelector('[data-part="desk"]')?.scrollTop || 0;
   shareSheet.innerHTML = html;
   const desk = shareSheet.querySelector('[data-part="desk"]');
   if (desk) desk.scrollTop = top;
-  if (typed) {
-    const field = shareSheet.querySelector("[data-share-name]");
-    field?.focus();
-    field?.setSelectionRange?.(...typed);
+  if (half !== null && shareSheet.querySelector(what)) shareSheet.querySelector(what).value = half;
+  for (const field of shareSheet.querySelectorAll("textarea")) grow(field);
+  if (typed && shareSheet.querySelector(what)) {
+    const field = shareSheet.querySelector(what);
+    field.focus({ preventScroll: true });
+    field.setSelectionRange?.(...typed);
   } else if (focus) {
     const { share, id } = focus.dataset || {};
     const line = share === "line" ? shareSheet.querySelector(`.sh-l[data-id="${id}"]`) : null;
@@ -169,6 +187,21 @@ const SHARE_DOES = {
   },
   line: (id) => {
     if (!sharing.out.delete(id)) sharing.out.add(id);
+    sharing.line = id;
+    return loadShare();
+  },
+  // A line in a field, to be said another way.
+  say: (id) => {
+    const part = sharing.view.blocks.filter((block) => !["head", "row"].includes(block.kind)).flatMap((block) => block.parts).find((one) => one.id === id);
+    if (!part || part.out) return;
+    Object.assign(sharing, { saying: id, line: id });
+    drawShare();
+    const field = shareSheet.querySelector("[data-share-words]");
+    field?.focus({ preventScroll: true });
+    field?.setSelectionRange?.(part.words.length, part.words.length);
+  },
+  "as-it-was": (id) => {
+    delete sharing.words[id];
     sharing.line = id;
     return loadShare();
   },
@@ -218,10 +251,35 @@ function saveBytes(name, base64, type) {
   download(name, new Blob([Uint8Array.from(atob(base64), (letter) => letter.charCodeAt(0))], { type }));
 }
 
+// The field is left: what is in it is said this time, and an emptied line is left out.
+function saidSo(field, { keep = true } = {}) {
+  if (!sharing?.saying) return undefined;
+  const { id } = field.dataset;
+  const text = field.value.trim();
+  sharing.saying = "";
+  if (keep && !text) sharing.out.add(id);
+  else if (keep && text !== field.defaultValue.trim()) sharing.words[id] = text;
+  else {
+    drawShare();
+    shareSheet.querySelector(`.sh-l[data-id="${id}"]`)?.focus({ preventScroll: true });
+    return undefined;
+  }
+  return loadShare().then(() => document.activeElement === document.body || document.activeElement === shareSheet ? shareSheet.querySelector(`.sh-l[data-id="${id}"]`)?.focus({ preventScroll: true }) : undefined);
+}
+
 const nameTyped = debounce(() => sharing && loadShare(), 200);
 
 function shareKey(event) {
   event.stopPropagation(); // the page's own keys are for the page under the sheet
+  const own = event.target.matches?.("[data-share-top], [data-share-words]") && event.target;
+  if (own) {
+    const words = own.matches("[data-share-words]");
+    if (event.isComposing || !(event.key === "Escape" || (words && event.key === "Enter"))) return;
+    event.preventDefault();
+    if (words) saidSo(own, { keep: event.key === "Enter" });
+    else (shareSheet.querySelector('[data-share="copy"]:not(:disabled)') || shareSheet).focus();
+    return;
+  }
   if (event.key === "Escape" && !event.isComposing) {
     event.preventDefault();
     closeShare();
@@ -246,7 +304,8 @@ function shareKey(event) {
   if (!on.matches?.(".sh-l")) return;
   if (event.key === " " || event.key === "Enter") {
     event.preventDefault();
-    if (!event.repeat) SHARE_DOES.line(on.dataset.id);
+    const gone = on.getAttribute("aria-pressed") === "true"; // there is nothing to reword: it is put back
+    if (!event.repeat) SHARE_DOES[event.key === " " || gone ? "line" : "say"](on.dataset.id);
     return;
   }
   const all = [...shareSheet.querySelectorAll(".sh-l")];
@@ -266,11 +325,31 @@ shareSheet.addEventListener("click", (event) => {
   const on = event.target.closest?.("[data-share]");
   if (!on || on.disabled) return;
   on.focus?.({ preventScroll: true }); // the Mac's window doesn't by itself, and the next key is for this
+  if (on.matches?.(".sh-l") && event.detail) {
+    // Pressed twice it is reworded, and not left out for a moment before.
+    window.clearTimeout(pressedLine);
+    if (event.detail === 1) pressedLine = window.setTimeout(() => sharing && SHARE_DOES.line(on.dataset.id), TWICE_MS);
+    return;
+  }
   SHARE_DOES[on.dataset.share](on.dataset.id);
 });
+shareSheet.addEventListener("dblclick", (event) => {
+  const line = event.target.closest?.(".sh-l");
+  if (!line) return;
+  window.clearTimeout(pressedLine);
+  window.getSelection?.()?.removeAllRanges?.();
+  SHARE_DOES.say(line.dataset.id);
+});
+shareSheet.addEventListener("focusout", (event) => {
+  const field = event.target;
+  if (field.matches?.("[data-share-words]") && document.hasFocus()) window.setTimeout(() => sharing && field.isConnected && document.activeElement !== field && saidSo(field));
+});
 shareSheet.addEventListener("input", (event) => {
-  if (!event.target.matches?.("[data-share-name]")) return;
-  sharing.name = event.target.value;
+  const field = event.target;
+  if (field.matches?.("textarea")) grow(field);
+  if (field.matches?.("[data-share-name]")) sharing.name = field.value;
+  else if (field.matches?.("[data-share-top]")) sharing.top = field.value;
+  else return;
   nameTyped();
 });
 shareSheet.addEventListener("change", (event) => {

@@ -96,25 +96,27 @@ async function loadMeeting() {
 
 function twoColumns(item) {
   const about = item?.metadata || {};
-  return nodes.scroller.clientWidth >= TWO_COLUMNS && Boolean(about.summary || String(about.notes || "").trim());
+  return nodes.scroller.clientWidth >= TWO_COLUMNS && Boolean(about.summary || String(about.notes || "").trim() || S.meeting?.tab === "mine");
 }
 
 const hasMine = (item) => Boolean(String(item.metadata?.notes || "").trim());
 
 // The tab shown: the one chosen here, else the one last used, else what this meeting has.
 function meetingTab(item) {
-  const wanted = S.meeting.tab || (item.metadata?.summary || S.writing.includes(item.id) ? keptChoice("meeting-tab", "notes") : "words");
+  if (S.meeting.tab) return S.meeting.tab;
+  const wanted = item.metadata?.summary || S.writing.includes(item.id) ? keptChoice("meeting-tab", "notes") : "words";
   return wanted === "mine" && !hasMine(item) ? "notes" : wanted;
 }
 
 function showTab(tab, { focus = false } = {}) {
   const item = shownItem();
-  if (!item || (tab === "mine" && !hasMine(item))) return;
+  if (!item) return;
   S.meeting.tab = tab;
   keepChoice("meeting-tab", tab);
   updateMeeting();
   if (!twoColumns(item)) region("mt-sheet").scrollTop = 0;
   if (focus) nodes.page.querySelector(`[data-action="mt-tab"][data-value="${tab}"]`)?.focus();
+  else if (tab === "mine") mineBox()?.focus({ preventScroll: true }); // nothing in it yet: type
 }
 
 function mountMeeting() {
@@ -153,7 +155,9 @@ function updateMeeting() {
   const left = wide && tab === "words" ? "notes" : tab;
   const chatting = chatFocus();
   S.chatTarget = null;
-  paint("mt-text", failed ? failedMeeting(item) : left === "notes" ? notesTab(item) : left === "mine" ? `<div class="summary read">${typedNotes(item, readable)}</div>` : "");
+  paint("mt-text", failed ? failedMeeting(item) : left === "notes" ? notesTab(item) : left === "mine" ? mineTab(item) : "");
+  dressLine();
+  dressMine();
   const chat = left === "notes" && !failed && item.text && item.status !== "cancelled" ? chatPanel({ transcript_id: item.id }) : "";
   setHtml(region("mt-chat"), chat);
   if (!region("mt-words").hidden && !failed) wordsTab(item);
@@ -166,8 +170,7 @@ function updateMeeting() {
 }
 
 function tabsHtml(item, tab, wide) {
-  const tabs = MEETING_TABS.filter(([key]) => (key !== "words" || !wide) && (key !== "mine" || hasMine(item)));
-  if (tabs.length < 2) return "";
+  const tabs = MEETING_TABS.filter(([key]) => key !== "words" || !wide);
   const on = wide && tab === "words" ? "notes" : tab;
   return `<span class="seg flat" role="tablist" aria-label="Show">${tabs
     .map(([key, label, press]) => `<button type="button" role="tab" data-action="mt-tab" data-value="${key}" data-focus="tab-${key}" aria-selected="${key === on}" aria-pressed="${key === on}" title="${label} (${press})">${label}<kbd aria-hidden="true">${press}</kbd></button>`)
@@ -178,9 +181,12 @@ function actsHtml(item, tab, wide) {
   const busy = S.busy.has(item.id) ? " disabled" : "";
   const left = wide && tab === "words" ? "notes" : tab;
   const what = left === "notes" && item.metadata?.summary ? ["copy-notes", " notes"] : left === "mine" ? ["copy-mine", " my notes"] : ["copy", " transcript"];
-  const copy = item.text ? `<button type="button" class="btn pri" data-action="${what[0]}" data-focus="copy" aria-label="Copy${what[1]}"${busy}>${svg("copy")}<span>Copy<span class="what">${what[1]}</span></span></button>` : "";
+  const none = left === "mine" && !hasMine(item) ? " disabled" : busy;
+  // The field of My notes is open already.
+  const edit = (left === "notes" && item.metadata?.summary) || (left === "mine" && hasMine(item) && !S.mine.has(item.id)) ? `<button type="button" class="btn" data-action="line-edit" data-focus="line-edit" title="${left === "mine" ? "Type in your notes" : "Correct a line. A double click on it does the same"}">${svg("pen")}<span>Edit</span><kbd aria-hidden="true">E</kbd></button>` : "";
+  const copy = item.text ? `<button type="button" class="btn pri" data-action="${what[0]}" data-focus="copy" aria-label="Copy${what[1]}"${none}>${svg("copy")}<span>Copy<span class="what">${what[1]}</span></span></button>` : "";
   const share = canShare(item) ? `<button type="button" class="btn" data-action="share-open" data-focus="share-open" aria-haspopup="dialog">${svg("share")}<span>Share</span><kbd aria-hidden="true">S</kbd></button>` : "";
-  return `${copy}${share}${moreMenu(item)}`;
+  return `${edit}${copy}${share}${moreMenu(item)}`;
 }
 
 function moreMenu(item) {
@@ -247,7 +253,7 @@ function meetingSaid(item) {
 /* ---------- Notes ---------- */
 
 // A line that is all bold is a heading: models write both.
-const readable = (...drawn) => markdown(...drawn).replace(/<p><b>([^<]*)<\/b><\/p>/g, "<h4>$1</h4>");
+const readable = (...drawn) => markdown(...drawn).replace(/<p( data-at="\d+" tabindex="-1")?><b>([^<]*)<\/b><\/p>/g, "<h4$1>$2</h4>");
 
 // A to-do's box in the notes, the one To-dos and Home have. The proof of a line knows what its
 // to-do is called there: a topic or a person over it can be part of that.
@@ -273,8 +279,8 @@ function notesTab(item) {
   const rewrite = S.notesModel && !(S.notesModel.cloud && kept) ? ` <button type="button" class="link" data-action="write-up" data-with="local" data-id="${item.id}"${writing ? " disabled" : ""}>Rewrite</button>` : "";
   const stale = item.summary_stale ? `<p class="why stale">Written before the transcript was corrected.${rewrite}</p>` : "";
   const template = templateLabel(about.summary_template);
-  return `${stale}${proofSummary(item, (text, unit, group) => readable(text, unit, group, noteTick(item)), " read")}
-    <p class="why mt-by">Written up by ${esc(about.summary_model || "a local model")}${template ? ` with the ${esc(template)} template` : ""}.</p>${canWrite ? writeUpRow(item.id, { privateOnly: kept }) : ""}`;
+  return `${stale}${lostLine(item)}${proofSummary(item, (text, unit, group) => readable(text, unit, group, noteTick(item), lineEditing(item)), " read")}
+    <p class="why mt-by">Written up by ${esc(about.summary_model || "a local model")}${template ? ` with the ${esc(template)} template` : ""}${about.corrected ? ", and corrected by you" : ""}.</p>${replaceNotesCard(item) || (canWrite ? writeUpRow(item.id, { privateOnly: kept }) : "")}`;
 }
 
 function failedMeeting(item) {
@@ -501,7 +507,10 @@ function closeFind() {
 
 // True when the action was one of this page's.
 async function meetingAction(action, target, event) {
-  if (action === "edit" || action === "compare-open") {
+  if (action.startsWith("line-")) lineAction(action);
+  else if (action === "replace-keep") keepNotes();
+  else if (action === "mine-anyway") await saveMine(shownItem().id, { anyway: true });
+  else if (action === "edit" || action === "compare-open") {
     if (meetingTab(shownItem()) !== "words") S.meeting.tab = "words"; // both are about the transcript
     if (action === "compare-open") return false;
     startEditing(shownItem());
