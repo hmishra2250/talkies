@@ -29,8 +29,10 @@ answererSheet.addEventListener("click", (event) => {
 });
 answererSheet.addEventListener("close", () => {
   window.clearTimeout(answering.timer);
-  // What opened it is another button by now, once the download shows in its place.
-  if (answering.notes && document.activeElement === document.body) nodes.page.querySelector('[data-focus="notes-here"]')?.focus();
+  // What opened it is another button by now, once the download shows in its place: the browser can't
+  // give the focus back, and leaves it on a button of the closed sheet or on nothing.
+  const lost = document.activeElement === document.body || answererSheet.contains(document.activeElement);
+  if (answering.notes && lost) nodes.page.querySelector('[data-focus="notes-here"]')?.focus();
   answering.notes = null;
 });
 

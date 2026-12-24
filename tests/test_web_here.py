@@ -141,6 +141,31 @@ return [goesOn(answererSheet), goesOn(callSheet)];
     assert result == [False, False]
 
 
+def test_the_sheet_closed_gives_the_keyboard_to_what_took_its_buttons_place(
+    tmp_path: Path,
+) -> None:
+    """The button that opened it is drawn again as the download's row, so nothing had the focus."""
+
+    result = run_page(
+        tmp_path,
+        SHEET
+        + """
+const show = new H.El("button");
+const find = nodes.page.querySelector.bind(nodes.page);
+nodes.page.querySelector = (what) => (what === '[data-focus="notes-here"]' ? show : find(what));
+const closedFrom = async (where) => {
+  await openNotesHere(7);
+  where.focus();
+  closeAnswerers();
+  return document.activeElement === show;
+};
+const field = new H.El("input");
+return [await closedFrom(answererSheet), await closedFrom(document.body), await closedFrom(field)];
+""",
+    )
+    assert result == [True, True, False]  # and where somebody already is, it stays
+
+
 def test_the_sheet_opened_again_while_it_downloads_shows_the_download(tmp_path: Path) -> None:
     """After a reload the page only knows how far it is, not what runs the model."""
 
