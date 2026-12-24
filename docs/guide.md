@@ -144,6 +144,21 @@ has to have been said there, and a to-do has to have been taken on by whoever it
 no match. Where few of the words are shared it says **Probably here**, and where nothing is close
 enough, **No source found**: the model may have put it in quite other words, or made it up.
 
+### Put the notes right
+
+A line that is wrong can be corrected where it stands. On a meeting's page, double-click it, or press
+<kbd>E</kbd>: it becomes a field. <kbd>Return</kbd> saves, ⌘<kbd>Return</kbd> (Ctrl on Linux) saves
+and opens a new line below, <kbd>Esc</kbd> leaves it as it was, <kbd>↑</kbd> and <kbd>↓</kbd> go on
+to the next line, and an emptied line is taken out. Home, To-dos, Share, the Markdown note and what
+an assistant reads say the new words too. A tick and a day you set go along with the line, and it
+still plays the moment it rests on. If you change a number, a day or a name, Talkies looks for the
+passage again. ⌘Z takes a correction back.
+
+**Write up again** replaces corrected notes, so it asks first, and ⌘Z brings yours back.
+
+**My notes** (<kbd>3</kbd>) is on every meeting's page, also when you typed none during the call.
+Press <kbd>E</kbd> or click to type; it is saved as you type.
+
 ### Find what you said, from any app
 
 On a Mac, ⌃⌘K opens a small panel over the app you are in: what is being recorded, with Stop (⌘.),
@@ -1394,9 +1409,10 @@ run over 883 of Wispr Flow's own style edits it suggested one entry, and over th
 misheard terms it suggested only the right words.
 
 A fix to a meeting or voice note reaches its Markdown note too, and what Send to sends. Talkies
-owns two sections of that note, `## Summary` and `## Transcript`, and changes only those: a fix,
-**Transcribe again**, a write-up and a speaker's name each replace their section and leave the
-rest of the file (My notes, a `## Follow-up` you added in your editor) as it is. Changes to one
+owns two sections of that note, `## Summary` and `## Transcript`: a fix, **Transcribe again**, a
+write-up and a speaker's name each replace their section. What you type under **My notes** in Talkies
+goes to `## My notes`, unless you have changed that section in your editor: then it stays as you left
+it. The rest of the file (a `## Follow-up` you added, say) is left as it is. Changes to one
 note are made one at a time, each reading the file again first, so two of them at once can't
 undo each other. That covers Talkies' own changes: an edit your editor saves in the same instant
 Talkies writes the note can still be lost. A write-up made before the transcript was corrected (or
@@ -2010,7 +2026,9 @@ database** and paste it.
 notes as they will read them: your name where the write-up says "You" (asked once, kept as
 **Your name** in Settings, General), no Markdown signs, and neither your own notes nor the transcript unless
 you add them. A line no source was found for is marked beside the paper, for you alone; press any
-line to leave it out. **Copy** (C) keeps headings and lists in Mail, Slack or Word, and is clean text
+line to leave it out. Press it twice, or <kbd>Return</kbd> on it, to say it in other words this one
+time, and type a few words of your own above the title: neither changes the notes, and neither is
+kept. **Copy** (C) keeps headings and lists in Mail, Slack or Word, and is clean text
 in a plain field. **Email** (E) opens a new message in your mail program, which you send yourself;
 notes too long for that are copied, and an empty message opens to paste them into. **Save as PDF** (P)
 is there on a Mac. A private one can be copied, on this Mac alone, and saved, but isn't put in an
