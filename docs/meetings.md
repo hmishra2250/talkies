@@ -97,9 +97,8 @@ goes with the line it is in. If a previously active remote track has 12 seconds 
 silence, new mic speech is marked **Mic** until that track returns or its voices are told apart
 (`diarize.label_only_mic`; live, the process that listens for voices hears the microphone in the
 call's place meanwhile). The panel and recording pill warn when only the microphone has signal,
-and after 30 seconds a notification says so once. In seven recorded calls that worked the
-longest digital silence was 15 seconds, one long stretch in one of them apart. A silent remote
-track can also mean that the call app's own speaker volume is at zero; the Mac's volume and mute
+and after 30 seconds a notification says so once. A call that works is seldom exactly silent
+for that long: there is some noise on the line. A silent remote track can also mean that the call app's own speaker volume is at zero; the Mac's volume and mute
 make no difference to it. Muting in Zoom or Meet may leave the microphone
 available to Talkies. A shared mic can pick up several people.
 

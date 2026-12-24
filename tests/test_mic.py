@@ -367,8 +367,8 @@ def test_without_a_helper_pyav_records_and_one_is_built(tmp_path, monkeypatch) -
 
 
 def test_a_helper_built_again_while_talkies_runs_records_the_next_call(tmp_path, monkeypatch):
-    """An update builds it anew under a running Talkies, which then recorded a whole call through
-    PyAV and lost a fifth of it. One that doesn't run here still leaves it to PyAV."""
+    """An update builds it anew under a running Talkies, which must not record the next one through
+    PyAV for that. A helper that doesn't run here still leaves it to PyAV."""
 
     launched = []
     helper = tmp_path / "talkies-mic"

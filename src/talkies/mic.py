@@ -90,8 +90,8 @@ def ready() -> Path | None:
     """The helper if it is there and up to date; nothing is built or launched here.
 
     Also one this process hasn't launched yet, as after an update that builds it again while
-    Talkies runs: a recording launches it then (NativeRecorder). PyAV in its place lost a fifth
-    of the microphone for a whole call, to save 0.2 s at its start.
+    Talkies runs: a recording launches it then (NativeRecorder). PyAV in its place, which loses
+    sound on a Mac, would last for that whole recording, to save a moment at its start.
     """
 
     from .macos_bundle import bundled_helper

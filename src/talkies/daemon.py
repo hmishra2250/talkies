@@ -826,8 +826,7 @@ def watch_field(
 
 CALL_LOST = "Not hearing the call"
 ONLY_MIC = "Only mic audio"
-# A call that works is never wholly silent this long: in seven recorded ones the longest stretch of
-# exact silence was 15 s, and in one whose sound was lost 87 s and 11 minutes.
+# A call that works is seldom exactly silent this long: there is some noise on the line.
 CALL_SILENT_SECONDS = 30.0
 _MIC_HINT = (
     "Talkies hears nothing. Check the input device in System Settings › Sound, and that the "
