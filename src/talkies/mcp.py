@@ -41,7 +41,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import IO, Any
 
-from . import apart, meeting_recall, notefile, outbound, outcomes, pauses, questions
+from . import apart, meeting_recall, notefile, outbound, outcomes, own_todos, pauses, questions
 from .companion import MAX_CONTEXT_CHARS, PRESETS
 from .config import load_config, state_dir
 from .fold import fold, fold_find
@@ -457,8 +457,8 @@ TOOLS: list[dict[str, Any]] = [
             "written down (You is the user), the day it is due if its words name one, and the "
             "time, speaker and quote. For what the user "
             "promised pass mine; for one subject or person, about. From write-ups (ticked items "
-            "left out); without one, the lines where someone took something on or was asked to, "
-            "labelled unconfirmed."
+            "left out) and what the user added by hand; without a write-up, the lines where "
+            "someone took something on or was asked to, labelled unconfirmed."
         ),
         "inputSchema": _WHICH_ACTIONS,
         "annotations": {"title": "Action items across meetings", **READ_ONLY},
@@ -1342,13 +1342,14 @@ class Server:
             rows = self._recent(store, days, folder) if store else []
             span = f"the last {_plural(days, 'day')}"
         names = meeting_recall.your_names(map(outcomes.load_metadata, rows)) if mine else set()
+        own = _added(store) if store and kind == outcomes.ACTIONS else []
         meetings: list[dict[str, Any]] = []
         blocks: list[str] = []
         without: list[int] = []
         left = limit
         cut = 0
         for row in rows:
-            found = _found(row, kind)
+            found = _with_own(_found(row, kind), row, own)
             if mine:
                 others = meeting_recall.people(outcomes.load_metadata(row))
                 found.items = [item for item in found.items if _is_yours(item, names, others)]
@@ -1369,6 +1370,18 @@ class Server:
             meetings.append(_outcomes_dict(row, found))
             blocks.append(_outcomes_block(row, found))
         structured = {"kind": kind, "days": None if transcript_id else days, "meetings": meetings}
+        # Typed in To-dos, about no meeting: with those of all, not of one meeting or folder.
+        alone = outcomes.added(one for one in own if one["id"] is None)
+        if transcript_id is not None or folder is not None:
+            alone = []
+        if mine:
+            alone = [item for item in alone if _is_yours(item, names, set())]
+        if subject:
+            alone = [item for item in alone if _is_about(item, subject, "")]
+        cut += len(alone) - len(alone[: max(0, left)])
+        if alone := alone[: max(0, left)]:
+            structured["added_by_user"] = [item.as_dict() for item in alone]
+            blocks.append("\n".join([ALONE, *(_item_line(item) for item in alone)]))
         if about:
             what += f" about {about!r}"
             structured |= {"subject": about, "nowhere": subject.nowhere if subject else []}
@@ -1380,7 +1393,7 @@ class Server:
                 f" Only the newest {len(rows)} meetings with these words were looked at: narrow "
                 "by folder, or by more telling words."
             )
-        if not meetings:
+        if not blocks:
             text = f"No {what} found in {span}"
             if rows:
                 holding = " with these words" if about and transcript_id is None else ""
@@ -1435,10 +1448,13 @@ class Server:
         span = f"the last {_plural(days, 'day')}"
         blocks: list[str] = []
         length = 0
+        own = _added(store) if store else []
         for row in rows:
             block = [_meeting_line(row)]
             for kind, label in ((outcomes.DECISIONS, "Decided"), (outcomes.ACTIONS, "To do")):
                 found = _found(row, kind)
+                if kind == outcomes.ACTIONS:
+                    found = _with_own(found, row, own)
                 if found.items:
                     block.append(f"{label}{_unconfirmed(found)}:")
                     block += [_item_line(item) for item in found.items]
@@ -2127,14 +2143,42 @@ def _found(row: dict[str, Any], kind: str) -> outcomes.Outcomes:
     return found
 
 
+ALONE = "Added by the user, about no meeting"
+
+
+def _added(store: TranscriptStore) -> list[dict[str, Any]]:
+    """The to-dos the user added by hand; none that belongs to a private meeting."""
+
+    return [one for one in own_todos.rows(store) if not is_private(one)]
+
+
+def _with_own(
+    found: outcomes.Outcomes, row: dict[str, Any], own: list[dict[str, Any]]
+) -> outcomes.Outcomes:
+    """With those the user added to this meeting first, and without what they were made of: the
+    line that only sounded like one, or the same words in the write-up."""
+
+    added = outcomes.added([one for one in own if one["id"] == row["id"]], row)
+    words = {item.text.casefold().rstrip(".") for item in added}
+    quotes = " ".join(item.line.text for item in added if item.line)
+    found.items = added + [
+        item
+        for item in found.items
+        if item.text.casefold().rstrip(".") not in words
+        and not (item.quote and not item.text and item.quote in quotes)
+    ]
+    return found
+
+
 def _is_yours(item: outcomes.Item, names: set[str], others: set[str]) -> bool:
     """Whether an action item is the user's: as Home tells (meeting_recall.py), or, without a
-    write-up, something they took on themselves."""
+    write-up, something they took on themselves. What they added is, unless it names somebody."""
 
     if not item.text:
         return item.heard == "taken on" and bool(item.line and item.line.speaker == "You")
     text = f"{item.owner}: {item.text}" if item.owner else item.text
-    return meeting_recall.whose(text, names, others) == meeting_recall.YOU
+    owner = meeting_recall.whose(text, names, others)
+    return owner == meeting_recall.YOU or (item.added and owner != meeting_recall.OTHERS)
 
 
 def _is_about(item: outcomes.Item, subject: apart.Subject, title: str) -> bool:
@@ -2169,8 +2213,12 @@ def _about(row: dict[str, Any], metadata: dict[str, Any]) -> str:
 
 
 def _unconfirmed(found: outcomes.Outcomes) -> str:
+    guesses = [item for item in found.items if not item.added]
+    if found.source == outcomes.TRANSCRIPT and found.items and not guesses:
+        return ""
     if found.source == outcomes.TRANSCRIPT:
-        return " (unconfirmed: no write-up, these lines only sound like it)"
+        but = "" if len(guesses) == len(found.items) else "but for what the user added, "
+        return f" (unconfirmed: no write-up, {but}these lines only sound like it)"
     return " (write-up made before the transcript was corrected)" if found.stale else ""
 
 
@@ -2183,6 +2231,9 @@ def _item_line(item: outcomes.Item) -> str:
         return f"- {said}{heard}"
     written = f"- {f'{item.owner}: ' if item.owner else ''}{item.text}"
     written += f" (due {item.due})" if item.due else ""
+    if item.added:
+        written += " (added by the user)"
+        return f"{written}\n  {said}" if said else written
     return f"{written}\n  {said}" if said else f"{written}\n  (no line found for it)"
 
 
@@ -2199,7 +2250,7 @@ def _outcomes_dict(row: dict[str, Any], found: outcomes.Outcomes) -> dict[str, A
         "title": meeting_title(row),
         "local_time": _local_time(row.get("created_at")),
         "source": found.source,
-        **({"unconfirmed": True} if found.source == outcomes.TRANSCRIPT else {}),
+        **({"unconfirmed": True} if _unconfirmed(found).startswith(" (unconf") else {}),
         **({"write_up_stale": True} if found.stale else {}),
         "items": [item.as_dict() for item in found.items],
     }

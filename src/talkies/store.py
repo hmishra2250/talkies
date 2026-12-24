@@ -282,6 +282,28 @@ class TranscriptStore:
             connection.execute(
                 "CREATE INDEX IF NOT EXISTS transcripts_folder_idx ON transcripts(folder_id)"
             )
+            # To-dos the user added by hand (own_todos.py), of a meeting or of none. ``start`` and
+            # ``end``: the moment it was said. ``due``: the day set for it, "" for none; NULL: as
+            # its words say. A meeting's go with it, whichever Talkies or tool deletes it.
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS own_todos (
+                    id INTEGER PRIMARY KEY,
+                    transcript_id INTEGER,
+                    text TEXT NOT NULL,
+                    start REAL,
+                    end REAL,
+                    done_at TEXT,
+                    due TEXT,
+                    created_at TEXT NOT NULL
+                )
+                """
+            )
+            _trigger(
+                connection,
+                """CREATE TRIGGER transcripts_deleted_todos AFTER DELETE ON transcripts
+                   BEGIN DELETE FROM own_todos WHERE transcript_id = old.id; END""",
+            )
             # Text changed (by this Talkies or an older one, which knows nothing of the folded
             # copy or the count): folded and counted again when next needed. Plain SQL, so any
             # SQLite can run it.
@@ -973,13 +995,15 @@ class TranscriptStore:
         return [rows[meeting_id] for meeting_id in meeting_ids if meeting_id in rows]
 
     def written_since(
-        self, since: datetime | None, *, limit: int | None = None
+        self, since: datetime | None, *, limit: int | None = None, folder: int | None = None
     ) -> list[dict[str, object]]:
         """The meetings saved since then (None: any) that aren't private or discarded, newest
         first, as Home reads them: what they are called, who was there and what was written up,
-        without what was said, which is nearly all of an hour's row."""
+        without what was said, which is nearly all of an hour's row. ``folder``: only its own."""
 
         when = "" if since is None else "AND julianday(created_at) >= julianday(?)"
+        when += "" if folder is None else " AND folder_id = ?"
+        asked = [value for value in (since and since.isoformat(), folder) if value is not None]
         with self._connect() as connection:
             connection.row_factory = sqlite3.Row
             rows = connection.execute(
@@ -990,7 +1014,7 @@ class TranscriptStore:
                     FROM transcripts
                     WHERE mode = 'meeting' AND {self._NOT_DISCARDED} AND {self._NOT_PRIVATE} {when}
                     ORDER BY julianday(created_at) DESC, id DESC LIMIT ?""",
-                [*([] if since is None else [since.isoformat()]), -1 if limit is None else limit],
+                [*asked, -1 if limit is None else limit],
             ).fetchall()
         # Again as every other reader asks it: SQLite can't read all the JSON Python can.
         return [row for row in map(dict, rows) if not is_private(row)]
@@ -1184,6 +1208,9 @@ class TranscriptStore:
                 f"""SELECT f.id, f.name, f.rule, f.created_at,
                        (SELECT COUNT(*) FROM transcripts
                         WHERE folder_id = f.id AND {self._NOT_EMPTY}{hidden}) AS count,
+                       (SELECT COUNT(*) FROM transcripts
+                        WHERE folder_id = f.id AND mode = 'meeting' AND {self._NOT_DISCARDED}
+                        AND {self._NOT_EMPTY}{hidden}) AS meetings,
                        EXISTS (SELECT 1 FROM transcripts WHERE folder_id = f.id) AS used
                     FROM folders f ORDER BY f.name COLLATE NOCASE"""
             ).fetchall()
@@ -1723,6 +1750,15 @@ class TranscriptStore:
                 ),
             )
             connection.execute("DELETE FROM voice_samples WHERE transcript_id = ?", (second_id,))
+            # Its to-dos added by hand, their moments moved as its lines are.
+            connection.execute(
+                """UPDATE own_todos SET transcript_id = ?1, start = start + ?3 -
+                          (SELECT coalesce(duration_seconds, 0) FROM transcripts WHERE id = ?2),
+                          end = end + ?3 -
+                          (SELECT coalesce(duration_seconds, 0) FROM transcripts WHERE id = ?2)
+                   WHERE transcript_id = ?2""",
+                (first_id, second_id, duration_seconds),
+            )
             connection.execute("DELETE FROM transcripts WHERE id = ?", (second_id,))
         return self.get(first_id)
 

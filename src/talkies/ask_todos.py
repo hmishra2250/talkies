@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from . import brief, due, meeting_recall, outcomes
+from . import brief, due, meeting_recall, outcomes, own_todos
 from .apart import Subject
 from .ask import QUESTION_CHARS, evidence, source
 from .passages import Line, meeting_lines, row_metadata
@@ -125,27 +125,31 @@ def answer(
     if len(question) > QUESTION_CHARS or not (wanted := asked(question, now)):
         return None
     rows = store.written_since(wanted.since)
+    today = now.astimezone().date()
+    kept = own_todos.rows(store)
+    own = own_todos.items(kept, since=wanted.since, until=wanted.until, today=today)
     items = [
         item
         for item in meeting_recall.todos(
-            rows, since=wanted.since, until=wanted.until, today=now.astimezone().date()
+            rows, since=wanted.since, until=wanted.until, today=today, own=own
         )
         if item["whose"] == meeting_recall.YOU
     ]
     full = {int(row["id"]): row for row in _whole(store, items)}
-    lines = {number: _lines(row) for number, row in full.items()}
+    lines = {number: _lines(row, kept) for number, row in full.items()}
     # One missing here was made private, deleted or written up again meanwhile.
     theirs = [
-        (item, found)
+        (item, found or ())
         for item in items
         if (found := lines.get(item["meeting_id"], {}).get(item["text"].casefold()))
+        or item.get("own")
     ]
     if wanted.subject:
         texts = [
             [
                 item["text"],
                 item["title"],
-                *_with(full[item["meeting_id"]]),
+                *_with(full.get(item["meeting_id"], {})),
                 *(x.text for x in found),
             ]
             for item, found in theirs
@@ -160,8 +164,13 @@ def answer(
     shown = fits[:MAX_TODOS]
     meetings = {
         number: f"M{at}"
-        for at, number in enumerate(dict.fromkeys(item["meeting_id"] for item, _ in shown), 1)
+        for at, number in enumerate(
+            dict.fromkeys(item["meeting_id"] for item, _ in shown if item["meeting_id"] in full), 1
+        )
     }
+    leads = _leads(
+        wanted, len(fits), len(shown), done, own=any(item.get("own") for item, _ in shown)
+    )
     said: list[str] = []
     citations: list[dict[str, Any]] = []
     for item, found in shown:
@@ -173,7 +182,8 @@ def answer(
         cites = " ".join(f"[{ref}]" for ref in refs)
         says = str((item.get("due") or {}).get("says") or "")
         when = f", {says[0].lower()}{says[1:]}" if says else ""
-        said.append(f"- {_plain(item['text'])} ({_uncited(item['title'])}{when}) {cites}")
+        origin = _uncited(item["title"]) or "added by you"
+        said.append(f"- {_plain(item['text'])} ({origin}{when}) {cites}".rstrip())
     return {
         "ok": True,
         "question": question,
@@ -181,7 +191,7 @@ def answer(
         "consent": "",
         "searched": len(rows),
         "loose": False,
-        "answer": "\n".join([_leads(wanted, len(fits), len(shown), done), "", *said]),
+        "answer": "\n".join([leads, "", *said]),
         "cited": list(meetings.values()),
         "citations": citations,
         "invented": [],
@@ -198,10 +208,11 @@ def answer(
     }
 
 
-def _leads(wanted: Asked, count: int, shown: int, done: int) -> str:
+def _leads(wanted: Asked, count: int, shown: int, done: int, *, own: bool = False) -> str:
+    origin = f"the write-ups of {wanted.period}" + (" and those you added" if own else "")
     about = f" about {wanted.subject}" if wanted.subject else ""
     what = "One to-do" if count == 1 else f"{count} to-dos"
-    text = f"{what} of yours{about} still open, from the write-ups of {wanted.period}"
+    text = f"{what} of yours{about} still open, from {origin}"
     text += f". The first {shown}:" if shown < count else ":"
     return text if not done else f"{text[:-1]} ({done} more ticked as done):"
 
@@ -220,9 +231,9 @@ def _with(row: dict[str, Any]) -> list[str]:
     return list(names) if len(names) == 1 else []
 
 
-def _lines(row: dict[str, Any]) -> dict[str, tuple[Line, ...]]:
+def _lines(row: dict[str, Any], own: list[dict[str, Any]]) -> dict[str, tuple[Line, ...]]:
     """For each to-do of a meeting, its line of the write-up, and the line of the transcript that
-    has most of its words, if any has enough."""
+    has most of its words, if any has enough; for one the user made of a line, that line."""
 
     metadata = row_metadata(row)
     summary = str(metadata.get("summary") or "")
@@ -234,6 +245,13 @@ def _lines(row: dict[str, Any]) -> dict[str, tuple[Line, ...]]:
     for (number, text, _done), place in zip(items, places, strict=True):
         note = Line(written[number].strip(), "notes")
         found.setdefault(text.casefold(), (note,) if place is None else (note, spoken[place]))
+    for one in own:
+        at = one["start"]
+        line = at is not None and next(
+            (x for x in spoken if x.start is not None and x.start <= at < (x.end or 0)), None
+        )
+        if one["id"] == row["id"] and line:
+            found[one["text"].casefold()] = (line,)
     return found
 
 

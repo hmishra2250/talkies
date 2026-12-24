@@ -35,10 +35,16 @@ def between(first: date, days: int) -> tuple[datetime, datetime]:
 
 
 def said(
-    rows: Iterable[dict[str, Any]], written: Sequence[dict[str, Any]], *, first: date, days: int = 1
+    rows: Iterable[dict[str, Any]],
+    written: Sequence[dict[str, Any]],
+    *,
+    first: date,
+    days: int = 1,
+    own: Iterable[dict[str, Any]] = (),
 ) -> dict[str, Any]:
     """``rows``: what History has of the period. ``written``: the meetings with a write-up of
-    the last month (store.written_since), newest first, for what is still to do."""
+    the last month (store.written_since), newest first, for what is still to do; ``own``: the
+    to-dos the user added by hand (own_todos.items)."""
 
     since, until = between(first, days)
     items: list[dict[str, Any]] = []
@@ -64,7 +70,7 @@ def said(
             )
         else:
             _add_dictation(items, row, text, at)
-    todos = meeting_recall.todos(written, since=meeting_recall.period(until))
+    todos = meeting_recall.todos(written, since=meeting_recall.period(until), own=own)
     ticked = [
         {**item, "text": _own(item["text"])}
         for item in todos
@@ -142,6 +148,7 @@ def _update(
         for item in items
         if item["kind"] == "meeting" and not item["decisions"] and not item["failed"]
     ]
+    # One the user added, of no meeting, stands before the first meeting's name.
     left = [
         {
             "text": item["text"],
@@ -149,7 +156,7 @@ def _update(
             "id": item["meeting_id"],
             **({"due": item["due"]} if "due" in item else {}),
         }
-        for item in still
+        for item in sorted(still, key=lambda item: bool(item["title"]))
     ]
     return {"did": did + met, "todo": left[:OPEN_LINES], "more": max(0, len(left) - OPEN_LINES)}
 
