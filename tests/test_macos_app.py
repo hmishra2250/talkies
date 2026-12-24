@@ -11,6 +11,9 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
+import time
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -1059,3 +1062,219 @@ def test_a_dictation_refused_for_the_model_is_not_a_menu_error() -> None:
     core = macos_app.AppCore(supervisor, request=request)
     core.dispatch({"command": "start", "mode": "dictation"}).join(timeout=5)
     assert core.last_error is None
+
+
+# --- the menu goes with what Talkies does ---------------------------------------------------------
+
+
+def _meeting(ident: str = "A", **more) -> dict:
+    return {"ok": True, "state": "recording", "mode": "meeting", "recording_id": ident, **more}
+
+
+def _core(request, **how) -> macos_app.AppCore:
+    supervisor = SimpleNamespace(alive=True, tick=lambda daemon_reachable: None)
+    return macos_app.AppCore(supervisor, request=request, **how)
+
+
+def test_a_recording_is_shown_while_the_one_before_is_transcribed() -> None:
+    status = _meeting("B", busy=True)
+    state = macos_app.menu_state(status)
+    assert state.recording and state.icon == "talkies.live"
+    items = {item.title: item for item in macos_app.menu_items(state, status)}
+    assert items["Stop and Save"].enabled and items["Cancel Recording"].enabled
+    # The Stop of A is answered only when its words are there: B is another recording.
+    assert macos_app.menu_state(status, pending="stop", pending_for="A").recording
+    ending = macos_app.menu_state(status, pending="stop", pending_for="B")
+    assert ending.busy and not ending.recording
+
+
+def test_an_item_carries_the_request_it_was_drawn_with() -> None:
+    def requests(status: dict) -> dict:
+        items = macos_app.menu_items(macos_app.menu_state(status), status)
+        return {item.title: macos_app.drawn_request(item.represented) for item in items}
+
+    drawn = requests(_meeting(editing=True))
+    stop = {"command": "stop", "recording": "A"}
+    assert drawn["Stop and Save"] == drawn["Stop Meeting Recording"] == stop
+    assert drawn["Pause Recording"] == {"command": "pause", "recording": "A"}
+    assert drawn["Cancel Recording"] == {"command": "cancel", "recording": "A"}
+    assert requests(_meeting(paused=True))["Resume Recording"]["command"] == "resume"
+    idle = requests({"ok": True, "state": "idle"})
+    assert idle["Start Dictation"] == {"command": "start", "mode": "dictation"}
+    assert idle["Record a Meeting"] == {"command": "start", "mode": "meeting"}
+    assert macos_app.drawn_request(None) is None and macos_app.drawn_request("7") is None
+
+
+def test_cancel_editing_is_not_cancel_recording() -> None:
+    status = _meeting(editing=True)
+    items = macos_app.menu_items(macos_app.menu_state(status), status)
+    actions = {item.title: item.action for item in items}
+    assert actions["Cancel Editing"] == "cancelEditing:"
+    assert actions["Cancel Recording"] == "cancelRecording:"
+
+
+def test_a_failed_click_is_told_for_a_minute_or_until_the_next_recording() -> None:
+    now, status = [100.0], {"ok": True, "state": "idle"}
+
+    def request(payload, **_how):
+        if payload["command"] == "status":
+            return dict(status)
+        late = payload["command"] == "stop"
+        return {"ok": False, "error": "No", **({"ended": True} if late else {})}
+
+    core = _core(request, clock=lambda: now[0])
+    core.dispatch({"command": "paste_last"}).join(5)
+    core.poll_once()
+    assert core.last_error == "No"
+    now[0] += macos_app.ERROR_SECONDS
+    core.poll_once()
+    assert core.last_error is None
+    core.dispatch({"command": "paste_last"}).join(5)
+    status.update(_meeting("B"))
+    core.poll_once()
+    assert core.last_error is None
+    core.dispatch({"command": "stop", "recording": "A"}).join(5)  # clicked too late: no error
+    assert core.last_error is None
+
+
+def test_another_request_doesnt_end_the_wait_for_a_stop() -> None:
+    go = threading.Event()
+
+    def request(payload, **_how):
+        if payload["command"] == "stop":
+            go.wait(5)
+        return {"ok": True, "state": "idle"}
+
+    core = _core(request)
+    stopping = core.dispatch({"command": "stop", "recording": "A"})
+    core.dispatch({"command": "update_check"}).join(5)
+    assert core.pending == "stop"
+    go.set()
+    stopping.join(5)
+    assert core.pending is None
+
+
+def test_a_menu_that_opens_asks_how_things_are_now() -> None:
+    status = _meeting()
+    core = _core(lambda _payload, **_how: dict(status))
+    core.poll_once()
+    status = {"ok": True, "state": "idle"}
+    core.look_now(5)
+    assert not core.state().recording and core.state().title == "Talkies is ready"
+
+
+def test_a_menu_that_opens_never_waits_long_nor_takes_an_older_answer() -> None:
+    go, polling, slow = threading.Event(), threading.Event(), [False]
+
+    def request(_payload, **_how):
+        if slow[0]:
+            slow[0] = False
+            polling.set()
+            go.wait(5)
+            return _meeting()
+        return {"ok": True, "state": "idle"}
+
+    core = _core(request)
+    slow[0] = True
+    began = time.monotonic()
+    core.look_now(0.05)
+    assert time.monotonic() - began < 2 and polling.is_set()
+    core.poll_once()  # asked later, and answered first
+    go.set()
+    time.sleep(0.1)
+    assert not core.state().recording
+
+
+def _after(old: list, new: list) -> list:
+    shown = list(old)
+    for start, end, items in macos_app.menu_changes(old, new):
+        shown[start:end] = items
+    return shown
+
+
+def test_an_open_menu_changes_only_what_is_different() -> None:
+    rows = {"menu": {"said": [{"id": 7, "text": "Hello"}], "recording": "Standup"}}
+    recording, idle = {**_meeting(), **rows}, {"ok": True, "state": "idle", **rows}
+
+    def items(status: dict) -> list:
+        return macos_app.menu_items(macos_app.menu_state(status), status)
+
+    old, new = items(recording), items(idle)
+    assert _after(old, new) == new and _after(new, old) == old
+    touched = [
+        item for start, end, _new in macos_app.menu_changes(old, new) for item in old[start:end]
+    ]
+    assert "Quit Talkies" not in [item.title for item in touched]
+    # The elapsed time alone is no change: the drop-down under the pointer stays open.
+    later = [replace(item, trailing="9:59") if item.header else item for item in old]
+    assert macos_app.menu_changes(old, later) == []
+
+
+@pytest.mark.skipif(not ON_MAC, reason="needs AppKit")
+def test_an_open_nsmenu_is_updated_in_place() -> None:
+    pytest.importorskip("AppKit")
+    from AppKit import NSMenu
+    from Foundation import NSObject
+
+    def items(status: dict) -> list:
+        return macos_app.menu_items(macos_app.menu_state(status), status)
+
+    old, new = items(_meeting()), items({"ok": True, "state": "idle"})
+    menu, target = NSMenu.alloc().init(), NSObject.alloc().init()
+    macos_app.render_menu(menu, old, target)
+    last = menu.itemAtIndex_(menu.numberOfItems() - 1)
+    macos_app.update_menu(menu, old, new, target)
+    shown = [menu.itemAtIndex_(index) for index in range(menu.numberOfItems())]
+    assert [str(item.title()) for item in shown] == [item.title for item in new]
+    assert shown[-1] is last  # Quit Talkies, untouched
+    start = next(item for item in shown if item.title() == "Start Dictation")
+    assert macos_app.drawn_request(start.representedObject())["command"] == "start"
+
+
+# --- quitting -------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("cut", "anyway", "window", "did"),
+    [
+        ([], None, "none", ["window", "leave"]),
+        (["A meeting"], True, "quit", ["ask", "window", "leave"]),
+        (["A meeting"], False, "quit", ["ask"]),  # Cancel: nothing has been closed
+        ([], None, "busy", ["window", "stay"]),  # it holds typing not saved
+    ],
+)
+def test_a_quit_the_user_picks_asks_first(cut, anyway, window, did) -> None:
+    done: list[str] = []
+
+    def note(what: str, answer=None):
+        return lambda *_: (done.append(what), answer)[1]
+
+    left = macos_app.quit_by_user(
+        cut_short=lambda: cut,
+        ask=note("ask", anyway),
+        close_window=note("window", window),
+        stay=note("stay"),
+        leave=note("leave"),
+    )
+    assert done == did and left is ("leave" in did)
+
+
+def test_what_a_quit_cuts_short_is_the_services_to_say() -> None:
+    assert _core(lambda *_a, **_h: {"ok": True, "cut_short": ["A meeting"]}).cut_short() == [
+        "A meeting"
+    ]
+    assert _core(lambda *_a, **_h: {"ok": False, "unreachable": True}).cut_short() == []
+    (line,) = _core(lambda *_a, **_h: {"ok": False, "timeout": True}).cut_short()
+    assert "doesn’t answer" in line
+
+
+def test_talkies_opened_while_it_quits_waits_for_its_turn(tmp_path) -> None:
+    path = tmp_path / "app.lock"
+    held = macos_app.acquire_single_instance(path)
+    assert macos_app.wait_for_quitting(path, seconds=5) is None  # it stays: show its window
+    macos_app.mark_quitting(path)
+    threading.Timer(0.3, held.close).start()
+    lock = macos_app.wait_for_quitting(path, seconds=5)
+    assert lock is not None
+    assert macos_app.QUITTING not in path.read_text()  # the new one's own
+    lock.close()

@@ -696,3 +696,96 @@ def test_a_packaged_install_enables_the_packaged_tray_unit(tmp_path, monkeypatch
     ok = subprocess.CompletedProcess([], 0, "", "")
     assert install.install_tray(home=home, run=lambda command, **_: ok) == vendor
     assert not own.exists()  # it would shadow the package's unit
+
+
+# --- a click that comes late ----------------------------------------------------------------------
+
+
+def late_click(bus: Connection, tray: TrayIcon, daemon: Daemon, label: str, then: dict) -> None:
+    """Click ``label`` by the id it was shown with, once the menu has changed to ``then``."""
+
+    shown = item_id(bus, label)
+    daemon.status = then
+    tray.core.poll_once()
+    tray.refresh()
+    bus.invoke(MENU_PATH, "Event", shown, "clicked", Variant("s", ""), 0)
+
+
+def test_an_id_is_never_given_to_another_item() -> None:
+    said = {"said": [{"id": 7, "text": "Hello"}]}
+    meeting = {**recording("meeting"), "recording_id": "A", "menu": {**said, "recording": "Call"}}
+    tray, bus, daemon, *_ = make_tray(meeting)
+    late_click(bus, tray, daemon, "Pause Recording", {**READY, "menu": said})
+    assert daemon.requests == []  # it was "paste the last one"
+    waits = {**said, "agents": [{"id": "a", "text": "Claude waits"}]}
+    tray, bus, daemon, *_ = make_tray({**READY, "menu": waits})
+    late_click(bus, tray, daemon, "Start Dictation", {**READY, "menu": said})
+    assert daemon.requests == [{"command": "start", "mode": "dictation"}]
+
+
+def test_a_menu_that_changes_and_changes_back_reuses_no_id() -> None:
+    tray, bus, daemon, *_ = make_tray({**recording("note"), "recording_id": "A"})
+    first = item_id(bus, "Stop and Save")
+    late_click(bus, tray, daemon, "Stop and Save", dict(READY))
+    daemon.status = {**recording("note"), "recording_id": "B"}
+    tray.core.poll_once()
+    tray.refresh()
+    assert item_id(bus, "Stop and Save") != first
+    click(bus, "Stop and Save")
+    assert daemon.requests == [{"command": "stop", "recording": "B"}]
+
+
+def test_a_menu_about_to_show_asks_the_daemon_first() -> None:
+    _tray, bus, daemon, *_ = make_tray(recording("meeting"))
+    daemon.status = dict(READY)
+    assert plain(bus.invoke(MENU_PATH, "AboutToShow", 0).value) == (True,)
+    assert "Start Dictation" in labels(bus)
+
+
+# --- quitting -------------------------------------------------------------------------------------
+
+
+def test_quit_closes_the_window_and_the_live_panel() -> None:
+    here = {"dev.talkies.Window": 41, "dev.talkies.LivePanel": 42}
+    asked: list[int] = []
+
+    def kill(pid: int, _signal: int) -> None:
+        asked.append(pid)
+        for name in [name for name, owner in here.items() if owner == pid]:
+            del here[name]
+
+    assert linux_tray.close_windows(here.get, kill=kill) == "quit"
+    assert asked == [41, 42]
+    assert linux_tray.close_windows(here.get, kill=kill) == "none"
+
+
+def test_a_window_with_typing_not_saved_stays() -> None:
+    here = {"dev.talkies.Window": 41, "dev.talkies.LivePanel": 42}
+    asked: list[int] = []
+    outcome = linux_tray.close_windows(
+        here.get, kill=lambda pid, _signal: asked.append(pid), seconds=0.0
+    )
+    assert outcome == "busy" and asked == [41]  # and the live panel stays with it
+
+
+@pytest.mark.parametrize(
+    ("code", "stderr", "quits"),
+    [(0, b"", True), (1, b"", False), (3, b"", True), (1, b"Traceback: no Gtk", True)],
+)
+def test_the_question_before_a_quit(monkeypatch, code, stderr, quits) -> None:
+    asked: list[list[str]] = []
+
+    def run(command, **_how):
+        asked.append(command)
+        return subprocess.CompletedProcess(command, code, b"", stderr)
+
+    monkeypatch.setattr(linux_tray.subprocess, "run", run)
+    assert linux_tray.ask_to_quit(["A meeting is being recorded."]) is quits
+    assert asked[0][-1] == "A meeting is being recorded."
+    compile(linux_tray.ASK_TO_QUIT, "ask", "exec")
+
+
+def test_the_windows_names_are_the_ones_it_has() -> None:
+    from talkies import gnome_window
+
+    assert linux_tray.WINDOW_NAMES == (gnome_window.APP_ID, gnome_window.LIVE_PANEL_APP_ID)

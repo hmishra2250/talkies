@@ -484,7 +484,6 @@ def test_meeting_page_endpoints_reach_the_service(tmp_path: Path) -> None:
                 {"command": "ask", "assistant": "claude", "preset": "catch_up"},
             ),
             ("copy", {"minutes": 5}, {"command": "copy_context", "minutes": 5}),
-            ("stop", {}, {"command": "stop"}),
             (
                 "write-up",
                 {"template": "standup", "transcript_id": 3},
@@ -498,6 +497,15 @@ def test_meeting_page_endpoints_reach_the_service(tmp_path: Path) -> None:
         ):
             assert _send_json(f"{handle.url}api/meeting/{path}", "POST", payload)["ok"] is True
             assert service.requests[-1] == expected
+        # Stop: the meeting under way, by its name; never a dictation begun since.
+        meeting = {"ok": True, "state": "recording", "mode": "meeting", "recording_id": "A"}
+        service.status = lambda: meeting
+        assert _send_json(f"{handle.url}api/meeting/stop", "POST", {})["ok"] is True
+        assert service.requests[-1] == {"command": "stop", "recording": "A"}
+        meeting["mode"] = "dictation"
+        with pytest.raises(HTTPError):
+            _send_json(f"{handle.url}api/meeting/stop", "POST", {})
+        assert len([r for r in service.requests if r["command"] == "stop"]) == 1
         # Ask about your meetings: the question, and whether only to find the meetings.
         asked = {"question": "When do we launch?", "preview": True}
         assert _send_json(f"{handle.url}api/meetings/ask", "POST", asked)["ok"] is True
