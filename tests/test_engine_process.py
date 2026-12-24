@@ -174,9 +174,8 @@ def test_closing_waits_for_the_transcription_under_way(engine) -> None:
     asking = threading.Thread(target=lambda: heard.append(one.transcribe(Path("a clip"))[0]))
     asking.start()
     time.sleep(0.2)  # the child is loading, and the clip waits for it
-    began = time.monotonic()
     ending = one.close()
-    assert time.monotonic() - began < 0.2  # whoever lets it go doesn't wait
+    assert heard == []  # whoever lets it go doesn't wait
     asking.join(10)
     assert heard == ["heard a clip"]
     ending.join(10)

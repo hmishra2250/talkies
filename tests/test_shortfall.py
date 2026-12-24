@@ -127,10 +127,12 @@ def test_the_clock_sees_audio_arrive_by_itself(tmp_path: Path) -> None:
     clock = CaptureClock(tmp_path / "a.wav", sample_rate=16000, channels=1)
     clock.start()
     time.sleep(0.2)
-    clock.path.write_bytes(bytes(shortfall._HEADER_BYTES + 3200))
+    arrived = time.monotonic()
+    clock.path.write_bytes(bytes(shortfall._HEADER_BYTES + 3200))  # a tenth of a second of it
     time.sleep(0.4)
     clock.stop()
-    assert 0.4 <= clock.seconds < 0.6
+    # From when it arrived, however long the computer took: not from the clock's start.
+    assert 0.4 <= clock.seconds <= time.monotonic() - arrived + 0.15
 
 
 # ---- through the service ------------------------------------------------------------------------
