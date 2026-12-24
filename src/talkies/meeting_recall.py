@@ -87,14 +87,17 @@ def your_names(metadatas: Iterable[dict[str, Any]]) -> set[str]:
 
 def whose(text: str, names: set[str], others: set[str]) -> str:
     """YOU, OTHERS or NOBODY, from how an item begins. ``names``: the user's; a first name alone
-    is theirs unless one of ``others``, the people of that meeting, has it too."""
+    is theirs unless one of ``others``, the people of that meeting, has it too. "Mic", heard on
+    the user's microphone while the call was silent, may be the user: NOBODY says so."""
 
     taken = {name.split()[0] for name in others - names if name}
     yours = _YOU | names | ({name.split()[0] for name in names} - taken)
     label, colon, _rest = text.partition(":")
     if colon and (brief.is_name(label) or re.fullmatch(r"Speaker \d+", label)):
         owners = [_name(re.sub(r"\([^)]*\)", "", one)) for one in _AND.split(label)]
-        return YOU if yours.intersection(owners) else OTHERS
+        if yours.intersection(owners):
+            return YOU
+        return NOBODY if owners == ["mic"] else OTHERS
     begins = "|".join(re.escape(name) for name in sorted(yours, key=len, reverse=True))
     return YOU if re.match(rf"(?:{begins}) {_TO_DO_IT}", _name(text)) else NOBODY
 

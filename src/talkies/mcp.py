@@ -271,8 +271,9 @@ TOOLS: list[dict[str, Any]] = [
         "description": (
             "Transcript of the meeting or voice note Talkies is recording right now, as "
             "timestamped lines labelled with who spoke (You, Them, Speaker 2, or the names the "
-            "user gave), then the user's typed notes. Returns a cursor: pass it back as since "
-            "to get only the lines said after it (and the notes, if they changed), or a note "
+            "user gave; Mic is whoever the user's microphone heard while the call was silent, "
+            "perhaps not the user), then the user's typed notes. Returns a cursor: pass it back as "
+            "since to get only the lines said after it (and the notes, if they changed), or a note "
             "that the meeting ended. Pass minutes for only the last N minutes. The newest few "
             "seconds may not be transcribed yet."
         ),
@@ -2172,10 +2173,11 @@ def _with_own(
 
 def _is_yours(item: outcomes.Item, names: set[str], others: set[str]) -> bool:
     """Whether an action item is the user's: as Home tells (meeting_recall.py), or, without a
-    write-up, something they took on themselves. What they added is, unless it names somebody."""
+    write-up, something they took on themselves. What they added is, unless it names somebody.
+    "Mic" may be the user (live.SPEAKER_NAMES): given with that name on it, to be judged."""
 
     if not item.text:
-        return item.heard == "taken on" and bool(item.line and item.line.speaker == "You")
+        return item.heard == "taken on" and bool(item.line and item.line.speaker in ("You", "Mic"))
     text = f"{item.owner}: {item.text}" if item.owner else item.text
     owner = meeting_recall.whose(text, names, others)
     return owner == meeting_recall.YOU or (item.added and owner != meeting_recall.OTHERS)

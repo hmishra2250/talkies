@@ -4,6 +4,7 @@ are put in the user's mouth. Made-up calls, lines and sound only."""
 from __future__ import annotations
 
 import io
+import json
 import wave
 from types import SimpleNamespace
 
@@ -11,7 +12,7 @@ import numpy as np
 import pytest
 from test_callwatch import Desk
 
-from talkies import live_speakers
+from talkies import chat, companion, live_speakers, mcp, meeting_recall, outcomes, proof
 from talkies.call_signs import CallSigns, View
 from talkies.daemon import _carry_voices
 from talkies.live import LiveTranscript
@@ -283,3 +284,64 @@ def test_voices_are_told_apart_where_only_the_microphone_heard_them(tmp_path, mo
     assert service._can_separate_voices([line(0, 8, "you"), line(20, 28, "mic")])
     assert service._can_separate_voices([line(20, 28, "you", voice="room-1", heard="mic")])
     assert not service._can_separate_voices([line(0, 8, "you")])
+
+
+# ---- "Mic" may be the user ---------------------------------------------------------------------
+
+TASK = "I'll send the migration runbook to finance on Friday."
+
+
+def meeting(*lines: tuple[str, str], summary: str = "") -> dict:
+    segments = [
+        {"start": at * 10.0, "end": at * 10.0 + 6, "text": text, "speaker": speaker}
+        for at, (speaker, text) in enumerate(lines)
+    ]
+    metadata = {"segments": segments, **({"summary": summary} if summary else {})}
+    return {
+        "id": 1,
+        "mode": "meeting",
+        "text": "x",
+        "edited_at": None,
+        "metadata_json": json.dumps(metadata),
+    }
+
+
+def proved(*lines: tuple[str, str]) -> proof.Proof:
+    summary = "## Next steps\n- [ ] You: send the migration runbook to finance on Friday\n"
+    return proof.of_meeting(meeting(("them", "Good morning."), *lines, summary=summary))[0].proof
+
+
+def test_a_promise_into_the_microphone_alone_may_be_the_users() -> None:
+    sure, unsure = proved(("you", TASK)), proved(("mic", TASK))
+    assert sure.places and sure.sure
+    assert unsure.places and not unsure.sure  # shown, as one to check
+    assert unsure.places[0].speaker == "Mic"
+
+
+def test_a_promise_of_the_others_is_still_not_the_users() -> None:
+    assert not proved(("them", TASK)).places
+    assert not proved(("mic", "I'll be right back."), ("them", TASK)).places
+
+
+def test_a_to_do_of_mic_is_not_somebody_elses() -> None:
+    assert meeting_recall.whose("Mic: send the deck", set(), set()) == meeting_recall.NOBODY
+    assert meeting_recall.whose("Priya: send the deck", set(), set()) == meeting_recall.OTHERS
+    assert meeting_recall.whose("Mic and Priya: send it", set(), set()) == meeting_recall.OTHERS
+    for speaker, yours in (("you", True), ("mic", True), ("them", False)):
+        row = meeting((speaker, TASK))
+        found = outcomes.find(row, outcomes.load_metadata(row), {}, outcomes.ACTIONS)
+        assert [mcp._is_yours(item, set(), set()) for item in found.items] == [yours]
+
+
+def test_assistants_are_told_who_mic_is() -> None:
+    def told(speaker: str) -> tuple[str, str]:
+        lines = json.loads(meeting(("them", "Hello."), (speaker, TASK))["metadata_json"])[
+            "segments"
+        ]
+        view = chat.MeetingView(title="Sync", started_at=None, live=False, segments=lines)
+        return companion.build_context(lines, started_at=None).text, chat._header(view)
+
+    for text in told("mic"):
+        assert '"Mic" is whoever' in text and "perhaps somebody else" in text
+    for text in told("you"):
+        assert "Mic" not in text
