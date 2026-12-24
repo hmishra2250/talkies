@@ -92,16 +92,23 @@ the preview request expire after five seconds. Copy, Ask, MCP, notes and history
 finalized lines. The end-of-meeting log includes counts and timings without the draft words.
 
 **You** and **Them** indicate the microphone and remote track when the source is clear.
-The mixed mode leaves unclear overlaps unlabeled. If a previously active remote track has
-12 seconds of digital silence, new mic speech is marked **Mic** until that track returns.
-The panel and recording pill warn when only the microphone has signal. A silent remote
-track can also mean everyone else is quiet. Muting in Zoom or Meet may leave the microphone
+The mixed mode leaves longer unclear overlaps unlabeled; a word or two whose side is unclear
+goes with the line it is in. If a previously active remote track has 12 seconds of digital
+silence, new mic speech is marked **Mic** until that track returns or its voices are told apart
+(`diarize.label_only_mic`; live, the process that listens for voices hears the microphone in the
+call's place meanwhile). The panel and recording pill warn when only the microphone has signal,
+and after 30 seconds a notification says so once. In seven recorded calls that worked the
+longest digital silence was 15 seconds, one long stretch in one of them apart. A silent remote
+track can also mean that the call app's own speaker volume is at zero; the Mac's volume and mute
+make no difference to it. Muting in Zoom or Meet may leave the microphone
 available to Talkies. A shared mic can pick up several people.
 
 On macOS the system audio helper checks for missing capture callbacks. After callbacks
 have begun, a three-second stall with recording permission can trigger a restart of the
-same audio device. There are at most three attempts per recording. A callback delivering
-silent samples does not trigger a restart. Every 30 seconds the helper logs counts of
+same audio device. There are at most three attempts per recording. A tap that has given sound
+and then only digital zeros for 20 seconds, while a program plays, is made anew beside the old
+one and takes its place; that is tried again after 1, 2, 4 and then every 8 minutes until there
+is sound. Every 30 seconds the helper logs counts of
 callbacks, converted samples, nonzero samples, padding and restarts, without audio or words.
 
 For individual call voices, enable live speaker labeling in meeting settings, then give a

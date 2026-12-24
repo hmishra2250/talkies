@@ -12,7 +12,8 @@ These use the same worker and never enter final segments, saved text or assistan
 
 Meetings are recorded in stereo, microphone on the left and the speaker output on the right.
 Mixed to one (the default), words are labelled where one side consistently dominates the
-signal. Unclear words stay unattributed. With ``by_channel`` (``behavior.separate_channels``)
+signal. A word or two whose side is unclear goes with the line it is in; a longer stretch stays
+unattributed. With ``by_channel`` (``behavior.separate_channels``)
 each side is transcribed by itself, so its lines are "you" or "them". Against AMI's human
 transcripts that kept more words said over someone else, but took about 1.6x the time. A mono
 recording (voice
