@@ -357,6 +357,7 @@ class LiveSpeakers:
         self._turns: tuple[int, list[diarize.Turn]] = (-1, [])
         self._order: dict[int, str] = {}  # Nemotron's column -> the voice shown for it
         self._room: dict[int, str] = {}  # the same, of those heard on the microphone alone
+        self._rooms = 0  # numbers given to them: never twice, for a name may be typed for one
         self.you: list[float] | None = None  # the user's voice, from their dictations
         self._labelled: dict[tuple[float, float, str], list[dict[str, Any]]] = {}
         self._child: subprocess.Popen[str] | None = None
@@ -524,10 +525,13 @@ class LiveSpeakers:
             user = best if alike[best] >= diarize.YOU_SIMILARITY else None
         for column in heard:
             if column == user or column in self._order:
-                self._room.pop(column, None)
+                before = self._room.pop(column, "")
+                if column != user and (typed := self.names.pop(before, "")):
+                    # Heard on the call since: the name typed for them goes along.
+                    self.names.setdefault(self._order[column], typed)
             elif column not in self._room and (len(heard) > 1 or user is not None):
-                number = max((int(v.rsplit("-", 1)[-1]) for v in self._room.values()), default=0)
-                self._room[column] = f"room-{number + 1}"
+                self._rooms += 1
+                self._room[column] = f"room-{self._rooms}"
         out = []
         for line, column in zip(labelled, columns, strict=True):
             if column is None:
@@ -643,6 +647,10 @@ class LiveSpeakers:
         return self.error is None
 
 
+def _heard_on(line: dict[str, Any]) -> Any:
+    return line.get("heard") or line.get("speaker")
+
+
 def carry_live_names(
     segments: list[dict[str, Any]],
     voices: dict[str, Any],
@@ -690,7 +698,8 @@ def carry_live_names(
         if not old.get("voice"):
             continue
         for new in segments:
-            if not new.get("voice") or new.get("speaker") != old.get("speaker"):
+            # On the microphone alone, somebody live only in the room can be known as a caller now.
+            if not new.get("voice") or _heard_on(new) != _heard_on(old):
                 continue
             start = max(float(new["start"]), float(old["start"]))
             end = min(float(new["end"]), float(old["end"]))

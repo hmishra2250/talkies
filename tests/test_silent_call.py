@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 from test_callwatch import Desk
 
-from talkies import chat, companion, live_speakers, mcp, meeting_recall, outcomes, proof
+from talkies import chat, companion, diarize, live_speakers, mcp, meeting_recall, outcomes, proof
 from talkies.call_signs import CallSigns, View
 from talkies.daemon import _carry_voices
 from talkies.live import LiveTranscript
@@ -345,3 +345,84 @@ def test_assistants_are_told_who_mic_is() -> None:
         assert '"Mic" is whoever' in text and "perhaps somebody else" in text
     for text in told("you"):
         assert "Mic" not in text
+
+
+# ---- who the microphone heard ------------------------------------------------------------------
+
+ANA, PRIYA, USER = [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]
+
+
+def voices_of(*prints: list[float]) -> dict:
+    """What ``separate`` finds: each voice speaking eight seconds, from 20 s on."""
+
+    return {
+        "turns": [[20 + at * 10, 28 + at * 10, at + 1] for at in range(len(prints))],
+        "voices": {str(at + 1): {"seconds": 8, "embedding": one} for at, one in enumerate(prints)},
+    }
+
+
+def test_one_caller_alone_on_the_microphone_is_known_by_voice() -> None:
+    call = {"them-1": {"name": "Priya", "embedding": PRIYA}}
+    lines, new = diarize.label_only_mic([line(20, 28, "mic")], voices_of(PRIYA), None, call)
+    assert lines == [line(20, 28, "them", voice="them-1", heard="mic")] and new == {}
+    lines, new = diarize.label_only_mic([line(20, 28, "mic")], voices_of(ANA), None, call)
+    assert lines == [line(20, 28, "mic")] and new == {}  # anybody, the user too
+
+
+def test_a_microphone_that_could_not_be_told_apart_puts_no_words_in_a_callers_mouth(
+    tmp_path, monkeypatch
+) -> None:
+    service = Desk(tmp_path, monkeypatch).service
+    kept = [
+        line(0, 8, "them", voice="them-1"),
+        line(20, 28, "them", voice="them-1", heard="mic"),
+        line(30, 38, "you", voice="room-1", heard="mic"),
+        line(40, 48, "you", heard="mic"),
+    ]
+    voices = {"them-1": {"name": "Priya", "embedding": PRIYA}, "room-1": {"name": "Ana"}}
+    item = service.store.save(
+        mode="meeting",
+        text="x",
+        audio_path=None,
+        note_path=None,
+        metadata={"segments": kept, "voices": voices},
+    )
+    found = {"turns": [[0, 8, 1]], "voices": {"1": {"seconds": 8, "embedding": PRIYA}}}
+    assert service._label_voices(item, found, None, USER, 0.0)["ok"]
+    saved = json.loads(service.store.get(item)["metadata_json"])
+    assert saved["segments"] == [kept[0], line(20, 28, "mic"), *kept[2:]]
+    assert {key: value["name"] for key, value in saved["voices"].items()} == {
+        "them-1": "Priya",
+        "room-1": "Ana",
+    }
+
+
+def live_lines(speakers: LiveSpeakers, *columns: int) -> list[str | None]:
+    lines = [
+        line(at * 10, at * 10 + 8, "mic", voice=f"mic-{one}") for at, one in enumerate(columns)
+    ]
+    return [one.get("voice") for one in speakers._only_mic(lines)]
+
+
+def test_a_name_typed_live_never_passes_to_somebody_else(tmp_path) -> None:
+    speakers = LiveSpeakers(tmp_path / "call.wav")
+    assert live_lines(speakers, 1, 2) == ["room-1", "room-2"]
+    assert speakers.name("room-2", "Me")
+    speakers.you, speakers.prints = USER, {2: USER}  # heard enough of: it is the user
+    assert live_lines(speakers, 1, 2, 3) == ["room-1", None, "room-3"]
+    # The call is heard again, and room-1 with it: the name typed goes along.
+    assert speakers.name("room-1", "Priya")
+    speakers._order[1] = "them-1"
+    assert live_lines(speakers, 1, 2, 3) == ["them-1", None, "room-3"]
+    assert speakers.names["them-1"] == "Priya"
+
+
+def test_a_name_typed_for_the_microphones_voice_is_kept_when_it_is_a_caller() -> None:
+    live = [line(20, 28, "you", voice="room-1", heard="mic")]
+    after = [line(20, 28, "them", voice="them-1", heard="mic")]
+    typed = {"room-1": {"name": "Priya", "live": True}}
+    voices, carried = live_speakers.carry_live_names(after, {"them-1": {"name": None}}, live, typed)
+    assert voices["them-1"]["name"] == "Priya" and carried == {"them-1"}
+    # Another side at the same time is still another person.
+    over = [line(20, 28, "them", voice="them-1")]
+    assert not live_speakers.carry_live_names(over, {"them-1": {"name": None}}, live, typed)[1]

@@ -6219,9 +6219,10 @@ class TalkiesService:
         metadata = json.loads(str(row.get("metadata_json") or "{}"))
         previous = metadata.get("voices") or {}
         before = files.with_side(metadata)
-        segments, voices = diarize.label(
-            before if room is None else diarize.as_heard(before), result
-        )
+        # Without the microphone's pass, a caller's lines from there would be looked for on the
+        # silent call: nobody's until it works. The others keep who they were given to (below).
+        heard = diarize.as_heard(before, side="them" if room is None else "")
+        segments, voices = diarize.label(heard, result)
         kept_room: dict[str, Any] = {}
         if room is not None:
             segments, room_voices = diarize.label_room(segments, room, you)

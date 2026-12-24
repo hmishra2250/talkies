@@ -1294,12 +1294,13 @@ def label(
 ONLY_MIC = {"heard": "mic"}
 
 
-def as_heard(segments: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Lines given a voice from the microphone alone as they were before: nobody's yet."""
+def as_heard(segments: list[dict[str, Any]], *, side: str = "") -> list[dict[str, Any]]:
+    """Lines given a voice from the microphone alone as they were before: nobody's yet. Only
+    those given to ``side``, if one is named."""
 
     return [
         {k: v for k, v in s.items() if k not in {"voice", "heard"}} | {"speaker": "mic"}
-        if s.get("heard") == "mic"
+        if s.get("heard") == "mic" and side in ("", s.get("speaker"))
         else s
         for s in segments
     ]
@@ -1346,8 +1347,6 @@ def label_only_mic(
     user = max(likeness, key=likeness.__getitem__, default="")
     if not user or likeness[user] < YOU_SIMILARITY:
         user = ""
-        if len(heard) < 2:
-            return segments, {}
     names: dict[str, str | None] = {}
     new: dict[str, Any] = {}
     taken = [int(key.rsplit("-", 1)[-1]) for key in voices if key.startswith("room-")]
@@ -1363,6 +1362,8 @@ def label_only_mic(
         if alike and max(alike)[0] >= RECOGNISE_SIMILARITY:
             names[key] = max(alike)[1]
             continue
+        if not user and len(heard) < 2:
+            return segments, {}
         taken.append(max(taken, default=0) + 1)
         names[key] = f"room-{taken[-1]}"
         new[f"room-{taken[-1]}"] = {
