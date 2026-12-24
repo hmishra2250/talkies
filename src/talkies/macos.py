@@ -337,6 +337,7 @@ class MacHotkeyListener(HotkeyListener):
         self._tap_listen_only = False
         self._tap: Any = None  # the live tap; None while macOS allows none
         self._tap_deaf = False
+        self._never_on = 0  # taps in a row that macOS made, and had turned off by the first look
         self._allowed = ""  # mac_keys.control_access() when the tap was made
         self._weakest = 0  # _TAPS to skip: those macOS made and then told nothing
         self._remake = False  # tap thread: make the tap again at the next look
@@ -382,9 +383,18 @@ class MacHotkeyListener(HotkeyListener):
 
         if self._tap_thread is None:
             return "unknown"
-        if self._tap is None or self._tap_deaf or not self._tap_thread.is_alive():
+        if self._tap is None or self._tap_deaf or self._turned_off_at_once:
+            return "off"
+        if not self._tap_thread.is_alive():
             return "off"
         return "partly" if self._tap_listen_only else "working"
+
+    @property
+    def _turned_off_at_once(self) -> bool:
+        """Without Input Monitoring macOS makes a listening tap all the same and turns it off (seen
+        on 26.5), so having one proves nothing. Once may be chance; twice in a row is a no."""
+
+        return self._never_on > 1
 
     @property
     def running(self) -> bool:
@@ -905,20 +915,39 @@ class MacHotkeyListener(HotkeyListener):
                 )
                 Quartz.CFMachPortInvalidate(self._tap)
                 self._tap = None
+            if self._turned_off_at_once:
+                served = False
+                self._tap_error = self._refusal()
+                self._stop.wait(self.RETRY_SECONDS)
 
     def _look_after(self, quartz: Any) -> None:
         """Serve the tap until it has to be made again, or the listener stops."""
 
         asked = time.monotonic()
+        found_on = False
         while not self._stop.is_set() and not self._remake:
             quartz.CFRunLoopRunInMode(quartz.kCFRunLoopDefaultMode, self.LOOK_SECONDS, False)
             if not quartz.CGEventTapIsEnabled(self._tap):
                 quartz.CGEventTapEnable(self._tap, True)
                 if not quartz.CGEventTapIsEnabled(self._tap):
-                    self._log_off("macOS turned the key event tap off: making it again")
+                    self._never_on = 0 if found_on else self._never_on + 1
+                    if not self._turned_off_at_once:
+                        self._log_off("macOS turned the key event tap off: making it again")
+                    elif self._never_on == 2:  # said once: this can go on until it is allowed
+                        LOG.warning(
+                            "macOS turns the key event tap off as soon as it is made (Input "
+                            "Monitoring?): trying again every %.0f s",
+                            self.RETRY_SECONDS,
+                        )
                     return
                 self._log_off("macOS had turned the key event tap off: on again")
                 self._after_gap()
+            if not found_on:
+                found_on = True
+                if self._turned_off_at_once:
+                    LOG.info("macOS leaves the key event tap on now")
+                    self._tap_error = None
+                self._never_on = 0
             self._known_on = time.monotonic()
             self._let_go(self._watch.look(self._held()))
             self._check_hearing(quartz)
@@ -1041,16 +1070,21 @@ class MacHotkeyListener(HotkeyListener):
                     "macOS refused an active key event tap (Accessibility permission?); "
                     "only listening, so Fn+Space and Fn+N also type a space or an n"
                 )
-            LOG.info("Key event tap at the %s level%s", level, ", listening" * listen_only)
+            if not (listen_only and self._turned_off_at_once):
+                LOG.info("Key event tap at the %s level%s", level, ", listening" * listen_only)
             self._tap_listen_only = listen_only
-            if not self._tap_deaf:
+            if not self._tap_deaf and not self._turned_off_at_once:
                 self._tap_error = None
             return tap
-        self._tap_error = (
+        self._tap_error = self._refusal()
+        return None
+
+    @staticmethod
+    def _refusal() -> str:
+        return (
             f"macOS refused the key event tap. Allow Input Monitoring for {_permission_subject()} "
             "in System Settings → Privacy & Security"
         )
-        return None
 
     def _hear(self) -> None:
         if self._silence is not None:

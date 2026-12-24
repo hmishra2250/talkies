@@ -36,6 +36,7 @@ STATES = ("started", "done")
 # talk key records again.
 WATCHED_SECONDS = 1.5
 RECOVERY_SECONDS = 3.0
+OFTEN = 200  # looks for a late permission, ten minutes of them; then one in ten
 
 
 class Progress:
@@ -86,10 +87,20 @@ class TalkKeyRecovery:
     read until the user is in the ``input`` group. Each used to need a restart. Tried once for
     each change, not again and again: with everything allowed and still no key, only a restart
     helps, and ``needs_restart`` says so.
+
+    ``allowed_since``: Accessibility was given after Talkies began, and macOS keeps telling this
+    process no. Pasting asks it, so the talk key alone isn't enough: the service starts again.
     """
 
-    def __init__(self, access: Callable[[], tuple[bool, ...]] | None = None) -> None:
+    def __init__(
+        self,
+        access: Callable[[], tuple[bool, ...]] | None = None,
+        since: Callable[[], bool] | None = None,
+    ) -> None:
         self._access = access or access_now
+        self._since = since or allowed_since
+        self._looks = 0
+        self.allowed_since = False
         self._tried: tuple[bool, ...] | None = None
         self._checked = float("-inf")
         self._deaf = False
@@ -102,6 +113,12 @@ class TalkKeyRecovery:
         if current - self._checked < RECOVERY_SECONDS:
             return False
         self._checked = current
+        self._looks += 1
+        if self._looks <= OFTEN or self._looks % 10 == 0:
+            self.allowed_since = self.allowed_since or self._since()
+        if self.allowed_since:
+            self.needs_restart = True
+            return False
         listen_again = getattr(service, "listen_again", None)
         if listen_again is None or not service.config.behavior.hold_hotkey or service.active:
             return False
@@ -150,6 +167,16 @@ def access_now() -> tuple[bool, ...]:
 
         return (bool(readable_keyboards()),)
     return ()
+
+
+def allowed_since() -> bool:
+    """macOS allows Talkies more than it tells this process (mac_keys.control_allowed_since)."""
+
+    if not IS_MACOS:
+        return False
+    from .mac_keys import control_allowed_since
+
+    return control_allowed_since()
 
 
 MAC_ACCESS = ("input_monitoring", "accessibility", "microphone")

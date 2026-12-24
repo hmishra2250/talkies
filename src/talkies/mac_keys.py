@@ -6,10 +6,12 @@ held_keys.HoldWatch; SilentTap says "this tap hears nothing"; and the rest answe
 permissions Talkies has at this moment. Nothing here prompts, opens a
 microphone or posts a key, except request_permission.
 
-Two things reported about macOS shape it. The CGPreflight... calls keep the answer they gave when
+Three things about macOS shape it. The CGPreflight... calls keep the answer they gave when
 the process began, so a permission given since shows only in what then works (measured by others
-on 27.2). And from 27.3 the user can let an app control only chosen apps: AXIsProcessTrusted still
-says yes, but an active event tap hears nothing and keys posted at the HID level are dropped.
+on 27.2). AXIsProcessTrusted did the same to Talkies' service on 26.5: a minute after Accessibility
+was allowed it was still told no, and the next process yes at once; control_allowed_since asks from
+such a one. And from 27.3 the user can let an app control only chosen apps: AXIsProcessTrusted
+still says yes, but an active event tap hears nothing and keys posted at the HID level are dropped.
 Talkies was written on macOS 26, where neither the setting nor its constants exist, so that part
 is untested.
 """
@@ -19,6 +21,8 @@ from __future__ import annotations
 import ctypes
 import functools
 import logging
+import subprocess
+import sys
 from collections.abc import Callable
 from typing import Any
 
@@ -175,7 +179,8 @@ def _every_app_option() -> tuple[Any, Any] | None:
 
 
 def control_access(services: Any = None, every_app: Any = _every_app_option) -> str:
-    """granted | limited | missing: whether Talkies may control other apps, asked live.
+    """granted | limited | missing: whether Talkies may control other apps, as macOS tells this
+    process. One that began without leave may be told "missing" for as long as it runs.
 
     "limited" is macOS 27.3's Choose Apps: the old question still says yes, while the talk key
     hears nothing and pastes made at the HID level are dropped.
@@ -193,6 +198,35 @@ def control_access(services: Any = None, every_app: Any = _every_app_option) -> 
         return "granted"
     key, value = option
     return "granted" if services.AXIsProcessTrustedWithOptions({key: value}) else "limited"
+
+
+_ASK_AFRESH = """
+import ctypes
+frameworks = "/System/Library/Frameworks/"
+services = ctypes.CDLL(frameworks + "ApplicationServices.framework/ApplicationServices")
+services.AXIsProcessTrusted.restype = ctypes.c_bool
+print(int(services.AXIsProcessTrusted()))
+"""
+
+
+def control_allowed_since(run: Any = subprocess.run) -> bool:
+    """Whether Accessibility was allowed after this process began, which macOS may never tell it.
+    Asked from a new process, which counts as Talkies as this one does: 0.04 s, and only while
+    the answer here is no."""
+
+    if control_access() != "missing":
+        return False
+    try:
+        answer = run(
+            [sys.executable, "-I", "-S", "-B", "-c", _ASK_AFRESH],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return answer.stdout.strip() == "1"
 
 
 def can_post_keys() -> bool:

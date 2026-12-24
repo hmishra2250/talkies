@@ -25,6 +25,7 @@ class Tap:
     def __init__(self, level: str, option: str, mask: int, callback) -> None:
         self.level, self.option, self.mask, self.callback = level, option, mask, callback
         self.enabled = False
+        self.was_on = False
         self.gone = False
 
 
@@ -38,6 +39,9 @@ class FakeMac:
         self.shows_fn = True  # whether the hardware state admits to a held fn
         self.deaf_levels: set[tuple[str, str]] = set()
         self.stays_off = False  # a tap turned off can't be turned on again
+        # Without Input Monitoring a listening tap is made all the same, and off a moment later
+        # (macOS 26.5). False: it is refused.
+        self.makes_it_all_the_same = False
         self.down: set[int] = set()
         self.buttons: set[int] = set()
         self.moves = 0
@@ -115,6 +119,9 @@ class FakeMac:
     def allows(self, option: str) -> bool:
         return self.accessibility if option == "Default" else self.input_monitoring
 
+    def makes(self, option: str) -> bool:
+        return self.allows(option) or (option == "ListenOnly" and self.makes_it_all_the_same)
+
     def serve(self, seconds: float) -> None:
         """One turn of the run loop: what has come in, or a wait for it."""
 
@@ -124,6 +131,9 @@ class FakeMac:
         while (left := self.busy_until - time.monotonic()) > 0:
             time.sleep(left)
         with self.lock:
+            if self.makes_it_all_the_same:
+                for tap in self.live():
+                    tap.enabled = tap.enabled and self.allows(tap.option)
             batch, self.waiting = list(self.waiting), deque()
         for tap, event in batch:
             if tap.gone:
@@ -142,7 +152,7 @@ class FakeMac:
         def create(level, _place, option, mask, callback, _refcon):
             with mac.lock:
                 mac.made.append((level, option))
-                if not mac.allows(option):
+                if not mac.makes(option):
                     return None
                 tap = Tap(level, option, mask, callback)
                 mac.taps.append(tap)
@@ -151,6 +161,9 @@ class FakeMac:
         def enable(tap, on) -> None:
             with mac.lock:
                 tap.enabled = bool(on) and not (mac.stays_off and len(mac.taps) == 1 and on)
+                if tap.was_on and not mac.allows(tap.option):
+                    tap.enabled = False
+                tap.was_on = tap.was_on or tap.enabled
 
         def invalidate(tap) -> None:
             with mac.lock:

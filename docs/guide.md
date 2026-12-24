@@ -2225,8 +2225,10 @@ macOS asks for three permissions, each naming **Talkies**, and a fourth if you u
 
 [Setup](#setting-up) and the menu bar menu list the permissions with a check mark; choose a missing
 one to open the right pane of System Settings → Privacy & Security. The talk key starts working a
-couple of seconds after you allow it, with no restart. macOS sometimes tells an app only when it
-starts: if the key still does nothing, press **Restart Talkies** in setup, or run `talkies restart`.
+couple of seconds after you allow it. macOS can tell an app of Accessibility only when it starts, so
+Talkies then starts again by itself, once it isn't recording or transcribing. If the key still does
+nothing, press **Restart Talkies** in setup, or run `talkies restart`. A switch that is on while
+Talkies says the permission is missing belongs to the version before an update: turn it off and on.
 `talkies doctor` reports what the running app has. **System Audio Recording** is asked for the first
 time a meeting records what your speakers play; Talkies checks for it when a meeting starts and says
 so if it is missing. Without **Microphone** a recording doesn't start, and Talkies names the setting

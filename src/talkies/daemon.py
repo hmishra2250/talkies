@@ -9908,11 +9908,14 @@ class Daemon:
                     LOG.exception("%s failed", what)
 
     def _listen_again(self) -> None:
-        self.service.first_run.recovery.check(self.service)
+        recovery = self.service.first_run.recovery
+        recovery.check(self.service)
+        if recovery.allowed_since and window_home.starts_again(self.service):
+            LOG.info("Accessibility was allowed, which macOS tells only a new process")
 
     def _end_for_setup(self) -> None:
         if window_home.ends_now(self.service):
-            LOG.info("Stopping, for the app to start Talkies again: asked for in setup")
+            LOG.info("Stopping, for the app to start Talkies again")
             self.running = False
 
     def _finish_active_recording(self) -> None:

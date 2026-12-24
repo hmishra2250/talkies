@@ -180,11 +180,23 @@ def _restart(service: Any, _request: dict[str, Any]) -> dict[str, Any]:
     return {"ok": True}
 
 
+def starts_again(service: Any) -> bool:
+    """Ask for a restart nobody pressed a button for. False while something is under way, or where
+    nothing would start Talkies again: ask at the next look."""
+
+    if service.restart_requested:
+        return False
+    try:
+        return bool(_restart(service, {})["ok"])
+    except ValueError:
+        return False
+
+
 def ends_now(service: Any) -> bool:
-    """Whether the service is to end for the restart setup asked for, a moment ago. Something
-    begun since is not cut short, and the restart is dropped: it would otherwise come by itself
-    when a meeting ends, long after. The page says that Talkies didn't restart. Once it is to
-    end, no recording begins: it would be cut off."""
+    """Whether the service is to end for the restart asked for a moment ago (in setup, or by
+    starts_again). Something begun since is not cut short, and the restart is dropped: it would
+    otherwise come by itself when a meeting ends, long after. The page says that Talkies didn't
+    restart. Once it is to end, no recording begins: it would be cut off."""
 
     if not service.restart_requested:
         return False
