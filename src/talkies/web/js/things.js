@@ -104,6 +104,8 @@ function outForm(out, problem) {
   const n = items + (out.private ? own.items : 0);
   const size = outBytes(out);
   const tight = place && place.free < size + 2e8;
+  // iCloud can have a Mac's Desktop and Documents, and whoever has it on may have forgotten that.
+  const synced = mac() && ["Desktop", "Documents"].includes(place?.name) ? " If iCloud keeps your Desktop and Documents, it gets a copy: save it in Downloads if you don’t want that." : "";
   const tick = (name, label, detail) =>
     `<label class="oline"><input type="checkbox" class="check" name="${name}" data-input="things-${name}"${out[name] ? " checked" : ""}><span>${label}<span class="s">${detail}</span></span></label>`;
   return `<form class="grp out" data-form="things-out">
@@ -112,7 +114,7 @@ function outForm(out, problem) {
     ${sounds ? tick("sound", "With the sound", `${fmt(sounds)} ${plural(sounds, "recording")}, ${sizeOf(sound)}`) : ""}
     ${own.items ? tick("private", "With private items", `${fmt(own.items)} ${plural(own.items, "item")} you marked private`) : ""}
     <p class="size" role="status">${fmt(n)} ${plural(n, "page")}, about ${sizeOf(size)}.${tight ? ' <span class="warn">There isn’t room for that there.</span>' : ""}${discarded ? ` <span class="s">${fmt(discarded)} discarded ${plural(discarded, "recording")} ${discarded === 1 ? "stays" : "stay"} out.</span>` : ""}</p>
-    <p class="open"><b>The folder isn’t protected.</b> Whoever has it can read it, and hear it. No passwords, keys or voiceprints are put in it.</p>
+    <p class="open"><b>The folder isn’t protected.</b> Whoever has it can read it, and hear it. No passwords, keys or voiceprints are put in it.${synced}</p>
     ${problem ? `<p class="warn" role="alert">${esc(problem)}.</p>` : ""}
     <div class="acts"><button type="submit" class="btn pri"${tight || !n ? " disabled" : ""}>Save the folder ${keyCap("↵")}</button><button type="button" class="btn" data-action="things-out-close">Cancel ${keyCap("esc")}</button></div>
   </form>`;

@@ -180,3 +180,20 @@ return { wrong, shown, asked, came: html("in") };
     assert look == ["/api/things/look", {"given": {"words": ["Okta"]}}]
     assert bring[1]["ids"] == ["settings:spoken_code", "words:tomash"]
     assert "2 things came in" in result["came"] and "Tomáš → Tomasz" in result["came"]
+
+
+def test_it_says_that_icloud_may_have_the_folder_too(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        START
+        + """
+const said = () => html("out").includes("If iCloud keeps your Desktop and Documents");
+all.takeout.places.push({ path: "/Users/sam/Documents", name: "Documents", free: 50_000_000_000 });
+await press("things-out");
+const downloads = said();
+change("place", { value: "/Users/sam/Documents" });
+await H.advance(0);
+return [downloads, said()];
+""",
+    )
+    assert result == [False, True]
