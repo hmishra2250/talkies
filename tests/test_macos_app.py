@@ -593,6 +593,12 @@ def test_menu_lists_missing_permissions_and_errors() -> None:
         True,
     )
     assert by_title["Input Monitoring (hold key) — Allow…"].represented == "input_monitoring"
+    # After an update a switch can be on and no longer count, which macOS doesn't say.
+    already = "Switched On Already? Turn It Off and On"
+    assert by_title[already].enabled is False
+    both = {**status, "permissions": {"accessibility": True, "input_monitoring": True}}
+    only_microphone = macos_app.menu_items(state, both, microphone="denied")
+    assert already not in [item.title for item in only_microphone]
 
 
 def test_menu_while_busy_or_stopped_disables_commands() -> None:

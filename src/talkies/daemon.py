@@ -1163,6 +1163,7 @@ class TalkiesService:
         self.first_run = FirstRun(self)
         self.notes_here = NotesHere(self)  # a model fetched to write notes with (notes_here.py)
         self.restart_requested = False
+        self.starting_again = 0.0  # when the window was told that Talkies restarts by itself
         # Audio and video files added in the window.
         self.model_turns = model_turns.ModelTurns(self)  # a file's pieces, a retry's
         self.files = files.FileJobs(self, data_dir() / "added-files")
@@ -1889,6 +1890,7 @@ class TalkiesService:
             # Whether there is a newer Talkies, once asked (update_flow.py), for the menu.
             "update": self.updates.summary(),
             **({"permissions": self._permissions()} if IS_MACOS else {}),
+            **({"starting_again": True} if self.starting_again else {}),
             # Screen reading when an app shows no text (macOS): whether Talkies may record the
             # screen, asked only once it is turned on.
             **(
@@ -8862,6 +8864,8 @@ class TalkiesService:
         granted = _mac_permissions()
         if "input_monitoring" in granted and self.hotkeys and self.hotkeys.running:
             granted["input_monitoring"] = True
+        if self.starting_again:  # for a permission this process isn't told of
+            granted["accessibility"] = True
         return granted
 
     def _deaf_reason(self, subject: str) -> str:
@@ -9819,6 +9823,8 @@ def open_permissions() -> dict[str, Any]:
         open_accessibility_settings()
     except OSError as exc:
         return {"ok": False, "error": str(exc)}
+    # An update that changes the app leaves the switch on, and it no longer counts.
+    notify("Switch on Talkies in the list", "If it is on already, turn it off and on again")
     return {"ok": True, "opened": ACCESSIBILITY_SETTINGS_URL}
 
 
@@ -9910,8 +9916,8 @@ class Daemon:
     def _listen_again(self) -> None:
         recovery = self.service.first_run.recovery
         recovery.check(self.service)
-        if recovery.allowed_since and window_home.starts_again(self.service):
-            LOG.info("Accessibility was allowed, which macOS tells only a new process")
+        if recovery.allowed_since:
+            window_home.start_again(self.service)
 
     def _end_for_setup(self) -> None:
         if window_home.ends_now(self.service):

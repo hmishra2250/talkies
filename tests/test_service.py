@@ -741,11 +741,15 @@ def test_open_permissions_opens_accessibility_on_macos(tmp_path: Path, monkeypat
     opened: list[bool] = []
     monkeypatch.setattr("talkies.daemon.IS_MACOS", True)
     monkeypatch.setattr(macos, "open_accessibility_settings", lambda: opened.append(True))
+    told: list[str] = []
+    monkeypatch.setattr("talkies.daemon.notify", lambda *words, **_how: told.extend(words))
     # It works even while a transcription holds the operation lock.
     with instance._operation_lock:
         response = instance.handle({"command": "open_permissions"})
     assert response == {"ok": True, "opened": macos.ACCESSIBILITY_SETTINGS_URL}
     assert opened == [True]
+    # Said as the list opens: after an update the switch can be on there and no longer count.
+    assert told[-1] == "If it is on already, turn it off and on again"
 
 
 class ResettableHotkeys(FakeHotkeys):

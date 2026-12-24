@@ -88,6 +88,7 @@ WRITES = {
 }
 PAGE = 500  # the most rows one search gives
 ENDS_WITHIN_SECONDS = 60.0  # longer than Talkies takes to let go of everything
+TOLD_SECONDS = 5.0  # longer than the window waits between two looks (POLL_MS in core.js)
 RECORDING = "Talkies is recording or transcribing: restart it when that’s done"
 
 
@@ -180,21 +181,22 @@ def _restart(service: Any, _request: dict[str, Any]) -> dict[str, Any]:
     return {"ok": True}
 
 
-def starts_again(service: Any) -> bool:
-    """Ask for a restart nobody pressed a button for. False while something is under way, or where
-    nothing would start Talkies again: ask at the next look."""
+def start_again(service: Any, now: float | None = None) -> None:
+    """Restart by itself, for a permission macOS tells only a new process. The window is told
+    first (``starting_again`` in /api/health): for some seconds it finds nobody there, which looks
+    like a fault right after the user did as asked. It waits while something is under way."""
 
-    if service.restart_requested:
-        return False
-    try:
-        return bool(_restart(service, {})["ok"])
-    except ValueError:
-        return False
+    current = time.monotonic() if now is None else now
+    if not service.starting_again:
+        if _app_running():  # or nothing would start Talkies again
+            service.starting_again = current
+    elif current - service.starting_again >= TOLD_SECONDS and not busy_with(service):
+        service.restart_requested = True
 
 
 def ends_now(service: Any) -> bool:
     """Whether the service is to end for the restart asked for a moment ago (in setup, or by
-    starts_again). Something begun since is not cut short, and the restart is dropped: it would
+    start_again). Something begun since is not cut short, and the restart is dropped: it would
     otherwise come by itself when a meeting ends, long after. The page says that Talkies didn't
     restart. Once it is to end, no recording begins: it would be cut off."""
 

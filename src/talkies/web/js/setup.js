@@ -41,6 +41,10 @@ async function loadSetup() {
     S.setup = await getJson("/api/setup");
     S.setup.steps ||= [];
     S.setup.access ||= [];
+    if (S.setup.starting_again) { // said here at once: the health is asked less often
+      noteStarting(true);
+      renderStatus();
+    }
   } catch {
     S.setup ||= null;
   }
@@ -87,7 +91,7 @@ function stepStatus(key) {
   if (key === "access") {
     const access = S.setup?.access || [];
     const left = access.filter(lacking).length;
-    if (!left) return [S.setup.talk_key?.needs_restart ? "Talkies needs a restart" : "Allowed"];
+    if (!left) return [S.setup.starting_again ? "Starting again" : S.setup.talk_key?.needs_restart ? "Talkies needs a restart" : "Allowed"];
     return [`${left} of ${access.length} still needed`];
   }
   if (key === "microphone") {
@@ -297,12 +301,13 @@ function viewAccess() {
       if (item.state === "unasked") return row(label, `${esc(detail)}. macOS asks the first time`, '<button type="button" class="btn" data-action="setup-step" data-step="microphone">Test it</button>');
       return row(label, esc(detail), `<a class="btn" href="${PRIVACY}${pane}" data-focus="access-${item.key}" aria-label="Open ${esc(label)} settings">Open Settings</a>`);
     });
-    const listening = access.find((item) => item.key === "input_monitoring");
     let restart = "";
-    if (S.setup?.talk_key?.needs_restart) {
+    if (S.setup?.starting_again) {
+      restart = ""; // by itself, as the line above the page says
+    } else if (S.setup?.talk_key?.needs_restart) {
       restart = `<div class="aside-row"><p>Everything is allowed, but macOS won’t let Talkies hear keys until it starts again.</p>${restartButton(true)}</div>`;
-    } else if (listening?.state === "needed") {
-      restart = `<div class="aside-row"><p>Turned Input Monitoring on and it still isn’t ticked? macOS sometimes only tells an app when it starts.</p>${restartButton(false)}</div>`;
+    } else if (access.some((item) => item.state === "needed" && item.key !== "microphone")) {
+      restart = `<div class="aside-row"><p>On there, but not ticked here? Turn its switch off and on again: after an update, macOS can leave one on that no longer counts. If that doesn’t help, restart Talkies.</p>${restartButton(false)}</div>`;
     }
     const all = access.length && access.every((item) => item.state === "allowed");
     const lead = all ? "macOS lets Talkies do all it needs. You can take that back in System Settings at any time." : "macOS keeps these for you to turn on. Each button opens the right list: switch on Talkies there, and it’s ticked here a moment later.";
@@ -416,6 +421,7 @@ function viewKey() {
   let state = "";
   if (S.keySeen) state = `<p class="state ok">${svg("check")}Talkies hears ${esc(talkKey())}.</p>`;
   else if (talk.on === false) state = `<p class="state">The talk key is turned off. Turn it on under Keys in <button type="button" class="link" data-page-link="settings" data-setting="hold_hotkey">${pageLabel("settings")}</button>.</p>`;
+  else if (talk.needs_restart && S.setup.starting_again) state = "";
   else if (talk.needs_restart && mac()) state = `<div class="aside-row"><p>macOS won’t let Talkies hear keys until it starts again.</p>${restartButton(true)}</div>`;
   else if (talk.needs_restart) state = '<p class="state">Talkies can read your keyboards but hears no key from them. Run <code>talkies restart</code> in a terminal.</p>';
   else if (deaf && setupSteps().some(([key]) => key === "access") && !stepDone("access")) state = `<p class="state">Talkies can’t hear keys yet. <button type="button" class="link" data-action="setup-step" data-step="access">${mac() ? "Open Permissions" : "See what’s needed"}</button></p>`;

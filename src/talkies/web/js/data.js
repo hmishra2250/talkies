@@ -11,6 +11,7 @@ async function loadHealth() {
     S.service = response.service || {};
     S.transcribing = Boolean(S.service.busy && (before?.busy || before?.state === "recording"));
     S.offline = false;
+    noteStarting(S.service.starting_again);
     // Talkies was updated while this window stayed open: load the new page, unless the user
     // is typing (they'll get it on the next check after they stop).
     if (response.build) {
@@ -21,6 +22,7 @@ async function loadHealth() {
       }
     }
   } catch {
+    if (!S.offline) S.awaySince = Date.now();
     S.offline = true;
   }
   renderStatus();
@@ -50,6 +52,30 @@ async function loadHealth() {
     // A download finished, or a recording ended and the choice made during it now applies.
     if (S.page === "settings" && S.speech) loadSpeech();
   }
+}
+
+// Nobody answers for some seconds while Talkies starts again, and that is no fault: after an update,
+// or by itself, to use a permission it was given while it ran. That one it says beforehand, but this
+// window may have been covered by System Settings then, and asked nothing.
+const AWAY_MS = 20000; // silence is taken for that at first (12 s went by on a very busy Mac)
+const TOLD_MS = 60000; // and for longer when it was said
+
+function noteStarting(says) {
+  const now = Date.now();
+  S.starting = says ? { since: S.starting.since || now, at: now } : { since: 0, at: 0 };
+}
+
+// What to say meanwhile, or null. ``waits``: something is under way, which it finishes first.
+function startingAgain() {
+  const now = Date.now();
+  const told = S.starting.at > 0 && now - S.starting.at < TOLD_MS;
+  const busy = S.service?.state === "recording" || S.transcribing || now - S.starting.since > AWAY_MS;
+  if (told && busy && !S.offline) {
+    return { waits: true, line: "Accessibility is on. Talkies starts again to use it, once it has finished what it is doing." };
+  }
+  if (told) return { title: "Talkies is starting again", detail: "It takes a few seconds", line: "Accessibility is on. Talkies is starting again to use it, which takes a few seconds." };
+  if (S.offline && now - S.awaySince < AWAY_MS) return { title: "Talkies isn’t answering", detail: "It may be starting again", line: "Talkies isn’t answering. It may be starting again, which takes a few seconds." };
+  return null;
 }
 
 // Work that lives only in this page and a reload would lose: a transcript being corrected,

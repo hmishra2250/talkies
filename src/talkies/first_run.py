@@ -114,8 +114,10 @@ class TalkKeyRecovery:
             return False
         self._checked = current
         self._looks += 1
-        if self._looks <= OFTEN or self._looks % 10 == 0:
-            self.allowed_since = self.allowed_since or self._since()
+        look = not self.allowed_since and (self._looks <= OFTEN or self._looks % 10 == 0)
+        if look and self._since():
+            self.allowed_since = True
+            LOG.info("Accessibility is allowed now, which macOS tells only a new process")
         if self.allowed_since:
             self.needs_restart = True
             return False
@@ -224,6 +226,7 @@ class FirstRun:
                 "works": talk_key_works(service.hotkeys),
                 "needs_restart": self.recovery.needs_restart,
             },
+            **({"starting_again": True} if service.starting_again else {}),
         }
 
     def _access_rows(self) -> list[dict[str, Any]]:
@@ -234,6 +237,8 @@ class FirstRun:
             from .macos import permission_state
 
             now = permission_state(self._service.hotkeys)  # as the running listener finds them
+            if self.recovery.allowed_since:
+                now["accessibility"] = "granted"
             return [mac_row(key, now) for key in MAC_ACCESS]
         if not wayland.is_wayland():
             return []  # Xorg lets a program read the keyboard and paste without asking

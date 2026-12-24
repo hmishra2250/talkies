@@ -1060,6 +1060,9 @@ def menu_items(
                     add(label, "noop:", checked=True, enabled=False)
                 else:
                     add(f"{label} — Allow…", "openPermission:", represented=name)
+            if not (granted.get("accessibility") and granted.get("input_monitoring")):
+                # An update that changes the app leaves its switches on, and they no longer count.
+                add("Switched On Already? Turn It Off and On", "noop:", enabled=False)
     items.append(SEPARATOR)
     if login_enabled is not None:
         add("Open at Login", "toggleLogin:", checked=login_enabled)

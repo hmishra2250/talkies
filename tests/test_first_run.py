@@ -320,26 +320,72 @@ def test_a_permission_never_given_is_looked_for_less_often_in_time() -> None:
     assert len(asked) == first_run.OFTEN + 10
 
 
-def test_talkies_starts_again_by_itself_once_nothing_is_under_way(tmp_path, monkeypatch) -> None:
-    """24 December 2026: Accessibility was switched on, and the window went on asking for it."""
+@pytest.fixture
+def late(tmp_path, monkeypatch):
+    """24 December 2026: Accessibility was switched on, and the window went on asking for it. The
+    service, and what goes round in its loop, ``seconds`` after the time before."""
 
     instance = service(tmp_path, monkeypatch)
-    monkeypatch.setattr(window_home, "_app_running", lambda: True)
+    monkeypatch.setattr(daemon, "IS_MACOS", True)
+    monkeypatch.setattr(first_run, "IS_MACOS", True)
+    monkeypatch.setattr(
+        daemon, "_mac_permissions", lambda: {"accessibility": False, "input_monitoring": True}
+    )
+    monkeypatch.setattr(
+        "talkies.macos.permission_state",
+        lambda _listener: {
+            **dict.fromkeys(("microphone", "input_monitoring"), "granted"),
+            "accessibility": "missing",
+        },
+    )
+    app = SimpleNamespace(running=True)
+    monkeypatch.setattr(window_home, "_app_running", lambda: app.running)
     server = daemon.Daemon.__new__(daemon.Daemon)
     server.service, server.running = instance, True
     recovery = instance.first_run.recovery = first_run.TalkKeyRecovery(tuple, lambda: False)
-    server._listen_again()
-    server._end_for_setup()
-    assert server.running  # nothing to start again for
-    recovery._since, recovery._checked = (lambda: True), float("-inf")
-    assert instance.handle({"command": "start", "mode": "note"})["ok"]
-    server._listen_again()
-    server._end_for_setup()
-    assert server.running and instance.active  # a recording is not cut short
-    instance.handle({"command": "cancel"})
-    server._listen_again()  # asked again at the next look, by itself
-    server._end_for_setup()
-    assert server.running is False
+
+    def round_(seconds: float) -> None:
+        recovery._checked -= seconds
+        if instance.starting_again:
+            instance.starting_again -= seconds
+        server._listen_again()
+        server._end_for_setup()
+
+    return SimpleNamespace(service=instance, server=server, recovery=recovery, app=app, go=round_)
+
+
+def test_talkies_starts_again_by_itself_and_says_so_first(late) -> None:
+    late.go(4)
+    health = late.service.handle({"command": "status"})
+    assert "starting_again" not in health and health["permissions"]["accessibility"] is False
+    late.recovery._since = lambda: True
+    late.go(4)
+    assert late.server.running  # the window looks every four seconds, and has yet to hear of it
+    health = late.service.handle({"command": "status"})
+    assert health["starting_again"] is True and health["permissions"]["accessibility"] is True
+    rows = {row["key"]: row["state"] for row in late.service.first_run.status()["access"]}
+    assert rows["accessibility"] == "allowed"
+    late.go(6)
+    assert late.server.running is False
+
+
+def test_that_restart_waits_for_a_recording_and_then_comes_by_itself(late) -> None:
+    late.recovery._since = lambda: True
+    assert late.service.handle({"command": "start", "mode": "note"})["ok"]
+    for _ in range(4):
+        late.go(6)
+    assert late.server.running and late.service.active  # not cut short
+    late.service.handle({"command": "cancel"})
+    late.go(1)
+    assert late.server.running is False
+
+
+def test_that_restart_is_not_promised_where_nothing_starts_talkies_again(late) -> None:
+    late.recovery._since, late.app.running = (lambda: True), False
+    late.go(6)
+    late.go(6)
+    assert late.server.running and not late.service.starting_again
+    assert late.service.first_run.status()["talk_key"]["needs_restart"] is True
 
 
 def test_a_listener_that_mends_itself_is_left_to_it() -> None:

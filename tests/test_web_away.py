@@ -1,0 +1,144 @@
+"""What the window says while Talkies starts again, and of a switch macOS no longer counts
+(js/data.js, js/frame.js): somebody who just did as asked isn't met with an error, nor left
+wondering why nothing happens."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from test_web_app import NODE, run_page
+
+pytestmark = pytest.mark.skipif(NODE is None, reason="node runs the window's script")
+
+WINDOW = """
+const permissions = { accessibility: true, input_monitoring: true };
+let service = { state: "idle", model_ready: true, hold_key: "Fn", permissions };
+let there = true;
+H.routes["/api/health"] = () => {
+  if (!there) throw new TypeError("refused");
+  return { ok: true, service, build: "b1" };
+};
+const look = async () => {
+  await loadHealth();
+  const { hidden, dataset, innerHTML } = nodes.banner;
+  return { tone: hidden ? null : dataset.tone, says: hidden ? "" : innerHTML, ...S.status };
+};
+// The harness moves the page's timers but not its Date: as if this long had passed.
+const later = (seconds) => {
+  S.awaySince -= seconds * 1000;
+  S.starting.since -= seconds * 1000;
+  S.starting.at -= seconds * 1000;
+};
+"""
+FAULT = "Talkies isn’t responding"
+
+
+def test_a_permission_that_was_just_given_is_answered_with_words_not_an_error(
+    tmp_path: Path,
+) -> None:
+    result = run_page(
+        tmp_path,
+        WINDOW
+        + """
+permissions.accessibility = false;
+const asks = await look();
+permissions.accessibility = true;
+service.starting_again = true;
+const told = await look();
+there = false;
+const away = await look();
+go("help");
+await H.advance(0);
+await H.settle();
+const help = region("help-nothing").innerHTML;
+later(61);
+const gone = await look();
+return { asks, told, away, help, gone };
+""",
+    )
+    assert "Talkies needs Accessibility" in result["asks"]["says"]
+    for now in (result["told"], result["away"]):
+        assert "Accessibility is on. Talkies is starting again to use it" in now["says"]
+        assert (now["tone"], now["state"]) == ("info", "busy")
+        assert now["title"] == "Talkies is starting again" and FAULT not in now["says"]
+    assert "Talkies is starting again" in result["help"]
+    assert "Applications folder" not in result["help"]
+    # By then something is wrong, and what to do about it is said.
+    assert result["gone"]["tone"] == "error" and FAULT in result["gone"]["says"]
+
+
+def test_silence_is_taken_for_a_restart_at_first(tmp_path: Path) -> None:
+    """The window may have been covered when it was told, and an update tells nobody."""
+
+    result = run_page(
+        tmp_path,
+        WINDOW
+        + """
+there = false;
+const first = await look();
+later(15);
+const still = await look();
+later(6);
+const wrong = await look();
+there = true;
+const back = await look();
+there = false;
+return { first, still, wrong, back, again: await look() };
+""",
+    )
+    for now in (result["first"], result["still"], result["again"]):
+        assert "It may be starting again, which takes a few seconds" in now["says"]
+        assert (now["tone"], now["state"], now["title"]) == (
+            "info",
+            "busy",
+            "Talkies isn’t answering",
+        )
+    assert result["wrong"]["tone"] == "error" and result["wrong"]["state"] == "offline"
+    assert FAULT in result["wrong"]["says"] and "reconnect" in result["wrong"]["says"]
+    assert result["back"]["says"] == "" and result["back"]["state"] == "ready"
+
+
+def test_a_recording_is_finished_first_and_the_window_says_that_too(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        WINDOW
+        + """
+service = { ...service, state: "recording", mode: "meeting", starting_again: true };
+const recording = await look();
+service = { ...service, state: "idle", mode: null };
+const over = await look();
+later(21);
+return { recording, over, held: await look() };
+""",
+    )
+    waits = "Talkies starts again to use it, once it has finished what it is doing"
+    assert waits in result["recording"]["says"]
+    assert result["recording"]["title"] == "Recording a meeting"  # and the page still shows it
+    assert "Talkies is starting again to use it" in result["over"]["says"]
+    assert waits in result["held"]["says"]  # something else keeps it
+
+
+@pytest.mark.parametrize(
+    ("missing", "names", "pane"),
+    [
+        (["accessibility"], "Accessibility", "Privacy_Accessibility"),
+        (["input_monitoring"], "Input Monitoring", "Privacy_ListenEvent"),
+        # The one that is enough for both.
+        (
+            ["accessibility", "input_monitoring"],
+            "Accessibility and Input Monitoring",
+            "Privacy_Accessibility",
+        ),
+    ],
+)
+def test_a_missing_permission_opens_its_list_and_says_what_a_switch_already_on_means(
+    tmp_path: Path, missing: list[str], names: str, pane: str
+) -> None:
+    result = run_page(
+        tmp_path,
+        WINDOW + f"for (const key of {missing}) permissions[key] = false;\nreturn look();",
+    )
+    assert f"Talkies needs {names} to hear the talk key and paste." in result["says"]
+    assert "If the switch is on already, turn it off and on again." in result["says"]
+    assert f"?{pane}" in result["says"]

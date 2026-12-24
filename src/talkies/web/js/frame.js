@@ -295,7 +295,11 @@ function renderStatus() {
   let state = "ready";
   let title = "Ready";
   let detail = `Hold ${talkKey()} to dictate`;
-  if (S.offline || service.ok === false) {
+  const starting = startingAgain();
+  if (starting && !starting.waits) {
+    state = "busy";
+    ({ title, detail } = starting);
+  } else if (S.offline || service.ok === false) {
     state = "offline";
     title = "Not running";
     detail = service.error || "Talkies isn’t responding";
@@ -343,7 +347,10 @@ function renderBanner() {
   const missing = Object.entries(service.permissions || {}).filter(([, granted]) => !granted);
   let html = "";
   let tone = "info";
-  if (S.offline) {
+  const starting = startingAgain();
+  if (starting) {
+    html = `<span>${starting.line}</span>`;
+  } else if (S.offline) {
     tone = "error";
     html = `<span>Talkies isn’t responding. ${
       mac() ? "Open Talkies from Applications, or run" : "Run"
@@ -351,7 +358,10 @@ function renderBanner() {
   } else if (missing.length && !region("setup")) {
     // Setup has a step for them, which says more than this line can.
     const names = missing.map(([key]) => PERMISSION_LABELS[key]?.[0] || key).join(" and ");
-    html = `<span>Talkies needs ${esc(names)} to hear the talk key and paste.</span><a class="btn pri" href="x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility">Open Settings</a>`;
+    // With Accessibility the talk key is heard as well. An update that changes the app leaves the
+    // switch on, and it no longer counts: nothing else would say why.
+    const pane = missing.some(([key]) => key === "accessibility") ? "Privacy_Accessibility" : "Privacy_ListenEvent";
+    html = `<span>Talkies needs ${esc(names)} to hear the talk key and paste. If the switch is on already, turn it off and on again.</span><a class="btn pri" href="${PRIVACY}${pane}">Open Settings</a>`;
   } else if (service.call_unrecorded && S.page !== "meetings" && S.page !== "live") {
     // The offer on the pill hides itself; here it stays for as long as the call does. Those two
     // pages say it themselves.

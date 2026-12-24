@@ -31,6 +31,8 @@ const pageButton = (page, label) => `<button type="button" class="btn" data-page
 // Each thing a dictation needs, in the order it needs them: { ok, name, how, act }. The first that
 // isn't there is what the page says; those after it can't be blamed yet.
 function helpChecks() {
+  const starting = startingAgain();
+  if (starting && !starting.waits) return [{ ok: false, name: starting.title, how: `${starting.detail}.`, act: "" }];
   if (S.offline) return [{ ok: false, name: "Talkies isn’t running", how: mac() ? "Open Talkies again from your Applications folder." : "Run talkies restart in a terminal.", act: "" }];
   const key = talkKey();
   const talk = S.setup?.talk_key || {};
