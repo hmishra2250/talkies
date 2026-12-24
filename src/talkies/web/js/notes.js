@@ -75,7 +75,7 @@ const SHORT = 60; // seconds
 function goFurther(item, kept) {
   const seconds = item.duration_seconds ?? (item.words || 0) / 2.5;
   const quiet = item.mode === "note" && seconds < SHORT && !item.metadata?.summary && !S.writing.includes(item.id);
-  const writes = !kept || localNotes();
+  const writes = !kept || localNotes() || (nobodyAnswers() && item.status !== "cancelled");
   const chats = item.status !== "cancelled" && Boolean(item.text);
   if (!writes && !chats) return "";
   const open = !quiet || S.further === item.id;

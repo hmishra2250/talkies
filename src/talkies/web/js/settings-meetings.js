@@ -217,7 +217,7 @@ function calendarGroup(settings) {
   const sw = (key, on, label, detail, more = "") => settingRow(key, label, detail, toggle("calendar-option", key, label, on), { more });
   const system = mac() ? "Calendar on this Mac" : "GNOME Calendar";
   const rows = [
-    sw("calendar_names", calendar.names, "Names meetings from your calendar", `The event under way when a meeting starts gives its name and who’s invited`, `Read on ${where()}; nothing is sent anywhere.`),
+    sw("calendar_names", calendar.names, "Names meetings from your calendar", "The next one is on Home with what was decided last time, each recording gets its event’s name, and Talkies offers to record as one starts", `Read on ${where()}; nothing is sent anywhere.`),
   ];
   // The source can be chosen before the switch is on, so choosing an address never shows
   // macOS's Calendar prompt first.

@@ -251,7 +251,8 @@ function homeRow(mark, title, detail, acts) {
 }
 
 function homeRows() {
-  const rows = `${homeFix()}${homeTip()}${homeYear()}`;
+  // What went wrong, the meeting that just ended, and one offer at a time.
+  const rows = `${homeFix()}${homeCall()}${homeTip() || calendarRow() || homeYear()}`;
   return rows ? `<div class="grp todo fix">${rows}</div>` : "";
 }
 

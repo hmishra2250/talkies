@@ -85,6 +85,7 @@ function returnToPlace({ last = false } = {}) {
 
 async function loadMeeting() {
   const { id } = S.meeting;
+  callOpened(id); // Home no longer points at it
   const [answer] = await Promise.all([getJson(`/api/transcripts/${id}`), loadNotesModel(), loadFolders(), loadDestinations()]);
   if (S.meeting?.id !== id) return;
   const { found } = knownItem(id) || {};
@@ -178,7 +179,9 @@ function actsHtml(item, tab, wide) {
   const busy = S.busy.has(item.id) ? " disabled" : "";
   const left = wide && tab === "words" ? "notes" : tab;
   const what = left === "notes" && item.metadata?.summary ? ["copy-notes", " notes"] : left === "mine" ? ["copy-mine", " my notes"] : ["copy", " transcript"];
-  const copy = item.text ? `<button type="button" class="btn pri" data-action="${what[0]}" data-focus="copy" aria-label="Copy${what[1]}"${busy}>${svg("copy")}<span>Copy<span class="what">${what[1]}</span></span></button>` : "";
+  // One accent on a page: where nothing is written yet, it is on writing the notes.
+  const quiet = left === "notes" && what[0] === "copy" && !S.writing.includes(item.id);
+  const copy = item.text ? `<button type="button" class="btn${quiet ? "" : " pri"}" data-action="${what[0]}" data-focus="copy" aria-label="Copy${what[1]}"${busy}>${svg("copy")}<span>Copy<span class="what">${what[1]}</span></span></button>` : "";
   const share = canShare(item) ? `<button type="button" class="btn" data-action="share-open" data-focus="share-open" aria-haspopup="dialog">${svg("share")}<span>Share</span><kbd aria-hidden="true">S</kbd></button>` : "";
   return `${copy}${share}${moreMenu(item)}`;
 }
@@ -265,7 +268,7 @@ async function tickNote(box) {
 function notesTab(item) {
   const about = item.metadata || {};
   const kept = Boolean(about.private) || item.status === "cancelled";
-  const canWrite = !kept || localNotes();
+  const canWrite = !kept || localNotes() || (nobodyAnswers() && item.status !== "cancelled");
   const writing = S.writing.includes(item.id);
   if (!about.summary) {
     return `<div class="mt-none"><p class="lead">${writing ? "Writing up the notes. They appear here when they are ready." : "Not written up yet."}</p>${canWrite && !writing ? writeUpRow(item.id, { privateOnly: kept }) : ""}</div>`;

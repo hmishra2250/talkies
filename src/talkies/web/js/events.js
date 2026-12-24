@@ -670,7 +670,7 @@ async function onClick(event) {
       await saveKey(target);
       break;
     default:
-      if ((await homeAction(action, target)) || (await insightAction(action, target)) || (await answererAction(action)) || (await discardAction(action))) break;
+      if ((await homeAction(action, target)) || (await insightAction(action, target)) || (await answererAction(action, target)) || (await discardAction(action))) break;
       if (!(await keepAction(action)) && !(await wordAction(action, target)) && !(await thingsAction(action, target))) await setupAction(action, target);
       break;
   }

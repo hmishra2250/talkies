@@ -185,6 +185,37 @@ def _source(row: dict[str, Any], metadata: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+# How long a meeting that ended is on Home, unless it is opened there or anywhere before.
+JUST = timedelta(days=1)
+
+
+def ended(rows: Iterable[dict[str, Any]], *, now: datetime | None = None) -> list[dict[str, Any]]:
+    """The meetings recorded here that ended in the last day, newest first, each with what it may
+    need next: how many of its voices have no name yet, and whether it is written up."""
+
+    now = (now or datetime.now()).astimezone()
+    found = []
+    for row, metadata in _shareable(rows):
+        began = _when(row)
+        if began is None or metadata.get("file"):  # a file added to be transcribed: no call ended
+            continue
+        end = began + timedelta(seconds=float(row.get("duration_seconds") or 0))
+        if not timedelta(0) <= now - end <= JUST:
+            continue
+        voices = metadata.get("voices")
+        working = metadata.get("voices_status") == "working"
+        voices = voices.values() if isinstance(voices, dict) and not working else ()
+        found.append(
+            {
+                **_source(row, metadata),
+                "ended_at": end.isoformat(timespec="seconds"),
+                "unnamed": sum(isinstance(one, dict) and not one.get("name") for one in voices),
+                "written": bool(metadata.get("summary")),
+            }
+        )
+    return found
+
+
 def todos(
     rows: Iterable[dict[str, Any]],
     *,

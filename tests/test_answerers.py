@@ -95,6 +95,16 @@ def test_starting_one_opens_its_app_or_its_server(machine) -> None:
     assert machine.ran[-1] == ["lms", "server", "start"]
 
 
+def test_nothing_is_started_while_nothing_may_be_sent(machine, monkeypatch) -> None:
+    """What the app does by itself once it runs, looking for updates say, isn't seen from here."""
+
+    machine.apps = {"Ollama.app"}
+    monkeypatch.setattr(answerers.outbound, "never", lambda: True)
+    with pytest.raises(answerers.outbound.Blocked, match="Open Ollama yourself"):
+        answerers.start("ollama")
+    assert machine.ran == []
+
+
 @pytest.mark.parametrize("name", ["claude-cli", "", "../../bin/sh"])
 def test_only_the_two_known_programs_can_be_started(machine, name) -> None:
     with pytest.raises(ValueError):

@@ -4,7 +4,7 @@
    this computer has (answerers.py), each with the one thing to do next. Choosing one comes back
    to the question, still typed. */
 
-const answering = { found: null, busy: "", error: "", say: "", timer: null };
+const answering = { notes: null, found: null, busy: "", error: "", say: "", timer: null };
 
 // Known to be nobody. While it isn't known yet, the box is shown as ever.
 const nobodyAnswers = () => S.notesModel === null;
@@ -25,9 +25,24 @@ answererSheet.addEventListener("click", (event) => {
   const button = event.target.closest?.("[data-do]");
   if (button) answererDo(button.dataset.do, button.dataset.id);
 });
-answererSheet.addEventListener("close", () => window.clearTimeout(answering.timer));
+answererSheet.addEventListener("close", () => {
+  window.clearTimeout(answering.timer);
+  answering.notes = null;
+});
 
-async function answererAction(action) {
+async function answererAction(action, target) {
+  if (action === "notes-here") {
+    await openNotesHere(Number(target.dataset.id || 0));
+    return true;
+  }
+  if (action === "calendar-offer") {
+    await calendarOffered(Boolean(target.dataset.yes));
+    return true;
+  }
+  if (action === "home-call") {
+    await seeCall(Number(target.dataset.id), target.dataset.next);
+    return true;
+  }
   if (action !== "answerers-open") return false;
   await openAnswerers();
   return true;
@@ -36,7 +51,8 @@ async function answererAction(action) {
 // ``local``: a model to write a voice note another way (shapes.js), so only those of this computer:
 // who else edits text is chosen in Settings, which says what is sent.
 async function openAnswerers({ local = false } = {}) {
-  Object.assign(answering, { found: null, busy: "", error: "", say: "", local });
+  Object.assign(answering, { found: null, busy: "", error: "", say: "", local, notes: null });
+  answererSheet.setAttribute("aria-label", local ? "A model to write with" : "Choose what answers");
   drawAnswerers();
   answererSheet.showModal();
   await lookForAnswerers();
@@ -112,6 +128,7 @@ async function answererDo(what, id) {
     closeAnswerers();
     return;
   }
+  if (what.startsWith("here-")) return notesHereDo(what);
   const one = (answering.found || []).find((each) => each.id === id);
   if (!one) return;
   answering.busy = id;

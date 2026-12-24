@@ -399,8 +399,8 @@ def quiet() -> None:
     import socket
 
     from talkies import (
-        answerers,
         apps,
+        calendars,
         capture,
         companion,
         daemon,
@@ -508,7 +508,7 @@ def quiet() -> None:
     mac_keys.request_permission = macos.request_permission = lambda _name: None
     ocr.request_permission = lambda: "denied"
     FirstRun.ask_to_paste = lambda _self: {"ok": True}
-    answerers.start = lambda _runner: ""  # Ollama and LM Studio are listed, never started
+    invented_ollama()
     daemon.TalkiesService._permissions = lambda self: {
         "accessibility": True,
         "input_monitoring": True,
@@ -558,6 +558,87 @@ def quiet() -> None:
     # A model that runs on this computer is somebody's: the demo asks none (see made_up_model).
     daemon.find_model = lambda *_args, **_kwargs: None
 
+    # Nor is this computer's own calendar read, if the demo's is turned on: it has one call in it.
+    calendars.eventkit_events = calendars.eds_events = lambda _start, _end: [invented_call(95)]
+    calendars.eventkit_permission = lambda *_args, **_kwargs: "granted"
+
+
+def invented_ollama() -> None:
+    """An Ollama that isn't there: "Get" is followed by it being installed three seconds later,
+    then it starts, then it fetches a model in ten seconds. This computer's own Ollama and LM
+    Studio are neither looked at nor started, no page is opened, and nothing is fetched."""
+
+    import data
+
+    from talkies import answerers, daemon, notes_here, outbound
+    from talkies.writeup import LocalModel
+
+    has = {"got": 0.0, "runs": False, "model": ""}
+
+    def runner(one, _asked_for):
+        row = {"id": one.id, "name": one.name, "leaves": False}
+        if one.id != "ollama" or not has["got"] or time.monotonic() - has["got"] < 3:
+            return {**row, "state": "absent", "do": "get"}
+        if not has["runs"]:
+            return {**row, "state": "stopped", "do": "open"}
+        if not has["model"]:
+            return {**row, "state": "no_model", "do": "get"}
+        return {**row, "state": "ready", "do": "use", "model": has["model"], "url": one.url}
+
+    def get(_runner) -> None:
+        has["got"] = has["got"] or time.monotonic()
+
+    def start(_runner) -> str:
+        has["runs"] = True
+        return ""
+
+    def lines(_model, _opened):
+        if outbound.never():
+            raise outbound.Blocked(outbound.refusal(outbound.FETCHED))
+        for part in range(41):
+            time.sleep(0.25)
+            yield {"digest": "invented", "total": 3_340_000_000, "completed": part * 83_500_000}
+        yield {"status": "success"}
+
+    def with_room(model: str) -> str:
+        has["model"] = f"{model}-talkies"
+        daemon.find_model = lambda *_args, **_kwargs: LocalModel(
+            "Ollama", "http://127.0.0.1:11434/v1", has["model"]
+        )
+        return has["model"]
+
+    def complete(self, _system, _prompt, *, timeout) -> str:
+        time.sleep(4)
+        return data.WRITTEN
+
+    answerers._runner, answerers.get, answerers.start = runner, get, start
+    notes_here._lines, notes_here._with_room = lines, with_room
+    notes_here.memory = lambda: 16 * notes_here.GB
+    daemon.LocalProvider.complete = complete
+
+
+def invented_call(minutes: int):
+    """A call that many minutes from now, with people who were in an earlier one: its brief has
+    something to say."""
+
+    from talkies.ics import Attendee, Event
+
+    start = datetime.now().astimezone().replace(second=0, microsecond=0) + timedelta(
+        minutes=minutes
+    )
+    return Event(
+        uid="demo-pilot",
+        title="Pilot check-in",
+        start=start,
+        end=start + timedelta(minutes=30),
+        url="https://meet.google.com/abc-defg-hij",
+        attendees=[
+            Attendee(name="Sam Rivera", email="sam@example.com", current_user=True),
+            Attendee(name="Priya Raman", email="priya@example.com"),
+            Attendee(name="Leo Brandt", email="leo@example.com"),
+        ],
+    )
+
 
 def made_up_model() -> None:
     """--model: one that "runs on this computer" and has written the invented voice notes another
@@ -586,24 +667,9 @@ def expect_a_call(service) -> None:
     earlier one: its brief has something to say. Joining it opens nothing."""
 
     from talkies import daemon
-    from talkies.ics import Attendee, Event
 
-    def coming(now, within):
-        start = now.replace(second=0, microsecond=0) + timedelta(minutes=11)
-        return [
-            Event(
-                uid="demo-pilot",
-                title="Pilot check-in",
-                start=start,
-                end=start + timedelta(minutes=30),
-                url="https://meet.google.com/abc-defg-hij",
-                attendees=[
-                    Attendee(name="Sam Rivera", email="sam@example.com", current_user=True),
-                    Attendee(name="Priya Raman", email="priya@example.com"),
-                    Attendee(name="Leo Brandt", email="leo@example.com"),
-                ],
-            )
-        ]
+    def coming(_now, _within):
+        return [invented_call(11)]
 
     daemon.open_target = lambda *_args, **_kwargs: None
     service.config.behavior.calendar_names = True

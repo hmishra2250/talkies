@@ -191,6 +191,7 @@ from .look_over import LookOver, used
 from .media import Speakers
 from .meetings import ASK_FIRST, NAMED, MeetingEvent, MeetingSignal, MeetingWatcher
 from .misspelled import Dictated
+from .notes_here import NotesHere
 from .overlay import (
     LEVEL_KIND,
     PARTIAL_KIND,
@@ -1151,6 +1152,7 @@ class TalkiesService:
         # asks for a restart (a permission macOS gives only to a new process), and the app that
         # looks after it starts another.
         self.first_run = FirstRun(self)
+        self.notes_here = NotesHere(self)  # a model fetched to write notes with (notes_here.py)
         self.restart_requested = False
         # Audio and video files added in the window.
         self.model_turns = model_turns.ModelTurns(self)  # a file's pieces, a retry's
