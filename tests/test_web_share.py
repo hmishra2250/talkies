@@ -223,3 +223,19 @@ return { words: { ...sharing.words }, top: sharing.top, sent: H.sent("/api/share
     )
     assert result["words"] == {} and result["top"] == "Hi Priya"
     assert "words" not in result["sent"] and result["sent"]["top"] == "Hi Priya"
+
+
+def test_a_letter_that_is_no_key_of_the_sheet_begins_the_line_on_top(tmp_path: Path) -> None:
+    """ "Hi Priya" typed at once: its P saves no PDF."""
+
+    result = run_page(
+        tmp_path,
+        OWN
+        + """
+key(shareSheet, "H");
+const at = document.activeElement === box("top");
+key(document.activeElement, "p");
+return { at, open: shareSheet.open, pdf: H.sent("/api/share").filter((one) => one.body.to).length };
+""",
+    )
+    assert result == {"at": True, "open": True, "pdf": 0}

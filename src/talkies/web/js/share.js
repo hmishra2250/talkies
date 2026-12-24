@@ -301,6 +301,14 @@ function shareKey(event) {
     if (!event.repeat && button && !button.disabled) SHARE_DOES[what]();
     return;
   }
+  // Somebody who just starts to type means a line of their own. The letter goes in there, and so
+  // does the next one, which may be a key of the sheet's.
+  const top = /^[\p{L}\p{N}]$/u.test(event.key) && shareSheet.querySelector('[data-focus="share-top"]');
+  if (top) {
+    top.focus();
+    top.setSelectionRange?.(top.value.length, top.value.length);
+    return;
+  }
   if (!on.matches?.(".sh-l")) return;
   if (event.key === " " || event.key === "Enter") {
     event.preventDefault();
