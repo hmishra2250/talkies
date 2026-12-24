@@ -224,7 +224,8 @@ asked in setup and before your first meeting, and is at the top of **Settings â†
 The text stays until you delete it, unless you choose otherwise for dictations: **Keeps dictations
 for** (below the choice) deletes older ones for good, words and all, after a day, a week, a month, 3
 months or a year. Voice notes, meetings and any dictation you put in a folder stay. It says how many
-it would delete at once and waits for you; after that it looks every hour. Insights and Your year
+it would delete at once and waits for you; after that it looks every hour, by this computer's clock.
+One you take out of its folder, or whose folder you delete, is kept for that long once more. Insights and Your year
 count only what is there.
 
 Each of the three choices only sets ordinary settings (the switches and days under **Recordings**,

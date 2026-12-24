@@ -34,27 +34,29 @@ function helpChecks() {
   if (S.offline) return [{ ok: false, name: "Talkies isn’t running", how: mac() ? "Open Talkies again from your Applications folder." : "Run talkies restart in a terminal.", act: "" }];
   const key = talkKey();
   const talk = S.setup?.talk_key || {};
-  const lacking = accessLacks();
+  const refused = (S.setup?.access || []).filter(lacking).map((item) => item.key);
+  const keysRefused = refused.some((key) => key !== "microphone");
+  const system = mac() ? "macOS" : "Your desktop";
   const model = modelState(S.service || {});
   const heard = talk.on === false
     ? { ok: false, name: "The talk key is turned off", how: "Until you turn it on, Talkies starts only from its menu.", act: settingButton("hold_hotkey", "Turn it on", true) }
-    : talk.works === false && !lacking
-      ? { ok: false, name: "Talkies isn’t listening to your keys", how: mac() ? "Nothing is missing. It only has to start again, which takes a few seconds and loses nothing." : "Run talkies restart in a terminal.", act: mac() ? restartButton(true) : "" }
-      : { ok: !lacking, name: `Talkies hears your talk key, ${key.replace(/^the /, "")}`, act: stepButton("key", "Test it") };
+    : (talk.works === false || talk.needs_restart) && !keysRefused
+      ? { ok: false, name: talk.works === false ? "Talkies isn’t listening to your keys" : "Talkies has to start again once", how: mac() ? "Nothing is missing. It only has to start again, which takes a few seconds and loses nothing." : "Run talkies restart in a terminal.", act: mac() ? restartButton(true) : "" }
+      : { ok: !keysRefused, name: `Talkies hears your talk key, ${key.replace(/^the /, "")}`, act: stepButton("key", "Test it") };
   return [
     { ok: model.state === "ready", ...(model.state === "ready"
       ? { name: `The part that turns speech into text is on ${where()}`, act: "" }
       : { name: "The part that turns speech into text isn’t here yet", how: ["downloading", "loading"].includes(model.state) ? `It is being downloaded: ${model.percent}% so far. Talking works once it is here.` : `It is downloaded once${model.size ? `, ${model.size}` : ""}, and then works without the internet.`, act: stepButton("model", "Open the download", true) }) },
     ...(setupSteps().some(([step]) => step === "access")
-      ? [lacking
-        ? { ok: false, name: mac() ? "macOS isn’t letting Talkies hear your key or write for you yet" : "Your desktop isn’t letting Talkies hear your key or write for you yet", how: "You turn that on once. Talkies shows you where.", act: stepButton("access", "Show me where", true) }
-        : { ok: true, name: `${mac() ? "macOS" : "Your desktop"} lets Talkies listen, and write where your cursor is`, act: "" }]
+      ? [refused.length
+        ? { ok: false, name: `${system} isn’t letting Talkies ${keysRefused ? "hear your key or write for you" : "use the microphone"} yet`, how: "You turn that on once. Talkies shows you where.", act: stepButton("access", "Show me where", true) }
+        : { ok: true, name: `${system} lets Talkies listen, and write where your cursor is`, act: "" }]
       : []),
     heard,
     S.settings?.switches?.paste === false
       ? { ok: false, name: "Writing into other apps is turned off", how: `Your words are kept and copied, for you to paste with ${mac() ? "⌘V" : "Ctrl+V"}.`, act: settingButton("paste", "Turn it on", true) }
       : { ok: true, name: "Your words are written where the cursor is", act: "" },
-    { ok: true, name: `The microphone: ${stepStatus("microphone")[0]}`, act: stepButton("microphone", "Test it") },
+    ...(refused.includes("microphone") ? [] : [{ ok: true, name: `The microphone: ${stepStatus("microphone")[0]}`, act: stepButton("microphone", "Test it") }]),
   ];
 }
 
@@ -74,7 +76,8 @@ function lastFate() {
       ? said("Your last dictation was silent", "The microphone may be muted, or another one than you think.", false, stepButton("microphone", "Test the microphone", true))
       : said("Your last dictation couldn’t be turned into words", keptSound(item));
   }
-  if (item.status === "cancelled") return said("Your last dictation was cancelled", "Esc cancels. The words are kept: look under Discarded in History.");
+  if (item.status === "cancelled") return said("Your last dictation was cancelled or discarded", "Esc cancels while you talk. What you said is kept under Discarded in History.");
+  if (item.status === "saved" && item.metadata?.retried) return said("Your last dictation was written down when it was tried again", "It is in History, ready to copy.", true);
   if (item.status === "saved") return said("Your last dictation had nowhere to go", "No text field had the cursor, so the words were kept. Click into the text first, then talk.");
   return said(`Your last dictation was written${app ? ` into ${app}` : ""}`, "", true);
 }

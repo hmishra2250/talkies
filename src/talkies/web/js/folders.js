@@ -56,6 +56,7 @@ function selectMany(id, range) {
 async function moveToFolder(ids, folderId, name = "") {
   const before = placesOf(ids);
   const after = new Map(ids.map((id) => [id, folderId]));
+  const goes = ids.some((id) => ["dictation", "command"].includes(knownItem(id)?.mode)) ? keptOutside() : "";
   try {
     await fileItems(after);
     const folder = S.folders.find((f) => f.id === folderId);
@@ -63,7 +64,7 @@ async function moveToFolder(ids, folderId, name = "") {
     const what = several ? `${fmt(ids.length)} items` : "It";
     did({
       items: ids,
-      said: folderId == null ? `${what} ${several ? "are" : "is"} in no folder now` : `Moved ${several ? what : "it"} to ${folder?.name || name}`,
+      said: folderId == null ? `${what} ${several ? "are" : "is"} in no folder now${goes && `, and kept${goes}`}` : `Moved ${several ? what : "it"} to ${folder?.name || name}`,
       undone: `Moved ${several ? what : "it"} back`,
       back: () => fileItems(before),
       again: () => fileItems(after),
@@ -163,7 +164,7 @@ function folderGroup() {
   } else {
     rows.push(`<div class="fr" data-row="folder-new"><span><b>${S.folders.length ? "Another folder" : "No folders yet"}</b><span class="s">File dictations, notes and meetings from their pane in History</span></span><button type="button" class="btn" data-action="fold-new">New folder</button></div>`);
   }
-  return ["Folders", rows, "A meeting is filed by a rule when it’s saved or renamed, unless you’ve filed it already. Deleting a folder keeps what’s in it, in no folder.", true];
+  return ["Folders", rows, "A meeting is filed by a rule when it’s saved or renamed, unless you’ve filed it already. Deleting a folder keeps what’s in it, in no folder." + (keptOutside() && ` Dictations are then kept${keptOutside()}.`), true];
 }
 
 async function changeFolder(body) {
@@ -186,7 +187,7 @@ async function deleteFolder(folder) {
     let { held, moved } = await removeFolder(folder);
     const items = !moved ? "" : moved === 1 ? "its item" : `its ${fmt(moved)} items`;
     did({
-      said: `Deleted ${folder.name}${items ? `; ${items} ${moved === 1 ? "stays" : "stay"} in History` : ""}`,
+      said: `Deleted ${folder.name}${items ? `; ${items} ${moved === 1 ? "stays" : "stay"} in History${keptOutside() && `, dictations${keptOutside()}`}` : ""}`,
       undone: `${folder.name} is back${items ? `, with ${items}` : ""}`,
       back: () => bringFolder(folder, held),
       again: async () => {

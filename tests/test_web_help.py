@@ -58,6 +58,12 @@ setup.talk_key.works = false;
 out.access = await look();
 access[1].state = "allowed";
 out.keys = await look();
+Object.assign(setup.talk_key, { works: true, needs_restart: true });
+out.again = await look();
+setup.talk_key.needs_restart = false;
+access[2].state = "needed";
+out.microphone = await look();
+access[2].state = "allowed";
 setup.talk_key.on = false;
 out.off = await look();
 Object.assign(setup.talk_key, { on: true, works: true });
@@ -71,6 +77,8 @@ last = [said(11, "failed", "Dear parents")];
 out.blocked = await look();
 last = [said(11, "saved", "Dear parents")];
 out.nowhere = await look();
+last = [said(11, "saved", "Dear parents", { metadata: { retried: true } })];
+out.triedAgain = await look();
 last = [said(11, "pasted", "Dear parents")];
 cancelled = [said(12, "cancelled", "Dear")];
 out.cancelled = await look();
@@ -90,12 +98,15 @@ return out;
             'data-step="access"',
         ],
         "keys": ["Talkies isn’t listening to your keys", "setup-restart"],
+        "again": ["Talkies has to start again once", "setup-restart"],
+        "microphone": ["macOS isn’t letting Talkies use the microphone yet", 'data-step="access"'],
         "off": ["The talk key is turned off", 'data-setting="hold_hotkey"'],
         "paste": ["Writing into other apps is turned off", 'data-setting="paste"'],
         "silent": ["Your last dictation was silent", 'data-step="microphone"'],
         "blocked": ["Your last dictation couldn’t be written into Mail", "open-item"],
         "nowhere": ["Your last dictation had nowhere to go", "open-item"],
-        "cancelled": ["Your last dictation was cancelled", "open-item"],
+        "triedAgain": ["Everything Talkies needs is in place", 'data-step="try"'],
+        "cancelled": ["Your last dictation was cancelled or discarded", "open-item"],
         "longAgo": ["Everything Talkies needs is in place", 'data-step="try"'],
     }
 

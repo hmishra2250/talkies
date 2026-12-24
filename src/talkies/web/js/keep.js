@@ -7,6 +7,9 @@
 const KEEP_DAYS = [[7, "1 week"], [14, "2 weeks"], [30, "1 month"], [90, "3 months"], [365, "1 year"]];
 const keepSpan = (days) => KEEP_DAYS.find(([n]) => n === days)?.[1] || `${fmt(days)} ${plural(days, "day")}`;
 
+// What becomes of dictations that leave their folder, when they are kept for a time only.
+const keptOutside = () => (S.settings?.retention?.words ? ` for ${keepSpan(S.settings.retention.words)} more` : "");
+
 const KEEP = [
   ["everything", "Everything", "Text and audio stay until you delete them. Voices you name in meetings are recognised in later ones."],
   ["audio_days", "All text, and audio for", "Long enough to listen back or transcribe again, then the audio is deleted. Voices you name are still recognised."],

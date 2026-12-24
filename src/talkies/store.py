@@ -314,6 +314,19 @@ class TranscriptStore:
             connection.execute(
                 "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
             )
+            # SQLite gives the next row a deleted one's number when that was the last: the record of
+            # what left, a chat or an undo would then mean another recording than it did. _NUMBER
+            # goes on from here instead.
+            _trigger(
+                connection,
+                """CREATE TRIGGER transcripts_deleted_number AFTER DELETE ON transcripts
+                   WHEN old.id > coalesce((SELECT max(id) FROM transcripts), 0)
+                   BEGIN
+                       INSERT INTO meta (key, value) VALUES ('last_number', old.id)
+                       ON CONFLICT (key) DO UPDATE
+                           SET value = max(CAST(value AS INTEGER), old.id);
+                   END""",
+            )
             if new:
                 connection.execute(
                     "INSERT OR IGNORE INTO meta VALUES ('written_over_since', ?)",
@@ -577,6 +590,11 @@ class TranscriptStore:
                 raise
         return True
 
+    # The number of a new row: after every one there is or was.
+    _NUMBER = """(SELECT 1 + max(
+        coalesce((SELECT max(id) FROM transcripts), 0),
+        coalesce((SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'last_number'), 0)))"""
+
     def save(
         self,
         *,
@@ -618,10 +636,10 @@ class TranscriptStore:
                     )
                     return int(there[0])
             cursor = connection.execute(
-                """INSERT INTO transcripts
-                   (created_at, mode, text, audio_path, note_path, metadata_json,
+                f"""INSERT INTO transcripts
+                   (id, created_at, mode, text, audio_path, note_path, metadata_json,
                     status, raw_text, duration_seconds, app_name)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                   VALUES ({self._NUMBER}, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     created.isoformat(timespec="seconds"),
                     mode,
@@ -1314,12 +1332,25 @@ class TranscriptStore:
 
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
+            self._unfile(connection, "folder_id = ?", (folder_id,))
             moved = connection.execute(
                 "UPDATE transcripts SET folder_id = NULL WHERE folder_id = ?", (folder_id,)
             ).rowcount
             if not connection.execute("DELETE FROM folders WHERE id = ?", (folder_id,)).rowcount:
                 raise ValueError("That folder no longer exists")
         return moved
+
+    @staticmethod
+    def _unfile(connection: sqlite3.Connection, where: str, values: Sequence[int]) -> None:
+        """Note when these dictations leave their folder, just before they do: the time they are
+        kept for (_OLD_DICTATION) starts anew."""
+
+        connection.execute(
+            "UPDATE transcripts SET metadata_json = json_set(metadata_json, '$.unfiled', ?) "
+            f"WHERE {where} AND folder_id IS NOT NULL AND mode IN ('dictation', 'command') "
+            "AND json_valid(metadata_json) AND json_type(metadata_json) = 'object'",
+            (datetime.now().astimezone().isoformat(timespec="seconds"), *values),
+        )
 
     def move_to_folder(self, transcript_ids: list[int], folder_id: int | None) -> int:
         """File these items in a folder (None: take them out of theirs). How many moved."""
@@ -1346,6 +1377,8 @@ class TranscriptStore:
             if missing := [item for item in ids if item not in found]:
                 # All or none: the window and the CLI say every item moved.
                 raise ValueError(f"No item {', '.join(map(str, missing))} in History")
+            if folder_id is None:
+                self._unfile(connection, f"id IN ({marks})", ids)
             cursor = connection.execute(
                 f"UPDATE transcripts SET folder_id = ? WHERE id IN ({marks})", (folder_id, *ids)
             )
@@ -1378,10 +1411,10 @@ class TranscriptStore:
 
         with self._connect() as connection:
             connection.executemany(
-                """INSERT INTO transcripts
-                   (created_at, mode, text, audio_path, note_path, metadata_json,
+                f"""INSERT INTO transcripts
+                   (id, created_at, mode, text, audio_path, note_path, metadata_json,
                     status, raw_text, duration_seconds, app_name)
-                   VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)""",
+                   VALUES ({self._NUMBER}, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)""",
                 [
                     (
                         item["created_at"].isoformat(timespec="seconds"),
@@ -1793,6 +1826,7 @@ class TranscriptStore:
             ):
                 return None
             current = json.loads(row[0] or "{}")
+            keep = (*keep, "unfiled")  # when it left its folder
             metadata = {key: value for key, value in metadata.items() if key not in keep}
             metadata.update({key: current[key] for key in keep if key in current})
             result = connection.execute(
@@ -2214,7 +2248,9 @@ class TranscriptStore:
     # Audio that may go once it is old enough: of the mode asked for, never one that failed (it
     # can still be transcribed again; a recording recovered after a crash is one) or that has no
     # transcript at all: it is all there is of it.
-    _PRUNABLE = """mode = ? AND created_at < ? AND audio_path IS NOT NULL
+    # As moments, not as text: a date has the time zone it was written in, and somebody who flew
+    # east would lose a day's worth early.
+    _PRUNABLE = """mode = ? AND julianday(created_at) < julianday(?) AND audio_path IS NOT NULL
             AND status != 'failed'
             AND (trim(coalesce(text, '')) != '' OR trim(coalesce(raw_text, '')) != '')"""
 
@@ -2267,8 +2303,12 @@ class TranscriptStore:
         return pruned
 
     # Said into an app, or an instruction for a selection: not in a folder, which is where one is
-    # put to be kept.
-    _OLD_DICTATION = "mode IN ('dictation', 'command') AND created_at < ? AND folder_id IS NULL"
+    # put to be kept. One taken out of its folder is as old as that (_unfile), or deleting a folder
+    # would delete within the hour what the window has just said stays.
+    _OLD_DICTATION = """mode IN ('dictation', 'command') AND folder_id IS NULL
+            AND julianday(created_at) < julianday(:cutoff)
+            AND NOT (json_valid(metadata_json) AND coalesce(
+                julianday(json_extract(metadata_json, '$.unfiled')) >= julianday(:cutoff), 0))"""
 
     def old_dictations(self, retention_days: int) -> list[int]:
         """Those that are to go, words and all, after so many days (retention.WORDS); 0: none."""
@@ -2278,7 +2318,7 @@ class TranscriptStore:
         with self._connect() as connection:
             rows = connection.execute(
                 f"SELECT id FROM transcripts WHERE {self._OLD_DICTATION} ORDER BY id",
-                (self._prune_cutoff(retention_days),),
+                {"cutoff": self._prune_cutoff(retention_days)},
             ).fetchall()
         return [int(row[0]) for row in rows]
 
@@ -2294,8 +2334,8 @@ class TranscriptStore:
             connection.execute("BEGIN IMMEDIATE")
             connection.row_factory = sqlite3.Row
             row = connection.execute(
-                f"SELECT * FROM transcripts WHERE id = ? AND {self._OLD_DICTATION}",
-                (transcript_id, self._prune_cutoff(retention_days)),
+                f"SELECT * FROM transcripts WHERE id = :id AND {self._OLD_DICTATION}",
+                {"id": transcript_id, "cutoff": self._prune_cutoff(retention_days)},
             ).fetchone()
             if row is None:
                 return None

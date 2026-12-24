@@ -443,6 +443,12 @@ out.fixing = [S.reading, S.editing, S.sel];
 stopEditing(shownItem());
 key("Escape", document.body);
 out.returnOpensIt = key("Enter", drawnRow(95)); // the row's own button does
+// One already discarded: the question before it goes for good is asked where it can be seen.
+S.hist.items.find((one) => one.id === 95).status = "cancelled";
+goToRow(5);
+key("Backspace");
+await H.advance(0);
+out.asked = [S.reading, S.deleting];
 return out;
 """,
     )
@@ -452,6 +458,7 @@ return out;
         "back": [False, "97", 180],
         "fixing": [True, True, 95],
         "returnOpensIt": False,
+        "asked": [True, 95],
     }
 
 

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -221,3 +221,74 @@ def test_one_being_transcribed_again_is_left_for_the_next_time(tmp_path, monkeyp
     assert instance.prune_words() == 0 and instance.store.get(busy)
     instance._retrying.discard(busy)
     assert instance.prune_words() == 1 and not instance._deleting
+
+
+def test_a_day_is_a_day_wherever_it_was_said(tmp_path, monkeypatch) -> None:
+    """Dates were compared as text: said in California, a dictation was gone 11 hours later in
+    India."""
+
+    instance = service(tmp_path, monkeypatch)
+    now = datetime.now().astimezone()
+    west = timezone(now.utcoffset() - timedelta(hours=11))
+
+    def said(hours: float) -> int:
+        when = (now - timedelta(hours=hours)).astimezone(west)
+        return instance.store.save(
+            text="tea",
+            mode="dictation",
+            audio_path=None,
+            note_path=None,
+            metadata={},
+            created_at=when,
+        )
+
+    young, old = said(20), said(25)
+    instance.config.behavior.dictation_text_retention_days = 1
+    assert instance.prune_words() == 1
+    assert instance.store.get(young) and not instance.store.get(old)
+
+
+def test_out_of_its_folder_a_dictation_is_kept_once_more(tmp_path, monkeypatch) -> None:
+    """Deleting a folder said "its items stay in History", and they were gone within the hour."""
+
+    instance = service(tmp_path, monkeypatch)
+    store = instance.store
+    one, two, other = (saved(store, tmp_path / "audio", "dictation", 400) for _ in range(3))
+    folder = store.create_folder("Parents")
+    store.move_to_folder([one, two], folder["id"])
+    instance.config.behavior.dictation_text_retention_days = 30
+    assert instance.prune_words() == 1 and not store.get(other)
+
+    assert store.move_to_folder([one], None) == 1
+    assert store.delete_folder(folder["id"]) == 1
+    assert instance.prune_words() == 0
+    store.restore_folder(folder["id"], "Parents", "", [two])  # the window's Undo
+    assert store.in_folder(folder["id"]) == [two]
+
+    # A new transcription, which writes what is known of it anew, doesn't make it old again.
+    store.update_transcription(
+        one, text="tea", raw_text="tea", metadata={"retried": True}, status=None, note_path=None
+    )
+    assert instance.prune_words() == 0
+
+    long_ago = (datetime.now().astimezone() - timedelta(days=31)).isoformat()
+    with store._connect() as connection:
+        connection.execute(
+            "UPDATE transcripts SET metadata_json = json_set(metadata_json, '$.unfiled', ?)",
+            (long_ago,),
+        )
+    assert instance.prune_words() == 1 and store.get(two)
+
+
+def test_a_deleted_dictations_number_is_not_given_again(tmp_path, monkeypatch) -> None:
+    """After a weekend with 1 day chosen, the next dictation had the number of a deleted one: what
+    was written down about that one, and ⌘Z, then meant the new one."""
+
+    instance = service(tmp_path, monkeypatch)
+    old = [saved(instance.store, tmp_path / "audio", "dictation", 3) for _ in range(3)]
+    instance.config.behavior.dictation_text_retention_days = 1
+    assert instance.prune_words() == 3
+    new = saved(instance.store, tmp_path / "audio", "dictation", 0, status="cancelled")
+    assert new == max(old) + 1
+    assert TranscriptStore(instance.store.database).delete_discarded(new)
+    assert saved(instance.store, tmp_path / "audio", "dictation", 0) == new + 1

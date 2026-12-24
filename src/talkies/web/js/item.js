@@ -233,7 +233,7 @@ function itemKey(event) {
   else if (key === "Backspace" && !mac()) return false;
   const command = shapeKey(item, key) || (key === "m" ? { action: "item-more" } : itemCommands(item).find((one) => one.key === key));
   if (!command || (!free && key.length > 1) || (!free && key === " ")) return false;
-  if (alone && !event.repeat && (command.shape || ["edit", "item-more"].includes(command.action))) showItem(item.id); // where it is done
+  if (alone && !event.repeat && (command.shape || ["edit", "item-more", "delete-ask"].includes(command.action))) showItem(item.id); // where it is done
   if (!event.repeat && !command.busy) doItem(command.action, command.shape ? { shape: command.shape } : {});
   return take();
 }

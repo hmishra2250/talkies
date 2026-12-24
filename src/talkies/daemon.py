@@ -1714,7 +1714,10 @@ class TalkiesService:
             return 0
         gone = 0
         try:
-            chosen = lambda: self.config.behavior.dictation_text_retention_days  # noqa: E731
+
+            def chosen() -> int:
+                return self.config.behavior.dictation_text_retention_days
+
             for transcript_id in self.store.old_dictations(chosen()):
                 with self._writing_lock:
                     if transcript_id in self._retrying or transcript_id in self._writing_up:
@@ -1729,8 +1732,13 @@ class TalkiesService:
                     with self._writing_lock:
                         self._deleting.discard(transcript_id)
                 if deleted is not None:
-                    self._after_deleting(deleted)
+                    left = self._after_deleting(deleted)
+                    if left:
+                        LOG.warning("Couldn't delete %d file(s) of an old dictation", len(left))
                     gone += 1
+                    # The first time there may be thousands, and each holds History for a moment:
+                    # a dictation being saved, which waits before it is pasted, comes in between.
+                    time.sleep(0.02)
         except Exception:
             LOG.exception("Deleting old dictations failed")
         finally:
