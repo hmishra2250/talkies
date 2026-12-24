@@ -22,7 +22,7 @@ import struct
 import threading
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any, BinaryIO, Protocol
@@ -47,6 +47,10 @@ MOST_APART_SECONDS = 600
 # How far one side of a call may fall behind the other before that is written without it. What a
 # busy computer holds up comes within a second or two; a microphone that is stuck, never.
 STUCK_SECONDS = 10.0
+# avfoundation keeps one waiting buffer and replaces it, read or not, so a busy computer loses some
+# (mic.swift). Once this much is missing it is written as silence, there and then: what follows
+# keeps its place against the other side of a call.
+MISSING_SECONDS = 0.1
 
 
 def wav_header(sample_rate: int, channels: int, data_bytes: int | None = None) -> bytes:
@@ -116,7 +120,8 @@ class Mixer:
     and after either ends its side is silence while the other carries on (a microphone
     unplugged mid-call must not lose the rest of the call). So it is while one is stuck, open
     and delivering nothing: the other would be held in memory, and lost if Talkies ended. When it
-    delivers again it goes on from there. ``finish`` writes what either has left.
+    delivers again it goes on from there, and silence it brings for that time itself
+    (DeviceSource) is not written twice. ``finish`` writes what either has left.
     """
 
     def __init__(self, writer: WavWriter, inputs: int) -> None:
@@ -124,6 +129,7 @@ class Mixer:
         self._parts = [bytearray() for _ in range(inputs)]
         self._ended = [False] * inputs
         self._stuck = [False] * inputs
+        self._filled = [0] * inputs  # bytes of silence written for a side while it was stuck
         self._began: float | None = None  # when the file's first sample was captured
         self._frames = 0  # written so far
         self._lock = threading.Lock()
@@ -161,6 +167,12 @@ class Mixer:
 
     def push(self, index: int, pcm: bytes) -> None:
         with self._lock:
+            if pcm and self._filled[index] and not len(self._parts[index]) % 2:
+                silent = len(pcm) - len(pcm.lstrip(b"\0"))
+                known = min(silent - silent % 2, self._filled[index])
+                # Its next silence is of the same time, until it brings sound.
+                self._filled[index] = self._filled[index] - known if known == len(pcm) else 0
+                pcm = pcm[known:]
             self._parts[index] += pcm
             if pcm and self._stuck[index]:
                 self._stuck[index] = False
@@ -200,9 +212,11 @@ class Mixer:
         if size <= 0:
             return
         sides = []
-        for part in self._parts:
+        for index, part in enumerate(self._parts):
             side = np.zeros(size // 2, dtype="<i2")
             have = min(size, len(part) - len(part) % 2)
+            if self._stuck[index]:
+                self._filled[index] += size - have
             side[: have // 2] = np.frombuffer(bytes(part[:have]), dtype="<i2")
             del part[:have]
             sides.append(side)
@@ -253,6 +267,11 @@ class DeviceSource:
         self._stream = self._container.streams.audio[0]
         self._packets = None
         self.began: float | None = None
+        # Only avfoundation loses sound; what PulseAudio holds back comes later, all of it.
+        self._loses = macos
+        self._heard = 0.0  # seconds given out since ``began``, silence for what was lost included
+        self.lost_seconds = 0.0
+        self._frame_bytes, self._rate = 2 * channels, sample_rate
         self._resampler = av.AudioResampler(
             format="s16", layout=_layout(channels), rate=sample_rate
         )
@@ -274,10 +293,24 @@ class DeviceSource:
             return None
         out = bytearray()
         for frame in packet.decode():
+            seconds = frame.samples / frame.sample_rate
+            now = time.monotonic()
             if self.began is None:  # it has just been captured
-                self.began = time.monotonic() - frame.samples / frame.sample_rate
+                self.began = now - seconds
+            out += self._missing(now - seconds)
             out += self._convert(self._resampler.resample(frame))
+            self._heard += seconds
         return bytes(out)
+
+    def _missing(self, captured: float) -> bytes:
+        """Silence for the sound lost before what was ``captured`` just now."""
+
+        short = captured - (self.began or captured) - self._heard
+        if not self._loses or short < MISSING_SECONDS:
+            return b""
+        self._heard += short
+        self.lost_seconds += short
+        return bytes(round(short * self._rate) * self._frame_bytes)
 
     def flush(self) -> bytes:
         """What the device has already captured and the resampler still holds."""
@@ -299,6 +332,8 @@ class DeviceSource:
 
     def close(self) -> None:
         self._container.close()
+        if self.lost_seconds:  # kept: the recorder is asked once it has stopped
+            LOG.warning("The microphone lost %.1f s of sound, silence now", self.lost_seconds)
 
 
 class LateSource:
@@ -566,7 +601,18 @@ class Capture:
 class PyAVRecorder(AudioRecorder):
     """AudioRecorder's interface and WAV, recorded in-process; ``process`` holds the Capture."""
 
+    _devices: list[Any] = field(default_factory=list)  # microphones of this recording, or the last
+
+    @property
+    def lost_seconds(self) -> float:
+        """Sound of this recording (or the last) that was lost and written as silence. The file is
+        as long as it should be then, so only this tells the user of it (shortfall.py)."""
+
+        return sum(getattr(device, "lost_seconds", 0.0) for device in self._devices)
+
     def _begin(self, destination: Path, sink: BinaryIO | None = None) -> None:
+        if sink is None:
+            self._devices = []
         destination.parent.mkdir(parents=True, exist_ok=True)
         monitor, tap = self._speaker_side(self._call_too)
         rate = self.config.sample_rate
@@ -610,8 +656,13 @@ class PyAVRecorder(AudioRecorder):
         thread of its own, by when this recorder may be on its next recording: what it needs of
         this one, it is given here."""
 
-        device = self.config.microphone
-        return lambda: DeviceSource(device, sample_rate=rate, channels=channels)
+        device, devices = self.config.microphone, self._devices
+
+        def open_it() -> Source:
+            devices.append(source := DeviceSource(device, sample_rate=rate, channels=channels))
+            return source
+
+        return open_it
 
     @property
     def disk_full(self) -> bool:

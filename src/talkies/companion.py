@@ -224,6 +224,11 @@ def build_context(
             lines[0] += ' "In the room" (or Room 1, Room 2, ...) is someone in the room with me.'
     elif any(item.get("speaker") for item in items):
         lines[0] += ' "You" is me; "Them" is the other side.'
+    if any(item.get("speaker") == "mic" for item in items):
+        lines[0] += (
+            ' "Mic" is whoever my microphone heard while the call was silent: perhaps me, perhaps'
+            " somebody else."
+        )
     if notes.strip():
         lines += ["", "My own notes so far:", "<my_notes>", notes.strip()[:4000], "</my_notes>"]
     lines += ["", "<transcript>", body or "(nothing transcribed yet)", "</transcript>"]

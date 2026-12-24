@@ -1726,7 +1726,8 @@ every measurement are in [meetings.md](meetings.md).
   not appear. An automatic recording stops when Talkies detects the call has ended: about 3
   seconds after the app quits, its meeting window closes or its sound stops, and about 15 when
   all there is to see is that it let go of the microphone. While you are muted and the others are
-  still heard it goes on, whatever the window shows. In a browser that sound can be another
+  still heard it goes on, whatever the window shows, and in Zoom for as long as its meeting window
+  is open, however silent everybody is. In a browser that sound can be another
   tab's: if a video plays as you close a call's tab, the recording can go on for up to about five
   minutes, so stop it yourself then.
   An offer you miss isn't lost: while the call lasts and isn't recorded, the menu bar or tray
@@ -1816,6 +1817,10 @@ every measurement are in [meetings.md](meetings.md).
 - **People in the room.** People in the room with you, on your microphone, are told apart from
   you after the meeting ("In the room") once Talkies knows your voice, which it learns from your
   kept dictation audio; without that they stay "You".
+- **Lines that say "Mic".** They begin 12 seconds into the call's silence, also in a call that was
+  silent from its start; a meeting in a room, without a call, stays "You". Once told apart they keep
+  who said them when you transcribe again. A to-do of yours that rests on a "Mic" line is shown as
+  one to check, since somebody else may have said it.
 - **How voices are told apart.** `behavior.speaker_separation`: `"auto"` (the default) uses Nemotron
   to find who spoke when, with voiceprints splitting anyone it ran together, once Nemotron is
   downloaded; `"nemotron"` asks for it; `"classic"` uses pyannote segmentation and clustering. A
@@ -1833,7 +1838,17 @@ every measurement are in [meetings.md](meetings.md).
   priority, but about 0.7 GB of memory while the meeting records, which is why it is off
   by default.
 - **Lines.** A line is split where the speaker changes (Parakeet times each word), but a reply of
-  a word or two over someone else stays in their line.
+  a word or two over someone else stays in their line, and so does a word too quiet or too mixed
+  to say whose it is.
+- **No sound from the call.** Turning the Mac's volume down or muting it changes nothing: Talkies
+  hears the call before that. The call app's own speaker volume is another matter: at zero, Zoom
+  hands over silence, to Talkies too. If the call was heard and is then wholly silent for 20 seconds
+  while something plays, Talkies connects to the sound anew; after 30 seconds it tells you once. What the
+  microphone hears meanwhile is written down all the same. Such lines say **Mic** at first, as they
+  can be anybody's, until the voices in them are told apart: yours become "You" (Talkies knows your
+  voice from kept dictation audio), a person heard on the call before keeps their voice, and others
+  are "Them", or "Speaker 1", "Speaker 2" when there are several. That happens after the meeting, and during it with **Labels the speakers
+  during the call** on.
 - **Cleanup.** Meeting lines keep verbal tics, backtracking, spoken commands, lists and snippets
   as said. "Um" and "uh" are dropped when that switch is on, and your dictionary's spellings
   apply.
@@ -2295,6 +2310,12 @@ while transcribing. The menu begins with what goes on:
 - **Next: Design review in 11 min**, with **Join and Record** when the event has a call link, if
   **Settings › Connections › Names meetings from your calendar** is on.
 
+The menu shows how things are as it opens, and goes with them while it is open. An item does what it
+said when you saw it, or nothing: **Stop and Save**, clicked just after the recording has ended,
+never starts or stops another. While something is recorded the menu says so, also when the
+recording before it is still being transcribed. **Last Error** goes after a minute, or once you
+record again.
+
 A private one never shows its words. When others see your screen, turn on **Settings → Privacy →
 Hides my words in the menu**: it then says how many words each has.
 
@@ -2306,7 +2327,15 @@ window that floats over the call, where macOS allows it over a full-screen Zoom;
 the meeting so far or its last 5 minutes, and each line and answer has its own; checked while
 it is open, and opened by itself as a meeting starts when Settings, Meetings says so), the
 permission status, **Check for Updates…**, **Open at Login**, and **Quit Talkies**, which also stops the background
-service. `talkies dashboard` opens the same window from a terminal.
+service and closes the window. `talkies dashboard` opens the same window from a terminal.
+
+**Quit Talkies** asks first when it would cut something short, such as a recording, words still
+being transcribed or a meeting's notes being written, and says what. The sound of a recording is
+kept either way: after the next start, **Try again** in History transcribes it. A window that holds
+changes you haven't saved doesn't close, and then Talkies stays open too and shows it to you, with
+**Quit Anyway** if you don't need them. The
+same goes for the Linux top bar, which asks with GTK (`gir1.2-gtk-4.0` or `gir1.2-gtk-3.0`); without
+it, Talkies quits without asking.
 
 ### Meetings on macOS
 

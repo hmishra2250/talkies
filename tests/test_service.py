@@ -4116,10 +4116,12 @@ def test_remote_silence_is_visible_and_clears_without_a_false_failure(
     tmp_path, monkeypatch, caplog
 ):
     notes = []
-    monkeypatch.setattr("talkies.daemon.notify", lambda title, *_a, **_k: notes.append(title))
     monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
     instance = _live_meeting(tmp_path, monkeypatch)
+    # After it: the service made for a test has a notify of its own.
+    monkeypatch.setattr("talkies.daemon.notify", lambda title, *_a, **_k: notes.append(title))
     active = instance.active
+    active.silent_noticed = True  # the file stands still here, which is another notice
     live = active.live
     silent = [True]
     monkeypatch.setattr(live, "remote_silent", lambda: silent[0])
@@ -4134,3 +4136,11 @@ def test_remote_silence_is_visible_and_clears_without_a_false_failure(
     assert not instance.live_transcript(include_partial=True).get("remote_silent")
     assert active.warning is None
     assert not notes
+    # A call that works is never silent for long: after 30 s it is said, once.
+    silent[0], seconds = True, [29.0]
+    monkeypatch.setattr(live, "remote_silent_seconds", lambda: seconds[0])
+    instance.check_recording(now=active.started_at.timestamp() + 40)
+    assert not notes
+    for seconds[0] in (31.0, 90.0):
+        instance.check_recording(now=active.started_at.timestamp() + 60 + seconds[0])
+    assert notes == ["No sound from the call"]

@@ -87,20 +87,24 @@ def available(*, retry: bool = False) -> Path | None:
 
 
 def ready() -> Path | None:
-    """The helper if it is there, up to date and has been launched before, so that it starts at
-    once; nothing is built or launched here."""
+    """The helper if it is there and up to date; nothing is built or launched here.
+
+    Also one this process hasn't launched yet, as after an update that builds it again while
+    Talkies runs: a recording launches it then (NativeRecorder). PyAV in its place, which loses
+    sound on a Mac, would last for that whole recording, to save a moment at its start.
+    """
 
     from .macos_bundle import bundled_helper
 
     if (bundled := bundled_helper(HELPER_NAME)) is not None:
-        return bundled if systap.launched(bundled) else None
+        return bundled
     path = data_dir() / "bin" / HELPER_NAME
     try:
         built_from = path.with_suffix(".sha256").read_text().strip()
         current = path.exists() and built_from == hashlib.sha256(_source()).hexdigest()
     except OSError:
         return None
-    return path if current and systap.launched(path) else None
+    return path if current else None
 
 
 @dataclass(slots=True)
@@ -325,7 +329,8 @@ class NativeRecorder(PyAVRecorder):
     def lost_seconds(self) -> float:
         """Sound of this recording (or the last) that was lost and written as silence."""
 
-        return sum(heard.lost_seconds for heard in self.heard)
+        through_pyav = PyAVRecorder.lost_seconds.fget(self)
+        return sum(heard.lost_seconds for heard in self.heard) + through_pyav
 
     @property
     def refusal(self) -> str | None:
@@ -340,6 +345,10 @@ class NativeRecorder(PyAVRecorder):
 
         def open_it() -> Source:
             helper = ready()
+            # On a thread of its own (LateSource), which can wait for a first launch. One that
+            # doesn't run here is found out by it, too.
+            if helper is not None and not systap.launch_once(helper, "--list"):
+                helper = None
             if helper is None:
                 self._build()
             else:

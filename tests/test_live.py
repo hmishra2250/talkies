@@ -18,6 +18,7 @@ from talkies.live import (
     speech_holes,
     split_segment,
     wav_data_offset,
+    with_neighbours,
 )
 
 RATE = 16000
@@ -282,7 +283,7 @@ def test_meeting_words_keep_their_times_and_split_between_you_and_them(tmp_path)
     assert "words" not in Segment(0, 1, "x").as_dict()
 
 
-def test_mixed_short_reply_and_overlap_do_not_inherit_the_longer_turn(tmp_path) -> None:
+def test_a_clear_short_reply_stands_and_an_unclear_word_goes_with_its_line(tmp_path) -> None:
     text = "we should ship today yes but check the review first"
     times = [float(i) for i in range(10)]
     live = LiveTranscript(tmp_path / "meeting.wav", lambda _: [(0, 10, text, times)])
@@ -295,11 +296,58 @@ def test_mixed_short_reply_and_overlap_do_not_inherit_the_longer_turn(tmp_path) 
     assert [(s.text, s.speaker) for s in segments] == [
         ("we should ship today", "you"),
         ("yes", "them"),
-        ("but", None),
-        ("check the review first", "you"),
+        ("but check the review first", "you"),  # "but", said over them, isn't a line of its own
     ]
-    assert [s.start for s in segments] == [20, 24, 25, 26]
-    assert [s.end for s in segments] == [24, 25, 26, 30]
+    assert [s.start for s in segments] == [20, 24, 25]
+    assert [s.end for s in segments] == [24, 25, 30]
+
+
+def test_one_quiet_word_does_not_make_three_lines_of_a_sentence() -> None:
+    text = "some of it depends on the release and we'll try to push those emails"
+    words = [i * 0.35 for i in range(14)]
+    segment = {"start": 0.0, "end": 4.9, "text": text, "words": words}
+    labels = ["mic"] * 9 + [None] + ["mic"] * 4  # "try", too quiet to say whose it is
+    assert split_segment(segment, labels, smooth=False) == [(segment, "mic")]
+    # A stretch of it is another matter: both sides at once stays nobody's.
+    long = [i * 1.0 for i in range(14)]
+    labels = ["you"] * 4 + [None] * 6 + ["them"] * 4
+    pieces = split_segment({**segment, "end": 14.0, "words": long}, labels, smooth=False)
+    assert [label for _, label in pieces] == ["you", None, "them"]
+
+
+def test_a_short_line_nobody_is_named_for_goes_to_the_nearest() -> None:
+    def line(start, end, text, speaker=None):
+        return Segment(start, end, text, speaker)
+
+    before = line(0, 4, "and then we", "them")
+    found = [
+        line(4.2, 4.5, "like"),
+        line(8.0, 9.0, "I would ask them first", "you"),
+        line(9.1, 9.4, "know."),
+        line(20.0, 21.0, "hm"),  # nobody near
+        line(30.0, 34.0, "both of us talking at the same time here"),  # long: it stays open
+        line(34.1, 36.0, "sorry go on", "them"),
+    ]
+    assert [s.speaker for s in with_neighbours(found, before)] == [
+        "them", "you", "you", None, None, "them",
+    ]  # fmt: skip
+    assert with_neighbours([line(0, 1, "yes")]) == [line(0, 1, "yes")]
+
+
+def test_only_the_microphone_is_said_until_the_call_is_heard_again(tmp_path) -> None:
+    path = tmp_path / "meeting.wav"
+    path.write_bytes(wav_header(2))
+    live = LiveTranscript(path, Recorder(), chunk_seconds=60)
+    append(path, tone(1), tone(1, level=0.2))
+    append(path, tone(14), silence(14))
+    live.step()
+    assert live.remote_silent() and live.remote_silent_seconds() == pytest.approx(14, abs=0.1)
+    append(path, silence(3), silence(3))  # a pause in the talk: still only the microphone
+    live.step()
+    assert live.remote_silent() and live.remote_silent_seconds() == pytest.approx(17, abs=0.1)
+    append(path, silence(1), tone(1, level=0.2))
+    live.step()
+    assert not live.remote_silent() and live.remote_silent_seconds() == 0
 
 
 def test_speaker_rejects_subthreshold_noise_and_constant_offset(tmp_path) -> None:

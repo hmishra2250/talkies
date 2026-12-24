@@ -300,6 +300,15 @@ class OverlayHandle:
                 self.process.join(timeout=0.5)
 
 
+def service_gone() -> bool:
+    """In the pill's process: whether the service it belongs to has ended without a word, by a
+    crash. Its queue doesn't say so, as this process holds the queue's other end too, and
+    "Listening" would stay on the screen beside the next service's pill."""
+
+    service = multiprocessing.parent_process()
+    return service is not None and os.getppid() != service.pid
+
+
 def _spawn_overlay_process() -> tuple[Any, Any, BaseProcess]:
     context = multiprocessing.get_context("spawn")
     state_queue = context.Queue()
@@ -2203,6 +2212,9 @@ def _run_overlay(state_queue: Any, action_queue: Any) -> None:
             try:
                 item = state_queue.get_nowait()
             except queue.Empty:
+                if service_gone():
+                    root.destroy()
+                    return
                 break
             except (EOFError, OSError):
                 root.destroy()

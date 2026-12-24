@@ -12,7 +12,8 @@ These use the same worker and never enter final segments, saved text or assistan
 
 Meetings are recorded in stereo, microphone on the left and the speaker output on the right.
 Mixed to one (the default), words are labelled where one side consistently dominates the
-signal. Unclear words stay unattributed. With ``by_channel`` (``behavior.separate_channels``)
+signal. A word or two whose side is unclear goes with the line it is in; a longer stretch stays
+unattributed. With ``by_channel`` (``behavior.separate_channels``)
 each side is transcribed by itself, so its lines are "you" or "them". Against AMI's human
 transcripts that kept more words said over someone else, but took about 1.6x the time. A mono
 recording (voice
@@ -27,7 +28,7 @@ import struct
 import threading
 import time
 from collections.abc import Callable
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -62,6 +63,7 @@ SILENCE_RMS = 0.004  # a chunk quieter than this throughout is skipped without t
 SILENCE_WINDOW_SECONDS = 0.25  # judged over windows this short, on each channel by itself
 SPEAKER_RATIO = 1.6  # one side must be this much louder to name the speaker
 REMOTE_ZERO_SECONDS = 12.0  # report a sustained digital-zero call track after it carried audio
+UNHEARD_CALL_WORDS = 40  # and one that never did, once this much was said into the microphone
 # Parakeet now and then leaves a whole sentence out of a chunk: its greedy decoding skips ahead
 # several seconds, and which sentence depends on where the chunk starts. So in a meeting, where
 # the voice detector hears speech that no word covers, that stretch is transcribed again by
@@ -129,7 +131,10 @@ def split_segment(
 
     Words with no label (None) go with their neighbours, short runs join the longer neighbour,
     and each piece keeps its words' times. Without word times (or when they don't match the
-    words) the segment stays whole, with the label heard over most of it.
+    words) the segment stays whole, with the label heard over most of it. Not ``smooth``: a
+    short run that has a label stays as it is, and so does a long one without. A word or two
+    without one still goes with its neighbours: nobody's "try" in the middle of a sentence
+    makes three lines of it.
     """
 
     words = segment.get("words")
@@ -165,13 +170,15 @@ def split_segment(
                 del runs[index + 1]
                 break
 
-    while smooth and len(runs) > 1:
-        unlabelled = [i for i, run in enumerate(runs) if run[0] is None]
+    while len(runs) > 1:
         short = [
             i
             for i, run in enumerate(runs)
             if size(run)[0] < SPLIT_MIN_WORDS or size(run)[1] < SPLIT_MIN_SECONDS
         ]
+        unlabelled = [i for i in (range(len(runs)) if smooth else short) if runs[i][0] is None]
+        if not smooth:
+            short = []
         if unlabelled:
             join(unlabelled[0])
         elif short:
@@ -189,6 +196,34 @@ def split_segment(
         )
         pieces.append((piece, label))
     return pieces
+
+
+NEAR_SECONDS = 1.0  # words without a speaker this close to somebody's line are taken to be theirs
+
+
+def with_neighbours(found: list[Segment], before: Segment | None = None) -> list[Segment]:
+    """``found`` with the short lines nobody is named for given to the nearest line's speaker,
+    ``before`` (the line said last) included; the earlier of two as near. A longer one stays
+    without: it can be both sides at once."""
+
+    out: list[Segment] = []
+    for index, line in enumerate(found):
+        short = len(line.text.split()) < SPLIT_MIN_WORDS
+        if line.speaker is None and short:
+            last = out[-1] if out else before
+            after = next((s for s in found[index + 1 :] if s.speaker is not None), None)
+            near = [
+                (gap, side)
+                for gap, side in (
+                    (line.start - last.end, last.speaker) if last else (0.0, None),
+                    (after.start - line.end, after.speaker) if after else (0.0, None),
+                )
+                if side is not None and gap <= NEAR_SECONDS
+            ]
+            if near:
+                line = replace(line, speaker=min(near, key=lambda one: one[0])[1])
+        out.append(line)
+    return out
 
 
 def _clock(seconds: float) -> str:
@@ -639,7 +674,8 @@ class LiveTranscript:
         self._preview_runs = 0
         self._preview_failures = 0
         self._preview_visible_until = float("-inf")
-        self._remote_seen = False
+        self._remote_seen = False  # its silence counts: it has been heard, or a call is on
+        self._remote_heard = False
         self._remote_zero_from: float | None = None
         self._remote_gaps: list[list[float]] = []
         self._remote_gap_open = False
@@ -717,16 +753,42 @@ class LiveTranscript:
                     self._remote_gap_open = False
                     remote = samples[left:right, 1]
                     if float((remote**2).mean()) ** 0.5 >= SILENCE_RMS:
-                        self._remote_seen = True
+                        self._remote_seen = self._remote_heard = True
             mic = samples[-self.rate :, 0]
+            # Once said, it stands until the call is heard again: not for each pause in the talk.
             self._remote_silent = self._remote_gap_open and (
-                float(((mic - mic.mean()) ** 2).mean()) ** 0.5 >= SILENCE_RMS
+                self._remote_silent or float(((mic - mic.mean()) ** 2).mean()) ** 0.5 >= SILENCE_RMS
             )
 
-    def remote_silent(self) -> bool:
-        """Whether the mic is active after a previously active remote track became zero."""
+    def call_began(self, at: float) -> None:
+        """A call is on, from ``at`` seconds into the recording: its side counts as silent from
+        there though nothing was heard on it yet (the call app's own volume at 0). Without a call,
+        a meeting in a room, silence there says nothing and the microphone stays the user's."""
+
         with self._lock:
-            return self._remote_silent
+            if not self._remote_seen:
+                self._remote_seen = True
+                if self._remote_zero_from is not None:
+                    self._remote_zero_from = max(self._remote_zero_from, at)
+
+    def remote_silent(self) -> bool:
+        """Whether the mic is active while the remote track, active before, is zero. In a call never
+        heard at all only once people talk: before the others join, it is silent for good reason."""
+        with self._lock:
+            return self._remote_silent and (
+                self._remote_heard
+                or sum(len(s.text.split()) for s in self._segments if s.speaker == "mic")
+                >= UNHEARD_CALL_WORDS
+            )
+
+    def remote_silent_seconds(self) -> float:
+        """How long the call's side has been silent now, once it had been heard; else 0."""
+
+        with self._lock:
+            if not self._remote_gap_open:
+                return 0.0
+            begin, end = self._remote_gaps[-1]
+            return end - begin + REMOTE_ZERO_SECONDS
 
     def _source_label(self, speaker: str | None, start: float) -> str | None:
         if speaker == "you":
@@ -910,7 +972,11 @@ class LiveTranscript:
         if self.by_channel and chunk.shape[1] == 2:
             found = self._by_channel(chunk, start)
         else:
-            found = self._mixed(chunk, start)
+            # Not across a pause: the line before it can be minutes older than the file says.
+            resumed = any(abs(part - start) < 0.01 for part in self._parts)
+            with self._lock:
+                before = self._segments[-1] if self._segments and not resumed else None
+            found = with_neighbours(self._mixed(chunk, start), before)
         self.chunks += 1
         with self._lock:
             if self._segments and found:
@@ -937,8 +1003,8 @@ class LiveTranscript:
                     for a, b in zip(words, [*words[1:], seg_end], strict=True)
                 ]
                 labels = [self._speaker(chunk, a, b) for a, b in zip(words, ends, strict=True)]
-            # Source evidence comes from the capture tracks. A clear short reply or an
-            # overlapping word must not inherit the neighbouring speaker through smoothing.
+            # Source evidence comes from the capture tracks. A clear short reply must not
+            # inherit the neighbouring speaker through smoothing.
             pieces = split_segment(segment, labels, smooth=False) if labels else [(segment, None)]
             for piece, speaker in pieces:
                 if not labels:

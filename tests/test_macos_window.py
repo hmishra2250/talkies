@@ -140,8 +140,9 @@ def test_the_window_quits_only_the_window_and_keeps_unsaved_typing() -> None:
     # ⌘Q closes the window: Talkies and a meeting it records carry on in the menu bar.
     assert "CommandGroup(replacing: .appTermination)" in source
     assert 'Button("Close Window")' in source
-    # The installer's quit request is declined while the page has typing it hasn't saved.
+    # A quit request is declined while the page has typing it hasn't saved, also in the Dock.
     assert "hasUnsavedWork()" in source and ".terminateLater" in source
+    assert "app.isHidden || app.windows.contains { $0.isVisible || $0.isMiniaturized }" in source
 
 
 def test_quit_running_reports_a_window_that_declines(monkeypatch) -> None:
@@ -159,6 +160,9 @@ def test_quit_running_reports_a_window_that_declines(monkeypatch) -> None:
         def terminate(self):
             self.asked = True
 
+        def forceTerminate(self):  # noqa: N802
+            self.pid = None
+
     window = Running(424242)
     appkit = types.SimpleNamespace(
         NSRunningApplication=types.SimpleNamespace(
@@ -173,7 +177,8 @@ def test_quit_running_reports_a_window_that_declines(monkeypatch) -> None:
     assert macos_window.quit_running(timeout=0) == "busy" and window.asked
     monkeypatch.setattr(macos_window, "_alive", lambda pid: False)
     assert macos_window.quit_running(timeout=0) == "quit"
-    window.pid = None
+    macos_window.end_running()
+    assert window.pid is None
     appkit.NSRunningApplication.runningApplicationsWithBundleIdentifier_ = lambda bundle: []
     assert macos_window.quit_running() == "none"
 

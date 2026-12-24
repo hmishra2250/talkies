@@ -695,3 +695,64 @@ def test_many_quick_dictations_all_arrive_in_order(talkies) -> None:
     assert eventually(lambda: talkies.idle, 30)
     assert talkies.pasted == [f"old words {n}" for n in range(1, 41)]
     assert len(talkies.store.recent(100)) == 40
+
+
+# --- which recording a request means --------------------------------------------------------------
+
+
+def test_a_stop_for_a_recording_that_has_ended_leaves_the_next_one(talkies) -> None:
+    talkies.transcriber.go.set()
+    assert talkies.status()["recording_id"] is None
+    first = talkies.handle({"command": "start", "mode": "note"})["recording_id"]
+    talkies.handle({"command": "stop", "recording": first})
+    talkies.handle({"command": "start", "mode": "meeting"})
+    for command in ("stop", "cancel", "pause"):
+        refused = talkies.handle({"command": command, "recording": first})
+        assert not refused["ok"] and refused["ended"]
+    assert talkies.active.mode == "meeting" and not talkies.status()["paused"]
+    now = talkies.status()["recording_id"]
+    assert talkies.handle({"command": "stop", "recording": now})["ok"]
+
+
+def test_a_cancel_that_comes_late_declines_no_question(talkies, monkeypatch) -> None:
+    declined = []
+    monkeypatch.setattr(talkies.questions, "decline", lambda: declined.append(1) or True)
+    assert talkies.handle({"command": "cancel", "recording": "A"})["ended"] and not declined
+    assert talkies.handle({"command": "cancel"})["cancelled"] == "question"
+
+
+def test_cancel_editing_leaves_the_recording(talkies) -> None:
+    with talkies._editing("Rewriting") as edit:
+        talkies.handle({"command": "start", "mode": "meeting"})
+        assert talkies.handle({"command": "cancel_edit"}) == {"ok": True, "cancelled": "edit"}
+        assert edit.cancel.is_set() and talkies.active is not None
+    assert talkies.handle({"command": "cancel_edit"})["ok"]  # it has just ended: no error
+    talkies.transcriber.go.set()
+
+
+def test_what_a_quit_would_cut_short_is_named(talkies) -> None:
+    def cut() -> str:
+        return " ".join(talkies.handle({"command": "cut_short"})["cut_short"])
+
+    assert cut() == ""
+    dictate(talkies)
+    assert "still being transcribed" in cut() and "Try again in History" in cut()
+    talkies.handle({"command": "start", "mode": "meeting"})
+    assert "A meeting is being recorded" in cut()
+    talkies._writing_up.add(7)
+    assert "notes are still being written" in cut()
+    talkies._writing_up.clear()
+    talkies.transcriber.go.set()
+
+
+def test_the_meeting_pages_stop_never_ends_a_dictation(talkies) -> None:
+    from talkies.dashboard import DashboardError, _DashboardContext
+
+    page = _DashboardContext.from_target(talkies)
+    talkies.transcriber.go.set()
+    talkies.handle({"command": "start", "mode": "dictation", "hands_free": True})
+    with pytest.raises(DashboardError, match="No meeting"):
+        page.meeting_stop()
+    talkies.begin(STOP)
+    named = talkies.handle({"command": "start", "mode": "meeting"})["recording_id"]
+    assert page.meeting_stop() == {"command": "stop", "recording": named}

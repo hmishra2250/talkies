@@ -20,6 +20,11 @@
 // never stalls behind the prompt, a device switch or anything else. It counts samples against
 // the time since start, so the speaker side stays as long as the microphone side.
 //
+// A tap can also go on running and hand over nothing but zeros. Zeros are what a call app plays at
+// its own volume of zero, too, so this can't be told apart from here; but a call that works is never
+// exactly silent for long. After 20 s of it, with a program playing, the tap is made anew beside the
+// old one and takes its place (SilenceWatchdog). "silent seconds=S playing=N" says what was seen.
+//
 // The tap and its aggregate device are private to this process: macOS removes them when it
 // exits, so stopping is just exiting (tearing them down from an IO block can deadlock).
 import AVFoundation
@@ -66,6 +71,34 @@ struct CallbackWatchdog {
     }
 
     mutating func finished() { recovering = false }
+}
+
+/// When to make the tap anew: it has given sound, then exact silence, while something plays. Further
+/// apart each time, as the silence may well be the call's own.
+struct SilenceWatchdog {
+    var lastSound: Double? = nil
+    var retryAfter = 0.0
+    var attempts = 0
+
+    mutating func heard(at now: Double) {
+        lastSound = now
+        retryAfter = 0
+        attempts = 0
+    }
+
+    func silence(at now: Double) -> Double { lastSound.map { now - $0 } ?? 0 }
+
+    mutating func begin(at now: Double, playing: () -> Int) -> Int? {
+        guard silence(at: now) >= 20, now >= retryAfter else { return nil }
+        let programs = playing()
+        guard programs > 0 else {
+            retryAfter = now + 5
+            return nil
+        }
+        attempts += 1
+        retryAfter = now + 30 * Double(1 << min(attempts, 4))
+        return programs
+    }
 }
 
 // ---- permission, without prompting (private but stable TCC call, as AudioCap uses) ----------
@@ -144,6 +177,25 @@ if testSeconds == nil {
 }
 if status != 0 { AudioHardwareDestroyProcessTap(tap); fail("could not create the aggregate device", status) }
 
+/// How many other programs play something now, silence included.
+func playing() -> Int {
+    var list = address(kAudioHardwarePropertyProcessObjectList)
+    var bytes = UInt32(0)
+    let system = AudioObjectID(kAudioObjectSystemObject)
+    guard AudioObjectGetPropertyDataSize(system, &list, 0, nil, &bytes) == 0 else { return 0 }
+    var programs = [AudioObjectID](
+        repeating: 0, count: Int(bytes) / MemoryLayout<AudioObjectID>.size)
+    guard AudioObjectGetPropertyData(system, &list, 0, nil, &bytes, &programs) == 0 else { return 0 }
+    return programs.filter { program in
+        var running = address(kAudioProcessPropertyIsRunningOutput)
+        var answer = UInt32(0)
+        var length = UInt32(MemoryLayout<UInt32>.size)
+        return program != ownObject && program != kAudioObjectUnknown
+            && AudioObjectGetPropertyData(program, &running, 0, nil, &length, &answer) == 0
+            && answer != 0
+    }.count
+}
+
 func release() {
     AudioHardwareDestroyAggregateDevice(aggregate)
     AudioHardwareDestroyProcessTap(tap)
@@ -166,6 +218,9 @@ let queue = DispatchQueue(label: "talkies.systap", qos: .userInitiated)
 // AudioDeviceStop can wait on an IO callback. Never call it from that callback's queue.
 let recoveryQueue = DispatchQueue(label: "talkies.systap.recovery", qos: .utility)
 var watchdog = CallbackWatchdog()  // queue only
+var silence = SilenceWatchdog()  // queue only
+var current = 0  // which tap is written, counted from the first; queue only
+var remaking = false  // queue only
 let started = DispatchTime.now()
 var lastWrite = started  // touched only on `queue`
 var written = 0  // samples written so far; touched only on `queue`
@@ -204,19 +259,29 @@ func catchUp(to host: UInt64) {
     if short > 1600 { write(Data(count: short * 2)) }  // 0.1 s: never for clocks drifting apart
 }
 
-// Follow the tap's format when the output device changes, on the same queue as the IO block.
-AudioObjectAddPropertyListenerBlock(tap, &formatAddress, queue) { _, _ in
-    var changed = AudioStreamBasicDescription()
-    var changedSize = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
+/// The format a tap hands over now, and a converter from it.
+func converting(_ tap: AudioObjectID) -> (AVAudioFormat, AVAudioConverter)? {
+    var given = AudioStreamBasicDescription()
+    var length = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
     var where_ = address(kAudioTapPropertyFormat)
-    guard AudioObjectGetPropertyData(tap, &where_, 0, nil, &changedSize, &changed) == 0,
-          let format = AVAudioFormat(streamDescription: &changed),
-          let next = AVAudioConverter(from: format, to: outputFormat) else { return }
+    guard AudioObjectGetPropertyData(tap, &where_, 0, nil, &length, &given) == 0,
+          let format = AVAudioFormat(streamDescription: &given),
+          let next = AVAudioConverter(from: format, to: outputFormat) else { return nil }
     next.downmix = true
-    inputFormat = format
-    converter = next
-    log("output format changed: \(format)")
+    return (format, next)
 }
+
+/// Follow a tap's format when the output device changes, on the same queue as the IO block.
+func followFormat(of tap: AudioObjectID, number: Int) {
+    var where_ = address(kAudioTapPropertyFormat)
+    AudioObjectAddPropertyListenerBlock(tap, &where_, queue) { _, _ in
+        guard number == current, let (format, next) = converting(tap) else { return }
+        inputFormat = format
+        converter = next
+        log("output format changed: \(format)")
+    }
+}
+followFormat(of: tap, number: 0)
 
 var timebase = mach_timebase_info_data_t()
 mach_timebase_info(&timebase)
@@ -244,8 +309,13 @@ func receive(_ input: UnsafePointer<AudioBufferList>, _ time: AudioTimeStamp) {
     if converted.frameLength > 0, let samples = converted.int16ChannelData {
         let count = Int(converted.frameLength)
         convertedSamples += count
-        nonzeroSamples += UnsafeBufferPointer(start: samples[0], count: count).reduce(0) {
+        let sounding = UnsafeBufferPointer(start: samples[0], count: count).reduce(0) {
             $0 + ($1 == 0 ? 0 : 1)
+        }
+        nonzeroSamples += sounding
+        if sounding > 0 {
+            if silence.attempts > 0 { log("sound again") }
+            silence.heard(at: Double(DispatchTime.now().uptimeNanoseconds) / 1e9)
         }
         if time.mFlags.contains(.hostTimeValid) {
             catchUp(to: time.mHostTime * UInt64(timebase.numer) / UInt64(timebase.denom))
@@ -256,10 +326,61 @@ func receive(_ input: UnsafePointer<AudioBufferList>, _ time: AudioTimeStamp) {
 var ioProc: AudioDeviceIOProcID?
 if testSeconds == nil {
     status = AudioDeviceCreateIOProcIDWithBlock(&ioProc, aggregate, queue) { _, input, time, _, _ in
-        receive(input, time.pointee)
+        if current == 0 { receive(input, time.pointee) }
     }
 }
 if status != 0 { release(); fail("could not attach to the aggregate device", status) }
+
+/// Make the tap anew beside the one that hands over only silence, and write that one from then on.
+/// On `recoveryQueue`. When any step fails the old one stays, and nothing was lost by trying.
+func remake(number: Int) {
+    let again = CATapDescription(stereoGlobalTapButExcludeProcesses: excluded)
+    again.uuid = UUID()
+    again.isPrivate = true
+    again.muteBehavior = .unmuted
+    again.name = "Talkies meeting audio"
+    var newTap = AudioObjectID(kAudioObjectUnknown)
+    var newDevice = AudioObjectID(kAudioObjectUnknown)
+    var newProc: AudioDeviceIOProcID?
+    var status = AudioHardwareCreateProcessTap(again, &newTap)
+    let ready = status == 0 ? converting(newTap) : nil
+    if ready != nil {
+        var device = aggregateDescription
+        device[kAudioAggregateDeviceUIDKey] = UUID().uuidString
+        device[kAudioAggregateDeviceTapListKey] = [
+            [kAudioSubTapDriftCompensationKey: true, kAudioSubTapUIDKey: again.uuid.uuidString]
+        ]
+        status = AudioHardwareCreateAggregateDevice(device as CFDictionary, &newDevice)
+    }
+    if status == 0, ready != nil {
+        status = AudioDeviceCreateIOProcIDWithBlock(&newProc, newDevice, queue) { _, input, time, _, _ in
+            if current == number { receive(input, time.pointee) }
+        }
+    }
+    if status == 0, ready != nil { status = AudioDeviceStart(newDevice, newProc) }
+    guard status == 0, let (format, next) = ready else {
+        if let newProc { AudioDeviceDestroyIOProcID(newDevice, newProc) }
+        AudioHardwareDestroyAggregateDevice(newDevice)
+        AudioHardwareDestroyProcessTap(newTap)
+        log("could not make the tap anew (status \(status))")
+        queue.async { remaking = false }
+        return
+    }
+    let old = queue.sync {
+        let old = (tap, aggregate, ioProc)
+        (tap, aggregate, ioProc) = (newTap, newDevice, newProc)
+        (inputFormat, converter, current, remaking) = (format, next, number, false)
+        return old
+    }
+    followFormat(of: newTap, number: number)
+    log("the tap was made anew")
+    if let proc = old.2 {
+        AudioDeviceStop(old.1, proc)
+        AudioDeviceDestroyIOProcID(old.1, proc)
+    }
+    AudioHardwareDestroyAggregateDevice(old.1)
+    AudioHardwareDestroyProcessTap(old.0)
+}
 
 // Keep-alive: if no audio has come for a while, write the missing time as silence, counted
 // in samples since start so that rounding never makes the speaker side drift short.
@@ -271,20 +392,24 @@ keepAlive.setEventHandler {
     if Double(now - lastReport.uptimeNanoseconds) / 1e9 >= 30 {
         // Counts only. Zero samples can be a muted call, even with a healthy callback.
         let gap = watchdog.lastCallback.map { Int((seconds - $0) * 1000) } ?? -1
+        if silence.silence(at: seconds) >= 20 {
+            log("silent seconds=\(Int(silence.silence(at: seconds))) playing=\(playing())")
+        }
         log("health callbacks=\(callbacks) callback_gap_ms=\(gap) received_samples=\(convertedSamples) nonzero_samples=\(nonzeroSamples) padded_samples=\(written - convertedSamples) restarts=\(watchdog.attempts)")
         lastReport = DispatchTime.now()
     }
-    if let callback = ioProc, watchdog.needsCheck(at: seconds),
+    if let callback = ioProc, !remaking, watchdog.needsCheck(at: seconds),
        let attempt = watchdog.begin(at: seconds, authorized: permission() == "authorized") {
         // Reuse the existing IOProc, tap, device and pipe. Permission prompts and a silent
         // call cannot trigger this, because a callback must have run and then stopped.
         log("capture callbacks stalled; restarting IO (attempt \(attempt)/3)")
+        let device = aggregate
         recoveryQueue.async {
-            let stopped = AudioDeviceStop(aggregate, callback)
+            let stopped = AudioDeviceStop(device, callback)
             var restarted: OSStatus? = nil
             if stopped == 0 {
                 queue.sync { converter.reset() }
-                restarted = AudioDeviceStart(aggregate, callback)
+                restarted = AudioDeviceStart(device, callback)
             }
             queue.async {
                 watchdog.finished()
@@ -292,6 +417,13 @@ keepAlive.setEventHandler {
                 log("capture IO restart complete (stop \(stopped), start \(startStatus))")
             }
         }
+    }
+    if testSeconds == nil, !remaking, !watchdog.recovering,
+       let programs = silence.begin(at: seconds, playing: playing) {
+        log("silent seconds=\(Int(silence.silence(at: seconds))) playing=\(programs); making the tap anew")
+        remaking = true
+        let number = current + 1
+        recoveryQueue.async { remake(number: number) }
     }
     guard Double(now - lastWrite.uptimeNanoseconds) / 1e9 >= 0.25 else { return }
     let expected = Int(Double(now - started.uptimeNanoseconds) / 1e9 * 16000)

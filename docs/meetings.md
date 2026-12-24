@@ -92,16 +92,22 @@ the preview request expire after five seconds. Copy, Ask, MCP, notes and history
 finalized lines. The end-of-meeting log includes counts and timings without the draft words.
 
 **You** and **Them** indicate the microphone and remote track when the source is clear.
-The mixed mode leaves unclear overlaps unlabeled. If a previously active remote track has
-12 seconds of digital silence, new mic speech is marked **Mic** until that track returns.
-The panel and recording pill warn when only the microphone has signal. A silent remote
-track can also mean everyone else is quiet. Muting in Zoom or Meet may leave the microphone
+The mixed mode leaves longer unclear overlaps unlabeled; a word or two whose side is unclear
+goes with the line it is in. If a previously active remote track has 12 seconds of digital
+silence, new mic speech is marked **Mic** until that track returns or its voices are told apart
+(`diarize.label_only_mic`; live, the process that listens for voices hears the microphone in the
+call's place meanwhile). The panel and recording pill warn when only the microphone has signal,
+and after 30 seconds a notification says so once. A call that works is seldom exactly silent
+for that long: there is some noise on the line. A silent remote track can also mean that the call app's own speaker volume is at zero; the Mac's volume and mute
+make no difference to it. Muting in Zoom or Meet may leave the microphone
 available to Talkies. A shared mic can pick up several people.
 
 On macOS the system audio helper checks for missing capture callbacks. After callbacks
 have begun, a three-second stall with recording permission can trigger a restart of the
-same audio device. There are at most three attempts per recording. A callback delivering
-silent samples does not trigger a restart. Every 30 seconds the helper logs counts of
+same audio device. There are at most three attempts per recording. A tap that has given sound
+and then only digital zeros for 20 seconds, while a program plays, is made anew beside the old
+one and takes its place; that is tried again after 1, 2, 4 and then every 8 minutes until there
+is sound. Every 30 seconds the helper logs counts of
 callbacks, converted samples, nonzero samples, padding and restarts, without audio or words.
 
 For individual call voices, enable live speaker labeling in meeting settings, then give a
@@ -415,7 +421,8 @@ call must hold the microphone for 6 s to count. It ends on the surest sign there
 plays nothing any more, after 2 s; only the microphone let go, after 15 s. An app that lets go
 of the microphone on mute stays in the call while the others are still heard: as long as the
 app plays and the recording's call side had sound in the last 12 s, no missing window ends it (a
-title can go while a screen is shared). Too late costs some silence, too early costs words. In a
+title can go while a screen is shared). Nor does silence while Zoom's meeting window is open: the
+user is still in it, and people in the room are heard on the microphone. Too late costs some silence, too early costs words. In a
 browser the sound can be another tab's, so once it has let go of the microphone, which browsers
 keep while a page is muted, sound carries the call for at most 5 minutes after its title or page
 last showed it. While

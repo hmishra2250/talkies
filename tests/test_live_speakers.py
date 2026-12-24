@@ -329,6 +329,63 @@ def test_names_are_not_carried_on_tiny_or_ambiguous_evidence(live_lines, after_l
     assert carried == set()  # These voices must never enter the name-learning set.
 
 
+def test_the_microphone_is_heard_while_the_call_is_silent(tmp_path: Path) -> None:
+    """The same stretches live.py calls "mic": after 12 s of exact silence, once the call was
+    heard, and only until it is heard again."""
+
+    rate, path = 16000, tmp_path / "meeting.wav"
+    call = np.concatenate([np.full(rate * 2, 0.2), np.zeros(rate * 20), np.full(rate * 3, 0.2)])
+    frames = np.stack([np.full(len(call), 0.1), call], axis=1).astype(np.float32)
+
+    def write(seconds: float) -> None:
+        with wave.open(str(path), "wb") as out:
+            out.setnchannels(2)
+            out.setsampwidth(2)
+            out.setframerate(rate)
+            out.writeframes((frames[: int(seconds * rate)] * 32767).astype("<i2").tobytes())
+
+    recording, parts = Recording(path, 1), []
+    for seconds in (1.5, 9, 13.5, 17, 25):  # read as it grows, whatever the steps
+        write(seconds)
+        parts.append(recording.new())
+    heard = np.concatenate(parts)
+    assert len(heard) == len(call)
+    levels = [round(float(heard[int(t * rate)]), 1) for t in (1, 3, 13.9, 14.1, 21.9, 22.1, 24)]
+    assert levels == [0.2, 0.0, 0.0, 0.1, 0.1, 0.2, 0.2]
+    # Read back for a voiceprint: the same.
+    assert np.array_equal(recording[rate * 13 : rate * 23], heard[rate * 13 : rate * 23])
+    # A microphone side of its own is read as it is.
+    assert abs(float(Recording(path, 0).new()[rate * 5]) - 0.1) < 1e-3
+
+
+def test_lines_from_the_microphone_alone_are_told_apart_live(tmp_path: Path) -> None:
+    speakers = _speakers(tmp_path, [(0, 0, 10), (1, 30, 40), (2, 40, 50), (0, 50, 60)], 70)
+    lines = [_line(1, 9), _line(31, 39, "mic"), _line(41, 49, "mic"), _line(51, 59, "mic")]
+    labelled, voices = speakers.label(lines)
+    assert [(s["speaker"], s.get("voice")) for s in labelled] == [
+        ("them", "them-1"),
+        ("them", "them-2"),
+        ("them", "them-3"),
+        ("them", "them-1"),  # heard on the call before: the same person
+    ]
+    assert set(voices) == {"them-1", "them-2", "them-3"}
+    assert speakers.name("them-3", "Priya")
+    # The user's voice is known, and enough of it was heard by now.
+    speakers.you, speakers.prints = [1.0, 0.0], {2: [0.9, 0.436], 3: [0.0, 1.0]}
+    labelled, voices = speakers.label(lines)
+    assert [(s["speaker"], s.get("voice")) for s in labelled[1:3]] == [
+        ("you", None),
+        ("them", "them-3"),
+    ]
+    assert voices["them-3"]["name"] == "Priya" and "them-2" not in voices
+
+
+def test_one_voice_on_the_microphone_alone_stays_mic(tmp_path: Path) -> None:
+    speakers = _speakers(tmp_path, [(1, 0, 20)], 30)
+    labelled, voices = speakers.label([_line(1, 9, "mic")])
+    assert labelled == [_line(1, 9, "mic")] and voices == {}
+
+
 def test_live_labels_abstain_when_two_voices_overlap_equally(tmp_path: Path) -> None:
     speakers = _speakers(tmp_path, [(0, 0, 10), (1, 0, 10)], 12)
     labelled, voices = speakers.label([_line(1, 9)])

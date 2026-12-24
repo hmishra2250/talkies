@@ -45,12 +45,14 @@ if __name__ == "__main__" and not __package__:
 
     sys.exit(_main(sys.argv[1:]))
 
+import contextlib
 import importlib.util
 import itertools
 import logging
 import signal
 import subprocess
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -60,17 +62,17 @@ from . import client, menu_rows
 from .macos_app import (
     CHECK_FOR_UPDATES,
     POLL_SECONDS,
+    WINDOW_SECONDS,
     AppCore,
     MenuItem,
     MenuState,
+    drawn_request,
     hold_hint,
     key_label,
     meeting_started,
     menu_items,
-    mode_request,
     opens_live_panel,
-    pause_request,
-    primary_request,
+    quit_by_user,
 )
 
 LOG = logging.getLogger("talkies.tray")
@@ -86,6 +88,8 @@ PROPERTIES_INTERFACE = "org.freedesktop.DBus.Properties"
 SYSTEM_PYTHON = "/usr/bin/python3"
 ICON_DIR = Path(__file__).resolve().parent / "assets" / "tray"
 SERVICE = "talkies.service"
+# gnome_window.py's APP_ID and LIVE_PANEL_APP_ID: the window first, which may decline.
+WINDOW_NAMES = ("dev.talkies.Window", "dev.talkies.LivePanel")
 
 # The Mac's menu bar glyphs (macos_app.MENU_BAR_SYMBOLS) as files in ICON_DIR, which the
 # item names as its IconThemePath. The Mac's warning sign has no twin: the permissions it warns
@@ -123,11 +127,13 @@ COPILOT_PARTS = {"XF86TouchpadOff", "F23", "XF86Copilot", "XF86Assistant"}
 
 # Menu actions (the Mac controller's selectors) that are one daemon request each.
 REQUESTS = {
-    "cancelRecording:": {"command": "cancel"},
+    "cancelEditing:": {"command": "cancel_edit"},
     "pasteLast:": {"command": "paste_last"},
     "copyLast:": {"command": "copy_last"},
     "pasteContext:": {"command": "paste_context"},
 }
+# What a recording begins and ends with: the item carries its request, settled when it was drawn.
+DRAWN = {"primary:", "togglePause:", "cancelRecording:", "toggleNote:", "toggleMeeting:"}
 # Actions that open the Talkies window, and on which page (None: the page it was on). Show
 # Live Panel's "live" is the live panel instead (gnome_window.py --live-panel), which it shows
 # or, when it is open, closes; "live:show" only shows it (a meeting starting).
@@ -230,18 +236,35 @@ def item_props(item: MenuItem) -> Props:
     return props
 
 
-def build_nodes(items: list[MenuItem]) -> MenuNode:
-    """The menu as dbusmenu nodes. Ids follow the order of the items, so the same menu always
-    has the same ids, and a host's Event names the item it showed."""
+class MenuIds:
+    """The items' ids. An item keeps its id for as long as the menu has it, and an id is never
+    given to another: a host's Event names the item by its id alone, and may come a moment after
+    the menu has changed. "Pause Recording" would otherwise do what has taken its place."""
 
-    ids = itertools.count(1)
+    def __init__(self) -> None:
+        self._next = itertools.count(1)
+        self._known: dict[tuple[Any, ...], int] = {}  # what an item does and where, to its id
 
-    def node(item: MenuItem) -> MenuNode:
-        made = MenuNode(next(ids), item_props(item), item=item)
-        made.children = [node(child) for child in item.submenu]
-        return made
+    def build(self, items: list[MenuItem]) -> MenuNode:
+        """The menu as dbusmenu nodes."""
 
-    return MenuNode(0, dict(ROOT_PROPS), [node(item) for item in items])
+        known: dict[tuple[Any, ...], int] = {}
+
+        def nodes(items: tuple[MenuItem, ...] | list[MenuItem], parent: int) -> list[MenuNode]:
+            made = []
+            for item in items:
+                # One that does nothing when clicked may change its words, as a download's percent.
+                does = (item.action, item.represented, item.title) if item.action else ()
+                key = next(k for n in itertools.count() if (k := (parent, does, n)) not in known)
+                known[key] = self._known[key] if key in self._known else next(self._next)
+                node = MenuNode(known[key], item_props(item), item=item)
+                node.children = nodes(item.submenu, node.id)
+                made.append(node)
+            return made
+
+        root = MenuNode(0, dict(ROOT_PROPS), nodes(items, 0))
+        self._known = known
+        return root
 
 
 def index_nodes(root: MenuNode) -> dict[int, MenuNode]:
@@ -258,11 +281,12 @@ class MenuModel:
         self.revision = 1
         self.root = MenuNode(0, dict(ROOT_PROPS))
         self.nodes = {0: self.root}
+        self.ids = MenuIds()
 
     def update(self, items: list[MenuItem]) -> tuple[bool, list[tuple[int, Props]]]:
         """Take the new items: (whether the layout changed, the properties that changed)."""
 
-        root = build_nodes(items)
+        root = self.ids.build(items)
         nodes = index_nodes(root)
         if root.shape() != self.root.shape():
             self.root, self.nodes = root, nodes
@@ -531,6 +555,8 @@ class TrayIcon:
         """Show the latest status: the icon, its tooltip and the menu. True when the menu's
         layout changed."""
 
+        if self.core.late:
+            return False
         state = self.core.state()
         status = self.core.last_good_status
         binding = status.get("hold_key")
@@ -608,15 +634,9 @@ class TrayIcon:
 
     def perform(self, item: MenuItem) -> None:
         action = item.action
-        state = self.core.state()
-        if action == "primary:":
-            self.core.dispatch(primary_request(state))
-        elif action == "togglePause:":
-            self.core.dispatch(pause_request(state))
-        elif action == "toggleNote:":
-            self.core.dispatch(mode_request(state, "note"))
-        elif action == "toggleMeeting:":
-            self.core.dispatch(mode_request(state, "meeting"))
+        if action in DRAWN:
+            if request := drawn_request(item.represented):
+                self.core.dispatch(request)
         elif action == "pasteSaid:":
             self.core.dispatch(menu_rows.paste_request(item.represented))
         elif action == "goToAgent:":
@@ -742,9 +762,11 @@ class TrayIcon:
             invocation.return_value(variant("(ai)", (errors,)))
         elif method == "AboutToShow":
             # The menu is opening: show it as it is now, not as it was at the last tick.
+            self.core.look_now()
             invocation.return_value(variant("(b)", (self.refresh(),)))
         elif method == "AboutToShowGroup":
             (ids,) = args
+            self.core.look_now()
             changed = self.refresh()
             invocation.return_value(variant("(aiai)", (list(ids) if changed else [], [])))
         else:
@@ -786,6 +808,123 @@ def stop_daemon() -> None:
         subprocess.run(["systemctl", "--user", "stop", SERVICE], check=False, timeout=60)
     except (OSError, subprocess.SubprocessError) as exc:
         LOG.warning("Could not stop %s: %s", SERVICE, exc)
+
+
+# The question before a quit that would cut something short: a program of its own, as the icon
+# has no windows. GTK 4 or 3, whichever this Python has. It ends with 0 for Quit Anyway alone.
+ASK_TO_QUIT = """
+import sys
+import gi
+for version in ("4.0", "3.0"):
+    try:
+        gi.require_version("Gtk", version)
+        break
+    except ValueError:
+        pass
+from gi.repository import GLib, Gtk
+if not (Gtk.init_check() if version == "4.0" else Gtk.init_check([])[0]):
+    sys.exit(3)
+loop, answer = GLib.MainLoop(), [1]
+dialog = Gtk.MessageDialog(text="Quit Talkies now?", secondary_text=sys.argv[1])
+dialog.set_title("Talkies")
+dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
+dialog.add_button("Quit Anyway", Gtk.ResponseType.ACCEPT)
+dialog.set_default_response(Gtk.ResponseType.CANCEL)
+def chosen(_dialog, response):
+    answer[0] = 0 if response == Gtk.ResponseType.ACCEPT else 1
+    loop.quit()
+dialog.connect("response", chosen)
+dialog.present()
+loop.run()
+sys.exit(answer[0])
+"""
+CANT_ASK = 3
+
+
+def ask_to_quit(cut: list[str], *, unasked: bool = True) -> bool:
+    """Whether to quit all the same, though it would cut short what ``cut`` says; ``unasked``
+    where nobody can be asked."""
+
+    command = [sys.executable, "-I", "-c", ASK_TO_QUIT, "\n\n".join(cut)]
+    try:
+        done = subprocess.run(command, check=False, stdin=subprocess.DEVNULL, capture_output=True)
+    except OSError as exc:
+        LOG.warning("Couldn't ask before quitting: %s", exc)
+        return unasked
+    if b"Traceback" in done.stderr or done.returncode == CANT_ASK:
+        # No GTK, or no screen for it. Not quitting would leave no way to quit from here at all.
+        LOG.warning("Couldn't ask before quitting: %s", done.stderr.decode(errors="replace")[-500:])
+        return unasked
+    return done.returncode == 0
+
+
+def close_windows(
+    owner: Callable[[str], int | None],
+    *,
+    kill: Callable[[int, int], None] = os.kill,
+    seconds: float = WINDOW_SECONDS,
+) -> str:
+    """Ask the Talkies window to close, and then the live panel, as macos_window.quit_running:
+    "none", "quit", or "busy" for a window that stays, as it holds typing not saved (and says so
+    itself: gnome_window.py's terminate). ``owner(name)``: the process that has a name on the
+    session bus."""
+
+    found = "none"
+    for name in WINDOW_NAMES:
+        if (pid := owner(name)) is None:
+            continue
+        found = "quit"
+        with contextlib.suppress(ProcessLookupError):
+            kill(pid, signal.SIGTERM)
+        until = time.monotonic() + seconds
+        while owner(name) == pid:
+            if time.monotonic() >= until:
+                return "busy"
+            time.sleep(0.1)
+    return found
+
+
+def stay_open(
+    owner: Callable[[str], int | None],
+    show: Callable[[], None],
+    *,
+    kill: Callable[[int, int], None] = os.kill,
+) -> bool:
+    """Show the window that didn't close, and say so. Whether to quit all the same: then it is
+    ended, whatever it holds."""
+
+    show()
+    said = "Its window didn’t close. It may have changes that aren’t saved: quitting loses them."
+    if not ask_to_quit([said], unasked=False):
+        return False
+    for name in WINDOW_NAMES:
+        if (pid := owner(name)) is not None:
+            with contextlib.suppress(ProcessLookupError):
+                kill(pid, signal.SIGKILL)
+    return True
+
+
+def bus_owner(connection: Any, variant: Callable) -> Callable[[str], int | None]:
+    """The process that has a name on the bus, by that name; None when nobody has it."""
+
+    def owner(name: str) -> int | None:
+        try:
+            reply = connection.call_sync(
+                "org.freedesktop.DBus",
+                "/org/freedesktop/DBus",
+                "org.freedesktop.DBus",
+                "GetConnectionUnixProcessID",
+                variant("(s)", (name,)),
+                None,
+                0,
+                1000,
+                None,
+            )
+        except Exception:  # a GLib.Error: the name has no owner
+            return None
+        return int(reply.unpack()[0])
+
+    return owner
 
 
 def tray_command(python: str, talkies: list[str]) -> list[str]:
@@ -851,14 +990,33 @@ def main(argv: list[str] | None = None) -> int:
 
     loop = GLib.MainLoop()
 
+    core = AppCore(NoSupervisor(), request=send)  # type: ignore[arg-type]
+    asking = threading.Lock()
+
+    def leave() -> None:
+        stop_daemon()
+        GLib.idle_add(loop.quit)
+
     def quit_app() -> None:
         def work() -> None:
-            stop_daemon()
-            GLib.idle_add(loop.quit)
+            if not asking.acquire(blocking=False):
+                return  # Quit picked again, with the question still up
+            try:
+                owner = bus_owner(connection, GLib.Variant)
+                quit_by_user(
+                    cut_short=core.cut_short,
+                    ask=ask_to_quit,
+                    close_window=lambda: close_windows(owner),
+                    stay=lambda: stay_open(owner, lambda: spawn(window_command(talkies))),
+                    leave=leave,
+                )
+            except Exception:
+                LOG.exception("Quitting failed")
+            finally:
+                asking.release()
 
         threading.Thread(target=work, name="talkies-tray-quit", daemon=True).start()
 
-    core = AppCore(NoSupervisor(), request=send)  # type: ignore[arg-type]
     tray = TrayIcon(
         connection,
         core,

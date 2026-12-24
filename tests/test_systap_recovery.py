@@ -64,6 +64,23 @@ unauthorized.finished()
 unauthorized.observed(at: 100)
 assert(!unauthorized.needsCheck(at: 102.999))
 assert(unauthorized.needsCheck(at: 103))
+
+// Silence: only after sound, only while something plays, and further apart each time.
+var never = SilenceWatchdog()
+assert(never.begin(at: 1000, playing: { 1 }) == nil)
+var lost = SilenceWatchdog()
+lost.heard(at: 100)
+assert(lost.begin(at: 119.9, playing: { 1 }) == nil)
+assert(lost.begin(at: 120, playing: { 0 }) == nil)
+assert(lost.begin(at: 124, playing: { 2 }) == nil)  // asked again in 5 s, not at each tick
+assert(lost.begin(at: 125, playing: { 2 }) == 2)
+assert(lost.begin(at: 184, playing: { 2 }) == nil)
+assert(lost.begin(at: 185, playing: { 2 }) == 2)
+assert(lost.begin(at: 304, playing: { 2 }) == nil)
+assert(lost.begin(at: 305, playing: { 2 }) == 2)
+lost.heard(at: 400)
+assert(lost.attempts == 0 && lost.begin(at: 419, playing: { 1 }) == nil)
+assert(lost.begin(at: 420, playing: { 1 }) == 1)
 print("watchdog checks passed")
 """
     )
