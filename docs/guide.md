@@ -2289,7 +2289,7 @@ while transcribing. The menu begins with what goes on:
 - **Last: “Hi Maya, here’s the draft for…”** (⌃⌘V) pastes your last dictation again, or copies it
   when the app in front has nowhere to paste. **Recent** has nine more.
 - **Next: Design review in 11 min**, with **Join and Record** when the event has a call link, if
-  **Settings › Calendar › Names meetings from your calendar** is on.
+  **Settings › Connections › Names meetings from your calendar** is on.
 
 A private one never shows its words. When others see your screen, turn on **Settings → Privacy →
 Hides my words in the menu**: it then says how many words each has.
