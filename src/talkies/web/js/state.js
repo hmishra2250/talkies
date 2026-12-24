@@ -279,7 +279,9 @@ async function load(page, { fresh = false } = {}) {
       S.hist.stale = false;
       await Promise.all([loadNotesModel(), loadFolders(), loadDestinations(), loadFiles(), stale ? loadHistory({ reset: true }) : null]);
     } else if (page === "meetings") {
-      await Promise.all([loadLive(), loadNotesModel(), !S.meetings || fresh ? loadMeetings() : null]);
+      await Promise.all([loadLive(), loadNotesModel(), loadFolders(), !S.meetings || fresh ? loadMeetings() : null]);
+      if (S.page === page) updatePage(); // the list, before what is asked about its folder
+      await loadMeetingsIn();
     } else if (page === "live") {
       await Promise.all([loadLive(), !S.meetings || fresh ? loadMeetings() : null]);
     } else if (page === "meeting") {

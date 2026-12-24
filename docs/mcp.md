@@ -94,6 +94,8 @@ for the line each item came from:
   (no line found for it)
 ```
 
+- To-dos you added by hand are among the action items, marked "added by the user" (`added_by_user`),
+  with the line they were made of; those about no meeting come last. Never a private meeting's.
 - The quote is from the transcript line the item rests on, found by its words. Its numbers, dates
   and names have to have been said there too, and an action item has to have been taken on by whoever
   it names. It is a place to look, not proof. "No line found for it" can mean the write-up put it in

@@ -105,6 +105,8 @@ function pageSubtitle() {
   if (S.page === "notes") return notesCount();
   if (S.page === "meetings") {
     if (S.live?.active) return S.live.paused ? "Paused" : "Recording";
+    const folder = folderShown();
+    if (folder) return `${fmt(folder.meetings)} ${plural(folder.meetings, "meeting")} in ${folder.name}`;
     return kept(S.meetings) ? `${fmt(kept(S.meetings))} ${plural(kept(S.meetings), "meeting")}` : "";
   }
   return "";

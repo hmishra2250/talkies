@@ -607,6 +607,7 @@ async function onClick(event) {
     case "fold-new":
       S.fold = { open: true, editing: null, name: "", rule: "", error: "" };
       updatePage();
+      nodes.page.querySelector('[data-input="fold-name"]')?.focus();
       break;
     case "fold-edit": {
       const folder = S.folders.find((f) => f.id === Number(target.dataset.id));
@@ -765,6 +766,10 @@ function onChange(event) {
   } else if (event.target.dataset.input === "year-fact") {
     S.year.facts[event.target.dataset.key] = event.target.checked;
     updateYear();
+  }
+  if (event.target.dataset.input === "folder-tick") {
+    tickTodo(S.mtgIn.page?.todos[Number(event.target.dataset.index)], Boolean(event.target.checked));
+    return;
   }
   if (event.target.dataset.input === "todo-tick") {
     tickTodo(S.todos.items?.[Number(event.target.dataset.index)], Boolean(event.target.checked));

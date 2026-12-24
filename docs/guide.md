@@ -95,8 +95,14 @@ as it is. Days are read in English, and in German in their plain forms ("bis Don
 waiting for** (it begins with somebody else's name) and **Everybody's** (it doesn't say whose it
 is). Open ones from more than a week ago are folded under **Older, still open**. **Copy list**
 (<kbd>C</kbd>) puts the list on the clipboard. <kbd>↑</kbd> and <kbd>↓</kbd> go from one to the
-next, <kbd>Space</kbd> ticks it, <kbd>P</kbd> plays where it was said and <kbd>D</kbd> sets its day. Meetings you marked
-private are never on Home or in the list, nor are discarded ones.
+next, <kbd>Space</kbd> ticks it, <kbd>P</kbd> plays where it was said and <kbd>D</kbd> sets its day. The write-ups of meetings
+you marked private are never on Home or in the list, nor are those of discarded ones.
+
+**Add a to-do** (<kbd>N</kbd>) is for what no write-up has. Begin it with somebody's name to have it
+under **You're waiting for**. In a meeting's transcript, the **…** beside a line, a right-click on it
+or <kbd>T</kbd> makes the line a to-do and keeps the moment, so that you can hear it again. One you
+added stays until you tick it or remove it (<kbd>⌫</kbd>). One made in a private meeting is shown
+here and on Home, and isn't copied or given to an assistant.
 
 At the foot of Home are the week's words, with the rest in **Insights**, and whether anything of
 yours has left this computer, with a link to the record.
@@ -2148,6 +2154,7 @@ takes and since when, with **Show in Finder** (Files on Linux).
 | `2026/12 December/24 1918 Slack.md` | One page for each dictation, voice note and meeting: the write-up, your notes, the transcript with speakers and times, and the chat |
 | `2026/12 December/24 1918 Slack.wav` | Its sound, beside it, if you keep the sound |
 | `Dictionary.md`, `Snippets.md`, `Modes.md`, `Settings.md` | How Talkies was set up, to read |
+| `To-dos.md` | The to-dos you added yourself. Those of a meeting's notes are on the meeting's page |
 | `Words and settings.json` | The same, for another Talkies |
 | `Everything.json` | All of it in one file, for a program |
 | `Read me.txt` | What is in the folder and what isn't |

@@ -341,16 +341,16 @@ const teach = (title, text, action = "") => `<div class="sh"><h2>${title}</h2></
 function homeMemory() {
   const data = S.recall;
   if (!data) return "";
-  if (!data.latest) {
+  const actions = data.actions || []; // with those added by hand, there are some before any write-up
+  if (!data.latest && !actions.length) {
     return teach("From your meetings", `Record a meeting, and what was decided and who does what are listed here. Talkies also offers to record when a call starts.`);
   }
-  if (!data.written) {
+  if (!data.written && !actions.length) {
     const last = data.latest;
     return last.written
       ? ""
       : teach("From your meetings", `Write up ${esc(last.title)}, and its decisions and action items are listed here.`, `<button type="button" class="btn" ${meetingLink(last)}>Open the meeting</button>`);
   }
-  const actions = data.actions || [];
   if (!actions.length) return "";
   // Yours, when a write-up says any are (meeting_recall.py puts those first); else what is open
   // for whoever. The rest are a click away. One ticked just now stays, to be unticked.

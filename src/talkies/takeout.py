@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlsplit
 
-from . import destinations, exports, templates
+from . import destinations, exports, own_todos, templates
 from .cleanup import level_of
 from .config import config_dir, data_dir, option_values, state_dir, switch_values
 from .importers import base, dictionary_file
@@ -44,6 +44,7 @@ from .store import is_private, meeting_title
 LOG = logging.getLogger(__name__)
 
 WORDS_FILE, EVERYTHING_FILE = "Words and settings.json", "Everything.json"
+TODOS_FILE = "To-dos.md"
 SPARE = 200_000_000  # left free on the disk
 CHUNK = 4 << 20
 A_FILE = 600  # what a recording's page and its line in the JSON take beside its words
@@ -366,9 +367,14 @@ class _Writer:
         self._save(WORDS_FILE, json.dumps(head, indent=2, ensure_ascii=False) + "\n")
         for name, text in pages(kept).items():
             self._save(name, text)
+        todos = own_todos.items(own_todos.rows(self._service.store), private=self._private)
+        self._save(TODOS_FILE, _page("To-dos you added", _to_do(todos), "\n", "None yet."))
         with self._open(self._folder / EVERYTHING_FILE) as file:
             # One recording at a time: all of them at once can be more than the memory there is.
-            file.write(json.dumps(head, indent=2, ensure_ascii=False)[:-2] + ',\n  "recordings": [')
+            file.write(json.dumps(head, indent=2, ensure_ascii=False)[:-2] + ",\n")
+            file.write(
+                f'  "own_todos": {json.dumps(todos, ensure_ascii=False)},\n  "recordings": ['
+            )
             first = True
             for entry in self._recordings():
                 file.write("\n    " if first else ",\n    ")
@@ -549,7 +555,8 @@ text editor. Those in folders by year and month are what you said and recorded, 
 named by the day, the time and the app or the title: "24 1918 Slack.md" is from the 24th at 19:18.
 
 {sound}
-Dictionary.md, Snippets.md, Modes.md and Settings.md are how Talkies was set up.
+Dictionary.md, Snippets.md, Modes.md and Settings.md are how Talkies was set up. {TODOS_FILE}
+has the to-dos you added yourself; those of a meeting's notes are with the meeting.
 
 "{WORDS_FILE}" is for another Talkies: there, open Settings, Your things, and choose
 "Bring things in". "{EVERYTHING_FILE}" is all of it in one file, for a program to read.
@@ -705,6 +712,15 @@ def _sends_to() -> Iterable[str]:
 
 def _page(title: str, parts: list[str], between: str, none: str) -> str:
     return f"# {title}\n\n{between.join(parts) or none}\n"
+
+
+def _to_do(items: list[dict[str, Any]]) -> list[str]:
+    lines = []
+    for item in items:
+        about = [str((item.get("due") or {}).get("says") or ""), item["title"]]
+        after = ", ".join(part for part in (*about, item["created_at"][:10]) if part)
+        lines.append(f"- [{'x' if item['done'] else ' '}] {item['text']} ({after})")
+    return lines
 
 
 def _said(forms: list[str]) -> str:

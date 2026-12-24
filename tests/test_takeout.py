@@ -158,6 +158,27 @@ def test_what_is_private_goes_only_when_it_is_ticked(tmp_path: Path, monkeypatch
     assert "Between us." not in everything(folder)
 
 
+def test_to_dos_added_by_hand_go_too_a_private_meetings_only_when_ticked(
+    tmp_path: Path, monkeypatch
+) -> None:
+    daemon, out = daemon_with_things(tmp_path, monkeypatch)
+    hidden = next(row for row in daemon.store.recent(20) if row["text"] == "Between us.")
+    with daemon.store._connect() as connection:
+        connection.execute("UPDATE transcripts SET mode = 'meeting' WHERE id = ?", (hidden["id"],))
+    add = {"command": "own_todo_add"}
+    daemon.handle(add | {"text": "Call the bank", "day": "2026-12-31"})
+    daemon.handle(add | {"text": "Order paper", "done_at": "2026-12-24T09:00:00+00:00"})
+    assert daemon.handle(add | {"text": "Between two", "meeting_id": hidden["id"]})["ok"]
+    _, folder = take(daemon, out, sound=False)
+    page = (folder / "To-dos.md").read_text()
+    assert "- [ ] Call the bank (" in page and "- [x] Order paper (" in page
+    assert "Between two" not in everything(folder)
+    kept = json.loads((folder / "Everything.json").read_text())
+    assert [one["text"] for one in kept["own_todos"]] == ["Order paper", "Call the bank"]
+    take(daemon, out, private=True)
+    assert "Between two" in (out / f"{folder.name} (2)" / "To-dos.md").read_text()
+
+
 def test_one_made_private_on_the_way_stays_out(tmp_path: Path, monkeypatch) -> None:
     daemon, out = daemon_with_things(tmp_path, monkeypatch)
     plan = daemon.takeout._plan(private=False)

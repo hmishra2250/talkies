@@ -18,6 +18,7 @@ from . import (
     answerers,
     brief,
     calendars,
+    clients,
     corrections,
     day,
     did,
@@ -25,6 +26,7 @@ from . import (
     meeting_recall,
     next_call,
     notes_here,
+    own_todos,
     panel,
     retention,
     share,
@@ -68,10 +70,10 @@ WRITES = {
     # The update of a day, as the user left it: {"text"}.
     "/api/day/copy": ("copy_update", ("text",)),
     # An action item on Home, ticked or not: {"meeting_id", "text", "done"}; and {"at"}, when it
-    # was done, for a tick put back (⌘Z).
-    "/api/home/action": ("tick_action", ("meeting_id", "text", "done", "at")),
+    # was done, for a tick put back (⌘Z). One added by hand (own_todos.py) by its number: {"own"}.
+    "/api/home/action": ("tick_action", ("meeting_id", "text", "done", "at", "own")),
     # The day one is due, {"day": "2026-12-31"}, or "" for none: {"meeting_id", "text", "day"}.
-    "/api/todos/due": ("set_due", ("meeting_id", "text", "day")),
+    "/api/todos/due": ("set_due", ("meeting_id", "text", "day", "own")),
     # The next meeting on Home, recorded and, with "join", its call opened: {"uid", "start"}.
     "/api/home/next": ("home_next", ("uid", "start", "join")),
     # Start one of the programs /api/answerers lists, or with "get" open its maker's page: {"id"}.
@@ -217,7 +219,10 @@ def _home_recall(service: Any, _request: dict[str, Any]) -> dict[str, Any]:
     # All of the period, however many meetings that is. With none in it, the last few before: Home
     # says something else to someone who never recorded one.
     rows = service.store.written_since(meeting_recall.period())
-    recalled = meeting_recall.recall(rows or service.store.written_since(None, limit=5))
+    recalled = meeting_recall.recall(
+        rows or service.store.written_since(None, limit=5),
+        own=own_todos.items(own_todos.rows(service.store), private=True),
+    )
     return {
         "ok": True,
         **recalled,
@@ -284,7 +289,8 @@ def _open_answerer(_service: Any, request: dict[str, Any]) -> dict[str, Any]:
 
 def _home_todos(service: Any, _request: dict[str, Any]) -> dict[str, Any]:
     since = meeting_recall.period()
-    items = meeting_recall.todos(service.store.written_since(since), since=since)
+    own = own_todos.items(own_todos.rows(service.store), since=since, private=True)
+    items = meeting_recall.todos(service.store.written_since(since), since=since, own=own)
     return {"ok": True, "items": window_proof.grouped(items), "days": meeting_recall.RECENT_DAYS}
 
 
@@ -309,8 +315,10 @@ def _home_day(service: Any, request: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("That is no day Talkies can read") from None
     period = Looking(since=first, until=first + timedelta(days=days))
     rows = _all(service.store, period)
-    since = meeting_recall.period(day.between(first, days)[1])
-    said = day.said(rows, service.store.written_since(since), first=first, days=days)
+    until = day.between(first, days)[1]
+    since = meeting_recall.period(until)
+    own = own_todos.items(own_todos.rows(service.store), since=since, until=until)
+    said = day.said(rows, service.store.written_since(since), first=first, days=days, own=own)
     # The nearest day with anything on it, each way: past an empty weekend at one press.
     near = {
         "before": day.dated(service.store.said_next_to(first, before=True)),
@@ -344,6 +352,8 @@ def _copy_update(service: Any, request: dict[str, Any]) -> dict[str, Any]:
 
 
 def _tick_action(service: Any, request: dict[str, Any]) -> dict[str, Any]:
+    if request.get("own"):
+        return own_todos.tick(service, request)
     meeting_id = int(request.get("meeting_id") or 0)
     text = str(request.get("text") or "").strip()
     done = request.get("done", True) is not False
@@ -397,7 +407,17 @@ COMMANDS: dict[str, Callable[[Any, dict[str, Any]], dict[str, Any]]] = {
     **panel.COMMANDS,
 }
 # The pages with a module of their own.
-for _page in (words, things, look_over, share, corrections, notes_here, next_call):
+for _page in (
+    words,
+    things,
+    look_over,
+    share,
+    corrections,
+    notes_here,
+    next_call,
+    own_todos,
+    clients,
+):
     READS |= _page.READS
     WRITES |= _page.WRITES
     COMMANDS |= _page.COMMANDS

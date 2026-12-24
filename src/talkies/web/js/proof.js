@@ -300,6 +300,7 @@ function memKey(event, row) {
   const next = rows[rows.indexOf(row) + step];
   event.preventDefault();
   const kind = [".check", ".mem-b", ".pf-b"].find((one) => event.target.matches(one));
-  (next?.querySelector(kind) || next?.querySelector(".mem-b"))?.focus();
+  // One added by hand, about no meeting, has words that lead nowhere: its box has the focus then.
+  (next?.querySelector(kind === ".mem-b" ? "button.mem-b" : kind) || next?.querySelector("button.mem-b, .check"))?.focus();
   return true;
 }

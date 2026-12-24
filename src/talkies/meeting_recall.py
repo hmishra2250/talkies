@@ -19,7 +19,7 @@ from collections.abc import Iterable
 from datetime import date, datetime, timedelta
 from typing import Any
 
-from . import brief, due
+from . import brief, due, own_todos
 
 # Older than this, a decision is history rather than news, and an item nobody ticked is noise.
 RECENT_DAYS = 30
@@ -222,12 +222,14 @@ def todos(
     since: datetime,
     until: datetime | None = None,
     today: date | None = None,
+    own: Iterable[dict[str, Any]] = (),
 ) -> list[dict[str, Any]]:
     """Every action item of the meetings in ``rows`` (history rows, newest first) from ``since``
     on, in that order: {"text", "say", "done", "whose", "meeting_id", "title", "created_at"}.
     ``say`` is the text for a list that is the user's own: without the "You:". One that several
     meetings have is the newest's: done there, it isn't still open from an older one. An open one
-    with a day it is due has ``due`` (due.shown): from its words, or as the user set it."""
+    with a day it is due has ``due`` (due.shown): from its words, or as the user set it. ``own``:
+    those the user added by hand (own_todos.items), each at its place among them."""
 
     meetings = _shareable(rows)
     names = your_names(metadata for _row, metadata in meetings)
@@ -260,10 +262,15 @@ def todos(
             if not done and (when_due := due.of(text, row, metadata)[0]):
                 item["due"] = due.shown(when_due, today)
             items.append(item)
-    return items
+    return own_todos.among(items, own)
 
 
-def recall(rows: Iterable[dict[str, Any]], *, now: datetime | None = None) -> dict[str, Any]:
+def recall(
+    rows: Iterable[dict[str, Any]],
+    *,
+    now: datetime | None = None,
+    own: Iterable[dict[str, Any]] = (),
+) -> dict[str, Any]:
     """Decisions and open action items of the meetings in ``rows`` (history rows, newest first):
     the user's own items first, then the others, each with what is due today or late first and
     then the newest. ``due``: how many of the user's own are due today, and how many are late.
@@ -290,7 +297,7 @@ def recall(rows: Iterable[dict[str, Any]], *, now: datetime | None = None) -> di
                 decisions.append({"text": text, **_source(row, metadata)})
             seen.add(text.casefold())
     today = (now or datetime.now()).astimezone().date()
-    actions = [item for item in todos(rows, since=since, today=today) if not item["done"]]
+    actions = [item for item in todos(rows, since=since, today=today, own=own) if not item["done"]]
     # Stable: what isn't due yet stays newest first.
     actions.sort(key=lambda item: (item["whose"] != YOU, *due.first(item)))
     pressing = [item["due"]["when"] for item in actions if item["whose"] == YOU and "due" in item]

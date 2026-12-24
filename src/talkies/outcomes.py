@@ -21,7 +21,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import due, notefile, proof
+from . import due, notefile, own_todos, proof
 from .brief import sections
 from .live import MERGE_GAP_SECONDS, MERGE_LINE_CHARS, speaker_label
 from .terms import question_words, term_hits
@@ -106,6 +106,7 @@ class Item:
     line: Line | None = None
     quote: str = ""
     due: str = ""  # "2026-12-24", where the words of an open to-do name a day, or the user set one
+    added: bool = False  # by the user, by hand (own_todos.py): neither written up nor a guess
 
     def as_dict(self) -> dict[str, Any]:
         """Without what it doesn't have."""
@@ -119,6 +120,8 @@ class Item:
             shown["done"] = True
         if self.due:
             shown["due"] = self.due
+        if self.added:
+            shown["added_by_user"] = True
         if self.heard:
             shown["heard"] = self.heard
         if self.line is not None:
@@ -205,6 +208,27 @@ def find(row: dict[str, Any], metadata: dict[str, Any], voices: Any, kind: str) 
             item.quote = _quote(item.line.text, main.text)
         found.items.append(item)
     return found
+
+
+def added(owned: Iterable[dict[str, Any]], row: dict[str, Any] | None = None) -> list[Item]:
+    """The open to-dos the user added by hand (own_todos.rows), of ``row``'s meeting or of none,
+    each with the line it was made of."""
+
+    owned = [one for one in owned if not one["done_at"]]
+    said = {one["item"]: one["places"][0] for one in own_todos.places(row, owned)} if row else {}
+    items = []
+    for one in owned:
+        owner = _OWNER.match(one["text"])
+        item = Item(one["text"][owner.end() :] if owner else one["text"], added=True)
+        item.owner = owner.group(1) if owner else ""
+        when = own_todos.due_of(one)
+        item.due = when.day.isoformat() if when and not when.week else ""
+        if place := said.get(one["text"]):
+            first = place["turns"][0]
+            item.line = Line(first["text"], place["start"], first["speaker"])
+            item.quote = _cut(first["text"])
+        items.append(item)
+    return items
 
 
 # A written-up item's line ------------------------------------------------------------------------

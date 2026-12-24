@@ -13,7 +13,7 @@ from collections.abc import Iterable
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
-from . import brief, due, meeting_recall, proof
+from . import brief, due, meeting_recall, own_todos, proof
 from .store import has_recording
 
 MOST_MEETINGS = 12  # in one request: the page asks for the rest after it
@@ -44,6 +44,7 @@ def proofs(service: Any, request: dict[str, Any]) -> dict[str, Any]:
             audio = bool(has_recording(row.get("audio_path")))
             shown = proof.for_window(row)
             _add_due(shown["lines"], row)
+            shown["lines"] += own_todos.places(row, own_todos.rows(service.store, meeting_id=ident))
             found.append({**shown, "audio": audio})
     return {"ok": True, "meetings": found}
 
@@ -63,6 +64,8 @@ def set_due(service: Any, request: dict[str, Any]) -> dict[str, Any]:
     """The day a to-do is due, as the user says; "" for none, whatever its words say. Kept with
     its meeting, as its tick is, and the write-up stays as it was written."""
 
+    if request.get("own"):
+        return own_todos.set_day(service, request)
     meeting_id = int(request.get("meeting_id") or 0)
     text, day = str(request.get("text") or "").strip(), str(request.get("day") or "").strip()
     try:
@@ -94,13 +97,16 @@ def grouped(items: Iterable[dict[str, Any]], now: datetime | None = None) -> lis
     for item in items:
         group, say = item["whose"], item["text"]
         label = _LABEL.match(say)
-        if label and group == meeting_recall.OTHERS and _NOBODY_SURE.fullmatch(label[1].strip()):
+        unsure = label and _NOBODY_SURE.fullmatch(label[1].strip())
+        # "Speaker 3: find them", which the user added, is somebody they wait for.
+        if unsure and group == meeting_recall.OTHERS and not item.get("own"):
             group = meeting_recall.NOBODY
         if label and group == meeting_recall.YOU and not _SEVERAL.search(label[1]):
             say = say[label.end() :]
             say = say[:1].upper() + say[1:]
         when = _when(item["created_at"])
-        older = when is not None and when < since
+        # One the user added is in sight until it is done.
+        older = when is not None and when < since and not item.get("own")
         found.append({**item, "group": group, "say": say, "older": older})
     return found
 
@@ -145,16 +151,19 @@ def now_first(item: dict[str, Any]) -> tuple[bool, tuple[bool, int]]:
 
 def _line(item: dict[str, Any]) -> str:
     says = str((item.get("due") or {}).get("says") or "")
-    return f"- {item['say']} ({item['title']}{f', {says[0].lower()}{says[1:]}' if says else ''})"
+    about = [part for part in (item["title"], f"{says[:1].lower()}{says[1:]}") if part]
+    return f"- {item['say']}" + (f" ({', '.join(about)})" if about else "")
 
 
 def copy_todos(service: Any, request: dict[str, Any]) -> dict[str, Any]:
     """Put the open to-dos, or the finished ones, on the clipboard. None is from a private
-    meeting: those aren't in the list (meeting_recall)."""
+    meeting: those aren't in the list (meeting_recall), and one the user made of a line there,
+    which is in sight on the page, isn't copied with it."""
 
     done = request.get("done") is True
     since = meeting_recall.period()
-    items = meeting_recall.todos(service.store.written_since(since), since=since)
+    own = own_todos.items(own_todos.rows(service.store), since=since)
+    items = meeting_recall.todos(service.store.written_since(since), since=since, own=own)
     shown = [item for item in grouped(items) if bool(item["done"]) == done]
     if not shown:
         raise ValueError("There is nothing in the list to copy")

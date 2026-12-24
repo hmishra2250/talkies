@@ -71,11 +71,12 @@ const filed = { sel: S.sel, folder: shown().folder, toast: nodes.toast.textConte
   sent: H.sent("/api/folders/move").pop().body };
 await change("item-folder", "new");
 const naming = detail().includes('data-form="new-folder"');
+const typed = document.activeElement.dataset.input;
 onInput({ target: { dataset: { input: "new-folder-name" }, value: "Home" } });
 const unsaved = hasUnsavedWork();
 await form("new-folder", { name: "Home" });
 await H.advance(0);
-return { offered, picker, asked, filtered, filed, naming, unsaved,
+return { offered, picker, asked, filtered, filed, naming, typed, unsaved,
   made: H.sent("/api/folders").pop().body, now: shown().folder,
   toast: nodes.toast.textContent, closed: S.newFolder };
 """,
@@ -97,6 +98,7 @@ return { offered, picker, asked, filtered, filed, naming, unsaved,
             "sent": {"ids": [3], "folder_id": 1},
         },
         "naming": True,
+        "typed": "new-folder-name",
         "unsaved": True,
         "made": {"action": "create", "name": "Home", "move": [3]},
         "now": "Home",
@@ -152,6 +154,8 @@ await H.advance(0);
 const page = () => nodes.page.innerHTML;
 const listed = page().includes("<h2>Folders</h2>") && page().includes("<b>Work</b>");
 await click({ action: "fold-new" });
+const typed = document.activeElement.dataset.input;
+document.activeElement = new H.El("button"); // the form is sent with it
 await form("folder", { name: "work", rule: "" });
 const refused = page().includes("There is already a folder called Work");
 await form("folder", { name: "Clients", rule: "acme" });
@@ -161,12 +165,13 @@ const filled = page().includes('value="Clients"') && page().includes('value="acm
 await form("folder", { name: "Customers", rule: "" });
 const saved = H.sent("/api/folders").pop().body;
 await click({ action: "fold-delete", id: "1" });
-return { listed, refused, made, filled, saved, toast: nodes.toast.textContent,
+return { listed, typed, refused, made, filled, saved, toast: nodes.toast.textContent,
   left: S.folders.map((f) => f.name) };
 """,
     )
     assert result == {
         "listed": True,
+        "typed": "fold-name",
         "refused": True,
         "made": True,
         "filled": True,

@@ -2132,7 +2132,7 @@ await click({ action: "voice-accept", voice: "them-2", name: "Ben Okafor" });
 await H.advance(0);
 return {
   button: html.includes('data-action="voice-accept" data-voice="them-2" data-name="Ben Okafor"'),
-  listed: html.includes('<datalist id="voice-names"><option value="Ben Okafor">'),
+  listed: namesFor("them-2", item.metadata).map((one) => [one.name, one.why]),
   note: html.includes("Invited: Ben Okafor."),
   sent: H.sent("/api/transcripts/7/voices").map((request) => request.body),
   pure: invitedNames({ attendees: [{ name: "Ana Lopez" }] }, {}),
@@ -2142,7 +2142,7 @@ return {
     )
     assert result == {
         "button": True,
-        "listed": True,
+        "listed": [["Ben Okafor", "invited"], ["Ana Lopez", "already named here"]],
         "note": True,
         "sent": [{"voice": "them-2", "name": "Ben Okafor"}],
         "pure": {"invited": ["Ana Lopez"], "byVoice": {"them": "Ana Lopez"}},
@@ -2178,21 +2178,26 @@ await H.advance(0);
 const html = allHtml(nodes.page);
 const offer = 'data-action="voice-accept" data-voice="them-1" data-name="Meera Iyer" '
   + 'title="Introduced themselves">It’s Meera Iyer</button><small>introduced themselves</small>';
-const ranked = '<datalist id="voice-names-them-2"><option value="Rahul Mehta">'
-  + '<option value="Meera Iyer">';
+const names = (voice) => namesFor(voice, item.metadata).map((one) => one.name);
 return {
   // The suggestions kept with the meeting win over a remembered voice's.
   offer: html.includes(offer),
   dev: html.includes('data-name="Dev Shah"'),
   // No offer for a voice the meeting's suggestions have none for.
   others: ["them-2", "them-3"].some((key) => html.includes(`data-voice="${key}" data-name=`)),
-  // Each voice's likeliest names first in its field; the shared list otherwise.
-  ranked: html.includes('list="voice-names-them-2"') && html.includes(ranked),
-  shared: html.includes('data-voice="them-3" value="" placeholder="Name" list="voice-names"'),
+  // Each voice's likeliest names first in its field; those invited, as they were, otherwise.
+  ranked: names("them-2"),
+  shared: names("them-3"),
 };
 """,
     )
-    assert result == {"offer": True, "dev": False, "others": False, "ranked": True, "shared": True}
+    assert result == {
+        "offer": True,
+        "dev": False,
+        "others": False,
+        "ranked": ["Rahul Mehta", "Meera Iyer"],
+        "shared": ["Meera Iyer", "Rahul Mehta"],
+    }
 
 
 def test_the_live_speakers_card_offers_names_said_so_far(tmp_path: Path) -> None:
