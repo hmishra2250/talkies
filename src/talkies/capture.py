@@ -22,7 +22,7 @@ import struct
 import threading
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any, BinaryIO, Protocol
@@ -322,9 +322,8 @@ class DeviceSource:
 
     def close(self) -> None:
         self._container.close()
-        if self.lost_seconds:
+        if self.lost_seconds:  # kept: the recorder is asked once it has stopped
             LOG.warning("The microphone lost %.1f s of sound, silence now", self.lost_seconds)
-            self.lost_seconds = 0.0
 
 
 class LateSource:
@@ -592,7 +591,18 @@ class Capture:
 class PyAVRecorder(AudioRecorder):
     """AudioRecorder's interface and WAV, recorded in-process; ``process`` holds the Capture."""
 
+    _devices: list[Any] = field(default_factory=list)  # microphones of this recording, or the last
+
+    @property
+    def lost_seconds(self) -> float:
+        """Sound of this recording (or the last) that was lost and written as silence. The file is
+        as long as it should be then, so only this tells the user of it (shortfall.py)."""
+
+        return sum(getattr(device, "lost_seconds", 0.0) for device in self._devices)
+
     def _begin(self, destination: Path, sink: BinaryIO | None = None) -> None:
+        if sink is None:
+            self._devices = []
         destination.parent.mkdir(parents=True, exist_ok=True)
         monitor, tap = self._speaker_side(self._call_too)
         rate = self.config.sample_rate
@@ -636,8 +646,13 @@ class PyAVRecorder(AudioRecorder):
         thread of its own, by when this recorder may be on its next recording: what it needs of
         this one, it is given here."""
 
-        device = self.config.microphone
-        return lambda: DeviceSource(device, sample_rate=rate, channels=channels)
+        device, devices = self.config.microphone, self._devices
+
+        def open_it() -> Source:
+            devices.append(source := DeviceSource(device, sample_rate=rate, channels=channels))
+            return source
+
+        return open_it
 
     @property
     def disk_full(self) -> bool:
