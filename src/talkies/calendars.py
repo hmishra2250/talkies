@@ -40,10 +40,10 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from . import ics
-from .config import data_dir, state_dir
+from . import ics, outbound
+from .config import data_dir, locked_file, state_dir
 from .ics import Attendee, Event
-from .platform import IS_MACOS
+from .platform import IS_MACOS, settings_page
 
 LOG = logging.getLogger(__name__)
 
@@ -384,7 +384,7 @@ def build_helper(*, force: bool = False) -> Path | None:
     if not IS_MACOS:
         return None
     from .macos_bundle import bundled_helper
-    from .systap import _developer_tools, compile_command
+    from .systap import built_from
 
     bundled = bundled_helper(HELPER_NAME)
     if bundled is not None:
@@ -392,9 +392,20 @@ def build_helper(*, force: bool = False) -> Path | None:
     path = helper_path()
     source = _helper_source()
     digest = hashlib.sha256(source).hexdigest()
-    stamp, failed = path.with_suffix(".sha256"), path.with_suffix(".failed")
-    if not force and path.exists() and stamp.exists() and stamp.read_text().strip() == digest:
+    if not force and built_from(path) == digest:
         return path
+    # Turned on in Settings, it is wanted by macOS's question and by Settings' own look at once;
+    # and the installer builds it beside the Talkies it started.
+    with locked_file(path):
+        return _build_helper(source, path, digest, force=force)
+
+
+def _build_helper(source: bytes, path: Path, digest: str, *, force: bool) -> Path | None:
+    from .systap import _developer_tools, built_from, compile_command
+
+    stamp, failed = path.with_suffix(".sha256"), path.with_suffix(".failed")
+    if not force and built_from(path) == digest:
+        return path  # by whoever had the lock before
     if not force and failed.exists() and failed.read_text().strip() == digest:
         return None
     swiftc = shutil.which("swiftc")
@@ -711,13 +722,20 @@ def fetch(address: str, *, timeout: float = FETCH_TIMEOUT) -> str:
         except OSError as exc:
             raise CalendarError(f"Couldn’t read {address}: {exc.strerror or exc}") from exc
     else:
-        opener = urllib.request.build_opener(_HttpsOnly)
         request = urllib.request.Request(
             address, headers={"User-Agent": "Talkies", "Accept": "text/calendar, */*"}
         )
+        trip = outbound.Trip(
+            outbound.FETCHED, urlsplit(address).hostname or "your calendar", "calendar", daily=True
+        )
         try:
-            with opener.open(request, timeout=timeout) as response:
+            with (
+                outbound.leave(trip),
+                outbound.urlopen(request, timeout=timeout, handlers=[_HttpsOnly]) as response,
+            ):
                 data = response.read(MAX_FEED_BYTES + 1)
+        except outbound.Blocked as exc:
+            raise CalendarError(str(exc)) from None
         except urllib.error.HTTPError as exc:
             raise CalendarError(f"The calendar address answered {exc.code} {exc.reason}") from None
         except (urllib.error.URLError, OSError, TimeoutError) as exc:
@@ -883,7 +901,9 @@ class CalendarReader:
     def _ics_events(self, start: datetime, end: datetime, generation: int) -> list[Event]:
         address = self.address()
         if not address:
-            raise CalendarError("Paste your calendar’s address in Settings", "unavailable")
+            raise CalendarError(
+                f"Paste your calendar’s address in {settings_page()}", "unavailable"
+            )
         text = self._feed_text(address, generation)
         return ics.events(text, start, end)
 

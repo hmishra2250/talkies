@@ -17,7 +17,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from . import languages, nano, parakeet, qwen
+from . import languages, nano, outbound, parakeet, qwen
 from .config import TranscriptionConfig
 from .transcriber import (
     AUTO_LANGUAGE,
@@ -204,7 +204,10 @@ def plan(name: str) -> tuple[int | None, str | None]:
     try:
         from huggingface_hub import snapshot_download
 
-        found = snapshot_download(repo, revision=revision(repo), allow_patterns=files, dry_run=True)
+        with outbound.download(f"the speech model {version_label(name)}"):
+            found = snapshot_download(
+                repo, revision=revision(repo), allow_patterns=files, dry_run=True
+            )
         pending = [item for item in found if item.will_download]
     except Exception as exc:  # noqa: BLE001 - an older hub without dry_run, or no answer yet
         LOG.info("Couldn't ask the hub for %s's size: %s", repo, exc)
@@ -296,7 +299,10 @@ def fetch(
             return module.model_path(offline=False)
         from faster_whisper import utils as whisper_utils
 
-        with contextlib.ExitStack() as stack:
+        with (
+            outbound.download(f"the speech model {version_label(name)}"),
+            contextlib.ExitStack() as stack,
+        ):
             if terminal and hasattr(whisper_utils, "disabled_tqdm"):
                 # faster-whisper hides the download's progress (its disabled_tqdm): show it,
                 # as the other models' downloads do. A first download is hundreds of megabytes.
@@ -317,9 +323,19 @@ class Download:
 
     ``snapshot()`` is what the service's status reports: state ("downloading", then "loading"
     while the new model loads, "done" or "failed"), bytes done and total, the file, the error.
+
+    ``size``, ``plan`` and ``fetch`` are this module's, unless the model is not a speech model
+    (meaning.py's).
     """
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        *,
+        size: Callable[[str], int | None] | None = None,
+        plan: Callable[[str], tuple[int | None, str | None]] | None = None,
+        fetch: Callable[[str, Callable[[int], None]], object] | None = None,
+    ) -> None:
+        self._size, self._plan, self._fetch = size, plan, fetch
         self._lock = threading.Lock()
         self._thread: threading.Thread | None = None
         self.model: str | None = None
@@ -365,7 +381,7 @@ class Download:
                 None,
                 None,
             )
-            self.total = approximate_size(name)
+            self.total = (self._size or approximate_size)(name)
             self._thread = threading.Thread(
                 target=self._run, args=(name, on_done), name="talkies-download", daemon=True
             )
@@ -384,12 +400,12 @@ class Download:
     def _run(self, name: str, on_done: Callable[[], None]) -> None:
         started = time.monotonic()
         try:
-            total, biggest = plan(name)
+            total, biggest = (self._plan or plan)(name)
             with self._lock:
                 if total:
                     self.total = total
                 self.file = biggest
-            fetch(name, self._progress)
+            (self._fetch or fetch)(name, self._progress)
             with self._lock:
                 self.done = self.total or self.done
                 self.state = "loading"
@@ -425,7 +441,11 @@ CHOICES: tuple[tuple[str, str, str], ...] = (
     ("whisper:small.en", "Whisper small.en", "English only, a smaller download, slower"),
     ("whisper:small", "Whisper small", "About 100 languages, a smaller download, slower"),
     ("whisper:distil-large-v3", "Whisper distil-large-v3", "English only, accurate, slower"),
-    ("whisper:large-v3-turbo", "Whisper large-v3-turbo", "About 100 languages, slowest"),
+    (
+        "whisper:large-v3-turbo",
+        "Whisper large-v3-turbo",
+        "About 100 languages. Most accurate, for an NVIDIA card with 6 GB; slow without one",
+    ),
 )
 # Whisper models that know one language: the ".en" ones and the distilled ones.
 _ENGLISH_ONLY_WHISPER = ("distil-",)
@@ -456,6 +476,15 @@ def model_speaks(model: str, language: str | None) -> bool:
             return len(parakeet.LANGUAGES.get(model, ())) > 1
         return parakeet.speaks(model, language)
     return code == "en" if _english_only_whisper(_whisper_name(model)) else True
+
+
+def takes_language(model: str) -> bool:
+    """Whether ``model`` is told which language is spoken: a Whisper for many languages.
+    Parakeet v3 and Qwen3-ASR hear it for themselves, and the others know one."""
+
+    if parakeet.is_parakeet(model) or qwen.is_qwen(model) or nano.is_nano(model):
+        return False
+    return not _english_only_whisper(_whisper_name(model))
 
 
 def downloaded_multilingual_whisper() -> str | None:
@@ -693,7 +722,7 @@ def _plain_error(exc: Exception) -> str:
     if names & {"ConnectionError", "ConnectError", "Timeout", "ReadTimeout", "ConnectTimeout"}:
         return "Couldn’t reach the model hub. Check the internet connection and try again"
     if any(isinstance(item, OSError) and item.errno == 28 for item in _chain(exc)):
-        return "There isn’t enough disk space for the speech model"
+        return "There isn’t enough disk space for the model"
     return text.splitlines()[0][:200]
 
 

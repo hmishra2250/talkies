@@ -615,6 +615,19 @@ def test_making_the_meeting_private_stops_the_answer_being_written(
     assert result["ok"] is False and "private" in str(result["error"])
 
 
+def test_a_meeting_discarded_as_the_cli_starts_is_not_chatted_about(
+    tmp_path: Path, monkeypatch
+) -> None:
+    cli = FakeChatCLI()
+    instance = chatting(tmp_path, monkeypatch, cli)
+    instance.chats.consent("claude-cli")
+    meeting = saved_meeting(instance)
+    cli.on_start = lambda: instance.store.set_status(meeting, "cancelled")
+    refused = ask(instance, "When?", transcript_id=meeting)
+    assert refused["ok"] is False and "discarded" in str(refused["error"])
+    assert cli.calls == []
+
+
 def test_a_live_meeting_made_private_stops_its_chat(tmp_path: Path, monkeypatch) -> None:
     cli = FakeChatCLI()
     instance = chatting(tmp_path, monkeypatch, cli)
@@ -927,9 +940,37 @@ def test_a_live_chat_stops_when_its_saved_meeting_is_made_private(
     assert result["ok"] is False and "private" in str(result["error"])
     # A turn still on its way to the CLI is refused at the gate.
     cli.hang = None
-    gate = instance._chat_gate(recording, str(recording.chat_thread))
+    gate = instance._chat_gate(recording, str(recording.chat_thread), lambda: None)
     with pytest.raises(ValueError, match="private"):
         gate(lambda: None)
+
+
+def test_a_live_chat_is_not_sent_once_its_saved_meeting_is_discarded(
+    tmp_path: Path, monkeypatch
+) -> None:
+    cli = FakeChatCLI()
+    instance = chatting(tmp_path, monkeypatch, cli)
+    instance.chats.consent("claude-cli")
+    recording = ActiveRecording(
+        mode="meeting", started_at=datetime.now().astimezone(), path=tmp_path / "m.wav"
+    )
+    instance.active = recording
+
+    def saved_and_discarded() -> None:  # while the CLI starts
+        instance.active = None
+        meeting = instance._put_in_history(
+            recording,
+            {"chat_thread": recording.chat_thread},
+            text="Friday it is",
+            audio_path=None,
+            note_path=None,
+        )
+        instance.store.set_status(meeting, "cancelled")
+
+    cli.on_start = saved_and_discarded
+    refused = ask(instance, "When?")
+    assert refused["ok"] is False and "discarded" in str(refused["error"])
+    assert cli.calls == []
 
 
 def test_two_first_questions_at_once_make_one_thread(tmp_path: Path, monkeypatch) -> None:

@@ -1,0 +1,15 @@
+{
+  "name": "talkies",
+  "description": "Turn a call into an implementation brief, keep a decision log, and follow the call you are on. Reads the meetings Talkies transcribed on this computer.",
+  "author": {
+    "name": "Himadri",
+    "url": "https://github.com/hmishra2250"
+  },
+  "homepage": "https://github.com/hmishra2250/talkies/blob/main/docs/mcp.md",
+  "repository": "https://github.com/hmishra2250/talkies",
+  "license": "MIT",
+  "keywords": ["meetings", "transcripts", "local", "voice", "mcp"],
+  "network": {
+    "hosts": []
+  }
+}

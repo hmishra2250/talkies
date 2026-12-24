@@ -264,8 +264,8 @@ def test_the_menu_at_rest_is_the_macs_without_its_permissions() -> None:
         "Hold Right Ctrl to dictate, double-tap for hands-free",
         "-",
         "Start Dictation",
-        "Record Voice Note",
-        "Record Meeting",
+        "Record a Voice Note",
+        "Record a Meeting",
         "-",
         "Paste Last Meeting",
         "Ask About Last Meeting",
@@ -296,17 +296,30 @@ def test_the_menu_while_a_meeting_records() -> None:
     tray, bus, *_ = make_tray(recording("meeting"))
     found = labels(bus)
     assert found[0].startswith("Recording a meeting  1:0")  # the elapsed time, after the title
-    assert found[2:7] == [
+    assert found[2:8] == [
         "Stop and Save",
+        "Pause Recording",
         "Cancel Recording",
-        "Record Voice Note",
+        "Record a Voice Note",
         "Stop Meeting Recording",
         "-",
     ]
     assert "Paste Meeting So Far" in found
     items = {label: props for label, props, _children in entries(layout(bus)[1])}
-    assert items["Record Voice Note"]["enabled"] is False
+    assert items["Record a Voice Note"]["enabled"] is False
     assert bus.get(ITEM_PATH, "IconName") == "talkies-tray-live"
+
+
+def test_the_menu_while_a_meeting_is_paused() -> None:
+    paused = {**recording("meeting"), "paused": True, "recorded": 754.0}
+    tray, bus, daemon, *_ = make_tray(paused)
+    found = labels(bus)
+    assert found[0] == "Meeting paused  12:34"
+    assert "Resume Recording" in found and "Pause Recording" not in found
+    assert bus.get(ITEM_PATH, "IconName") == "talkies-tray-work"  # not the live icon
+    assert tray.tooltip == "Meeting paused. Nothing is being recorded."
+    click(bus, "Resume Recording")
+    assert daemon.requests == [{"command": "resume"}]
 
 
 def test_when_the_daemon_is_not_running_the_menu_says_so() -> None:
@@ -359,8 +372,8 @@ def test_underscores_are_not_mnemonics() -> None:
     ("label", "expected"),
     [
         ("Start Dictation", {"command": "start", "mode": "dictation"}),
-        ("Record Voice Note", {"command": "start", "mode": "note"}),
-        ("Record Meeting", {"command": "start", "mode": "meeting"}),
+        ("Record a Voice Note", {"command": "start", "mode": "note"}),
+        ("Record a Meeting", {"command": "start", "mode": "meeting"}),
         ("Paste Last Meeting", {"command": "paste_context"}),
         ("Paste Last Transcript", {"command": "paste_last"}),
         ("Copy Last Transcript", {"command": "copy_last"}),
@@ -379,6 +392,7 @@ def test_each_item_at_rest_sends_the_daemon_its_request(label, expected) -> None
     ("label", "expected"),
     [
         ("Stop and Save", {"command": "stop"}),
+        ("Pause Recording", {"command": "pause"}),
         ("Cancel Recording", {"command": "cancel"}),
         ("Stop Meeting Recording", {"command": "stop"}),
         ("Paste Meeting So Far", {"command": "paste_context"}),
@@ -398,9 +412,16 @@ def test_dictation_stops_and_pastes() -> None:
 
 def test_a_disabled_item_does_nothing() -> None:
     _tray, bus, daemon, *_ = make_tray(recording("meeting"))
-    click(bus, "Record Voice Note")
+    click(bus, "Record a Voice Note")
     bus.invoke(MENU_PATH, "Event", 1, "clicked", Variant("s", ""), 0)  # the status line
     assert daemon.requests == []
+
+
+def test_check_for_updates_asks_the_service_and_opens_settings() -> None:
+    _tray, bus, daemon, windows, _quits = make_tray({**READY, "update": {"state": "idle"}})
+    click(bus, "Check for Updates…")
+    assert daemon.requests == [{"command": "update_check", "source": "menu"}]
+    assert windows == ["settings"]
 
 
 def test_open_talkies_shortcuts_and_quit() -> None:

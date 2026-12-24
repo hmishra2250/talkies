@@ -40,6 +40,7 @@ from AppKit import (
     NSPointInRect,
     NSRunningApplication,
     NSScreen,
+    NSShadow,
     NSStatusWindowLevel,
     NSTextField,
     NSTimer,
@@ -53,18 +54,18 @@ from AppKit import (
     NSWindowStyleMaskNonactivatingPanel,
     NSWorkspace,
 )
-from Foundation import NSObject
+from Foundation import NSAttributedString, NSMutableAttributedString, NSObject
 
-from . import macos_fonts
+from . import macos_fonts, reader_card, second_pill
 from .overlay import (
     _STOP,
     LIVE_KINDS,
     PILL_HEIGHT,
-    PILL_MAX_WIDTH,
-    PILL_WORDS_MAX_WIDTH,
     PillContent,
+    Ring,
     _normalise_state,
     clamp_origin,
+    copies_update,
     is_drag,
     level_update,
     load_pill_spots,
@@ -75,9 +76,12 @@ from .overlay import (
     pill_row,
     pill_spot,
     reset_pill_spots,
+    ring_update,
     save_pill_spot,
     spot_origin,
 )
+from .question_card import card_content
+from .stepback import card as recall_content
 
 # ---- tokens (docs/design-system/v2/index.html, .gp) -------------------------------------------
 
@@ -87,6 +91,7 @@ PALETTE: dict[str, dict[str, Any]] = {
         "ink": "#132224",
         "mic": "#0F7377",
         "bars": "#0F7377",
+        "rest": "#6B7678",  # the bars of a paused recording
         "ok": "#21704C",
         "fill_top": ("#FCFCFA", 0.82),
         "fill_bottom": ("#F4F5F3", 0.74),
@@ -101,6 +106,7 @@ PALETTE: dict[str, dict[str, Any]] = {
         "ink": "#F4F2EE",
         "mic": "#9DDDDD",
         "bars": "#85CED1",
+        "rest": "#98A3A5",
         "ok": "#7FD6AA",
         "fill_top": ("#3A4446", 0.62),
         "fill_bottom": ("#283032", 0.56),
@@ -121,6 +127,8 @@ TEXT_PT = 11.5
 TEXT_WEIGHT = 600
 QUIET_WEIGHT = 500  # the clock, ⌘Z and details
 QUIET_ALPHA = 0.75
+NEXT_ALPHA = 0.65  # the cue after the present one (cues.py): seen, and not read by mistake
+CUE_S = 0.15  # one cue gives way to the next
 DOT_ALPHA = 0.6
 GLYPH = 12.0  # the microphone, check and clipboard box
 ERROR_DOT = 6.0
@@ -130,6 +138,7 @@ BAR_GAP = 2.0
 BARS_W = BARS * BAR_W + (BARS - 1) * BAR_GAP  # 18
 BAR_MAX_H = 12.0
 BAR_MIN_H = 2.0
+BAR_FLAT = 5.0  # paused: all alike
 BAR_STILL = (4, 9, 12, 8, 4)  # the drawing's bars, also shown with Reduce Motion
 DOTS = 3
 DOT = 4.0
@@ -137,6 +146,12 @@ DOT_GAP = 3.0
 DOTS_W = DOTS * DOT + (DOTS - 1) * DOT_GAP  # 18
 STOP = 18.0  # drawn
 STOP_SQUARE = 6.0
+RING = 18.0  # round the microphone, as large as the stop button at the other end
+RING_W = 1.5
+RING_TRACK = 0.18  # the ink's, where the ring has emptied
+TARGET = 14.0  # the icon of the app the words will go to
+TARGET_EDGE = 1.0  # room for its shadow, without which a white icon has no edge on a light pill
+TARGET_FAINT = 0.5  # when they may not get there
 HIT = 28.0  # the stop button's and other controls' hit area
 CHIP_H = 18.0
 CHIP_PAD = 8.0
@@ -148,8 +163,25 @@ FRAME_INTERVAL = 1 / 30
 APPEAR_S = 0.09  # press 90 ms: visible within 100 ms of the key
 HIDE_S = 0.22  # pane 220 ms
 
-# action -> accessible name, for the one control a state can have
-ACTIONS = ("cancel", "stop", "undo_paste", "open_permissions", "record_meeting", "join_meeting")
+# What the pill's buttons can send.
+ACTIONS = (
+    "cancel",
+    "stop",
+    "undo_paste",
+    "open_permissions",
+    "record_meeting",
+    "join_meeting",
+    "paste_here",
+    "paste_back",
+    "use_builtin_mic",
+    "pause",
+    "resume",
+    "always_record",
+    "bring_back",
+    "use_return",
+    "look_over",
+    *second_pill.ACTIONS,
+)
 
 
 def format_elapsed(seconds: float) -> str:
@@ -211,6 +243,27 @@ def _symbol(names: tuple[str, ...], point_size: float, colour: NSColor) -> NSIma
     return image
 
 
+def _edged_icon(path: str) -> NSImage | None:
+    """The picture at ``path``, TARGET points large, with a thin shadow round its own shape."""
+
+    icon = NSImage.alloc().initWithContentsOfFile_(path)
+    if icon is None:
+        return None
+    side = TARGET + 2 * TARGET_EDGE
+
+    def draw(_rect) -> bool:
+        shadow = NSShadow.alloc().init()
+        shadow.setShadowColor_(_colour("#000000", 0.45))
+        shadow.setShadowBlurRadius_(TARGET_EDGE)
+        shadow.setShadowOffset_((0, 0))
+        shadow.set()
+        place = NSMakeRect(TARGET_EDGE, TARGET_EDGE, TARGET, TARGET)
+        icon.drawInRect_(place)
+        return True
+
+    return NSImage.imageWithSize_flipped_drawingHandler_((side, side), False, draw)
+
+
 def _capsule_path(rect: Any) -> Any:
     (x, y), (w, h) = rect
     radius = min(w, h) / 2
@@ -253,6 +306,25 @@ def _no_actions() -> None:
 
 def _ease_out() -> Any:
     return Quartz.CAMediaTimingFunction.functionWithControlPoints____(0.2, 0.8, 0.2, 1.0)
+
+
+def _side_path(side: str) -> Any:
+    """The pause button's two bars, or the resume button's triangle, in the button's square."""
+
+    path = Quartz.CGPathCreateMutable()
+    middle = STOP / 2
+    if side == "pause":
+        width, height, gap = 2.0, 7.0, 2.0
+        for x in (middle - gap / 2 - width, middle + gap / 2):
+            Quartz.CGPathAddRect(path, None, ((x, middle - height / 2), (width, height)))
+        return path
+    width, height = 6.5, 7.5
+    left = middle - width / 2 + 0.75  # a triangle looks centred a little to the right
+    Quartz.CGPathMoveToPoint(path, None, left, middle - height / 2)
+    Quartz.CGPathAddLineToPoint(path, None, left + width, middle)
+    Quartz.CGPathAddLineToPoint(path, None, left, middle + height / 2)
+    Quartz.CGPathCloseSubpath(path)
+    return path
 
 
 # ---- views ----------------------------------------------------------------------------------
@@ -304,7 +376,7 @@ class _RootView(NSView):
     def hitTest_(self, point):  # noqa: N802
         hit = objc.super(_RootView, self).hitTest_(point)
         controller = self.controller
-        if hit is None or controller is None or hit is controller.button:
+        if hit is None or controller is None or hit in controller.buttons:
             return hit
         return self  # the labels and symbols don't swallow the press that starts a drag
 
@@ -328,6 +400,49 @@ class _RootView(NSView):
         controller = self.controller
         if controller is not None:
             controller.drag_end()
+
+
+class _Ring:
+    """The thin ring round the microphone of a dictation that ends by itself: a faint track, and
+    what is left of it over that, which opens clockwise from the top."""
+
+    def __init__(self, scale: float) -> None:
+        self.root = Quartz.CALayer.layer()
+        self.root.setFrame_(((0, 0), (RING, HEIGHT)))
+        middle, radius = (RING / 2, HEIGHT / 2), (RING - RING_W) / 2
+        self.track, self.left = Quartz.CAShapeLayer.layer(), Quartz.CAShapeLayer.layer()
+        path = Quartz.CGPathCreateMutable()
+        # From the top, anticlockwise: what goes first is just right of the top.
+        Quartz.CGPathAddArc(path, None, *middle, radius, math.pi / 2, math.pi * 5 / 2, False)
+        for layer in (self.track, self.left):
+            layer.setFrame_(((0, 0), (RING, HEIGHT)))
+            layer.setContentsScale_(scale)
+            layer.setPath_(path)
+            layer.setFillColor_(None)
+            layer.setLineWidth_(RING_W)
+            layer.setLineCap_(Quartz.kCALineCapRound)
+            self.root.addSublayer_(layer)
+        self.motion = Ring()
+        self.share = 1.0
+
+    def set_colours(self, left: Any, track: Any) -> None:
+        self.left.setStrokeColor_(left)
+        self.track.setStrokeColor_(track)
+
+    def full(self) -> None:
+        self.motion.full()
+        self.draw(1.0)
+
+    def tick(self) -> None:
+        self.draw(self.motion.share(time.monotonic()))
+
+    def draw(self, share: float) -> None:
+        if share == self.share:
+            return
+        self.share = share
+        _no_actions()
+        self.left.setStrokeEnd_(share)
+        Quartz.CATransaction.commit()
 
 
 class _Bars:
@@ -369,6 +484,12 @@ class _Bars:
 
     def still(self) -> None:
         self.levels = [h / BAR_MAX_H for h in BAR_STILL]
+        self.set_heights(self.levels)
+
+    def flat(self) -> None:
+        """Paused: nothing is heard, and nothing moves."""
+
+        self.levels = [BAR_FLAT / BAR_MAX_H] * BARS
         self.set_heights(self.levels)
 
     def tick(self, level: float | None) -> None:
@@ -434,6 +555,7 @@ class OverlayController:
         self.drag: dict[str, Any] | None = None  # a press on the pill, until it is let go
         self.spoken = ""
         self.undo_monitors: list[Any] = []
+        self.moved: Any = lambda: None  # told where the pill goes, and that it goes away
         self.dark = False
         self.opaque = False
         self.contrast = False
@@ -551,6 +673,14 @@ class OverlayController:
         self.mic.setImageScaling_(2)  # NSImageScaleNone: the symbol's own point size
         self.glyph = NSImageView.alloc().initWithFrame_(NSMakeRect(0, 0, GLYPH, HEIGHT))
         self.glyph.setImageScaling_(2)
+        self.ring = _Ring(self.scale)
+        self.ring_view = _hosting_view(NSMakeRect(0, 0, RING, HEIGHT), self.ring.root)
+        edged = TARGET + 2 * TARGET_EDGE
+        self.target_icon = NSImageView.alloc().initWithFrame_(
+            NSMakeRect(0, (HEIGHT - edged) / 2, edged, edged)
+        )
+        self.target_icon.setImageScaling_(2)
+        self.target_file = ""
         self.bars = _Bars(self.scale)
         self.bars_view = _hosting_view(NSMakeRect(0, 0, BARS_W, HEIGHT), self.bars.root)
         self.dots_view = _layer_view(NSMakeRect(0, 0, DOTS_W, HEIGHT))
@@ -567,6 +697,7 @@ class OverlayController:
 
         self.label = _label(self.font)
         self.quiet = _label(self.quiet_font)  # the clock, ⌘Z or a detail
+        self.note = _label(self.quiet_font)  # about the place the words will go to
 
         self.stop_view = _layer_view(NSMakeRect(0, (HEIGHT - STOP) / 2, STOP, STOP))
         self.stop_view.layer().setCornerRadius_(STOP / 2)
@@ -575,12 +706,17 @@ class OverlayController:
         self.stop_square.setFrame_(((offset, offset), (STOP_SQUARE, STOP_SQUARE)))
         self.stop_square.setCornerRadius_(1.5)
         self.stop_view.layer().addSublayer_(self.stop_square)
-        self.chip = _layer_view(NSMakeRect(0, (HEIGHT - CHIP_H) / 2, CHIP_H, CHIP_H))
-        self.chip.layer().setCornerRadius_(CHIP_H / 2)
-        self.chip_label = _label(self.font)
-        self.chip.addSubview_(self.chip_label)
+        # Pause, or resume, before the stop button and drawn as it is.
+        self.side_view = _layer_view(NSMakeRect(0, (HEIGHT - STOP) / 2, STOP, STOP))
+        self.side_view.layer().setCornerRadius_(STOP / 2)
+        self.side_mark = Quartz.CAShapeLayer.layer()
+        self.side_mark.setFrame_(((0, 0), (STOP, STOP)))
+        self.side_view.layer().addSublayer_(self.side_mark)
+        self.chip, self.chip_label = self._chip()
+        self.second, self.second_label = self._chip()  # a held pill's other one
 
         self.parts = (
+            self.ring_view,
             self.mic,
             self.glyph,
             self.bars_view,
@@ -588,8 +724,12 @@ class OverlayController:
             self.error_dot,
             self.label,
             self.quiet,
+            self.target_icon,
+            self.note,
+            self.side_view,
             self.stop_view,
             self.chip,
+            self.second,
         )
         for view in self.parts:
             view.setHidden_(True)
@@ -597,15 +737,46 @@ class OverlayController:
 
         # The hit area sits on the root view: 28 pt is taller than the 26 pt capsule.
         self.target = _ActionTarget.alloc().initWithQueue_(action_queue)
+        self.side_target = _ActionTarget.alloc().initWithQueue_(action_queue)
+        self.second_target = _ActionTarget.alloc().initWithQueue_(action_queue)
+        self.button = self._hit_area(self.target)
+        self.side_button = self._hit_area(self.side_target)
+        self.second_button = self._hit_area(self.second_target)
+        self.buttons = (self.button, self.side_button, self.second_button)
+
+    def _chip(self) -> tuple[NSView, NSTextField]:
+        chip = _layer_view(NSMakeRect(0, (HEIGHT - CHIP_H) / 2, CHIP_H, CHIP_H))
+        chip.layer().setCornerRadius_(CHIP_H / 2)
+        label = _label(self.font)
+        chip.addSubview_(label)
+        return chip, label
+
+    def _hit_area(self, target: Any) -> Any:
         button = _ActionButton.alloc().initWithFrame_(NSMakeRect(0, 0, HIT, HIT))
         button.setBordered_(False)
         button.setTitle_("")
         button.setTransparent_(True)
-        button.setTarget_(self.target)
+        button.setTarget_(target)
         button.setAction_("act:")
         button.setHidden_(True)
-        self.button = button
         self.root.addSubview_(button)
+        return button
+
+    def _place_hit_area(
+        self, button: Any, frame: tuple[float, float] | None, *, as_drawn: bool = False
+    ) -> None:
+        """Put a button's hit area over the control drawn at (x, width), or take it away.
+        ``as_drawn``: no wider than that, for two chips side by side."""
+
+        if frame is None:
+            button.setHidden_(True)
+            return
+        x, width = frame
+        hit_w = width if as_drawn else max(HIT, width + 8)
+        button.setFrame_(
+            NSMakeRect(MARGIN + x + width / 2 - hit_w / 2, MARGIN + (HEIGHT - HIT) / 2, hit_w, HIT)
+        )
+        button.setHidden_(False)
 
     # ---- appearance -------------------------------------------------------------------------
 
@@ -653,18 +824,51 @@ class OverlayController:
             dot.setBackgroundColor_(_cg(tokens["ink"], DOT_ALPHA))
         self.stop_view.layer().setBackgroundColor_(_cg(CONTROL_FILL))
         self.stop_square.setBackgroundColor_(ink)
+        self.side_view.layer().setBackgroundColor_(_cg(CONTROL_FILL))
+        self.side_mark.setFillColor_(ink)
+        self.ring.set_colours(_cg(tokens["mic"]), _cg(tokens["ink"], RING_TRACK))
         self.chip.layer().setBackgroundColor_(_cg(CONTROL_FILL))
+        self.second.layer().setBackgroundColor_(_cg(CONTROL_FILL))
         Quartz.CATransaction.commit()
-        self.bars.set_colour(_cg(tokens["bars"]))
-        self.mic.setImage_(_symbol(("mic",), 10.5, _colour(tokens["mic"])))
+        self._colour_bars()
         self.label.setTextColor_(_colour(tokens["ink"]))
         self.chip_label.setTextColor_(_colour(tokens["ink"]))
+        self.second_label.setTextColor_(_colour(tokens["ink"]))
         self.quiet.setTextColor_(_colour(tokens["ink"], QUIET_ALPHA))
+        self.note.setTextColor_(_colour(tokens["ink"], QUIET_ALPHA))
+        self.mic.setImage_(_symbol(("mic",), 10.5, _colour(tokens["mic"])))
         if self.content is not None:
             self._apply_glyph(self.content)
+            self._write_label(self.content)
+            self._write_chip(self.content)
+
+    def _write_chip(self, content: PillContent) -> None:
+        """The first chip's word, and its shortcut after it, quieter."""
+
+        word = content.control_text if content.control == "chip" else ""
+        if not (word and content.control_key):
+            self.chip_label.setStringValue_(word)
+            return
+        ink = self.tokens["ink"]
+        both = NSMutableAttributedString.alloc().init()
+        for text, font, alpha in (
+            (word + " ", self.font, 1.0),
+            (content.control_key, self.quiet_font, QUIET_ALPHA),
+        ):
+            look = {"NSFont": font, "NSColor": _colour(ink, alpha)}
+            both.appendAttributedString_(
+                NSAttributedString.alloc().initWithString_attributes_(text, look)
+            )
+        self.chip_label.setAttributedStringValue_(both)
+
+    def _colour_bars(self) -> None:
+        resting = self.content is not None and self.content.shape == "resting"
+        self.bars.set_colour(_cg(self.tokens["rest" if resting else "bars"]))
 
     def _apply_glyph(self, content: PillContent) -> None:
         tokens = self.tokens
+        live = "pencil" if content.glyph == "pencil" else "mic"
+        self.mic.setImage_(_symbol((live,), 9.0 if content.ring else 10.5, _colour(tokens["mic"])))
         image = None
         if content.shape in {"pasted", "check"}:
             image = _symbol(("checkmark",), 10.0, _colour(tokens["ok"]))
@@ -689,9 +893,12 @@ class OverlayController:
         if content is None:
             self.hide()
             return
+        before = self.content.text if self.visible and self.content and self.content.cued else ""
         self.restyle()
         self.render(content, state)
         self.place(self.width)
+        if content.cued and before and before != content.text and not self.reduce_motion:
+            self._fade_words()
         self._announce(content.spoken)
         self._watch_undo(content.control == "hint")
         if content.live:
@@ -702,6 +909,20 @@ class OverlayController:
             self.hide_timer = NSTimer.scheduledTimerWithTimeInterval_repeats_block_(
                 content.auto_hide_ms / 1000, False, lambda _timer: self.hide()
             )
+
+    def _fade_words(self) -> None:
+        """Another cue: its words come up where the last one's were."""
+
+        for view in (self.label, self.quiet):
+            view.setAlphaValue_(0.0)
+
+        def appear(context):
+            context.setDuration_(CUE_S)
+            context.setTimingFunction_(_ease_out())
+            for view in (self.label, self.quiet):
+                view.animator().setAlphaValue_(1.0)
+
+        NSAnimationContext.runAnimationGroup_completionHandler_(appear, None)
 
     def show_words(self, words: str) -> None:
         """The words so far, beside the bars of a listening pill; ignored once it isn't one."""
@@ -723,11 +944,14 @@ class OverlayController:
         if content.live:
             started = float(state.get("started_at") or 0.0)
             if started > 0:
+                if started != self.started:
+                    self.ring.full()
                 self.started = started
             elif self.started is None or not (self.content and self.content.live):
                 self.started = time.time()
         else:
             self.started = None
+            self.ring.full()  # for the next one, and for this one after a pause
         level = state.get("level")
         try:
             if level is not None:
@@ -741,16 +965,72 @@ class OverlayController:
         self._apply_glyph(content)
         # The words so far are cut at the left, so the newest stay in view.
         self.label.setLineBreakMode_(3 if content.partial else 4)  # TruncatingHead / Tail
-        self.label.setStringValue_(content.text)
+        self._write_label(content)
         self.quiet.setStringValue_(self._quiet_text(content))
-        self.chip_label.setStringValue_(content.control_text if content.control == "chip" else "")
+        dim = NEXT_ALPHA if content.cued else QUIET_ALPHA
+        self.quiet.setTextColor_(_colour(self.tokens["ink"], dim))
+        self._write_target(content)
+        self._write_chip(content)
+        self._colour_bars()
         if content.live:
             self.bars.still()
+        elif content.shape == "resting":
+            self.bars.flat()
+        self.second_label.setStringValue_(content.second_text)
+        self.second_target.pending = content.second
+        self.second_button.setToolTip_(content.second_text or None)
+        self.second_button.setAccessibilityLabel_(content.second_text or None)
         self.target.pending = content.action
         self.button.setToolTip_(content.control_name or None)
         self.button.setAccessibilityLabel_(content.control_name or None)
+        self.side_target.pending = content.side
+        self.side_button.setToolTip_(content.side_name or None)
+        self.side_button.setAccessibilityLabel_(content.side_name or None)
+        if content.side:
+            _no_actions()
+            self.side_mark.setPath_(_side_path(content.side))
+            Quartz.CATransaction.commit()
         self.relayout()
         return self.width
+
+    def _write_label(self, content: PillContent) -> None:
+        """The label's words: quiet while a correction is said (they are what was dictated, not
+        what is being said), and the old word struck through once it has been made."""
+
+        ink = self.tokens["ink"]
+        self.label.setTextColor_(_colour(ink, QUIET_ALPHA if content.glyph else 1.0))
+        self.label.setFont_(self.quiet_font if content.glyph else self.font)
+        self.label.setStringValue_(content.text)
+        if not content.struck:
+            return
+        text = NSMutableAttributedString.alloc().initWithAttributedString_(
+            self.label.attributedStringValue()
+        )
+        # Counted as Cocoa counts, in UTF-16.
+        old = len(content.text[: content.struck].encode("utf-16-le")) // 2
+        arrow = old + len(second_pill.ARROW)
+        quiet = _colour(ink, QUIET_ALPHA)
+        text.addAttribute_value_range_("NSColor", quiet, (0, arrow))
+        text.addAttribute_value_range_("NSFont", self.quiet_font, (0, arrow))
+        text.addAttribute_value_range_("NSStrikethrough", 1, (0, old))
+        self.label.setAttributedStringValue_(text)
+
+    def _write_target(self, content: PillContent) -> None:
+        """The app the words will go to: its icon, faint beside a note on why they may not."""
+
+        if content.target != self.target_file:
+            self.target_file = content.target
+            image = None
+            if content.target:
+                image = _edged_icon(content.target)
+            self.target_icon.setImage_(image)
+        self.target_icon.setAlphaValue_(TARGET_FAINT if content.target_note else 1.0)
+        goes = f"Goes to {content.target_name}" if content.target_name else ""
+        if goes and content.target_note:
+            goes += f": {content.target_note}"
+        self.target_icon.setToolTip_(goes or None)
+        self.target_icon.setAccessibilityLabel_(goes or None)
+        self.note.setStringValue_(content.target_note)
 
     def _quiet_text(self, content: PillContent) -> str:
         if content.clock:
@@ -764,7 +1044,10 @@ class OverlayController:
 
         parts: list[tuple[NSView, float]] = []
         if content.shape == "listening":
-            parts += [(self.mic, GLYPH), (self.bars_view, BARS_W)]
+            microphone = (self.ring_view, RING) if content.ring else (self.mic, GLYPH)
+            parts += [microphone, (self.bars_view, BARS_W)]
+        elif content.shape == "resting":
+            parts.append((self.bars_view, BARS_W))
         elif content.shape == "working":
             parts.append((self.dots_view, DOTS_W))
         elif content.shape in {"pasted", "copied", "check"}:
@@ -780,23 +1063,35 @@ class OverlayController:
         quiet = self.quiet.stringValue()
         if quiet and (detail or content.clock or content.control == "hint"):
             parts.append((self.quiet, _text_width(self.quiet)))
+        if self.target_icon.image() is not None and content.target:
+            parts.append((self.target_icon, TARGET))
+        if content.target_note:
+            parts.append((self.note, _text_width(self.note)))
+        if content.side:
+            parts.append((self.side_view, STOP))
         if content.control == "stop":
             parts.append((self.stop_view, STOP))
         elif content.control == "chip":
             parts.append((self.chip, _text_width(self.chip_label) + 2 * CHIP_PAD))
+        if content.second:
+            parts.append((self.second, _text_width(self.second_label) + 2 * CHIP_PAD))
         return parts
 
     def relayout(self) -> None:
         content = self.content
         if content is None:
             return
-        tight = content.control == "stop"
-        limit = PILL_WORDS_MAX_WIDTH if content.partial else PILL_MAX_WIDTH
+        # What ends a pill in a button is concentric with the pill's own end.
+        tight = {
+            "tight_end": content.control == "stop" or bool(content.second),
+            "tight_start": content.ring,
+        }
+        limit = content.max_width
         parts = self._row(content, detail=True)
-        row = pill_row([w for _, w in parts], tight_end=tight)
-        if row.width > limit and content.detail and not content.clock:
+        row = pill_row([w for _, w in parts], **tight)
+        if row.width > limit and content.detail and not content.clock and not content.second:
             parts = self._row(content, detail=False)  # the detail goes first
-            row = pill_row([w for _, w in parts], tight_end=tight)
+            row = pill_row([w for _, w in parts], **tight)
         if row.width > limit and any(view is self.label for view, _ in parts):
             # Then the label is cut short, with an ellipsis.
             over = row.width - limit
@@ -804,7 +1099,7 @@ class OverlayController:
                 (view, max(24.0, width - over) if view is self.label else width)
                 for view, width in parts
             ]
-            row = pill_row([w for _, w in parts], tight_end=tight)
+            row = pill_row([w for _, w in parts], **tight)
         self.width = float(row.width)
         if content.partial:
             self.words_width = next((w for view, w in parts if view is self.label), 0.0)
@@ -812,21 +1107,28 @@ class OverlayController:
         shown = {id(view) for view, _ in parts}
         for view in self.parts:
             view.setHidden_(id(view) not in shown)
+        if content.ring:
+            self.mic.setHidden_(False)  # inside it, at its middle
+            self.mic.setFrameOrigin_((row.xs[0] + (RING - GLYPH) / 2, self.mic.frame().origin.y))
         text_h = float(self.label.fittingSize().height)
         text_y = round((HEIGHT - text_h) / 2 * 2) / 2
-        control_frame = None
+        control_frame = side_frame = second_frame = None
         for (view, width), x in zip(parts, row.xs, strict=True):
-            if view is self.label or view is self.quiet:
+            if view is self.label or view is self.quiet or view is self.note:
                 view.setFrame_(NSMakeRect(x - TEXT_INSET, text_y, width + 2 * TEXT_INSET, text_h))
                 if view is self.quiet and content.control == "hint":
                     control_frame = (x, width)
             elif view is self.stop_view:
                 view.setFrame_(NSMakeRect(x, (HEIGHT - STOP) / 2, STOP, STOP))
                 control_frame = (x, STOP)
-            elif view is self.chip:
+            elif view is self.side_view:
+                view.setFrame_(NSMakeRect(x, (HEIGHT - STOP) / 2, STOP, STOP))
+                side_frame = (x, STOP)
+            elif view is self.chip or view is self.second:
                 view.setFrame_(NSMakeRect(x, (HEIGHT - CHIP_H) / 2, width, CHIP_H))
-                chip_h = float(self.chip_label.fittingSize().height)
-                self.chip_label.setFrame_(
+                chip_label = self.chip_label if view is self.chip else self.second_label
+                chip_h = float(chip_label.fittingSize().height)
+                chip_label.setFrame_(
                     NSMakeRect(
                         CHIP_PAD - TEXT_INSET,
                         round((CHIP_H - chip_h) / 2 * 2) / 2,
@@ -834,21 +1136,19 @@ class OverlayController:
                         chip_h,
                     )
                 )
-                control_frame = (x, width)
+                if view is self.chip:
+                    control_frame = (x, width)
+                else:
+                    second_frame = (x, width)
             else:
                 frame = view.frame()
-                view.setFrameOrigin_((x, frame.origin.y))
-        if control_frame is None:
-            self.button.setHidden_(True)
-        else:
-            x, width = control_frame
-            hit_w = max(HIT, width + 8)
-            self.button.setFrame_(
-                NSMakeRect(
-                    MARGIN + x + width / 2 - hit_w / 2, MARGIN + (HEIGHT - HIT) / 2, hit_w, HIT
-                )
-            )
-            self.button.setHidden_(False)
+                left = x - TARGET_EDGE if view is self.target_icon else x
+                view.setFrameOrigin_((left, frame.origin.y))
+        # Two chips side by side: each only as wide as it is drawn, so they never overlap.
+        two = second_frame is not None
+        self._place_hit_area(self.button, control_frame, as_drawn=two)
+        self._place_hit_area(self.second_button, second_frame, as_drawn=two)
+        self._place_hit_area(self.side_button, side_frame)
 
         capsule = NSMakeRect(MARGIN, MARGIN, self.width, HEIGHT)
         self.root.setFrameSize_((self.width + 2 * MARGIN, HEIGHT + 2 * MARGIN))
@@ -987,8 +1287,9 @@ class OverlayController:
         self.generation += 1
         generation = self.generation
         self.final_rect = final
-        if not self.visible:
-            self.visible = True
+        appearing, self.visible = not self.visible, True
+        self.moved()
+        if appearing:
             start_y = y if self.reduce_motion else y - SLIDE
             self.panel.setFrame_display_(self._panel_rect(x, start_y, width), True)
             self.panel.orderFrontRegardless()
@@ -1055,6 +1356,7 @@ class OverlayController:
         self.anchor = (area, x + self.width / 2, y)
         self.screen_name = name
         self.panel.setFrameOrigin_((x - MARGIN, y - MARGIN))
+        self.moved()
 
     def drag_end(self) -> None:
         """Remember where a dragged pill was let go, on that screen."""
@@ -1092,6 +1394,7 @@ class OverlayController:
             return
         self.visible = False
         self.anchor = None
+        self.moved()
         generation = self.generation
         frame = self.panel.frame()
 
@@ -1138,6 +1441,8 @@ class OverlayController:
             return
         if not self.reduce_motion:
             self.bars.tick(self.level)
+        if content.ring:
+            self.ring.tick()
         if content.clock:
             self.update_clock()
 
@@ -1254,6 +1559,45 @@ def run_overlay(state_queue: Any, action_queue: Any) -> None:
     app = NSApplication.sharedApplication()
     app.setActivationPolicy_(NSApplicationActivationPolicyAccessory)
     controller = OverlayController(action_queue)
+    # In the pill's place, each made for the first one: a coding agent's question, an earlier
+    # dictation stepped back to, and what is read aloud.
+    cards: dict[str, Any] = {}
+    chips: list[Any] = []  # what is copied while talking, above the pill: made for the first copy
+
+    def show_copies(items: list[dict[str, Any]]) -> None:
+        if not chips:
+            if not items:
+                return
+            from .macos_copies import CopyChips
+
+            chips.append(CopyChips(action_queue))
+            controller.moved = lambda: chips[0].follow(controller)
+        chips[0].show(items, controller)
+
+    def show(state: dict[str, Any]) -> None:
+        reads = state.get("kind") == reader_card.KIND and state.get("status") != "hidden"
+        content = None if reads else card_content(state) or recall_content(state)
+        wanted = state["kind"] if reads or content is not None else ""
+        for kind, card in cards.items():
+            if kind != wanted:
+                card.hide()
+        if not wanted:
+            controller.show(state)
+            return
+        if wanted not in cards:
+            if wanted == "question":
+                from .macos_question import QuestionCard as Card
+            elif reads:
+                from .macos_reader import ReaderCard as Card
+            else:
+                from .macos_recall import RecallCard as Card
+            cards[wanted] = Card(action_queue)
+        controller.hide()
+        if content is None:  # what is read aloud: it says itself
+            cards[wanted].show(state)
+            return
+        cards[wanted].show(content)
+        controller._announce(content.spoken)
 
     def poll(_timer) -> None:
         while True:
@@ -1271,15 +1615,27 @@ def run_overlay(state_queue: Any, action_queue: Any) -> None:
             if level is not None:  # the microphone, measured: moves the bars, nothing else
                 controller.level = level
                 continue
+            left = ring_update(item)
+            if left is not None:  # moves the ring round the microphone, nothing else
+                controller.ring.motion.take(left, time.monotonic())
+                continue
             if pill_reset_update(item):  # Settings' Reset: the spots are already forgotten
                 controller.reset_position(forget=False)
+                continue
+            word = reader_card.word_update(item)
+            if word is not None:  # the word being read aloud
+                if player := cards.get(reader_card.KIND):
+                    player.follow(word)
+                continue
+            copies = copies_update(item)
+            if copies is not None:
+                show_copies(copies)
                 continue
             words = partial_update(item)
             if words is not None:  # the words so far: the listening pill's label, nothing else
                 controller.show_words(words)
                 continue
-            state = item if isinstance(item, dict) else _normalise_state(item)
-            controller.show(state)
+            show(item if isinstance(item, dict) else _normalise_state(item))
 
     NSTimer.scheduledTimerWithTimeInterval_repeats_block_(0.05, True, poll)
     app.run()

@@ -1,6 +1,7 @@
-"""The window's page (web/app.js) run in node with a small stand-in for the browser.
+"""The window's page (web/js) run in node with a small stand-in for the browser.
 
-tests/web_harness.js loads app.js and runs a scenario against it; see there for what is modelled.
+tests/web_harness.js loads the page's scripts and runs a scenario against them; see there for
+what is modelled.
 """
 
 from __future__ import annotations
@@ -26,7 +27,7 @@ def run_page(tmp_path: Path, scenario: str, search: str = "", hash: str = "") ->
     script = tmp_path / "scenario.js"
     script.write_text(scenario)
     done = subprocess.run(
-        [str(NODE), str(HARNESS), str(dashboard.WEB_ROOT / "app.js"), str(script)],
+        [str(NODE), str(HARNESS), str(dashboard.WEB_ROOT / "index.html"), str(script)],
         capture_output=True,
         text=True,
         timeout=60,
@@ -66,12 +67,14 @@ let count = 1;
 H.routes["/api/stats"] = () => ({ ok: true, stats: { count } });
 H.routes["/api/history"] = () => ({ ok: true, items: meetings });
 await poll();
+S.further = 1; // what can be asked about the last one, unfolded
 go("meetings");
 await H.advance(0);
 const before = nodes.page.innerHTML.match(/data-action="private"[^>]*data-id="(\\d+)"/)[1];
 // Another meeting starts and ends while the page sits in the background.
 meetings = [meeting(2), meeting(1)];
 count = 2;
+S.further = 2;
 await poll();
 const after = nodes.page.innerHTML.match(/data-action="private"[^>]*data-id="(\\d+)"/)[1];
 return { before, after };
@@ -130,7 +133,8 @@ const shownA = notesBox().value;
 now = live("B", { private: false });
 type("private A, more");
 await H.advance(700);
-const sent = H.sent("/api/meeting/notes").map((r) => r.body);
+// How long ago it was typed is left out: on a busy computer that is a tenth of a second.
+const sent = H.sent("/api/meeting/notes").map(({ body: { ago, ...body } }) => body);
 await loadLive();
 updateMeetings();
 return { shownA, sent, shownB: notesBox().value };
@@ -209,10 +213,12 @@ S.hist.loaded = true;
 S.hist.stale = true; // a dictation arrived while History was closed
 await openItem(30);
 await H.advance(0);
-return { page: S.page, sel: S.sel, listed: S.hist.items.some((item) => item.id === 30) };
+return { page: S.page, shown: shownItem()?.id,
+  listed: S.hist.items.some((item) => item.id === 30) };
 """,
     )
-    assert result == {"page": "history", "sel": 30, "listed": True}
+    # A meeting has a page of its own; History's list is left as it was.
+    assert result == {"page": "meeting", "shown": 30, "listed": False}
 
 
 def test_the_harness_sees_the_page_render(tmp_path: Path) -> None:
@@ -361,29 +367,30 @@ await H.advance(1000);
 const searched = { query: S.hist.query, ids: S.hist.items.map((item) => item.id) };
 go("home");
 await H.advance(0);
-talkiesTool("home-range", "30");
+const home = toolSpec();
+go("insights");
 await H.advance(0);
-const asked = H.requests.filter((request) => request.path === "/api/insights");
-return { searched, homeDays: S.homeDays, tools: toolSpec().value,
-  asked30: asked.some((request) => request.query.includes("days=30")) };
+talkiesTool("insight-range", "7");
+await H.advance(0);
+return { searched, home, days: S.insightDays, tools: toolSpec().value };
 """,
         search="?shell=native",
     )
     assert result["searched"] == {"query": "hotfix", "ids": [1]}
-    assert result["homeDays"] == 30
-    assert str(result["tools"]) == "30"
-    assert result["asked30"] is True
+    assert result["home"] is None  # Home leads with what to do; the numbers are Insights'
+    assert result["days"] == 7 and str(result["tools"]) == "7"
 
 
 def test_the_native_shells_hear_counts_status_and_toasts(tmp_path: Path) -> None:
-    # For gnome_window.py as for window.swift: formatted counts (notes and meetings too), the
-    # status without a middle-dot meta string, toasts posted instead of drawn, and on GNOME no
-    # toolbar controls (the GNOME pages keep them in the page).
+    # For gnome_window.py as for window.swift: a count only of what needs the user (recordings
+    # that weren't written and can be tried again), never of how many there are; the status
+    # without a middle-dot meta string, toasts posted instead of drawn, and on GNOME no toolbar
+    # controls (the GNOME pages keep them in the page).
     result = run_page(
         tmp_path,
         """
-H.routes["/api/stats"] = () => ({ ok: true, stats: { count: 1900, by_status: {},
-  by_mode: { dictation: 1880, note: 6, meeting: 14 } } });
+H.routes["/api/stats"] = () => ({ ok: true, stats: { count: 1900, to_retry: 2,
+  by_status: { failed: 9 }, by_mode: { dictation: 1880, note: 6, meeting: 14 } } });
 H.routes["/api/hotkey"] = () => ({ ok: true, hotkey: { binding: "Control_R" } });
 await refreshAll();
 go("history");
@@ -398,7 +405,7 @@ return { skin: document.documentElement.dataset.skin, counts: last.counts,
     )
     assert result == {
         "skin": "gnome",
-        "counts": {"history": "1,900", "notes": "6", "meetings": "14"},
+        "counts": {"history": "2"},
         "status": "Hold Right Ctrl to dictate",
         "tools": {},
         "toast": {"text": "Copied", "tone": "ok"},
@@ -407,8 +414,8 @@ return { skin: document.documentElement.dataset.skin, counts: last.counts,
 
 
 def test_a_detail_page_asks_the_shell_for_back(tmp_path: Path) -> None:
-    # In a narrow window an item opened from Meetings is its own page; the shell shows Back
-    # (back: true) and calls goBack(), which returns to Meetings.
+    # A meeting is its own page, one of Meetings in the sidebar; the shell shows Back
+    # (back: true) and calls goBack(), which returns to where it was opened.
     result = run_page(
         tmp_path,
         MEETING
@@ -430,7 +437,7 @@ return { opened: { page: opened.page, back: opened.back }, went, page: S.page,
         search="?shell=native",
     )
     assert result == {
-        "opened": {"page": "history", "back": True},
+        "opened": {"page": "meetings", "back": True},
         "went": True,
         "page": "meetings",
         "back": False,
@@ -478,35 +485,78 @@ return { narrowed: narrowed.includes("written text"), widened: widened.includes(
     assert result == {"narrowed": True, "widened": True, "fresh": True}
 
 
-def test_back_keeps_a_correction_that_is_not_saved(tmp_path: Path) -> None:
+def test_a_correction_left_unsaved_is_there_to_go_on_with(tmp_path: Path) -> None:
+    """Back, a page's key (⌘1, ⌘N, one chosen in ⌘K) or another item: the words typed so far were
+    gone without a word. They are kept until they are saved or cancelled."""
+
     result = run_page(
         tmp_path,
         CORRECTING
         + """
+const field = () => nodes.page.querySelector('[data-input="draft"]')?.value ?? null;
+const toast = () => H.posted.filter((one) => one.toast).at(-1)?.toast.text || "";
+const out = {};
 H.narrow = true;
 await click({ action: "select", id: "7" });
 await click({ action: "edit" });
 typeDraft("written text");
-const went = goBack();
-const kept = { went, editing: S.editing, reading: S.reading, unsaved: hasUnsavedWork(),
-  draft: nodes.page.querySelector('[data-input="draft"]').value === "written text",
-  toast: H.posted.at(-1)?.toast?.text || "" };
-// Unchanged, Back leaves as before.
+out.back = [goBack(), S.editing, S.reading, toast(), hasUnsavedWork()];
+H.narrow = false;
+await click({ action: "select", id: "7" });
+out.said = drawn().includes("it isn’t saved");
+await click({ action: "edit" });
+out.again = field();
+go("settings");
+await H.advance(0);
+go("history");
+await H.advance(0);
+S.sel = 7;
+await click({ action: "edit" });
+out.afterPage = field();
+await click({ action: "edit-cancel" });
+out.cancelled = [hasUnsavedWork(), drawn().includes("it isn’t saved")];
+await click({ action: "edit" });
+out.fresh = field();
+// Typed back to what it was: nothing to keep.
+typeDraft("written");
 typeDraft("heard text");
-const after = goBack();
-return { kept, after, editing: S.editing, reading: S.reading };
+out.same = [S.drafts.size, goBack()];
+return out;
 """,
         search="?shell=native",
     )
-    assert result["kept"] == {
-        "went": True,
-        "editing": True,
-        "reading": True,
-        "unsaved": True,
-        "draft": True,
-        "toast": "Save or cancel the correction first",
+    assert result == {
+        "back": [True, False, False, "Your correction is kept until you go on with it", True],
+        "said": True,
+        "again": "written text",
+        "afterPage": "written text",
+        "cancelled": [False, False],
+        "fresh": "heard text",
+        "same": [0, False],
     }
-    assert result["after"] is True and not result["editing"] and not result["reading"]
+
+
+def test_the_keys_belong_to_the_sheet_over_the_list(tmp_path: Path) -> None:
+    """Backspace with the sheet of shortcuts open discarded the dictation behind it."""
+
+    result = run_page(
+        tmp_path,
+        CORRECTING
+        + """
+const press = (key) => {
+  const target = { closest: () => null, matches: () => false, dataset: {} };
+  return itemKey({ key, target, preventDefault() {} });
+};
+await click({ action: "select", id: "7" });
+SHEET.show();
+const under = press("Backspace");
+await H.advance(0);
+const sent = H.requests.filter((one) => one.path.includes("/status")).length;
+SHEET.close();
+return { under, sent, open: SHEET.isOpen() };
+""",
+    )
+    assert result == {"under": False, "sent": 0, "open": False}
 
 
 def test_keys_and_apps_are_named_as_people_know_them(tmp_path: Path) -> None:
@@ -536,31 +586,32 @@ return {
     }
 
 
-def test_the_month_chart_dates_every_day_like_a_calendar(tmp_path: Path) -> None:
+def test_the_month_chart_dates_a_day_a_week_and_names_every_bar(tmp_path: Path) -> None:
     result = run_page(
         tmp_path,
         """
-const days = [];
+const bars = [];
 for (let i = 0; i < 30; i += 1) {
   const d = new Date(2026, 10, 8 + i);  // 8 November to 7 December
-  const pad = (n) => String(n).padStart(2, "0");
-  const iso = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-  days.push({ date: iso, words: i * 10 });
+  bars.push({ from: isoDay(d), to: isoDay(d), words: i * 10, dictations: i ? 1 : 0, notes: 0 });
 }
-const html = chart(days, 23);
-const spans = [...html.matchAll(/<span class="(we)?">(.*?)<b>(\\d+)<\\/b><\\/span>/g)];
+S.insights.set(30, { bars });
+S.insightDays = 30;
+const html = wordsChart({ bars });
+const under = html.split('class="ch-x"')[1];
 return {
-  count: spans.length,
-  dates: spans.slice(0, 3).map((m) => m[3]),
-  months: spans.filter((m) => m[2] !== "&nbsp;").map((m) => [m[2], m[3]]),
-  titled: /title="[^"]*8[^"]*: 0 words"/.test(html) && /title="[^"]*Nov[^"]*"/.test(html),
+  bars: (html.match(/data-bar=/g) || []).length,
+  dates: [...under.matchAll(/<span>([^<]+)<\\/span>/g)].map((m) => m[1].replace(/\\D/g, "")),
+  first: /aria-label="[^"]*8[^"]*: nothing said"/.test(html),
+  last: /aria-label="[^"]*7[^"]*: 290 words in 1 dictation"/.test(html),
+  steps: axisSteps(290),
 };
 """,
     )
-    assert result["count"] == 30
-    assert result["dates"] == ["8", "9", "10"]
-    assert [m[1] for m in result["months"]] == ["8", "1"]  # Nov at the start, Dec on the 1st
-    assert result["titled"]
+    assert result["bars"] == 30
+    assert result["dates"] == ["8", "15", "22", "29", "6"]
+    assert result["first"] and result["last"]
+    assert result["steps"] == [0, 100, 200, 300]
 
 
 # A voice note as /api/history?mode=note returns it.
@@ -586,7 +637,7 @@ H.routes["/api/health"] = () => ({ ok: true, service: health, build: "b1" });
 H.routes["/api/history"] = () => ({ ok: true, items: notes });
 go("notes");
 await H.advance(0);
-const idle = nodes.page.innerHTML;
+const idle = region("list").innerHTML;
 // The service records the note once the button asks it to.
 H.routes["/api/note/start"] = () => {
   const started_at = new Date(Date.now() - 65000).toISOString();
@@ -595,7 +646,7 @@ H.routes["/api/note/start"] = () => {
 };
 await click({ action: "note-start" });
 await H.advance(0);
-const recording = nodes.page.innerHTML;
+const recording = region("list").innerHTML;
 // Stop waits for the transcript; the saved note comes back at the top.
 H.routes["/api/note/stop"] = () => {
   health = { state: "idle" };
@@ -604,7 +655,7 @@ H.routes["/api/note/stop"] = () => {
 };
 await click({ action: "note-stop" });
 await H.advance(0);
-const saved = nodes.page.innerHTML;
+const saved = region("list").innerHTML;
 return {
   idle, recording, saved, toast: nodes.toast.textContent,
   posts: H.requests.filter((r) => r.method === "POST").map((r) => r.path),
@@ -638,16 +689,16 @@ H.routes["/api/history"] = () => ({ ok: true, items: notes });
 await poll();
 go("notes");
 await H.advance(0);
-const empty = nodes.page.innerHTML;
+const empty = region("list").innerHTML;
 health = { state: "idle", busy: true };  // fn pressed: the note is being transcribed
 await poll();
-const saving = nodes.page.innerHTML;
+const saving = region("list").innerHTML;
 health = { state: "idle", busy: false };
 notes = [note(1, "remember the keys")];
 count = 1;
 await poll();
 await H.advance(0);
-return { empty, saving, saved: nodes.page.innerHTML };
+return { empty, saving, saved: region("list").innerHTML };
 """,
     )
     assert "Stop and save" in result["empty"]
@@ -665,7 +716,7 @@ H.routes["/api/health"] = () => ({ ok: true, service: { state: "recording", mode
 await poll();
 go("notes");
 await H.advance(0);
-return nodes.page.innerHTML;
+return region("list").innerHTML;
 """,
     )
     assert re.search(r'data-action="note-start" disabled', str(result))
@@ -673,17 +724,16 @@ return nodes.page.innerHTML;
 
 def test_the_note_keys_are_shown_on_linux_and_where_they_are_listed(tmp_path: Path) -> None:
     scenario = """
-H.routes["/api/insights"] = () => ({ ok: true, insights: { first_day: null } });
-S.insights.clear();
+H.routes["/api/setup"] = () => ({ ok: true, state: "done", steps: [], access: [] });
 go("notes");
 await H.advance(0);
-const notes = nodes.page.innerHTML;
+const notes = region("list").innerHTML;
 go("shortcuts");
 await H.advance(0);
 const shortcuts = nodes.page.querySelector('[data-region="keys"]').innerHTML;
 go("home");
 await H.advance(0);
-return { notes, shortcuts, home: nodes.page.innerHTML };
+return { notes, shortcuts, home: region("home-acts").innerHTML };
 """
     linux = run_page(tmp_path, scenario, search="?skin=gnome")
     assert "<kbd>Ctrl</kbd><kbd>Super</kbd><kbd>N</kbd>" in linux["notes"]
@@ -693,8 +743,9 @@ return { notes, shortcuts, home: nodes.page.innerHTML };
     mac = run_page(tmp_path, scenario)
     assert "<kbd>fn</kbd><kbd>N</kbd>" in mac["shortcuts"]
     assert "fn saves it" in mac["shortcuts"]
-    # Try it, on Home's first run, names the gesture in one line.
-    assert "voice note" in mac["home"] and "<kbd>fn</kbd><kbd>N</kbd>" in mac["home"]
+    # Beside Home's button for one.
+    assert "Record a voice note" in mac["home"] and "<kbd>fn</kbd><kbd>N</kbd>" in mac["home"]
+    assert "<kbd>Ctrl</kbd><kbd>Super</kbd><kbd>N</kbd>" in linux["home"]
 
 
 def test_the_note_keys_follow_the_setting(tmp_path: Path) -> None:
@@ -706,25 +757,24 @@ const moved = caps(noteKeys());
 S.hotkey = { binding: "Fn", note_key: "" };
 go("notes");
 await H.advance(0);
-return { moved, off: nodes.page.innerHTML };
+return { moved, off: region("list").innerHTML };
 """,
     )
     assert result["moved"] == "<kbd>right ⌥</kbd><kbd>J</kbd>"
     assert "menu bar" in result["off"] and "<kbd>" not in result["off"]
 
 
-# --- the speech model on first run ---------------------------------------------------------------
+# --- the speech model on Home, once setup is over (test_web_setup.py has setup's own step) --------
 
 MODEL = """
 let service = { state: "idle", model_ready: false, model_needed: "parakeet-tdt-0.6b-v3",
   model_size: 2508532829, model_download: null };
 H.routes["/api/health"] = () => ({ ok: true, service, build: "b1" });
-H.routes["/api/insights"] = () => ({ ok: true, insights: { first_day: null } });
-S.insights.clear(); // boot asked before these routes were set
+H.routes["/api/setup"] = () => ({ ok: true, state: "done", steps: [], access: [] });
 const click = (dataset) =>
   onClick({ target: { closest: (sel) => (sel === "[data-action]" ? { dataset } : null) } });
 const step = () => {
-  const html = nodes.page.innerHTML;
+  const html = region("home-fix").innerHTML;
   const at = html.indexOf('data-region="model-step"');
   return at < 0 ? "" : html.slice(at, html.indexOf("</div>", at));
 };
@@ -741,7 +791,7 @@ await H.advance(0);
 const html = nodes.page.innerHTML;
 return {
   step: step(),
-  first: html.indexOf("model-step") < html.indexOf("Try it"),
+  first: html.indexOf("home-fix") < html.indexOf("home-memory"),
   status: S.status,
 };
 """,
@@ -749,9 +799,9 @@ return {
     assert "Download the speech model" in result["step"]
     assert "Parakeet v3, 2.5 GB. It stays on this Mac" in result["step"]
     assert 'data-action="model-download"' in result["step"] and ">Download<" in result["step"]
-    assert result["first"]  # before Try it: nothing is transcribed without it
+    assert result["first"]  # above both lists: nothing is transcribed without it
     assert result["status"] == {
-        "state": "ready",
+        "state": "busy",
         "title": "Almost ready",
         "detail": "Download the speech model",
     }
@@ -808,11 +858,11 @@ return { failed, posted: H.sent("/api/model/download").length };
         "and try again." in result["failed"]
     )
     assert 'class="s err"' in result["failed"]
-    assert ">Retry<" in result["failed"]
+    assert ">Try again<" in result["failed"]
     assert result["posted"] == 1
 
 
-def test_the_step_is_ticked_once_the_model_is_ready(tmp_path: Path) -> None:
+def test_the_step_goes_once_the_model_is_ready(tmp_path: Path) -> None:
     result = run_page(
         tmp_path,
         MODEL
@@ -821,16 +871,12 @@ await refreshAll();
 await H.advance(0);
 service = { ...service, model_ready: true, model_download: { state: "done", done: 2471596080,
   total: 2471596080, percent: 100, model: "parakeet-tdt-0.6b-v3" } };
+const before = step() !== "";
 await loadHealth();
-const html = nodes.page.innerHTML;
-return { step: step(), last: html.indexOf("model-step") > html.indexOf("Try it"),
-  status: S.status.title };
+return { before, step: step(), status: S.status.title };
 """,
     )
-    assert 'class="tick done"' in result["step"]
-    assert "Parakeet v3 is on this Mac." in result["step"]
-    assert result["last"]  # back in its place under Try it, done
-    assert result["status"] == "Ready"
+    assert result == {"before": True, "step": "", "status": "Ready"}
 
 
 def test_a_better_model_is_offered_while_v2_dictates(tmp_path: Path) -> None:
@@ -856,7 +902,7 @@ return { offered, status, after: step() };
     )
     assert ">Download<" in result["offered"] and 'class="tick"' in result["offered"]
     assert result["status"] == "Ready"  # dictation works meanwhile
-    assert 'class="tick done"' in result["after"]
+    assert result["after"] == ""
 
 
 def test_an_older_service_shows_no_model_step(tmp_path: Path) -> None:
@@ -1052,6 +1098,7 @@ H.routes["/api/history"] = () => ({ ok: true, items: meetings });
 H.routes["/api/notes-model"] = () => ({ ok: true, templates: [], model: { provider: "claude-cli",
   server: "Claude Code", model: "Claude", cloud: true, destination: "Anthropic" } });
 await poll();
+S.further = 1; // unfolded
 go("meetings");
 await H.advance(0);
 await loadNotesModel({ fresh: true });
@@ -1073,6 +1120,31 @@ return { shown: privateHtml.includes("This meeting is private"),
         "onThisComputer": False,
         "shared": True,
         "named": True,
+    }
+
+
+def test_a_discarded_meeting_is_offered_only_a_write_up_on_this_computer(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + """
+const shown = (cloud, extra) => {
+  S.notesModel = cloud
+    ? { provider: "claude-cli", server: "Claude Code", model: "Claude", cloud: true,
+        destination: "Anthropic" }
+    : { provider: "local", server: "Ollama", model: "llama3.2", cloud: false };
+  const html = detailCard(meeting(1, extra));
+  return { here: html.includes('data-with="local"'), claude: html.includes('data-with="claude"'),
+    shared: html.includes("Can be shared with AI assistants") };
+};
+return { cloud: shown(true, { status: "cancelled" }), local: shown(false, { status: "cancelled" }),
+  saved: shown(true, {}) };
+""",
+    )
+    assert result == {
+        "cloud": {"here": False, "claude": False, "shared": False},
+        "local": {"here": True, "claude": False, "shared": False},
+        "saved": {"here": True, "claude": True, "shared": True},
     }
 
 
@@ -1308,9 +1380,7 @@ await H.advance(0);
 return page().match(/<b>Downloading [^<]*<\\/b><span[^>]*>[^<]*</)?.[0] || page();
 """,
     )
-    assert result == (
-        '<b>Downloading Parakeet v3</b><span class="s" aria-live="polite">1,254 of 2,509 MB, 50%<'
-    )
+    assert result == ('<b>Downloading Parakeet v3</b><span class="s">1,254 of 2,509 MB, 50%<')
 
 
 def test_a_saved_microphone_that_is_missing_reads_as_the_default_with_a_note(
@@ -1374,65 +1444,206 @@ const submitQuestion = () => onSubmit({
 const answerText = () => nodes.page.querySelector('[data-region="ask-answer"]').innerHTML;
 const goText = () => nodes.page.querySelector('[data-region="ask-go"]').innerHTML;
 const source = (ref, id, extra = {}) => ({ ref, id, created_at: new Date().toISOString(),
-  app_name: "Zoom", duration_seconds: 1800, text: `meeting ${id}`, ...extra });
+  app_name: "Zoom", duration_seconds: 1800, text: `meeting ${id}`, lines: [], ...extra });
+const said = (ref, meeting, id, start, speaker, quote) => ({ ref, meeting, id, kind: "said",
+  start, end: start + 6, time: "", speaker, quote });
+const untimed = (ref, meeting, id, kind, quote) => ({ ref, meeting, id, kind, start: null,
+  end: null, time: "", speaker: "", quote });
 H.routes["/api/notes-model"] = () => ({ ok: true, templates: [], model: { provider: "claude-cli",
   server: "Claude Code", model: "Claude", cloud: true, destination: "Anthropic" } });
 """
 
 
-def test_asking_about_meetings_shows_where_it_goes_then_cites_them(tmp_path: Path) -> None:
+CONSENT = (
+    "Excerpts from the matching meetings, with their titles and dates, are sent to "
+    "Anthropic (Claude) when you ask."
+)
+
+
+def test_asking_about_meetings_shows_where_it_goes_then_cites_the_lines(tmp_path: Path) -> None:
     result = run_page(
         tmp_path,
         MEETING
         + ASK_MEETINGS
+        + f"const consent = {json.dumps(CONSENT)};"
         + """
-const consent = "Excerpts from the matching meetings are sent to Anthropic (Claude) when you ask.";
-const sources = [source("M1", 11), source("M2", 12)];
+const first = said("L2", "M1", 11, 65, "Daniel", "We release on the third.");
+const moved = said("L5", "M2", 12, 763, "Priya", "It goes live on <Monday> the tenth.");
+const sources = [source("M1", 11, { lines: [first], rank: 1, title: "Lantern weekly" }),
+  source("M2", 12, { lines: [moved], rank: 0, audio: true }),
+  source("M3", 13, { lines: [untimed("L9", "M3", 13, "text", "Release notes are late.")],
+    rank: 2 })];
 let answer;
 H.routes["/api/meetings/ask"] = ({ body }) => body.preview
   ? { ok: true, preview: true, answer: null, sources, consent,
       model: { model: "Claude", cloud: true } }
   : new Promise((resolve) => { answer = resolve; });
-H.routes["/api/transcripts/12"] = () => ({ ok: true, item: meeting(12) });
 go("meetings");
 await H.advance(0);
 const before = answerText();
-typeQuestion("What did we decide about the launch date?");
+typeQuestion("When will we ship?");
 const asking = submitQuestion();
 await H.advance(0);
 const during = { text: answerText(), go: goText() };
-answer({ ok: true, answer: "It moved to 17 March [M2], from 3 March [M1] and [M7].", sources,
-  cited: ["M2", "M1"], consent, model: { model: "Claude", cloud: true } });
+answer({ ok: true, answer: "On the tenth [L5], not the third [L2].\\n- Legal agreed. [no source]",
+  sources, cited: ["M2", "M1"], citations: [moved, first], invented: ["L40"], supported: true,
+  consent, model: { model: "Claude", cloud: true } });
 await asking;
 const done = answerText();
-const cites = [...done.matchAll(/class="cite" data-action="open-item" data-id="(\\d+)"/g)]
-  .map((m) => m[1]);
-const after = goText();
-// A citation opens its meeting.
-await click({ action: "open-item", id: "12" });
-await H.advance(0);
-return { before, during, done, cites, go: after, page: S.page, sel: S.sel,
+// Drawn again with nothing new, the answer is left alone: a citation in focus stays so.
+nodes.page.querySelector('[data-region="ask-answer"]').innerHTML = "untouched";
+updateMeetings();
+return { before, during, done, again: answerText(), go: goText(),
   posts: H.sent("/api/meetings/ask").map((r) => r.body) };
 """,
     )
-    consent = "Excerpts from the matching meetings are sent to Anthropic (Claude) when you ask."
-    assert consent in result["before"] and "Private meetings are never searched" in result["before"]
-    assert "Asking Claude about 2 meetings" in result["during"]["text"]
-    assert consent in result["during"]["text"]
-    assert result["during"]["text"].count('data-action="open-item"') == 2
+    assert CONSENT in result["before"] and "Private meetings are never searched" in result["before"]
+    during = result["during"]["text"]
+    assert "Asking Claude about 3 meetings" in during and CONSENT in during
+    # The lines found are there while the model writes, the likeliest meeting's first.
+    assert during.index("It goes live on") < during.index("We release on the third.")
     assert "disabled" in result["during"]["go"] and "Asking" in result["during"]["go"]
-    assert result["cites"] == ["12", "11"]
-    assert "[M7]" in result["done"]  # no such meeting: not a link
-    assert "Answered by Claude from 2 meetings." in result["done"]
+    done = result["done"]
+    cites = re.findall(r'class="cite" data-action="cite-open" data-ref="(\w+)"[^>]*>([^<]*)<', done)
+    assert cites == [("L5", "12:43 Priya"), ("L2", "1:05 Daniel")]
+    # The line itself, and whose meeting, without leaving the page.
+    assert 'class="cite-pop"' in done and "It goes live on &lt;Monday&gt; the tenth." in done
+    assert "Lantern weekly" in done and "<Monday>" not in done
+    assert ">no source</span>" in done and "[no source]" not in done
+    assert "One of its references was to a line it was not given" in done
+    assert "Answered by Claude from 3 meetings." in done
+    assert "1 more meeting read, not cited" in done
+    assert result["again"] == "untouched"
     assert "disabled" not in result["go"]
     assert result["posts"] == [
-        {"question": "What did we decide about the launch date?", "preview": True},
-        {"question": "What did we decide about the launch date?"},
+        {"question": "When will we ship?", "preview": True},
+        {"question": "When will we ship?"},
     ]
-    assert result["page"] == "history" and result["sel"] == 12
     # Sentence case and no middle dots or arrows, as the design system has it.
-    for text in (result["before"], result["during"]["text"], result["done"]):
+    for text in (result["before"], during, done):
         assert "·" not in text and "→" not in text
+
+
+CITED = """
+const segments = [
+  { start: 0, end: 4, speaker: "you", text: "So when do we ship?" },
+  { start: 763, end: 766, speaker: "them", voice: "them-1", text: "It goes live on Monday" },
+  { start: 766, end: 769, speaker: "them", voice: "them-1", text: "the tenth." },
+  { start: 770, end: 775, speaker: "them", voice: "them-1", text: "Lunch is at one." },
+];
+const kept = (id, extra = {}) => ({ ...meeting(id), text: "So when do we ship? It goes live.",
+  metadata: { segments, voices: { "them-1": { name: "Priya" } } }, ...extra });
+nodes.player.readyState = 1;
+nodes.player.play = async () => { nodes.player.started = (nodes.player.started || 0) + 1; };
+nodes.player.pause = () => {};
+loadPlayer = async () => {};
+const cite = (line, item) => {
+  H.routes[`/api/transcripts/${line.id}`] = () => ({ ok: true, item });
+  S.askMtg = { question: "q", phase: "done", error: "",
+    result: { answer: "x", sources: [source("M1", line.id)], citations: [line] } };
+  return click({ action: "cite-open", ref: line.ref });
+};
+const lines = () => nodes.page.querySelector('[data-region="mt-lines"]').innerHTML;
+"""
+
+
+def test_a_citation_opens_the_meeting_at_its_line_and_plays_it(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + ASK_MEETINGS
+        + CITED
+        + """
+go("meetings");
+await H.advance(0);
+await cite({ ...said("L1", "M1", 12, 763, "Priya", "It goes live on Monday the tenth."), end: 769 },
+  kept(12, { audio_path: "x.wav" }));
+await H.advance(0);
+const played = { page: S.page, shown: S.meeting.id, at: nodes.player.currentTime,
+  playing: S.playing, started: nodes.player.started, html: lines() };
+// A time in the transcript plays from there.
+await click({ action: "play-at", start: "770" });
+const later = nodes.player.currentTime;
+// Opened from a list, it isn't marked.
+await openItem(12);
+await H.advance(0);
+return { ...played, later, after: lines() };
+""",
+    )
+    assert result["page"] == "meeting" and result["shown"] == 12
+    assert result["at"] == 763 and result["playing"] == 12 and result["started"] == 1
+    # Both segments of the line are marked, and what she said next isn't.
+    marked = re.findall(r'<mark class="at">(.*?)</mark>', result["html"])
+    assert "".join(marked) == "It goes live on Monday the tenth."
+    assert '<span data-line="3">Lunch is at one.</span>' in result["html"]
+    assert 'data-action="play-at" data-start="763"' in result["html"]
+    assert result["later"] == 770
+    assert "<mark" not in result["after"]
+
+
+def test_a_citation_without_a_recording_or_a_time_still_shows_the_line(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + ASK_MEETINGS
+        + CITED
+        + """
+go("meetings");
+await H.advance(0);
+await cite(said("L1", "M1", 12, 0, "You", "So when do we ship?"), kept(12));
+await H.advance(0);
+const silent = { html: lines(), started: nodes.player.started || 0 };
+go("meetings");
+await H.advance(0);
+// Corrected by hand: found by its words, however its lines are broken.
+await cite(untimed("L2", "M1", 13, "text", "It goes live (at last)."),
+  kept(13, { edited: true, text: "Hello.\\nIt goes\\nlive (at last). <b>" }));
+await H.advance(0);
+return { silent, text: lines(), started: nodes.player.started || 0,
+  gone: markQuote("other words", "It goes live") };
+""",
+    )
+    assert '<mark class="at">So when do we ship?</mark>' in result["silent"]["html"]
+    assert "play-at" not in result["silent"]["html"]
+    assert result["silent"]["started"] == result["started"] == 0
+    assert '<mark class="at">It goes\nlive (at last).</mark> &lt;b&gt;' in result["text"]
+    assert result["gone"] == "other words"
+
+
+def test_an_answer_with_nothing_to_check_it_against_says_so(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + ASK_MEETINGS
+        + """
+const lines = [said("L1", "M1", 11, 5, "Priya", "The permits run out in June.")];
+const found = { ok: true, sources: [source("M1", 11, { lines, rank: 0 })], loose: true,
+  model: { model: "Claude", cloud: true }, consent: "" };
+H.routes["/api/meetings/ask"] = ({ body }) => body.preview
+  ? { ...found, preview: true, answer: null }
+  : { ...found, answer: "It is on Tuesday.", cited: [], citations: [], invented: [],
+      supported: false };
+go("meetings");
+await H.advance(0);
+typeQuestion("When is it?");
+await submitQuestion();
+const unsupported = answerText();
+// No model: the lines are shown all the same, and nothing more is asked for.
+H.routes["/api/meetings/ask"] = () => ({ ...found, loose: false, preview: true, answer: null,
+  model: null, missing: "No local model is running. Start Ollama" });
+await submitQuestion();
+return { unsupported, lines: answerText(), asks: H.sent("/api/meetings/ask").length };
+""",
+    )
+    assert "It is on Tuesday." in result["unsupported"]
+    assert "This answer points to no line in your meetings" in result["unsupported"]
+    assert "These lines share few of the words you used" in result["unsupported"]
+    assert "The permits run out in June." in result["unsupported"]
+    assert "No local model is running. Start Ollama" in result["lines"]
+    assert (
+        "The permits run out in June." in result["lines"] and "Answered by" not in result["lines"]
+    )
+    assert result["asks"] == 3
 
 
 def test_asking_with_no_match_or_no_model_says_so(tmp_path: Path) -> None:
@@ -1446,8 +1657,8 @@ H.routes["/api/meetings/ask"] = () => ({ ok: false,
   error: "No local model is running. Start Ollama or LM Studio to ask about your meetings" });
 go("meetings");
 await H.advance(0);
-const idle = answerText();
-typeQuestion("launch date");
+const idle = { line: region("ask-need").innerHTML, box: region("ask-have").hidden };
+typeQuestion("launch date"); // it had one when the page was opened
 await submitQuestion();
 const missing = answerText();
 H.routes["/api/meetings/ask"] = () => ({ ok: true, no_match: true, answer: null, sources: [],
@@ -1457,7 +1668,7 @@ const none = answerText();
 return { idle, missing, none, asks: H.sent("/api/meetings/ask").length };
 """,
     )
-    assert "run Ollama or LM Studio" in result["idle"]
+    assert "Asking needs a model on this Mac" in result["idle"]["line"] and result["idle"]["box"]
     assert "No local model is running" in result["missing"] and "err" in result["missing"]
     assert "No past meeting mentions launch or date." in result["none"]
     # No match is known from the first request: nothing is asked of a model.
@@ -1486,7 +1697,249 @@ return { value: askBox().value, focused: document.activeElement === askBox(),
     assert result == {"value": "launch date", "focused": True, "unsaved": False}
 
 
-def test_ask_about_meetings_waits_for_a_meeting_and_names_preferences_on_linux(
+def test_only_page_label_names_the_settings_page() -> None:
+    # It is Preferences in a GNOME window and Settings on a Mac, so a hint, note, button or toast
+    # that names it goes through pageLabel("settings"). System Settings is the Mac's own.
+    named = []
+    for script in sorted((dashboard.WEB_ROOT / "js").glob("*.js")):
+        text = re.sub(r"(^|\s)/\*.*?\*/", "", script.read_text(encoding="utf-8"), flags=re.M | re.S)
+        text = re.sub(r"(^|\s)//.*$", "", text, flags=re.M)
+        text = text.replace("System Settings", "")
+        text = re.sub(r'(x-apple\.systempreferences:[^"]*">)Open Settings<', r"\1<", text)
+        text = re.sub(r'(href="\$\{PRIVACY\}[^>]*>)Open Settings<', r"\1<", text)
+        named += [
+            (script.name, line.strip()[:60])
+            for line in text.splitlines()
+            if re.search(r"\b(Settings|Preferences)\b", line)
+        ]
+    assert named == [
+        ("core.js", '["settings", "Settings", "gear"],'),
+        ("core.js", 'key === "settings" && !mac() ? "Preferences" : key === "live'),
+    ]
+
+
+def test_the_talk_keys_note_names_the_button_beside_it(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        """
+S.hotkey = { binding: "Alt_R", available: true, recommendation: "Fn",
+  recommendation_reason: "Fn matches Wispr Flow." };
+go("shortcuts");
+await H.advance(0);
+S.hotkey = { binding: "Alt_R", available: true, recommendation: "Fn",
+  recommendation_reason: "Fn matches Wispr Flow." };
+paintCapture();
+const button = region("talk-key").innerHTML.match(/data-action="capture">([^<]+)</)?.[1];
+const note = region("key-state").textContent;
+S.hotkey = { ...S.hotkey, available: false, recommendation_reason: "Allow Input Monitoring." };
+paintCapture();
+return { button, note, off: region("key-state").textContent };
+""",
+    )
+    assert result["button"] and result["note"] == (
+        f"Suggested: Fn. Fn matches Wispr Flow. Press {result['button']}, then the key you want "
+        "to use."
+    )
+    assert result["off"] == "Allow Input Monitoring."  # nothing can be detected then
+
+
+def test_a_meeting_leads_with_its_title_in_every_list(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + """
+const voices = { "them-1": { name: "Priya" }, "them-2": { name: null }, "mic-1": { name: "Asha" } };
+const summary = "## Summary\\n\\n- **Boats**: one more <from> January\\n- The pontoon waits";
+const items = [
+  meeting(5, { folder: "Work", metadata: { title: "Timetable <review>", voices, summary } }),
+  meeting(4, { metadata: { calendar: { title: "Weekly" } } }),
+  meeting(3, { app_name: "Zoom", metadata: { voices: { "them-1": { name: null } } } }),
+  meeting(2, { status: "failed", text: "", audio_path: "/a.wav", metadata: { title: "Board" } }),
+];
+const words = (html) => html.split("<button").slice(1).filter((row) => row.includes('class="row'))
+  .map((row) => row.match(/<span>(<span class="say">.*)<\\/span><span class="tm">/)[1]);
+S.live = { active: false };
+S.meetings = items;
+go("meetings");
+await H.advance(0);
+const past = words(region("mtg-past").innerHTML);
+return { past, history: items.map((item) => words(histRow(item, { selectable: true }))[0]) };
+""",
+    )
+    small = '</span><span class="app-n">'
+    assert result["past"] == result["history"]
+    assert result["past"] == [
+        f'<span class="say">Timetable &lt;review&gt;{small}1 min, with Priya, Asha and 1 more, '
+        'in Work, notes written</span><span class="begins">Boats: one more &lt;from&gt; January'
+        "</span>",
+        f'<span class="say">Weekly{small}1 min</span><span class="begins">meeting 4</span>',
+        f'<span class="say">Zoom call{small}1 min</span><span class="begins">meeting 3</span>',
+        f'<span class="say">Board{small}Not written, sound kept, 1 min</span>',
+    ]
+
+
+def test_a_row_shows_where_a_search_found_its_words(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + """
+const voices = {};
+["Ana", "Ben", "Cy", "Priya <P>"].forEach((name, i) => { voices[`them-${i + 1}`] = { name }; });
+const titled = { metadata: { title: "Board", voices } };
+const row = (found, extra = titled) =>
+  histRow(meeting(1, { ...extra, found }), { selectable: true })
+  .match(/<span>(<span class="say">.*)<\\/span><span class="tm">/)[1];
+const words = { where: "words", passage: ["…ask the ", "<harbour>", " office…"] };
+const said = { mode: "dictation", app_name: "Mail" };
+return {
+  words: row(words),
+  title: row({ where: "title", passage: ["", "Bo", "ard"] }),
+  name: row({ where: "name", passage: ["", "Priya", " <P>"] }),
+  notes: row({ where: "notes", passage: ["Ilse ", "writes", ""] }),
+  mine: row({ where: "mine", passage: ["ring the ", "painter", ""] }),
+  invited: row({ where: "invited", passage: ["", "Dana", " <W>"] }),
+  untitled: row(words, {}),
+  failed: row(words, { ...titled, status: "failed" }),
+  dictation: row(words, said),
+  heard: row({ where: "heard", passage: ["to ", "tie oh", ""] }, said),
+};
+""",
+    )
+    small = '</span><span class="app-n">'
+    third = '</span><span class="begins found">'
+    match = '…ask the <mark class="at">&lt;harbour&gt;</mark> office…'
+    people = "1 min, with Ana, Ben, Cy and 1 more"
+    begins = '</span><span class="begins">meeting 1</span>'
+    assert result["words"] == f'<span class="say">Board{small}{people}{third}{match}</span>'
+    assert result["title"] == (
+        f'<span class="say"><mark class="at">Bo</mark>ard{small}{people}{begins}'
+    )
+    # The one looked for is named first, not among the "1 more".
+    assert result["name"] == (
+        f'<span class="say">Board{small}1 min, with <mark class="at">Priya</mark> &lt;P&gt;, Ana, '
+        f"Ben and 1 more{begins}"
+    )
+    assert result["notes"].endswith(f'{third}Ilse <mark class="at">writes</mark></span>')
+    assert result["mine"].endswith(
+        f'{third}My notes: ring the <mark class="at">painter</mark></span>'
+    )
+    assert result["invited"].endswith(
+        f'{third}Invited: <mark class="at">Dana</mark> &lt;W&gt;</span>'
+    )
+    assert result["untitled"] == f'<span class="say">Meeting{small}1 min{third}{match}</span>'
+    assert result["failed"].endswith(f"{third}{match}</span>")
+    assert result["dictation"] == f'<span class="say">{match}{small}Mail · 1 min</span>'
+    assert result["heard"].endswith(f'{third}Heard “to <mark class="at">tie oh</mark>”</span>')
+
+
+def test_a_meetings_pane_shows_ones_own_notes(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + """
+const pane = (metadata, extra = {}) => detailCard(meeting(1, { metadata, ...extra }));
+return {
+  mine: pane({ notes: "ring <Ana>\\n- the painter" }),
+  none: pane({ notes: "  " }),
+  dictation: pane({ notes: "ring" }, { mode: "dictation" }),
+};
+""",
+    )
+    assert (
+        '<div class="sect">My notes</div><div class="summary"><p>ring &lt;Ana&gt;</p>'
+        '<ul><li>the painter</li></ul></div><div class="sect">Transcript</div>'
+    ) in result["mine"]
+    assert "My notes" not in result["none"] + result["dictation"]
+    assert "Transcript</div>" not in result["none"]
+
+
+def test_a_searched_item_opens_where_the_words_were_found(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + """
+const segments = [
+  { start: 0, end: 4, speaker: "them", text: "Good morning." },
+  { start: 1800, end: 1806, speaker: "them", text: "Ask the harbour office." },
+];
+const at = { kind: "said", start: 1800, end: 1806, speaker: "Them" };
+const items = [
+  meeting(2, { metadata: { segments } }),
+  { ...meeting(1), mode: "dictation", text: "The harbour is shut" },
+];
+const places = { 2: at, 1: { kind: "text", quote: "harbour" } };
+H.routes["/api/history"] = ({ query }) => ({
+  ok: true,
+  items: items.map((item) => (query.get("query")
+    ? { ...item, found: { where: "words", passage: ["", "harbour", ""], at: places[item.id] } }
+    : item)),
+});
+const marked = () => region("detail").innerHTML.match(/<mark class="at">[^<]*/g) || [];
+// The harness finds no marks by class: the pane's spot stands in for it.
+const seen = [];
+const spot = { focus: () => seen.push("focus"), scrollIntoView: () => seen.push("scroll") };
+const show = () => {
+  seen.length = 0;
+  showMoment({ querySelector: () => spot });
+  return [...seen];
+};
+go("history");
+await H.advance(0);
+const before = marked();
+talkiesTool("hist-query", "harbour");
+await H.advance(1000);
+const typed = { marked: marked(), moves: show(), again: show() };
+await loadHistory({ reset: true }); // a new item arrives meanwhile
+const refreshed = show();
+await click({ action: "select", id: "1" });
+const selected = { marked: marked(), moves: show() };
+talkiesTool("hist-query", "");
+await H.advance(1000);
+return { before, typed, refreshed, selected, cleared: marked(), at: S.at };
+""",
+    )
+    assert result["before"] == []
+    # The pane goes to the match, and the focus stays in the search.
+    assert result["typed"] == {
+        "marked": ['<mark class="at">Ask the harbour office.'],
+        "moves": ["scroll"],
+        "again": [],
+    }
+    assert result["refreshed"] == []  # the reader stays where they have scrolled to
+    assert result["selected"] == {"marked": ['<mark class="at">harbour'], "moves": ["scroll"]}
+    assert result["cleared"] == [] and result["at"] is None
+
+
+def test_while_a_meeting_records_it_comes_before_the_question_about_past_ones(
+    tmp_path: Path,
+) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + ASK_MEETINGS
+        + """
+const order = () => {
+  const html = nodes.page.innerHTML;
+  return ["mtg-idle", "mtg-lines", "ask-panel", "mtg-past"]
+    .filter((name) => html.includes(`data-region="${name}"`))
+    .sort((a, b) => html.indexOf(`data-region="${a}"`) - html.indexOf(`data-region="${b}"`));
+};
+go("meetings");
+await H.advance(0);
+const before = order();
+H.routes["/api/live"] = () => live("A");
+await loadLive();
+updateMeetings();
+return { before, during: order() };
+""",
+    )
+    assert result == {
+        "before": ["ask-panel", "mtg-idle", "mtg-past"],
+        "during": ["mtg-lines", "ask-panel", "mtg-past"],
+    }
+
+
+def test_ask_about_meetings_waits_for_a_meeting_and_says_what_it_needs_on_linux(
     tmp_path: Path,
 ) -> None:
     result = run_page(
@@ -1509,13 +1962,13 @@ await poll();
 go("meetings");
 await H.advance(0);
 await H.advance(0);
-const hint = nodes.page.querySelector('[data-region="ask-answer"]').innerHTML;
+const hint = region("ask-need").innerHTML;
 return { none, some: panel().hidden, text: hint };
 """,
         search="?shell=native&skin=gnome",
     )
     assert result["none"] is True and result["some"] is False
-    assert "for meeting notes in Preferences" in result["text"]
+    assert "Asking needs a model on this computer" in result["text"]
 
 
 def test_a_new_key_loads_again_what_the_old_one_was_refused(tmp_path: Path) -> None:
@@ -1624,7 +2077,8 @@ return {
   title: nodes.page.querySelector('[data-region="mtg-title"]').innerHTML.includes("Launch sync"),
   brief: ["Before this meeting", "Ana: draft the post", "Ship on Friday"]
     .every((text) => html.includes(text)),
-  past: html.includes("Launch sync, 1 min") && html.includes("Zoom call, 1 min"),
+  past: html.includes('<span class="say">Launch sync</span><span class="app-n">1 min</span>')
+    && html.includes('<span class="say">Zoom call</span><span class="app-n">1 min</span>'),
   open: html.includes('data-action="open-item" data-id="4"'),
 };
 """,
@@ -1678,19 +2132,21 @@ await click({ action: "voice-accept", voice: "them-2", name: "Ben Okafor" });
 await H.advance(0);
 return {
   button: html.includes('data-action="voice-accept" data-voice="them-2" data-name="Ben Okafor"'),
-  listed: html.includes('<datalist id="voice-names"><option value="Ben Okafor">'),
+  listed: namesFor("them-2", item.metadata).map((one) => [one.name, one.why]),
   note: html.includes("Invited: Ben Okafor."),
   sent: H.sent("/api/transcripts/7/voices").map((request) => request.body),
   pure: invitedNames({ attendees: [{ name: "Ana Lopez" }] }, {}),
+  cut: invitedNames({ attendees: [{ name: `${"a".repeat(59)}😀 Lopez` }] }, {}).invited,
 };
 """,
     )
     assert result == {
         "button": True,
-        "listed": True,
+        "listed": [["Ben Okafor", "invited"], ["Ana Lopez", "already named here"]],
         "note": True,
         "sent": [{"voice": "them-2", "name": "Ben Okafor"}],
         "pure": {"invited": ["Ana Lopez"], "byVoice": {"them": "Ana Lopez"}},
+        "cut": ["a" * 59 + "😀"],  # an emoji whole, or not at all
     }
 
 
@@ -1722,21 +2178,26 @@ await H.advance(0);
 const html = allHtml(nodes.page);
 const offer = 'data-action="voice-accept" data-voice="them-1" data-name="Meera Iyer" '
   + 'title="Introduced themselves">It’s Meera Iyer</button><small>introduced themselves</small>';
-const ranked = '<datalist id="voice-names-them-2"><option value="Rahul Mehta">'
-  + '<option value="Meera Iyer">';
+const names = (voice) => namesFor(voice, item.metadata).map((one) => one.name);
 return {
   // The suggestions kept with the meeting win over a remembered voice's.
   offer: html.includes(offer),
   dev: html.includes('data-name="Dev Shah"'),
   // No offer for a voice the meeting's suggestions have none for.
   others: ["them-2", "them-3"].some((key) => html.includes(`data-voice="${key}" data-name=`)),
-  // Each voice's likeliest names first in its field; the shared list otherwise.
-  ranked: html.includes('list="voice-names-them-2"') && html.includes(ranked),
-  shared: html.includes('data-voice="them-3" value="" placeholder="Name" list="voice-names"'),
+  // Each voice's likeliest names first in its field; those invited, as they were, otherwise.
+  ranked: names("them-2"),
+  shared: names("them-3"),
 };
 """,
     )
-    assert result == {"offer": True, "dev": False, "others": False, "ranked": True, "shared": True}
+    assert result == {
+        "offer": True,
+        "dev": False,
+        "others": False,
+        "ranked": ["Rahul Mehta", "Meera Iyer"],
+        "shared": ["Meera Iyer", "Rahul Mehta"],
+    }
 
 
 def test_the_live_speakers_card_offers_names_said_so_far(tmp_path: Path) -> None:
@@ -2016,6 +2477,22 @@ return {
     assert "stopped at" not in result["none"]
 
 
+def test_history_says_how_much_of_a_recording_is_missing(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + """
+const audio_missing = { recorded_seconds: 754.2, missing_seconds: 83.1, missing_percent: 11 };
+return {
+  short: detailCard(meeting(1, { metadata: { audio_missing } })),
+  whole: detailCard(meeting(2)),
+};
+""",
+    )
+    assert "About 1 min 23 s of this recording’s 12 min 34 s was never captured" in result["short"]
+    assert "never captured" not in result["whole"]
+
+
 def test_notes_an_assistant_adds_show_up_and_are_kept(tmp_path: Path) -> None:
     result = run_page(
         tmp_path,
@@ -2041,3 +2518,277 @@ return { shown, saved: server.notes };
     )
     assert result["shown"] == "- agenda\n\n- Assistant: pricing agreed"
     assert result["saved"] == "- agenda\n\n- Assistant: pricing agreed\n- mine"
+
+
+LEFT = """
+const place = (who, kind, extra = {}) =>
+  ({ who, kind, stopped: false, count: 1, last: "2026-12-20T09:00:00+00:00", ...extra });
+const trip = (id, who, extra = {}) => ({
+  id, who, kind: "sent", via: "", why: "write_up", what: "", words: 12, times: 1, state: "done",
+  at: "2026-12-20T09:00:00+00:00", until: "2026-12-20T09:00:00+00:00", items: [], ...extra,
+});
+let left = {
+  since: "2026-12-01T10:00:00+00:00", because: "", days: 0, never: false, left: 0, places: [],
+};
+let trips = [];
+H.routes["/api/left"] = () => ({ ok: true, ...left, trips, more: false });
+const switches = () => ({ switches: { never_send: left.never } });
+H.routes["/api/settings"] = () => ({ ok: true, settings: switches() });
+H.routes["/api/options"] = ({ body }) => {
+  left = { ...left, never: body.value };
+  return { ok: true, settings: switches() };
+};
+const text = () => nodes.page.innerHTML.replace(/<[^>]+>/g, " ").replace(/\\s+/g, " ");
+"""
+
+
+def test_what_left_says_nothing_since_when_and_what_it_cant_see(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + LEFT
+        + """
+await refreshAll();
+go("settings");
+await H.advance(0);
+const settings = text();
+go("left");
+await H.advance(0);
+return { settings, page: text(), title: headerTitle(), line: leftLine() };
+""",
+    )
+    assert "Nothing of yours has left this Mac since" in result["settings"]
+    assert "Nothing Nothing you said, wrote or recorded has left this Mac since" in (result["page"])
+    assert "2026" in result["page"] and "What left </h2>" not in result["page"]
+    assert "What an assistant does next" in result["page"]
+    assert "What you dictate into an app" in result["page"]
+    assert result["title"] == "What left this Mac"
+    assert 'data-page-link="left"' in result["line"]  # Home's
+
+
+def test_what_left_lists_each_trip_with_its_item_and_how_it_ended(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + LEFT
+        + """
+left = {
+  ...left, left: 2,
+  places: [place("Slack", "sent", { count: 2 }), place("Hugging Face", "fetched")],
+};
+const made = "2026-12-20T08:00:00+00:00";
+trips = [
+  trip(3, "Slack", { why: "send_to", what: "notes", via: "Team", state: "blocked" }),
+  trip(2, "Slack", { state: "failed", items: [{ id: 5, made, title: "<b>Weekly</b>" }] }),
+  trip(1, "Claude Code", {
+    kind: "read", via: "MCP", what: "get_transcript", items: [{ id: 6, made, gone: true }],
+  }),
+];
+go("left");
+await H.advance(0);
+const page = text();
+const html = nodes.page.innerHTML;
+trips = [trip(9, "Hugging Face", { kind: "fetched", what: "the speech model", words: 0 })];
+await click({ action: "left-who", who: "Hugging Face" });
+await H.advance(0);
+const asked = H.requests.filter((r) => r.path === "/api/left").at(-1).query;
+return { page, html, filtered: text(), asked };
+""",
+    )
+    page = result["page"]
+    assert "2 times" in page and "sent twice" in page
+    assert "Stopped by Never send anything" in page
+    assert "It went, but the answer was an error or never came" in page
+    assert "Read a transcript" in page and "An item deleted since" in page
+    assert 'data-action="open-item" data-id="5"' in result["html"]
+    assert "<b>Weekly</b>" not in result["html"] and "&lt;b&gt;Weekly" in result["html"]
+    assert "Nothing of yours was sent for these" in page
+    assert "What Talkies asked for" in result["filtered"]
+    assert "The speech model" in result["filtered"]
+    assert result["asked"] == "who=Hugging+Face"
+
+
+def test_what_left_says_so_when_what_it_was_about_couldnt_be_saved(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        LEFT
+        + """
+left = { ...left, left: 1, places: [place("Anthropic", "sent")] };
+const made = "2026-12-20T08:00:00+00:00";
+const lost = { id: 0, made, lost: true };
+const unsaved = { id: null, made, unsaved: true };
+const said = {};
+for (const [name, extra] of Object.entries({
+  rewrite: { why: "rewrite", items: [lost] },
+  chat: { why: "chat", items: [lost] },
+  recording: { why: "chat", items: [unsaved] },
+  edit: { why: "edit", state: "failed", items: [unsaved] },
+  editing: { why: "edit", state: "going", items: [unsaved] },
+})) {
+  trips = [trip(1, "Anthropic", extra)];
+  go("left");
+  await loadTrips();
+  updatePage();
+  await H.advance(0);
+  said[name] = text();
+}
+return said;
+""",
+    )
+    assert "To rewrite a dictation · 12 words" in result["rewrite"]
+    assert "The dictation itself couldn’t be saved" in result["rewrite"]
+    assert "The recording itself couldn’t be saved" in result["chat"]
+    assert "A recording that wasn’t saved, or is still going" in result["recording"]
+    assert "The edit isn’t in History" in result["edit"]
+    assert "isn’t in History" not in result["editing"] and "Under way" in result["editing"]
+
+
+def test_never_send_anything_is_one_press_and_the_page_says_so(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + LEFT
+        + """
+await refreshAll();
+go("left");
+await H.advance(0);
+const button = { dataset: { action: "option", key: "never_send" }, on: "false",
+  getAttribute() { return this.on; }, setAttribute(_name, value) { this.on = value; } };
+await onClick({ target: { closest: (sel) => (sel === "[data-action]" ? button : null) } });
+await H.advance(0);
+const sent = H.requests.filter((r) => r.path === "/api/options").map((r) => r.body);
+const on = /aria-checked="true"[^>]*data-key="never_send"/.test(nodes.page.innerHTML);
+goBack();
+await H.advance(0);
+return { sent, on, back: S.page, note: privacyNote(S.settings) };
+""",
+    )
+    assert result["sent"] == [{"key": "never_send", "value": True}] and result["on"]
+    assert result["back"] == "home"  # where it was opened from
+    assert result["note"].startswith("Never send anything is on: nothing leaves")
+
+
+def test_since_when_is_true_of_the_whole_day_it_names(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + LEFT
+        + """
+await refreshAll();
+const said = {};
+for (const [name, extra] of Object.entries({
+  began: {}, cleared: { because: "cleared" }, damaged: { because: "damaged" },
+  quarter: { because: "kept", days: 90 }, year: { because: "kept", days: 365 },
+  before: { because: "kept" },
+  sent: { because: "kept", days: 90, left: 2, places: [place("Slack", "sent", { count: 2 })] },
+})) {
+  left = { ...left, because: "", days: 0, left: 0, places: [], ...extra };
+  await loadLeft();
+  const line = leftSentence();
+  go("left");
+  await H.advance(0);
+  said[name] = { line, page: text() };
+}
+return { said, date: dateSince(left.since) };
+""",
+    )
+    said, date = result["said"], result["date"]
+    nothing = "Nothing of yours has left this Mac"
+    assert said["began"]["line"] == f"{nothing} since {date}"
+    assert "when Talkies began to keep this record" in said["began"]["page"]
+    # Something may have left that same morning: the date alone would deny it, on Home too.
+    assert said["cleared"]["line"] == f"{nothing} since you cleared the record on {date}"
+    assert f"has left this Mac since you cleared the record on {date}." in said["cleared"]["page"]
+    assert said["damaged"]["line"] == f"{nothing} since {date}, when a new record was begun"
+    assert "The record before it was damaged and set aside." in said["damaged"]["page"]
+    assert said["quarter"]["line"] == f"{nothing} in the last 90 days"
+    assert said["year"]["line"] == f"{nothing} in the last year"
+    assert said["before"]["line"] == f"{nothing} since {date}"
+    assert said["sent"]["line"] == "Words of yours have left this Mac twice in the last 90 days"
+    assert "have left this Mac in the last 90 days: sent twice." in said["sent"]["page"]
+    for name in ("cleared", "quarter", "before"):
+        assert "may have left, though nothing here says so" in said[name]["page"], name
+        assert "when Talkies began" not in said[name]["page"], name
+    assert f"Anything before {date}." in said["began"]["page"]
+
+
+def test_the_record_is_cleared_once_it_is_confirmed(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + LEFT
+        + """
+const settings = () => ({ ...switches(), options: { left_retention_days: 0 } });
+H.routes["/api/settings"] = () => ({ ok: true, settings: settings() });
+let fails = false;
+H.routes["/api/left"] = ({ method, body }) => {
+  if (method === "POST") {
+    if (fails) return { ok: false, error: "The record couldn’t be cleared: disk I/O error" };
+    left = { ...left, left: 0, places: [], because: "cleared" };
+    trips = [];
+  }
+  return { ok: true, ...left, trips, more: false };
+};
+await refreshAll();
+go("left");
+await H.advance(0);
+const empty = text();
+left = { ...left, left: 1, places: [place("Slack", "sent")] };
+trips = [trip(1, "Slack")];
+await loadTrips();
+updatePage();
+const posted = (r) => r.path === "/api/left" && r.method === "POST";
+const posts = () => H.requests.filter(posted).map((r) => r.body);
+const before = text();
+await click({ action: "left-clear" });
+const asked = text();
+await click({ action: "left-clear-cancel" });
+const cancelled = { text: text(), posts: posts() };
+await click({ action: "left-clear" });
+go("home");
+await H.advance(0);
+go("left"); // left and come back: it isn't still asking
+await H.advance(0);
+const back = text();
+await click({ action: "left-clear-confirm" });
+const unasked = posts();
+fails = true;
+await click({ action: "left-clear" });
+await click({ action: "left-clear-confirm" });
+await H.advance(0);
+const failed = text();
+fails = false;
+await click({ action: "left-clear" });
+await click({ action: "left-clear-confirm" });
+await H.advance(0);
+return { empty, before, asked, cancelled, back, unasked, failed, posts: posts(), after: text() };
+""",
+    )
+    assert "Clear the record" not in result["empty"]  # there is nothing to clear
+    assert "Keeps each line for" in result["empty"] and "Always" in result["empty"]
+    assert "Clear the record…" in result["before"] and "Cancel" not in result["before"]
+    assert "doesn’t call back anything that was sent" in result["asked"]
+    assert "except for a send still under way" in result["asked"]
+    assert result["cancelled"]["posts"] == [] and "Cancel" not in result["cancelled"]["text"]
+    assert "Clear the record?" not in result["back"] and result["unasked"] == []
+    row = "To write up notes · 12 words"
+    assert row in result["before"]
+    assert row in result["failed"] and "since you cleared" not in result["failed"]
+    assert result["posts"] == [{"action": "clear"}, {"action": "clear"}]
+    assert row not in result["after"]
+    assert "since you cleared the record on" in result["after"]
+
+
+def test_a_record_that_cant_be_opened_is_said(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        LEFT
+        + """
+left = { unreadable: "disk I/O error", never: false };
+trips = undefined;
+go("left");
+await H.advance(0);
+return text();
+""",
+    )
+    assert "The record can’t be opened" in result and "disk I/O error" in result

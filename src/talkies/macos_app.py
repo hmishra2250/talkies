@@ -23,22 +23,27 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from . import macos_window
+from . import macos_window, menu_rows
 from .companion import PRESETS
 from .config import runtime_dir, state_dir
+from .exports import file_bytes
+from .overlay import clock_text
 from .platform import python_command
 
 LOG = logging.getLogger("talkies.app")
 
 SHOW_WINDOW_NOTIFICATION = "dev.talkies.app.showWindow"
 TOGGLE_LIVE_PANEL_NOTIFICATION = "dev.talkies.app.toggleLivePanel"
+TOGGLE_PANEL_NOTIFICATION = "dev.talkies.app.togglePanel"
+LOOK_OVER_NOTIFICATION = "dev.talkies.app.lookOver"
+CHECK_FOR_UPDATES = {"command": "update_check", "source": "menu"}
 POLL_SECONDS = 0.5
 STATUS_TIMEOUT_SECONDS = 1.5
 MAX_BACKOFF_SECONDS = 60.0
@@ -90,8 +95,9 @@ def hold_hint(binding: str | None) -> str:
     return f"Hold {key} to dictate, double-tap for hands-free"
 
 
-def elapsed_label(started_at: str | None, now: datetime | None = None) -> str:
-    """``m:ss`` since an ISO timestamp from the daemon, or "" when unknown."""
+def elapsed_label(started_at: str | None, now: datetime | None = None, *, away: float = 0.0) -> str:
+    """``m:ss`` since an ISO timestamp from the daemon, less ``away`` seconds paused, or ""
+    when unknown."""
 
     if not started_at:
         return ""
@@ -100,8 +106,7 @@ def elapsed_label(started_at: str | None, now: datetime | None = None) -> str:
     except ValueError:
         return ""
     current = now or datetime.now(start.tzinfo)
-    seconds = max(0, int((current - start).total_seconds()))
-    return f"{seconds // 60}:{seconds % 60:02d}"
+    return clock_text((current - start).total_seconds() - away)
 
 
 # The shell's look, kept as data so the design system can swap values without touching logic.
@@ -114,9 +119,11 @@ MENU_BAR_SYMBOLS: dict[str, tuple[str, str]] = {
     "ready": ("talkies", "waveform"),
     "recording": ("talkies.live", "mic.fill"),
     "hands_free": ("talkies.live", "mic.fill"),
+    "paused": ("pause.circle", "waveform"),  # the microphone is off: nothing is the live colour
     "transcribing": ("talkies.work", "waveform"),
     "loading": ("talkies.work", "waveform"),
     "permission": ("exclamationmark.triangle", "waveform"),
+    "call": ("record.circle", "waveform"),  # a call is on and isn't being recorded
     "starting": ("talkies.off", "waveform"),
     "stopped": ("talkies.off", "waveform"),
 }
@@ -136,9 +143,16 @@ MENU_TEXT: dict[str, tuple[str, str]] = {
     "hands_free": ("Listening hands-free", "Listening hands-free. Press {key} to finish."),
     "note": ("Recording a voice note", "Recording a voice note…"),
     "meeting": ("Recording a meeting", "Recording a meeting…"),
+    "paused_dictation": (
+        "Dictation paused",
+        "Dictation paused. Your words are kept. Press {key} to finish.",
+    ),
+    "paused_note": ("Voice note paused", "Voice note paused. Nothing is being recorded."),
+    "paused_meeting": ("Meeting paused", "Meeting paused. Nothing is being recorded."),
     "transcribing": ("Transcribing", "Transcribing…"),
     "loading": ("Loading the speech model", "Loading the speech model…"),
     "permission": ("Talkies needs permission", "Talkies needs permission. Open the menu."),
+    "call": ("{app} call, not recorded", "{app} call, not recorded. Open the menu to record it."),
     "starting": ("Starting Talkies", "Starting Talkies…"),
     "stopped": ("Talkies isn't running", "Talkies isn't running."),
 }
@@ -149,7 +163,7 @@ WINDOW_METRICS = {
     "sidebar_width": 212,  # the page's Mac sidebar column (app.css .app), where the glass is
 }
 GLASS_OVERLAP = 32  # points of sidebar glass hidden under the page (more than its corner)
-# The live panel: the Meeting page's compact view (app.js, page "live") floating over the call.
+# The live panel: the Meeting page's compact view (web/js, page "live") floating over the call.
 LIVE_PANEL_METRICS = {
     "default_size": (360, 520),
     "min_size": (280, 320),
@@ -172,7 +186,9 @@ class MenuState:
     available: bool = False  # the daemon answers requests
     mode: str | None = None
     needs_permission: bool = False
-    elapsed: str = ""  # m:ss since the recording began, shown after the title
+    elapsed: str = ""  # m:ss recorded so far, shown after the title
+    paused: bool = False  # recording, but capturing nothing until it is resumed
+    pausable: bool = False  # it can be paused, or gone on with
 
     @property
     def icon(self) -> str:
@@ -189,7 +205,9 @@ def _state(
     title, tooltip = MENU_TEXT[text_key or kind]
     if app and (text_key or kind) in {"recording", "hands_free"}:
         title = f"{title} in {app}"
-    return MenuState(kind, title, tooltip=tooltip.format(key=key), **fields)
+    return MenuState(
+        kind, title.format(app=app), tooltip=tooltip.format(key=key, app=app), **fields
+    )
 
 
 def missing_permissions(status: dict[str, Any], microphone: str = "unknown") -> list[str]:
@@ -233,18 +251,28 @@ def menu_state(
         mode = status.get("mode") or "dictation"
         kind = "hands_free" if status.get("hands_free") else "recording"
         text = mode if mode in {"note", "meeting"} else kind
+        paused = bool(status.get("paused"))
+        if paused:
+            kind, text = "paused", f"paused_{mode}"
         return _state(
             kind,
             text,
             key=key,
             app=str(status.get("app") or status.get("app_name") or ""),
-            elapsed=elapsed_label(status.get("started_at"), now),
+            elapsed=clock_text(float(status.get("recorded") or 0.0))
+            if paused
+            else elapsed_label(status.get("started_at"), now, away=float(status.get("away") or 0)),
             recording=True,
+            paused=paused,
+            pausable=mode in {"note", "meeting"} or bool(status.get("can_pause")),
             available=True,
             mode=mode,
         )
     if missing_permissions(status, microphone):
         return _state("permission", key=key, available=True, needs_permission=True)
+    if call := status.get("call_unrecorded"):
+        # The offer on the pill hides itself; this stays for as long as the call does.
+        return _state("call", key=key, app=str(call.get("app") or "A"), available=True)
     return _state("ready", key=key, available=True)
 
 
@@ -282,7 +310,7 @@ def window_url(
     layout, such as the traffic-light insets; ``view`` is a page route such as ``shortcuts``;
     ``vibrancy`` says the window draws the sidebar material behind the page, which then leaves
     its sidebar see-through. ``token``, the dashboard's key, goes in the fragment with the page
-    (``#t=…&page=…``), which app.js reads and takes out of the address. ``compact`` is the live
+    (``#t=…&page=…``), which the page reads and takes out of the address. ``compact`` is the live
     panel's: the page alone, transparent over the panel's glass, without sidebar or toolbar.
     """
 
@@ -334,6 +362,10 @@ def mode_request(state: MenuState, mode: str) -> dict[str, str]:
     return {"command": "start", "mode": mode}
 
 
+def pause_request(state: MenuState) -> dict[str, str]:
+    return {"command": "resume" if state.paused else "pause"}
+
+
 def is_local_url(url: str | None) -> bool:
     """URLs the Talkies window may load itself; anything else opens in the default browser."""
 
@@ -364,7 +396,7 @@ def live_panel_frame_path() -> Path:
 
 
 def live_panel_url(base: str, token: str | None) -> str:
-    """The live panel's page: the Meeting page's compact view (app.js, page "live")."""
+    """The live panel's page: the Meeting page's compact view (web/js, page "live")."""
 
     return window_url(base, view="live", token=token, compact=True)
 
@@ -430,8 +462,8 @@ def daemon_command(python: str | None = None) -> list[str]:
 def daemon_environment(base: dict[str, str] | None = None) -> dict[str, str]:
     """The environment for the daemon child.
 
-    LaunchServices starts apps with a bare PATH, but recording needs ffmpeg, which is usually in
-    Homebrew's prefix.
+    LaunchServices starts apps with a bare PATH, but programs people installed for Talkies to use
+    (Claude Code, Codex, ffmpeg if they chose it) are usually in Homebrew's prefix.
     """
 
     env = dict(os.environ if base is None else base)
@@ -472,7 +504,7 @@ class DaemonSupervisor:
     """Start the daemon as a child process, restart it with backoff, and stop it on quit.
 
     A daemon that is already answering on the socket (for example one started by the legacy
-    LaunchAgent, or a recycled one) is left alone: starting a second would steal its socket.
+    LaunchAgent) is left alone: starting a second would steal its socket.
     """
 
     def __init__(
@@ -644,7 +676,7 @@ class AppCore:
 
     def poll_once(self) -> dict[str, Any]:
         response = self._request(
-            {"command": "status"}, autostart=False, timeout=STATUS_TIMEOUT_SECONDS
+            {"command": "status", "menu": True}, autostart=False, timeout=STATUS_TIMEOUT_SECONDS
         )
         # Only a daemon that refused the connection is gone; a slow one is busy, not dead.
         reachable = not response.get("unreachable")
@@ -788,10 +820,106 @@ def add_model_item(add: Callable[..., None], status: dict[str, Any]) -> None:
         add("Loading Speech Model")
     else:
         size = size_label(download.get("total") or status.get("model_size"))
-        verb = "Retry Speech Model Download" if download.get("state") == "failed" else None
+        verb = "Try the Speech Model Download Again" if download.get("state") == "failed" else None
         noun = "Better Speech Model" if status.get("model_ready") else "Speech Model"
         title = verb or (f"Download {noun} ({size})" if size else f"Download {noun}")
         add(f"{title}…", "downloadModel:")
+
+
+def header_item(state: MenuState, status: dict[str, Any], **fields: Any) -> MenuItem:
+    """The first line: how Talkies is doing, or what it records, named when that is known."""
+
+    title = state.title
+    if state.recording and (rows := status.get("menu")):
+        title = menu_rows.recording_label(title, rows.get("recording") or "", paused=state.paused)
+    return MenuItem(title, header=True, trailing=state.elapsed, **fields)
+
+
+def recording_controls(state: MenuState, status: dict[str, Any]) -> tuple[MenuItem, ...]:
+    """Stop, pause and cancel the recording under way."""
+
+    usable = state.available and not state.busy
+    verb = "Stop and Paste" if state.mode == "dictation" else "Stop and Save"
+    pause = MenuItem(
+        "Resume Recording" if state.paused else "Pause Recording",
+        "togglePause:",
+        key=str(status.get("pause_key") or ""),
+        modifiers="ctrl+cmd",
+        enabled=usable,
+    )
+    return (
+        MenuItem(verb, "primary:", enabled=usable),
+        *((pause,) if state.pausable else ()),
+        MenuItem(
+            "Cancel Recording", "cancelRecording:", key="\x1b", modifiers="none", enabled=usable
+        ),
+    )
+
+
+def said_item(row: dict[str, Any], prefix: str = "", **fields: Any) -> MenuItem:
+    """A dictation to paste again, by its first words."""
+
+    return MenuItem(
+        prefix + str(row.get("text") or ""),
+        "pasteSaid:",
+        represented=str(row.get("id")),
+        **fields,
+    )
+
+
+def agent_items(rows: dict[str, Any], letter: str) -> Iterator[MenuItem]:
+    """A row for each coding agent that waits (agents.py), the longest first: the shortcut's."""
+
+    for number, row in enumerate(rows.get("agents") or []):
+        key = {"key": letter, "modifiers": "ctrl+cmd"} if letter and not number else {}
+        yield MenuItem(str(row.get("text")), "goToAgent:", represented=str(row.get("id")), **key)
+
+
+def agents_waiting(state: MenuState, status: dict[str, Any]) -> str:
+    """The number beside the menu bar's icon; "" for none, and while Talkies doesn't answer, as
+    the last one heard may be wrong by now."""
+
+    count = len((status.get("menu") or {}).get("agents") or []) if state.available else 0
+    return str(count) if count else ""
+
+
+def number_beside_icon(item: Any, number: str) -> None:
+    """The number of agents waiting, at the right of the menu bar's icon (AppKit)."""
+
+    from AppKit import (
+        NSFont,
+        NSImageLeft,
+        NSImageOnly,
+        NSSquareStatusItemLength,
+        NSVariableStatusItemLength,
+    )
+
+    button = item.button()
+    item.setLength_(NSVariableStatusItemLength if number else NSSquareStatusItemLength)
+    size = float(NSFont.menuBarFontOfSize_(0).pointSize()) - 1
+    button.setFont_(NSFont.monospacedDigitSystemFontOfSize_weight_(size, 0.23))  # medium
+    button.setTitle_(number)
+    button.setImageHugsTitle_(True)
+    # After the title, which would lay itself over an image that is alone.
+    button.setImagePosition_(NSImageLeft if number else NSImageOnly)
+    waiting = "1 agent waits" if number == "1" else f"{number} agents wait"
+    button.setAccessibilityLabel_(f"Talkies, {waiting} for you" if number else "Talkies")
+
+
+def next_item(event: dict[str, Any], state: MenuState) -> MenuItem:
+    """The next meeting in the calendar, with Join when it has a link."""
+
+    title = menu_rows.next_label(event)
+    if not event.get("join"):
+        return MenuItem(title, enabled=False)
+    under_way = state.recording and state.mode == "meeting"  # that recording goes on
+    join = MenuItem(
+        "Join" if under_way else "Join and Record",
+        "joinNext:",
+        represented=str(event.get("event")),
+        enabled=state.available and not state.busy and (under_way or not state.recording),
+    )
+    return MenuItem(title, submenu=(join,))
 
 
 def menu_items(
@@ -819,11 +947,22 @@ def menu_items(
             fields.setdefault("enabled", True)
         items.append(MenuItem(title, action, **fields))
 
-    add(
-        state.title,
-        header=True,
-        trailing=state.elapsed,
-        tooltip=f"Last error: {last_error}" if last_error else "",
+    rows = status.get("menu") or {}  # what goes on, and the words said last (menu_rows.py)
+    said = rows.get("said") or []
+    usable = state.available and not state.busy
+    idle = usable and not state.recording
+    # As the shortcut does: during a meeting too, but not into the dictation under way.
+    pastes = usable and (idle or state.mode != "dictation")
+    controls = recording_controls(state, status) if state.recording else ()
+    named = bool(controls and rows)
+    items.append(
+        header_item(
+            state,
+            status,
+            enabled=named,
+            submenu=controls if named else (),
+            tooltip=f"Last error: {last_error}" if last_error else "",
+        )
     )
     if state.available and not state.recording and not state.busy:
         add(hold_hint(status.get("hold_key")))
@@ -834,18 +973,20 @@ def menu_items(
         status.get("model_ready") is False or status.get("model_upgrade") or downloading
     ):
         add_model_item(add, status)
+    items.extend(agent_items(rows, str(status.get("agent_key") or "")) if state.available else ())
+    if said:
+        items.append(said_item(said[0], "Last: ", key="v", modifiers="ctrl+cmd", enabled=pastes))
+    if state.available and rows.get("next"):
+        items.append(next_item(rows["next"], state))
     items.append(SEPARATOR)
-    usable = state.available and not state.busy
-    if state.recording:
-        verb = "Stop and Paste" if state.mode == "dictation" else "Stop and Save"
-        add(verb, "primary:", enabled=usable)
-        add("Cancel Recording", "cancelRecording:", key="\x1b", modifiers="none", enabled=usable)
+    if controls:
+        items.extend(() if named else controls)
     else:
         add("Start Dictation", "primary:", enabled=usable)
     note = state.recording and state.mode == "note"
     meeting = state.recording and state.mode == "meeting"
     add(
-        "Stop Voice Note" if note else "Record Voice Note",
+        "Stop Voice Note" if note else "Record a Voice Note",
         "toggleNote:",
         enabled=usable and (note or not state.recording),
     )
@@ -855,7 +996,7 @@ def menu_items(
         if meeting
         else f"Record {detected} Meeting"
         if detected
-        else "Record Meeting",
+        else "Record a Meeting",
         "toggleMeeting:",
         enabled=usable and (meeting or not state.recording),
     )
@@ -878,9 +1019,17 @@ def menu_items(
             )
         )
     items.append(SEPARATOR)
-    idle = usable and not state.recording
-    add("Paste Last Transcript", "pasteLast:", key="v", modifiers="ctrl+cmd", enabled=idle)
+    if not said:  # else it is above, by its first words
+        add("Paste Last Transcript", "pasteLast:", key="v", modifiers="ctrl+cmd", enabled=idle)
     add("Copy Last Transcript", "copyLast:", key="c", modifiers="ctrl+cmd", enabled=idle)
+    if said[1:]:
+        earlier = tuple(said_item(row, trailing=str(row.get("where") or "")) for row in said[1:])
+        items.append(MenuItem("Recent", enabled=pastes, submenu=earlier))
+    if status.get("panel_key") is not None:
+        # The panel over any app (macos_panel). None on Linux, which has none; "" without a key.
+        key = str(status["panel_key"])
+        keys = {"key": key, "modifiers": "ctrl+cmd"} if key else {}
+        add("Find What You Said…", "togglePanel:", enabled=usable, **keys)
     if status.get("editing"):
         # A model is rewriting text (a transform, Command Mode, a dictation's rewrite).
         add("Cancel Editing", "cancelRecording:", enabled=state.available)
@@ -893,6 +1042,9 @@ def menu_items(
     # works anywhere (macos.MAC_COMMAND_SHORTCUTS), as the menu's other ⌃⌘ keys do.
     add("Show Live Panel", "toggleLivePanel:", key="l", modifiers="ctrl+cmd", checked=live_panel)
     add("Shortcuts…", "openShortcuts:")
+    if "update" in status:
+        # Opens Settings at Updates. Before a check found something, it also asks GitHub.
+        add(update_label(status["update"]), "checkUpdates:")
     if "permissions" in status:
         items.append(SEPARATOR)
         granted = dict(status.get("permissions") or {})
@@ -915,6 +1067,11 @@ def menu_items(
     # not, and which pushes Open at Login's check out of the check column.
     add("Quit Talkies", "quit:", key="q")
     return items
+
+
+def update_label(update: Any) -> str:
+    state = update.get("state") if isinstance(update, dict) else ""
+    return "Update Available…" if state in {"available", "ready"} else "Check for Updates…"
 
 
 def menu_font(weight: float = MENU_FONT_WEIGHT) -> Any:
@@ -940,11 +1097,14 @@ def header_title(item: MenuItem) -> Any:
     from . import macos_fonts
 
     size = float(menu_font().pointSize())
+    # Named, a recording is a line to open: in the ink of the others that can be chosen.
+    ink = NSColor.labelColor() if item.enabled else NSColor.disabledControlTextColor()
+    quiet = NSColor.labelColor() if item.enabled else NSColor.tertiaryLabelColor()
     text = NSMutableAttributedString.alloc().initWithString_attributes_(
         item.title,
         {
             NSFontAttributeName: menu_font(MENU_HEADER_WEIGHT),
-            NSForegroundColorAttributeName: NSColor.disabledControlTextColor(),
+            NSForegroundColorAttributeName: ink,
         },
     )
     if item.trailing:
@@ -952,7 +1112,7 @@ def header_title(item: MenuItem) -> Any:
             f"  {item.trailing}",
             {
                 NSFontAttributeName: macos_fonts.ui_font(size, MENU_FONT_WEIGHT, tabular=True),
-                NSForegroundColorAttributeName: NSColor.tertiaryLabelColor(),
+                NSForegroundColorAttributeName: quiet,
             },
         )
         text.appendAttributedString_(time_text)
@@ -1001,6 +1161,11 @@ def render_menu(menu: Any, items: list[MenuItem], target: Any) -> Any:
         if spec.header:
             item.setAttributedTitle_(header_title(spec))
             header = item
+        elif spec.trailing:  # under the title, in the menu's own small type (macOS 14.4)
+            if item.respondsToSelector_("setSubtitle:"):
+                item.setSubtitle_(spec.trailing)
+            else:
+                item.setTitle_(f"{spec.title}  {spec.trailing}")
         if spec.submenu:
             submenu = NSMenu.alloc().init()
             submenu.setAutoenablesItems_(False)
@@ -1069,6 +1234,26 @@ def post_toggle_live_panel() -> None:
 
     NSDistributedNotificationCenter.defaultCenter().postNotificationName_object_userInfo_deliverImmediately_(  # noqa: E501
         TOGGLE_LIVE_PANEL_NOTIFICATION, str(runtime_dir()), None, True
+    )
+
+
+def post_toggle_panel() -> None:
+    """The same for the panel of what was said last (macos_panel), whose key the daemon hears."""
+
+    from Foundation import NSDistributedNotificationCenter
+
+    NSDistributedNotificationCenter.defaultCenter().postNotificationName_object_userInfo_deliverImmediately_(  # noqa: E501
+        TOGGLE_PANEL_NOTIFICATION, str(runtime_dir()), None, True
+    )
+
+
+def post_look_over(transcript_id: int) -> None:
+    """The same for the card on which a long dictation is looked over (macos_look)."""
+
+    from Foundation import NSDistributedNotificationCenter
+
+    NSDistributedNotificationCenter.defaultCenter().postNotificationName_object_userInfo_deliverImmediately_(  # noqa: E501
+        LOOK_OVER_NOTIFICATION, str(runtime_dir()), {"id": transcript_id}, True
     )
 
 
@@ -1195,6 +1380,7 @@ def run_app(show_window: bool = False, background: bool = False) -> int:
 def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the AppKit glue
     import objc
     from AppKit import (
+        NSAlert,
         NSAppearanceNameAqua,
         NSAppearanceNameDarkAqua,
         NSApplication,
@@ -1209,6 +1395,8 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
         NSMakeRect,
         NSMenu,
         NSMenuItem,
+        NSOpenPanel,
+        NSSavePanel,
         NSSquareStatusItemLength,
         NSStatusBar,
         NSView,
@@ -1378,10 +1566,13 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
             self.pending_view = None
             self.native_guessed = False  # the SwiftUI window was opened before the port was known
             self.icon_key = None
+            self.agents_shown = ""  # the number beside the icon
             self.header_item = None
             self.mic = "unknown"
             self.live_panel = None  # macos_live_panel, made when first shown
             self.panel_meeting = None  # the meeting the last status had (meeting_started)
+            self.panel = None  # macos_panel, made ready once Talkies answers
+            self.look = None  # macos_look, made when a long dictation is offered to look over
             return self
 
         def applicationDidFinishLaunching_(self, _note):  # noqa: N802
@@ -1409,6 +1600,20 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
                 self,
                 "toggleLivePanelNotification:",
                 TOGGLE_LIVE_PANEL_NOTIFICATION,
+                notification_object,
+                suspension_immediately,
+            )
+            NSDistributedNotificationCenter.defaultCenter().addObserver_selector_name_object_suspensionBehavior_(  # noqa: E501
+                self,
+                "togglePanelNotification:",
+                TOGGLE_PANEL_NOTIFICATION,
+                notification_object,
+                suspension_immediately,
+            )
+            NSDistributedNotificationCenter.defaultCenter().addObserver_selector_name_object_suspensionBehavior_(  # noqa: E501
+                self,
+                "lookOverNotification:",
+                LOOK_OVER_NOTIFICATION,
                 notification_object,
                 suspension_immediately,
             )
@@ -1443,7 +1648,13 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
                 if self.header_item is not None:
                     # The elapsed time keeps counting while the menu is open.
                     self.header_item.setAttributedTitle_(
-                        header_title(MenuItem(state.title, header=True, trailing=state.elapsed))
+                        header_title(
+                            header_item(
+                                state,
+                                self.core.last_good_status,
+                                enabled=self.header_item.isEnabled(),
+                            )
+                        )
                     )
                 if self.window is not None and self.window.isVisible() and self.needs_load:
                     self.loadDashboard()
@@ -1456,6 +1667,12 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
                     if moved:
                         macos_window.show(moved)
                 self.tickLivePanel(status)
+                if self.panel is not None or status.get("panel_key"):
+                    self.findPanel().refresh(*self.livePanelSource())
+                if self.look is not None and status.get("mode") in {"dictation", "command"}:
+                    self.look.make_way()
+                if self.look is not None or status.get("look"):
+                    self.lookPanel().ready(status.get("look"), *self.livePanelSource())
             except Exception:
                 LOG.exception("Menu bar refresh failed")
 
@@ -1482,6 +1699,10 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
             if key != self.icon_key:
                 self.icon_key = key
                 self.statusItem.button().setImage_(symbol(state.icon, state.fallback))
+            agents = agents_waiting(state, self.core.last_good_status)
+            if agents != self.agents_shown:
+                self.agents_shown = agents
+                number_beside_icon(self.statusItem, agents)
             tooltip = state.tooltip or state.title
             if self.core.last_error:
                 tooltip = f"{tooltip}\nLast error: {self.core.last_error}"
@@ -1523,6 +1744,9 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
         def cancelRecording_(self, _sender):  # noqa: N802
             self.core.dispatch({"command": "cancel"})
 
+        def togglePause_(self, _sender):  # noqa: N802
+            self.core.dispatch(pause_request(self.core.state()))
+
         def toggleNote_(self, _sender):  # noqa: N802
             self.core.dispatch(mode_request(self.core.state(), "note"))
 
@@ -1531,6 +1755,15 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
 
         def pasteLast_(self, _sender):  # noqa: N802
             self.core.dispatch({"command": "paste_last"})
+
+        def pasteSaid_(self, sender):  # noqa: N802
+            self.core.dispatch(menu_rows.paste_request(sender.representedObject()))
+
+        def goToAgent_(self, sender):  # noqa: N802
+            self.core.dispatch(menu_rows.agent_request(sender.representedObject()))
+
+        def joinNext_(self, sender):  # noqa: N802
+            self.core.dispatch(menu_rows.join_request(sender.representedObject()))
 
         def copyLast_(self, _sender):  # noqa: N802
             self.core.dispatch({"command": "copy_last"})
@@ -1559,6 +1792,36 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
         def toggleLivePanelNotification_(self, _note):  # noqa: N802
             self.toggleLivePanel()
 
+        def togglePanel_(self, _sender):  # noqa: N802
+            # By way of the daemon, which reads where the keyboard is before the panel has it.
+            self.core.dispatch({"command": "panel"})
+
+        def togglePanelNotification_(self, _note):  # noqa: N802
+            self.findPanel().toggle(*self.livePanelSource())
+
+        def lookOverNotification_(self, note):  # noqa: N802
+            info = note.userInfo() if note is not None else None
+            if info and info.get("id") is not None:
+                self.lookPanel().show(int(info["id"]), *self.livePanelSource())
+
+        @objc.python_method
+        def lookPanel(self):
+            if self.look is None:
+                from .macos_look import look_class
+
+                self.look = look_class().alloc().init()
+                self.look.owner = self
+            return self.look
+
+        @objc.python_method
+        def findPanel(self):
+            if self.panel is None:
+                from .macos_panel import panel_class
+
+                self.panel = panel_class().alloc().init()
+                self.panel.owner = self
+            return self.panel
+
         def openSettings_(self, _sender):  # noqa: N802
             self.showWindow("settings")
 
@@ -1566,6 +1829,10 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
             info = note.userInfo() if note is not None else None
             view = info.get("view") if info else None
             self.showWindow(str(view) if view else None)
+
+        def checkUpdates_(self, _sender):  # noqa: N802
+            self.core.dispatch(dict(CHECK_FOR_UPDATES))
+            self.showWindow("settings")
 
         def downloadModel_(self, _sender):  # noqa: N802
             self.core.dispatch({"command": "download_model"})
@@ -1634,7 +1901,13 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
                     item = sub.addItemWithTitle_action_keyEquivalent_(label, action, key)
                     if rest and rest[0]:
                         item.setKeyEquivalentModifierMask_(rest[0])
-                    if action in {"reload:", "openWindow:", "openSettings:", "openShortcuts:"}:
+                    if action in {
+                        "reload:",
+                        "openWindow:",
+                        "openSettings:",
+                        "openShortcuts:",
+                        "checkUpdates:",
+                    }:
                         item.setTarget_(self)
                 holder.setSubmenu_(sub)
                 main.addItem_(holder)
@@ -1645,6 +1918,7 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
                 "Talkies",
                 [
                     ("About Talkies", "orderFrontStandardAboutPanel:", ""),
+                    ("Check for Updates…", "checkUpdates:", ""),
                     None,
                     ("Settings…", "openSettings:", ","),
                     ("Shortcuts…", "openShortcuts:", ""),
@@ -1679,10 +1953,11 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
         # ---- the Talkies window -------------------------------------------------------------
 
         @objc.python_method
-        def showWindow(self, view=None):
+        def showWindow(self, view=None, item=None):
             # The SwiftUI window (Liquid Glass on macOS 26) when it is built; else this one.
+            # ``item``: a recording to open in it, by its number in History.
             base, guessed = native_window_base(self.core.last_good_status)
-            if macos_window.show(base, view):
+            if macos_window.show(base, view, item):
                 self.native_guessed = self.native_guessed or guessed
                 return
             if self.window is None:
@@ -1695,9 +1970,10 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
             self.window.orderFrontRegardless()
             if view and not self.needs_load and self.loaded_url not in (None, "placeholder"):
                 # Same-document navigation: the page routes on the hash.
-                self.webview.evaluateJavaScript_completionHandler_(
-                    f"window.location.hash = {('#' + view)!r};", None
-                )
+                go = f"window.location.hash = {('#' + view)!r};"
+                if item is not None:
+                    go = f"openItem({int(item)});"
+                self.webview.evaluateJavaScript_completionHandler_(go, None)
                 return
             if view:
                 self.pending_view = view
@@ -1794,6 +2070,7 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
                 )
             webview.setNavigationDelegate_(self)
             webview.setUIDelegate_(self)
+            config.userContentController().addScriptMessageHandler_name_(self, "talkiesSave")
             container.addSubview_(webview)
 
             strip = WINDOW_METRICS["drag_strip_height"]
@@ -1876,6 +2153,45 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
                 open_url(target)
             return None
 
+        def webView_runOpenPanelWithParameters_initiatedByFrame_completionHandler_(  # noqa: N802
+            self, _webview, parameters, _frame, handler
+        ):
+            """The page's file field (Transcribe a file): WebKit leaves the dialog to the app."""
+
+            panel = NSOpenPanel.openPanel()
+            panel.setAllowsMultipleSelection_(parameters.allowsMultipleSelection())
+            panel.setCanChooseDirectories_(False)
+            panel.beginSheetModalForWindow_completionHandler_(
+                self.window, lambda answer: handler(panel.URLs() if answer == 1 else None)
+            )
+
+        def userContentController_didReceiveScriptMessage_(  # noqa: N802
+            self, _controller, message
+        ):
+            """A transcript or a picture (the year's) to save as a file, where the user says."""
+
+            body = message.body()
+            name, data = str(body.get("name") or ""), file_bytes(body)
+            if not name:
+                return
+            panel = NSSavePanel.savePanel()
+            panel.setNameFieldStringValue_(name)
+            panel.setCanCreateDirectories_(True)
+
+            def answered(answer: int) -> None:
+                if answer != 1:  # NSModalResponseOK
+                    return
+                try:
+                    Path(str(panel.URL().path())).write_bytes(data)
+                except OSError as exc:
+                    LOG.warning("Couldn't save a file: %s", exc)
+                    alert = NSAlert.alloc().init()
+                    alert.setMessageText_("Couldn’t save the file")
+                    alert.setInformativeText_(exc.strerror or "")
+                    alert.beginSheetModalForWindow_completionHandler_(self.window, None)
+
+            panel.beginSheetModalForWindow_completionHandler_(self.window, answered)
+
         def webView_didFinishNavigation_(self, webview, _navigation):  # noqa: N802
             url = webview.URL()
             if url is not None and url.scheme() in {"http", "https"} and not self.vibrancy:
@@ -1899,7 +2215,7 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
         def webView_didFailProvisionalNavigation_withError_(  # noqa: N802
             self, _webview, _navigation, _error
         ):
-            # Usually the daemon restarting (or recycling); retry from the next tick.
+            # Usually the daemon restarting; retry from the next tick.
             self.loaded_url = None
             self.needs_load = True
 

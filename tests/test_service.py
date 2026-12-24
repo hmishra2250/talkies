@@ -8,10 +8,12 @@ from threading import Event
 from types import SimpleNamespace
 
 import pytest
+from mac_keyboard import eventually
 
 from talkies.audio import AudioError
 from talkies.config import Config, config_dir, load_config
 from talkies.daemon import TalkiesService
+from talkies.injector import UndoByHand
 
 
 class FakeRecorder:
@@ -21,7 +23,7 @@ class FakeRecorder:
 
     def start(self, path: Path, *, include_system_audio: bool = False) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(b"RIFF" + b"0" * 100)
+        path.write_bytes(b"RIFF" + b"0" * 32 + b"data" + b"0" * 64)  # some sound, at once
         self.path = path
         self.system_audio = include_system_audio
 
@@ -75,6 +77,9 @@ class FakeInjector:
     def capture_target(self) -> str:
         return "42"
 
+    def copy_selection(self) -> str | None:
+        return None  # nothing is selected
+
     submitted = 0
     returns = 0
     focus_moved = False
@@ -87,6 +92,7 @@ class FakeInjector:
         target_window_id: str | None = None,
         submit: bool = False,
         same_target: bool = False,
+        not_into=None,
     ) -> bool:
         self.value = text
         self.target = target_window_id
@@ -111,6 +117,7 @@ class FakeInjector:
 
 class FakeHotkeys:
     running = True
+    talk_button_reaches_apps = False
 
     def __init__(self) -> None:
         self.hold_key = "Control_R"
@@ -210,6 +217,17 @@ def test_a_meetings_notes_alone_are_copied(tmp_path: Path, monkeypatch) -> None:
     assert instance.injector.value == notes  # nothing else was copied
 
 
+def test_the_users_own_notes_of_a_meeting_can_be_copied(tmp_path: Path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    saved = {"text": "words", "audio_path": None, "note_path": None, "mode": "meeting"}
+    noted = instance.store.save(**saved, metadata={"notes": "- call Ana\n", "summary": "It went"})
+    request = {"command": "paste_transcript", "transcript_id": noted, "what": "mine"}
+    assert instance.handle(request)["ok"] is True and instance.injector.value == "- call Ana"
+    without = instance.store.save(**saved, metadata={"summary": "It went"})
+    refused = instance.handle({**request, "transcript_id": without})
+    assert refused["ok"] is False and "You took no notes" in refused["error"]
+
+
 def test_a_private_meetings_copy_stays_on_this_mac(tmp_path: Path, monkeypatch) -> None:
     # Universal Clipboard would hand the general pasteboard to the user's other devices: a
     # private meeting's notes or transcript go on it as this Mac's alone.
@@ -292,14 +310,14 @@ def test_recording_start_warms_cold_model_in_background(tmp_path: Path, monkeypa
     assert cold.loaded is True
 
 
-def test_loaded_model_recycles_only_after_idle_timeout(tmp_path: Path, monkeypatch) -> None:
+def test_loaded_model_is_released_only_after_idle_timeout(tmp_path: Path, monkeypatch) -> None:
     instance = service(tmp_path, monkeypatch)
     instance.config.transcription.model_idle_timeout_seconds = 60
     instance._last_model_activity = 100
-    assert instance.should_recycle_model(now=159.9) is False
-    assert instance.should_recycle_model(now=160) is True
+    assert instance.should_release_model(now=159.9) is False
+    assert instance.should_release_model(now=160) is True
     instance.handle({"command": "start", "mode": "dictation"})
-    assert instance.should_recycle_model(now=1000) is False
+    assert instance.should_release_model(now=1000) is False
 
 
 def test_meeting_uses_system_audio_and_writes_note(tmp_path: Path, monkeypatch) -> None:
@@ -319,7 +337,7 @@ def test_failed_transcription_reports_and_keeps_raw_audio(tmp_path: Path, monkey
     path = instance.active.path
     finished = instance.handle({"command": "stop"})
     assert finished["ok"] is False
-    assert "Raw audio was kept" in finished["error"]
+    assert "Its sound is kept" in finished["error"]
     assert path.exists()
 
 
@@ -353,7 +371,7 @@ def test_no_speech_recording_closes_listening_overlay(tmp_path: Path, monkeypatc
     assert not finished["ok"] and finished["status"] == "failed"
     assert finished["text"] == ""
     assert instance.status()["state"] == "idle"
-    assert states[-1]["detail"] == "Audio saved"
+    assert states[-1]["detail"] == "Sound kept"
     assert instance.store.get(finished["transcript_id"])["audio_path"] == str(path)
     assert path.exists()
 
@@ -380,23 +398,23 @@ def _write_wav(path: Path, seconds: float = 1.0) -> None:
         audio.writeframes(b"\0\0" * int(16000 * seconds))
 
 
-def test_model_is_not_recycled_while_a_long_recording_transcribes(
+def test_model_is_not_released_while_a_long_recording_transcribes(
     tmp_path: Path, monkeypatch
 ) -> None:
     instance = service(tmp_path, monkeypatch)
     instance.config.transcription.model_idle_timeout_seconds = 60
-    recycle_checks: list[bool] = []
+    release_checks: list[bool] = []
 
     class WatchedTranscriber(FakeTranscriber):
         def transcribe(self, path: Path):
             # The recording outlasted the idle timeout before transcription began.
-            recycle_checks.append(instance.should_recycle_model(now=10**9))
+            release_checks.append(instance.should_release_model(now=10**9))
             return super().transcribe(path)
 
     instance.transcriber = WatchedTranscriber()
     instance.handle({"command": "start", "mode": "dictation"})
     finished = instance.handle({"command": "stop"})
-    assert recycle_checks == [False]
+    assert release_checks == [False]
     assert finished["text"] == "hello\nworld"
 
 
@@ -452,7 +470,7 @@ def test_daemon_shutdown_finishes_an_active_recording(tmp_path, monkeypatch) -> 
             stopped.append(True)
             return tmp_path / "x.wav"
 
-    service = SimpleNamespace(active=object(), recorder=Recorder())
+    service = SimpleNamespace(active=object(), recorder=Recorder(), _capture_lock=threading.RLock())
     daemon = Daemon.__new__(Daemon)
     daemon.service = service
     daemon._finish_active_recording()
@@ -460,27 +478,61 @@ def test_daemon_shutdown_finishes_an_active_recording(tmp_path, monkeypatch) -> 
     assert service.active is None
 
 
-class _HungUpConnection:
-    def recv(self, _size: int) -> bytes:
-        return b'{"command": "status"}\n'
+@pytest.mark.parametrize("command", ["start", "status"])  # answered by the loop, by a thread
+def test_daemon_survives_a_client_that_hangs_up_before_the_reply(command, monkeypatch) -> None:
+    import socket
 
-    def sendall(self, _data: bytes) -> None:
-        raise BrokenPipeError(32, "Broken pipe")
-
-
-def test_daemon_survives_a_client_that_hangs_up_before_the_reply(monkeypatch) -> None:
-    from talkies import daemon as daemon_module
     from talkies.daemon import Daemon
 
-    monkeypatch.setattr(daemon_module, "peer_uid", lambda connection: os.getuid())
-    daemon = Daemon.__new__(Daemon)
-    daemon.service = SimpleNamespace(handle=lambda request: {"ok": True, "state": "idle"})
-    assert daemon._serve_connection(_HungUpConnection()) == {"ok": True, "state": "idle"}
+    replied = threading.Event()
+    reply = Daemon._reply
+
+    def noted(connection, response) -> None:
+        reply(connection, response)
+        replied.set()
+
+    monkeypatch.setattr(Daemon, "_reply", staticmethod(noted))
+    answer = {"ok": True, "state": "idle"}
+
+    def begin(_request) -> dict:
+        client.close()
+        return answer
+
+    daemon = Daemon(SimpleNamespace(begin=begin))
+    client, server = socket.socketpair()
+    with server:
+        client.sendall(json.dumps({"command": command}).encode() + b"\n")
+        assert daemon._serve_connection(server) == (answer if command == "start" else {})
+        assert replied.wait(60)  # and raised nothing
 
 
 class OneWordTranscriber(FakeTranscriber):
     def transcribe(self, _path: Path):
         return "hello", {"model": "fake"}
+
+
+@pytest.mark.parametrize(
+    ("mode", "cancelled", "read"),
+    [("dictation", False, True), ("dictation", True, False), ("note", False, False)],
+)
+def test_the_keyboard_layout_is_read_as_the_key_goes_up(
+    tmp_path: Path, monkeypatch, mode, cancelled, read
+) -> None:
+    """Long after its start, a dictation's paste would wait for a new reading: the
+    transcription hides it instead."""
+
+    from talkies import daemon, keylayout
+
+    instance = service(tmp_path, monkeypatch)
+    instance.start(mode)
+    heard = instance.transcriber.transcribe
+    seen = []
+    layout = SimpleNamespace(prepare=lambda: seen.append("read"))
+    monkeypatch.setattr(keylayout, "current", layout)
+    monkeypatch.setattr(daemon, "IS_MACOS", True)
+    instance.transcriber.transcribe = lambda *a, **k: seen.append("transcribe") or heard(*a, **k)
+    instance.stop(cancelled=cancelled)
+    assert seen[:1] == (["read"] if read else ["transcribe"])
 
 
 class RefusingInjector(FakeInjector):
@@ -605,6 +657,21 @@ def test_undo_paste_only_soon_after_and_in_the_same_app(tmp_path: Path, monkeypa
     assert instance.injector.undos == 1
 
 
+def test_an_undo_that_pressed_nothing_says_so_on_the_pill(tmp_path: Path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    states = overlay_states(monkeypatch)
+    instance.handle({"command": "start", "mode": "dictation"})
+    instance.handle({"command": "stop"})
+
+    def undo() -> None:
+        raise UndoByHand("⌘Z")
+
+    monkeypatch.setattr(instance.injector, "undo", undo)
+    refused = instance.handle({"command": "undo_paste"})
+    assert refused["ok"] is False and "Press ⌘Z yourself" in refused["error"]
+    assert states[-1] == {"kind": "error", "message": "Couldn’t undo", "detail": "Press ⌘Z"}
+
+
 def test_failed_transcription_shows_an_error_with_audio_kept(tmp_path: Path, monkeypatch) -> None:
     instance = service(tmp_path, monkeypatch)
     instance.transcriber = FailingTranscriber()
@@ -613,8 +680,8 @@ def test_failed_transcription_shows_an_error_with_audio_kept(tmp_path: Path, mon
     instance.handle({"command": "stop"})
     assert states[-1] == {
         "kind": "error",
-        "message": "Couldn’t transcribe",
-        "detail": "Audio saved",
+        "message": "Not written",
+        "detail": "Sound kept",
     }
 
 
@@ -623,7 +690,8 @@ def test_cancel_is_quiet(tmp_path: Path, monkeypatch) -> None:
     states = overlay_states(monkeypatch)
     instance.handle({"command": "start", "mode": "dictation"})
     instance.handle({"command": "cancel"})
-    assert states[-1] == {"kind": "quiet", "message": "Cancelled", "detail": "Saved in history"}
+    undo = {"action": "bring_back", "auto_hide_ms": 4000}  # the way back for a slip of the finger
+    assert states[-1] == {"kind": "quiet", "message": "Cancelled", **undo}
 
 
 def test_voice_note_records_hands_free_and_ends_saved(tmp_path: Path, monkeypatch) -> None:
@@ -706,7 +774,7 @@ def test_hotkey_start_reports_whether_the_key_is_locked(monkeypatch) -> None:
     requests: list[dict[str, object]] = []
 
     class Listener:
-        def __init__(self, callback, *, hold_key: str) -> None:
+        def __init__(self, callback, *, hold_key: str, talk_button: str) -> None:
             self.callback = callback
             self.machine = SimpleNamespace(locked=True)
 
@@ -714,7 +782,7 @@ def test_hotkey_start_reports_whether_the_key_is_locked(monkeypatch) -> None:
     monkeypatch.setattr("talkies.daemon.XInputHotkeyListener", Listener)
     monkeypatch.setenv("DISPLAY", ":0")
     monkeypatch.setenv("XDG_SESSION_TYPE", "x11")
-    fake_service = SimpleNamespace(config=Config(), handle=requests.append)
+    fake_service = SimpleNamespace(config=Config(), begin=requests.append)
     listener = Daemon(service=fake_service)._create_hotkey_listener()
     listener.callback("start")
     listener.machine.locked = False
@@ -964,8 +1032,8 @@ def test_auto_mode_records_the_call_and_saves_when_it_ends(tmp_path: Path, monke
     instance.check_meetings()  # gone: noticed
     event = instance.check_meetings()
     assert event is None or event.kind == "ended"
-    assert instance.active is None  # stopped and saved
-    assert instance.store.search(mode="meeting")
+    assert instance.active is None  # stopped, and then saved
+    assert eventually(lambda: instance.store.search(mode="meeting"))
 
 
 def test_detection_off_does_nothing(tmp_path: Path, monkeypatch) -> None:
@@ -1141,13 +1209,13 @@ def test_notes_reach_a_meeting_that_is_being_saved(tmp_path: Path, monkeypatch) 
     assert instance.handle({"command": "meeting_notes", "text": "later"})["ok"] is False
 
 
-def test_no_restart_while_a_write_up_runs(tmp_path: Path, monkeypatch) -> None:
+def test_no_release_while_a_write_up_runs(tmp_path: Path, monkeypatch) -> None:
     instance = service(tmp_path, monkeypatch)
     instance.config.transcription.model_idle_timeout_seconds = 1
     instance._last_model_activity = 0.0
-    assert instance.should_recycle_model(now=1000.0)
+    assert instance.should_release_model(now=1000.0)
     instance._writing_up.add(7)
-    assert not instance.should_recycle_model(now=1000.0)
+    assert not instance.should_release_model(now=1000.0)
 
 
 def test_an_edited_meeting_is_handed_over_as_edited(tmp_path: Path, monkeypatch) -> None:
@@ -1169,8 +1237,8 @@ def test_a_recording_the_user_started_stops_when_its_call_ends(tmp_path: Path, m
     sense.on = False
     instance.check_meetings()
     instance.check_meetings()
-    assert instance.active is None  # stopped and saved with the call
-    assert instance.store.search(mode="meeting")
+    assert instance.active is None  # stopped with the call, and then saved
+    assert eventually(lambda: instance.idle) and instance.store.search(mode="meeting")
     assert not any("Something went wrong" in str(note) for note in notes)
 
 
@@ -1211,15 +1279,14 @@ def test_auto_mode_records_once_talkies_is_free(tmp_path: Path, monkeypatch) -> 
     instance.handle({"command": "stop"})
     instance.check_meetings()
     assert instance.active and instance.active.mode == "meeting"
-    # Busy when the call ends: the stop waits for the next poll instead of being lost.
-    instance._operation_lock.acquire()
-    sense.on = False
-    instance.check_meetings()
-    instance.check_meetings()
-    assert instance.active is not None
-    instance._operation_lock.release()
-    instance.check_meetings()
-    assert instance.active is None
+    # Busy when the call ends: the recording ends with it, and is saved when it is its turn.
+    with instance._operation_lock:
+        sense.on = False
+        instance.check_meetings()
+        instance.check_meetings()
+        assert instance.active is None and not instance.idle
+    assert eventually(lambda: instance.idle)
+    assert instance.store.recent(1)[0]["mode"] == "meeting"
 
 
 def test_leaving_auto_drops_a_call_waiting_to_be_recorded(tmp_path: Path, monkeypatch) -> None:
@@ -1250,7 +1317,7 @@ def test_a_recording_detection_started_still_stops_when_the_setting_changes(
     instance.check_meetings()
     instance.check_meetings()
     assert instance.active is None  # started without the user, so stopped without them too
-    assert instance.store.search(mode="meeting")
+    assert eventually(lambda: instance.store.search(mode="meeting"))
 
 
 def test_a_private_meeting_is_never_handed_to_an_assistant(tmp_path: Path, monkeypatch) -> None:
@@ -1421,10 +1488,10 @@ def test_snippets_expand_in_dictation_but_not_meetings(tmp_path: Path, monkeypat
 
 def test_speakers_are_muted_for_dictation_but_not_meetings(tmp_path: Path, monkeypatch) -> None:
     instance = service(tmp_path, monkeypatch)
-    assert instance.config.behavior.mute_while_dictating is False  # off unless chosen
-    instance.config.behavior.mute_while_dictating = True
+    assert instance.config.behavior.other_sound == "leave"  # nothing unless chosen
+    instance.config.behavior.other_sound = "mute"
     calls: list[str] = []
-    instance.speakers.mute = lambda: calls.append("mute")
+    instance.speakers.hush = calls.append
     instance.speakers.restore = lambda: calls.append("restore")
     instance.handle({"command": "start", "mode": "dictation"})
     assert calls == ["mute"]
@@ -1433,17 +1500,17 @@ def test_speakers_are_muted_for_dictation_but_not_meetings(tmp_path: Path, monke
     instance.handle({"command": "start", "mode": "meeting"})
     instance.handle({"command": "stop"})
     assert calls == ["mute", "restore", "restore"]
-    instance.config.behavior.mute_while_dictating = False
+    instance.config.behavior.other_sound = "leave"
     instance.handle({"command": "start", "mode": "note"})
     assert calls.count("mute") == 1
 
 
 def test_cues_frame_the_mute_and_skip_meetings(tmp_path: Path, monkeypatch) -> None:
     instance = service(tmp_path, monkeypatch)
-    instance.config.behavior.mute_while_dictating = True
+    instance.config.behavior.other_sound = "mute"
     calls: list[str] = []
     instance.speakers.play = lambda cue: calls.append(cue)
-    instance.speakers.mute = lambda: calls.append("mute")
+    instance.speakers.hush = calls.append
     instance.speakers.restore = lambda: calls.append("restore")
     instance.config.behavior.sound_cues = True
     instance.handle({"command": "start", "mode": "dictation"})
@@ -1469,6 +1536,25 @@ def test_switches_apply_now_and_are_saved(tmp_path: Path, monkeypatch) -> None:
     assert saved.remove_fillers is False and saved.sound_cues is True
     assert not instance.handle({"command": "set_option", "key": "hold_key", "value": True})["ok"]
     assert not instance.handle({"command": "set_option", "key": "paste", "value": "yes"})["ok"]
+
+
+def test_other_sound_is_chosen_in_settings_and_put_back_when_it_changes(
+    tmp_path: Path, monkeypatch
+) -> None:
+    instance = service(tmp_path, monkeypatch)
+    calls: list[str] = []
+    instance.speakers.hush = calls.append
+    instance.speakers.restore = lambda: calls.append("restore")
+    for value in ("pause", "lower"):
+        assert instance.handle({"command": "set_option", "key": "other_sound", "value": value})[
+            "ok"
+        ]
+        assert load_config(config_dir() / "config.toml").behavior.other_sound == value
+        instance.handle({"command": "start", "mode": "dictation"})
+        instance.handle({"command": "cancel"})
+    assert calls[:2] == ["restore", "pause"] and "lower" in calls and calls[-1] == "restore"
+    wrong = instance.handle({"command": "set_option", "key": "other_sound", "value": "louder"})
+    assert not wrong["ok"] and "leave, lower, mute, pause" in wrong["error"]
 
 
 def _write_mono(path: Path, seconds: float, amplitude: int) -> None:
@@ -1526,6 +1612,7 @@ def test_a_dictation_stops_at_its_limit_after_a_countdown(tmp_path: Path, monkey
     assert active.warning == "Stopping in 20 s"
     instance.check_recording(now=begun + 120)
     assert instance.active is None
+    assert eventually(lambda: instance.idle)
     assert instance.injector.value == "hello\nworld"  # transcribed and pasted, not lost
     # Notes have no limit, and 0 turns it off.
     instance.handle({"command": "start", "mode": "note"})
@@ -1569,6 +1656,44 @@ def test_dictation_style_follows_the_app(tmp_path: Path, monkeypatch) -> None:
     # Notes aren't typed into an app, so they keep what was said.
     instance.handle({"command": "start", "mode": "note"})
     assert instance.handle({"command": "stop"})["text"] == said
+
+
+def test_an_app_can_have_a_style_of_its_own(tmp_path: Path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    said = "Sounds good. See you at 3."
+    instance.transcriber.transcribe = lambda _path: (said, {"model": "fake"})
+    app = {"name": "Slack"}
+    monkeypatch.setattr("talkies.daemon.window_app_name", lambda _window: app["name"])
+
+    def dictated() -> str:
+        instance.handle({"command": "start", "mode": "dictation"})
+        return instance.handle({"command": "stop"})["text"]
+
+    def give(name: str, style: str | None) -> dict:
+        return instance.handle({"command": "set_app_style", "app": name, "style": style})
+
+    kinds = dict(instance.config.styles)
+    assert give("slack", "formal")["ok"]
+    assert dictated() == said
+    assert give("Slack", "lowercase")["styles"] == {**kinds, "Slack": "lowercase"}  # one, not two
+    assert dictated() == "sounds good. see you at 3"
+    # VS Code's window on Linux has the name of a kind: the kind keeps its style.
+    assert give("code", "lowercase")["styles"] == {
+        **kinds,
+        "Slack": "lowercase",
+        "Code": "lowercase",
+    }
+    app["name"] = "code"
+    assert dictated() == "sounds good. see you at 3"
+    app["name"] = "Terminal"
+    assert dictated() == said
+    assert load_config(config_dir() / "config.toml").styles == instance.config.styles
+    assert give("code", None)["ok"] and give("SLACK", None)["ok"]
+    app["name"] = "Slack"
+    assert dictated() == "Sounds good. See you at 3"  # like other messages again
+    assert load_config(config_dir() / "config.toml").styles == kinds
+    for name, style in (("", "formal"), ("x" * 101, "formal"), ("Slack", "shouty")):
+        assert not give(name, style)["ok"]
 
 
 def test_vocabulary_spells_words_in_every_mode(tmp_path: Path, monkeypatch) -> None:
@@ -1665,7 +1790,7 @@ def test_compare_with_another_model_then_use_it(tmp_path: Path, monkeypatch) -> 
 def test_command_mode_rewrites_the_selection_with_a_local_model(
     tmp_path: Path, monkeypatch
 ) -> None:
-    from talkies.writeup import LocalModel
+    from talkies.writeup import LocalModel, command_prompt
 
     instance = service(tmp_path, monkeypatch)
     instance.injector.copy_selection = lambda: "hey can u send the doc"
@@ -1687,7 +1812,7 @@ def test_command_mode_rewrites_the_selection_with_a_local_model(
     assert done["ok"] and done["instruction"] == "Make this more formal."
     assert done["text"] == "Could you please send the document?"  # the fence is dropped
     assert instance.injector.value == "Could you please send the document?"  # pasted over it
-    assert asked[0][2] == "Instruction: Make this more formal.\n\nText:\nhey can u send the doc"
+    assert asked[0][2] == command_prompt("Make this more formal.", "hey can u send the doc")
     assert not recording.exists()  # the spoken instruction is not kept
     row = instance.store.get(done["transcript_id"])
     assert row["mode"] == "command" and row["status"] == "pasted"
@@ -1695,7 +1820,7 @@ def test_command_mode_rewrites_the_selection_with_a_local_model(
     assert metadata["instruction"] == "Make this more formal." and metadata["selection_chars"] == 22
 
 
-def _command_model(monkeypatch) -> list[str]:
+def _command_model(monkeypatch, answer: str) -> list[str]:
     from talkies.writeup import LocalModel
 
     asked: list[str] = []
@@ -1704,7 +1829,7 @@ def _command_model(monkeypatch) -> list[str]:
         lambda *_a: LocalModel("Ollama", "http://127.0.0.1:11434/v1", "qwen3"),
     )
     monkeypatch.setattr(
-        "talkies.daemon.chat", lambda _local, _system, prompt, **_k: asked.append(prompt) or "UP"
+        "talkies.daemon.chat", lambda _local, _system, prompt, **_k: asked.append(prompt) or answer
     )
     return asked
 
@@ -1717,7 +1842,7 @@ def test_command_mode_refuses_a_selection_longer_than_the_model_is_given(
     instance = service(tmp_path, monkeypatch)
     instance.injector.copy_selection = lambda: "a" * COMMAND_SELECTION_CHARS + "the tail"
     instance.transcriber.transcribe = lambda _path: ("Make this uppercase.", {})
-    asked = _command_model(monkeypatch)
+    asked = _command_model(monkeypatch, "A" * COMMAND_SELECTION_CHARS)
     instance.handle({"command": "start", "mode": "command"})
     done = instance.handle({"command": "stop"})
     # Cutting the selection would let the reply replace the tail the model never saw.
@@ -1729,7 +1854,7 @@ def test_command_mode_refuses_a_selection_longer_than_the_model_is_given(
     instance.injector.copy_selection = lambda: "a" * COMMAND_SELECTION_CHARS
     instance.handle({"command": "start", "mode": "command"})
     assert instance.handle({"command": "stop"})["ok"]
-    assert asked[0].endswith("a" * COMMAND_SELECTION_CHARS)
+    assert "a" * COMMAND_SELECTION_CHARS in asked[0]
 
 
 def test_command_mode_does_not_paste_into_an_app_that_came_to_the_front(
@@ -1741,13 +1866,13 @@ def test_command_mode_does_not_paste_into_an_app_that_came_to_the_front(
     instance.injector = RefusingInjector(FocusChanged(FOCUS_CHANGED))
     instance.injector.copy_selection = lambda: "hey can u send the doc"
     instance.transcriber.transcribe = lambda _path: ("Make this more formal.", {})
-    _command_model(monkeypatch)
+    _command_model(monkeypatch, "Could you send the document?")
     instance.handle({"command": "start", "mode": "command"})
     done = instance.handle({"command": "stop"})
     assert done["ok"] is False and "clipboard" in done["error"]
-    assert done["status"] == "saved" and done["text"] == "UP"
+    assert done["status"] == "saved" and done["text"] == "Could you send the document?"
     row = instance.store.get(done["transcript_id"])  # the result is kept in History
-    assert row["text"] == "UP" and row["status"] == "saved"
+    assert row["text"] == "Could you send the document?" and row["status"] == "saved"
 
     # The real paste asks the injector to keep to the app the command started in.
     instance = service(tmp_path, monkeypatch)
@@ -2101,7 +2226,7 @@ def test_someone_in_the_room_is_told_apart_once_the_users_voice_is_known(
     ]
 
 
-def test_no_idle_recycle_while_voices_are_told_apart_and_stale_runs_recover(
+def test_no_idle_release_while_voices_are_told_apart_and_stale_runs_recover(
     tmp_path, monkeypatch
 ) -> None:
     monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
@@ -2110,16 +2235,16 @@ def test_no_idle_recycle_while_voices_are_told_apart_and_stale_runs_recover(
     instance._last_model_activity = 0.0
     release = threading.Event()
     monkeypatch.setattr(instance, "_separate_voices", lambda _tid, _path: release.wait(5))
-    assert instance.should_recycle_model(now=10_000.0)
+    assert instance.should_release_model(now=10_000.0)
     instance._separate_voices_later(1, tmp_path / "a.wav", delete_audio=False)
-    assert not instance.should_recycle_model(now=10_000.0)  # "Tell Apart Again" is running
+    assert not instance.should_release_model(now=10_000.0)  # "Tell Apart Again" is running
     assert instance.status()["separating"] == [1]  # so an update doesn't quit Talkies now
     release.set()
     for _ in range(100):
-        if instance.should_recycle_model(now=10_000.0):
+        if instance.should_release_model(now=10_000.0):
             break
         time.sleep(0.01)
-    assert instance.should_recycle_model(now=10_000.0)
+    assert instance.should_release_model(now=10_000.0)
 
     # A run cut short by a quit: failed, so it can be told apart again. Audio the meeting kept
     # stays, even with meeting audio no longer kept; audio kept only for the voices goes.
@@ -2846,7 +2971,9 @@ def test_the_mac_note_key_reaches_the_daemon_as_a_note(monkeypatch) -> None:
     made: dict[str, object] = {}
 
     class Listener:
-        def __init__(self, callback, *, hold_key: str, note_key: str | None) -> None:
+        def __init__(
+            self, callback, *, hold_key: str, note_key: str | None, talk_button: str
+        ) -> None:
             self.callback = callback
             made["note_key"] = note_key
             self.machine = SimpleNamespace(locked=True)
@@ -2855,7 +2982,7 @@ def test_the_mac_note_key_reaches_the_daemon_as_a_note(monkeypatch) -> None:
     monkeypatch.setattr(macos, "MacHotkeyListener", Listener)
     monkeypatch.setattr(macos, "permissions", lambda prompt=False: {"accessibility": True})
     config = Config()
-    fake_service = SimpleNamespace(config=config, handle=requests.append)
+    fake_service = SimpleNamespace(config=config, begin=requests.append)
     listener = Daemon(service=fake_service)._create_hotkey_listener()
     assert made["note_key"] == "n"
     listener.callback("record_note")
@@ -2935,8 +3062,7 @@ def test_the_socket_refuses_another_user(monkeypatch) -> None:
     handled: list[object] = []
     sent: list[bytes] = []
     monkeypatch.setattr(daemon_module, "peer_uid", lambda connection: os.getuid() + 1)
-    daemon = Daemon.__new__(Daemon)
-    daemon.service = SimpleNamespace(handle=handled.append)
+    daemon = Daemon(SimpleNamespace(begin=handled.append))
     connection = SimpleNamespace(
         recv=lambda size: b'{"command": "paste_last"}\n', sendall=sent.append
     )
@@ -3124,6 +3250,31 @@ def test_making_a_meeting_private_cancels_a_send_under_way(tmp_path: Path, monke
     _wait_written(instance)
     assert seen == [True]
     assert "summary" not in json.loads(instance.store.get(meeting_id)["metadata_json"])
+
+
+@pytest.mark.parametrize("when", ["on_start", "while_sending"])
+def test_notes_no_longer_in_the_cloud_stops_a_write_up_there(
+    tmp_path: Path, monkeypatch, when: str
+) -> None:
+    states: list[dict[str, object]] = []
+    monkeypatch.setattr("talkies.daemon.publish", states.append)
+    instance = _live_meeting(tmp_path, monkeypatch)
+    meeting_id = instance.handle({"command": "stop"})["transcript_id"]
+    seen: list[tuple[bool, bool]] = []
+
+    def stay_here() -> None:
+        change = {"command": "set_option", "key": "notes_provider", "value": "local"}
+        seen.append((instance.handle(change)["ok"], provider.cancelled))
+
+    provider = FakeCloudProvider(**{when: stay_here})
+    monkeypatch.setattr("talkies.daemon.cli_provider", lambda *_a, **_k: provider)
+    instance.config.behavior.notes_provider = "claude-cli"
+    assert instance.handle({"command": "write_up"})["ok"]
+    _wait_written(instance)
+    assert seen == [(True, when == "while_sending")]  # stopped by the time it is answered
+    assert when == "while_sending" or provider.prompts == []
+    assert "summary" not in json.loads(instance.store.get(meeting_id)["metadata_json"])
+    assert states[-1]["kind"] == "error" and "turned off for meeting notes" in str(states[-1])
 
 
 def test_a_long_meeting_fits_a_cloud_window_in_one_go(tmp_path: Path, monkeypatch) -> None:
@@ -3547,43 +3698,75 @@ def test_a_failure_after_the_voices_are_found_says_so(tmp_path, monkeypatch) -> 
 # ---- capture integrity ---------------------------------------------------------------------------
 
 
-class SlowTranscriber(FakeTranscriber):
-    def transcribe(self, _path: Path):
-        time.sleep(0.3)
-        return super().transcribe(_path)
-
-
 @pytest.mark.parametrize("mode", ["dictation", "meeting"])
 def test_speaking_time_is_the_recording_not_the_transcription(
     tmp_path: Path, monkeypatch, mode
 ) -> None:
     from datetime import timedelta
 
+    asked: list[float] = []
+
+    class Slow(FakeTranscriber):
+        def transcribe(self, path: Path):
+            asked.append(time.monotonic())
+            time.sleep(0.3)
+            return super().transcribe(path)
+
     instance = service(tmp_path, monkeypatch)
-    instance.transcriber = SlowTranscriber()
+    instance.transcriber = Slow()
+    began = time.monotonic()
     instance.handle({"command": "start", "mode": mode})
     instance.active.started_at -= timedelta(seconds=1)  # a one-second recording
     finished = instance.handle({"command": "stop"})
     seconds = instance.store.get(finished["transcript_id"])["duration_seconds"]
-    assert 1.0 <= seconds < 1.2  # not 1.3 s: the 300 ms of transcription is no speaking time
+    # Over before the model was asked, however long a busy computer took to get there: the 300 ms
+    # of transcription is no speaking time.
+    assert 1.0 <= seconds <= 1.0 + asked[0] - began + 0.05
 
 
 def test_a_failed_transcription_stores_the_recording_length(tmp_path: Path, monkeypatch) -> None:
     from datetime import timedelta
 
+    asked: list[float] = []
+
     class SlowFailing(FakeTranscriber):
         def transcribe(self, _path: Path):
+            asked.append(time.monotonic())
             time.sleep(0.3)
             raise RuntimeError("model failed")
 
     instance = service(tmp_path, monkeypatch)
     instance.transcriber = SlowFailing()
+    began = time.monotonic()
     instance.handle({"command": "start", "mode": "note"})
     instance.active.started_at -= timedelta(seconds=1)
     with pytest.raises(RuntimeError):
         instance.stop()
     [failed] = instance.store.search(status="failed")
-    assert 1.0 <= failed["duration_seconds"] < 1.2
+    assert 1.0 <= failed["duration_seconds"] <= 1.0 + asked[0] - began + 0.05
+
+
+@pytest.mark.parametrize("mode", ["meeting", "note"])
+def test_a_no_to_the_microphone_question_is_said_while_it_records(
+    tmp_path: Path, monkeypatch, mode: str
+) -> None:
+    instance = service(tmp_path, monkeypatch)
+    notes: list[tuple[str, str]] = []
+    monkeypatch.setattr("talkies.daemon.publish", lambda _event: None)
+    monkeypatch.setattr(
+        "talkies.daemon.notify", lambda title, body="", **_k: notes.append((title, body))
+    )
+    instance.recorder.endings = []
+    instance.handle({"command": "start", "mode": mode})
+    begun = instance.active.started_at.timestamp()
+    instance.recorder.refusal = "Not allowed. Turn it on in Settings."
+    instance.recorder.endings.append({"input": "microphone", "at": None, "error": "refused"})
+    instance.check_recording(now=begun + 2.0)
+    instance.check_recording(now=begun + 3.0)
+    said = [body for title, body in notes if title == "Talkies can’t use the microphone"]
+    going_on = " The call is still being recorded." if mode == "meeting" else ""
+    assert said == ["Not allowed. Turn it on in Settings." + going_on]
+    assert not [title for title, _ in notes if title == "Your microphone stopped"]
 
 
 def test_a_meeting_says_when_the_microphone_stopped(tmp_path: Path, monkeypatch) -> None:
@@ -3709,7 +3892,7 @@ def test_failure_after_capture_registers_one_retryable_meeting(tmp_path, monkeyp
         )
     response = instance.handle({"command": "stop"})
     assert not response["ok"]
-    assert instance.active is None and instance._finishing is None
+    assert instance.active is None and instance._finishing == []
     (row,) = instance.store.search()
     assert row["status"] == "failed" and Path(row["audio_path"]) == path
     assert path.exists() and row["duration_seconds"] == 3
@@ -3888,10 +4071,25 @@ def test_zoom_meet_limits_automatic_recording_to_selected_apps(
         instance.check_meetings()
         instance.check_meetings()
         assert instance.active is None
-        assert instance.store.search(mode="meeting")
+        assert eventually(lambda: instance.store.search(mode="meeting"))
     else:
         assert instance.active is None
         assert states[-1]["action"] == "record_meeting"
+
+
+def test_auto_offers_a_facetime_call_and_records_the_others(tmp_path: Path, monkeypatch) -> None:
+    from talkies.meetings import MeetingSignal
+
+    states = []
+    monkeypatch.setattr("talkies.daemon.publish", states.append)
+    instance, sense = _detecting(tmp_path, monkeypatch, "auto")
+    sense.signal = MeetingSignal("FaceTime", "com.apple.avconferenced", 780)
+    instance.check_meetings()
+    assert instance.active is None  # a call from family is not recorded unasked
+    assert states[-1]["message"] == "FaceTime call"
+    assert states[-1]["action"] == "record_meeting"
+    instance.start("meeting")
+    assert instance.active.mode == "meeting"  # asked for: recorded like any other
 
 
 def test_switching_to_zoom_meet_drops_a_pending_unrelated_call(tmp_path, monkeypatch):

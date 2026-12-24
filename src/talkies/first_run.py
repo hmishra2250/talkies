@@ -1,0 +1,315 @@
+"""Setting Talkies up: what is ready, what is missing, and how far the user got.
+
+The window's first run (web/js/setup.js) shows a list of steps that can be done in any order and
+left half done. What can be looked up is never written down: whether the speech model is here,
+what the desktop allows, whether the talk key is being heard. Only what can't be is kept, in
+setup.json beside the history: which steps the user went through, and that setup is over.
+
+Two things here change how Talkies behaves outside that page. A permission given after Talkies
+started brings the talk key back by itself (``TalkKeyRecovery``), where before it took a restart;
+and while the page's talk key step is open, the key only lights its keycap, so trying it records
+nothing and pastes nothing.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import threading
+import time
+from collections.abc import Callable
+from typing import Any
+
+from . import wayland
+from .config import state_dir, write_private_file
+from .mic_meter import MicMeter, open_microphone, what_failed
+from .platform import IS_MACOS
+
+LOG = logging.getLogger(__name__)
+
+# Steps the user goes through that nothing else records: they chose or heard the microphone,
+# pressed the talk key, chose what to keep, dictated into the page, dictated into another app,
+# timed their typing; and the tip Home gives once, after the tenth dictation (home.js).
+STEPS = ("microphone", "key", "keep", "try", "elsewhere", "pace", "tip")
+STATES = ("started", "done")
+# The page asks several times a second while a step needs it; this long after the last ask, the
+# talk key records again.
+WATCHED_SECONDS = 1.5
+RECOVERY_SECONDS = 3.0
+
+
+class Progress:
+    """setup.json: {"state": "" | "started" | "done", "steps": [...]}, the owner's alone."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+
+    @property
+    def path(self) -> Any:
+        return state_dir() / "setup.json"
+
+    def read(self) -> dict[str, Any]:
+        try:
+            saved = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            saved = {}
+        if not isinstance(saved, dict):
+            saved = {}
+        steps = saved.get("steps") if isinstance(saved.get("steps"), list) else []
+        state = saved.get("state")
+        return {
+            "state": state if state in STATES else "",
+            "steps": [step for step in STEPS if step in steps],
+        }
+
+    def mark(self, *, step: str | None = None, state: str | None = None) -> dict[str, Any]:
+        if step is not None and step not in STEPS:
+            raise ValueError(f"Not a setup step: {step}")
+        if state is not None and state not in STATES:
+            raise ValueError(f"Setup is {' or '.join(STATES)}")
+        with self._lock:
+            before = self.read()
+            after = {
+                "state": state or before["state"],
+                "steps": [s for s in STEPS if s in before["steps"] or s == step],
+            }
+            if after != before:
+                write_private_file(self.path, json.dumps(after) + "\n")
+        return after
+
+
+class TalkKeyRecovery:
+    """Starts listening for the talk key again once what stopped it has changed.
+
+    macOS refuses the key listener until Input Monitoring is allowed, and gives it a lesser one
+    (Space reaches the app too) until Accessibility is; a Wayland session has no keyboards to
+    read until the user is in the ``input`` group. Each used to need a restart. Tried once for
+    each change, not again and again: with everything allowed and still no key, only a restart
+    helps, and ``needs_restart`` says so.
+    """
+
+    def __init__(self, access: Callable[[], tuple[bool, ...]] | None = None) -> None:
+        self._access = access or access_now
+        self._tried: tuple[bool, ...] | None = None
+        self._checked = float("-inf")
+        self._deaf = False
+        self.needs_restart = False
+
+    def check(self, service: Any, now: float | None = None) -> bool:
+        """Look again if it is time to; True when the listener was started afresh."""
+
+        current = time.monotonic() if now is None else now
+        if current - self._checked < RECOVERY_SECONDS:
+            return False
+        self._checked = current
+        listen_again = getattr(service, "listen_again", None)
+        if listen_again is None or not service.config.behavior.hold_hotkey or service.active:
+            return False
+        if hasattr(service.hotkeys, "tap_state"):
+            # This listener takes up what is allowed by itself, within a look. If it is deaf at two
+            # in a row with everything allowed, only a new process may hear.
+            deaf = service.hotkeys.tap_state == "off" and all(self._access())
+            self.needs_restart, self._deaf = deaf and self._deaf, deaf
+            return False
+        if talk_key_works(service.hotkeys):
+            self._tried, self.needs_restart = None, False
+            return False
+        access = self._access()
+        if not any(access):
+            self._tried, self.needs_restart = access, False
+            return False
+        if self._tried is None:
+            # The first look: the listener was started with this access a moment ago.
+            self._tried = access
+            self.needs_restart = all(access)
+            return False
+        if access == self._tried:
+            self.needs_restart = all(access)
+            return False
+        LOG.info("What Talkies may do changed: listening for the talk key again")
+        self._tried = access
+        listen_again()
+        return True
+
+
+def talk_key_works(listener: Any) -> bool:
+    """The talk key is heard, and kept from the app in front (macOS's lesser listener isn't)."""
+
+    return bool(listener and listener.running and not getattr(listener, "tap_listen_only", False))
+
+
+def access_now() -> tuple[bool, ...]:
+    """What the talk key depends on here, each as it is now; () where it depends on nothing."""
+
+    if IS_MACOS:
+        from .macos import permissions
+
+        return tuple(permissions().values())
+    if wayland.is_wayland():
+        from .evdev_keys import readable_keyboards
+
+        return (bool(readable_keyboards()),)
+    return ()
+
+
+MAC_ACCESS = ("input_monitoring", "accessibility", "microphone")
+
+
+def mac_row(key: str, now: dict[str, str]) -> dict[str, str]:
+    """One permission of ``permission_state`` as the page lists it. An unknown microphone is
+    shown as one macOS will ask about: only a refusal is worth sending anyone to Settings for."""
+
+    state = now[key]
+    if state == "limited":  # for some apps only: ``detail`` says how to allow them all
+        return {"key": key, "state": "limited", "detail": now["detail"]}
+    if key == "microphone" and state in {"undetermined", "unknown"}:
+        return {"key": key, "state": "unasked"}
+    return {"key": key, "state": "allowed" if state == "granted" else "needed"}
+
+
+class FirstRun:
+    """What the setup page asks the service for."""
+
+    def __init__(self, service: Any) -> None:
+        self._service = service
+        self.progress = Progress()
+        self.recovery = TalkKeyRecovery()
+        self.meter = MicMeter(lambda device: open_microphone(device, service.config.audio))
+        self._trying_until = float("-inf")
+        self._asking_portal = threading.Lock()
+
+    # --- what the page shows ---------------------------------------------------------------
+
+    def status(self) -> dict[str, Any]:
+        """Everything the steps show that /api/health doesn't, looked up afresh."""
+
+        service = self._service
+        progress = self.progress.read()
+        if progress["state"] == "started" and service.model_ready() and not service.active:
+            service.warm_model_in_background()  # so the first dictation doesn't wait for it
+        return {
+            "ok": True,
+            **progress,
+            "platform": "macos" if IS_MACOS else wayland.session_type(),
+            "access": self._access_rows(),
+            "talk_key": {
+                "on": bool(service.config.behavior.hold_hotkey),
+                "works": talk_key_works(service.hotkeys),
+                "needs_restart": self.recovery.needs_restart,
+            },
+        }
+
+    def _access_rows(self) -> list[dict[str, Any]]:
+        """What the desktop has to allow, in the order to do it: {"key", "state"}, where state is
+        "allowed", "needed", or "unasked" (it asks by itself the first time)."""
+
+        if IS_MACOS:
+            from .macos import permission_state
+
+            now = permission_state(self._service.hotkeys)  # as the running listener finds them
+            return [mac_row(key, now) for key in MAC_ACCESS]
+        if not wayland.is_wayland():
+            return []  # Xorg lets a program read the keyboard and paste without asking
+        from .evdev_keys import readable_keyboards
+
+        keyboards = bool(readable_keyboards())
+        rows: list[dict[str, Any]] = [
+            {
+                "key": "keyboards",
+                "state": "allowed" if keyboards else "needed",
+                "command": wayland.INPUT_GROUP_COMMAND,
+                # In the group's list but not in this login's groups: only a new login helps.
+                "log_in_again": not keyboards and wayland.listed_in_input_group(),
+            }
+        ]
+        if self._service.config.behavior.paste:
+            portal = wayland.portal_status()
+            state = "allowed" if portal.get("session") else "needed"
+            rows.append(
+                {
+                    "key": "paste",
+                    "state": state,
+                    "asking": self._asking_portal.locked(),
+                    **({"error": str(portal["error"])} if portal.get("error") else {}),
+                }
+            )
+        return rows
+
+    # --- the live parts --------------------------------------------------------------------
+
+    def live(self, *, meter: bool, key: bool, words: bool = False) -> dict[str, Any]:
+        """The talk key, and with ``meter`` the microphone's level, as they are now. ``key``: the
+        talk key step is open, so pressing it is a try and records nothing. ``words``: the
+        rehearsal is open, and wants to know when a dictation is recorded, written and saved."""
+
+        service = self._service
+        self._trying_until = time.monotonic() + WATCHED_SECONDS if key else float("-inf")
+        machine = getattr(service.hotkeys, "machine", None)
+        reply: dict[str, Any] = {
+            "ok": True,
+            "key_down": bool(getattr(machine, "held", False)),
+            "key_presses": int(getattr(machine, "presses", 0)),
+        }
+        if words:
+            active = service.active
+            reply["recording"] = active.mode if active else ""
+            reply["busy"] = not active and (service._ending or not service.idle)
+            if not active and not reply["busy"]:
+                newest = service.store.search(limit=1, mode="dictation")
+                reply["latest"] = int(newest[0]["id"]) if newest else 0
+        if not meter:
+            self.meter.stop()
+        elif service.active:
+            self.meter.stop()  # one user of the microphone at a time, and the recording is it
+            reply["meter"] = {"state": "busy", "level": 0.0, "heard": False, "silent": False}
+        else:
+            try:
+                reply["meter"] = self.meter.read(service._recording_microphone())
+            except Exception as exc:  # noqa: BLE001 - no microphone to open: the step says so
+                self.meter.stop()
+                reply["meter"] = {
+                    "state": "failed",
+                    "level": 0.0,
+                    "heard": False,
+                    "silent": False,
+                    **what_failed(exc),
+                }
+        return reply
+
+    def trying_key(self, request: dict[str, Any]) -> bool:
+        """Whether this press of the talk key is only being tried on the setup page. The listener
+        is told no, as for any start that is refused, and forgets this press alone: a newer one,
+        made while this waited its turn, still counts."""
+
+        if request.get("source") != "hotkey" or self._service.active:
+            return False
+        if request.get("command") not in {"start", "record_note", "hands_free"}:
+            return False
+        if time.monotonic() > self._trying_until:
+            return False
+        # A coding agent's question says to hold the key: then the press answers it.
+        return not self._service.questions.waiting
+
+    # --- the page's buttons ----------------------------------------------------------------
+
+    def ask_to_paste(self) -> dict[str, Any]:
+        """Wayland: show GNOME's dialog again, on a thread, as it waits for the answer."""
+
+        if IS_MACOS or not wayland.is_wayland():
+            return {"ok": True}
+        if not self._asking_portal.acquire(blocking=False):
+            return {"ok": True, "asking": True}
+
+        def ask() -> None:
+            try:
+                wayland.start_portal(ask=True)
+            except wayland.HelperError as exc:
+                LOG.warning("Pasting on Wayland is still off: %s", exc)
+            finally:
+                self._asking_portal.release()
+
+        threading.Thread(target=ask, name="talkies-setup-portal", daemon=True).start()
+        return {"ok": True, "asking": True}
+
+    def close(self) -> None:
+        self.meter.stop()

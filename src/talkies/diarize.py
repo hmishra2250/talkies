@@ -31,7 +31,8 @@ from importlib.util import find_spec
 from pathlib import Path
 from typing import Any
 
-from .platform import python_command
+from . import outbound
+from .platform import give_way, python_command
 
 LOG = logging.getLogger(__name__)
 
@@ -205,7 +206,8 @@ def runtime_installed() -> bool:
 def _hub_file(repo: str, revision: str, name: str, *, offline: bool) -> Path:
     from huggingface_hub import hf_hub_download
 
-    return Path(hf_hub_download(repo, name, revision=revision, local_files_only=offline))
+    with outbound.download("the model that tells voices apart", offline=offline):
+        return Path(hf_hub_download(repo, name, revision=revision, local_files_only=offline))
 
 
 def segmentation_file(*, offline: bool = True) -> Path:
@@ -1445,16 +1447,19 @@ def run_channels(
     channels: tuple[int, ...] = (1, 0),
     *,
     progress: Callable[[int, float], None] | None = None,
-    timeout: float = TIMEOUT_SECONDS,
+    timeout: float | None = None,
 ) -> dict[int, dict[str, Any] | Exception]:
     """``separate`` on each of ``channels`` in turn, in one process of its own.
 
     Each channel's result, or the exception that stopped it: one channel failing leaves the
-    others' results. ``progress(channel, share)`` hears how far each has got.
+    others' results. ``progress(channel, share)`` hears how far each has got. It is given
+    TIMEOUT_SECONDS, or as long as half of a recording's 16 kHz tracks play when that is more.
     """
 
     import threading
 
+    if timeout is None:
+        timeout = max(TIMEOUT_SECONDS, path.stat().st_size / 32000 / 2 if path.exists() else 0)
     command = python_command("talkies.diarize", str(path), "--lines")
     for channel in channels:
         command += ["--channel", str(channel)]
@@ -1523,6 +1528,7 @@ def main(argv: list[str] | None = None) -> int:
         "--enroll", action="store_true", help="one voice from these recordings of it alone"
     )
     args = parser.parse_args(argv)
+    outbound.guard()
     if args.enroll:
         json.dump(enroll(args.path, offline=not args.download), sys.stdout)
         return 0
@@ -1574,6 +1580,5 @@ if __name__ == "__main__":
     logging.basicConfig(level=logging.WARNING, format=f"{CHILD_LOG} %(levelname)s %(message)s")
     for pool in THREAD_POOLS:  # before numpy is loaded (see ``child_environment``)
         os.environ.setdefault(pool, "1")
-    if hasattr(os, "nice"):
-        os.nice(NICENESS)
+    give_way(NICENESS)
     raise SystemExit(main())

@@ -1,5 +1,8 @@
+import sys
+import threading
 from pathlib import Path
 
+from talkies import config as settings
 from talkies.config import load_config, save_hold_key, save_replacements
 
 
@@ -63,9 +66,9 @@ def test_save_hold_key_adds_missing_behavior_section(tmp_path: Path) -> None:
 
 def test_default_hold_key_is_fn_on_macos_and_right_control_on_linux() -> None:
     from talkies.config import DEFAULT_CONFIG, DEFAULT_HOLD_KEY
-    from talkies.platform import IS_MACOS
 
-    expected = "Fn" if IS_MACOS else "Control_R"
+    # Not platform.IS_MACOS, which conftest.py makes the same on both systems.
+    expected = "Fn" if sys.platform == "darwin" else "Control_R"
     assert expected == DEFAULT_HOLD_KEY
     assert f'hold_key = "{DEFAULT_HOLD_KEY}"' in DEFAULT_CONFIG
 
@@ -309,3 +312,24 @@ def test_speaker_separation_defaults_to_auto_and_is_read(tmp_path: Path) -> None
     assert load_config(path).behavior.speaker_separation == "auto"
     path.write_text('[behavior]\nspeaker_separation = "classic"\n', encoding="utf-8")
     assert load_config(path).behavior.speaker_separation == "classic"
+
+
+def test_two_settings_saved_at_once_are_both_kept(tmp_path: Path, monkeypatch) -> None:
+    """Each save writes the whole file: one that began earlier must not undo the other."""
+
+    path, write = tmp_path / "config.toml", settings._atomic_write_toml
+    second = threading.Thread(
+        target=settings.save_setting, args=("behavior", "never_send", True, path)
+    )
+
+    def slow(target: Path, content: str) -> None:
+        if not second.ident:  # the first has read the file, and is about to write it
+            second.start()
+            second.join(0.3)
+        write(target, content)
+
+    monkeypatch.setattr(settings, "_atomic_write_toml", slow)
+    settings.save_replacements({"talkys": "Talkies"}, path)
+    second.join(60)
+    saved = load_config(path)
+    assert saved.behavior.never_send is True and saved.replacements == {"talkys": "Talkies"}

@@ -112,7 +112,7 @@ def _mac(monkeypatch, instance, world: AXWorld, *, selected: str = "send it") ->
     board = _FakeBoard([])  # pbcopy moves its change count by one, as the real one does
     seen["board"] = board
 
-    def pbcopy(text: str) -> bool:
+    def pbcopy(text: str, *, temporary: bool = False) -> bool:
         seen["clipboard"].append(text)
         board.count += 1
         return True
@@ -137,7 +137,7 @@ def _moves_while_the_model_works(monkeypatch, world: AXWorld, *where) -> None:
 
     def chat(_model, _system, _prompt, **_kwargs):
         world.move(*where)  # the user clicks elsewhere while the model works
-        return "Send it today, please."
+        return "Please send it."
 
     monkeypatch.setattr(daemon, "find_model", lambda *_a, **_k: LOCAL)
     monkeypatch.setattr(daemon, "chat", chat)
@@ -158,9 +158,9 @@ def test_a_mac_transform_is_not_pasted_into_another_field(tmp_path, monkeypatch,
     seen = _mac(monkeypatch, instance, world)
     _moves_while_the_model_works(monkeypatch, world, *where)
     done = instance.handle({"command": "transform", "name": "Make it formal"})
-    assert done["text"] == "Send it today, please."
+    assert done["text"] == "Please send it."
     assert seen["pastes"] == 0  # draft B (or the other field, or place) left as it was
-    assert seen["clipboard"] == ["Send it today, please."]  # the result is on the clipboard
+    assert seen["clipboard"] == ["Please send it."]  # the result is on the clipboard
     assert done["status"] == "saved"
     assert instance.store.get(done["transcript_id"])["status"] == "saved"
 
@@ -187,7 +187,7 @@ def test_a_mac_app_that_shows_nothing_is_edited_as_before_and_logged(
     seen = _mac(monkeypatch, instance, world)
     world.exposed = False
     monkeypatch.setattr(context, "front_window", lambda _pid: None)
-    _local(monkeypatch, "Send it today, please.")
+    _local(monkeypatch, "Please send it.")
     with caplog.at_level(logging.INFO, logger="talkies.daemon"):
         done = instance.handle({"command": "transform", "name": "Make it formal"})
     assert done["status"] == "pasted" and seen["pastes"] == 1
@@ -202,8 +202,8 @@ def test_mac_command_mode_is_not_pasted_into_another_field(tmp_path, monkeypatch
     instance.handle({"command": "start", "mode": "command"})
     _moves_while_the_model_works(monkeypatch, world, "B", 2, "B-body", (10, 7))
     done = instance.handle({"command": "stop"})
-    assert done["text"] == "Send it today, please."
-    assert seen["pastes"] == 0 and seen["clipboard"] == ["Send it today, please."]
+    assert done["text"] == "Please send it."
+    assert seen["pastes"] == 0 and seen["clipboard"] == ["Please send it."]
 
 
 def test_the_mac_destination_is_compared_part_by_part(monkeypatch) -> None:
@@ -341,14 +341,14 @@ def test_a_linux_transform_is_not_pasted_into_another_field(tmp_path, monkeypatc
 
     def chat(_model, _system, _prompt, **_kwargs):
         atspi.move(*where)
-        return "Send it today, please."
+        return "Please send it."
 
     monkeypatch.setattr(daemon, "find_model", lambda *_a, **_k: LOCAL)
     monkeypatch.setattr(daemon, "chat", chat)
     done = instance.handle({"command": "transform", "name": "Make it formal"})
     assert done["status"] == "saved"
     assert "ctrl+v" not in x11.keys
-    assert x11.text() == b"Send it today, please."
+    assert x11.text() == b"Please send it."
 
 
 def test_a_linux_transform_without_atspi_is_pasted_as_before_and_logged(
@@ -358,7 +358,7 @@ def test_a_linux_transform_without_atspi_is_pasted_as_before_and_logged(
     x11 = X11World()
     _linux(monkeypatch, instance, x11)
     monkeypatch.setattr(linux_context, "focus", lambda *_a, **_k: None, raising=False)
-    _local(monkeypatch, "Send it today, please.")
+    _local(monkeypatch, "Please send it.")
     with caplog.at_level(logging.INFO, logger="talkies.daemon"):
         done = instance.handle({"command": "transform", "name": "Make it formal"})
     assert done["status"] == "pasted" and x11.keys[-1] == "ctrl+v"
@@ -370,7 +370,7 @@ def test_a_linux_transform_in_place_is_pasted(tmp_path, monkeypatch) -> None:
     x11 = X11World()
     _linux(monkeypatch, instance, x11)
     AtspiWorld(":1.40/win/1", ":1.40/text/1", (10, 7)).install(monkeypatch)
-    _local(monkeypatch, "Send it today, please.")
+    _local(monkeypatch, "Please send it.")
     done = instance.handle({"command": "transform", "name": "Make it formal"})
     assert done["status"] == "pasted" and x11.keys[-1] == "ctrl+v"
 
@@ -418,9 +418,9 @@ def test_a_mac_transform_checks_again_after_the_clipboard_is_prepared(
     instance = service(tmp_path, monkeypatch)
     world = AXWorld("A", 1, "A-body", (10, 7))
     seen = _mac(monkeypatch, instance, world)
-    _local(monkeypatch, "Send it today, please.")
+    _local(monkeypatch, "Please send it.")
 
-    def write(text: str) -> bool:
+    def write(text: str, *, temporary: bool = False) -> bool:
         seen["clipboard"].append(text)
         seen["board"].count += 1
         world.move("B", 2, "B-body", (10, 7))
@@ -428,7 +428,7 @@ def test_a_mac_transform_checks_again_after_the_clipboard_is_prepared(
 
     monkeypatch.setattr(macos, "write_clipboard", write)
     done = instance.handle({"command": "transform", "name": "Make it formal"})
-    assert seen["pastes"] == 0 and seen["clipboard"] == ["Send it today, please."]
+    assert seen["pastes"] == 0 and seen["clipboard"] == ["Please send it."]
     assert done["status"] == "saved" and "another window, field or place" in done["error"]
 
 
@@ -436,7 +436,7 @@ def test_a_selection_read_while_the_keyboard_moved_is_not_used(tmp_path, monkeyp
     instance = service(tmp_path, monkeypatch)
     world = AXWorld("A", 1, "A-body", (10, 7))
     _mac(monkeypatch, instance, world)
-    asked = _local(monkeypatch, "Send it today, please.")
+    asked = _local(monkeypatch, "Please send it.")
 
     def copy() -> str:
         world.move("B", 2, "B-body", (10, 7))  # Command+C reached draft B, or A: unknown

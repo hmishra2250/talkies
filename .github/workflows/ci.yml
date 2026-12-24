@@ -4,25 +4,80 @@ on:
   push:
     branches: [main]
   pull_request:
+  # release.yml runs all of this on the tagged commit before it builds anything.
+  workflow_call:
 
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  # A newer push to a pull request replaces the run before it; main's runs all finish.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Actions are pinned to commits, with the version in the comment; Dependabot proposes updates.
 jobs:
-  test:
-    runs-on: ubuntu-latest
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Ruff
+        run: |
+          uv sync --locked --only-group dev
+          uv run --no-sync ruff check .
+          uv run --no-sync ruff format --check .
+      - name: Shell scripts parse
+        run: for script in install.sh scripts/*.sh; do bash -n "$script"; done
+
+  linux:
+    name: Linux, Python ${{ matrix.python-version }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         python-version: ["3.11", "3.12"]
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: ${{ matrix.python-version }}
+      # The window's tests run its scripts in node (tests/web_harness.js).
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+      # As Ubuntu's desktop has it, and scripts/install.sh adds it: names are told from words by it.
+      - name: Install the system's word list
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends wamerican
       - name: Install dependencies
         run: uv sync --locked --group dev
-      - name: Lint
-        run: uv run ruff check .
       - name: Test
-        run: uv run pytest
+        run: uv run --no-sync python scripts/run-tests.py
+
+  macos:
+    name: macOS, Swift helpers and tests
+    # macOS 26's SDK: the window is drawn in Liquid Glass where there is one.
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+      - name: Install dependencies
+        run: uv sync --locked --group dev
+      - name: Compile the Swift helpers
+        run: uv run --no-sync python scripts/build-mac-helpers.py "$RUNNER_TEMP/helpers"
+      - name: Test
+        run: uv run --no-sync python scripts/run-tests.py

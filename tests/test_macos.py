@@ -203,6 +203,47 @@ def test_escape_cancels_and_is_swallowed_only_while_recording() -> None:
     assert listener._on_event(macos._KEY_DOWN, ESCAPE, 0, False) is False
 
 
+def test_escape_declines_a_question_and_only_while_one_is_up() -> None:
+    actions: list[str] = []
+    listener = macos.MacHotkeyListener(actions.append)
+    up = [True]
+    listener.question_up = lambda: up[0]
+    # Esc with a modifier is another shortcut, and one held down since before is the app's.
+    assert listener._on_event(macos._KEY_DOWN, ESCAPE, CONTROL_COMMAND, False) is False
+    listener._on_event(macos._KEY_UP, ESCAPE, CONTROL_COMMAND, False)
+    assert listener._on_event(macos._KEY_DOWN, ESCAPE, 0, True) is False
+    drain_all(listener)
+    assert actions == []
+    assert listener._on_event(macos._KEY_DOWN, ESCAPE, 0, False) is True
+    up[0] = False
+    # The app in front hears nothing of that press, its key-up included.
+    assert listener._on_event(macos._KEY_UP, ESCAPE, 0, False) is True
+    drain_all(listener)
+    assert actions == ["decline_question"]
+    assert listener._on_event(macos._KEY_DOWN, ESCAPE, 0, False) is False
+
+
+def test_escape_leaves_a_held_dictation_and_still_reaches_the_app() -> None:
+    actions: list[str] = []
+    listener = macos.MacHotkeyListener(actions.append)
+    held, asked = [True], [True]
+    listener.held_up, listener.question_up = lambda: held[0], lambda: asked[0]
+    assert listener._on_event(macos._KEY_DOWN, ESCAPE, 0, False) is True  # the question's
+    assert listener._on_event(macos._KEY_UP, ESCAPE, 0, False) is True
+    asked[0] = False
+    assert listener._on_event(macos._KEY_DOWN, ESCAPE, CONTROL_COMMAND, False) is False
+    listener._on_event(macos._KEY_UP, ESCAPE, CONTROL_COMMAND, False)
+    drain_all(listener)
+    assert actions == ["decline_question"]
+    assert listener._on_event(macos._KEY_DOWN, ESCAPE, 0, False) is False
+    assert listener._on_event(macos._KEY_DOWN, ESCAPE, 0, True) is False  # a repeat says nothing
+    assert listener._on_event(macos._KEY_UP, ESCAPE, 0, False) is False
+    held[0] = False
+    listener._on_event(macos._KEY_DOWN, ESCAPE, 0, False)
+    drain_all(listener)
+    assert actions == ["decline_question", "leave_held"]
+
+
 def test_lone_fn_is_hidden_from_the_system_when_it_is_the_hold_key() -> None:
     actions: list[str] = []
     listener = macos.MacHotkeyListener(actions.append)
@@ -374,7 +415,7 @@ class FakeMac:
         monkeypatch.setattr(injector, "_mac_restore_pasteboard", self.restore)
         self.count = 0
 
-    def write(self, text: str) -> bool:
+    def write(self, text: str, *, temporary: bool = False) -> bool:
         self.writes.append(text)
         self.clipboard = text
         self.count += 1
@@ -435,7 +476,7 @@ def test_mac_paste_without_accessibility_is_a_permission_error(monkeypatch) -> N
 def test_mac_undo_sends_command_z(monkeypatch) -> None:
     FakeMac().install(monkeypatch)
     undos: list[bool] = []
-    monkeypatch.setattr(macos, "send_undo", lambda: undos.append(True))
+    monkeypatch.setattr(macos, "send_undo", lambda: undos.append(True) or True)
     injector.TextInjector().undo()
     assert undos == [True]
 
@@ -451,8 +492,9 @@ def test_undo_and_paste_post_command_key_codes(monkeypatch) -> None:
     sent: list[int] = []
     monkeypatch.setattr(macos, "_send_command_key", sent.append)
     macos.send_paste()
+    macos.send_copy()
     macos.send_undo()
-    assert sent == [9, 6]  # kVK_ANSI_V, kVK_ANSI_Z
+    assert sent == [9, 8, 6]  # kVK_ANSI_V, _C and _Z: a US keyboard
 
 
 def test_open_accessibility_settings_opens_the_privacy_pane() -> None:
@@ -467,24 +509,24 @@ def test_control_command_m_pastes_the_meeting_so_far() -> None:
     actions: list[str] = []
     listener = macos.MacHotkeyListener(actions.append)
     flags = CONTROL_COMMAND | 0x8 | 0x1
-    assert listener._on_event(macos._KEY_DOWN, macos._M_KEYCODE, flags, False) is True
-    assert listener._on_event(macos._KEY_UP, macos._M_KEYCODE, 0, False) is True
+    assert listener._on_event(macos._KEY_DOWN, 46, flags, False) is True
+    assert listener._on_event(macos._KEY_UP, 46, 0, False) is True
     drain_all(listener)
     assert actions == ["paste_context"]
     # Command+M (minimise) is not touched.
-    assert listener._on_event(macos._KEY_DOWN, macos._M_KEYCODE, 0x100000, False) is False
+    assert listener._on_event(macos._KEY_DOWN, 46, 0x100000, False) is False
 
 
 def test_control_command_l_shows_or_hides_the_live_panel() -> None:
     actions: list[str] = []
     listener = macos.MacHotkeyListener(actions.append)
-    assert listener._on_event(macos._KEY_DOWN, macos._L_KEYCODE, CONTROL_COMMAND, False) is True
-    assert listener._on_event(macos._KEY_UP, macos._L_KEYCODE, 0, False) is True
+    assert listener._on_event(macos._KEY_DOWN, 37, CONTROL_COMMAND, False) is True
+    assert listener._on_event(macos._KEY_UP, 37, 0, False) is True
     drain_all(listener)
     assert actions == ["live_panel"]
     # Command+L (an address bar, a Go to Line) is not touched.
-    assert listener._on_event(macos._KEY_DOWN, macos._L_KEYCODE, 0x100000, False) is False
-    assert macos.mac_key_name(macos._L_KEYCODE) == "l"
+    assert listener._on_event(macos._KEY_DOWN, 37, 0x100000, False) is False
+    assert macos.mac_key_name(37) == "l"
 
 
 N_KEY = 45
@@ -525,3 +567,113 @@ def test_the_note_key_follows_the_setting() -> None:
         assert listener.machine.note_key is None
         listener._on_event(macos._FLAGS_CHANGED, FN, FN_FLAG, False)
         assert listener._on_event(macos._KEY_DOWN, N_KEY, FN_FLAG, False) is False
+
+
+P_KEY = 35
+
+
+def test_control_command_p_pauses_only_what_can_be_paused() -> None:
+    actions: list[str] = []
+    listener = macos.MacHotkeyListener(actions.append)
+    # Nothing to pause: the app in front has the key.
+    assert listener._on_event(macos._KEY_DOWN, P_KEY, CONTROL_COMMAND, False) is False
+    listener._on_event(macos._KEY_UP, P_KEY, 0, False)
+    listener.pausable = lambda: True
+    for _ in range(2):  # pause, then go on
+        assert listener._on_event(macos._KEY_DOWN, P_KEY, CONTROL_COMMAND, False) is True
+        assert listener._on_event(macos._KEY_DOWN, P_KEY, CONTROL_COMMAND, True) is True
+        assert listener._on_event(macos._KEY_UP, P_KEY, 0, False) is True
+    assert listener._on_event(macos._KEY_DOWN, P_KEY, 0x100000, False) is False  # ⌘P prints
+    drain_all(listener)
+    assert actions == ["toggle_pause", "toggle_pause"]
+
+
+def test_the_pause_key_follows_the_setting() -> None:
+    actions: list[str] = []
+    listener = macos.MacHotkeyListener(actions.append)
+    listener.pausable = lambda: True
+    listener.set_pause_key("j")
+    assert listener._on_event(macos._KEY_DOWN, P_KEY, CONTROL_COMMAND, False) is False
+    assert listener._on_event(macos._KEY_DOWN, 38, CONTROL_COMMAND, False) is True
+    drain_all(listener)
+    assert actions == ["toggle_pause"]
+    listener.set_pause_key(None)
+    listener._on_event(macos._KEY_UP, 38, 0, False)
+    assert listener._on_event(macos._KEY_DOWN, 38, CONTROL_COMMAND, False) is False
+
+
+J_KEY = 38
+
+
+def test_control_command_j_is_talkies_only_while_an_agent_waits() -> None:
+    actions: list[str] = []
+    listener = macos.MacHotkeyListener(actions.append)
+    # Nobody waits: Xcode's Jump to Definition, for one, has the key.
+    assert listener._on_event(macos._KEY_DOWN, J_KEY, CONTROL_COMMAND, False) is False
+    listener._on_event(macos._KEY_UP, J_KEY, 0, False)
+    listener.agents_wait = lambda: True
+    assert listener._on_event(macos._KEY_DOWN, J_KEY, CONTROL_COMMAND, False) is True
+    assert listener._on_event(macos._KEY_DOWN, J_KEY, CONTROL_COMMAND, True) is True
+    assert listener._on_event(macos._KEY_UP, J_KEY, 0, False) is True
+    assert listener._on_event(macos._KEY_DOWN, J_KEY, 0x100000, False) is False  # ⌘J
+    drain_all(listener)
+    assert actions == ["next_agent"]
+    listener._on_event(macos._KEY_UP, J_KEY, 0, False)
+    listener.set_agent_key("g")
+    assert listener._on_event(macos._KEY_DOWN, J_KEY, CONTROL_COMMAND, False) is False
+    assert listener._on_event(macos._KEY_DOWN, 5, CONTROL_COMMAND, False) is True
+    listener._on_event(macos._KEY_UP, 5, 0, False)
+    listener.set_agent_key(None)
+    assert listener._on_event(macos._KEY_DOWN, 5, CONTROL_COMMAND, False) is False
+
+
+def test_a_digit_answers_a_question_that_offers_as_many(monkeypatch) -> None:
+    actions: list[str] = []
+    listener = macos.MacHotkeyListener(actions.append)
+    now, offers = [100.0], [3]
+    monkeypatch.setattr(macos.time, "monotonic", lambda: now[0])
+    listener.offers = lambda: offers[0]
+
+    def press(keycode: int, flags: int = 0, *, repeat: bool = False) -> bool:
+        taken = listener._on_event(macos._KEY_DOWN, keycode, flags, repeat)
+        assert listener._on_event(macos._KEY_UP, keycode, flags, False) is taken
+        now[0] += 5
+        drain_all(listener)
+        return taken
+
+    two, four, pad_three = 19, 21, 85
+    assert press(two) and press(pad_three)
+    assert actions == ["answer_2", "answer_3"]
+    assert not press(four)  # there is no fourth
+    assert not press(two, 0x100000) and not press(two, repeat=True)  # ⌘2, and one held before
+    # In the middle of typing "x = 2" a digit is the app's.
+    press(7)
+    now[0] -= 4
+    assert not press(two)
+    assert press(two)
+    offers[0] = 0
+    assert not press(two)
+    assert actions == ["answer_2", "answer_3", "answer_2"]
+
+
+def test_escape_is_the_apps_while_a_recording_is_paused(monkeypatch) -> None:
+    actions: list[str] = []
+    listener = macos.MacHotkeyListener(actions.append)
+    clock = iter([1.0, 1.05, 1.1, 1.2, 1.3, 5.0, 5.1, 6.0, 6.1, 7.0, 7.1])
+    monkeypatch.setattr(macos.time, "monotonic", lambda: next(clock))
+    listener._on_event(macos._FLAGS_CHANGED, FN, FN_FLAG, False)
+    listener._on_event(macos._KEY_DOWN, SPACE, FN_FLAG, False)
+    listener._on_event(macos._KEY_UP, SPACE, FN_FLAG, False)
+    listener._on_event(macos._FLAGS_CHANGED, FN, 0, False)
+    drain_all(listener)
+    assert actions == ["start"] and listener.recording
+    paused = [True]
+    listener.resting = lambda: paused[0]
+    assert listener._on_event(macos._KEY_DOWN, ESCAPE, 0, False) is False
+    listener._on_event(macos._KEY_UP, ESCAPE, 0, False)
+    drain_all(listener)
+    assert actions == ["start"] and listener.recording  # what was said is still there
+    paused[0] = False
+    assert listener._on_event(macos._KEY_DOWN, ESCAPE, 0, False) is True
+    drain_all(listener)
+    assert actions == ["start", "cancel"]

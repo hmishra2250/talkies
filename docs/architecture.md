@@ -18,9 +18,65 @@ The CLI remains cheap enough for the GNOME fallback shortcut. The daemon owns re
 starts the X11 hold-key listener, starts the localhost dashboard, serves a `0600` Unix socket under
 the Talkies runtime directory, and warms the speech model when recording starts.
 
+Between the recorder's start and the microphone's first sound, `hearing.py` says what is true: the
+pill reads "Listening", and the start sound plays, only when a sample that isn't zero is in the file.
+`edges.py` watches the file for that, and for the end of the last word once the key is let go. No
+microphone is opened before a recording asks for it.
+
+What happens once the key is let go is in `finishing.py`, one stage after another: stop the recorder
+(`stop_capture()`), then transcribe, clean, rewrite, save, paste, say so. `finish()` lists the rest in
+order, with every way a recording can end early. A `CleanupProfile` (`cleanup.py`) holds every choice about the words, and
+`choose_route()` alone decides where the text goes. `recording.py` has the state one recording
+carries; `daemon.py` starts and watches it, and keeps the recorder, models, history and injector the
+stages use.
+
+Two locks in `daemon.py` let the next recording begin before the last one is pasted:
+
+- `_capture_lock` is held while the recorder starts or stops, and for every change of `active`. The
+  requests that start or end a recording need only this one.
+- `_operation_lock` is held while a recording is finished, and by nearly every other request
+  (settings, retry, undo, edits), which is refused with "Talkies is busy" when it is taken.
+  `_take_operation()` refuses them too while a recording is being ended or waits for its turn: words
+  already spoken never go to a model chosen after them. A setting that only stops something from
+  leaving (`_only_keeps_here()`) takes neither lock and is never refused. It is saved first and what
+  is being sent is stopped after; a CLI's run first makes itself known and then looks at the setting
+  again before it is given the words, so one of the two always sees the other.
+
+When both are needed the operation lock comes first: whoever holds the capture lock may try the
+operation lock, never wait for it. `turns.py` has the one worker that finishes recordings, in the
+order they were spoken. `_finishing` lists those recorded and not yet pasted and saved. What a
+recording needs from Settings, and its speech model, are taken when the key is let go; a model is
+replaced or closed only when nothing is recorded or in that list. `_between_recordings()` answers
+that, and only tries both locks, since its callers may hold a model's lock that a starting recording
+waits for. A request about one recording (its time limit, a call that ended, a note, "private") names
+it, because another may have begun meanwhile. The pill belongs to the recording
+under way, so everything else that wants to say something goes through `_say()`. `handle()` answers
+the end of a recording once it is done; `begin()` is for callers that must not wait for that: the
+keys, the time limit, call detection, the pill's Cancel, and the socket, whose loop has the next
+request to read.
+
+Making a meeting private and sending it somewhere take turns on `_privacy_lock`, which a send holds
+while its request goes out: up to 20 seconds on a network that has gone away. Nothing the talk key
+or a paste waits for may take it. A recording's row is written under `_saving_lock` instead
+(`_put_in_history()`), which "private" takes too, inside the other, and no send ever holds.
+
 Model loading uses faster-whisper in offline mode after download. After
-`transcription.model_idle_timeout_seconds` seconds of idle time, the daemon replaces its own process
-to release model, CUDA, and VAD memory that ordinary Python cleanup may not return to the OS.
+`transcription.model_idle_timeout_seconds` seconds of idle time the model's memory is given back
+(`release_idle_model()`): a new, unloaded transcriber takes its place under both locks, and the old
+one is closed after it, so a key pressed meanwhile starts recording at once. The daemon never replaces
+or restarts its own process for this: it is the one listening for the talk key. Closing happens on a
+thread of its own (`_close_apart()`), as it does for a model that another has replaced: the caller may
+hold a lock the key waits for, or be the thread that answers commands.
+
+Where MLX runs the model (Apple silicon), closing it returns nearly all of its memory. Elsewhere it
+runs in a child process (`engine_process.py`), which ends with it: CUDA keeps half of its memory for
+as long as the process that used it lives, and ONNX Runtime stops every Python thread, the key
+listener's included, while it loads a model. `key_watch.py` logs any stretch in which nothing
+listened for the key, or in which the whole process stood still.
+
+A child that hangs is not waited for without end: loading has 180 s, and a transcription 60 s and ten
+times the length of its audio. One that goes over is killed and the audio goes to a new child, once.
+A model that MLX runs has no such limit.
 
 ## Platform Adapters
 
@@ -29,7 +85,7 @@ runs on both platforms. Only the edges differ, selected with `platform.IS_MACOS`
 
 | Concern | Linux | macOS |
 | --- | --- | --- |
-| Hold key | `XInputHotkeyListener` (`xinput test-xi2`); on Wayland `EvdevHotkeyListener` (`evdev_keys.py`) | `MacHotkeyListener`: Quartz event tap (`macos.py`) |
+| Hold key, side button | `XInputHotkeyListener` (`xinput test-xi2`; `x11_keys.py` asks the X server what is still held and takes the button); on Wayland `EvdevHotkeyListener` (`evdev_keys.py`) | `MacHotkeyListener`: Quartz event tap (`macos.py`; `mac_keys.py` for real key state and permissions) |
 | Capture | ffmpeg + PulseAudio/PipeWire, sink monitor for meetings | ffmpeg + AVFoundation, BlackHole-style loopback for meetings |
 | Paste | `xclip` + `xdotool`; on Wayland the RemoteDesktop and Clipboard portals (`wayland.py`, `wayland_helper.py`) | `pbcopy` + a posted Command+V CGEvent |
 | Microphone ranking | `pactl` sources: bus, form factor, class, port availability | `system_profiler SPAudioDataType` transports, then names (`audio.rank_microphones`) |
@@ -59,9 +115,10 @@ login item dev.talkies.login (/usr/bin/open -g -a Talkies.app)
   exponential backoff (reset after 30 s of healthy uptime), and stops it on Quit. A daemon that
   already answers on the socket (the pre-app LaunchAgent, or `talkies daemon` in a terminal) is
   adopted, never duplicated; one left by a crashed app instance (recorded in `app-daemon.pid`) is
-  stopped first. The daemon's own idle `execv` recycle keeps its pid, so the supervisor sees no exit.
+  stopped first. A daemon that finds another one running exits; the app tries again after a
+  growing pause (up to 60 s), so it takes over once the other has ended.
 - **Status.** A background thread polls `status` every 0.5 s with a 1.5 s timeout; a timeout means
-  "busy" (the single-threaded socket loop is transcribing), a refused connection means "gone". Menu
+  "busy" (the single-threaded socket loop is at work on another request), a refused connection means "gone". Menu
   actions (start/stop/cancel) are sent on worker threads, so a seconds-long transcription never
   blocks the main thread. An `NSTimer` on the main thread redraws the SF Symbol icon (`mic`,
   `mic.fill`, `waveform`, `mic.slash`).
@@ -72,11 +129,14 @@ login item dev.talkies.login (/usr/bin/open -g -a Talkies.app)
 - **Single instance and IPC.** The app holds an `flock` on `<runtime>/app.lock`. `talkies dashboard`
   posts the `dev.talkies.app.showWindow` distributed notification when the app is running, and
   otherwise runs `open -a Talkies.app --args --show-window`. `talkies restart` asks the daemon to shut
-  down and lets the app start a fresh one.
+  down and lets the app start a fresh one; a daemon that is recording or busy, or doesn't answer,
+  is left as it is, and the command fails. An update that quits the app asks a daemon the app didn't start to end
+  too (`install.quit_running_app`), and replaces nothing while one is left.
 - **Install.** `install.install_app()` builds `~/Applications/Talkies.app` (skipped when the bundle's
   fingerprint is unchanged, because ad-hoc signed apps keep their permissions only while their code
   signature stays the same), writes the `dev.talkies.login` LaunchAgent, boots out and removes the
-  older `dev.talkies.daemon` agent, and opens the app.
+  older `dev.talkies.daemon` agent, and opens the app. While that agent's daemon is recording or busy
+  it is left alone, the app isn't opened, and the command fails: run it again afterwards.
 
 ## Current Linux Features
 
@@ -120,6 +180,20 @@ login item dev.talkies.login (/usr/bin/open -g -a Talkies.app)
   transaction, so a transcript being saved never waits long); a plain-SQL trigger empties
   them whenever `text` or `raw_text` changes, so a row changed by an older Talkies is redone. A
   read-only reader (the MCP server) folds and counts unfilled rows as it reads them.
+  What is deleted or replaced is written over in the file (`PRAGMA secure_delete`, asked for by each
+  connection), since SQLite otherwise only lets go of it. There is no write-ahead log, and one that
+  another program turned on is turned off when the store opens; the journal goes as each change
+  ends. What versions before this one had let go of is cleared once (`remains.py`): SQLite writes
+  the file anew (`VACUUM`) once nothing has been recorded, transcribed or written up for ten
+  minutes, with no call on, on mains power and with room on the disk and in memory. A recording that
+  begins breaks it off, except while the new file is copied over the old one, and it is tried again
+  another day, or in an hour if another program had the history open; `meta` in the database says
+  when it was done. A dictation that ends during the copying is pasted after two seconds and saved
+  when it is over (`store.wait_for_clearing`, 10 seconds at most). When Talkies ends, the copying
+  has three seconds to be done; cut off, it is undone by SQLite's journal when the history is next
+  opened, as after a crash. What SQLite makes for a moment, that new file or a long list being put
+  in order, stays in memory (`PRAGMA temp_store`): its own way is a file in the system's temporary
+  folder, which may be on a disk that isn't encrypted.
 - **Benchmarks:** dashboard corrections set `edited_at`; `talkies export-benchmark` writes corrected
   retained-audio pairs, and `talkies benchmark` compares local models with word error rate, elapsed
   time, and process peak RSS.
@@ -158,13 +232,42 @@ login item dev.talkies.login (/usr/bin/open -g -a Talkies.app)
   before it takes the clipboard); on Wayland every type; on macOS the change count. An unknown
   state (nothing, an image, a failed read) counts as someone else's. A snapshot that can't read
   a text type, or whose owner times out, stops the paste.
-- A single operation lock prevents overlapping stop/transcribe requests.
+- One recording is transcribed and pasted at a time, in the order spoken, while the next may already
+  be recording. On X11 and Wayland a paste waits until a modifier used as the talk key is up:
+  `xdotool --clearmodifiers` would let go of it for the recording it holds.
+- Everything that can leave the computer goes through `outbound.py`: it checks "Never send
+  anything", writes a line in `left.sqlite3` (`ledger.py`) and only then lets the connection, the
+  cloud CLI's prompt, the link or the MCP answer go. A line that can't be written means nothing
+  is sent (a rewrite falls back to the words as spoken; loading a model falls back to the copy on
+  disk). An audit hook in the service, the CLI, the MCP server and the helpers that see audio
+  refuses connections past this computer that no open line covers (Python's own sockets; compiled
+  code can't be watched this way), and `tests/test_outbound_only.py` fails when a module gains a
+  way out that doesn't go through it. The speech model's own process (`engine_process.py`) goes
+  further: once its model is on disk it may not connect at all (`outbound.stay_here`). A line names its recording by when it started, before there
+  is a row in History, so it stands when the save fails (`outbound.saved`, `outbound.lost`). The
+  record is its own file, not a table in History, so that neither a lock on it nor damage to it
+  can hold up saving a dictation. Lines go only when the user says so (`ledger.clear`, from the
+  window's own page and nothing else; `ledger.prune`, after `left_retention_days`), and the date
+  the record counts from moves forward in the same transaction, so no sentence built on it covers
+  a time whose lines are gone.
+- One service at a time (`one_service.py`): `talkies daemon` takes a lock in the state folder before
+  it opens anything, and holds it until its process has ended. A second one waits. If the first still
+  answers requests after 10 s, it says that Talkies is already running and exits with 0, so that
+  systemd and launchd don't start it again. If the first doesn't answer (it is shutting down, with a
+  recording to finish), it waits up to 60 s and then exits with 1, so that they do.
+- Transcribing a saved recording again and transcribing a file are outside the operation lock, so
+  that dictation goes on while they run: both ask the speech model for one piece of at most 25 s at
+  a time, never two between them, and for none while a dictation is under way or its words wait to
+  be pasted (`model_turns.py`). One recording is transcribed again at a time, and its new text isn't
+  saved if the item was corrected or discarded meanwhile. The text it replaces is kept in the
+  item's metadata, to put back (`earlier_text.py`); the choice of mode and who may be sent the
+  words for its rewrite are in `again.py`.
 - The dashboard binds only to localhost and rejects non-local hosts; write requests require
   same-origin localhost access.
 
 ## Verified Limits
 
-- The implementation is verified on Linux/X11 and macOS 13+. GNOME Wayland is new: pasting was
+- The implementation is verified on Linux/X11 and macOS 14+. GNOME Wayland is new: pasting was
   tested in a headless GNOME 46 session; see [wayland.md](wayland.md). iOS and Android are not
   supported.
 - On X11 the hold-key listener depends on `xinput` and `xmodmap`; on Wayland it reads
@@ -173,6 +276,18 @@ login item dev.talkies.login (/usr/bin/open -g -a Talkies.app)
 - Dictations, notes and meetings are transcribed in pause-aligned chunks while they record, so
   a stop only waits for the last chunk; a recording whose live transcription failed is
   transcribed whole at the end.
+- With `behavior.dictation_text = "whole"` (the default) or `"pauses"` (`whole.py`), a
+  dictation is transcribed as one recording, not joined from its chunks: at the stop, when
+  that is expected to add under 0.3 s judging by the last few passes on this computer, and with
+  `"pauses"` at each pause while it is spoken. A pass under way when the key comes up has to end
+  before anything else is transcribed, so a key let go in mid-sentence can wait a little longer.
+  On a computer that hears 24 s in at most 0.3 s more than 12 s, a dictation's chunks are 24 s
+  long, so one up to that length is heard once, in one go.
+- `scripts/release_to_paste.py` measures from the key's release to the text in a field, on
+  Linux/X11, with the real daemon on a private screen, clipboard and microphone, and how much
+  of the audio the recording kept. It refuses to measure on battery or a hot processor. Its
+  docstring says what a real key press adds. There is no such measurement for macOS, which has
+  one screen and one clipboard, the user's own.
 - The meeting recorder uses the default input/output devices selected when recording starts.
 - The daemon handles one recording stop/transcribe operation at a time.
 

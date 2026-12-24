@@ -1,0 +1,326 @@
+"""What the release workflow runs (scripts/release-*.sh, licences.py, run-tests.py), with a
+pretend gh: nothing here reaches GitHub or a keychain."""
+
+from __future__ import annotations
+
+import importlib.util
+import os
+import shutil
+import subprocess
+import tomllib
+from pathlib import Path
+
+import pytest
+
+from talkies import __version__
+
+ROOT = Path(__file__).parents[1]
+pytestmark = pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
+SECRETS = ("CERTIFICATE", "CERTIFICATE_PASSWORD", "APPLE_ID", "APPLE_TEAM_ID", "APPLE_APP_PASSWORD")
+
+
+def _script(name: str, *arguments: object, **environment: str) -> subprocess.CompletedProcess[str]:
+    clean = {k: v for k, v in os.environ.items() if k not in {*SECRETS, "GITHUB_ACTIONS"}}
+    return subprocess.run(
+        ["bash", str(ROOT / "scripts" / name), *map(str, arguments)],
+        env={**clean, **environment},
+        capture_output=True,
+        text=True,
+    )
+
+
+def _module(name: str):
+    spec = importlib.util.spec_from_file_location(
+        name.replace("-", "_"), ROOT / "scripts" / f"{name}.py"
+    )
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.fixture
+def files(tmp_path) -> Path:
+    folder = tmp_path / "files"
+    folder.mkdir()
+    for name in ("Talkies-0.1.0+9.gabc-arm64-adhoc.dmg", "talkies_0.1.0+9.gabc_amd64.deb"):
+        (folder / name).write_text("package")
+    (folder / "SHA256SUMS.txt").write_text("sums")
+    return folder
+
+
+@pytest.fixture
+def github(tmp_path):
+    """``github(state)`` runs release-draft.sh with a gh that knows a release in that state:
+    None for no release, "true" for a draft, "false" for one already published."""
+
+    said = tmp_path / "said"
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    gh = bin_ / "gh"
+    gh.write_text(
+        '#!/bin/bash\n[[ "$2" == view ]] && { [[ -n "$STATE" ]] && echo "$STATE"; exit; }\n'
+        f'printf "%s\\n" "$*" >> "{said}"\n'
+    )
+    gh.chmod(0o755)
+
+    def run(state: str | None, tag: str, folder: Path) -> tuple[int, str]:
+        said.write_text("")
+        path = f"{bin_}:{os.environ['PATH']}"
+        done = _script("release-draft.sh", tag, folder, "notes.md", STATE=state or "", PATH=path)
+        return done.returncode, said.read_text()
+
+    return run
+
+
+@pytest.mark.parametrize(
+    ("tag", "accepted"),
+    [
+        (f"v{__version__}", True),
+        (f"v{__version__}-preview.3", True),
+        ("v99.0.0", False),
+        (f"v{__version__}-", False),
+        (__version__, False),
+        ("v" + __version__.replace(".", "x"), False),
+    ],
+)
+def test_a_release_tag_names_the_version_in_the_code(tag, accepted) -> None:
+    assert (_script("release-tag.sh", tag).returncode == 0) is accepted
+
+
+def test_a_new_release_is_only_ever_a_draft(github, files) -> None:
+    code, said = github(None, "v0.1.0", files)
+    assert code == 0 and said.startswith("release create v0.1.0 --draft --verify-tag --title")
+    assert "--prerelease" not in said and "adhoc.dmg" in said
+    code, said = github(None, "v0.1.0-preview.3", files)
+    assert code == 0 and "--draft --verify-tag --prerelease --title Talkies 0.1.0 preview 3" in said
+
+
+def test_a_draft_gets_the_new_files_and_keeps_its_notes(github, files) -> None:
+    code, said = github("true", "v0.1.0", files)
+    assert code == 0 and said.startswith("release upload v0.1.0 --clobber")
+    assert "notes" not in said
+
+
+def test_a_published_release_is_never_touched(github, files) -> None:
+    assert github("false", "v0.1.0", files) == (1, "")
+
+
+def test_a_release_without_checksums_is_not_drafted(github, files) -> None:
+    (files / "SHA256SUMS.txt").unlink()
+    assert github(None, "v0.1.0", files) == (1, "")
+
+
+def test_without_signing_secrets_the_build_is_ad_hoc_and_with_some_it_stops(tmp_path) -> None:
+    keychain = tmp_path / "keychain"
+    none = _script("release-keychain.sh", keychain)
+    assert (none.returncode, none.stdout) == (0, "")
+    some = _script("release-keychain.sh", keychain, CERTIFICATE="invented", APPLE_ID="invented")
+    assert some.returncode == 1 and some.stdout == ""
+    assert "CERTIFICATE_PASSWORD APPLE_TEAM_ID APPLE_APP_PASSWORD" in some.stderr
+    # All of them, on someone's own machine: its keychains are left alone.
+    every = _script("release-keychain.sh", keychain, **dict.fromkeys(SECRETS, "invented"))
+    assert every.returncode == 1 and every.stdout == ""
+    assert not keychain.exists()
+
+
+def test_the_notes_say_how_to_install_each_file_and_that_a_mac_build_is_not_signed(tmp_path):
+    repo = tmp_path / "repo"
+    (repo / "scripts").mkdir(parents=True)
+    shutil.copy(ROOT / "scripts/release-notes.sh", repo / "scripts")
+    git = ["git", "-c", "user.name=T", "-c", "user.email=t@example.invalid", "-C", str(repo)]
+    commit = [*git, "commit", "-q", "--allow-empty", "--no-gpg-sign", "-m"]
+    subprocess.run([*git, "init", "-q"], check=True)
+    subprocess.run([*commit, "An old change"], check=True)
+    subprocess.run([*git, "tag", "v0.1.0"], check=True)
+    subprocess.run([*commit, "Lists read better"], check=True)
+    subprocess.run([*git, "tag", "v0.2.0"], check=True)
+    files = tmp_path / "files"
+    files.mkdir()
+
+    subprocess.run([*git, "tag", "v0.2.1"], check=True)
+
+    def notes(tag: str = "v0.2.0") -> str:
+        command = ["bash", repo / "scripts/release-notes.sh", tag, files]
+        return subprocess.run(command, capture_output=True, text=True, check=True).stdout
+
+    (files / "Talkies-0.2.0+2.gabc-arm64.dmg").write_text("")
+    signed = notes()
+    assert "- Lists read better" in signed and "An old change" not in signed
+    assert "Talkies-0.2.0+2.gabc-arm64.dmg" in signed
+    assert "Open Anyway" not in signed and "Ubuntu" not in signed
+    (files / "Talkies-0.2.0+2.gabc-arm64.dmg").rename(
+        files / "Talkies-0.2.0+2.gabc-arm64-adhoc.dmg"
+    )
+    (files / "talkies_0.2.0+2.gabc_amd64.deb").write_text("")
+    adhoc = notes()
+    assert "not signed by a developer registered with Apple" in adhoc and "Open Anyway" in adhoc
+    assert "sudo apt install ./talkies_0.2.0+2.gabc_amd64.deb" in adhoc
+    assert "pip" not in adhoc
+    (files / "talkies_local-0.2.0-py3-none-any.whl").write_text("")
+    python = notes()
+    assert (
+        "\ntalkies-env/bin/python -m pip install -c Talkies-constraints.txt "
+        "./talkies_local-0.2.0-py3-none-any.whl\n" in python
+    )
+    assert "sudo apt install ./talkies_0.2.0+2.gabc_amd64.deb" in python  # still the package
+
+    # Notes somebody wrote for the version take the place of the commits' subjects, also in a
+    # preview of it.
+    written = repo / "docs/releases/0.2.0.md"
+    written.parent.mkdir(parents=True)
+    written.write_text("# Talkies 0.2.0\n\nLists are better.\n\n## Known limits\n\n- None.\n")
+    for tag in ("v0.2.0", "v0.2.0-preview.1"):
+        ours = notes(tag)
+        assert ours.startswith("Lists are better.\n\n## Known limits\n\n- None.\n\n## Installing\n")
+        assert "- Lists read better" not in ours and "sudo apt install" in ours
+    assert "- Lists read better" in notes("v0.2.1")  # another version's aren't used
+
+
+def test_the_licence_list_names_each_package_and_library_and_reports_the_unknown(tmp_path) -> None:
+    licences = _module("licences")
+    site = tmp_path / "site-packages"
+    for name, metadata in {
+        "alpha-1.0": "Name: alpha\nVersion: 1.0\nLicense-Expression: MIT\nHome-page: https://a.invalid",
+        "beta-2.0": "Name: beta\nVersion: 2.0\nClassifier: License :: OSI Approved :: BSD License",
+        "gamma-3.0": "Name: gamma\nVersion: 3.0",
+        "talkies_local-0.1.0": "Name: talkies-local\nVersion: 0.1.0",
+    }.items():
+        info = site / f"{name}.dist-info"
+        (info / "licenses").mkdir(parents=True)
+        (info / "METADATA").write_text(f"Metadata-Version: 2.4\n{metadata}\n\nAbout it.\n")
+    (site / "alpha-1.0.dist-info/licenses/LICENSE").write_text("Do as you like, says alpha.")
+    libs = site / "av.libs"
+    libs.mkdir()
+    for name in ("libavcodec-1a2b3c4d.so.62.28.103", "libdav1d.7.dylib", "libmystery.so.1"):
+        (libs / name).write_text("")
+    output = tmp_path / "licences.txt"
+    assert licences.write(site, output) == ["av.libs/libmystery.so.1"]
+    text = output.read_text()
+    assert "alpha 1.0: MIT (https://a.invalid)" in text and "Do as you like, says alpha." in text
+    assert "beta 2.0: BSD License" in text and "gamma 3.0: not stated" in text
+    assert "libavcodec-1a2b3c4d.so.62.28.103: FFmpeg, LGPL" in text and "dav1d, BSD-2" in text
+    assert "talkies-local" not in text
+
+
+def test_an_install_from_source_gets_the_library_versions_in_uv_lock(tmp_path) -> None:
+    uv = shutil.which("uv")
+    if uv is None:
+        pytest.skip("needs uv")
+    said = tmp_path / "said"
+    # The real uv reads the lock; the install itself is only written down, with its constraints.
+    fake = tmp_path / "bin/uv"
+    fake.parent.mkdir()
+    fake.write_text(
+        f'#!/bin/bash\n[[ "$1" == tool ]] || exec "{uv}" --offline "$@"\n'
+        f'echo "$*" > "{said}"\n'
+        'while [[ $# -gt 0 ]]; do [[ "$1" != --constraints ]] || '
+        f'cat "$2" >> "{said}"; shift; done\n'
+    )
+    fake.chmod(0o755)
+    path = f"{fake.parent}:{os.environ['PATH']}"
+    done = _script("install-tool.sh", "--managed-python", PATH=path)
+    assert done.returncode == 0, done.stderr
+    command, *constraints = said.read_text().splitlines()
+    assert command.startswith("tool install --force --managed-python --python 3.12")
+    held = {
+        p["name"]: p["version"] for p in tomllib.loads((ROOT / "uv.lock").read_text())["package"]
+    }
+    assert f"huggingface-hub=={held['huggingface-hub']}" in {c.split(" ;")[0] for c in constraints}
+    assert not any(c.startswith(("talkies", "-e", ".")) for c in constraints)
+    for script in ("install.sh", "install-macos.sh"):
+        text = (ROOT / "scripts" / script).read_text()
+        assert "\nscripts/install-tool.sh" in text and "uv tool install" not in text
+    assert "ffmpeg" not in text  # a Mac records and reads files without the program
+
+
+@pytest.mark.parametrize(
+    ("chip", "macos", "installs", "says"),
+    [
+        ("arm64", "14.2", "--constraints", ""),
+        ("arm64", "13.7.1", "", "needs macOS 14 or later"),
+        ("x86_64", "13.7.1", "talkies-local .", "An Intel Mac"),
+    ],
+)
+def test_an_install_from_source_fits_the_mac_it_is_on(
+    tmp_path, chip, macos, installs, says
+) -> None:
+    """uv.lock's libraries have no builds for an Intel Mac, nor for macOS 13 on Apple silicon."""
+
+    said = tmp_path / "said"
+    said.touch()
+    for name, answer in {
+        "uname": f'[[ "$1" == -m ]] && echo {chip} || echo Darwin',
+        "sw_vers": f"echo {macos}",
+        "uv": f'[[ "$1" == export ]] && echo "numpy==1" > "${{@: -1}}" || echo "$*" >> "{said}"',
+    }.items():
+        fake = tmp_path / "bin" / name
+        fake.parent.mkdir(exist_ok=True)
+        fake.write_text(f"#!/bin/bash\n{answer}\n")
+        fake.chmod(0o755)
+    path = f"{tmp_path / 'bin'}:{os.environ['PATH']}"
+    done = _script("install-tool.sh", "--managed-python", PATH=path)
+    assert (done.returncode == 0) == bool(installs), done.stderr
+    assert installs in said.read_text() and says in done.stderr
+    assert bool(said.read_text()) == bool(installs)
+    assert ("--constraints" in said.read_text()) == (chip == "arm64" and bool(installs))
+
+
+def test_a_release_still_carries_the_wheel_and_its_constraints(tmp_path) -> None:
+    """The README sends people to them, and the workflow must not lose them unnoticed."""
+
+    uv = shutil.which("uv")
+    if uv is None:
+        pytest.skip("needs uv")
+    workflow = (ROOT / ".github/workflows/release.yml").read_text()
+    assert "run: scripts/release-wheel.sh dist" in workflow
+    for file in ("dist/talkies_local-*.whl", "dist/Talkies-constraints.txt"):
+        assert f"\n            {file}\n" in workflow
+    # The real uv reads the lock. Building and installing are pretend: a wheel by name only, and
+    # an environment whose pip is written down and whose talkies answers ``version``.
+    said = tmp_path / "said"
+    fake = tmp_path / "bin/uv"
+    fake.parent.mkdir()
+    fake.write_text(f"""#!/bin/bash
+case "$1" in
+  build) while [[ "$1" != --out-dir ]]; do shift; done
+    mkdir -p "$2"; touch "$2/talkies_local-{__version__}-py3-none-any.whl" ;;
+  venv) for env; do :; done
+    mkdir -p "$env/bin"
+    printf '#!/bin/bash\\necho "$*" >> "{said}"\\n' > "$env/bin/python"
+    printf '#!/bin/bash\\necho {tmp_path.name}\\n' > "$env/bin/talkies"
+    [[ -e "{tmp_path}/old" ]] || printf '#!/bin/bash\\necho {__version__}\\n' > "$env/bin/talkies"
+    chmod +x "$env"/bin/* ;;
+  *) exec "{uv}" --offline "$@" ;;
+esac
+""")
+    fake.chmod(0o755)
+    path = f"{fake.parent}:{os.environ['PATH']}"
+    made = tmp_path / "dist"
+    done = _script("release-wheel.sh", made, PATH=path)
+    assert done.returncode == 0, done.stderr
+    wheel = f"talkies_local-{__version__}-py3-none-any.whl"
+    assert {file.name for file in made.iterdir()} == {wheel, "Talkies-constraints.txt"}
+    install, check = said.read_text().splitlines()
+    assert install.startswith("-m pip install") and check == "-m pip check"
+    assert f"-c {made}/Talkies-constraints.txt {made}/{wheel}" in install
+    named = (made / "Talkies-constraints.txt").read_text()
+    assert "huggingface-hub==" in named and "talkies" not in named and "#" not in named
+    # A wheel of another version than its name says is not released.
+    (tmp_path / "old").touch()
+    refused = _script("release-wheel.sh", made, PATH=path)
+    assert refused.returncode == 1 and "talkies --version says" in refused.stderr
+
+
+def test_the_test_runner_gives_every_file_to_exactly_one_share() -> None:
+    runner = _module("run-tests")
+    files = [(f"tests/test_{number}.py", number * 100) for number in range(23)]
+    for workers in (1, 3, 40):
+        planned = runner.shares(files, workers)
+        whole = [name for share in planned for name in share if "::" not in name]
+        assert sorted(whole) == sorted(name for name, _size in files)
+        assert all(share for share in planned)
+    # The slow test it splits is still there, with the cases it lists.
+    for test in runner.SLOW:
+        file, name = test.split("::")
+        assert f"def {name}(" in (ROOT / file).read_text()

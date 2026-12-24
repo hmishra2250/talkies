@@ -162,6 +162,8 @@ def test_tools_list_schema() -> None:
         "get_transcript",
         "search_transcripts",
         "list_folders",
+        "get_decisions",
+        "get_action_items",
     }
     for tool in tools.values():
         assert tool["description"]
@@ -365,6 +367,25 @@ def _private(store: TranscriptStore, text: str) -> int:
     )
 
 
+def test_a_private_meeting_sqlite_cannot_read_is_not_available(store: TranscriptStore) -> None:
+    clients = store.create_folder("Clients")["id"]
+    # NaN is JSON to Python and not to SQLite, which then can't look up whether it is private.
+    for private in (True, False):
+        item = store.save(
+            mode="meeting",
+            text="Budget review",
+            audio_path=None,
+            note_path=None,
+            metadata={"private": private, "level": float("nan")},
+        )
+        store.move_to_folder([item], int(clients))
+    for tool, arguments in (("list_meetings", {}), ("search_transcripts", {"query": "budget"})):
+        result = call(tool, arguments, store=mcp.ReadOnlyStore(store.database))
+        assert [found["id"] for found in result["structuredContent"]["items"]] == [item]
+    [folder] = call("list_folders", {}, store=store)["structuredContent"]["folders"]
+    assert folder["count"] == 1
+
+
 def test_private_meetings_are_not_available(store: TranscriptStore) -> None:
     shared = save(store, "meeting", "Budget review with finance")
     hidden = _private(store, "Budget talk with my doctor")
@@ -506,6 +527,25 @@ def test_history_is_read_from_the_default_database(tmp_path: Path) -> None:
     assert result["isError"] is False and "Pricing review." in result["content"][0]["text"]
 
 
+def test_a_folder_of_private_meetings_only_is_not_named(store: TranscriptStore) -> None:
+    """Its name was listed, with 0 items, and in the answer to a wrong folder's name."""
+
+    store.create_folder("Work")
+    secret = int(store.create_folder("Leaving Acme")["id"])
+    number = save(store, "meeting", "the notice period")
+    store.move_to_folder([number], secret)
+    listed = call("list_folders", {}, store=store)
+    assert "Leaving Acme: 1 item" in listed["content"][0]["text"]
+
+    store.update_metadata(number, {"private": True})
+    assert "Leaving" not in json.dumps(call("list_folders", {}, store=store))
+    for name in ("Sales", "Leaving Acme", str(secret)):
+        missing = call("list_meetings", {"folder": name}, store=store)
+        assert missing["isError"] is True
+        assert missing["content"][0]["text"] == f"No folder called {name!r}. Folders: Work"
+    assert [folder["name"] for folder in store.folders()] == ["Leaving Acme", "Work"]
+
+
 def test_folders_are_listed_and_narrow_meetings_and_search(store: TranscriptStore) -> None:
     assert call("list_folders", {}, store=store)["structuredContent"] == {"folders": []}
     work = int(store.create_folder("Work", rule="acme")["id"])
@@ -560,3 +600,93 @@ def test_an_assistant_gets_the_calendar_event_without_addresses_or_link(
         "start": "2026-12-07T10:00:00+00:00",
         "attendees": ["Ana Lopez"],
     }
+
+
+def _timed_meeting(store: TranscriptStore) -> int:
+    segments = [
+        {"start": 0.0, "end": 3.0, "speaker": "you", "text": "What about the pricing page?"},
+        {
+            "start": 3763.5,
+            "end": 3766.0,
+            "speaker": "them",
+            "voice": "them-1",
+            "text": "The pricing page goes live",
+        },
+        {
+            "start": 3766.0,
+            "end": 3769.0,
+            "speaker": "them",
+            "voice": "them-1",
+            "text": "on Monday the tenth.",
+        },
+    ]
+    return store.save(
+        mode="meeting",
+        text=" ".join(segment["text"] for segment in segments),
+        audio_path=None,
+        note_path=None,
+        metadata={"segments": segments, "voices": {"them-1": {"name": "Priya"}}},
+    )
+
+
+def test_a_search_gives_the_moment_a_thing_was_said(store: TranscriptStore) -> None:
+    meeting = _timed_meeting(store)
+    result = call("search_transcripts", {"query": "live on monday"}, store=store)
+    [item] = result["structuredContent"]["items"]
+    assert item["id"] == meeting
+    assert item["lines"] == [
+        {
+            "start": 3763.5,
+            "end": 3769.0,
+            "time": "1:02:43",
+            "speaker": "Priya",
+            "text": "The pricing page goes live on Monday the tenth.",
+        }
+    ]
+    assert "[1:02:43] Priya: The pricing page goes live" in inner(result["content"][0]["text"])
+    # Corrected by hand, its times are no longer those of its words: the snippet alone.
+    store.update_text(meeting, "The pricing page goes live on Tuesday.")
+    result = call("search_transcripts", {"query": "tuesday"}, store=store)
+    [item] = result["structuredContent"]["items"]
+    assert item["lines"] == [] and "Tuesday" in inner(result["content"][0]["text"])
+
+
+@pytest.mark.parametrize(
+    ("said", "rest"), [(3, ""), (4, "and 1 more line"), (5, "and 2 more lines")]
+)
+def test_a_search_counts_the_lines_it_leaves_out(
+    store: TranscriptStore, said: int, rest: str
+) -> None:
+    text = "The parking permits are renewed in June, as they were last year."
+    segments = [
+        {"start": at * 60.0, "end": at * 60.0 + 5, "text": text, "speaker": "them"}
+        for at in range(said)
+    ]
+    store.save(
+        mode="meeting",
+        text=" ".join([text] * said),
+        audio_path=None,
+        note_path=None,
+        metadata={"segments": segments},
+    )
+    result = call("search_transcripts", {"query": "permits"}, store=store)
+    shown = inner(result["content"][0]["text"]).strip().splitlines()
+    assert shown[-1].strip() == (rest or f"[02:00] Them: {text}")
+
+
+def test_a_transcript_gives_its_lines_when_asked(store: TranscriptStore) -> None:
+    meeting = _timed_meeting(store)
+    plain = call("get_transcript", {"id": meeting}, store=store)["structuredContent"]
+    assert "lines" not in plain
+    asked = {"id": meeting, "lines": True, "speaker_names": False}
+    lines = call("get_transcript", asked, store=store)["structuredContent"]["lines"]
+    assert [(line["time"], line["speaker"]) for line in lines] == [
+        ("00:00", "You"),
+        ("1:02:43", "Them"),
+    ]
+    store.update_metadata(meeting, {"private": True})
+    assert call("get_transcript", asked, store=store)["isError"] is True
+    assert (
+        call("search_transcripts", {"query": "pricing"}, store=store)["structuredContent"]["items"]
+        == []
+    )

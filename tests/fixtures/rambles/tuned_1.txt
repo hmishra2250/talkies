@@ -1,0 +1,175 @@
+### cache eviction
+mind: Redis > Postgres
+Okay so I've been looking at the session cache and I think the problem is the eviction, not the size. We evict on every write… and that means a busy user pushes everyone else out. So the first thing I want is a proper TTL, say thirty minutes, and eviction only when we're over the limit. Let's put it in Redis, that's what everybody does.
+==
+Then the tests. There's a test called test_cache_full that passes for the wrong reason, it never fills the cache. Make it fill the cache. And add one for the TTL with a fake clock, please don't use sleep.
+==
+Actually about where it lives. We already run Postgres for everything else and I don't want another service to look after… so no, not Redis, use Postgres with an unlogged table. It's a small thing, a few thousand rows.
+==
+And leave the public API alone. Nothing in client.py changes.
+
+### upload retries
+The upload client gives up too early. If the network drops for two seconds the whole upload fails and the user has to start again from zero, which on a big file is… it's just awful. I want retries with backoff, five attempts, starting at half a second. And it should resume from the last chunk that was acknowledged.
+==
+Next thing, the progress bar. It jumps back to zero on a retry. It should stay where it was. I don't care if it's slightly wrong, I care that it doesn't go backwards.
+==
+Another thing, the error message says "Unknown error". We know what the error is, it's in the response body. Show that.
+==
+Don't touch the server for any of this. If you think the server needs a change, write it down in the pull request and I'll look at it.
+
+### login bug
+So there's this bug that Priya found this morning. You log in on Safari, you close the tab, you open it again and you're logged out. But only on Safari, Chrome is fine. My guess is the cookie, because we set SameSite to None and I don't think we set Secure on staging. So start there. Reproduce it first, write a failing test if you can, and then fix it.
+==
+While you're in there, the logout button. It calls the endpoint twice. You can see it in the network tab. I think it's the form submitting and the click handler both firing. Remove the click handler.
+==
+Oh and one more thing, the session length. Marketing want people to stay logged in for ninety days. I'm not sure about that… security said thirty. Leave it at thirty for now and add a setting.
+
+### release plan
+mind: Tuesday > Thursday
+Right, the release. I was thinking we ship on Tuesday, because the blog post is ready and Dana is back from holiday. The build is green, the notes are written, there's just the migration left.
+==
+The migration worries me. It rewrites the whole events table and on production that's forty million rows. We tried it on a copy last week and it took fifty minutes. I want it to run in batches, ten thousand at a time, with a pause between them, and I want to be able to stop it and carry on.
+==
+So given that, Tuesday is too early. Let's say Thursday instead. That gives us a day to run the migration on staging and a day to look at it.
+==
+For the blog post, change the date, obviously, and take out the paragraph about the mobile app because that isn't ready. Everything else stays as it is.
+
+### dashboard redesign
+I had a look at the dashboard on my phone and it's not great. The cards are fine but the table underneath, you have to scroll sideways to see the status, which is the one thing you want to see. So on a narrow screen make each row a card, status first, then the name, then the date in small grey text.
+==
+The colours. The green we use for "active" and the green for "paid" are different greens and I keep wondering whether that means something. It doesn't. Use one.
+==
+I also want a way to get to a customer quickly. Command K, type a name, press return. We have the search endpoint already so it's only the front end. Keep it simple, no fuzzy matching, no recent searches, just a list.
+==
+And the empty state. At the moment a new account sees an empty table with headers and nothing else. Say something. "No invoices yet. The first one appears here when you send it." And a button.
+
+### slow query
+mind: index > materialised view
+The report page takes eleven seconds for the big customers. I ran explain on it and it's a sequential scan on line items, no surprise. I think all we need is an index on account and created at. Try that first and tell me what the time is before and after.
+==
+Hmm, although… the sum over all the years, an index won't help with that, it still has to read every row. So on second thought, not an index. Make it a materialised view, refreshed every hour. Nobody needs those numbers to the minute.
+==
+Then on the page itself, show when the numbers are from. "Updated at 14:00", something like that. Small, under the title.
+==
+And please check the export as well. It runs the same query, so it's probably just as slow, and it might even time out for the largest ones.
+
+### onboarding email
+I want to rewrite the first email people get. Right now it has five links and nobody clicks any of them. One link. The link goes to the page where you connect your calendar, because the people who connect a calendar stay and the others don't.
+==
+The tone, it's a bit much. "We're thrilled to have you on board." No. Just say hello, say what it does in one line, and say what to do next. Sign it with my name, not "the team".
+==
+Timing. It goes out immediately, which means it arrives while they are still in the app. Wait an hour. If they've connected the calendar by then don't send it at all.
+==
+I'd also like to know if this works, so send the old one to half of them for two weeks. We'll look at how many connected a calendar in the first three days.
+
+### refactor of config
+Okay the config module. It's two thousand lines and every time I open it I lose ten minutes. I want to split it but I don't want to change how it behaves, not at all. So first… first write tests for what it does now, the odd parts as well, the way it falls back to the environment and the way it ignores unknown keys. Those tests must pass before and after.
+==
+Then split it by what it is about. One file for paths, one for the model settings, one for behaviour. And config.py just imports them so that nobody else has to change an import.
+==
+There's a function called load legacy that reads the old format from 2023. Is anyone still using that? I don't think so. But I'm not sure, so don't delete it, just move it to its own file and log a line when it's used.
+==
+Do it in small commits. One commit for the tests, one for each file you move. If something goes wrong I want to be able to find it.
+
+### weekly update
+So for the weekly update. We finished the import from the old system, all of it, four hundred thousand records, and there were twelve that didn't come over, which I'm fixing by hand. That's done by tonight.
+==
+Hiring. We spoke to three people for the backend job. One was very good, Marta, and we've asked her to come back on Wednesday to meet the rest of you. The other two were nice but too junior for what we need now.
+==
+The thing I'm worried about is support. We had sixty tickets last week and normally it's twenty. About half of them are about the same thing, the password reset email going to spam. Tom is looking at it. If it's not fixed by Friday I'd like us to turn off the new mail provider and go back.
+==
+Next week I'm away on Monday and Tuesday. Ask Dana if anything burns.
+
+### settings page
+mind: tabs > one long page
+The settings page has grown to the point where nobody finds anything. I counted, there are sixty two settings. What I'd like is tabs along the top, general, account, notifications, billing.
+==
+And a search box, because even with groups people will not know where a thing is. It should match the words in the description as well as the name. If I type "email" I want to see everything that has to do with email.
+==
+Actually, with search, I don't think we need tabs at all. Tabs hide things. Let's do one long page instead, with headings, and a list of the headings on the left that scrolls you there.
+==
+Every setting saves by itself. No save button. Show a little tick for a second next to the thing you changed. If the save fails put it back the way it was and say why, right there, not in a toast at the bottom.
+
+### flaky tests
+The tests in CI fail about one time in five and everybody just presses re-run, me included. I looked at the last thirty failures. Twenty of them are the same test, the one that waits for the websocket. It has a timeout of one second and on the CI machine that's not enough… but making it longer isn't the answer either, it should wait for the event and not for the time.
+==
+The others are all over the place but there's a pattern, they are the ones that share the database. Two tests write to the same row. Give each test its own schema. I know it's slower. Let's see how much slower.
+==
+When that's done, remove the automatic retry in the workflow file. I want a failure to be a failure again.
+
+### trip planning
+mind: train > car
+Okay so the trip in May. There's five of us now because Jonas is coming too. I think we should take the train, it's four hours and nobody has to drive, and we can work on the way if we have to.
+==
+The place, I found two. One is right by the lake, it's got three bedrooms so somebody sleeps on the couch, and it's about nine hundred for the weekend. The other is bigger, further up the hill, five bedrooms, eleven hundred, but there's no shop within walking distance. I'd go for the big one honestly.
+==
+Which means… if we're up the hill with no shop then the train doesn't really work, does it. So forget the train, let's take the car. Jonas has the big one, we all fit.
+==
+Food. Everybody cooks one meal. I'll do Friday night. Somebody else should do breakfast on Saturday because I will not be awake.
+==
+Can you make a list of all this and a little table with the costs per person?
+
+### pricing thoughts
+I keep going back and forth on the pricing so let me just talk it through. Today we have three plans and ninety percent of people are on the middle one. The cheap one exists so that the middle one looks good, and the expensive one has four customers. That's a lot of page for four customers.
+==
+What if we had one plan. Per person, per month, everything included. It's easy to explain, it's easy to build, and we stop having the conversation about which feature is in which plan. The risk is that the big four pay less. I looked and it's about two thousand a month that we'd lose, and I think we'd get that back from people who don't sign up today because they can't work out what they need.
+==
+The other question is whether there should be a free tier. I say no. We had one, it brought us a lot of support work and almost nobody moved to a paid plan. A trial is enough. Fourteen days, no card.
+==
+So what I'd like from you is a page that shows the one plan, with a slider for the number of people, and underneath the questions people ask most. And keep the old page around, we might go back.
+==
+And for people on the old plans, nothing changes until they want it to. I don't want a single angry email about this. If someone on the cheap plan does nothing, they stay on the cheap plan, forever as far as I'm concerned.
+
+### api versioning
+mind: header > path
+We need to decide how to version the API before anybody outside uses it. My first idea is a header, like GitHub does it, with a date in it. It keeps the addresses clean.
+==
+The other part is how long we keep an old version. I'd say a year, and we send an email at six months and again at one month. We log which key uses which version so we know who to write to.
+==
+Thinking about the header again. When somebody pastes a curl command in a support ticket I can't see which version they're on… and people will forget it, they'll always forget it. So no, not a header, put it in the path. Slash v1. It's ugly and everybody understands it.
+==
+Errors should look the same everywhere. A code, a message a person can read, and a link to the page that explains it. Right now some of them are plain text and one of them, I'm not joking, is a picture.
+
+### photo app idea
+So here's an idea I had in the shower. You know how everyone has ten thousand photos and never looks at them. What if the app showed you exactly one photo a day. Not a memory from a year ago, just… one good photo. And you can keep it or let it go. That's the whole app.
+==
+It would have to pick well. That's the hard part. I don't think you need anything clever, you leave out the blurry ones and the screenshots and the receipts and then faces go first. If you keep a photo it learns that you like that sort of photo.
+==
+What it must not do is send a notification every morning. If you open it, there's a photo. If you don't, there isn't. And it doesn't count your days.
+==
+I'd build it for the phone only, and nothing leaves the phone. Let's do a tiny version, no account, no settings, and I'll give it to five friends.
+
+### accessibility pass
+I went through the app with VoiceOver and I got stuck three times. First, the menu button has no name, it just says "button". Give it one. Second, when the dialog opens the focus stays behind it, so you're reading the page under the dialog and you have no idea there's a dialog. Move the focus in, and back when it closes. Third, the chart. It's a canvas and it says nothing at all. Put a table behind it, hidden for the eye, with the same numbers.
+==
+Contrast. The grey text on the grey cards is three point one to one and it should be four point five. I'd rather make the text darker than the card lighter.
+==
+Then keyboard. You can't get to the row actions without a mouse because they only appear on hover. Show them on focus too. Actually, just show them always, that's better for everyone.
+==
+When you're done, write down how you tested each one so that I can do it again after the next release.
+
+### data loss report
+mind: soft delete > export
+A customer deleted a project by accident and there's no way to get it back. We had to go to the backup and it took Tom half a day. So the obvious thing is a soft delete, we keep it for thirty days and there's a bin.
+==
+How do we stop it from happening in the first place though? The delete button is right next to archive. Same size, same colour. Move it to the settings page of the project, at the bottom, and make people type the name.
+==
+Back to the bin. Every query in the whole code base would need to know about deleted projects, and we'd forget one, and then… yeah. No. Scratch the soft delete. When somebody deletes a project we export it to a file and keep the file for thirty days. Bringing it back is an import, and we have that already.
+==
+Tell the customer that it's back, and that we're sorry, and what we changed. Keep it to four sentences.
+
+### search relevance
+Search. People type a customer's name and get invoices, because an invoice has the name in it six times and the customer record has it once. So the ranking is just counting. I want an exact match on a name to come first, always, before anything else is even considered.
+==
+Then typos. "Micheal" should find Michael. One letter wrong or two swapped, not more, and only for words of five letters or more, or else everything matches everything.
+==
+And speed, it searches on every key. With three letters typed that's three queries. Wait a hundred and fifty milliseconds after the last key.
+==
+I don't want a new search engine for this. I know somebody is going to suggest one. Postgres can do all of that.
+
+### standup rambling
+Yesterday I mostly did the webhook thing. It works, it signs the payload, it retries, there's a page where you can see the last fifty deliveries. What's missing is documentation and I hate writing it but I'll do it today.
+==
+I'm a bit stuck on the test account for the payment provider. They gave us a sandbox but the sandbox doesn't send webhooks, which is, I mean, that's the only thing I need it for. If anyone knows somebody there please tell me.
+==
+Today I'm doing the docs, then I'm reviewing Priya's branch, and in the afternoon I'm at the dentist so I'm gone from three.

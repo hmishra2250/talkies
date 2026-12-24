@@ -25,6 +25,13 @@ from .platform import IS_MACOS
 
 LISTEN = "0A"  # TCP_LISTEN in /proc/net/tcp's state column
 LSOF = "/usr/sbin/lsof"
+# lsof looks through every program's files: half a second on a busy Mac, over three on one that
+# is overloaded.
+LONGEST = 10.0
+
+
+class CannotTellError(OSError):
+    """The system didn't say whose program it is."""
 
 
 def _proc_address(text: str) -> str:
@@ -93,9 +100,9 @@ def lsof_listeners(port: int, peer: str, output: str) -> list[int]:
     return uids
 
 
-def listeners(port: int, peer: str) -> list[int]:
+def listeners(port: int, peer: str, timeout: float = LONGEST) -> list[int]:
     """The uids of the sockets listening on ``port`` that take connections to ``peer``; those
-    this user can see, on macOS."""
+    this user can see, on macOS. Raises CannotTellError when the system doesn't say."""
 
     if IS_MACOS:
         try:
@@ -103,11 +110,11 @@ def listeners(port: int, peer: str) -> list[int]:
                 [LSOF, "-nP", f"-iTCP:{port}", "-sTCP:LISTEN", "-Fun"],
                 capture_output=True,
                 text=True,
-                timeout=3,
+                timeout=min(timeout, LONGEST),
                 check=False,
             )
-        except (OSError, subprocess.SubprocessError):
-            return []
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise CannotTellError(str(exc)) from exc
         return lsof_listeners(port, peer, done.stdout)
     tables = {}
     for name in ("tcp", "tcp6"):
@@ -115,12 +122,15 @@ def listeners(port: int, peer: str) -> list[int]:
             tables[name] = Path(f"/proc/net/{name}").read_text(encoding="ascii")
         except OSError:
             continue
+    if not tables:
+        raise CannotTellError("no list of sockets")
     return proc_listeners(port, peer, tables)
 
 
-def owned_by_me(port: int, peer: str) -> bool:
-    """Whether the program listening for ``peer``:``port`` runs as this user. False when that
-    can't be told: the transcript then stays here."""
+def owned_by_me(port: int, peer: str, timeout: float = LONGEST) -> bool:
+    """Whether the program listening for ``peer``:``port`` runs as this user. When the system
+    doesn't say, that is raised, not guessed: nothing is sent either way, but "another account's"
+    would send the user looking for something that isn't there."""
 
-    uids = listeners(port, peer)
+    uids = listeners(port, peer, timeout)
     return bool(uids) and all(uid == os.getuid() for uid in uids)

@@ -6,6 +6,7 @@ sign a real bundle only run on macOS.
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -74,6 +75,28 @@ def test_fingerprint_tracks_launcher_and_plist() -> None:
     assert macos_bundle.fingerprint(plist, source) == same
     assert macos_bundle.fingerprint(plist, macos_bundle.launcher_source("/b")) != same
     assert macos_bundle.fingerprint(macos_bundle.info_plist(python="/b"), source) != same
+
+
+def test_an_update_leaves_the_app_and_so_its_permissions_alone(tmp_path, monkeypatch) -> None:
+    """macOS knows an app signed ad hoc by its signature: signed again for a new version, it had
+    lost the microphone, the talk key and pasting."""
+
+    launcher = macos_bundle.launcher_source("/a")
+    plist = macos_bundle.info_plist(version="0.1.0", python="/a")  # as 0.1.0 built it
+    built = macos_bundle.fingerprint(
+        plist, launcher, macos_bundle.icon_digest(macos_bundle.icon_source())
+    )
+    app = tmp_path / "Talkies.app"
+    (app / "Contents/Resources").mkdir(parents=True)
+    (app / "Contents/Resources/talkies-build.json").write_text(json.dumps({"fingerprint": built}))
+    signed: list[str] = []
+    monkeypatch.setattr(macos_bundle, "_signature_valid", lambda _app: True)
+    monkeypatch.setattr(macos_bundle, "_compile_launcher", lambda *_a: signed.append("again"))
+    monkeypatch.setattr(macos_bundle, "write_icns", lambda *_a: None)
+    monkeypatch.setattr(
+        macos_bundle.subprocess, "run", lambda *_a, **_k: SimpleNamespace(returncode=0)
+    )
+    assert macos_bundle.build_app(app, python="/a", register=False) == app and signed == []
 
 
 def test_icon_comes_from_the_packaged_asset_and_is_fingerprinted(tmp_path) -> None:
@@ -267,8 +290,8 @@ def test_menu_at_rest_is_the_shipping_menu_in_the_spec_order() -> None:
         "Hold fn to dictate, fn + Space for hands-free",
         "—",
         "Start Dictation",
-        "Record Voice Note",
-        "Record Meeting",
+        "Record a Voice Note",
+        "Record a Meeting",
         "—",
         "Paste Last Meeting",
         "Ask About Last Meeting",
@@ -312,6 +335,21 @@ def test_menu_at_rest_is_the_shipping_menu_in_the_spec_order() -> None:
     assert all(item.indent == 1 and item.action == "askAssistant:" for item in questions)
 
 
+def test_the_menu_offers_a_check_for_updates_then_the_update() -> None:
+    def item(status: dict) -> object:
+        full = {"ok": True, "state": "idle", "permissions": GRANTED, **status}
+        items = macos_app.menu_items(macos_app.menu_state(full), full, microphone="granted")
+        return next((item for item in items if item.action == "checkUpdates:"), None)
+
+    assert item({}) is None  # an older service, which can't check
+    for state in ("idle", "checking", "current", "failed"):
+        assert item({"update": {"state": state}}).title == "Check for Updates…"
+    for state in ("available", "ready"):
+        assert item({"update": {"state": state}}).title == "Update Available…"
+    # Marked as the menu's, so that Settings scrolls to the answer.
+    assert macos_app.CHECK_FOR_UPDATES == {"command": "update_check", "source": "menu"}
+
+
 def test_menu_while_dictating_matches_the_spec() -> None:
     status = {
         "ok": True,
@@ -332,8 +370,8 @@ def test_menu_while_dictating_matches_the_spec() -> None:
         "—",
         "Stop and Paste",
         "Cancel Recording",
-        "Record Voice Note",
-        "Record Meeting",
+        "Record a Voice Note",
+        "Record a Meeting",
         "—",
         "Paste Last Transcript",
         "Copy Last Transcript",
@@ -352,9 +390,62 @@ def test_menu_while_dictating_matches_the_spec() -> None:
     assert by_title["Stop and Paste"].enabled and by_title["Stop and Paste"].action == "primary:"
     cancel = by_title["Cancel Recording"]
     assert (cancel.key, cancel.modifiers, cancel.enabled) == ("\x1b", "none", True)
-    for title in ("Record Voice Note", "Record Meeting", "Paste Last Transcript"):
+    for title in ("Record a Voice Note", "Record a Meeting", "Paste Last Transcript"):
         assert not by_title[title].enabled
     assert by_title["Open at Login"].checked is False
+
+
+@pytest.mark.parametrize("mode", ["meeting", "note"])
+def test_a_paused_recording_in_the_menu(mode) -> None:
+    status = {
+        "ok": True,
+        "state": "recording",
+        "mode": mode,
+        "started_at": "2026-12-05T10:00:00+00:00",
+        "away": 0.0,
+        "permissions": GRANTED,
+    }
+    now = datetime(2026, 12, 5, 10, 30, 0, tzinfo=UTC)
+
+    def shown(**changes):
+        state = macos_app.menu_state({**status, **changes}, microphone="granted", now=now)
+        items = macos_app.menu_items(state, {**status, **changes}, microphone="granted")
+        return state, {item.title: item for item in items}
+
+    going, items = shown()
+    assert going.elapsed == "30:00" and macos_app.pause_request(going) == {"command": "pause"}
+    assert items["Pause Recording"].action == "togglePause:" and items["Pause Recording"].enabled
+    # Paused, the clock stands where it was and the microphone's live glyph is gone.
+    paused, items = shown(paused=True, recorded=600.0, away=1200.0)
+    assert paused.elapsed == "10:00" and "paused" in paused.title
+    assert paused.icon != going.icon
+    assert macos_app.pause_request(paused) == {"command": "resume"}
+    assert "Pause Recording" not in items and items["Stop and Save"].enabled
+    # Going again, the time away isn't in it.
+    assert shown(away=1200.0)[0].elapsed == "10:00"
+
+
+def test_a_hands_free_dictation_can_be_paused_from_the_menu() -> None:
+    status = {
+        **{"ok": True, "state": "recording", "mode": "dictation", "hands_free": True},
+        **{"started_at": "2026-12-05T10:00:00+00:00", "permissions": GRANTED},
+        **{"can_pause": True, "pause_key": "p"},
+    }
+
+    def items(**changes):
+        state = macos_app.menu_state({**status, **changes}, microphone="granted")
+        found = macos_app.menu_items(state, {**status, **changes}, microphone="granted")
+        return state, {item.title: item for item in found}
+
+    pause = items()[1]["Pause Recording"]
+    assert (pause.key, pause.modifiers, pause.enabled) == ("p", "ctrl+cmd", True)
+    state, paused = items(paused=True, recorded=42.0)
+    assert state.title == "Dictation paused" and state.elapsed == "0:42"
+    assert "Your words are kept" in state.tooltip
+    assert paused["Resume Recording"].action == "togglePause:"
+    assert paused["Stop and Paste"].enabled
+    held = items(hands_free=False, can_pause=False)[1]  # letting go of the key ends it
+    assert "Pause Recording" not in held
 
 
 def test_the_live_panel_item_is_checked_while_the_panel_is_open() -> None:
@@ -937,7 +1028,7 @@ def test_menu_shows_the_speech_model_download_and_a_retry() -> None:
     assert item.title == "Loading Speech Model" and not item.enabled
     failed = {"state": "failed", "error": "Couldn’t reach the model hub"}
     (item,) = _model_menu({"model_ready": False, "model_download": failed})
-    assert item.title == "Retry Speech Model Download…" and item.action == "downloadModel:"
+    assert item.title == "Try the Speech Model Download Again…" and item.action == "downloadModel:"
 
 
 def test_menu_offers_the_better_model_while_v2_dictates() -> None:

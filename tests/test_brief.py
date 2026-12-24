@@ -6,7 +6,10 @@ import json
 from datetime import UTC, datetime
 from typing import Any
 
+import pytest
+
 from talkies import brief
+from talkies.joining import NEXT_WRITE_UP
 
 GENERAL = """**Summary**
 The team reviewed the launch plan.
@@ -103,6 +106,281 @@ def test_sections_of_a_write_up() -> None:
         "decisions": [("Go with plan B", False)],
         "actions": [],
     }
+
+
+def decisions(summary: str) -> list[str]:
+    return [text for text, _done in brief.sections(summary)["decisions"]]
+
+
+def actions(summary: str) -> list[str]:
+    return [text for text, _done in brief.sections(summary)["actions"]]
+
+
+# Write-ups as the templates ask for them, and what was read from them before other shapes were.
+USUAL = [
+    (GENERAL, 2, 3),
+    (HEADINGS, 0, 1),
+    (STANDUP, 0, 1),
+    ("**Summary**\nA quiet week.\n\n**Decisions**\n- None\n\n**Action items**\n- [ ] None\n", 0, 0),
+    (
+        "## Decisions\n- Move to Postgres\n- **Pricing**: keep it as is\n  - until March\n\n"
+        "## Action items\n- [ ] Ben: book the room\n  - the one upstairs\n- [x] You: tell Ana\n\n"
+        "## Budget review\n- 80% spent\n",
+        3,
+        3,
+    ),
+    (
+        "**Summary**\nA one-on-one.\n\n**Topics**\n- Growth\n\n**Feedback**\n- Good demo\n\n"
+        "**Action items**\n- [ ] Ana: share the plan\n\n_Written from half of the call._\n",
+        0,
+        1,
+    ),
+    (
+        "**Needs and pain points**\n- Slow exports\n\n**Objections and questions**\n- Price\n\n"
+        "**Commitments**\n- Send the quote\n\n**Next steps**\n- [ ] You: send it, by Friday\n",
+        0,
+        2,
+    ),
+    (
+        "**Strengths** and **Concerns**\n- Clear\n\n**Questions asked**\n- Why us?\n\n"
+        "**Next steps**\n1. Chen: a second round\n2. Ana: the references\n\n**Risks**: none\n",
+        0,
+        2,
+    ),
+    (
+        "# Notes\n\nKey decisions:\n* Hire two\n\nTo-dos:\n* Cy: the advert\n\nOther:\n* Lunch\n",
+        1,
+        1,
+    ),
+]
+
+
+@pytest.mark.parametrize(("summary", "decided", "to_do"), USUAL)
+def test_usual_write_ups_read_as_they_did(summary: str, decided: int, to_do: int) -> None:
+    lines = [" ".join(line.replace("**", "").split()) for line in summary.splitlines()]
+    assert (len(decisions(summary)), len(actions(summary))) == (decided, to_do)
+    for text in [*decisions(summary), *actions(summary)]:  # its own words, with nothing before
+        assert any(line.partition(" ")[2] in {text, f"[ ] {text}", f"[x] {text}"} for line in lines)
+
+
+@pytest.mark.parametrize(
+    "heading",
+    ["## 2. Decisions", "2. Decisions", "2. **Decisions**", "**2. Decisions**", "- **Decisions:**"]
+    + ["## What we decided", "**Agreed**", "**Agreements**", "**Decision**", "What was agreed:"]
+    + ["**Decisions & agreements**", "### Decisions (final)", "**Key points and decisions**"]
+    + ["## ✅ Decisions", "**Decisions** we made", "**Decisions from the call**"],
+)
+def test_headings_of_decisions(heading: str) -> None:
+    assert decisions(f"Hello.\n\n{heading}\n- Stop the second region\n") == [
+        "Stop the second region"
+    ]
+
+
+@pytest.mark.parametrize(
+    "heading",
+    ["## Tasks", "**Next steps & owners**", "**3. Action items**", "3. Action items", "**To do:**"]
+    + ["**Action items (open)**", "**Commitments** we made", "Agreed next steps:", "## Action plan"]
+    + ["**Next steps for the team**", "**Follow-up actions**", "**Risks and next steps**"]
+    + ["**Who does what**", "**Next steps (by owner)**"],
+)
+def test_headings_of_to_dos(heading: str) -> None:
+    for bullet in ("- ", "- [ ] ", "- [] ", "[ ] "):
+        summary = f"{heading}\n{bullet}Ben: start load testing\n"
+        assert actions(summary) == ["Ben: start load testing"]
+
+
+@pytest.mark.parametrize(
+    "heading",
+    ["## Summary", "**Discussion**", "**Open questions**", "**Risks & blockers**", "Notes:"]
+    + ["**Open questions:** who pays?", "4. **Discussion**", "**Questions for Ana**", NEXT_WRITE_UP]
+    + ["## Budget review", "# Cloud", "**Open decisions**", "**Decisions needed**"]
+    + ["**Previous action items**", "**Undecided**", "**Follow-up questions**"],
+)
+def test_a_section_of_its_own_ends_the_one_before(heading: str) -> None:
+    after = f"\n\n{heading}\n- The second region is slow\n\nIt costs too much.\n"
+    assert decisions(f"## Decisions\n- Stop it{after}") == ["Stop it"]
+    assert actions(f"## Next steps\n- Ben: stop it{after}") == ["Ben: stop it"]
+
+
+@pytest.mark.parametrize("heading", ["**Cloud**", "### Cloud", "**Cloud:**", "Cloud:", "__Cloud__"])
+def test_a_topic_inside_the_decisions_does_not_end_them(heading: str) -> None:
+    for first in ("", "- Hire two\n"):
+        summary = (
+            f"## Decisions\n{first}\n{heading}\n- Stop the second region\n\n"
+            f"{heading.replace('Cloud', 'Risk engine')}\n- Keep it\n\n"
+            "**Next steps**\n- Ben: the budget\n"
+        )
+        assert decisions(summary) == (
+            ["Hire two"] * bool(first) + ["Cloud: Stop the second region", "Risk engine: Keep it"]
+        )
+        assert actions(summary) == ["Ben: the budget"]
+    # Headings that are all as deep: the first comes straight after the section's.
+    flat = "## Decisions\n\n## Cloud\n- Stop it\n\n## Hiring\n- Hire two\n\n## Summary\n- Short\n"
+    assert decisions(flat) == ["Cloud: Stop it", "Hiring: Hire two"]
+
+
+def test_after_a_checklist_only_more_of_it_goes_on_under_another_heading() -> None:
+    summary = (
+        "**Action items**\n- [ ] Ana: the plan\n\n**Ben**\n- [ ] start load testing\n\n"
+        "**Budget**\n- 80% spent\n\nIt will do.\n"
+    )
+    assert actions(summary) == ["Ana: the plan", "Ben: start load testing"]
+    assert actions(summary.replace("**Action", "## **Action").replace("**B", "## **B")) == [
+        "Ana: the plan",
+        "Ben: start load testing",
+    ]
+
+
+def test_sections_that_are_bullets_themselves() -> None:
+    summary = (
+        "1. **Summary**\n   - Short\n2. **Decisions**\n   - Stop it\n3. **Action items**\n"
+        "   - Ben: tell them\n4. **Risks**\n   - Many\n"
+    )
+    assert (decisions(summary), actions(summary)) == (["Stop it"], ["Ben: tell them"])
+    topic = "**Cloud**\n- Costs rose\n- **Decisions:**\n  - Stop it\n- Latency is fine\n"
+    assert decisions(topic) == ["Stop it"]
+    inside = "**Next steps**\n- **Tasks:**\n  - Ben: go\n- **Updates:**\n  - Cy: ask\n- Ana: dig\n"
+    assert actions(inside) == ["Ben: go", "Cy: ask", "Ana: dig"]
+
+
+OWNED = [
+    "**Action items**\n\n**You**\n- [ ] send the quote\n\n**Ben**\n- [ ] start load testing\n",
+    "**Action items**\n\n**You:**\n- send the quote\n\n**Ben:**\n- start load testing\n",
+    "## Action items\n### You\n1. send the quote\n### Ben\n1. start load testing\n",
+    "**Action items**\n- **You**\n  - [ ] send the quote\n- **Ben**\n  - [ ] start load testing\n",
+    "**Tasks**\n- You:\n\t- send the quote\n- Ben:\n\t- start load testing\n",
+    "**Tasks**\n**You:** send the quote\n**Ben:** start load testing\n",
+    "**Your next steps**\nYou: send the quote\nBen: start load testing\n",
+    "**Tasks**\n| Owner | Task |\n|---|---|\n| You | send the quote |\n"
+    "| **Ben** | start load testing |\n",
+    "**Tasks**\n\nWhat | Who\n:-- | --:\nsend the quote | You\nstart load testing | Ben\n",
+    "**Tasks**\n\n| # | Task | Who | Status |\n|---|---|---|---|\n"
+    "| 1 | send the quote | You | Open |\n| 2 | start load testing | Ben | – |\n",
+]
+
+
+@pytest.mark.parametrize("summary", OWNED)
+def test_whose_a_to_do_is_goes_before_it_and_each_can_be_ticked(summary: str) -> None:
+    you, ben = "You: send the quote", "Ben: start load testing"
+    assert brief.sections(summary)["actions"] == [(you, False), (ben, False)]
+    for text in (you, ben):
+        ticked = brief.tick(summary, text)
+        assert ticked is not None
+        assert brief.sections(ticked)["actions"] == [(you, text == you), (ben, text == ben)]
+        again = brief.tick(ticked, text, False)
+        assert again is not None
+        assert brief.sections(again)["actions"] == [(you, False), (ben, False)]
+        assert len(ticked.splitlines()) == len(again.splitlines()) == len(summary.splitlines())
+
+
+def test_whose_it_is_is_said_once() -> None:
+    summary = (
+        "**Action items**\n**Cloud**\n- [ ] Ben: stop it\n- [ ] ask Ana\n\n"
+        "**Ana Lopez**\n- [ ] Ana Lopez to answer\n\n**Action items for Cy**\n- [ ] dig\n"
+    )
+    assert actions(summary) == [
+        "Ben: stop it",
+        "Cloud: ask Ana",
+        "Ana Lopez to answer",
+        "Cy: dig",
+    ]
+
+
+def test_a_table_of_to_dos() -> None:
+    summary = (
+        "**Action items**\n\n| Owner | Task | By | Status |\n|---|---|---|---|\r\n"
+        "| You | send: the quote | Wed | Open |\r\n| – | book a room | – | Done |\n"
+        "| None | None | – | |\n\nBen will also call.\n"
+    )
+    assert brief.sections(summary)["actions"] == [
+        ("You: send: the quote, by Wed", False),
+        ("book a room", True),
+        ("Ben will also call.", False),
+    ]
+    assert brief.tick(summary, "You: send: the quote, by Wed") == summary.replace(
+        "| You", "| [x] You"
+    )
+    assert brief.sections(brief.tick(summary, "book a room", False) or "")["actions"][1] == (
+        "book a room",
+        False,
+    )
+
+
+def test_sentences_under_their_heading() -> None:
+    summary = (
+        "**Decisions**\nThe team agreed to stop the second region.\n\n"
+        "**Action items**\nBen will start load testing.\n**Ana** sends the quote.\n"
+    )
+    assert decisions(summary) == ["The team agreed to stop the second region."]
+    assert actions(summary) == ["Ben will start load testing.", "Ana sends the quote."]
+    ticked = brief.tick(summary, "Ben will start load testing.")
+    assert ticked == summary.replace("Ben will", "[x] Ben will")
+    assert brief.sections(ticked)["actions"][0] == ("Ben will start load testing.", True)
+    # A decision in bold with nothing under it is one; with reasons under it, it goes before them.
+    bold = "**Decisions**\n\n**Stop the second region**\n\n**Keep the price**\n- It sells\n"
+    assert decisions(bold) == ["Stop the second region", "Keep the price: It sells"]
+
+
+def test_a_sentence_about_the_list_is_no_item() -> None:
+    summary = (
+        "**Decisions**\nThe team made two decisions.\n- Ship on Friday\n- Hire two\n\n"
+        "**Next steps**\nHere is what was agreed on:\n- Ben: tag it\n\n"
+        "Let me know if I missed any.\n"
+    )
+    assert decisions(summary) == ["Ship on Friday", "Hire two"]
+    assert actions(summary) == ["Ben: tag it"]
+    checklist = "**Action items**\nBusy week.\n- [ ] Ben: tag it\n\nThey meet again in May.\n"
+    assert actions(checklist) == ["Ben: tag it"]
+
+
+def test_ticking_one_leaves_the_others_on_the_list() -> None:
+    """A plain bullet has a box once it is ticked: that makes no checklist of the rest."""
+
+    summary = "**Tasks**\n- Ben: tag it\n\nAna will call.\n\n**Cy**\n- dig\n"
+    items = ["Ben: tag it", "Ana will call.", "Cy: dig"]
+    for text in items:
+        summary = brief.tick(summary, text) or ""
+        assert actions(summary) == items
+    assert [done for _text, done in brief.sections(summary)["actions"]] == [True] * 3
+
+
+def test_decisions_and_to_dos_under_one_heading() -> None:
+    summary = "**Decisions and action items**\n- Stop the second region\n- [ ] Ben: tell them\n"
+    assert decisions(summary) == ["Stop the second region"]
+    assert actions(summary) == ["Ben: tell them"]
+
+
+@pytest.mark.parametrize(
+    "nothing",
+    ["None", "None.", "None noted", "No decisions", "No decisions were made.", "None were made."]
+    + ["None discussed", "(none)", "*None*", "_None._", "–", "—", "N/A", "Nothing decided"]
+    + ["No action items were assigned.", "No formal decisions were made during the call."]
+    + ["No decisions or action items were recorded.", "There were no decisions.", "Ben: none"]
+    + ["None explicitly stated in the transcript.", "No decisions were made about the price."]
+    + ["No action items yet", "Not discussed", "None (a status call)", "No further action needed"]
+    + ["No decisions were made. It was a status call.", "Nothing to report.", "**None**"]
+    + ["The team did not make any decisions.", "None identified in the provided transcript."],
+)
+def test_nothing_is_never_an_item(nothing: str) -> None:
+    for heading in ("**Decisions**", "## Action items"):
+        for line in (f"- {nothing}", f"- [ ] {nothing}", nothing, f"\n{nothing}\n"):
+            read = brief.sections(f"{heading}\n{line}\n\n**Summary**\nShort.\n")
+            assert read == {"decisions": [], "actions": []}
+    assert decisions(f"**Decisions:** {nothing}\n") == []
+
+
+@pytest.mark.parametrize(
+    "item",
+    ["No deploys on Fridays", "None of the old keys may be used after Monday", "No new hires"]
+    + ["No decisions without Ana in the room", "Nothing ships before the audit", "Not in March"]
+    + ["No tasks are assigned without an owner", "No action items go out before Ben has read them"]
+    + ["None, but Ben will check the price", "No decision was made on price; Ben to ask Ana"]
+    + ["Nothing decided in the call goes out before Friday", "Nil returns are sent by Ben"],
+)
+def test_an_item_that_begins_with_no_stays(item: str) -> None:
+    for line in (f"- {item}", item):
+        assert decisions(f"**Decisions**\n{line}\n") == [item]
+        assert actions(f"**Action items**\n{line}\n") == [item]
 
 
 def test_titles_compare_without_dates_and_numbers() -> None:
@@ -226,3 +504,17 @@ def test_from_an_ics_the_user_is_not_someone_two_meetings_share() -> None:
     )
     # Sam is on every invitation, so Sam is the user: Ana's meeting is found, Ben's aren't.
     assert [m["id"] for m in brief.build(with_ana, rows)["meetings"]] == [8]
+
+
+@pytest.mark.parametrize(
+    ("written", "read"),
+    [
+        ("**You:** move `__init__.py`", "You: move `__init__.py`"),
+        ("__You:__ rename user__id to id", "You: rename user__id to id"),
+        ("__Ben__: call Ana", "Ben: call Ana"),
+        ("__call ana back__ today", "call ana back today"),
+    ],
+)
+def test_bold_goes_and_the_underscores_of_code_stay(written: str, read: str) -> None:
+    summary = f"## Action items\n- [ ] {written}\n"
+    assert brief.sections(summary)["actions"] == [(read, False)]

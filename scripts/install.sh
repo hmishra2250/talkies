@@ -61,6 +61,10 @@ else
   done
 fi
 
+# The system's list of words, by which Talkies tells a name from an ordinary word. Any language's
+# will do; Ubuntu's desktop has one, a small install has none.
+[[ -e /usr/share/dict/words ]] || missing_packages+=(wamerican)
+
 if [[ ${#missing_packages[@]} -gt 0 ]]; then
   if ! command -v apt-get >/dev/null 2>&1; then
     printf 'Talkies currently supports automatic dependency installation on Debian/Ubuntu.\n' >&2
@@ -72,6 +76,17 @@ if [[ ${#missing_packages[@]} -gt 0 ]]; then
     printf 'sudo is required to install missing system packages.\n' >&2
     exit 1
   fi
+  # Said before sudo asks for a password and other packages are installed for nothing.
+  for package in "${!MINIMUM_VERSIONS[@]}"; do
+    candidate="$(apt-cache policy "$package" 2>/dev/null | sed -n 's/^ *Candidate: //p')"
+    if [[ -n "$candidate" && "$candidate" != "(none)" ]] &&
+      dpkg --compare-versions "$candidate" lt "${MINIMUM_VERSIONS[$package]}"; then
+      printf 'Talkies needs %s %s or newer, and this system offers %s.\n' \
+        "$package" "${MINIMUM_VERSIONS[$package]}" "$candidate" >&2
+      printf 'It runs on Ubuntu 24.04 or Debian 13, or newer. Nothing was installed.\n' >&2
+      exit 1
+    fi
+  done
   printf 'Installing required Ubuntu/Debian packages: %s\n' "${missing_packages[*]}"
   sudo apt-get update
   sudo apt-get install -y "${missing_packages[@]}"
@@ -98,9 +113,7 @@ for command in uv ffmpeg pactl xclip xdotool xprop xinput xmodmap systemctl gset
 done
 
 printf 'Installing Talkies in an isolated environment…\n'
-# Pin a Python that faster-whisper and onnxruntime publish wheels for; uv would
-# otherwise pick the newest release, which can be ahead of them.
-uv tool install --force --python "${TALKIES_PYTHON_VERSION:-3.12}" --reinstall-package talkies-local .
+scripts/install-tool.sh
 TALKIES_BIN="$(uv tool dir)/talkies-local/bin/talkies"
 if [[ ! -x "$TALKIES_BIN" ]]; then
   TALKIES_BIN="${HOME}/.local/bin/talkies"

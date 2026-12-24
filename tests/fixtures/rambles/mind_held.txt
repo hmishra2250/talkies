@@ -1,0 +1,50 @@
+### session length
+People get logged out too soon. «Let's make it a week.» It should count from the last thing they did. On a shared computer they can press the button. The auditors won't let us have a week, I remember now. A day, and we ask for the password again before anything with money.
+
+### the changelog
+We should have a page that says what's new. «Write it from the commit messages.» Newest first, with the date. One picture for the big things. No, commit messages are for us and not for them. I'll write three sentences by hand each time. You just make the page.
+
+### weekly mail
+Send everybody a mail on Monday with what happened. «Put every change in it.» Grouped by project. It should look fine without pictures. My inbox had one like that at the last place and I never read it. Just the five most important things. And a link to see the rest.
+
+### file names
+The exported files all have the same name. «Use the title.» With the date in front. Titles have slashes and question marks in them, that will break on Windows. Use the number instead, and the date. Zip them when there are more than ten.
+
+### a second language
+We want the app in German. «I'll translate it myself.» There are about nine hundred lines. Keep the English one next to it so I see what it means. Actually, you do it, and I read over it. Buttons have to stay short, German gets long.
+
+### the dentist's website
+The dentist wants a new page. «Blue and white.» Opening hours at the top, the phone number big. People should be able to book online. He called again, he doesn't want blue, every dentist has blue. Green, a quiet one. The photos come next week.
+
+### cleaning up old branches
+There are two hundred branches. «Delete everything older than a month.» Print the list first. The ones that are merged can go in any case. Hmm, a month is risky, Ines was away for six weeks. Three months. And never touch the ones that start with release.
+
+### the search on the phone
+The search on the phone is hidden behind an icon. «Show it all the time.» It takes a line at the top. The keyboard shouldn't open by itself. When I look at it, that line is a lot on a small phone. Let it appear when you pull the list down. The icon can go then.
+
+### payment provider
+We need a second way to pay. «PayPal.» People ask for it every week. It has to work with the refunds we have. The money should be there the next day. I looked at what PayPal takes, that's more than we earn on the small orders. Bank transfer, the instant kind. Keep the card as the first one.
+
+### school play
+The play is in June. «We do it outside.» Twenty children, and each one says at least one line. The costumes come from home. If it rains we've got nothing. So the gym, and if it's nice we have the cake outside. Somebody has to ask the caretaker.
+
+### the counter in the menu
+Show how many are left in the menu. «In red.» Only when there are any. It updates by itself. Red makes people nervous, and it isn't urgent. Make it grey. When it's more than ninety nine write ninety nine plus.
+
+### retries again
+When the upload fails we try again. «Straight away, up to ten times.» Tell the user nothing until the last one fails. If the server is down, ten thousand phones trying straight away will keep it down. Wait a bit longer each time. And stop when they close the app.
+
+### no change, a form
+The form has six fields. Name, mail and phone are needed, the others aren't. If the mail is wrong say it under the field and not at the top. The button is never grey, it just tells you what's missing. Don't clear the form when something fails. I filled it in three times yesterday and I wasn't happy.
+
+### no change, thoughts about hiring
+We've got two people starting in March. They don't know each other. One has worked with maps before, the other one hasn't. Give them something small in the first week, and something that ships. I don't want them to read documents for three days. It's not a test. Lunch together on the first day, and I pay.
+
+### no change, the agent's limits
+You can change anything in the app folder. Not the scripts, those run in production. If you need a new package, stop and ask. It's fine to be slow. I'd like you to say what you're not sure about. Two failed tries at the same thing are enough, then tell me. No force pushes, ever.
+
+### no change, a talk
+The first slide is a question. Then the story of the outage, with the clock on it. Ten minutes for that. The second part is what we changed, and it isn't much. I don't show code, nobody can read it from the back. The end is the graph. Not the one with all the lines, the simple one. Then questions.
+
+### no change, water in the cellar
+There's water in the cellar again. It isn't the pipe, the plumber was here in May. It comes when it rains for more than a day. The wall on the left is wet and the other one is dry. We need somebody who knows about old houses. My brother had the same thing and it cost him four thousand. Take the boxes off the floor first.

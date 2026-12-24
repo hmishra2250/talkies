@@ -1,4 +1,4 @@
-"""Write-up templates in the window (web/app.js): Settings lists them, makes and changes the
+"""Write-up templates in the window (web/js): Settings lists them, makes and changes the
 user's own, and the write-up row offers them."""
 
 from __future__ import annotations

@@ -1,4 +1,4 @@
-"""Spoken edits in the window (web/app.js): the Settings switch, the commands on the Shortcuts
+"""Spoken edits in the window (web/js): the Settings switch, the commands on the Shortcuts
 page, and History's note on a dictation edited by voice, which puts back what was said."""
 
 from __future__ import annotations
@@ -21,13 +21,14 @@ await H.advance(0);
 const settings = nodes.page.innerHTML;
 go("shortcuts");
 await H.advance(0);
-const off = region("keys").innerHTML;
+const off = region("spoken-edits").innerHTML;
 on = true;
 await loadSettings();
 updatePage();
-const shown = region("keys").innerHTML;
+const shown = region("spoken-edits").innerHTML;
 return {
-  switch: settings.includes('data-key="spoken_edits"') && settings.includes("“change … to …”"),
+  switch: settings.includes('data-key="spoken_edits"')
+    && settings.includes("“Change Tuesday to Wednesday”"),
   listed: off.includes("<h2>Spoken edits</h2>") && off.includes("“Change Tuesday to Wednesday”")
     && off.includes("“Make that a list”"),
   off: off.includes("Off: turn on"),

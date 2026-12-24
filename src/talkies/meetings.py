@@ -13,15 +13,18 @@ Generic browser streams can use their own X11 window titles when xprop is availa
 Google Meet home/help titles do not establish a call. On macOS explicit lobby and
 ended-call controls override a room title; control discovery is bounded and local.
 A muted Mac browser can also count while its output is running, provided its room
-window exposes an explicit active-call control. Native app output alone never counts.
+window exposes an explicit active-call control. A call app's output alone never counts, unless
+its meeting window is open too (Zoom, joined muted).
 
 The watcher debounces: a call app must hold the microphone for a few seconds before it counts
-as a meeting (fewer when the calendar says a meeting on that app is under way), and must have
-let go for a while before the meeting counts as over, so a mute toggle or a device switch
-doesn't end it. While the app of the current call still records from
-the microphone, the call goes on: a browser's Meet tab only shows in its window's title while it
-is the front tab, and switching to the inbox for a minute doesn't end the call. A different call
-app taking over does not keep the current call going: it ends, and the new one starts.
+as a meeting (fewer when the calendar says a meeting on that app is under way). It is over as
+soon as something sure says so (the app quit, its meeting window closed, it plays nothing;
+call_signs.py), and only after a long wait when all that is known is that it let go of the
+microphone, so a mute toggle or a device switch doesn't end it. While the app of the current
+call still records from the microphone, the call goes on: a browser's Meet tab only shows in its
+window's title while it is the front tab, and switching to the inbox for a minute doesn't end
+the call. A different call app taking over does not keep the current call going: it ends, and
+the new one starts.
 """
 
 from __future__ import annotations
@@ -35,8 +38,9 @@ import shutil
 import subprocess
 import time
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
+from typing import Any, Protocol
 
 from .platform import IS_MACOS
 
@@ -49,8 +53,7 @@ CALL_APPS: dict[str, str] = {
     "com.microsoft.teams2": "Microsoft Teams",
     "com.microsoft.teams": "Microsoft Teams",
     "com.tinyspeck.slackmacgap": "Slack",
-    "com.apple.FaceTime": "FaceTime",
-    "com.apple.TelephonyUtilities": "FaceTime",
+    "com.apple.avconferenced": "FaceTime",  # not FaceTime.app: see CALL_DAEMONS
     "com.cisco.webexmeetingsapp": "Webex",
     "Cisco-Systems.Spark": "Webex",
     "com.hnc.Discord": "Discord",
@@ -69,6 +72,16 @@ CALL_APPS: dict[str, str] = {
     "skypeforlinux": "Skype",
     "webex": "Webex",
 }
+
+# macOS runs the sound of a FaceTime call, and of an iPhone call taken on the Mac, in a system
+# process outside any app. FaceTime.app never opens the microphone, so looking for it finds
+# nothing. By path, not by name: any program can call itself avconferenced.
+CALL_DAEMONS: dict[str, str] = {
+    "/usr/libexec/avconferenced": "com.apple.avconferenced",
+}
+# Calls that are more often family than work: offered, and recorded by themselves only when
+# they are in the calendar, whatever the setting says about calls in general.
+ASK_FIRST = frozenset({"FaceTime"})
 
 # Browsers: their microphone use is only a call when a window title says so.
 BROWSERS: dict[str, str] = {
@@ -112,11 +125,27 @@ CALL_TITLES: tuple[tuple[tuple[str, ...], str], ...] = (
     (("Huddle", "Slack"), "Slack"),
 )
 
+# Call apps whose meeting has a window of its own, by a title that is always the same.
+CALL_WINDOWS: dict[str, re.Pattern[str]] = {
+    "Zoom": re.compile(r"^(?:Zoom\s+)?(?:Meeting|Webinar)\b", re.I),
+}
+
 # Home, help and search tabs also say "Google Meet". Only the room title identifies
 # a call; it still needs a microphone-owning process below. Prejoin pages can use
 # the same room title, so a title alone cannot establish that the user has joined.
-MEET_ROOM = re.compile(r"^Meet\s+[-–—]\s+[a-z]{3}-[a-z]{4}-[a-z]{3}(?:\s|$)", re.I)
+# Installed as an app of its own, Chrome puts that app's name first: "Google Meet - Meet - ...".
+MEET_APP = r"^(?:Google\s+Meet\s+[-–—]\s+)?"
+MEET_ROOM = re.compile(MEET_APP + r"Meet\s+[-–—]\s+[a-z]{3}-[a-z]{4}-[a-z]{3}(?:\s|$)", re.I)
 MEET_WINDOW = re.compile(r"^(?:Google\s+)?Meet\s+[-–—]\s+\S", re.I)
+# A room named after its calendar event ("Meet - Weekly sync") has no code to go by. On a Mac
+# the page's own controls tell it from its lobby. Linux has no such thing, and there a room is
+# taken for a call while the browser records, by name as by code; the pages that are no room
+# ("Google Meet: online calls") are named differently.
+NAMED_ROOM = re.compile(
+    MEET_APP + r"Meet\s+[-–—]\s+"
+    r"(?!google\b|help\b|home\s*(?:$|[-–—])|[a-z]{3}-[a-z]{4}-[a-z]{3})\S",  # nor by its code
+    re.I,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,6 +156,11 @@ class MicUser:
     app_id: str  # bundle id on macOS, binary name on Linux
     titles: tuple[str, ...] = ()  # window titles or stream names, for browsers
     call_state: str | None = None  # explicit browser controls: active, prejoin or ended
+    # The rest is for telling when a call ends (call_signs.py), not what it is.
+    muted: bool = field(default=False, compare=False)  # it doesn't record now, but plays a call
+    plays: bool = field(default=False, compare=False)  # it plays sound too
+    mic: int = field(default=0, compare=False)  # the process that records, if not ``pid``
+    owner: int = field(default=0, compare=False)  # the app's main process, if not ``pid``
 
 
 @dataclass(frozen=True, slots=True)
@@ -135,11 +169,71 @@ class MeetingSignal:
     app_id: str
     pid: int
     title: str | None = None
+    mic: int = field(default=0, compare=False)  # as MicUser's
+    owner: int = field(default=0, compare=False)
+    muted: bool = field(default=False, compare=False)
+    # A browser that records and plays, and shows no call title: offered, never recorded by
+    # itself. ``wait``: seconds it must last to count, when it is more than usual.
+    guess: bool = False
+    wait: float = field(default=0.0, compare=False)
 
 
 def classify(user: MicUser) -> MeetingSignal | None:
     """A meeting signal for a microphone user, or None when it doesn't look like a call."""
 
+    found = _call_of(user)
+    return _attributed(found, user) if found is not None else None
+
+
+def _attributed(signal: MeetingSignal, user: MicUser) -> MeetingSignal:
+    if not (user.mic or user.owner or user.muted):
+        return signal
+    return replace(signal, mic=user.mic, owner=user.owner, muted=user.muted)
+
+
+def _maybe(user: MicUser) -> MeetingSignal | None:
+    """What a browser recording from the microphone may be, when no title says it is a call. On
+    Wayland, in another language or on a service not listed here, nothing ever says so, and a
+    call of 44 minutes went by unnoticed. A call records and plays at once and lasts; dictating
+    into a page doesn't play, a voice search doesn't last."""
+
+    if user.app_id not in BROWSERS or user.muted or user.call_state in ("prejoin", "ended"):
+        return None
+    for title in user.titles:
+        if NAMED_ROOM.search(title):  # a Mac whose Meet controls can't be read
+            found = MeetingSignal(
+                "Google Meet", user.app_id, user.pid, title, wait=UNREAD_ROOM_AFTER
+            )
+            return _attributed(found, user)
+    if not user.plays:
+        return None
+    name = BROWSERS[user.app_id]
+    return _attributed(
+        MeetingSignal(name, user.app_id, user.pid, guess=True, wait=GUESS_AFTER), user
+    )
+
+
+def why_not(user: MicUser) -> str:
+    """Why something that uses the microphone isn't taken for a call, for the log: what a call
+    that was missed looked like. Says what kind of titles there were, never a title."""
+
+    if user.app_id not in BROWSERS:
+        return "not an app known for calls"
+    if user.call_state in ("prejoin", "ended"):
+        return "in a Meet lobby" if user.call_state == "prejoin" else "on a Meet page after a call"
+    if not user.titles:
+        seen = "no window title could be read"
+    elif any(MEET_WINDOW.search(title) for title in user.titles):
+        seen = "a Meet title, but no sign of being in the call"
+    elif any(re.search(r"\bmeet\b", title, re.I) for title in user.titles):
+        seen = "a title that mentions Meet, but isn't a room's"
+    else:
+        count = len(user.titles)
+        seen = f"{count} title{'' if count == 1 else 's'}, none of a call"
+    return f"{seen}; {'it plays sound' if user.plays else 'it plays nothing'}"
+
+
+def _call_of(user: MicUser) -> MeetingSignal | None:
     if user.app_id in CALL_APPS:
         return MeetingSignal(CALL_APPS[user.app_id], user.app_id, user.pid)
     if user.app_id in BROWSERS:
@@ -149,6 +243,8 @@ def classify(user: MicUser) -> MeetingSignal | None:
             if (
                 MEET_ROOM.search(title)
                 or (user.call_state == "active" and MEET_WINDOW.search(title))
+                # A bundle id has dots, a Linux program's name has none.
+                or ("." not in user.app_id and NAMED_ROOM.search(title))
             ) and not any(
                 text in title.casefold()
                 for text in ("ready to join", "join now", "ask to join", "meeting has ended")
@@ -171,7 +267,10 @@ def current_meeting(
         LOG.debug("Could not list microphone users", exc_info=True)
         return None
     signals = [signal for user in found if (signal := classify(user)) is not None]
-    signals.sort(key=lambda signal: signal.title is not None)  # native call apps first
+    if not signals:
+        signals = [signal for user in found if (signal := _maybe(user)) is not None]
+    # Native call apps first, and one that records before one that is muted.
+    signals.sort(key=lambda signal: (signal.muted, signal.guess, signal.title is not None))
     return signals[0] if signals else None
 
 
@@ -186,11 +285,28 @@ def still_capturing(signal: MeetingSignal, users: Iterable[MicUser] | None = Non
         LOG.debug("Could not list microphone users", exc_info=True)
         return False
     return any(
-        user.pid == signal.pid
-        and user.app_id == signal.app_id
+        user.app_id == signal.app_id
+        # A browser's audio process can be started anew mid-call; its main one stays.
+        and (user.pid == signal.pid or bool(user.owner and user.owner == signal.owner))
         and user.call_state not in ("prejoin", "ended")
+        and not user.muted
         for user in found
     )
+
+
+def still_recording(signal: MeetingSignal) -> bool:
+    """still_capturing, from the audio system alone: no window is read, so it costs a few
+    milliseconds at most and can be asked every second. False when that can't be told."""
+
+    try:
+        if IS_MACOS:
+            return _macos_uses({signal.mic or signal.pid}, "piri")
+        return any(
+            pid == signal.pid and not muted for pid, _binary, _names, muted in _linux_streams()
+        )
+    except Exception:
+        LOG.debug("Could not look at the call's microphone", exc_info=True)
+        return False
 
 
 def microphone_users() -> list[MicUser]:
@@ -201,11 +317,35 @@ def microphone_users() -> list[MicUser]:
 
 # ---- watcher ----------------------------------------------------------------------------------
 
+IDLE_POLL_SECONDS = 3.0  # between looks with no call about, and whole looks during one
+CALL_POLL_SECONDS = 1.0
+# What shows that a call is over (call_signs.py explains each), surest first, and how long it
+# must hold: a headset connecting stops the microphone and the sound for a moment. The
+# microphone let go, alone, waits for MeetingWatcher.end_after.
+ENDED_AFTER = {"closed": 0.0, "left": 0.0, "window": 2.0, "sound": 2.0}
+MICROPHONE_GONE = "microphone"
+NAMED = "named"  # why a call counts again: the browser that may have been in one is in this one
+# The app of a call that just ended records again this soon: counted almost at once.
+BACK_WITHIN = 10.0
+BACK_AFTER = 1.0
+GUESS_AFTER = 45.0  # a browser that records and plays, without a title that says call
+UNREAD_ROOM_AFTER = 20.0  # a named Meet room whose controls can't be read: it may be the lobby
+
 
 @dataclass(slots=True)
 class MeetingEvent:
     kind: str  # "started" or "ended"
     signal: MeetingSignal
+    evidence: str = ""  # what showed that it ended (call_signs.py), or why it counted
+    seconds: float = 0.0  # how long ago the call was last seen, or first
+
+
+class Signs(Protocol):
+    """What MeetingWatcher asks besides "is there a call" (call_signs.CallSigns)."""
+
+    def steady(self, call: MeetingSignal) -> bool: ...
+
+    def over(self, call: MeetingSignal) -> set[str]: ...
 
 
 @dataclass
@@ -217,21 +357,45 @@ class MeetingWatcher:
     holds: Callable[[MeetingSignal], bool] = still_capturing
     clock: Callable[[], float] = time.monotonic
     start_after: float = 6.0  # a call must hold the microphone this long to count
-    end_after: float = 15.0  # and must have let go this long to be over
+    end_after: float = 15.0  # and must have let go this long to be over, with no better sign
     # Whether the calendar confirms a call (an event under way whose call link is for this
     # app): such a call counts sooner, as there is less to rule out than for a sound check.
     confirm: Callable[[MeetingSignal], bool] | None = None
     confirmed_after: float = 2.0
+    # Better signs of a call's end than the microphone let go, each with a shorter wait.
+    signs: Signs | None = None
     current: MeetingSignal | None = None  # the meeting reported as started, until it ends
     _candidate: MeetingSignal | None = field(default=None, repr=False)
     _candidate_since: float = field(default=0.0, repr=False)
     _missing_since: float | None = field(default=None, repr=False)
+    _seen: dict[str, float] = field(default_factory=dict, repr=False)  # sign -> since when
+    _looked: float = field(default=float("-inf"), repr=False)  # the last whole look
+    _last: tuple[MeetingSignal, float] | None = field(default=None, repr=False)
+
+    @classmethod
+    def with_signs(cls, signs: Any, **fields: Any) -> MeetingWatcher:
+        """A watcher that asks ``signs`` (call_signs.CallSigns) everything."""
+
+        return cls(sense=signs.sense, holds=signs.holds, signs=signs, **fields)
 
     @property
     def sensing(self) -> bool:
         """Whether a call holds the microphone, counted as a meeting yet or not."""
 
         return self.current is not None or self._candidate is not None
+
+    @property
+    def waiting(self) -> MeetingSignal | None:
+        """The call seen but not counted yet."""
+
+        return self._candidate if self.current is None else None
+
+    @property
+    def interval(self) -> float:
+        """Seconds until the next look: a call's start and end are watched closely, and the
+        look a second is a cheap one while its app records (``Signs.steady``)."""
+
+        return CALL_POLL_SECONDS if self.sensing else IDLE_POLL_SECONDS
 
     def _confirmed(self, signal: MeetingSignal) -> bool:
         if self.confirm is None:
@@ -242,12 +406,48 @@ class MeetingWatcher:
             LOG.debug("Could not ask the calendar about a call", exc_info=True)
             return False
 
+    def _still_steady(self, now: float) -> bool:
+        """Between whole looks: the current call's app still records, so nothing ended."""
+
+        return bool(
+            self.current is not None
+            and self.signs is not None
+            and self._missing_since is None
+            and now - self._looked < IDLE_POLL_SECONDS
+            and self.signs.steady(self.current)
+        )
+
+    def _over(self, call: MeetingSignal, now: float) -> str:
+        """The surest sign that ``call`` is over, once it has lasted long enough, else ""."""
+
+        shown = {MICROPHONE_GONE} | (self.signs.over(call) if self.signs else set())
+        self._seen = {sign: self._seen.get(sign, now) for sign in shown}
+        waits = {**ENDED_AFTER, MICROPHONE_GONE: self.end_after}
+        for sign, wait in waits.items():
+            if sign in self._seen and now - self._seen[sign] >= wait:
+                return sign
+        return ""
+
     def poll(self) -> MeetingEvent | None:
         now = self.clock()
+        if self._still_steady(now):
+            return None
+        self._looked = now
         signal = self.sense()
         if self.current is not None:
-            if (signal is not None and signal.app == self.current.app) or self.holds(self.current):
+            goes_on = self.holds(self.current)  # asked every time: it learns the call's signs
+            same = signal is not None and not signal.muted and signal.app == self.current.app
+            if goes_on or same:
                 self._missing_since = None
+                self._seen = {}
+                if (
+                    self.current.guess
+                    and signal is not None
+                    and not (signal.guess or signal.muted)
+                    and signal.pid == self.current.pid
+                ):
+                    self.current = signal  # its tab came to the front: now it has a name
+                    return MeetingEvent("started", signal, NAMED)
                 return None
             # Gone, or another call app took over: that one is a new meeting, not this one.
             if signal is None:
@@ -256,22 +456,48 @@ class MeetingWatcher:
                 self._candidate, self._candidate_since = signal, now
             if self._missing_since is None:
                 self._missing_since = now
-            if now - self._missing_since < self.end_after:
+            evidence = self._over(self.current, now)
+            if not evidence:
                 return None
+            gone = now - self._missing_since
             ended, self.current, self._missing_since = self.current, None, None
-            return MeetingEvent("ended", ended)
+            self._seen, self._last = {}, (ended, now)
+            return MeetingEvent("ended", ended, evidence, gone)
+        if (signal is None or signal.guess) and self._still_records(self._candidate):
+            # Its tab went to the back before it counted, and the browser still records.
+            signal = self._candidate
         if signal is None:
             self._candidate = None
             return None
         if self._candidate is None or self._candidate.app != signal.app:
             self._candidate, self._candidate_since = signal, now
         waited = now - self._candidate_since
-        if waited < self.start_after and (
-            waited < self.confirmed_after or not self._confirmed(signal)
-        ):
+        needed = max(self.start_after, signal.wait)
+        if waited < needed and not self._sooner(signal, now, waited):
             return None
         self.current, self._candidate = signal, None
-        return MeetingEvent("started", signal)
+        return MeetingEvent("started", signal, seconds=waited)
+
+    def _still_records(self, candidate: MeetingSignal | None) -> bool:
+        """Before a call counts, only the microphone keeps it: after a closed lobby, any other
+        tab's sound would make a call of it."""
+
+        if candidate is None or candidate.guess:
+            return False
+        return self.signs.steady(candidate) if self.signs else self.holds(candidate)
+
+    def _sooner(self, signal: MeetingSignal, now: float, waited: float) -> bool:
+        """Whether a call counts before ``start_after``: the calendar confirms it, or it is one
+        that ended moments ago by mistake (a headset that took long to connect), whose words
+        are being missed."""
+
+        if signal.guess or waited < min(self.confirmed_after, BACK_AFTER):
+            return False
+        if self._last is not None:
+            ended, at = self._last
+            if signal.app == ended.app and self._candidate_since - at <= BACK_WITHIN:
+                return True
+        return waited >= self.confirmed_after and self._confirmed(signal)
 
 
 # ---- macOS: Core Audio process objects ----------------------------------------------------------
@@ -390,22 +616,51 @@ def _bundle_id(executable: str) -> str:
     return nearest
 
 
-def _macos_microphone_users() -> list[MicUser]:
+def _core() -> _CoreAudio:
     global _core_audio
     if _core_audio is None:
         _core_audio = _CoreAudio()
-    audio = _core_audio
+    return _core_audio
+
+
+def _macos_uses(pids: set[int], selector: str) -> bool:
+    """Whether an app (by the process responsible for it) records ("piri") or plays ("piro")."""
+
+    audio = _core()
+    for obj in audio.ids(audio.SYSTEM_OBJECT, "prs#"):
+        try:
+            if (
+                audio.get(obj, selector, audio.ctypes.c_uint32)
+                and audio.responsible_pid(audio.get(obj, "ppid", audio.ctypes.c_int32)) in pids
+            ):
+                return True
+        except OSError:
+            continue  # the process went away between the list and the query
+    return False
+
+
+def _macos_plays(pids: set[int]) -> bool:
+    return _macos_uses(pids, "piro")
+
+
+def _macos_microphone_users() -> list[MicUser]:
+    audio = _core()
     ctypes = audio.ctypes
     # Every client, not just those of the default input: a call can use another microphone
     # (a headset chosen in Zoom). The whole scan takes about a millisecond.
     own = audio.responsible_pid(os.getpid())
     users: dict[int, MicUser] = {}
     clients = []
+    playing: set[int] = set()
     for obj in audio.ids(audio.SYSTEM_OBJECT, "prs#"):  # macOS 14+: one object per client
         try:
             recording = bool(audio.get(obj, "piri", ctypes.c_uint32))
-            if recording or audio.get(obj, "piro", ctypes.c_uint32):
-                clients.append((recording, audio.get(obj, "ppid", ctypes.c_int32)))
+            plays = bool(audio.get(obj, "piro", ctypes.c_uint32))
+            if recording or plays:
+                pid = audio.get(obj, "ppid", ctypes.c_int32)
+                clients.append((recording, pid))
+                if plays:
+                    playing.add(audio.responsible_pid(pid))
         except OSError:
             continue  # the process went away between the list and the query
     clients.sort(key=lambda client: not client[0])  # prioritize actual microphone owners
@@ -416,9 +671,16 @@ def _macos_microphone_users() -> list[MicUser]:
         app_pid = audio.responsible_pid(pid)
         if app_pid in (own, os.getpid()) or app_pid in users:
             continue  # Talkies' own recording, or an app already seen
-        app_id = _bundle_id(audio.executable(app_pid))
+        records = app_pid  # what holds the microphone, whoever owns the windows
+        executable = audio.executable(app_pid)
+        app_id = CALL_DAEMONS.get(executable) or _bundle_id(executable)
         if not recording and app_id not in BROWSERS:
-            continue  # native app sounds and ringtones do not establish a joined call
+            # Native app sounds and ringtones do not establish a joined call; its open meeting
+            # window does (joined muted, with the microphone never opened).
+            known = CALL_WINDOWS.get(CALL_APPS.get(app_id, ""))
+            if known and any(known.search(title) for title in _ax_window_titles(app_pid)):
+                users[app_pid] = MicUser(app_pid, app_id, muted=True)
+            continue
         titles = _ax_window_titles(app_pid) if app_id in BROWSERS else ()
         if app_id in BROWSERS and not titles:
             # Core Audio can attribute a browser's audio helper to itself. Only use a
@@ -430,9 +692,9 @@ def _macos_microphone_users() -> list[MicUser]:
                 if parent_titles:
                     app_pid, titles = parent, parent_titles
                     break
-        user = MicUser(app_pid, app_id, titles)
+        user = MicUser(app_pid, app_id, titles, mic=records, plays=records in playing)
         if any(MEET_WINDOW.search(title) for title in titles):
-            user = MicUser(app_pid, app_id, titles, _ax_meet_state(app_pid))
+            user = replace(user, call_state=_ax_meet_state(app_pid))
         if not recording and user.call_state != "active":
             continue  # muted browser: positive joined controls are required
         users[app_pid] = user
@@ -521,52 +783,106 @@ def _ax_meet_state(pid: int) -> str | None:
 # ---- Linux: PulseAudio / PipeWire source outputs ------------------------------------------------
 
 
-def _linux_microphone_users(listing: str | None = None) -> list[MicUser]:
-    live = listing is None
-    if listing is None:
-        if not shutil.which("pactl"):
-            return []
-        result = subprocess.run(
-            ["pactl", "-f", "json", "list", "source-outputs"],
-            capture_output=True,
-            text=True,
-            timeout=3,
-            check=False,
-        )
-        if result.returncode != 0:
-            return []
-        listing = result.stdout
+def _pactl(kind: str) -> str | None:
+    """PulseAudio's list of streams as JSON; None without it."""
+
+    if not shutil.which("pactl"):
+        return None
+    result = subprocess.run(
+        ["pactl", "-f", "json", "list", kind],
+        capture_output=True,
+        text=True,
+        timeout=3,
+        check=False,
+    )
+    return result.stdout if result.returncode == 0 else None
+
+
+def _linux_streams(listing: str | None = None) -> list[tuple[int, str, tuple[str, str], bool]]:
+    """Who records from the microphone: (process id, binary, stream names, paused), without
+    Talkies itself and the ffmpeg it runs."""
+
     try:
-        outputs = json.loads(listing or "[]")
+        outputs = json.loads((_pactl("source-outputs") if listing is None else listing) or "[]")
     except ValueError:
         return []
     own = os.getpid()
-    users: dict[int, MicUser] = {}
+    streams = []
     for output in outputs if isinstance(outputs, list) else []:
         properties = output.get("properties") or {}
-        if output.get("corked"):
-            continue  # paused stream
         try:
             pid = int(properties.get("application.process.id") or 0)
         except ValueError:
             pid = 0
         if pid == own or _parent_pid(pid) == own:
-            continue  # Talkies, or the ffmpeg it runs
+            continue
         binary = str(properties.get("application.process.binary") or "")
         names = (str(properties.get("media.name") or ""), str(properties.get("window.title") or ""))
-        if live and binary in BROWSERS and classify(MicUser(pid, binary, names)) is None:
-            owners = {pid}
-            for parent in _process_ancestors(pid):
-                try:
-                    parent_binary = Path(f"/proc/{parent}/exe").resolve(strict=True).name
-                except OSError:
-                    continue
-                if BROWSERS.get(parent_binary) == BROWSERS[binary]:
-                    owners.add(parent)
-            names += _linux_window_titles(owners)
-        user = MicUser(pid, binary, tuple(name for name in names if name))
+        streams.append((pid, binary, names, bool(output.get("corked"))))
+    return streams
+
+
+def _linux_microphone_users(listing: str | None = None) -> list[MicUser]:
+    live = listing is None
+    users: dict[int, MicUser] = {}
+    for pid, binary, names, muted in _linux_streams(listing):
+        if muted and not (live and binary in CALL_APPS):
+            continue  # paused stream
+        owner = _linux_owner(pid, binary) if live else 0
+        plays = False
+        if muted:
+            # A call app keeps its paused microphone; one that plays meanwhile is in a call.
+            plays = bool(_linux_playing(owner))
+            if not plays:
+                continue
+        elif live and binary in BROWSERS and classify(MicUser(pid, binary, names)) is None:
+            names += _linux_window_titles({pid, owner})
+            plays = bool(_linux_playing(owner))
+        titles = tuple(name for name in names if name)
+        user = MicUser(pid, binary, titles, muted=muted, plays=plays, owner=owner)
         users.setdefault(pid or len(users) + 1_000_000, user)
     return list(users.values())
+
+
+def _linux_playing(owner: int) -> dict[int, str] | None:
+    """What a process and those it started play now: PulseAudio's index and the stream's name
+    (a tab's title in Firefox). None when that can't be listed."""
+
+    listing = _pactl("sink-inputs")
+    if listing is None:
+        return None
+    try:
+        streams = json.loads(listing or "[]")
+    except ValueError:
+        return None
+    playing = {}
+    for stream in streams if isinstance(streams, list) else []:
+        if stream.get("corked"):
+            continue
+        properties = stream.get("properties") or {}
+        try:
+            pid = int(properties.get("application.process.id") or 0)
+        except ValueError:
+            continue
+        if pid > 0 and (pid == owner or owner in _process_ancestors(pid)):
+            playing[int(stream.get("index") or 0)] = str(properties.get("media.name") or "")
+    return playing
+
+
+def _linux_owner(pid: int, binary: str) -> int:
+    """The app's main process: the furthest ancestor running the same program. A browser
+    records in a helper process, and its windows belong to the main one."""
+
+    family = BROWSERS.get(binary) or CALL_APPS.get(binary)
+    owner = pid
+    for parent in _process_ancestors(pid):
+        try:
+            name = Path(f"/proc/{parent}/exe").resolve(strict=True).name
+        except OSError:
+            continue
+        if name == binary or (family and family in (BROWSERS.get(name), CALL_APPS.get(name))):
+            owner = parent
+    return owner
 
 
 def _linux_window_titles(pids: set[int]) -> tuple[str, ...]:

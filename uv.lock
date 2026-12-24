@@ -994,11 +994,12 @@ wheels = [
 
 [[package]]
 name = "talkies-local"
-version = "0.1.0"
+version = "0.2.1"
 source = { editable = "." }
 dependencies = [
     { name = "av" },
     { name = "faster-whisper" },
+    { name = "mlx", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'" },
     { name = "onnx-asr", extra = ["cpu", "hub"], marker = "sys_platform == 'linux'" },
     { name = "parakeet-mlx", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'" },
     { name = "pyobjc-framework-applicationservices", marker = "sys_platform == 'darwin'" },
@@ -1018,6 +1019,7 @@ dev = [
 requires-dist = [
     { name = "av", specifier = "<19" },
     { name = "faster-whisper", specifier = ">=1.1.1,<2" },
+    { name = "mlx", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'", specifier = ">=0.31.2" },
     { name = "onnx-asr", extras = ["cpu", "hub"], marker = "sys_platform == 'linux'", specifier = ">=0.12,<1" },
     { name = "parakeet-mlx", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'", specifier = ">=0.8,<1" },
     { name = "pyobjc-framework-applicationservices", marker = "sys_platform == 'darwin'", specifier = ">=10.3" },

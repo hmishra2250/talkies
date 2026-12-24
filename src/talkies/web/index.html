@@ -32,8 +32,93 @@
         </div>
       </main>
     </div>
+    <div class="pal" id="palette" hidden></div>
+    <div class="pal" id="keySheet" hidden></div>
+    <div class="pal" id="panel" hidden></div>
+    <div class="pal" id="look" hidden></div>
     <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+    <div class="sr-only" id="told" role="status" aria-live="polite"></div>
+    <div class="drop" id="drop" hidden><p>Drop to transcribe<span>Audio or video. It stays on this computer.</span></p></div>
+    <input type="file" id="filePick" accept="audio/*,video/*,.mkv,.flac,.opus,.ogg,.m4b,.caf,.amr,.wma,.ts" multiple hidden aria-label="Audio or video files to transcribe" />
     <audio id="player" preload="none"></audio>
-    <script src="app.js"></script>
+    <!-- Plain scripts sharing one scope, in this order: helpers that tables use as they load come first, boot.js last. -->
+    <dialog class="sheet share" id="share" tabindex="-1" aria-labelledby="share-t"></dialog>
+    <dialog class="sheet" id="answerers" aria-label="Choose what answers"></dialog>
+    <dialog class="sheet" id="next-call" aria-labelledby="next-call-t"></dialog>
+    <script src="js/core.js"></script>
+    <script src="js/format.js"></script>
+    <script src="js/state.js"></script>
+    <script src="js/data.js"></script>
+    <script src="js/frame.js"></script>
+    <script src="js/draw.js"></script>
+    <script src="js/home.js"></script>
+    <script src="js/todos.js"></script>
+    <script src="js/day.js"></script>
+    <script src="js/year.js"></script>
+    <script src="js/did.js"></script>
+    <script src="js/setup.js"></script>
+    <script src="js/keep.js"></script>
+    <script src="js/insights.js"></script>
+    <script src="js/app-icons.js"></script>
+    <script src="js/item.js"></script>
+    <script src="js/history.js"></script>
+    <script src="js/again.js"></script>
+    <script src="js/shapes.js"></script>
+    <script src="js/send.js"></script>
+    <script src="js/folders.js"></script>
+    <script src="js/discard.js"></script>
+    <script src="js/writeups.js"></script>
+    <script src="js/proof.js"></script>
+    <script src="js/typed.js"></script>
+    <script src="js/due.js"></script>
+    <script src="js/own-todos.js"></script>
+    <script src="js/clients.js"></script>
+    <script src="js/pause.js"></script>
+    <script src="js/files.js"></script>
+    <script src="js/notes.js"></script>
+    <script src="js/meetings.js"></script>
+    <script src="js/answerers.js"></script>
+    <script src="js/notes-here.js"></script>
+    <script src="js/ask.js"></script>
+    <script src="js/chat.js"></script>
+    <script src="js/voices.js"></script>
+    <script src="js/names.js"></script>
+    <script src="js/meeting-page.js"></script>
+    <script src="js/lanes.js"></script>
+    <script src="js/meeting.js"></script>
+    <script src="js/live.js"></script>
+    <script src="js/calendar-card.js"></script>
+    <script src="js/next-call.js"></script>
+    <script src="js/dictionary.js"></script>
+    <script src="js/shortcuts.js"></script>
+    <script src="js/readaloud.js"></script>
+    <script src="js/modes.js"></script>
+    <script src="js/settings.js"></script>
+    <script src="js/settings-speech.js"></script>
+    <script src="js/settings-meetings.js"></script>
+    <script src="js/settings-editing.js"></script>
+    <script src="js/settings-options.js"></script>
+    <script src="js/settings-find.js"></script>
+    <script src="js/updates.js"></script>
+    <script src="js/import.js"></script>
+    <script src="js/ledger.js"></script>
+    <script src="js/things.js"></script>
+    <script src="js/help.js"></script>
+    <script src="js/events.js"></script>
+    <script src="js/actions.js"></script>
+    <script src="js/audio.js"></script>
+    <script src="js/listen.js"></script>
+    <script src="js/blocks.js"></script>
+    <script src="js/http.js"></script>
+    <script src="js/undo.js"></script>
+    <script src="js/palette.js"></script>
+    <script src="js/commands.js"></script>
+    <script src="js/finding.js"></script>
+    <script src="js/panel.js"></script>
+    <script src="js/look.js"></script>
+    <script src="js/share.js"></script>
+    <script src="js/my-notes.js"></script>
+    <script src="js/writeup-edit.js"></script>
+    <script src="js/boot.js"></script>
   </body>
 </html>

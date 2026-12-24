@@ -37,6 +37,10 @@ MICROPHONE_USAGE = (
 # Bumped whenever the generated launcher or icon changes in a way the fingerprint cannot see.
 _BUILD_SCHEMA = 1
 _FINGERPRINT_FILE = "talkies-build.json"
+# The version in the Info.plist of an app built on the user's own Mac, whatever Talkies' own is.
+# Such an app is signed ad hoc, over that file too, and macOS knows it by that signature alone:
+# a new version there took the microphone, the talk key and pasting from it with each update.
+BUILT_HERE_VERSION = "0.1.0"
 
 
 def default_app_path() -> Path:
@@ -47,7 +51,10 @@ def default_app_path() -> Path:
 # The relocatable app (scripts/package-macos.sh): its own Python and helper tools inside it.
 BUNDLED_PYTHON_DIR = "Contents/Resources/python"
 HELPERS_DIR = "Contents/Helpers"
-APPLE_EVENTS_USAGE = "Talkies mutes and restores the Mac's sound output while you dictate."
+APPLE_EVENTS_USAGE = (
+    "Talkies picks the terminal tab of a coding agent that waits for you, when you ask to go "
+    "there, and mutes and restores the Mac's sound output while you dictate."
+)
 AUDIO_CAPTURE_USAGE = (
     "Talkies records the other side of a meeting from what this Mac plays, when you start a "
     "meeting recording."
@@ -124,6 +131,7 @@ def info_plist(
         "NSHighResolutionCapable": True,
         "NSMicrophoneUsageDescription": MICROPHONE_USAGE,
         "NSAudioCaptureUsageDescription": AUDIO_CAPTURE_USAGE,
+        "NSAppleEventsUsageDescription": APPLE_EVENTS_USAGE,
         # macOS 14+ asks for full access; the older key is for macOS 13.
         "NSCalendarsFullAccessUsageDescription": CALENDARS_USAGE,
         "NSCalendarsUsageDescription": CALENDARS_USAGE,
@@ -414,7 +422,6 @@ def assemble_bundled_app(
     source = launcher_source(python, in_bundle=True)
     plist = info_plist(version=version, python=python)
     plist["LSMinimumSystemVersion"] = min_macos
-    plist["NSAppleEventsUsageDescription"] = APPLE_EVENTS_USAGE
     if build:
         plist["TalkiesBuild"] = build
     if build_number:
@@ -450,7 +457,9 @@ def build_app(
     app = (destination or default_app_path()).expanduser()
     python = python or launcher_python()
     source = launcher_source(python)
-    plist = info_plist(python=python, bundle_id=bundle_id, environment=environment)
+    plist = info_plist(
+        version=BUILT_HERE_VERSION, python=python, bundle_id=bundle_id, environment=environment
+    )
     icon = icon_source()
     stamp = fingerprint(plist, source, icon_digest(icon))
     if not force and app.exists() and _existing_fingerprint(app) == stamp and _signature_valid(app):

@@ -15,13 +15,15 @@ CLI. Private meetings are never sent.
 | Meeting recording: microphone + speaker output, no bot; stereo, microphone left | `audio.py` |
 | Speaker side on macOS 14.2+ from a Core Audio process tap; BlackHole as fallback; the sink monitor on Linux | `systap.py`, `native/systap.swift` |
 | Live transcription in pause-aligned chunks, "You"/"Them" by the louder channel | `live.py` |
+| Pause and resume, with the microphone closed meanwhile | `pauses.py`, `wavparts.py` |
 | Fast stop: only the untranscribed tail is processed when a meeting ends | `daemon.py` |
 | Who said what: the people on the call told apart by voice after the meeting, on this machine | `diarize.py` |
 | Meeting note in Markdown: write-up, the user's notes, labelled transcript | `store.write_note`, `notefile.py`, `writeup.py` |
-| Meetings page in the window: live transcript, Ask, My notes, write-ups, private switch | `web/app.js` |
+| Meetings page in the window: live transcript, Ask, My notes, write-ups, private switch | `web/js/` |
 | Ask about this meeting: ⌃⌘M (Ctrl+Super+M on GNOME) paste, menu bar, `talkies context` / `ask` | `companion.py` |
 | Write-ups: summary, decisions, action items; a local model, Claude Code or Codex, or handed to Claude/ChatGPT | `writeup.py`, `llm/`, `talkies write-up` |
-| Ask about your meetings: a question answered from past meetings, with citations | `ask.py` |
+| Ask about your meetings: a question answered from past meetings, each point with the line it rests on | `ask.py`, `retrieval.py`, `meaning.py` |
+| What the user promised or has to do, asked there: from the to-dos of the write-ups, with no model | `ask_todos.py`, `meeting_recall.py` |
 | A meeting's chat: a thread per meeting, live and after, kept in the CLI's session | `chat.py`, `llm/cli.py`, `talkies chat` |
 | Call detection (Zoom, Teams, Meet and others) with notify or auto-record | `meetings.py` |
 | Private meetings, never handed to an assistant | `daemon.py`, `talkies private` |
@@ -60,6 +62,26 @@ silent chunks, and transcribes the rest with the already-loaded model. Each segm
 speaker from the louder channel (ratio 1.6). At stop only the tail is transcribed; the joined
 segments become the saved text. Voice notes use the same path in mono, without labels.
 
+### Pausing
+
+Pause ends the capture altogether: on a Mac the microphone's helper and the call's are ended,
+on Linux ffmpeg is, and nothing reads the microphone until Resume (`pauses.py`, `wavparts.py`).
+Resume starts a new capture that appends to the same WAV, after one second of silence written at
+the pause so that no words are joined across it. That second is left out when a stop looks for
+missing sound (`shortfall.py`), and the clock it goes by stands still. Every time in Talkies is a
+place in that file, so the player, live transcription and the voices all go on without knowing
+about the pause: the live transcript finishes the chunk before it straight away, and never puts
+speech from both sides of a pause in one chunk.
+
+Two other ways were rejected. Recording silence would keep the microphone open, which is what
+people pause to avoid, and would write 230 MB an hour for a stereo 16 kHz file. A file for each
+part would keep every byte apart, but each reader (player, retry, voices, recovery) would have
+to join them.
+
+Each pause is kept in the recording's metadata as `pauses`: its place in the audio, how long it
+was, and when it began and ended. The `[Recording paused for 5 minutes]` line in transcripts,
+notes and what assistants read is made from that when shown, so it is never part of the words.
+
 ### Reading a meeting as it happens
 
 Open the Live Panel or the Meetings page. A line marked **Draft** can change as the speaker
@@ -93,18 +115,27 @@ needs to install Talkies.
 
 With the Settings switch "Transcribes your mic and the call separately" on
 (`behavior.separate_channels`, off by default) each chunk's two channels are
-transcribed and hole-filled by themselves and labelled by channel, and "Transcribe again"
-does the same. Before removing repeated words on the quieter side, Talkies checks for a
+transcribed and hole-filled by themselves and labelled by channel. So is a meeting transcribed
+again: with **Try again** where its transcription failed, or, once it is saved, by
+`retry_transcript` over the socket, for which the window has no button. Before removing repeated
+words on the quieter side, Talkies checks for a
 correlated waveform within 300 ms on the other track. A side is transcribed wherever it is above silence and not much quieter than
 the other side, not only where the voice detector hears speech: it misses quiet speech.
 Scored against AMI's human word transcripts (three excerpts, four chunk phases) it kept more words said over the other side (correctly attributed overlap words
-36% to 60%) but took 1.58x the wall time live and 1.61x on Transcribe again, past the
+36% to 60%) but took 1.58x the wall time live and 1.61x transcribed again, past the
 1.5x limit set beforehand, so mixed stays the default.
 
 The recorder passes `-flush_packets 1` to ffmpeg. Without it ffmpeg held the WAV back until
 the recording stopped (0 bytes after 3 s from a PulseAudio source, and on macOS), so there was
 nothing to read live and the live transcript filled in only at the end. Earlier measurements
 used a simulated writer and missed this.
+
+On a Mac each side comes from a helper of its own, `talkies-mic` and `talkies-systap`, and each
+says when its first sample was captured, on one clock. The side that began later gets silence
+until then (`capture.Mixer.place`), so the same moment is at the same place on both. Before, the
+two were joined first sample to first sample, and since the call's capture starts at once and a
+microphone takes a while to open, the call came late by that much. Neither helper waits for
+whoever reads it: `talkies-mic` holds over 20 seconds, `talkies-systap` ten minutes.
 
 Known limits: if the user talks over the other side, the label follows whoever is louder; a
 quiet mic plus loud speakers can mislabel. Echo cancellation (macOS voice processing) would
@@ -377,9 +408,18 @@ The user's core wish: paste the live context into ChatGPT or Claude mid-call.
 
 `[behavior] meeting_detection`: `"notify"` (default) shows "Zoom call · Record this meeting?"
 with a Record button on the pill and names the call in the menu bar; `"auto"` records the call
-and saves it once the app lets go of the microphone; `"off"`. The daemon checks every 3 s; a
-call must hold the microphone for 6 s to count and be gone for 15 s to end, so mute toggles
-and device switches don't end it. While the call's app still records from the microphone the
+and saves it once the call is over (FaceTime calls, often personal, are only
+offered); `"off"`. The daemon checks every 3 s, and every second during a call; a
+call must hold the microphone for 6 s to count. It ends on the surest sign there is
+(`call_signs.py`): the app quit or Meet's page says so, at once; its meeting window closed or it
+plays nothing any more, after 2 s; only the microphone let go, after 15 s. An app that lets go
+of the microphone on mute stays in the call while the others are still heard: as long as the
+app plays and the recording's call side had sound in the last 12 s, no missing window ends it (a
+title can go while a screen is shared). Too late costs some silence, too early costs words. In a
+browser the sound can be another tab's, so once it has let go of the microphone, which browsers
+keep while a page is muted, sound carries the call for at most 5 minutes after its title or page
+last showed it. While
+the call's app still records from the microphone the
 call goes on, so switching a browser from the Meet tab to the inbox doesn't end it; another
 call app taking over ends the first call and starts a new one. Detected meetings are saved
 with the call app's name.
@@ -408,7 +448,16 @@ screen with the same room title and microphone use can still trigger when contro
 unavailable. Named rooms and browser calls with audio output alone require a visible
 Meet title and a recognized in-call control. Hidden tabs and translated controls can
 prevent detection. On Linux, X11 window titles belonging to the browser help when the
-audio stream only says WebRTC. On Wayland the stream title may be the only evidence.
+audio stream only says WebRTC, and a Meet room is recognised by its name as by its code; the
+lobby can't be told from the call there. On Wayland the stream title may be the only evidence:
+Firefox names its streams after the tab, Chromium doesn't, so a call in Chromium is only offered,
+as a browser that may be in a call.
+
+`callwatch.py` keeps an offer in reach (`status()["call_unrecorded"]`), asks about "Always
+record", and joins a call's two parts (`joining.py`); `call_log.py` keeps the last 30 decisions
+for 14 days in `calls.json` in the state folder, apps, times and reasons, never a title.
+What uses the microphone and isn't taken for a call is logged with why ("Not a call: Firefox uses
+the microphone (2 titles, none of a call; it plays nothing)"), and so is not being able to look.
 
 Attribute each microphone user to its *responsible* app (`responsibility_get_pid_responsible_for_pid`) before matching bundle ids:
 Chrome captures in helper processes and Safari and every web view in `com.apple.WebKit.GPU`
@@ -419,8 +468,11 @@ already has; CGWindowList titles need Screen Recording on macOS 26.
 - macOS 14+: Core Audio lists which processes use the microphone
   (`kAudioHardwarePropertyProcessObjectList`, `kAudioProcessPropertyIsRunningInput`,
   `kAudioProcessPropertyPID`). Call apps by bundle id (Zoom, Teams, Slack, Webex, Discord and
-  others; FaceTime is listed but probably not seen, see Later) and browsers with a call's tab
-  title (Meet, Teams on the web).
+  others) and browsers with a call's tab title (Meet, Teams on the web). FaceTime, and an
+  iPhone call taken on the Mac, sound through the system process
+  `/usr/libexec/avconferenced`, outside any app, so that is matched by its path. It has been
+  seen in Core Audio's list of clients under that path; the detection has not been tried on a
+  real call yet.
 - Linux: `pactl -f json list source-outputs`, Talkies' own ffmpeg excluded by parent pid.
   The speaker side is the monitor of the sink the call plays to (its `sink-inputs` stream,
   matched by process id, else by binary), else the default sink's. The sink is chosen when
@@ -481,6 +533,29 @@ Otherwise the page offers to record (naming a call Talkies noticed) and lists pa
 with Ask and Write up for one that ended in the last 3 hours. Endpoints: `GET /api/live`,
 `GET /api/notes-model`, `POST /api/meeting/{start,stop,notes,copy,ask,write-up,private}`.
 
+### Calls by client, and to-dos of one's own (done)
+
+- **A folder is a client's page.** Above the past meetings stand **All** and each folder that holds
+  meetings, with its number (one stop for Tab, then <kbd>←</kbd> <kbd>→</kbd>). One of them lists
+  its meetings only, and above them what is still open from the last 90 days of it, what is due
+  first, and what was decided last. The choice stays while the window is open. ⌘K finds a folder by
+  its name and goes there, or to History, filtered, when it holds no meeting. `clients.py`,
+  `web/js/clients.js`, `GET /api/meetings/folder?id=`.
+- **A to-do by hand.** In To-dos (<kbd>N</kbd>), in ⌘K (**Add a to-do**), or from a line of a
+  transcript: the line's **…**, a right-click, or <kbd>T</kbd> there. "I'll find the five people" is
+  offered as "Find the five people", or with their name first when somebody else said it, and the
+  moment is kept, to be heard again. A day in its words is the day it is due. <kbd>⌫</kbd> removes
+  one, ⌘Z brings it back.
+- They are kept in a table of their own (`own_todos` in the history database, `own_todos.py`), not
+  in the write-up: a new write-up leaves them alone, two joined parts of a call keep them with their
+  moments, and deleting the meeting for good deletes them with it. An older Talkies opens the same
+  file and doesn't see them. Ask, the day's update, **Copy list** and the MCP server's
+  `get_action_items` have them too. Those of a private meeting are shown in the window alone.
+- **Naming a voice** suggests the people Talkies knows: likely ones for that voice, those invited,
+  those named in other meetings or known by voice, found by first or last name. A first name that is
+  one known person's is offered whole ("It's Leo Brandt"), so that one person isn't kept as two.
+  `web/js/names.js`, `GET /api/people/known`.
+
 ### 6. Write-ups (done)
 
 `talkies write-up [ID] --template T --with local|claude|chatgpt`, or Write up in the window
@@ -494,15 +569,37 @@ invented owners or dates.
   background; the write-up goes in the meeting's metadata and as `## Summary` at the top of its
   Markdown note. A local model reads at most 24,000 characters at a time, so a longer meeting
   is written up in parts: notes on each part ("part 2 of 5" while it works), then the write-up
-  from those notes. Ollama's default context is 4,096 tokens; raise `OLLAMA_CONTEXT_LENGTH` for
-  long meetings.
-- **With Claude Code or Codex** (Settings > Write meeting notes with, `behavior.notes_provider`
+  from those notes. Below 24 GB of video memory Ollama gives a model 4,096 tokens to read in, less
+  than such a part: a model
+  Talkies fetched itself has 8,192 (below); for your own, raise `OLLAMA_CONTEXT_LENGTH`.
+- **With Claude Code or Codex** (Settings > Meetings > Write meeting notes with, `behavior.notes_provider`
   `"claude-cli"` or `"codex-cli"`): the CLI the user already has writes it, the transcript going
   to Anthropic or OpenAI. Talkies says so and saves nothing until the user confirms the choice.
   The write-up is saved like a local one. Each run gets a fresh, empty working folder.
 - **With Claude or ChatGPT**: the whole meeting (up to 120,000 characters) handed over like
   Ask: prefilled in Claude Desktop when it fits, otherwise on the clipboard. This only opens the
   assistant; its answer stays there and is not saved with the meeting.
+
+**Write notes on this Mac** (`notes_here.py`, `js/notes-here.js`). Where nothing here can write yet,
+this is the first choice under "Not written up yet"; Claude and ChatGPT come after it, as those who
+would be given the transcript. Its sheet says what is fetched, how big it is and how long that
+takes. One press then does the rest, and the notes that were asked for are written by themselves:
+
+1. Ollama isn't installed: its download page opens in the browser, and Talkies looks every few
+   seconds until it is there. Installing it is the user's own step.
+2. It is installed and not running: Talkies starts it. On Linux, or without its app, the sheet
+   shows the command instead.
+3. It has no model: Talkies asks Ollama (`/api/pull`, on this computer) for one that leaves room
+   for a call: Gemma 3 12B (8.1 GB) from 24 GB of memory, Gemma 3 4B (3.3 GB) from 12 GB, else
+   Llama 3.2 3B (2 GB). It then makes a copy with room for 8,192 tokens, `gemma3:4b-talkies`, which
+   shares the same file. A model that is there already is used as it is, and nothing is fetched.
+   If Settings names a model that is no longer there, or an address that doesn't answer, it then
+   names the one that writes.
+
+The sheet can be closed meanwhile: the meeting's page shows how far it is, and **Stop** ends it
+(Ollama keeps what it has, so the next try goes on from there). All of it is on the list of what
+left, and none of it happens while **Never send anything** is on, which the sheet then says. How good
+the notes of these models are hasn't been measured, and the sheet says that too.
 
 A new transcription of the recording keeps the user's notes, the write-up and the private flag.
 
@@ -521,6 +618,7 @@ the user is told which file still has the earlier version.
 ### 7. Private meetings (done)
 
 `talkies private on|off [ID]`, or the Private switch in the window, during a meeting or after.
+A call that comes back after a private one, and may be the same, is private from its first word.
 A private meeting is never handed to an assistant: Ask, paste or copy for an assistant,
 write-ups with Claude, ChatGPT, Claude Code or Codex, Ask about your meetings, its chat with
 Claude Code or Codex, and MCP all leave it out, and say why. A write-up, or a chat, on this
@@ -533,14 +631,96 @@ can't be recalled, and the window says so.
 ### 8. Ask about your meetings (done)
 
 A question typed on the Meetings page (or posted to `/api/meetings/ask`) is answered from past
-meetings by the model that writes up notes. Each word of the question is searched on its own in
-the history database, private meetings excluded; the matching meetings are cut into passages,
-ranked by the question's words, and as many as fit the model's window are sent, with each
-meeting's written-up notes when it has them, oldest meeting first. The answer cites them as
-[M1], [M2], and the window turns each into a link to the meeting. A preview step first says
-which meetings would be sent, and to whom: nothing leaves the computer with a local model;
-with Claude Code or Codex the excerpts go to Anthropic or OpenAI. A meeting made private while
-it was being searched stops the question.
+meetings by the model that writes up notes, and every point of the answer leads to the line it
+rests on: "12:43 Priya" opens the meeting there, marked, and plays it from that moment when its
+audio is kept.
+
+**Finding** (`retrieval.py`, `terms.py`, `synonyms.py`, `translit.py`). The question and the
+transcripts are cut into words the same way: a letter with its combining marks is one word in
+Devanagari and other Indic scripts, and `C++`, `.NET`, `node.js`, `APP-341` and `v2` are each one.
+"Go" is the language when its neighbours say so ("in Go", "Go or Rust") and otherwise the verb,
+which is not searched for. A word also finds its other forms, the same word in the other script
+(लॉन्च and "launch"), and, for less, other words for the thing from a small table of work talk
+("ship" and "release"). The likeliest 60 meetings are cut into passages of about 900 characters,
+overlapping, and ranked in the manner of BM25; what holds an answer's shape (a date for "when", an
+amount for "how much") ranks a little higher.
+
+**Citing** (`ask.py`). The passages that fit the model's window, 24 and 40,000 characters at most,
+go to it oldest meeting first with every line numbered: `L14 [12:43] Priya: The release goes live
+on Monday.` It is told to put the number after each thing it says. Each number is then checked
+against what was sent. One that was sent becomes the meeting, the start and end, the speaker and
+the line's own words; one that was not is taken out, and a point left with none is marked "no
+source". An answer that cites nothing says that it points to no line in your meetings, and shows
+the nearest lines instead. A transcript corrected by hand, or an old or imported one, has no
+times: its lines are cited by their words, without a time, and nothing is said to be played.
+
+**Finding by meaning** (`meaning.py`, `meaning_worker.py`; off by default). "Why are people
+leaving?" and "Three customers cancelled" share no word. **Settings › Meetings › Finds answers by
+meaning** offers a download of EmbeddingGemma 2 (Google, Apache 2.0, 207 MB from Hugging Face, at a
+fixed commit), and nothing is downloaded until its button is pressed. The model runs on the
+processor, in ONNX Runtime, which Talkies already ships, in a process of its own that ends two
+minutes after its last use. It turns each line into 256 bytes, kept in the history's database; the
+lines closest to a question are ranked, and that order is merged with the one by words
+(reciprocal rank fusion). A meeting not read yet is found by its words.
+
+- The index is built in the background, newest meeting first, on one processor core and only on
+  mains power (`power.py`: unplugged, it stops after the lines it is reading). It also stops while
+  anything is recorded or transcribed, and rests as long as it works. A question doesn't wait for
+  mains power: it is one line to read.
+- It reads the last 90 days. Older meetings are found by their words alone until **Reads older
+  meetings too** is turned on, which says how many there are and what they would take. The Meetings
+  page says so beside the answer, and how many are still to read. What was read stays when a
+  meeting grows older than that, and when the switch is turned off again.
+- It never holds a private or discarded meeting. The database deletes a meeting's part with the
+  meeting, when it is made private or discarded, and when its words change. Turning the setting
+  off deletes all of it (the downloaded model stays in the Hugging Face cache).
+- On a MacBook with an Apple M5, busy with other work, reading 608 lines of the invented meetings
+  below (5,955 words) took 106 s of processor time and at most 420 MB of memory: nearly three
+  minutes for an hour of talk, at 150 words a minute. A question took 0.25 s, or 3 s when the
+  model had to be loaded first. That was with two threads; it has one since, which was not
+  measured yet, nor was any other computer.
+
+**Privacy.** Private and discarded meetings are left out in the database query itself, and looked
+for again just before anything is sent. A preview first says which meetings would be sent, and to
+whom: nothing leaves the computer with a local model; with Claude Code or Codex the excerpts, with
+the meetings' titles and dates, go to Anthropic or OpenAI. A meeting made private, discarded or
+edited while it was being searched stops the question, and so does one made private or discarded
+while Claude Code or Codex is starting.
+
+**How well it finds** (`scripts/ask_eval`; invented meetings, nobody's real ones). A question
+counts as found when a line that answers it is in the first five passages; MRR is one over the
+place of the first passage that holds one, averaged.
+
+| First five / MRR | Development (41) | Held-out (40) | Blind (98) |
+|---|---|---|---|
+| Before this search | 0.61 / 0.50 | 0.50 / 0.48 | 0.39 / 0.37 |
+| The question's words | 0.76 / 0.70 | 0.65 / 0.58 | 0.45 / 0.44 |
+| and other words for them (as shipped) | 0.95 / 0.81 | 0.80 / 0.70 | 0.56 / 0.52 |
+| and by meaning (with the download) | 0.98 / 0.89 | 0.85 / 0.76 | 0.77 / 0.65 |
+
+- *Development* is what the search was built against, so it flatters. *Held-out* was written
+  before the search and scored at the end, with each of the two models below; nothing was tuned on
+  it. While building, a script printed some of its meeting lines, never its questions or answers.
+- *Blind* came last, from an author (an AI model, as for the other sets) who had seen neither the
+  search nor the other sets. 40 of its 98 answerable questions share no telling word with their
+  answer and 25 are asked in another language than the meeting's, far more than people's own
+  questions would be. It is the fairest of the three and the hardest.
+- The model was chosen on the blind set, by a rule fixed beforehand: at least 10 points more in
+  the first five than words and other words, and the smaller model if it came within 3 points.
+  Granite Embedding 97M (123 MB) added 8 points (95% interval 2 to 15) and EmbeddingGemma 2 added
+  20 (12 to 29). On the development half the two had looked alike. Choosing with it makes the
+  blind set's own number a little kind to the winner.
+- Ordinary questions, which share words with the answer, are found with or without the model. It
+  is for questions asked in other words: of those in the blind set, 5 of 40 are found without it
+  and 25 of 40 with it. On the held-out half it found 2 more of 10, which is too few to say much.
+- **No answer.** The search nearly always finds something: of the 20 questions in the held-out and
+  blind sets that no meeting answers, it came back empty for none. A note says so when the best
+  passage shares few of the question's words. In the blind set it appeared for 5 of the 12 that no
+  meeting answers, and wrongly for 37 of the 98 that one does, so it asks the reader to check and
+  claims nothing more. Closeness in meaning can't tell either: the best line for a question nobody
+  answered scored 0.72 to 0.86, and lines that do answer 0.73 to 0.95 (development half). Saying
+  that the lines don't answer is left to the model that reads them, which these numbers don't
+  measure.
 
 ### 8b. Chat about a meeting (done)
 
@@ -623,10 +803,20 @@ POST `/api/meeting/chat/ask` (`question` or `preset`, `consent` once), `/cancel`
 
 ### 9. Calendar names and briefs (done)
 
-Everything here is off until the user turns it on in Settings › Calendar: **Names meetings from
+Everything here is off until the user turns it on in Settings › Connections: **Names meetings from
 your calendar** (`behavior.calendar_names`) and **Briefs you before meetings**
 (`behavior.meeting_brief`). `talkies calendar` says whether the calendar can be read and what is
 next; `talkies calendar --next` prints the next meeting's brief.
+
+**Finding it** (`next_call.py`, `js/next-call.js`). Cmd-K finds **Show the next meeting in your calendar**
+by "next call", "agenda", "brief" or "prepare": the next one within 12 hours, with its brief. With
+the calendar off it says what turning it on gives, and turns both switches on. Somebody with two or more
+recorded meetings and no calendar is offered that once, in one line on Home and on Meetings, until
+**Not now**.
+
+**The meeting that just ended** is one line on Home, with what it needs next: **Name the voices**,
+**Write notes** or **Read them**. It goes once the meeting has been opened, or after a day
+(`meeting_recall.ended`). A private meeting has no such line.
 
 **Sources** (`behavior.calendar_source`):
 
@@ -701,7 +891,7 @@ meetings, 3 open action items"), and the pill shows it when nothing is recording
 event, and only when there is an earlier meeting. A meeting made private after a brief was
 built is left out of it the next time the window asks.
 
-**Offers** (`behavior.meeting_reminder`, on by default, Settings › Calendar › **Reminds you
+**Offers** (`behavior.meeting_reminder`, on by default, Settings › Connections › **Reminds you
 as meetings start**). From a minute before an event with a call link until a minute after it
 starts, the pill shows "In 1 min: <title>" (then "Starting: <title>") with **Join**, for 20 s,
 and a notification "<title> starts in a minute". Join opens the event's link (only an http(s)
@@ -737,8 +927,7 @@ address from a real calendar service.
 
 A floating companion panel answered by a local model; speaker names from the call app (voices
 are already remembered across meetings, see 1b, and invitees are offered, see 9); export to
-Obsidian, Notion and Markdown folders; FaceTime detection (its audio runs in `avconferenced`,
-which has no bundle id).
+Obsidian, Notion and Markdown folders.
 
 ## Not doing
 

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
+import contextlib
 import functools
-import importlib.util
 import json
 import logging
 import os
@@ -15,21 +15,55 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
-from . import meetings, systap
+from . import meetings, systap, wavparts
 from .config import AudioConfig
-from .platform import IS_MACOS
+from .platform import IS_MACOS, disk_full
 
 LOG = logging.getLogger(__name__)
 
+# How long a stop waits for ffmpeg when it hasn't got its microphone open yet.
+UNOPENED_SECONDS = 0.5
+STOP_SECONDS = 10.0  # and when it has: it writes what is left and closes the file
 # Virtual loopback drivers that can carry speaker audio into a recording on macOS.
 MAC_LOOPBACK_DEVICES = ("BlackHole", "Loopback Audio", "Soundflower")
 _AVFOUNDATION_AUDIO_RE = re.compile(r"\[AVFoundation[^\]]*\] \[(\d+)\] (.+)$")
+# How long ffmpeg gets to say that it can't open a microphone before the recording counts as
+# started. One that takes longer to refuse is noticed as an input that ended (_ErrorWatch).
+REFUSAL_SECONDS = 0.15
 
 
 class AudioError(RuntimeError):
-    pass
+    pill = "Check microphone"  # beside "Can’t record", in the little room the pill has
+
+
+class NothingRecorded(AudioError):
+    """The recording ended before any sound came, and nothing is known to be wrong: a key tapped,
+    or let go while a headset was still being switched on. The pill says so, and nothing else."""
+
+
+class NoCallSound(AudioError):
+    """There is nothing to record the other side of a call from."""
+
+    pill = "No speaker sound"
+
+
+class FfmpegMissing(AudioError):
+    """The ffmpeg program is to record and isn't here: how to get it, within the 80 characters
+    the menu shows. On a Mac only somebody who chose it needs it, so the way back is said first."""
+
+    title = "The ffmpeg program isn’t installed"  # a notification's, instead of "went wrong"
+    pill = "Install ffmpeg"
+
+    def __init__(self) -> None:
+        super().__init__(
+            "Set Records with to Automatic (Settings › Advanced) or run: brew install ffmpeg. "
+            "Talkies is set to record with the ffmpeg program, which isn’t on this Mac."
+            if IS_MACOS
+            else "Run: sudo apt install ffmpeg. Talkies records with the ffmpeg program, which "
+            "isn’t installed."
+        )
 
 
 def avfoundation_audio_devices(run: callable = subprocess.run) -> list[str]:
@@ -218,6 +252,14 @@ def automatic_microphone(devices: list[dict]) -> tuple[dict | None, str]:
     return None, "no microphone was found, so the system default is used"
 
 
+def builtin_microphone(devices: list[dict]) -> dict | None:
+    """The computer's own microphone among ``devices``: the one that is always there, and opens
+    at once, when a headset's is slow to."""
+
+    ranked = rank_microphones(devices)
+    return next((device for device in ranked if device["kind"] == "builtin"), None)
+
+
 def mac_audio_transports(run: callable = subprocess.run) -> dict[str, str]:
     """macOS: each audio input's transport ("builtin", "usb", "bluetooth", "virtual", ...) by
     name, from system_profiler; {} when it can't say (about 0.1 s)."""
@@ -352,13 +394,21 @@ SYSTEM_AUDIO_PIPE = "pipe:0"
 _FAILED_INPUT_RE = re.compile(r"\[in#(\d+)/[^\]]*\] Error during demuxing: (.*)$")
 
 
-def _input_args(device: str, macos: bool) -> list[str]:
+# How much sound PulseAudio hands ffmpeg at a time for a dictation: 20 ms of its 48 kHz stereo.
+# With PulseAudio's own choice the text arrived 58 ms later (the median, measured on Linux).
+_FRAGMENT_BYTES = 3840
+
+
+def _input_args(device: str, macos: bool, *, small: bool = False) -> list[str]:
+    """ffmpeg's options for one input; ``small``: PulseAudio's sound in small pieces."""
+
     if device == AUTOMATIC_MICROPHONE:
         device = DEFAULT_MICROPHONE  # the daemon resolves Automatic; anything else gets this
     if device == SYSTEM_AUDIO_PIPE:  # talkies-systap: 16 kHz mono s16le
         return ["-f", "s16le", "-ar", "16000", "-ac", "1", "-i", SYSTEM_AUDIO_PIPE]
     if not macos:
-        return ["-f", "pulse", "-i", device]
+        pieces = ["-fragment_size", str(_FRAGMENT_BYTES)] if small else []  # pulse's own option
+        return [*pieces, "-f", "pulse", "-i", device]
     # avfoundation names inputs "<video>:<audio>"; an empty video part means audio only.
     return ["-f", "avfoundation", "-i", device if device.startswith(":") else f":{device}"]
 
@@ -370,7 +420,11 @@ def recording_command(
     monitor_source: str | None = None,
     *,
     macos: bool | None = None,
+    append: bool = False,
 ) -> list[str]:
+    """ffmpeg's command line to record into ``destination``; with ``append``, to write bare
+    PCM to its standard output, which is then the recording going on after a pause."""
+
     macos = IS_MACOS if macos is None else macos
     command = [
         "ffmpeg",
@@ -379,7 +433,8 @@ def recording_command(
         "-loglevel",
         "error",
         "-y",
-        *_input_args(config.microphone, macos),
+        # A meeting's two inputs stay as they were: small pieces are only measured with one.
+        *_input_args(config.microphone, macos, small=not include_system_audio),
     ]
     channels = config.channels
     if include_system_audio and monitor_source:
@@ -412,9 +467,21 @@ def recording_command(
         # silent-microphone check had nothing to read until the recording stopped.
         "-flush_packets",
         "1",
-        str(destination),
+        *(["-f", "s16le", "pipe:1"] if append else [str(destination)]),
     ]
     return command
+
+
+def _in_turn(method: Any) -> Any:
+    """A pause and a stop asked for at the same moment, one after the other: whichever comes
+    second finds the recording as the first left it."""
+
+    @functools.wraps(method)
+    def run(self: AudioRecorder, *args: Any, **kwargs: Any) -> Any:
+        with self._turn:
+            return method(self, *args, **kwargs)
+
+    return run
 
 
 @dataclass(slots=True)
@@ -430,21 +497,78 @@ class AudioRecorder:
     # The inputs of this recording (or the last) that ended before it was stopped, in order:
     # {"input": "microphone" | "call", "at": ISO time, "error": str | None}.
     endings: list[dict] = field(default_factory=list)
+    full: Exception | None = None  # the disk filled up as it recorded: the rest isn't in the file
+    was_full: bool = False  # it did before a pause, and there was room again at the resume
     _watch: _ErrorWatch | None = None  # reads ffmpeg's error output while it records
+    paused: bool = False  # nothing is captured: resume() goes on in the same file, stop() ends it
+    _call_too: bool = False  # the recording has the call's side, so the parts after a pause do
+    _appended: bool = False  # it went on after a pause, so its header lacks the real sizes
+    _turn: Any = field(default_factory=threading.RLock, repr=False, compare=False)
+    _ended_before: int = 0  # how many of ``endings`` belong to the parts before the last pause
 
+    @_in_turn
     def start(self, destination: Path, *, include_system_audio: bool = False) -> None:
-        if self.process is not None:
+        if self.process is not None or self.paused:
             raise AudioError("A recording is already in progress")
+        self._ended_before, self._appended = 0, False
+        self.endings, self.full, self.was_full = [], None, False
+        self._call_too = include_system_audio
+        self._begin(destination)
+
+    @_in_turn
+    def pause(self) -> float:
+        """Stop capturing, keeping the recording open: the seconds of audio it has so far.
+
+        Everything that listens is ended, not muted: the microphone is let go (its light goes
+        out) and the call's capture stops, exactly as when the recording ends.
+        """
+
+        if self.process is None or self.destination is None:
+            raise AudioError("No recording is in progress")
+        destination = self.destination
+        try:
+            self._end()
+        finally:
+            self.paused, self.destination = True, destination
+            self._ended_before = len(self.endings)
+        return wavparts.end_part(destination, silence=wavparts.JOIN_SECONDS)
+
+    @_in_turn
+    def resume(self) -> None:
+        """Go on recording at the end of the same file. Still paused if that fails."""
+
+        if not self.paused or self.destination is None:
+            raise AudioError("The recording isn't paused")
+        destination = self.destination
+        channels = 2 if self._call_too else self.config.channels
+        sink = wavparts.next_part(destination, channels=channels, rate=self.config.sample_rate)
+        try:
+            self._begin(destination, sink)
+        except BaseException:
+            self.destination = destination
+            wavparts.end_part(destination)  # the header's real sizes again
+            raise
+        finally:
+            if sink is not None:
+                sink.close()  # the recorder has its own handle on it
+        self.paused, self._appended = False, self._appended or sink is not None
+        self.was_full, self.full = self.was_full or self.full is not None, None
+
+    def _begin(self, destination: Path, sink: BinaryIO | None = None) -> None:
+        """Start capturing into ``destination``, or onto the end of it when ``sink`` is it."""
+
         if not shutil.which("ffmpeg"):
-            raise AudioError("ffmpeg is required but was not found")
+            raise FfmpegMissing
         destination.parent.mkdir(parents=True, exist_ok=True)
-        monitor, tap = self._speaker_side(include_system_audio)
-        command = recording_command(destination, self.config, include_system_audio, monitor)
+        monitor, tap = self._speaker_side(self._call_too)
+        command = recording_command(
+            destination, self.config, self._call_too, monitor, append=sink is not None
+        )
         try:
             self.process = subprocess.Popen(
                 command,
                 stdin=tap.stdout if tap and tap.stdout else subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
+                stdout=sink if sink is not None else subprocess.DEVNULL,
                 stderr=subprocess.PIPE,
             )
         except BaseException:
@@ -456,7 +580,7 @@ class AudioRecorder:
         self.system_tap = tap
         self.destination = destination
         try:
-            self.process.wait(timeout=0.15)
+            self.process.wait(timeout=REFUSAL_SECONDS)
         except subprocess.TimeoutExpired:
             self._watch_errors(self.process)
             return
@@ -468,8 +592,7 @@ class AudioRecorder:
         raise AudioError(error.strip() or "ffmpeg could not start recording")
 
     def _watch_errors(self, process: subprocess.Popen[bytes]) -> None:
-        self._watch = _ErrorWatch(process)
-        self.endings = self._watch.endings
+        self._watch = _ErrorWatch(process, self.endings)
 
     def _note_ending(self, name: str, error: str | None) -> None:
         """Note an input that ended by itself (as _ErrorWatch does), once."""
@@ -501,7 +624,7 @@ class AudioRecorder:
                 self.monitor = None if IS_MACOS else monitor
                 self._checked_at, self._call_moved = time.monotonic(), False
             if not monitor:
-                raise AudioError(
+                raise NoCallSound(
                     "Meeting recording needs the speaker audio: install the Xcode Command Line "
                     "Tools (xcode-select --install) on macOS 14.2 or later, or install BlackHole "
                     "and route your output through it."
@@ -509,6 +632,13 @@ class AudioRecorder:
                     else "No speaker monitor source was found; meeting recording was not started"
                 )
         return monitor, tap
+
+    @property
+    def disk_full(self) -> bool:
+        """Whether nothing more is written, as the disk is full."""
+
+        errors = self._watch.errors if self._watch is not None else []
+        return self.full is not None or any(disk_full(AudioError(line)) for line in errors)
 
     def speaker_problem(self, *, every: float = 10.0) -> str | None:
         """Why the speaker side of a meeting is no longer recorded, or None while it is.
@@ -525,7 +655,7 @@ class AudioRecorder:
             # Its pipe just ends: ffmpeg says nothing of it.
             self._note_ending("call", "The system audio helper stopped")
             return "The capture of the other side of the call stopped."
-        if any(ending.get("input") == "call" for ending in list(self.endings)):
+        if any(ending.get("input") == "call" for ending in self.endings[self._ended_before :]):
             return "The capture of the other side of the call stopped."  # its device failed
         if self.system_source != "monitor" or not self.monitor:
             return None
@@ -543,9 +673,72 @@ class AudioRecorder:
         if tap is not None:
             systap.stop(tap)
 
+    @_in_turn
+    def abandon(self) -> None:
+        """Drop the recording under way at once: its microphone is still being opened, and
+        another is wanted. Its file is left, with nothing in it worth keeping."""
+
+        process, watch = self.process, self._watch
+        if process is None:
+            return
+        if watch is not None:
+            watch.stopping.set()
+        process.kill()
+        process.wait()
+        self._stop_tap()
+        self.process = None
+        self.destination = None
+        self.monitor = None
+        self._watch = None
+        if watch is not None:
+            watch.finish()
+
+    @staticmethod
+    def _wait_for_end(process: subprocess.Popen[bytes], destination: Path) -> None:
+        """Until the interrupted ffmpeg has ended, which it is made to if it takes too long. The
+        wait itself has no time limit: with one, Popen only looks every so often, and somebody
+        waits for this at the end of every dictation."""
+
+        ended = threading.Event()
+
+        def insist() -> None:
+            # ffmpeg heeds nothing while it waits for a device to open, and then there is no
+            # recording to finish either.
+            if ended.wait(STOP_SECONDS if _has_audio(destination) else UNOPENED_SECONDS):
+                return
+            if _has_audio(destination):
+                process.terminate()
+                if ended.wait(2):
+                    return
+            process.kill()
+
+        threading.Thread(target=insist, name="talkies-ffmpeg-stop", daemon=True).start()
+        try:
+            process.wait()
+        finally:
+            ended.set()
+
+    @_in_turn
     def stop(self) -> Path:
-        if self.process is None or self.destination is None:
+        if self.destination is None or (self.process is None and not self.paused):
             raise AudioError("No recording is in progress")
+        destination = self.destination
+        error = "" if self.paused else self._end()
+        self.paused, self.destination = False, None
+        if self.full is not None:
+            if self._appended:
+                with contextlib.suppress(OSError):
+                    wavparts.end_part(destination)
+            raise self.full
+        if self._appended:
+            wavparts.end_part(destination)
+        if not destination.exists() or destination.stat().st_size <= 44:
+            raise AudioError(error) if error else NothingRecorded("The recording was empty")
+        return destination
+
+    def _end(self) -> str:
+        """End the capture under way, and what listens for it. What went wrong, if anything."""
+
         process, destination = self.process, self.destination
         tap, watch = self.system_tap, self._watch
         if tap is not None and tap.poll() is not None:  # it ended before the stop
@@ -553,24 +746,22 @@ class AudioRecorder:
         if watch is not None:
             watch.stopping.set()  # what ffmpeg says from here is about stopping
         process.send_signal(signal.SIGINT)
-        try:
-            process.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            process.terminate()
-            try:
-                process.wait(timeout=2)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait()
+        self._wait_for_end(process, destination)
         self._stop_tap()
         self.process = None
-        self.destination = None
         self.monitor = None
         self._watch = None
-        errors = watch.finish() if watch is not None else []
-        if not destination.exists() or destination.stat().st_size <= 44:
-            raise AudioError("\n".join(errors).strip() or "The recording was empty")
-        return destination
+        error = "\n".join(watch.finish()).strip() if watch is not None else ""
+        if disk_full(AudioError(error)):
+            self.full = self.full or AudioError(error)
+        return error
+
+
+def _has_audio(path: Path) -> bool:
+    try:
+        return path.stat().st_size > 4096  # any WAV header, with room to spare
+    except OSError:
+        return False
 
 
 class _ErrorWatch:
@@ -578,9 +769,11 @@ class _ErrorWatch:
     it), and notes an input that fails mid-recording: ffmpeg says "[in#1/pulse @ ...] Error
     during demuxing: ..." and records on with the other (see recording_command)."""
 
-    def __init__(self, process: subprocess.Popen[bytes]) -> None:
-        # {"input": "microphone" | "call", "at": ISO time, "error": str | None}, in order.
-        self.endings: list[dict] = []
+    def __init__(self, process: subprocess.Popen[bytes], endings: list[dict] | None = None) -> None:
+        # {"input": "microphone" | "call", "at": ISO time, "error": str | None}, in order: added
+        # to those of the parts before a pause, whose inputs were opened anew since.
+        self.endings: list[dict] = [] if endings is None else endings
+        self._before = len(self.endings)
         self.errors: list[str] = []  # the last lines
         self.stopping = threading.Event()
         self._lock = threading.Lock()
@@ -593,7 +786,8 @@ class _ErrorWatch:
 
     def note(self, name: str, error: str | None) -> None:
         with self._lock:
-            if self.stopping.is_set() or any(e["input"] == name for e in self.endings):
+            seen = self.endings[self._before :]
+            if self.stopping.is_set() or any(ending["input"] == name for ending in seen):
                 return
             LOG.warning("The %s input ended mid-recording: %s", name, error or "end of stream")
             self.endings.append(
@@ -624,22 +818,26 @@ class _ErrorWatch:
         return list(self.errors)
 
 
-RECORDERS = ("ffmpeg", "pyav")
+RECORDERS = ("ffmpeg", "pyav")  # those that can be chosen; "native" is automatic on a Mac
+RECORDER_NAMES = {
+    "native": "Talkies' microphone helper",
+    "pyav": "PyAV (in-process)",
+    "ffmpeg": "the ffmpeg program",
+}
 
 
 def recorder_kind(
     config: AudioConfig,
     *,
     environ: dict[str, str] | None = None,
-    which: callable = shutil.which,
     macos: bool | None = None,
 ) -> str:
-    """ffmpeg | pyav: which recorder records, chosen once when the service starts.
+    """native | ffmpeg | pyav: which recorder records, chosen once when the service starts.
 
-    TALKIES_RECORDER, else [audio] recorder, picks one outright (for testing either). "auto"
-    keeps the ffmpeg binary where there is one, so development installs record as before; on
-    a Mac without one (always so in the packaged app, which can't carry Homebrew's GPL build)
-    the FFmpeg libraries in PyAV's wheel record in-process instead.
+    TALKIES_RECORDER, else [audio] recorder, picks ffmpeg or PyAV outright. "auto" is the
+    ffmpeg program on Linux. On a Mac it is Talkies' own microphone helper (mic.py), with PyAV
+    where that can't be built: ffmpeg's avfoundation input loses 11 to 13% of all sound there
+    (native/mic.swift says how), so the program records only when it is chosen.
     """
 
     environ = os.environ if environ is None else environ
@@ -649,9 +847,7 @@ def recorder_kind(
         return choice
     if choice != "auto":
         LOG.warning("Unknown recorder %r; choosing one automatically", choice)
-    if which("ffmpeg") or not macos:
-        return "ffmpeg"
-    return "pyav" if importlib.util.find_spec("av") is not None else "ffmpeg"
+    return "native" if macos else "ffmpeg"
 
 
 def recorder_choices(
@@ -690,7 +886,13 @@ def _pyav_records(kind: str) -> bool:
 
 def make_recorder(config: AudioConfig) -> AudioRecorder:
     kind = recorder_kind(config)
-    LOG.info("Recording with %s", "PyAV (in-process)" if kind == "pyav" else "the ffmpeg binary")
+    LOG.info("Recording with %s", RECORDER_NAMES[kind])
+    if kind == "ffmpeg" and IS_MACOS:
+        LOG.warning("The ffmpeg program loses about a tenth of the microphone's sound on a Mac")
+    if kind == "native":
+        from .mic import NativeRecorder
+
+        return NativeRecorder(config)
     if kind == "pyav":
         from .capture import PyAVRecorder
 

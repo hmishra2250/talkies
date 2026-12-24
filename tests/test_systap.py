@@ -1,10 +1,12 @@
 import subprocess
+import threading
+import time
 from pathlib import Path
 
 import pytest
 
-from talkies import audio, systap
-from talkies.config import AudioConfig
+from talkies import audio, calendars, systap
+from talkies.config import AudioConfig, locked_file
 
 
 def test_process_taps_need_macos_14_2() -> None:
@@ -39,6 +41,53 @@ def test_the_helper_is_built_once_per_source_version(fake_mac, tmp_path) -> None
     path.with_suffix(".sha256").write_text("old\n")
     systap.build()
     assert len(fake_mac) == 2  # the Swift source changed with an update
+
+
+@pytest.mark.parametrize("which", ["speakers", "calendar"])
+def test_two_who_want_a_helper_at_once_do_not_build_into_each_other(
+    fake_mac, monkeypatch, tmp_path, which: str
+) -> None:
+    """The installer beside the Talkies it started, or macOS's question about the calendar beside
+    Settings' look at it: both write the same source and the same file."""
+
+    monkeypatch.setattr(calendars, "IS_MACOS", True)
+    monkeypatch.setattr(calendars, "data_dir", lambda: tmp_path)
+    build = systap.build if which == "speakers" else calendars.build_helper
+    compiling, together = threading.Lock(), []
+
+    def compiler(command, **_kwargs):
+        if not compiling.acquire(blocking=False):
+            together.append(command)
+            return subprocess.CompletedProcess(command, 1, "", "the other took its file")
+        try:
+            fake_mac.append(command)
+            time.sleep(0.1)  # for the other to come in, if it can
+            Path(command[-1]).write_text("#!/bin/sh\n")
+            return subprocess.CompletedProcess(command, 0, "", "")
+        finally:
+            compiling.release()
+
+    monkeypatch.setattr(systap.subprocess, "run", compiler)
+    built: list[Path | None] = []
+    asking = [threading.Thread(target=lambda: built.append(build()), daemon=True) for _ in "ab"]
+    for thread in asking:
+        thread.start()
+    for thread in asking:
+        thread.join(60)
+    assert not together and len(fake_mac) == 1  # the second finds it built
+    assert len(built) == 2 and built[0] == built[1] and built[0].exists()
+    assert not built[0].with_suffix(".failed").exists()  # or it would never be tried again
+
+
+def test_a_helper_that_is_there_is_not_waited_for(fake_mac, tmp_path) -> None:
+    """A meeting that begins while the installer builds it again."""
+
+    path = systap.build()
+    asking = threading.Thread(target=systap.build, daemon=True)
+    with locked_file(path):
+        asking.start()
+        asking.join(60)
+        assert not asking.is_alive()
 
 
 def test_without_swiftc_there_is_no_helper(fake_mac, monkeypatch) -> None:

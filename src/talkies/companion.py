@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
+from . import outbound
 from .live import Segment, format_segments, within_last
 from .platform import IS_MACOS
 
@@ -80,10 +81,20 @@ class MeetingContext:
     live: bool  # from a meeting being recorded now, not a saved one
     truncated: bool
     segments: int
+    # Which recording it is, for the record of what left this computer (outbound.py).
+    item: tuple[int | None, str] | None = None
+
+    def handed_to(self, who: str) -> outbound.Trip:
+        """What that record says when it is put into another app."""
+
+        items = (self.item,) if self.item else ()
+        return outbound.Trip(
+            outbound.HANDED, who, "hand_over", words=outbound.words(self.text), items=items
+        )
 
 
-def _segments(raw: list[Segment] | list[dict[str, Any]]) -> list[Segment]:
-    return [item if isinstance(item, Segment) else Segment(**item) for item in raw]
+def _segments(raw: list[Segment] | list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [item.as_dict() if isinstance(item, Segment) else item for item in raw]
 
 
 # A meeting longer than a local model can read at once is written up in parts: notes on each
@@ -204,14 +215,14 @@ def build_context(
     tense = "I'm in" if live else "I just had"
     span = f"; the last {minutes:g} minutes" if minutes is not None else ""
     lines = [f"Here is the transcript of a {kind} {tense}{when}{span}."]
-    if any(item.voice for item in items) and voices:
+    if any(item.get("voice") for item in items) and voices:
         lines[0] += (
             ' "You" is me; the other names (or Speaker 1, Speaker 2, ...) are the people on the'
             " call, told apart by voice."
         )
-        if any(str(item.voice or "").startswith("room-") for item in items):
+        if any(str(item.get("voice") or "").startswith("room-") for item in items):
             lines[0] += ' "In the room" (or Room 1, Room 2, ...) is someone in the room with me.'
-    elif any(item.speaker for item in items):
+    elif any(item.get("speaker") for item in items):
         lines[0] += ' "You" is me; "Them" is the other side.'
     if notes.strip():
         lines += ["", "My own notes so far:", "<my_notes>", notes.strip()[:4000], "</my_notes>"]
@@ -243,6 +254,20 @@ def assistant_target(assistant: str, text: str, *, macos: bool = IS_MACOS) -> tu
     if app:
         return app, False
     return spec["web"], False
+
+
+def show_file(path: Path, *, macos: bool = IS_MACOS) -> None:
+    """Show a file or folder where it is: chosen in Finder, or its folder open in Files."""
+
+    if macos:
+        subprocess.Popen(
+            ["/usr/bin/open", "-R", str(path)],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        return
+    open_target(str(path if path.is_dir() else path.parent), macos=False)
 
 
 def open_target(target: str, *, macos: bool = IS_MACOS) -> None:

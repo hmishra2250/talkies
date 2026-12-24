@@ -17,6 +17,8 @@ from itertools import pairwise
 from multiprocessing.process import BaseProcess
 from typing import Any
 
+from . import reader_card, second_pill
+
 LOG = logging.getLogger(__name__)
 
 ActionCallback = Callable[[str], None]
@@ -69,6 +71,18 @@ def overlay_running() -> bool:
     return bool(handle and handle.running)
 
 
+def pill_kind() -> str:
+    """The kind of state on the pill now; "" when it has hidden, or there is no pill. Takes no
+    lock: the Mac's event tap may ask (questions.Questions.up)."""
+
+    handle = _current_overlay
+    state = handle.shown if handle else None
+    if state is None or state["status"] == "hidden":
+        return ""
+    hides = state["auto_hide_ms"] / 1000
+    return "" if hides and time.monotonic() - handle.shown_at >= hides else state["kind"]
+
+
 LEVEL_KIND = "level"
 # The microphone's peak in dBFS mapped to 0..1 for the pill: a quiet room (about -50 dBFS)
 # reads as still and speech near the microphone (about -12 dBFS) fills the bars.
@@ -96,6 +110,59 @@ def level_update(item: Any) -> float | None:
         except (TypeError, ValueError):
             return 0.0
     return None
+
+
+def copies_update(item: Any) -> list[dict[str, Any]] | None:
+    """The chips of what was copied while talking, carried by a queue item that is only those
+    (maybe none), else None (while_talking.shown; Mac only)."""
+
+    if isinstance(item, dict) and item.get("kind") == "copies":
+        return [chip for chip in item.get("chips") or () if isinstance(chip, dict)]
+    return None
+
+
+RING_KIND = "ring"
+
+
+def ring_update(item: Any) -> tuple[float | None, float] | None:
+    """The ring round a hands-free pill's microphone, carried by a queue item that is only that:
+    the seconds it has left (None: it is full again) and those it takes to empty (stopping.py)."""
+
+    if not isinstance(item, dict) or item.get("kind") != RING_KIND:
+        return None
+    try:
+        left, of = item.get("left"), max(0.1, float(item.get("of") or 1.0))
+        return (None if left is None else max(0.0, min(float(left), of))), of
+    except (TypeError, ValueError):
+        return None, 1.0
+
+
+class Ring:
+    """How full that ring is, from one frame to the next: it empties by the clock, and fills at
+    once (REFILL seconds, so that the eye sees it happen)."""
+
+    REFILL = 0.12
+
+    def __init__(self) -> None:
+        self.full()
+
+    def full(self) -> None:
+        self._from, self._at, self._of = 1.0, float("-inf"), 0.0  # _of: 0 while it fills
+
+    def take(self, update: tuple[float | None, float], now: float) -> None:
+        left, of = update
+        if left is None:
+            self._from, self._at, self._of = self.share(now), now, 0.0
+        else:
+            self._from, self._at, self._of = left / of, now, of
+
+    def share(self, now: float) -> float:
+        """How much of the ring is there, 0 to 1."""
+
+        passed = now - self._at
+        if self._of:
+            return max(0.0, self._from - passed / self._of)
+        return min(1.0, self._from + passed / self.REFILL)
 
 
 PARTIAL_KIND = "partial"
@@ -136,6 +203,8 @@ def take_pill_updates(
     shown_start = clock_base
     changed = False
     for item in items:
+        if reader_card.word_update(item) is not None or ring_update(item) is not None:
+            continue
         said = partial_update(item)
         if said is not None:
             # Only for a listening pill: none is sent after the key is let go, and a late one
@@ -189,6 +258,8 @@ class OverlayHandle:
     reader_thread: threading.Thread | None
     callback: ActionCallback
     _closed: bool = False
+    shown: dict[str, Any] | None = None  # the last state sent to the pill, and when
+    shown_at: float = 0.0
 
     @property
     def running(self) -> bool:
@@ -203,10 +274,15 @@ class OverlayHandle:
             passes = (
                 level_update(state) is not None
                 or partial_update(state) is not None
+                or copies_update(state) is not None
+                or ring_update(state) is not None
                 or pill_reset_update(state)
+                or reader_card.word_update(state) is not None
             )
             item = state if passes else _normalise_state(state)
             self.state_queue.put(item, block=False)
+            if not passes:
+                self.shown, self.shown_at = item, time.monotonic()
         except Exception:
             LOG.debug("Could not publish overlay state", exc_info=True)
 
@@ -481,16 +557,48 @@ def _read_actions(handle: OverlayHandle) -> None:
 
 # The overlay state contract, shared by the Tk overlay (Linux) and the AppKit pill (macOS).
 #
-#   kind          live | handsfree | work | done | quiet | error | info: what the pill looks like
+#   kind          live | handsfree | paused | work | done | quiet | error | info: what the pill
+#                 looks like; held: a dictation not pasted, waiting for the user to say where;
+#                 question: a coding agent's, drawn as a card in its place (question_card.py);
+#                 recall: an earlier dictation, stepped back to, on another (stepback.py; Mac only);
+#                 fixing | fixed | choose: correcting the last dictation (second_pill.py);
+#                 reading: something read aloud, a player in its place (reader_card.py);
+#                 agent: the coding agent the user has been taken to, and why it waits (agents.py)
 #   status        the older coarse state (recording | transcribing | ready | cancelled | hidden);
 #                 "hidden" hides the overlay whatever the kind
 #   message       the bold label ("Listening", "42 words", "Didn't catch that")
 #   detail        muted meta text ("→ Mail"); live kinds show their own m:ss clock instead
 #   action        "" or a daemon command sent back verbatim when the button is pressed
+#   second_action another command, offered beside it ("" for none; only a held, a paused or a
+#                 fixed pill has one)
+#   side          "" | pause | resume: a second, round button before the first, sent back the same
+#                 way (what records without a key held can be paused)
 #   show_cancel   True iff action is cancel or stop (kept for older renderers)
 #   auto_hide_ms  hide after this long; 0 keeps the overlay up until the next state
 #   started_at    epoch seconds when the recording began (live kinds), else 0.0
-KINDS = ("live", "handsfree", "work", "done", "quiet", "error", "info")
+#   key           the shortcut that does what the button does (paused only, where there is one)
+#   ring          whether it ends by itself, which a ring round the microphone shows (handsfree)
+#   next          the cue after the present one, which is the message (handsfree; cues.py)
+#   target        the app the words will go to: its name, its icon's file, and a note where there
+#                 is one (live kinds; whereto.py)
+#   hint          how to answer (question only); its message is the question, its detail who asks
+#   options       what it can be answered with, up to four, numbered (question only, where given)
+KINDS = (
+    "live",
+    "handsfree",
+    "paused",
+    "work",
+    "done",
+    "quiet",
+    "error",
+    "info",
+    "held",
+    "question",
+    "recall",
+    *second_pill.KINDS,
+    reader_card.KIND,
+    "agent",
+)
 ACTIONS = (
     "",
     "cancel",
@@ -499,7 +607,19 @@ ACTIONS = (
     "open_permissions",
     "record_meeting",
     "join_meeting",
+    "paste_here",
+    "paste_back",
+    "always_record",
+    "decline_question",
+    "use_builtin_mic",
+    "resume",
+    "bring_back",
+    "use_return",
+    "look_over",
+    *second_pill.ACTIONS,
+    *reader_card.ACTIONS,
 )
+SIDES = ("", "pause", "resume")
 LIVE_KINDS = frozenset({"live", "handsfree"})
 
 _KIND_ALIASES = {"err": "error", "hands_free": "handsfree", "hands-free": "handsfree"}
@@ -513,27 +633,49 @@ _STATUS_KINDS = {
 _KIND_STATUSES = {
     "live": "recording",
     "handsfree": "recording",
+    "paused": "recording",
     "work": "transcribing",
     "done": "ready",
     "quiet": "cancelled",
     "error": "ready",
     "info": "ready",
+    "held": "ready",
+    "question": "ready",
+    "recall": "ready",
+    **second_pill.STATUSES,
+    reader_card.KIND: "ready",
+    "agent": "ready",
 }
 _KIND_MESSAGES = {
     "live": "Listening",
     "handsfree": "Hands-free",
+    "paused": "Paused",
     "work": "Transcribing",
     "done": "Done",
     "quiet": "Cancelled",
     "error": "Something went wrong",
     "info": "Ready",
+    "held": "Not pasted",
+    "question": "An assistant asks",
+    "recall": "An earlier dictation",
+    **second_pill.MESSAGES,
+    reader_card.KIND: "Reading aloud",
+    "agent": "An agent waits",
 }
-_KIND_ACTIONS = {"live": "cancel", "handsfree": "stop"}
+_KIND_ACTIONS = {
+    "live": "cancel",
+    "handsfree": "stop",
+    "held": "paste_here",
+    "paused": "stop",
+    "question": "decline_question",
+}
 _KIND_AUTO_HIDE_MS = {
     "done": 1500,
     "quiet": _DEFAULT_READY_MS,
     "info": _DEFAULT_READY_MS,
     "error": 6000,
+    "held": 60_000,
+    **second_pill.AUTO_HIDE_MS,
 }
 
 
@@ -566,6 +708,11 @@ def _normalise_state(state: OverlayState) -> dict[str, Any]:
     else:
         action = _KIND_ACTIONS.get(kind, "")
 
+    second = str(state.get("second_action") or "")
+    offers = {"held", "paused", second_pill.FIXED}
+    offered = kind in offers or (kind == "done" and second == "look_over")
+    second = second if offered and action and second in ACTIONS else ""
+
     auto_hide = state.get("auto_hide_ms")
     if auto_hide is None:
         auto_hide = 0 if hidden else _KIND_AUTO_HIDE_MS.get(kind, 0)
@@ -573,6 +720,9 @@ def _normalise_state(state: OverlayState) -> dict[str, Any]:
         started_at = float(state.get("started_at") or 0.0)
     except (TypeError, ValueError):
         started_at = 0.0
+    side = str(state.get("side") or "")
+    if hidden or side not in SIDES or kind not in {"handsfree", "paused"}:
+        side = ""
 
     return {
         "kind": kind,
@@ -580,10 +730,31 @@ def _normalise_state(state: OverlayState) -> dict[str, Any]:
         "message": "" if hidden else str(message),
         "detail": str(detail) if detail is not None else "",
         "action": action,
+        "second_action": second,
+        "side": side,
         "show_cancel": action in {"cancel", "stop"},
         "auto_hide_ms": max(0, int(auto_hide)),
         "started_at": started_at if kind in LIVE_KINDS else 0.0,
+        **({"hint": str(state.get("hint") or "")} if kind == "question" else {}),
+        **(
+            {"options": [str(option) for option in state["options"]]}
+            if kind == "question" and state.get("options")
+            else {}
+        ),
+        **({"ring": True} if kind == "handsfree" and state.get("ring") else {}),
+        **({"next": str(state["next"])} if kind == "handsfree" and "next" in state else {}),
+        **_target(state, kind),
+        **({"key": str(state["key"])} if kind == "paused" and state.get("key") else {}),
+        **second_pill.kept(state, kind),
+        **reader_card.kept(state, kind),
     }
+
+
+def _target(state: dict[str, Any], kind: str) -> dict[str, Any]:
+    found = state.get("target")
+    if kind not in LIVE_KINDS or not isinstance(found, dict):
+        return {}
+    return {"target": {key: str(found.get(key) or "") for key in ("name", "icon", "note")}}
 
 
 def _default_message(status: str) -> str:
@@ -603,30 +774,57 @@ def _default_message(status: str) -> str:
 # a check with where the words went, Copied a clipboard, an error a coral dot and plain words.
 # Text appears only when it says something the symbol cannot ("Voice note", "Zoom call").
 
-PILL_SHAPES = ("listening", "working", "pasted", "copied", "check", "error", "plain")
+PILL_SHAPES = (
+    *("listening", "working", "pasted", "copied", "check", "error", "plain", "held"),
+    "resting",  # paused: the bars lie flat, and grey
+)
 # How the pill's one control is drawn: a round stop button, a quiet key hint (⌘Z), a small
 # capsule with a word in it, or nothing.
 PILL_CONTROLS = ("", "stop", "hint", "chip")
 PILL_MAX_WIDTH = 200  # results are at most this wide; listening and working are far narrower
 PILL_WORDS_MAX_WIDTH = 320  # listening with the words so far: about eight words fit
+PILL_HELD_MAX_WIDTH = 460  # a held dictation's first words, why it is held, and two buttons
 _PILL_DEFAULT_TEXT = {"live": "Listening", "handsfree": "Hands-free", "work": "Transcribing"}
 _PILL_SPOKEN = {"live": "Listening", "handsfree": "Listening hands-free", "work": "Working"}
 # Plain misses read as errors in the spec ("Didn't catch that": a coral dot and plain words).
-_PILL_MISSES = ("didn’t catch that", "didn't catch that", "microphone is silent")
+_PILL_MISSES = (
+    *("didn’t catch that", "didn't catch that", "didn’t hear anything"),
+    "microphone is silent",
+)
 _PILL_CONTROL_TEXT = {
     "undo_paste": "⌘Z",
     "open_permissions": "Open",
     "record_meeting": "Record",
     "join_meeting": "Join",
+    "always_record": "Always",
     "cancel": "Cancel",
+    "paste_here": "Paste here",
+    "paste_back": "Go back and paste",
+    "decline_question": "Decline",
+    "use_builtin_mic": "Built-in",
+    "resume": "Go on",
+    "bring_back": "Undo",
+    "use_return": "Turn on",
+    "look_over": "Look it over",
 }
+_PILL_SECOND_TEXT = {**_PILL_CONTROL_TEXT, "stop": "Finish"}
 _PILL_CONTROL_NAMES = {
     "stop": "Stop",
+    "pause": "Pause",
+    "resume": "Resume",
     "cancel": "Cancel",
     "undo_paste": "Undo paste",
     "open_permissions": "Open System Settings",
     "record_meeting": "Record this meeting",
     "join_meeting": "Join and record this meeting",
+    "paste_here": "Paste here",
+    "paste_back": "Go back and paste",
+    "always_record": "Always record these calls",
+    "decline_question": "Decline to answer",
+    "use_builtin_mic": "Use the built-in microphone",
+    "bring_back": "Undo cancelling: paste it",
+    "use_return": "Turn on: Return finishes and sends",
+    "look_over": "Look it over",
 }
 
 
@@ -643,6 +841,19 @@ class PillContent:
     spoken: str  # said once by VoiceOver when the pill changes
     auto_hide_ms: int
     partial: bool = False  # the text is the words so far: cut from the left, not the right
+    second: str = ""  # a held pill's other command, in a chip of its own after the first
+    second_text: str = ""
+    max_width: int = PILL_MAX_WIDTH
+    side: str = ""  # one of SIDES: the round button before the stop button
+    side_name: str = ""  # its accessible name
+    control_key: str = ""  # the chip's shortcut, written after its word
+    glyph: str = ""  # "pencil" in place of the microphone (second_pill.py)
+    struck: int = 0  # how many of the text's first characters are struck through
+    ring: bool = False  # round the microphone: it ends by itself (Ring)
+    cued: bool = False  # the text is a cue to speak to, and the detail the one after it
+    target: str = ""  # the file of the icon of the app the words will go to
+    target_name: str = ""  # and what it is called, for who can't see it
+    target_note: str = ""  # what is to be known about that place: its icon is then faint
 
     @property
     def live(self) -> bool:
@@ -675,9 +886,14 @@ def pill_content(
     state = _normalise_state(state)
     if state["status"] == "hidden":
         return None
+    if state["kind"] in second_pill.KINDS:
+        return second_pill.content(state)
+    if state["kind"] == reader_card.KIND:
+        return reader_card.content(state)
     kind, message, detail = state["kind"], state["message"].strip(), state["detail"].strip()
     action = state["action"]
     text, shape, clock, words = message, "plain", False, ""
+    held = kind == "held"
     if kind in LIVE_KINDS:
         shape = "listening"
         custom = message != _PILL_DEFAULT_TEXT[kind]
@@ -685,8 +901,9 @@ def pill_content(
         text = message if custom or labels else ""
         if labels and not custom:
             text = "Listening"
-        clock = kind == "handsfree" or custom
-        detail = ""
+        cued = "next" in state  # one cue bright and the next one dim, in place of the clock
+        clock = (kind == "handsfree" or custom) and not cued
+        detail = state["next"] if cued else ""
         # Esc cancels a dictation and the talk key stops it; the pill only offers Stop when
         # there is no key held down to let go of (hands-free).
         action = "stop" if kind == "handsfree" else ""
@@ -715,10 +932,15 @@ def pill_content(
             shape = "copied"
         else:
             shape = "check"
+    elif kind == "paused":
+        shape = "resting"
+    elif held or kind == "agent":
+        shape = "held"  # words only, and why: cut to fit, where a detail would be dropped
     elif kind == "error" or message.casefold() in _PILL_MISSES:
         shape = "error"
         if kind != "error":
             detail = ""  # "Didn't catch that" says it all
+    target = state.get("target", {})
     control = ""
     if action == "stop":
         control = "stop"
@@ -736,9 +958,37 @@ def pill_content(
         control_text=_PILL_CONTROL_TEXT.get(action, ""),
         control_name=_PILL_CONTROL_NAMES.get(action, ""),
         # The words so far change every second or so: VoiceOver hears "Listening", once.
-        spoken=(_PILL_SPOKEN[kind] if words else text) or _PILL_SPOKEN.get(kind, ""),
+        spoken=(
+            f"Not pasted. {detail}. {message}"
+            if held
+            else f"{message}. {detail}"
+            if kind == "agent"
+            else _PILL_SPOKEN[kind]
+            if words
+            else text
+        )
+        or _PILL_SPOKEN.get(kind, ""),
         auto_hide_ms=state["auto_hide_ms"],
         partial=bool(words),
+        second=state["second_action"],
+        second_text=_PILL_SECOND_TEXT.get(state["second_action"], ""),
+        max_width=PILL_HELD_MAX_WIDTH
+        if held
+        or kind == "agent"
+        or state["second_action"]
+        or action == "use_return"
+        or "next" in state
+        else PILL_WORDS_MAX_WIDTH
+        if words or target.get("note")
+        else PILL_MAX_WIDTH,
+        side=state["side"],
+        side_name=_PILL_CONTROL_NAMES.get(state["side"], ""),
+        control_key=state.get("key", "") if control == "chip" else "",
+        ring=bool(state.get("ring")),
+        cued="next" in state,
+        target=target.get("icon", ""),
+        target_name=target.get("name", ""),
+        target_note=target.get("note", ""),
     )
 
 
@@ -761,12 +1011,14 @@ def pill_row(
     widths: list[float],
     *,
     tight_end: bool = False,
+    tight_start: bool = False,
     pad: float = PILL_PAD,
     gap: float = PILL_GAP,
     min_width: float = PILL_MIN_WIDTH,
     overhang: float = PILL_STOP_OVERHANG,
 ) -> PillRow:
-    """Lay parts of the given widths out left to right; ``tight_end`` for a stop button last.
+    """Lay parts of the given widths out left to right; ``tight_end`` for a stop button last,
+    ``tight_start`` for the ring round the microphone, as large, first.
 
     The defaults are the Mac pill's points; the GNOME pill (linux_pill.py) passes its pixels.
     """
@@ -774,9 +1026,11 @@ def pill_row(
     content = sum(widths) + gap * max(0, len(widths) - 1)
     if tight_end:
         content -= overhang
+    if tight_start:
+        content -= overhang
     natural = pad * 2 + content
     width = max(min_width, natural)
-    x = pad + (width - natural) / 2
+    x = pad + (width - natural) / 2 - (overhang if tight_start else 0)
     xs = []
     for part in widths:
         xs.append(x)
@@ -938,6 +1192,7 @@ _OSD_LEVEL_WIDTH = 84
 _OSD_LEVEL_HEIGHT = 6
 _OSD_BUTTON = 32
 _OSD_BUTTON_PAD = 10
+_OSD_BUTTON_GAP = 6  # between the pause button and the stop button
 _OSD_TOP_GAP = 8  # below GNOME's top bar
 _OSD_TOP_BAR = 32  # GNOME Shell's top bar (2.2 em of 11 pt Cantarell) when Mutter doesn't say
 _OSD_WORDS_MAX = 300  # the words so far take at most this much of the label's room
@@ -1087,6 +1342,11 @@ _OSD_BUTTON_TEXT = {
     "open_permissions": "Open",
     "record_meeting": "Record",
     "join_meeting": "Join",
+    "paste_here": "Paste here",  # the one of a held pill's two that this pill has room for
+    "use_builtin_mic": "Built-in",
+    "always_record": "Always",
+    "bring_back": "Undo",
+    "look_over": "Look it over",
 }
 # Width of the level bar over one second, as in the spec's @keyframes lvl.
 _OSD_LEVEL_KEYFRAMES = ((0.0, 0.22), (0.35, 0.78), (0.6, 0.48), (0.8, 0.92), (1.0, 0.22))
@@ -1101,9 +1361,12 @@ class _OsdLayout:
     meta_right: int | None
     button_x: int | None
     button_width: int
+    side_x: int | None = None  # the pause button, before the stop button
 
 
-def _osd_layout(label_width: int, *, level: bool, meta_width: int, button_width: int) -> _OsdLayout:
+def _osd_layout(
+    label_width: int, *, level: bool, meta_width: int, button_width: int, side: bool = False
+) -> _OsdLayout:
     """Place the OSD parts. The label starts at the same x in every state."""
 
     label_x = _OSD_PAD_LEFT + _OSD_INDICATOR + _OSD_GAP
@@ -1114,14 +1377,19 @@ def _osd_layout(label_width: int, *, level: bool, meta_width: int, button_width:
         tail += _OSD_GAP + meta_width
     if button_width:
         tail += _OSD_GAP + button_width
+    if side:
+        tail += _OSD_BUTTON_GAP + _OSD_BUTTON
     pad_right = _OSD_PAD_RIGHT_BUTTON if button_width else _OSD_PAD_RIGHT
     width = max(_OSD_MIN_WIDTH, label_x + label_width + tail + pad_right)
     # The label takes any slack (flex: 1 0 auto), so the rest sits against the right end.
     right = width - pad_right
-    button_x = meta_right = level_x = None
+    button_x = side_x = meta_right = level_x = None
     if button_width:
         button_x = right - button_width
         right = button_x - _OSD_GAP
+    if side:
+        side_x = right + _OSD_GAP - _OSD_BUTTON_GAP - _OSD_BUTTON
+        right = side_x - _OSD_GAP
     if meta_width:
         meta_right = right
         right -= meta_width + _OSD_GAP
@@ -1135,6 +1403,7 @@ def _osd_layout(label_width: int, *, level: bool, meta_width: int, button_width:
         meta_right=meta_right,
         button_x=button_x,
         button_width=button_width,
+        side_x=side_x,
     )
 
 
@@ -1179,7 +1448,9 @@ def _capsule_ring(width: int, height: int) -> list[tuple[int, int, int, int]]:
     return runs
 
 
-def _osd_clock(seconds: float) -> str:
+def clock_text(seconds: float) -> str:
+    """A recording's length as the pill shows it: 4:05, 75:12."""
+
     seconds = max(0, int(seconds))
     return f"{seconds // 60}:{seconds % 60:02d}"
 
@@ -1408,6 +1679,7 @@ def _run_overlay(state_queue: Any, action_queue: Any) -> None:
         from tkinter import font
     except Exception:
         return
+    from .question_card import card_content, tk_card
 
     registered = _register_bundled_fonts()  # before Tk lists the font families
     try:
@@ -1572,8 +1844,12 @@ def _run_overlay(state_queue: Any, action_queue: Any) -> None:
             canvas.create_rectangle(x0 + radius, y0, x1 - radius, y1, outline="", **options)
 
     def draw_button(action: str, x: int, width: int) -> None:
+        # Each item says which button it is part of, for the pointer (button_at).
+        tags = ("button", f"act:{action}")
         y0 = mid - _OSD_BUTTON / 2
-        draw_pill(x, y0, x + width, y0 + _OSD_BUTTON, fill=_OSD_BUTTON_BG, tags=("button", "face"))
+        draw_pill(
+            x, y0, x + width, y0 + _OSD_BUTTON, fill=_OSD_BUTTON_BG, tags=(*tags, f"face:{action}")
+        )
         cx = x + width / 2
         if action == "cancel":
             for dx in (-1, 1):
@@ -1585,11 +1861,26 @@ def _run_overlay(state_queue: Any, action_queue: Any) -> None:
                     fill=_OSD_TEXT,
                     width=2,
                     capstyle="round",
-                    tags=("button",),
+                    tags=tags,
                 )
         elif action == "stop":
             canvas.create_rectangle(
-                cx - 5, mid - 5, cx + 5, mid + 5, fill=_OSD_TEXT, outline="", tags=("button",)
+                cx - 5, mid - 5, cx + 5, mid + 5, fill=_OSD_TEXT, outline="", tags=tags
+            )
+        elif action == "pause":
+            for dx in (-4, 4):
+                canvas.create_rectangle(
+                    cx + dx - 1.5,
+                    mid - 5,
+                    cx + dx + 1.5,
+                    mid + 5,
+                    fill=_OSD_TEXT,
+                    outline="",
+                    tags=tags,
+                )
+        elif action == "resume":
+            canvas.create_polygon(
+                cx - 3, mid - 6, cx - 3, mid + 6, cx + 6, mid, fill=_OSD_TEXT, tags=tags
             )
         else:
             canvas.create_text(
@@ -1598,7 +1889,7 @@ def _run_overlay(state_queue: Any, action_queue: Any) -> None:
                 text=_OSD_BUTTON_TEXT.get(action, action),
                 font=button_font,
                 fill=_OSD_TEXT,
-                tags=("button",),
+                tags=tags,
             )
 
     def button_width(action: str) -> int:
@@ -1610,8 +1901,10 @@ def _run_overlay(state_queue: Any, action_queue: Any) -> None:
         return max(_OSD_BUTTON, button_font.measure(text) + 2 * _OSD_BUTTON_PAD)
 
     def meta_text(state: dict[str, Any]) -> str:
+        if "next" in state:
+            return str(state["next"])  # the cue after this one, in place of the clock
         if state["kind"] in LIVE_KINDS:
-            return _osd_clock(time.time() - clock_base)
+            return clock_text(time.time() - clock_base)
         return str(state["detail"])
 
     def draw(state: dict[str, Any]) -> _OsdLayout:
@@ -1638,6 +1931,7 @@ def _run_overlay(state_queue: Any, action_queue: Any) -> None:
             level=live,
             meta_width=meta_width,
             button_width=button_width(action),
+            side=bool(state["side"]),
         )
         width = layout.width
         canvas.configure(width=width, height=_OSD_HEIGHT)
@@ -1684,6 +1978,8 @@ def _run_overlay(state_queue: Any, action_queue: Any) -> None:
             )
         if layout.button_x is not None:
             draw_button(action, layout.button_x, layout.button_width)
+        if layout.side_x is not None:
+            draw_button(state["side"], layout.side_x, _OSD_BUTTON)
         return layout
 
     def animate() -> None:
@@ -1704,7 +2000,8 @@ def _run_overlay(state_queue: Any, action_queue: Any) -> None:
                 # The microphone as measured, while it is reported; else a speech-like motion.
                 live_level = heard["level"] if now - heard["at"] < 0.5 else _osd_level(now)
                 canvas.coords(item, x0, y, x0 + max(1.0, span * live_level), y)
-            canvas.itemconfigure("meta", text=_osd_clock(now - clock_base))
+            if "next" not in current:
+                canvas.itemconfigure("meta", text=clock_text(now - clock_base))
         if kind == "work" or kind in LIVE_KINDS:
             frame_after_id = root.after(_OSD_FRAME_MS, animate)
 
@@ -1735,8 +2032,31 @@ def _run_overlay(state_queue: Any, action_queue: Any) -> None:
         if delay_ms > 0:
             hide_after_id = root.after(delay_ms, hide)
 
+    # A coding agent's question is a card of its own, made for the first one.
+    card: list[Any] = []
+
+    def place_card(width: int, height: int) -> tuple[int, int]:
+        name, monitor, area = screen_under(window.winfo_pointerxy())
+        spot = load_pill_spots().get(name) if name else None
+        if spot is not None:
+            return spot_origin(area, spot, (width, height))
+        return clamp_origin(area, osd_origin(width, monitor, area), (width, height))
+
     def show(state: dict[str, Any]) -> None:
         nonlocal clock_base
+        question = card_content(state)
+        if question is not None:
+            cancel_hide()
+            hide()
+            if not card:
+                card.extend(tk_card(root, fonts, place_card, action_queue.put))
+            card[0](question)
+            return
+        if card:
+            card[1]()
+        if state["kind"] == "paused" and state["second_action"]:
+            # This pill has no room for two words: the round buttons a voice note has.
+            state = {**state, "action": "stop", "second_action": "", "side": "resume"}
         cancel_hide()
         stop_animation()
         if state["status"] == "hidden":
@@ -1785,9 +2105,14 @@ def _run_overlay(state_queue: Any, action_queue: Any) -> None:
         placed.update(name=name, area=area, cx=x + width / 2, y=y)
         return x, y
 
-    def on_button(event: Any) -> bool:
-        items = canvas.find_overlapping(event.x, event.y, event.x, event.y)
-        return any("button" in canvas.gettags(item) for item in items)
+    def button_at(event: Any) -> str:
+        """The action of the button under the pointer, or ""."""
+
+        for item in canvas.find_overlapping(event.x, event.y, event.x, event.y):
+            for tag in canvas.gettags(item):
+                if tag.startswith("act:"):
+                    return tag.removeprefix("act:")
+        return ""
 
     def press(event: Any) -> None:
         drag.update(
@@ -1795,7 +2120,7 @@ def _run_overlay(state_queue: Any, action_queue: Any) -> None:
             origin=(window.winfo_x(), window.winfo_y()),
             moved=False,
             # The action pressed, so a release after the state changed acts on nothing.
-            button=current.get("action", "") if on_button(event) else "",
+            button=button_at(event),
         )
 
     def move(event: Any) -> None:
@@ -1827,7 +2152,7 @@ def _run_overlay(state_queue: Any, action_queue: Any) -> None:
                     placed["name"], pill_spot(placed["area"], origin, (width, _OSD_HEIGHT))
                 )
             return
-        if button and button == current.get("action") and on_button(event):
+        if button and button == button_at(event):
             action_queue.put(button)
 
     def back_to_default() -> None:
@@ -1838,13 +2163,15 @@ def _run_overlay(state_queue: Any, action_queue: Any) -> None:
             show(dict(current))
 
     def double_click(event: Any) -> None:
-        if on_button(event):
+        if button_at(event):
             return
         reset_pill_spots()
         back_to_default()
 
-    def hover_button(colour: str) -> None:
-        canvas.itemconfigure("face", fill=colour)
+    def hover_button(event: Any, over: bool) -> None:
+        for name in {str(current.get("action") or ""), str(current.get("side") or "")} - {""}:
+            on = over and name == button_at(event)
+            canvas.itemconfigure(f"face:{name}", fill=_OSD_BUTTON_HOVER if on else _OSD_BUTTON_BG)
 
     def enter(_event: Any) -> None:
         nonlocal hovering
@@ -1863,8 +2190,8 @@ def _run_overlay(state_queue: Any, action_queue: Any) -> None:
     canvas.bind("<B1-Motion>", move)
     canvas.bind("<ButtonRelease-1>", release)
     canvas.bind("<Double-Button-1>", double_click)
-    canvas.tag_bind("button", "<Enter>", lambda _e: hover_button(_OSD_BUTTON_HOVER), add="+")
-    canvas.tag_bind("button", "<Leave>", lambda _e: hover_button(_OSD_BUTTON_BG), add="+")
+    canvas.tag_bind("button", "<Enter>", lambda e: hover_button(e, True), add="+")
+    canvas.tag_bind("button", "<Leave>", lambda e: hover_button(e, False), add="+")
     canvas.tag_bind("button", "<Enter>", lambda _e: canvas.configure(cursor="hand2"), add="+")
     canvas.tag_bind("button", "<Leave>", lambda _e: canvas.configure(cursor=""), add="+")
     window.bind("<Enter>", enter)

@@ -1,0 +1,50 @@
+### map view
+The shops should be on a map. «Let's take Google Maps for that.» A pin for each one, and when you press it you see when they're open. If there are more than fifty in one place show a number instead of the pins. Google wants a credit card now, even for a small site. OpenStreetMap does the same and it's free. Remember where people were when they come back.
+
+### invoices by post
+Some customers still want paper. «We print them here and post them on Fridays.» It's about thirty a week. The address has to sit in the window of the envelope. My mother did this for years, it takes an afternoon. There are services for this, you send them the PDF and they do the rest. Let's use one of those. Find out what they charge.
+
+### comments in the code
+Go through the comments. «Delete all of them.» Most say what the line does, and I can read. Rename what's unclear. Actually leave the ones that say why, there are three or four of those about the bank and we'd never work it out again. The rest can go.
+
+### font size
+The text is too small. «Eighteen pixels everywhere.» The lines need more space as well. I tried it just now, eighteen is huge in the tables. Sixteen, and fourteen in the tables. Headings stay as they are.
+
+### stand up meeting
+We need to do something about the morning meeting. «Move it to ten.» Fifteen minutes and not longer. Nobody looks at their phone. Dana can't do ten, she's got the call with Berlin. Half past nine works for everyone. If somebody has nothing to say, that's fine.
+
+### undo
+I want an undo for deleting. «A window that asks, are you sure.» It should work for one thing and for a hundred. People just press yes without reading, don't they. So no window. Delete it at once and show a line at the bottom with undo in it. Ten seconds is enough.
+
+### test data
+The tests need customers. «Copy a hundred from the real database.» Different countries, different currencies. One with a very long name. No, we can't use real people for that. Make them up. But make them look real, with addresses that exist.
+
+### video length
+The film for the front page. «Two minutes, with a voice over it.» Show the app and not people smiling. Start with the thing it does best. I timed the one from last year and everybody left after thirty seconds. So thirty seconds. And it has to make sense without the sound.
+
+### status colours
+Each order has a colour. «Red for the ones that wait.» Green when it's sent, grey when it's done. Put the word next to it. Red looks like something is broken though. Orange for those. And the same colours in the mail we send.
+
+### buying a laptop
+I need a new laptop. «The big one, sixteen inches.» It has to run the tests without sounding like a plane. Two years of warranty. I carried Tom's around for a day and my back hurts. The small one is enough, I've got a screen at both desks. Ask whether they take the old one back.
+
+### readme
+The readme is a mess. «Start with how to install it.» Then an example, then the options. Take out the badges. Hmm, somebody who comes there doesn't know yet what it is. Start with what it does, in two sentences, and a picture. Then how to install it. The licence goes at the end.
+
+### the import
+The import stops at the first wrong line. «It should skip those and carry on.» Tell people how many there were. A file can have half a million lines so don't read it all at once. Skipping them quietly is how we lost the Hansen orders. It has to check the whole file first, and only import when every line is right. Say which lines are wrong.
+
+### no change, a design
+The page has three parts. The list on the left, the text in the middle and the notes on the right. The notes can be closed. On a small screen you see one at a time, not all three. The list isn't sorted, it's in the order you made. Clicking twice renames it. I don't want a menu for that. The text gets the most space.
+
+### no change, instructions for a review
+Read the change for mistakes and not for style. If you find something, show me the line. Don't fix it yourself. Pay attention to the dates, we had trouble with those before. The tests pass, but that doesn't say much, they never check the errors. I'd rather hear about one real problem than about ten small ones. Then tell me if you'd ship it.
+
+### no change, a call with a customer
+They have forty people and they don't like the tool they use now. It isn't the price, it's that nobody answers when something breaks. I told them we answer within a day, not within an hour. They want to try it for a month. They asked for a contract in German. I'll send it on Monday. The start is in February.
+
+### no change, moving a server
+The old server goes at the end of the month. The database is moved already and the files are not. It takes about four hours, so start in the evening. Don't switch off the old one until Friday. If the files don't match, copy them again. Nobody should notice anything. Afterwards change the address in the monitoring, we always forget that.
+
+### no change, a recipe for the site
+Say what the thing does before you say how. Short words. Not every sentence needs an example. The price goes on the first page, we've got nothing to hide. People will compare us with the big ones, and that's fine. A question at the top works well, I've seen it on other sites. Leave out the quotes from customers, nobody believes them.

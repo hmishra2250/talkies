@@ -1,0 +1,109 @@
+"use strict";
+
+/* Meetings: the live transcript, the user's notes, and Ask Claude/ChatGPT */
+
+const ASK = [
+  ["catch_up", "Catch me up"],
+  ["reply", "Suggest a reply"],
+  ["explain", "Explain terms"],
+  ["decisions", "Decisions & actions"],
+  ["follow_up", "Draft follow-up"],
+];
+const RECENT_MEETING_MS = 3 * 3600 * 1000;
+// As MEETING_NOTES_CHARS in daemon.py, which refuses longer notes rather than cut them.
+const NOTES_MAX_CHARS = 100000;
+
+function meetingKind() {
+  if (S.live?.active) return "live";
+  const last = S.meetings?.[0];
+  if (last?.status === "failed") return "failed";
+  return last && Date.now() - new Date(last.created_at).getTime() < RECENT_MEETING_MS ? "after" : "idle";
+}
+
+// The layout and the meeting it is drawn for: the Make Private button and the notes box belong to
+// one meeting, so a different meeting (or its privacy changed elsewhere) draws them afresh.
+function meetingShape() {
+  const kind = meetingKind();
+  if (kind === "live") return `live ${S.live.started_at} ${Boolean(S.live.private)}`;
+  if (kind === "failed") return `failed ${S.meetings[0].id}`;
+  if (kind !== "after") return kind;
+  const last = S.meetings[0];
+  return `after ${last.id} ${Boolean(last.metadata?.private)}`;
+}
+
+function privateSwitch(on, id) {
+  return `<button type="button" class="chip priv" data-action="private" data-on="${on ? "1" : ""}"${id != null ? ` data-id="${id}"` : ""} aria-pressed="${on}" title="Private meetings are never handed to Claude, ChatGPT or other assistants">${on ? "Private" : "Make private"}</button>`;
+}
+
+function askPanel(title) {
+  const live = S.live?.active;
+  const last = S.meetings?.[0];
+  const isPrivate = live ? S.live.private : Boolean(last?.metadata?.private);
+  if (isPrivate) {
+    return `<div class="sh"><h2>${title}</h2></div><div class="grp pad"><div class="panel-h"><span class="note" style="margin:0">This meeting is private, so Talkies won’t hand it to Claude, ChatGPT or other assistants.${(localNotes() || nobodyAnswers()) && !live ? " You can still write up notes on this computer." : ""}</span>${privateSwitch(true, live ? null : last?.id)}</div>
+      ${!live && (localNotes() || nobodyAnswers()) ? writeUpRow(last?.id ?? null, { privateOnly: true }) : ""}</div>`;
+  }
+  // After the meeting, Ask and Copy name the meeting shown, not "the newest recording".
+  const which = !live && last ? ` data-id="${last.id}"` : "";
+  const seg = [["claude", "Claude"], ["chatgpt", "ChatGPT"]]
+    .map(([key, label]) => `<button type="button" data-action="ask-with" data-with="${key}" aria-pressed="${S.askWith === key}">${label}</button>`)
+    .join("");
+  return `<div class="sh"><h2>${title}</h2></div><div class="grp pad"><div class="panel-h"><span class="seg flat" data-region="ask-with">${seg}</span>${privateSwitch(false, live ? null : last?.id)}</div>
+    <div class="ask">${ASK.map(([preset, label]) => `<button type="button" class="btn" data-action="mtg-ask" data-preset="${preset}"${which}>${label}</button>`).join("")}</div>
+    ${writeUpRow(S.live?.active ? null : S.meetings?.[0]?.id ?? null, { live: Boolean(S.live?.active) })}
+    <div class="acts" style="margin-top:12px"><button type="button" class="btn" data-action="mtg-copy"${which}>${svg("copy")}Copy transcript</button><span class="note" style="margin:0">${mac() ? "or ⌃⌘M pastes it" : "or Ctrl+Super+M pastes it"}</span></div>
+    <p class="note">Opens the assistant with the conversation so far. Nothing is sent until you press Return.</p></div>`;
+}
+
+/* Just after a call: all that can be asked about it, one press away. Its own page has it too, and
+   the list of meetings is what this page is for. */
+function afterCall(last) {
+  // A chat begun while it recorded goes on here, with what is typed.
+  if (S.chat.key.startsWith("live:") && (S.chat.draft || S.chat.thread?.messages?.length)) S.further = last.id;
+  const open = S.further === last.id;
+  const line = `<p class="further"><button type="button" class="link" data-action="further" data-id="${last.id}" data-focus="further" aria-expanded="${open}">Ask about ${esc(appName(last))}, or write it up${svg("down")}</button></p>`;
+  return open ? `${line}${askPanel("Ask about it")}${chatPanel({ transcript_id: last.id }, "Chat about it")}` : line;
+}
+
+function mountMeetings() {
+  S.mtgShape = meetingShape();
+  S.chatTarget = null;
+  const chatting = chatFocus();
+  const shape = meetingKind();
+  const focused = document.activeElement?.dataset?.input === "mtg-notes" ? document.activeElement : null;
+  const asking = document.activeElement?.dataset?.input === "ask-meetings" ? document.activeElement : null;
+  const top = `<div class="head"><p class="lead" data-region="mtg-cap"></p><span class="acts" data-region="mtg-acts"></span></div>`;
+  const past = `<h2 class="sr-only">Past meetings</h2><div class="mtg-past" data-region="mtg-past"></div>`; // by day, as History is
+  if (shape === "live") {
+    nodes.page.innerHTML = `${top}
+      <div class="mtg">
+        <div><div class="sh"><h2 data-region="mtg-title"></h2><span class="aside" data-region="mtg-clock"></span></div><div class="grp pad"><div class="live-audio-warning" role="status" data-region="live-audio-warning" hidden></div><div class="lines" data-region="mtg-lines"></div></div></div>
+        <div><div data-region="mtg-brief"></div><div data-region="mtg-speakers"></div>${askPanel("Ask about this meeting")}${chatPanel({ started_at: S.live.started_at }, "Chat about this meeting")}
+          <div class="sh"><h2>My notes</h2></div><textarea class="field notes" data-input="mtg-notes" maxlength="${NOTES_MAX_CHARS}" placeholder="Jot points as you go. They’re saved with the meeting and included when you ask." spellcheck="true"></textarea>
+        </div>
+      </div>${askMeetingsPanel()}${past}`;
+    const box = nodes.page.querySelector('[data-input="mtg-notes"]');
+    if (box) {
+      // What this page typed and the service doesn't have yet wins over the service's copy.
+      box.value = notesDraft?.meeting === S.live.started_at ? notesDraft.text : S.live?.notes || "";
+      if (focused) {
+        box.focus();
+        box.setSelectionRange(focused.selectionStart, focused.selectionEnd);
+      }
+    }
+  } else {
+    const last = S.meetings?.[0];
+    nodes.page.innerHTML = `${top}${askMeetingsPanel()}<div data-region="mtg-idle"></div><div data-region="mtg-keep"></div>${shape === "failed" ? `<div class="grp pad"><h2>The last meeting wasn’t written</h2><p>${keptSound(last)}</p><button type="button" class="btn pri" data-action="open-item" data-id="${last.id}">${last.audio_path ? "Listen or try again" : "See why"}</button></div>` : ""}${shape === "after" ? afterCall(last) : ""}${past}`;
+  }
+  // The question being typed survives the page being drawn again (a meeting starting, say).
+  const question = nodes.page.querySelector('[data-input="ask-meetings"]');
+  if (question) {
+    question.value = S.askMtg.question;
+    if (asking) {
+      question.focus();
+      question.setSelectionRange(asking.selectionStart, asking.selectionEnd);
+    }
+  }
+  updateMeetings();
+  updateChat(chatting);
+}

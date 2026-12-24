@@ -1,6 +1,6 @@
-"""Send to other tools in the window (web/app.js): Settings adds destinations and sets what each
+"""Send to other tools in the window (web/js): Settings adds destinations and sets what each
 gets after a write-up; a meeting's pane shows exactly what will go, sends it, and says plainly
-when that failed, with Retry."""
+when that failed, with Try again."""
 
 from __future__ import annotations
 
@@ -113,7 +113,7 @@ def test_a_meeting_shows_what_will_go_then_sends_it(tmp_path: Path) -> None:
         PAGE
         + MEETING
         + """
-await click({ action: "send-open" });
+openSend(shownItem());
 await H.advance(0);
 const asked = H.sent("/api/transcripts/7/send").map((r) => r.body);
 const shown = detail().includes("Exactly what will be sent") && detail().includes("notes")
@@ -144,13 +144,13 @@ def test_a_failed_send_is_said_plainly_with_retry(tmp_path: Path) -> None:
         + MEETING
         + """
 sendAnswer = { ok: false, error: "Slack answered 404 Not Found: no_service", retry: true };
-await click({ action: "send-open" });
+openSend(shownItem());
 await H.advance(0);
 await click({ action: "send-go" });
 await H.advance(0);
 const failed = {
   said: detail().includes("Couldn’t send: Slack answered 404 Not Found: no_service"),
-  retry: detail().includes(">Retry<"),
+  retry: detail().includes(">Try again<"),
   kept: detail().includes('data-action="send-retry" data-dest="d1" data-parts="notes"') };
 // Retry from what the pane kept: Send opens again with what will go, and goes on Send.
 S.send = null;
@@ -162,7 +162,7 @@ await click({ action: "send-go" });
 await H.advance(0);
 const retried = H.sent("/api/transcripts/7/send").pop().body;
 // Changed since it was shown: nothing goes, and what would go now is shown.
-await click({ action: "send-open" });
+openSend(shownItem());
 await H.advance(0);
 sendAnswer = { ok: false, changed: true,
   error: "What would be sent has changed since it was shown. Check it again" };
@@ -195,27 +195,8 @@ H.routes["/api/history"] = () => ({ ok: true, items: [{ id: 7, mode: "meeting", 
   text: "x", words: 1, created_at: new Date().toISOString(), metadata: { private: true } }] });
 go("history");
 await H.advance(0);
-const pane = nodes.page.querySelector('[data-region="detail"]').innerHTML;
-return { offered: pane.includes('data-action="send-open"'),
-  said: pane.includes("Private: Talkies doesn’t send it anywhere.") };
+return nodes.page.querySelector('[data-region="detail"]').innerHTML
+  .includes("Private: Talkies doesn’t send it anywhere.");
 """,
     )
-    assert result == {"offered": False, "said": True}
-
-
-def test_with_no_destinations_the_pane_points_to_settings(tmp_path: Path) -> None:
-    result = run_page(
-        tmp_path,
-        PAGE
-        + """
-dests = [];
-H.routes["/api/history"] = () => ({ ok: true, items: [{ id: 7, mode: "note", status: "saved",
-  text: "x", words: 1, created_at: new Date().toISOString(), metadata: {} }] });
-go("history");
-await H.advance(0);
-const pane = nodes.page.querySelector('[data-region="detail"]').innerHTML;
-return { offered: pane.includes('data-action="send-open"'),
-  link: pane.includes('data-page-link="settings">Set up Send to in Settings<') };
-""",
-    )
-    assert result == {"offered": False, "link": True}
+    assert result is True

@@ -3,6 +3,8 @@ package the .deb depends on."""
 
 from __future__ import annotations
 
+import ast
+import os
 import plistlib
 import re
 import shutil
@@ -14,6 +16,7 @@ import pytest
 
 import talkies
 from talkies import install
+from talkies.updater import REPOSITORY
 
 REPO = Path(__file__).resolve().parent.parent
 SCRIPTS = REPO / "scripts"
@@ -113,6 +116,28 @@ def test_the_packages_carry_the_build_identity() -> None:
     assert '"$BUILD_ID" "$BUILD_NUMBER"' in mac
 
 
+def test_the_ubuntu_package_never_names_whoever_committed_last() -> None:
+    script = (SCRIPTS / "package-linux.sh").read_text()
+    assert "\nMaintainer: $MAINTAINER\n" in script and "git log" not in script
+    lines = re.findall(r"^MAINTAINER=.*$", script, re.MULTILINE)
+    assert len(lines) == 1
+
+    def maintainer(**environment: str) -> str:
+        done = subprocess.run(
+            ["bash", "-c", f'{lines[0]}\nprintf %s "$MAINTAINER"'],
+            env={"PATH": os.environ["PATH"], **environment},
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return done.stdout
+
+    owner = REPOSITORY.partition("/")[0]
+    neutral = f"Talkies <{owner}@users.noreply.github.com>"
+    assert maintainer() == maintainer(TALKIES_MAINTAINER="") == neutral
+    assert maintainer(TALKIES_MAINTAINER="A B <a@b.invalid>") == "A B <a@b.invalid>"
+
+
 def test_the_build_is_read_from_the_package(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr(talkies, "__file__", str(tmp_path / "__init__.py"))
     assert talkies.build() == talkies.__version__  # a checkout
@@ -174,6 +199,8 @@ def _deb_depends() -> set[str]:
     script = (SCRIPTS / "package-linux.sh").read_text()
     line = re.search(r"^Depends: (.*)$", script, re.MULTILINE)
     assert line, "package-linux.sh has no Depends line"
+    # Its own Python checks HTTPS against Ubuntu's certificates: downloads and updates need them.
+    assert "ca-certificates" in line.group(1).split(", ")
     names = set()
     for entry in line.group(1).split(","):
         # "a (>= 1) | b": the first choice, without its version.
@@ -196,6 +223,16 @@ def test_the_source_install_asks_for_every_package_the_deb_depends_on() -> None:
     assert {"python3-gi-cairo", "gir1.2-gtk-3.0"} <= _install_packages()
 
 
+def test_both_ways_to_install_bring_a_word_list_where_there_is_none() -> None:
+    """Names are told from ordinary words by the system's list (text.common_word). Any language's
+    will do, so one that is there is left alone."""
+
+    script = (SCRIPTS / "install.sh").read_text()
+    assert "[[ -e /usr/share/dict/words ]] || missing_packages+=(wamerican)\n" in script
+    recommends = re.search(r"^Recommends: (.*)$", (SCRIPTS / "package-linux.sh").read_text(), re.M)
+    assert recommends and "wamerican | wordlist" in recommends.group(1).split(", ")
+
+
 def test_the_source_install_looks_for_missing_packages_not_only_commands() -> None:
     script = (SCRIPTS / "install.sh").read_text()
     assert "dpkg-query -W -f='${db:Status-Status}'" in script
@@ -214,6 +251,56 @@ def test_the_source_install_asks_for_the_debs_minimum_versions() -> None:
 
 
 @pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
+def test_the_deb_leaves_out_of_its_import_check_only_what_needs_a_mac() -> None:
+    """The .deb's build imports every module. One that needs PyObjC as it loads can't be there,
+    and one left out for no reason would go unchecked."""
+    mac = {"AppKit", "ApplicationServices", "Foundation", "Quartz", "WebKit", "objc"}
+    needs_a_mac = set()
+    for source in (REPO / "src/talkies").glob("*.py"):
+        for node in ast.parse(source.read_text()).body:
+            if isinstance(node, ast.Import):
+                names = {alias.name for alias in node.names}
+            elif isinstance(node, ast.ImportFrom) and not node.level:
+                names = {node.module or ""}
+            else:
+                continue
+            if mac & {name.split(".")[0] for name in names}:
+                needs_a_mac.add(source.stem)
+    script = (SCRIPTS / "package-linux.sh").read_text()
+    left_out = re.search(r"if module\.name not in (\(.*?\)):", script)
+    assert left_out, "package-linux.sh no longer says what its import check leaves out"
+    assert set(ast.literal_eval(left_out.group(1))) - {"__main__"} == needs_a_mac
+
+
 def test_the_install_scripts_parse() -> None:
     for name in ("install.sh", "build-id.sh", "package-linux.sh", "package-macos.sh"):
         subprocess.run(["bash", "-n", str(SCRIPTS / name)], check=True)
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="install.sh is for Linux")
+@pytest.mark.parametrize("offered", ["1.1.7-1", "1.5.0-1"])
+def test_an_older_ubuntu_is_turned_away_before_sudo(tmp_path, offered) -> None:
+    """Ubuntu 22.04 was asked for a password and given twenty packages first."""
+
+    versions = f"case $2 in python3) v=3.12.3;; *) v={offered};; esac"
+    commands = {
+        "dpkg-query": "exit 1",  # nothing is installed yet
+        "apt-cache": f'{versions}; echo "  Candidate: $v"',
+        "dpkg": '[ "$2" != "$4" ] && printf "%s\\n%s\\n" "$2" "$4" | sort -VC',  # only "lt"
+        "apt-get": "exit 1",
+        "sudo": f"touch {tmp_path / 'asked'}; exit 1",  # and so ends the script
+    }
+    for name, body in commands.items():
+        (tmp_path / name).write_text(f"#!/bin/sh\n{body}\n")
+        (tmp_path / name).chmod(0o755)
+    done = subprocess.run(
+        ["bash", str(SCRIPTS / "install.sh")],
+        env={"PATH": f"{tmp_path}:/usr/bin:/bin", "HOME": str(tmp_path)},
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert done.returncode != 0
+    old = offered.startswith("1.1")
+    assert ("Nothing was installed" in done.stderr) == old
+    assert (tmp_path / "asked").exists() != old

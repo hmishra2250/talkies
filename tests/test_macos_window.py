@@ -228,8 +228,57 @@ def test_the_window_registers_the_bundled_fonts_and_draws_the_field() -> None:
     assert 'Nothing leaves this Mac")' not in source
 
 
+def test_the_windows_text_can_be_bigger() -> None:
+    source = macos_window._source().decode()
+    assert "web.pageZoom = next" in source and "UserDefaults.standard.set(next" in source
+    for key in ('"+"', '"="', '"-"', '"0"'):
+        assert f".keyboardShortcut({key}, modifiers: .command)" in source
+
+
+def test_errors_are_read_out_and_stay() -> None:
+    source = macos_window._source().decode()
+    assert ".announcementRequested" in source and "guard !next.error else { return }" in source
+    assert "toast.error ? Color.white" not in source  # 2.0:1 on the dark theme's coral
+
+
 def test_the_pages_errors_reach_the_windows_log() -> None:
     # A page that fails in WebKit alone showed nothing anywhere; its errors now reach the log.
     source = macos_window._source().decode()
     assert "unhandledrejection" in source and "postMessage({ log:" in source
     assert 'NSLog("Talkies window page: %@"' in source
+
+
+def test_the_menus_ask_for_the_page_s_own_commands_on_the_keys_it_shows(tmp_path) -> None:
+    import re
+
+    from test_web_app import run_page
+
+    source = macos_window._source().decode()
+    known = run_page(
+        tmp_path,
+        "return Object.fromEntries(allCommands().map((one) => [one.id, one.keys || []]));",
+        search="?shell=native",
+    )
+    buttons = re.findall(
+        r'bridge\.command\("([^"]+)"\) \}\s*\.keyboardShortcut\("(.)"(, modifiers: [^)]*)?\)',
+        source,
+    )
+    assert len(buttons) == 7
+    for command, key, modifiers in buttons:
+        assert f"mod+{'shift+' if 'shift' in modifiers else ''}{key}" in known[command]
+    # The pages in the sidebar's order, and one key each in the whole window.
+    pages = re.findall(r'Section\(id: "(\w+)", title: "([^"]+)"', source)
+    for number, (page, _title) in enumerate(pages[:-1], start=1):
+        assert known[f"page {page}"] == [f"mod+{number}"]
+    assert known["page settings"] == ["mod+,"]
+    every = re.findall(r'keyboardShortcut\("(.)"(?:, modifiers: ([^)]*))?\)', source)
+    held = [(key, "shift" in modifiers) for key, modifiers in every]
+    assert len(held) == len(set(held))
+    # Undo and Redo ask the page, which leaves them to a field that has the cursor.
+    for name, redo, key in (
+        ("undo", "false", 'z"'),
+        ("redo", "true", 'z", modifiers: [.command, .s'),
+    ):
+        item = rf'bridge\.undo\(redo: {redo}\) \}}\s*\.keyboardShortcut\("{re.escape(key)}'
+        assert re.search(item, source) and known[name] == [f"mod+{'shift+' * (name == 'redo')}z"]
+    assert "undoFromMenu('\\(way)')" in source

@@ -27,7 +27,15 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any
 
-from .overlay import ELLIPSIS, PillContent, clamp_origin, fit_from_left, pill_row
+from .overlay import (
+    ELLIPSIS,
+    PILL_HELD_MAX_WIDTH,
+    PillContent,
+    clamp_origin,
+    clock_text,
+    fit_from_left,
+    pill_row,
+)
 
 # ---- geometry, in pixels -------------------------------------------------------------------------
 
@@ -38,6 +46,7 @@ GAP = 8  # the Mac's 6 pt
 MIN_WIDTH = 56  # Working: three dots
 MAX_WIDTH = 248  # results; the Mac's 200 pt
 WORDS_MAX_WIDTH = 392  # listening with the words so far; the Mac's 320 pt
+HELD_MAX_WIDTH = 564  # a held dictation with its two buttons; the Mac's 460 pt
 TEXT_PX = 14
 TEXT_WEIGHT = 600  # the label, as on the Mac
 QUIET_WEIGHT = 500  # the clock, Ctrl+Z and details
@@ -50,14 +59,21 @@ BAR_GAP = 2
 BARS_W = BARS * BAR_W + (BARS - 1) * BAR_GAP  # 23
 BAR_MAX_H = 14
 BAR_MIN_H = 4
+BAR_FLAT = (6, 6, 6, 6, 6)  # paused: all alike
 BAR_STILL = (4, 10, 14, 10, 4)  # the drawing's bars: shown when no level is heard
 DOT = 5
 DOT_GAP = 4
 DOTS_W = 3 * DOT + 2 * DOT_GAP  # 23
 STOP = 22
 STOP_SQUARE = 8
+PAUSE_BAR = (3, 9)  # each of the pause button's two bars: width, height
+PAUSE_BAR_GAP = 3
+PLAY = (8, 10)  # the resume button's triangle
 # The stop button's centre is the capsule end's: 5 px from its top, bottom and end.
 STOP_OVERHANG = PAD - (HEIGHT - STOP) // 2  # 7
+RING_W = 1.75  # the ring round the microphone, as large as the stop button
+TARGET = 18  # the icon of the app the words will go to
+TARGET_FAINT = 0.45  # when they may not get there
 HIT = 28  # the controls' hit area, as on the Mac
 CHIP_H = 22
 CHIP_PAD = 10
@@ -87,6 +103,8 @@ QUIET = rgba("#F4F2EE", 0.75)
 DOTS_COLOUR = rgba("#F4F2EE", 0.6)
 MIC = rgba("#9DDDDD")
 BARS_COLOUR = rgba("#85CED1")  # Aqua Splash
+RING_TRACK = rgba("#F4F2EE", 0.18)
+REST = rgba("#98A3A5")  # the bars of a paused recording
 OK = rgba("#7FD6AA")
 CORAL = rgba("#E0574A")
 CONTROL = rgba("#7F7F7F", 0.25)  # the stop button and chips
@@ -100,7 +118,9 @@ CONTROL_TEXT = {"undo_paste": "Ctrl+Z"}
 
 @dataclass(frozen=True, slots=True)
 class Part:
-    name: str  # mic, bars, dots, glyph, error, label, quiet, stop, chip
+    # mic, ring (with the microphone in it), bars, dots, glyph, error, label, quiet, target, note,
+    # side, stop, chip, second
+    name: str
     x: int
     width: int
 
@@ -112,25 +132,26 @@ class Layout:
     label: str  # the label's text, cut to fit
     quiet: str  # the clock, Ctrl+Z or the detail ("" when not shown)
     control: Part | None  # what a click acts on
+    second: Part | None = None  # and a held pill's other chip
+    side: Part | None = None  # the pause or resume button, before the stop button
 
     def part(self, name: str) -> Part | None:
         return next((part for part in self.parts if part.name == name), None)
 
-    def hit(self) -> tuple[int, int, int, int] | None:
-        """The control's hit area (x, y, w, h): 28 px, wider than the drawn control."""
+    def hit(self, part: Part | None = None) -> tuple[int, int, int, int] | None:
+        """The control's hit area (x, y, w, h), or that of ``part`` (the side button, a held
+        pill's other chip): 28 px, wider than the drawn control. Two round buttons' areas meet
+        and don't overlap."""
 
-        control = self.control
+        control = part or self.control
         if control is None:
             return None
+        if self.second is not None:  # two side by side: each only as wide as it is drawn
+            return control.x, (HEIGHT - HIT) // 2, control.width, HIT
         width = max(HIT, control.width + 8)
         left = max(0, control.x + control.width // 2 - width // 2)
         width = min(width, self.width - left)
         return left, (HEIGHT - HIT) // 2, width, HIT
-
-
-def clock_text(seconds: float) -> str:
-    seconds = max(0, int(seconds))
-    return f"{seconds // 60}:{seconds % 60:02d}"
 
 
 def fit_right(text: str, max_width: float, measure: Callable[[str], float]) -> str:
@@ -169,11 +190,16 @@ def pill_layout(
     narrowest the words so far may be: the pill grows while they come, it doesn't twitch."""
 
     chip_text = content.control_text if content.control == "chip" else ""
+    held = content.shape == "held" or bool(content.second)  # nothing of it is dropped to fit
+    wide = held or content.max_width == PILL_HELD_MAX_WIDTH  # or two buttons (second_pill.py)
 
     def parts(detail: bool, label_width: int | None = None) -> list[tuple[str, int]]:
         found: list[tuple[str, int]] = []
         if content.shape == "listening":
-            found += [("mic", GLYPH), ("bars", BARS_W)]
+            microphone = ("ring", STOP) if content.ring else ("mic", GLYPH)
+            found += [microphone, ("bars", BARS_W)]
+        elif content.shape == "resting":
+            found.append(("bars", BARS_W))
         elif content.shape == "working":
             found.append(("dots", DOTS_W))
         elif content.shape in {"pasted", "copied", "check"}:
@@ -187,27 +213,42 @@ def pill_layout(
             found.append(("label", width if label_width is None else label_width))
         if quiet and (detail or content.clock or content.control == "hint"):
             found.append(("quiet", math.ceil(measure_quiet(quiet))))
+        if content.target:
+            found.append(("target", TARGET))
+        if content.target_note:
+            found.append(("note", math.ceil(measure_quiet(content.target_note))))
+        if content.side:
+            found.append(("side", STOP))
         if content.control == "stop":
             found.append(("stop", STOP))
         elif chip_text:
             found.append(("chip", math.ceil(measure_label(chip_text)) + 2 * CHIP_PAD))
+        if content.second:
+            found.append(("second", math.ceil(measure_label(content.second_text)) + 2 * CHIP_PAD))
         return found
 
     def row(found: list[tuple[str, int]]) -> Any:
         return pill_row(
             [width for _, width in found],
-            tight_end=content.control == "stop",
+            tight_end=content.control == "stop" or bool(content.second),
+            tight_start=content.ring,
             pad=PAD,
             gap=GAP,
             min_width=MIN_WIDTH,
             overhang=STOP_OVERHANG,
         )
 
-    limit = WORDS_MAX_WIDTH if content.partial else MAX_WIDTH
+    limit = (
+        HELD_MAX_WIDTH
+        if wide
+        else WORDS_MAX_WIDTH
+        if content.partial or content.target_note
+        else MAX_WIDTH
+    )
     shows_detail = True
     found = parts(detail=True)
     laid = row(found)
-    if laid.width > limit and content.detail and not content.clock:
+    if laid.width > limit and content.detail and not content.clock and not held:
         shows_detail = False
         found = parts(detail=False)
         laid = row(found)
@@ -226,7 +267,13 @@ def pill_layout(
     if control is None and content.control == "hint":
         control = next((part for part in placed if part.name == "quiet"), None)
     return Layout(
-        width=round(laid.width), parts=placed, label=label, quiet=shown_quiet, control=control
+        width=round(laid.width),
+        parts=placed,
+        label=label,
+        quiet=shown_quiet,
+        control=control,
+        second=next((part for part in placed if part.name == "second"), None),
+        side=next((part for part in placed if part.name == "side"), None),
     )
 
 

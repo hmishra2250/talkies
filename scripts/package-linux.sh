@@ -19,7 +19,8 @@
 # Offline by default (uv --offline): everything comes from uv's cache and an installed
 # uv-managed Python. TALKIES_PACKAGE_ONLINE=1 lets uv download what is missing.
 #   TALKIES_PYTHON_VERSION  the uv-managed CPython to bundle (default: 3.12, else 3.13)
-#   TALKIES_MAINTAINER      the control file's Maintainer (default: the last commit's author)
+#   TALKIES_MAINTAINER      the control file's Maintainer (default: Talkies, at its GitHub address;
+#                           never the name and email in git, which everybody could then read)
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -36,15 +37,14 @@ PROFILE=/etc/apparmor.d/talkies-window
   echo "package-linux.sh builds an amd64 .deb: run it on x86_64 Linux" >&2
   exit 1
 }
-for tool in uv dpkg-deb; do
+for tool in uv dpkg-deb cc; do
   command -v "$tool" >/dev/null || { echo "package-linux.sh needs $tool" >&2; exit 1; }
 done
 OFFLINE=(--offline)
 [[ "${TALKIES_PACKAGE_ONLINE:-0}" == 1 ]] && OFFLINE=()
 
 VERSION="$(scripts/build-id.sh)"
-MAINTAINER="${TALKIES_MAINTAINER:-$(git log -1 --format='%an <%ae>' 2>/dev/null || true)}"
-MAINTAINER="${MAINTAINER:-Talkies <talkies@localhost>}"
+MAINTAINER="${TALKIES_MAINTAINER:-Talkies <hmishra2250@users.noreply.github.com>}"
 
 # -- the Python: uv's python-build-standalone, which finds its own files wherever it is copied
 # (--system: never the checkout's .venv, which uv would otherwise find first)
@@ -87,8 +87,7 @@ echo "Installing Talkies and its locked dependencies…"
 uv build --wheel "${OFFLINE[@]}" --out-dir "$BUILD/wheel" --quiet
 uv export --frozen --no-dev --no-hashes --no-emit-project --format requirements-txt \
   --output-file "$BUILD/requirements.txt" --quiet
-PIP=(uv pip install "${OFFLINE[@]}" --python "$PY" --break-system-packages --compile-bytecode
-  --link-mode copy --quiet)
+PIP=(uv pip install "${OFFLINE[@]}" --python "$PY" --break-system-packages --link-mode copy --quiet)
 if ! "${PIP[@]}" -r "$BUILD/requirements.txt" "$BUILD"/wheel/talkies_local-*.whl; then
   [[ ${#OFFLINE[@]} -gt 0 ]] || exit 1
   # Offline, uv's cache may hold other versions than uv.lock's: take the newest it has that
@@ -117,6 +116,8 @@ printf '%s\n' "$VERSION" > "$SITE/talkies/BUILD"
 # shellcheck source=scripts/trim-site-packages.sh
 source "$REPO/scripts/trim-site-packages.sh"
 trim_site_packages "$SITE"
+stub_gpl_encoders "$SITE"
+forget_build_machine "$STAGED" "$PREFIX/python"
 # The python executable has the interpreter linked in; nothing loads the shared copy (32 MB).
 # The dependencies' own commands go too: Talkies runs as /usr/bin/talkies.
 rm -f "$STAGED/lib/libpython$PY_VERSION.so"* "$STAGED/lib/libpython3.so" \
@@ -149,12 +150,20 @@ for name in ("ctranslate2", "faster_whisper", "onnx_asr", "sherpa_onnx", "onnxru
              "huggingface_hub", "hf_xet", "tokenizers", "numpy", "tkinter"):
     importlib.import_module(name)
 for module in pkgutil.iter_modules(talkies.__path__):
-    if module.name not in ("__main__", "macos_overlay"):  # the overlay needs PyObjC
+    # The Mac's need PyObjC.
+    if module.name not in ("__main__", "macos_copies", "macos_overlay", "macos_question", "macos_reader", "macos_recall"):
         importlib.import_module(f"talkies.{module.name}")
 EOF
 
-find "$SITE" -name direct_url.json -delete  # the wheel's build path, nothing else reads it
-if leaks="$(grep -rlI "$BUILD" "$ROOT" 2>/dev/null | head -5)" && [[ -n "$leaks" ]]; then
+# All of it compiled once, Python's own library too: nobody but root can write under $PREFIX, so
+# what isn't compiled here is compiled again by every command (3 of the 5 seconds
+# `talkies --version` took on a busy machine). Compiled files name their source: where it will be,
+# not the folder it was built in.
+"$PY" -I -W ignore -m compileall -q -f -j 0 --invalidation-mode unchecked-hash \
+  -s "$ROOT" -p / "$STDLIB" >/dev/null ||
+  echo "Some files weren't compiled: they are compiled when imported instead" >&2
+
+if leaks="$(names_build_machine "$ROOT" "$BUILD" "$SOURCE_PREFIX")"; then
   printf 'Files still naming the build folder:\n%s\n' "$leaks" >&2
   exit 1
 fi
@@ -205,7 +214,7 @@ Path(desktop).write_text(desktop_entry_text([command]), encoding="utf-8")
 EOF
 cp "$SITE/talkies/assets/icon.svg" "$ROOT/usr/share/icons/hicolor/scalable/apps/$DESKTOP_ID.svg"
 cp LICENSE "$ROOT/usr/share/doc/talkies/copyright"
-cp "$BUILD/installed.txt" "$ROOT/usr/share/doc/talkies/python-packages.txt"
+"$PY" -I -B scripts/licences.py "$SITE" "$ROOT/usr/share/doc/talkies/THIRD-PARTY-LICENCES.txt"
 
 # -- AppArmor: user namespaces for the window's launcher only (as Ubuntu does for Epiphany)
 cat > "$ROOT$PROFILE" <<EOF
@@ -285,8 +294,8 @@ Maintainer: $MAINTAINER
 Installed-Size: $INSTALLED_KB
 Section: sound
 Priority: optional
-Depends: libc6 (>= 2.35), python3 (>= 3.11), python3-gi, python3-gi-cairo, gir1.2-gtk-3.0, gir1.2-gtk-4.0, gir1.2-adw-1 (>= 1.5), gir1.2-webkit-6.0, bubblewrap, ffmpeg, pulseaudio-utils, xclip, xdotool, x11-utils, x11-xserver-utils, xinput, libnotify-bin
-Recommends: apparmor, gir1.2-atspi-2.0, gnome-terminal | x-terminal-emulator
+Depends: libc6 (>= 2.35), ca-certificates, python3 (>= 3.11), python3-gi, python3-gi-cairo, gir1.2-gtk-3.0, gir1.2-gtk-4.0, gir1.2-adw-1 (>= 1.5), gir1.2-webkit-6.0, bubblewrap, ffmpeg, pulseaudio-utils, xclip, xdotool, x11-utils, x11-xserver-utils, xinput, libnotify-bin
+Recommends: apparmor, gir1.2-atspi-2.0, gnome-terminal | x-terminal-emulator, wamerican | wordlist
 Description: dictation, voice notes and meetings, transcribed on this computer
  Hold a key, speak, and the text is pasted at your cursor. Talkies also records
  voice notes and meetings and transcribes them with local speech models
@@ -294,9 +303,9 @@ Description: dictation, voice notes and meetings, transcribed on this computer
  .
  This build is for GNOME, on Xorg or Wayland (on Wayland the hold key needs the
  input group, and GNOME asks once to allow pasting). It brings its
- own Python under /opt/talkies; the speech models (up to about 1.6 GB: Parakeet
- v3, or Whisper small.en on an NVIDIA GPU) are downloaded the first time each
- user runs it.
+ own Python under /opt/talkies; the speech models (about 1.6 GB with Parakeet v3;
+ up to 2.5 GB with Whisper large-v3-turbo, on an NVIDIA GPU) are downloaded the
+ first time each user runs it.
 EOF
 
 # Root owns everything; nothing is writable but by root.

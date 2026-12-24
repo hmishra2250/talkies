@@ -1,6 +1,6 @@
 import pytest
 
-from talkies.text import normalize_text
+from talkies.text import apply_backtrack, normalize_text, remove_verbal_tics
 
 
 def test_normalize_text_handles_spoken_layout_and_replacements() -> None:
@@ -106,8 +106,6 @@ BACKTRACK = {
     "Meet at noon scratch that meet at one": "Meet at one",
     "Hi team. The launch is Monday, scratch that, it's Tuesday.": "Hi team. It's Tuesday.",
     "Let's grab dinner tonight. Never mind.": "",
-    "Send the deck. Delete that.": "",
-    "Lunch at noon. Forget that, dinner at six.": "Dinner at six.",
     "Let's get coffee at 2 actually 3.": "Let's get coffee at 3.",
     "Let's do Tuesday, no, Wednesday at noon.": "Let's do Wednesday at noon.",
     "It's 5 dollars, actually 6 dollars.": "It's 6 dollars.",
@@ -121,6 +119,8 @@ KEPT = (
     "It costs 5, actually.",
     "Thanks, Sarah. Actually, can you send it?",
     "Delete that file.",
+    "Send the deck. Delete that.",  # what an agent is asked to do; "scratch that" takes back
+    "Lunch at noon. Forget that, dinner at six.",
     "Cancel that meeting.",
     "Let's scratch that itch.",
     "Can you scratch that item off the launch checklist?",
@@ -365,7 +365,13 @@ def test_vocabulary_comes_from_the_glossary_and_the_dictionary() -> None:
         ),
         ("I pushed it to github.", "I pushed it to GitHub.", [("github", "GitHub")]),
         ("The PostgresQL table.", "The PostgreSQL table.", [("PostgreSQL", "PostgreSQL")]),
-        ("Run cube control apply.", "Run kubectl apply.", []),  # lowercase: an everyday word?
+        # Typed in lowercase, as terms are in a terminal: no English word, so a term.
+        ("Run cube control apply.", "Run kubectl apply.", [("cube control", "kubectl")]),
+        ("restart radish now", "restart redis now", [("radish", "redis")]),
+        ("Radish is down again.", "Redis is down again.", [("Radish", "Redis")]),
+        ("run pie test on the parser", "run pytest on the parser", [("pie test", "pytest")]),
+        # The last word fixed, and what the shell printed after it.
+        ("echo restart radish", "echo restart redis\nOK", [("radish", "redis")]),
         (
             "Scale it with kubanetes now.",
             "Scale it with Kubernetes now.",
@@ -390,12 +396,36 @@ def test_an_edit_suggests_dictionary_entries(before, after, learned) -> None:
         ("Ship it on the 12 please.", "Ship it on the 12th please."),
         ("We should go now.", "Honestly, let's leave this for Monday and talk to Sam then."),
         ("<ol> <li>The repo.</li></ol>", "1. The repo."),
+        ("Run the test again.", "Run the tests again."),
+        ("Run test on the parser.", "Run pytest on the parser."),  # not every "test" is meant
+        ("We are going to ship it.", "We are gonna ship it."),
+        ("Is it cashed in the browser?", "Is it cached in the browser?"),
+        # Another language: every fix would look like a term.
+        ("Ich habe dem Mann gesehen und gegrüßt", "Ich habe den Mann gesehen und gegrüßt"),
     ],
 )
 def test_an_edit_suggests_nothing_for_ordinary_changes(before, after) -> None:
     from talkies.text import learn_corrections
 
     assert learn_corrections(before, after) == []
+
+
+def test_why_a_fix_was_not_offered_is_counted_without_the_words() -> None:
+    from collections import Counter
+
+    from talkies.text import learn_corrections
+
+    why: Counter[str] = Counter()
+    learn_corrections("I think their right", "I think they're right", skipped=why)
+    learn_corrections("Is it done", "Is it done then", skipped=why)
+    learn_corrections("Ask Kriya.", "Ask Priya.", {"kriya": "Priya"}, skipped=why)
+    learn_corrections("We should go now.", "Let's talk to Sam on Monday then.", skipped=why)
+    assert why == {
+        "an everyday word": 1,
+        "words added": 1,
+        "in the dictionary, or a date": 1,
+        "rewritten": 1,
+    }
 
 
 def test_an_edit_suggests_nothing_the_dictionary_already_fixes() -> None:
@@ -795,3 +825,57 @@ def test_formal_looks_at_the_last_sentence_for_its_full_stop() -> None:
 
     assert apply_style("ठीक है। வணக்கம்", "formal") == "ठीक है। வணக்கம்."
     assert apply_style("Done. कल मिलते हैं", "formal") == "Done. कल मिलते हैं।"
+
+
+def test_a_longer_phrase_of_the_dictionary_goes_before_the_one_it_begins_with() -> None:
+    # As the Dictionary page saves them: by the alphabet.
+    replacements = {"grafanna": "Grafana", "grafanna clout": "Grafana Cloud"}
+    said = "Open grafanna clout, not the grafanna page."
+    expected = "Open Grafana Cloud, not the Grafana page."
+    assert normalize_text(said, replacements=replacements) == expected
+
+
+@pytest.mark.parametrize(
+    ("said", "written"),
+    [
+        (
+            "Can we move lunch to one? Actually no, let's say one thirty.",
+            "Can we move lunch to one thirty?",
+        ),
+        ("Move it to 2. No, actually, let’s say 3 pm. Thanks.", "Move it to 3 pm. Thanks."),
+        ("Let's meet on Tuesday. Actually, no. Let's make it Friday.", "Let's meet on Friday."),
+        ("Move lunch to 1, wait no, make it 1:30.", "Move lunch to 1:30."),
+    ],
+)
+def test_a_change_of_mind_in_a_sentence_of_its_own_is_followed(said: str, written: str) -> None:
+    assert apply_backtrack(said) == written
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "Is it one? Actually no, let's say one thirty works for Priya.",  # a sentence of its own
+        "Can we move lunch? Actually no, let's say two.",  # nothing of its kind before it
+        "Can we meet at one? No, let's say two.",  # may be somebody else's answer
+        "Isn't it at one? Actually no, let's say two.",  # the first was denied
+        "We need twenty five. Actually no, let's say thirty.",  # the end of a longer number
+        "Ask Priya? Actually no, let's say Tom.",  # names change more than one word
+        "It takes one. Actually no one said two.",
+    ],
+)
+def test_a_new_sentence_that_corrects_nothing_for_certain_stays(said: str) -> None:
+    assert apply_backtrack(said) == said
+
+
+@pytest.mark.parametrize(
+    ("said", "written"),
+    [
+        ("Can we, like, move lunch?", "Can we move lunch?"),
+        ("Do you, like, need it today?", "Do you need it today?"),
+        ("What we, like, others, want is time.", "What we, like, others, want is time."),
+        ("Can we like the post?", "Can we like the post?"),
+        ("Would you like, say, a tea?", "Would you like, say, a tea?"),
+    ],
+)
+def test_like_between_two_pauses_in_a_question_is_a_filler(said: str, written: str) -> None:
+    assert remove_verbal_tics(said) == written

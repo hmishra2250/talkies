@@ -169,6 +169,25 @@ def test_a_summary_written_before_a_correction_is_marked(tmp_path, monkeypatch) 
     assert "before the transcript was corrected" not in _note(instance, meeting)
 
 
+def test_writing_up_again_keeps_the_ticks_of_what_it_lists_again(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
+    instance = service(tmp_path, monkeypatch)
+    meeting = _plain_meeting(instance)
+
+    def write_up(reply: str) -> None:
+        _local_writer(monkeypatch, reply)
+        assert instance.handle({"command": "write_up", "transcript_id": meeting})["ok"]
+        _wait_for_write_up(instance)
+
+    write_up("**Action items**\n- [ ] Ana: pay the vendor\n- [ ] Cy: call the venue\n")
+    tick = {"command": "tick_action", "meeting_id": meeting, "text": "Ana: pay the vendor"}
+    assert instance.handle(tick)["ok"]
+    write_up("## Next steps\n- [ ] Cy: call the venue\n- [ ] **Ana:** Pay the  vendor.\n")
+    summary = json.loads(instance.store.get(meeting)["metadata_json"])["summary"]
+    assert summary == "## Next steps\n- [ ] Cy: call the venue\n- [x] **Ana:** Pay the  vendor.\n"
+    assert "- [x] **Ana:** Pay the  vendor." in _note(instance, meeting)
+
+
 def test_a_correction_made_while_writing_up_marks_the_summary(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
     instance = service(tmp_path, monkeypatch)
@@ -228,8 +247,11 @@ def test_correct_add_retry_write_up_rename_then_all_copies_agree(tmp_path, monke
     assert "Transfer $50." in path.read_text(encoding="utf-8")
     # 2. Add a personal section in an editor.
     path.write_text(path.read_text(encoding="utf-8") + "\n" + FOLLOW_UP, encoding="utf-8")
-    # 3. Transcribe again.
-    assert instance.handle({"command": "retry_transcript", "transcript_id": meeting})["ok"]
+    # 3. Transcribe again: asked first, as it replaces the correction.
+    again = {"command": "retry_transcript", "transcript_id": meeting}
+    assert not instance.handle(again)["ok"]
+    assert context.get(meeting)["text"] == corrected
+    assert instance.handle({**again, "replace_corrected": True})["ok"]
     # 4. Write it up.
     _local_writer(monkeypatch)
     assert instance.handle({"command": "write_up", "transcript_id": meeting})["ok"]

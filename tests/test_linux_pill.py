@@ -54,6 +54,56 @@ def test_a_meeting_has_its_name_the_clock_and_a_stop_button_concentric_with_the_
     assert top == (lp.HEIGHT - lp.HIT) // 2
 
 
+def test_a_recording_that_can_be_paused_has_a_button_for_it_before_stop() -> None:
+    state = {"kind": "handsfree", "message": "Meeting", "started_at": 1.0, "side": "pause"}
+    laid = layout(state, elapsed=186)
+    assert names(laid) == ["mic", "bars", "label", "quiet", "side", "stop"]
+    # Stop stays where it was, at the end, and a click on one never lands on the other.
+    assert laid.control == laid.part("stop") and laid.side == laid.part("side")
+    side, stop = laid.hit(laid.side), laid.hit()
+    assert side[0] + side[2] <= stop[0] + 2
+    assert laid.width <= lp.MAX_WIDTH
+
+    paused = layout({"kind": "paused", "message": "Paused", "detail": "3:06", "side": "resume"})
+    assert names(paused) == ["bars", "label", "quiet", "side", "stop"]  # the bars lie flat
+    assert len(set(lp.BAR_FLAT)) == 1 and paused.quiet == "3:06"
+    content = pill_content({"kind": "paused", "detail": "3:06", "side": "resume"})
+    assert (content.side, content.side_name, content.action) == ("resume", "Resume", "stop")
+
+
+def test_the_ring_round_the_microphone_is_as_large_as_stop_and_as_far_from_its_end() -> None:
+    state = {"kind": "handsfree", "message": "Hands-free", "started_at": 1.0, "ring": True}
+    laid = layout(state, elapsed=42)
+    assert names(laid) == ["ring", "bars", "quiet", "stop"]
+    ring, stop = laid.part("ring"), laid.part("stop")
+    assert ring.width == stop.width == lp.STOP
+    assert ring.x == laid.width - (stop.x + stop.width)
+
+
+def test_the_app_the_words_go_to_sits_before_the_buttons() -> None:
+    target = {"name": "Slack", "icon": "/icons/slack.png", "note": ""}
+    state = {"kind": "handsfree", "message": "Hands-free", "started_at": 1.0, "side": "pause"}
+    laid = layout({**state, "target": target}, elapsed=42)
+    assert names(laid) == ["mic", "bars", "quiet", "target", "side", "stop"]
+    assert laid.part("target").width == lp.TARGET and laid.width <= lp.MAX_WIDTH
+    laid = layout({**state, "target": {**target, "note": "Will ask"}}, elapsed=42)
+    assert names(laid) == ["mic", "bars", "quiet", "target", "note", "side", "stop"]
+    assert names(layout({"kind": "live", "target": target})) == ["mic", "bars", "target"]
+
+
+@pytest.mark.parametrize(
+    "state",
+    [
+        {"kind": "live", "message": "Listening", "side": "pause"},  # a dictation
+        {"kind": "done", "message": "42 words", "side": "pause"},
+        {"kind": "handsfree", "message": "Meeting", "side": "shutdown"},  # not one of them
+        {"kind": "handsfree", "message": "Meeting"},
+    ],
+)
+def test_no_other_state_has_a_second_button(state) -> None:
+    assert layout(state).side is None
+
+
 def test_pasted_says_where_with_ctrl_z_and_copied_is_a_clipboard() -> None:
     pasted = layout(
         {"kind": "done", "message": "42 words", "detail": "→ Slack", "action": "undo_paste"}
@@ -151,10 +201,15 @@ def test_every_state_fits_and_keeps_its_parts_inside() -> None:
         if content is None:
             continue
         laid = layout(state)
-        assert lp.MIN_WIDTH <= laid.width <= lp.MAX_WIDTH
+        widest = {
+            **dict.fromkeys(("held", "fixed", "choose", "reading", "agent"), lp.HELD_MAX_WIDTH),
+            "fixing": lp.WORDS_MAX_WIDTH,
+        }.get(state["kind"], lp.MAX_WIDTH)
+        assert lp.MIN_WIDTH <= laid.width <= widest
         right = max(part.x + part.width for part in laid.parts) if laid.parts else 0
         assert all(part.x >= lp.PAD - 1 for part in laid.parts)
-        assert right <= laid.width - (5 if content.control == "stop" else lp.PAD - 1)
+        round_end = content.control == "stop" or content.second
+        assert right <= laid.width - (5 if round_end else lp.PAD - 1)
 
 
 def test_the_gtk_pill_draws_offscreen(tmp_path: Path) -> None:
@@ -173,3 +228,62 @@ def test_the_gtk_pill_draws_offscreen(tmp_path: Path) -> None:
     path = tmp_path / "meeting.png"
     laid = gtk_pill.render_png(str(path), state, type_, elapsed=186)
     assert laid.quiet == "3:06" and path.stat().st_size > 0
+    # The pause and resume buttons are drawn, and light up under the pointer.
+    drawn = set()
+    for side in ("pause", "resume"):
+        kind = "handsfree" if side == "pause" else "paused"
+        for hover in ("", side):
+            state = {"kind": kind, "message": "Meeting", "detail": "3:06", "side": side}
+            assert gtk_pill.render_png(str(path), state, type_, elapsed=186, hover=hover).side
+            drawn.add(path.read_bytes())
+    assert len(drawn) == 4
+
+
+HELD = {
+    "kind": "held",
+    "message": "“Could you send me the quarterly plan…”",
+    "detail": "Couldn’t check the field",
+    "action": "paste_here",
+    "second_action": "paste_back",
+}
+
+
+def test_a_held_dictation_shows_why_and_two_buttons_that_dont_overlap() -> None:
+    laid = layout(HELD)
+    assert [part.name for part in laid.parts] == ["label", "quiet", "chip", "second"]
+    assert laid.quiet == "Couldn’t check the field"  # never dropped for room: the words are cut
+    assert laid.width <= lp.HELD_MAX_WIDTH
+    first, second = laid.hit(laid.control), laid.hit(laid.second)
+    assert first[0] + first[2] <= second[0]  # a click is never on both
+    alone = layout({**HELD, "second_action": ""})
+    assert alone.second is None and [part.name for part in alone.parts][-1] == "chip"
+
+
+def test_only_a_held_pill_has_a_second_button() -> None:
+    content = pill_content({"kind": "done", "action": "undo_paste", "second_action": "paste_back"})
+    assert content.second == "" and content.action == "undo_paste"
+
+
+def test_a_long_dictation_is_undone_or_looked_over() -> None:
+    state = {"kind": "done", "message": "212 words", "detail": "→ Ghostty"}
+    state |= {"action": "undo_paste", "second_action": "look_over"}
+    content = pill_content(state)
+    assert (content.action, content.second) == ("undo_paste", "look_over")
+    assert content.second_text == "Look it over"
+    assert names(layout(state))[-1] == "second"
+
+
+def test_a_paused_dictation_offers_to_go_on_and_to_finish() -> None:
+    state = {
+        **{"kind": "paused", "message": "Paused", "detail": "0:42"},
+        **{"action": "resume", "second_action": "stop"},
+    }
+    laid = layout(state)
+    assert names(laid) == ["bars", "label", "quiet", "chip", "second"]
+    content = pill_content(state)
+    assert (content.control_text, content.second_text) == ("Go on", "Finish")
+    assert (content.action, content.second) == ("resume", "stop")
+    # The reminder is a sentence, and all of it is there.
+    long = layout({**state, "message": "Still paused. Your words are safe."})
+    assert long.label == "Still paused. Your words are safe." and long.quiet == "0:42"
+    assert long.width <= lp.HELD_MAX_WIDTH

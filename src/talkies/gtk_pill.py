@@ -46,14 +46,16 @@ import math
 import threading
 import time
 from contextlib import suppress
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from . import linux_pill as lp
+from .gtk_question import QuestionCard
 from .overlay import (
     _PILL_FACES,
     LIVE_KINDS,
     PillContent,
+    Ring,
     _capsule_rects,
     _pill_font_path,
     _register_bundled_fonts,
@@ -65,10 +67,12 @@ from .overlay import (
     pill_reset_update,
     pill_spot,
     reset_pill_spots,
+    ring_update,
     save_pill_spot,
     spot_origin,
     take_pill_updates,
 )
+from .question_card import card_content
 
 LOG = logging.getLogger("talkies.gtk_pill")
 FAMILIES = "Atkinson Hyperlegible Next,Cantarell,Sans"
@@ -149,8 +153,10 @@ class View:
     content: PillContent
     layout: lp.Layout
     bars: list[int] = field(default_factory=lambda: list(lp.BAR_STILL))
-    hover: bool = False
+    hover: str = ""  # the action of the button under the pointer
     composited: bool = True
+    ring: float = 1.0  # how much is left of the ring round the microphone
+    icon: Any = None  # the target app's: paints itself at the origin, lp.TARGET square
 
     @property
     def margin(self) -> int:
@@ -277,14 +283,42 @@ def paint(cr: Any, view: View, type_: Type) -> None:
     cr.stroke()
 
     glyph = {"pasted": "check", "check": "check", "copied": "clipboard"}.get(content.shape)
-    control = lp.CONTROL_HOVER if view.hover else lp.CONTROL
+
+    def face(action: str) -> lp.Rgba:
+        return lp.CONTROL_HOVER if view.hover == action else lp.CONTROL
+
     for part in layout.parts:
         cr.new_path()  # text leaves a current point that an arc would draw a line from
         if part.name == "mic":
             _glyph(cr, "mic", part.x)
+        elif part.name == "ring":
+            middle, radius = part.x + lp.STOP / 2, (lp.STOP - lp.RING_W) / 2
+            top = -math.pi / 2
+            cr.set_line_width(lp.RING_W)
+            cr.set_source_rgba(*lp.RING_TRACK)
+            cr.arc(middle, mid, radius, 0, 2 * math.pi)
+            cr.stroke()
+            if view.ring > 0:  # it opens clockwise from the top
+                cr.set_source_rgba(*lp.MIC)
+                cr.arc_negative(middle, mid, radius, top, top - 2 * math.pi * view.ring)
+                cr.stroke()
+            cr.save()  # the microphone, a little smaller
+            cr.translate(middle, mid)
+            cr.scale(0.85, 0.85)
+            cr.translate(-lp.GLYPH / 2, -mid)
+            _glyph(cr, "mic", 0)
+            cr.restore()
+        elif part.name == "target" and view.icon is not None:
+            cr.save()
+            cr.translate(part.x, (height - lp.TARGET) / 2)
+            view.icon(cr, lp.TARGET_FAINT if content.target_note else 1.0)
+            cr.restore()
+        elif part.name == "note":
+            type_.draw(cr, content.target_note, "quiet", part.x, lp.QUIET)
         elif part.name == "bars":
-            cr.set_source_rgba(*lp.BARS_COLOUR)
-            for index, bar in enumerate(view.bars):
+            resting = content.shape == "resting"
+            cr.set_source_rgba(*(lp.REST if resting else lp.BARS_COLOUR))
+            for index, bar in enumerate(lp.BAR_FLAT if resting else view.bars):
                 x = part.x + index * (lp.BAR_W + lp.BAR_GAP)
                 _rounded(cr, x, mid - bar / 2, lp.BAR_W, bar, lp.BAR_W / 2)
                 cr.fill()
@@ -303,11 +337,30 @@ def paint(cr: Any, view: View, type_: Type) -> None:
         elif part.name == "label":
             type_.draw(cr, layout.label, "label", part.x, lp.INK)
         elif part.name == "quiet":
-            hint = content.control == "hint" and view.hover
+            hint = content.control == "hint" and view.hover == content.action
             colour = lp.INK if hint else lp.QUIET
             type_.draw(cr, layout.quiet, "quiet", part.x, colour, tabular=content.clock)
+        elif part.name == "side":
+            cr.set_source_rgba(*face(content.side))
+            cr.arc(part.x + lp.STOP / 2, mid, lp.STOP / 2, 0, 7)
+            cr.fill()
+            cr.new_path()
+            cr.set_source_rgba(*lp.INK)
+            centre = part.x + lp.STOP / 2
+            if content.side == "pause":
+                bar, tall = lp.PAUSE_BAR
+                for x in (centre - lp.PAUSE_BAR_GAP / 2 - bar, centre + lp.PAUSE_BAR_GAP / 2):
+                    _rounded(cr, x, mid - tall / 2, bar, tall, 1)
+            else:
+                wide, tall = lp.PLAY
+                left = centre - wide / 2 + 1  # a triangle looks centred a little to the right
+                cr.move_to(left, mid - tall / 2)
+                cr.line_to(left + wide, mid)
+                cr.line_to(left, mid + tall / 2)
+                cr.close_path()
+            cr.fill()
         elif part.name == "stop":
-            cr.set_source_rgba(*control)
+            cr.set_source_rgba(*face("stop"))
             cr.arc(part.x + lp.STOP / 2, mid, lp.STOP / 2, 0, 7)
             cr.fill()
             cr.new_path()
@@ -316,10 +369,16 @@ def paint(cr: Any, view: View, type_: Type) -> None:
             _rounded(cr, part.x + (lp.STOP - square) / 2, mid - square / 2, square, square, 2)
             cr.fill()
         elif part.name == "chip":
-            cr.set_source_rgba(*control)
+            cr.set_source_rgba(*face(content.action))
             _capsule(cr, part.x, (height - lp.CHIP_H) / 2, part.width, lp.CHIP_H)
             cr.fill()
             type_.draw(cr, content.control_text, "label", part.x + lp.CHIP_PAD, lp.INK)
+        elif part.name == "second":
+            hovered = view.hover == content.second
+            cr.set_source_rgba(*(lp.CONTROL_HOVER if hovered else lp.CONTROL))
+            _capsule(cr, part.x, (height - lp.CHIP_H) / 2, part.width, lp.CHIP_H)
+            cr.fill()
+            type_.draw(cr, content.second_text, "label", part.x + lp.CHIP_PAD, lp.INK)
     cr.restore()
 
 
@@ -331,7 +390,7 @@ def render_png(
     partial: str = "",
     elapsed: float = 0.0,
     bars: list[int] | None = None,
-    hover: bool = False,
+    hover: str = "",
     composited: bool = True,
     backdrop: lp.Rgba | None = None,
 ) -> lp.Layout:
@@ -342,7 +401,8 @@ def render_png(
     content = pill_content(state, partial=partial)
     assert content is not None
     layout = lay_out(content, type_, elapsed)
-    view = View(content, layout, bars or list(lp.BAR_STILL), hover, composited)
+    pointed = content.action if hover else ""
+    view = View(content, layout, bars or list(lp.BAR_STILL), pointed, composited)
     size = (layout.width + 2 * view.margin, lp.HEIGHT + 2 * view.margin)
     surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, *size)
     cr = cairo.Context(surface)
@@ -363,9 +423,45 @@ class Pill:
 
     def __init__(self, gi: dict[str, Any], type_: Type, out: Any) -> None:
         self.Gtk, self.Gdk, self.GLib, self.cairo = gi["Gtk"], gi["Gdk"], gi["GLib"], gi["cairo"]
-        Gtk, Gdk = self.Gtk, self.Gdk
-        self.type = type_
+        Gtk = self.Gtk
+        self.gi, self.type = gi, type_
         self.out = out
+        self.card: QuestionCard | None = None  # made for the first question
+        self.composited = False
+        window = self._make_window()
+        screen = window.get_screen()
+        window.connect("draw", self._draw)
+        window.connect("button-press-event", self._press)
+        window.connect("button-release-event", self._release)
+        window.connect("motion-notify-event", self._motion)
+        window.connect("enter-notify-event", self._enter)
+        window.connect("leave-notify-event", self._leave)
+        self.window = window
+        # A monitor plugged in or out: a pill that is up goes where it would now open.
+        screen.connect("monitors-changed", lambda *_args: self.back_to_default())
+        settings = Gtk.Settings.get_default()
+        self.animated = bool(settings is None or settings.props.gtk_enable_animations)
+        self.motion = lp.BarMotion()
+        self.ring = Ring()
+        self.icons: dict[str, Any] = {}  # by file, as View has them; None for one not readable
+        self.view: View | None = None
+        self.current: dict[str, Any] = {}
+        self.clock_base = 0.0
+        self.words: dict[str, Any] = {"text": "", "floor": 0}
+        self.heard = {"level": 0.0, "at": 0.0}
+        self.placed: dict[str, Any] = {}
+        self.drag: dict[str, Any] = {"start": None, "origin": (0, 0), "moved": False}
+        self.pressed_action = ""  # the action of the button that was pressed
+        self.hovering = False
+        self.hide_id = 0
+        self.frame_id = 0
+        self.size = (0, 0)
+        self.clock = ""
+
+    def _make_window(self) -> Any:
+        """A popup of Talkies': above the others, never focused, see-through where it can be."""
+
+        Gtk, Gdk = self.Gtk, self.Gdk
         window = Gtk.Window(type=Gtk.WindowType.POPUP)
         screen = window.get_screen()
         visual = screen.get_rgba_visual()
@@ -388,31 +484,7 @@ class Pill:
             | Gdk.EventMask.ENTER_NOTIFY_MASK
             | Gdk.EventMask.LEAVE_NOTIFY_MASK
         )
-        window.connect("draw", self._draw)
-        window.connect("button-press-event", self._press)
-        window.connect("button-release-event", self._release)
-        window.connect("motion-notify-event", self._motion)
-        window.connect("enter-notify-event", self._enter)
-        window.connect("leave-notify-event", self._leave)
-        self.window = window
-        # A monitor plugged in or out: a pill that is up goes where it would now open.
-        screen.connect("monitors-changed", lambda *_args: self.back_to_default())
-        settings = Gtk.Settings.get_default()
-        self.animated = bool(settings is None or settings.props.gtk_enable_animations)
-        self.motion = lp.BarMotion()
-        self.view: View | None = None
-        self.current: dict[str, Any] = {}
-        self.clock_base = 0.0
-        self.words: dict[str, Any] = {"text": "", "floor": 0}
-        self.heard = {"level": 0.0, "at": 0.0}
-        self.placed: dict[str, Any] = {}
-        self.drag: dict[str, Any] = {"start": None, "origin": (0, 0), "moved": False}
-        self.pressed_action = ""  # the control's action when it was pressed
-        self.hovering = False
-        self.hide_id = 0
-        self.frame_id = 0
-        self.size = (0, 0)
-        self.clock = ""
+        return window
 
     # ---- states ----------------------------------------------------------------------------
 
@@ -420,6 +492,8 @@ class Pill:
         level = level_update(item)
         if level is not None:
             self.heard.update(level=level, at=time.time())
+        elif (left := ring_update(item)) is not None:
+            self.ring.take(left, time.monotonic())
         elif pill_reset_update(item):
             self.back_to_default()
         else:
@@ -436,12 +510,33 @@ class Pill:
         return False  # an idle callback: once
 
     def show(self, state: dict[str, Any]) -> None:
+        question = card_content(state)
+        if question is not None:
+            self.hide()
+            if self.card is None:
+                self.card = QuestionCard(
+                    self.gi,
+                    self.type,
+                    self.place_card,
+                    self.send,
+                    make_window=self._make_window,
+                    composited=self.composited,
+                )
+            self.card.show(question)
+            return
+        if self.card is not None:
+            self.card.hide()
         self._cancel_hide()
         self._stop_frames()
         content = pill_content(state, partial=self.words["text"])
         if content is None:
             self.hide()
             return
+        icon = self._icon(content.target)
+        if icon is None:
+            content = replace(content, target="")
+        if not content.live or state.get("started_at") != self.current.get("started_at"):
+            self.ring.full()
         was_live = self.current.get("kind") in LIVE_KINDS
         if state["kind"] in LIVE_KINDS:
             if state["started_at"] > 0:
@@ -456,7 +551,8 @@ class Pill:
             label = layout.part("label")
             self.words["floor"] = label.width if label else 0
         bars = self.motion.still() if content.live else list(lp.BAR_STILL)
-        self.view = View(content, layout, bars, False, self.composited)
+        share = self.ring.share(time.monotonic())
+        self.view = View(content, layout, bars, "", self.composited, share, icon)
         self.clock = layout.quiet if content.clock else ""
         x, y = self.place(layout.width)
         self._apply_geometry(layout.width, x, y)
@@ -466,6 +562,27 @@ class Pill:
             self.frame_id = self.GLib.timeout_add(lp.FRAME_MS, self._frame)
         if not self.hovering and content.auto_hide_ms > 0:
             self.hide_id = self.GLib.timeout_add(content.auto_hide_ms, self._hide_timer)
+
+    def _icon(self, path: str) -> Any:
+        """What paints the picture at ``path`` (a PNG or an SVG), or None."""
+
+        if not path:
+            return None
+        if path not in self.icons:
+            self.icons[path] = None
+            with suppress(Exception):  # no loader for its kind, or no such file any more
+                from gi.repository import GdkPixbuf
+
+                size = 2 * lp.TARGET
+                picture = GdkPixbuf.Pixbuf.new_from_file_at_size(path, size, size)
+
+                def draw(cr: Any, alpha: float) -> None:
+                    cr.scale(lp.TARGET / size, lp.TARGET / size)
+                    self.Gdk.cairo_set_source_pixbuf(cr, picture, 0, 0)
+                    cr.paint_with_alpha(alpha)
+
+                self.icons[path] = draw
+        return self.icons[path]
 
     def _apply_geometry(self, width: int, x: int, y: int) -> None:
         margin = lp.MARGIN if self.composited else 0
@@ -524,6 +641,7 @@ class Pill:
         if self.animated:
             level = self.heard["level"] if now - self.heard["at"] < 0.5 else None
             view.bars = self.motion.tick(level, time.monotonic())
+        view.ring = self.ring.share(time.monotonic())
         if view.content.clock:
             text = lp.clock_text(now - self.clock_base)
             if len(text) != len(self.clock):  # 9:59 to 10:00 widens the pill
@@ -581,6 +699,15 @@ class Pill:
         self.placed.update(name=name, area=area, cx=x + width / 2, y=y)
         return x, y
 
+    def place_card(self, width: int, height: int) -> tuple[int, int]:
+        """A question's card opens where the pill would, on the monitor with the pointer."""
+
+        name, monitor, area = self._monitor_at(*self._pointer())
+        spot = load_pill_spots().get(name) if name else None
+        if spot:
+            return spot_origin(area, spot, (width, height))
+        return clamp_origin(area, lp.default_origin(width, monitor, area), (width, height))
+
     def back_to_default(self) -> None:
         self.placed.clear()
         if self.current:
@@ -588,14 +715,23 @@ class Pill:
 
     # ---- the pointer ---------------------------------------------------------------------------
 
-    def _on_control(self, event: Any) -> bool:
+    def _action_at(self, event: Any) -> str:
+        """What the button under the pointer sends, or "" (none is there)."""
+
         view = self.view
-        hit = view.layout.hit() if view else None
-        if hit is None:
-            return False
-        margin = view.margin
-        x, y = event.x - margin, event.y - margin
-        return hit[0] <= x < hit[0] + hit[2] and hit[1] <= y < hit[1] + hit[3]
+        if view is None:
+            return ""
+        x, y = event.x - view.margin, event.y - view.margin
+        layout, content = view.layout, view.content
+        for part, action in (
+            (layout.side, content.side),
+            (layout.control, content.action),
+            (layout.second, content.second),
+        ):
+            hit = layout.hit(part) if part is not None else None
+            if hit and hit[0] <= x < hit[0] + hit[2] and hit[1] <= y < hit[1] + hit[3]:
+                return action
+        return ""
 
     def _press(self, _widget: Any, event: Any) -> bool:
         if event.button != 1:
@@ -604,7 +740,7 @@ class Pill:
             # GDK sent the second press first: that gesture is this double-click, not a drag.
             self.drag.update(start=None, moved=False)
             self.pressed_action = ""
-            if not self._on_control(event):
+            if not self._action_at(event):
                 reset_pill_spots()  # double-click: back to its own place
                 self.back_to_default()
             return True
@@ -612,9 +748,7 @@ class Pill:
             return True
         x, y = self.window.get_position()
         self.drag.update(start=(event.x_root, event.y_root), origin=(x, y), moved=False)
-        view = self.view
-        on_control = view is not None and self._on_control(event)
-        self.pressed_action = view.content.action if on_control else ""
+        self.pressed_action = self._action_at(event)
         return True
 
     def _motion(self, _widget: Any, event: Any) -> bool:
@@ -634,7 +768,7 @@ class Pill:
                 self.placed.update(name=name, area=area, cx=x + width / 2, y=y)
                 self.window.move(x - margin, y - margin)
                 return True
-        hover = self._on_control(event)
+        hover = self._action_at(event)
         if self.view is not None and hover != self.view.hover:
             self.view.hover = hover
             gdk_window = self.window.get_window()
@@ -661,8 +795,8 @@ class Pill:
                 spot = pill_spot(self.placed["area"], origin, (width, lp.HEIGHT))
                 save_pill_spot(self.placed["name"], spot)
             return True
-        # Only the control that was pressed, and only if it is still the one shown.
-        if pressed and pressed == self.view.content.action and self._on_control(event):
+        # Only the button that was pressed, and only if it is still the one shown there.
+        if pressed and pressed == self._action_at(event):
             self.send(pressed)
         return True
 
@@ -676,11 +810,13 @@ class Pill:
         view = self.view
         if view is not None:
             if view.hover:
-                view.hover = False
+                view.hover = ""
                 self.window.queue_draw()
             if view.content.auto_hide_ms > 0:
                 self._cancel_hide()
-                self.hide_id = self.GLib.timeout_add(1000, self._hide_timer)
+                # A held dictation still waits for an answer; a result has been seen.
+                wait = view.content.auto_hide_ms if view.content.shape == "held" else 1000
+                self.hide_id = self.GLib.timeout_add(wait, self._hide_timer)
         return False
 
     def send(self, action: str) -> None:

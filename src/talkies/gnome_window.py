@@ -20,7 +20,7 @@ the window already open (GApplication's single instance) and exits.
 
 With ``--live-panel`` it is instead the live panel, the twin of the Mac's (macos_live_panel.py):
 a small window of its own (another GApplication, so it never takes over the Talkies window)
-with the Meeting page's compact view (app.js, page "live" with ?compact=1): the live transcript
+with the Meeting page's compact view (web/js, page "live" with ?compact=1): the live transcript
 and the meeting's chat. It stays above other windows and on every workspace where the desktop
 lets an app ask: on X11, and in GNOME's Wayland session as an Xwayland window (as the pill,
 gtk_pill.py), through the window manager's _NET_WM_STATE. A Wayland-only session (no Xwayland)
@@ -53,6 +53,7 @@ import hmac
 import http.client
 import json
 import random
+import re
 import secrets
 import shutil
 import signal
@@ -87,12 +88,14 @@ PACKAGE_FILE = "talkies-package.json"  # as package.py, which this file can't im
 SECTIONS: tuple[tuple[str, str, str], ...] = (
     ("home", "Home", "user-home-symbolic"),
     ("history", "History", "document-open-recent-symbolic"),
-    ("insights", "Insights", "talkies-insights-symbolic"),
-    ("dictionary", "Dictionary", "accessories-dictionary-symbolic"),
     ("notes", "Voice notes", "x-office-document-symbolic"),
     ("meetings", "Meetings", "system-users-symbolic"),
+    ("insights", "Insights", "talkies-insights-symbolic"),
+    ("dictionary", "Dictionary", "accessories-dictionary-symbolic"),
+    ("modes", "Modes", "preferences-other-symbolic"),
     ("shortcuts", "Shortcuts", "input-keyboard-symbolic"),
 )
+SECOND_GROUP = "insights"  # what shapes what you said begins here, after a space
 SETTINGS = ("settings", "Preferences", "preferences-system-symbolic")
 ALL_SECTIONS = (*SECTIONS, SETTINGS)
 SECTION_KEYS = tuple(key for key, _, _ in ALL_SECTIONS)
@@ -191,7 +194,7 @@ def is_dashboard(base: str, token: str | None = None, timeout: float = 3.0) -> b
 
 def page_url(base: str, page: str, token: str | None = None) -> str:
     """The address the window loads: the page without its own sidebar, in the GNOME skin,
-    with the dashboard key in the fragment (``#t=…&page=…``), which app.js keeps and takes
+    with the dashboard key in the fragment (``#t=…&page=…``), which the page keeps and takes
     out of the address."""
 
     parts = urlsplit(base)
@@ -229,6 +232,39 @@ def save_live_panel_size(width: int, height: int, path: Path | None = None) -> N
     with contextlib.suppress(OSError):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(f"{width} {height}\n", encoding="ascii")
+
+
+TEXT_SIZES = (1.0, 1.1, 1.25, 1.5, 1.75, 2.0)
+
+
+def text_size_path(env: dict[str, str] | None = None) -> Path:
+    return token_path(env).with_name("text-size")
+
+
+def load_text_size(path: Path | None = None) -> float:
+    """How big the window's text was left (Ctrl and +, − or 0), 1 as it comes."""
+
+    try:
+        size = float((path or text_size_path()).read_text())
+    except (OSError, ValueError):
+        return 1.0
+    return size if size in TEXT_SIZES else 1.0
+
+
+def save_text_size(size: float, path: Path | None = None) -> None:
+    path = path or text_size_path()
+    with contextlib.suppress(OSError):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"{size}\n", encoding="ascii")
+
+
+def next_text_size(size: float, step: int) -> float:
+    """The size a step bigger (1) or smaller (-1), or for 0 the one the window comes with."""
+
+    if not step:
+        return 1.0
+    at = TEXT_SIZES.index(size) + step
+    return TEXT_SIZES[min(max(at, 0), len(TEXT_SIZES) - 1)]
 
 
 def live_panel_backend(env: dict[str, str] | None = None) -> str | None:
@@ -572,12 +608,16 @@ class Bridge:
     # What the page may add for its own sub-pages and preferences (see receive()).
     title: str | None = None
     subtitle: str | None = None
+    aside: bool = False  # the palette or the sheet of keys is over the page
     back: bool = False
     gradient: str = "rich"
     started: bool = False
     ready: bool = False
     pending: str | None = None
     toasts: list[str] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)  # toasts that stay until they are dismissed
+    # Toasts with a button: the text, the button's, and the page's command it is for.
+    offers: list[tuple[str, str, str]] = field(default_factory=list)
     loads: int = 0
 
     def open(self, base: str | None, page: str | None) -> None:
@@ -599,7 +639,7 @@ class Bridge:
 
     def load(self) -> None:
         self.started = True
-        self.ready = False
+        self.ready = self.aside = False
         # This load shows self.page, the last page asked for: a page queued for an earlier
         # load must not be replayed over it once the new page says it's ready.
         self.pending = None
@@ -632,10 +672,20 @@ class Bridge:
             return
         self.run(f"typeof go === 'function' && go({json.dumps(key)})")
 
+    def command(self, name: str) -> None:
+        """One of the page's commands (COMMAND_KEYS). While the page is loading only a page can be
+        asked for: it opens there."""
+
+        if self.ready:
+            self.run(f"typeof talkiesCommand === 'function' && talkiesCommand({json.dumps(name)})")
+        elif name.startswith("page "):
+            self.go(name.removeprefix("page "))
+
     def receive(self, body: object) -> None:
         """A message from the page: ``{page, counts, status}``, and optionally ``title``,
         ``subtitle`` and ``back`` (a sub-page such as a transcript's detail, with Back),
-        ``gradient`` (rich, subtle or off) and ``toast`` (a line to show as an AdwToast)."""
+        ``gradient`` (rich, subtle or off) and ``toast`` (a line to show as an AdwToast, with
+        ``button`` and ``command`` for one that offers Undo)."""
 
         if not isinstance(body, dict):
             return
@@ -644,14 +694,24 @@ class Bridge:
         if body.get("reload") is True:
             self.load()
             return
+        # So does the palette's opening and closing ({aside}).
+        if "aside" in body:
+            self.aside = body.get("aside") is True
+            self.changed()
+            return
         # A toast arrives on its own ({toast}, as window.swift reads it): it says nothing about
         # the page, so its absent title and back must not reset the sub-page's heading.
         if "toast" in body:
-            toast = body.get("toast")
+            toast, tone = body.get("toast"), "ok"
+            button = command = None
             if isinstance(toast, dict):
-                toast = toast.get("text")
-            if _text(toast):
-                self.toasts.append(str(toast))
+                button, command = toast.get("button"), toast.get("command")
+                toast, tone = toast.get("text"), toast.get("tone")
+            if _text(toast) and _text(button) and command in {"undo", "redo"}:
+                self.offers.append((str(toast), str(button), str(command)))
+                self.changed()
+            elif _text(toast):
+                (self.errors if tone == "error" else self.toasts).append(str(toast))
                 self.changed()
             return
         self.ready = True
@@ -702,6 +762,24 @@ def _text(value: object) -> str | None:
 
 UNSAVED_WORK = "typeof hasUnsavedWork === 'function' && hasUnsavedWork()"
 GO_BACK = "typeof goBack === 'function' && goBack()"
+
+# The window's keys, by the names of the page's own table (web/js/commands.js), which the palette
+# and the sheet of keyboard shortcuts go by too. GTK hears a key before the page does.
+COMMAND_KEYS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+    ("find-command", "palette", ("<Control>k",)),
+    ("search", "find", ("<Control>f",)),
+    ("go-back", "back", ("<Control>bracketleft", "<Alt>Left")),
+    ("new-note", "note", ("<Control>n",)),
+    ("record-meeting", "meeting", ("<Control><Shift>m",)),
+    ("open-file", "file", ("<Control>o",)),
+    ("preferences", "page settings", ("<Control>comma",)),
+    ("shortcuts", "keys", ("<Control>question", "<Control>slash")),
+    *(
+        (f"page-{number}", f"page {key}", (f"<Control>{number}",))
+        for number, (key, _title, _icon) in enumerate(SECTIONS, start=1)
+    ),
+)
+ASIDE_OPACITY = 0.32  # the window's own parts, while the palette is over the page (app.css)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -816,11 +894,14 @@ INK = {
 }
 
 
-def window_css(dark: bool, gradient: str = "rich", grain: str | None = None) -> str:
-    """The window's stylesheet: Adwaita's structure, the spec's type, washes and field."""
+def window_css(
+    dark: bool, gradient: str = "rich", grain: str | None = None, size: float = 1.0
+) -> str:
+    """The window's stylesheet: Adwaita's structure, the spec's type, washes and field, its text
+    and icons ``size`` times as big."""
 
     k = INK[dark]
-    return f"""
+    css = f"""
 @define-color accent_bg_color #85CED1;
 @define-color accent_fg_color #0E2C2E;
 @define-color accent_color {k["acc_ink"]};
@@ -854,10 +935,11 @@ window.talkies headerbar button {{ min-width: 34px; min-height: 34px; padding: 0
 window.talkies headerbar windowcontrols button {{ min-width: 24px; min-height: 24px; }}
 
 window.talkies .sections {{ padding: 6px 8px 0 8px; background: none; }}
-window.talkies .sections.end {{ padding: 0 8px; }}
+window.talkies .sections.end {{ padding: 0 8px 8px 8px; }}
 window.talkies .sections > row {{ min-height: 36px; padding: 0 12px; margin: 0 0 2px 0;
-  border-radius: 9px; color: {k["ink1"]}; }}
-window.talkies .sections > row:hover {{ background-color: {k["hover"]}; }}
+  border-radius: 9px; color: {k["ink2"]}; }}
+window.talkies .sections > row.group {{ margin-top: 18px; }}
+window.talkies .sections > row:hover {{ background-color: {k["hover"]}; color: {k["ink1"]}; }}
 window.talkies .sections > row:selected,
 window.talkies .sections > row:selected:hover {{ background-color: {k["sel"]};
   color: {k["ink1"]}; }}
@@ -879,6 +961,11 @@ window.talkies .status.offline .dot {{ background-color: {k["error"]}; }}
 
 window.talkies toast {{ font-family: "{FONT_FAMILY}"; }}
 """
+    return re.sub(
+        r"((?:font|-gtk-icon)-size: )([\d.]+)px",
+        lambda found: f"{found[1]}{float(found[2]) * size:g}px",
+        css,
+    )
 
 
 def register_fonts(directory: Path = FONTS_DIR) -> list[str]:
@@ -1223,7 +1310,7 @@ def _application():  # noqa: C901 - the window is one piece of UI
             )
             self.styles = Adw.StyleManager.get_default()
             self.styles.connect("notify::dark", lambda *_: self.restyle())
-            self.styled: tuple[bool, str] | None = None
+            self.styled: tuple[bool, str, float] | None = None
 
             self.web = WebKit.WebView(network_session=WebKit.NetworkSession.new_ephemeral())
             clear = Gdk.RGBA()
@@ -1236,6 +1323,8 @@ def _application():  # noqa: C901 - the window is one piece of UI
             manager = self.web.get_user_content_manager()
             manager.register_script_message_handler("talkies", None)
             manager.connect("script-message-received::talkies", self.on_message)
+            manager.register_script_message_handler("talkiesSave", None)
+            manager.connect("script-message-received::talkiesSave", self.on_save)
             self.web.connect("decide-policy", self.on_policy)
             self.web.connect("load-failed", self.on_load_failed)
             self.web.connect("web-process-terminated", lambda *_: self.bridge.load())
@@ -1249,7 +1338,12 @@ def _application():  # noqa: C901 - the window is one piece of UI
                 check=self.check_dashboard,
             )
 
+            self.size = load_text_size()
+            self.web.set_zoom_level(self.size)
+
             self.toasts = Adw.ToastOverlay()
+            self.error: Adw.Toast | None = None
+            self.offered: Adw.Toast | None = None
             self.split = Adw.NavigationSplitView(
                 min_sidebar_width=250, max_sidebar_width=250, sidebar_width_fraction=0.25
             )
@@ -1259,21 +1353,43 @@ def _application():  # noqa: C901 - the window is one piece of UI
             self.toasts.set_child(self.split)
             self.set_content(self.toasts)
 
-            narrow = Adw.Breakpoint.new(Adw.BreakpointCondition.parse(COLLAPSE_BELOW))
-            narrow.add_setter(self.split, "collapsed", True)
-            self.add_breakpoint(narrow)
+            self.narrow = Adw.Breakpoint.new(Adw.BreakpointCondition.parse(COLLAPSE_BELOW))
+            self.narrow.add_setter(self.split, "collapsed", True)
+            self.add_breakpoint(self.narrow)
+            self.make_room()
 
             self.connect("close-request", self.on_close_request)
             for name, keys, handler in (
                 ("close", ["<Control>w", "<Control>q"], lambda *_: self.close()),
                 ("open-in-browser", [], lambda *_: self.open_in_browser()),
+                (
+                    "bigger-text",
+                    ["<Control>plus", "<Control>equal", "<Control>KP_Add"],
+                    lambda *_: self.resize_text(1),
+                ),
+                (
+                    "smaller-text",
+                    ["<Control>minus", "<Control>KP_Subtract"],
+                    lambda *_: self.resize_text(-1),
+                ),
+                ("text-size", ["<Control>0", "<Control>KP_0"], lambda *_: self.resize_text(0)),
             ):
                 action = Gio.SimpleAction.new(name, None)
                 action.connect("activate", handler)
                 self.add_action(action)
                 app.set_accels_for_action(f"win.{name}", keys)
+            for name, command, keys in COMMAND_KEYS:
+                action = Gio.SimpleAction.new(name, None)
+                action.connect("activate", self.on_command, command)
+                self.add_action(action)
+                app.set_accels_for_action(f"win.{name}", list(keys))
             self.restyle()
             self.refresh()
+
+        def on_command(self, _action, _parameter, command: str) -> None:
+            self.split.set_show_content(True)  # a narrow window may be showing its sidebar
+            self.web.grab_focus()  # its field takes what is typed next
+            self.bridge.command(command)
 
         # -- building
 
@@ -1282,6 +1398,13 @@ def _application():  # noqa: C901 - the window is one piece of UI
             name = Gtk.Label(label="Talkies", css_classes=["app-title"])
             header.pack_start(name)
             menu = Gio.Menu()
+            finding = Gio.Menu()
+            finding.append("Find a Command", "win.find-command")
+            finding.append("Keyboard Shortcuts", "win.shortcuts")
+            menu.append_section(None, finding)
+            menu.append("Bigger Text", "win.bigger-text")
+            menu.append("Smaller Text", "win.smaller-text")
+            menu.append("Normal Text Size", "win.text-size")
             menu.append("Open in Browser", "win.open-in-browser")
             menu.append("Close Window", "win.close")
             header.pack_end(
@@ -1300,8 +1423,8 @@ def _application():  # noqa: C901 - the window is one piece of UI
             column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
             column.append(self.main_list)
             column.append(Gtk.Box(vexpand=True))
+            column.append(self.build_status())  # above Preferences, which so stays where it is
             column.append(self.end_list)
-            column.append(self.build_status())
             view = Adw.ToolbarView(content=column)
             view.add_top_bar(header)
             return Adw.NavigationPage(title="Talkies", tag="sidebar", child=view)
@@ -1316,6 +1439,8 @@ def _application():  # noqa: C901 - the window is one piece of UI
                 count = Gtk.Label(css_classes=["count"], visible=False)
                 box.append(count)
                 row = Gtk.ListBoxRow(child=box)
+                if key == SECOND_GROUP:
+                    row.add_css_class("group")
                 row.key = key
                 listbox.append(row)
                 self.rows[key] = row
@@ -1347,6 +1472,7 @@ def _application():  # noqa: C901 - the window is one piece of UI
             self.back_button.connect("clicked", lambda *_: self.bridge.run(GO_BACK))
             header.pack_start(self.sidebar_button)
             header.pack_start(self.back_button)
+            self.header = header
             view = Adw.ToolbarView(content=self.web)
             view.add_top_bar(header)
             self.content = Adw.NavigationPage(title="Home", tag="content", child=view)
@@ -1357,6 +1483,9 @@ def _application():  # noqa: C901 - the window is one piece of UI
         def refresh(self) -> None:
             bridge = self.bridge
             title, subtitle = bridge.heading()
+            opacity = ASIDE_OPACITY if bridge.aside else 1.0
+            for part in (self.split.get_sidebar(), self.header):
+                part.set_opacity(opacity)
             self.heading.set_title(title)
             self.heading.set_subtitle(subtitle)
             self.content.set_title(title)
@@ -1376,20 +1505,69 @@ def _application():  # noqa: C901 - the window is one piece of UI
             for state in ("ready", "recording", "busy", "offline", "starting"):
                 self.status.remove_css_class(state)
             self.status.add_css_class(status.state)
+            self.status.set_visible(status.state != "ready")  # ready is nothing to say
             self.state.set_label(status.title)
             self.detail.set_label(status.detail)
             self.detail.set_visible(bool(status.detail))
             while bridge.toasts:
-                self.toasts.add_toast(Adw.Toast(title=bridge.toasts.pop(0)))
+                self.say(bridge.toasts.pop(0))
+            while bridge.offers:
+                text, button, command = bridge.offers.pop(0)
+                self.say(text, offer=(button, command))
+            while bridge.errors:
+                self.say(bridge.errors.pop(0), error=True)
             self.restyle()
+
+        def say(self, text: str, error: bool = False, offer: tuple[str, str] | None = None) -> None:
+            """A message at the foot of the window. An error, often the only word on a setting
+            that went back, stays until it is dismissed or another message takes its place.
+            ``offer``: its button (Undo) and the page's command that is for."""
+
+            if self.error:
+                self.error.dismiss()
+                self.error = None
+            if self.offered:  # what it would take back is no longer the last thing done
+                self.offered.dismiss()
+                self.offered = None
+            toast = Adw.Toast(title=text, use_markup=False)
+            if offer:
+                button, command = offer
+                toast.set_button_label(button)
+                toast.connect("button-clicked", lambda _toast: self.bridge.command(command))
+                toast.set_timeout(6)
+                self.offered = toast
+            if error:
+                toast.set_timeout(0)
+                toast.set_priority(Adw.ToastPriority.HIGH)
+                self.error = toast
+                if hasattr(self, "announce"):  # GTK 4.14: read out wherever the focus is
+                    self.announce(text, Gtk.AccessibleAnnouncementPriority.HIGH)
+            self.toasts.add_toast(toast)
+
+        def resize_text(self, step: int) -> None:
+            self.size = next_text_size(self.size, step)
+            save_text_size(self.size)
+            self.web.set_zoom_level(self.size)
+            self.make_room()
+            self.restyle()
+
+        def make_room(self) -> None:
+            """The sidebar as wide as its bigger text needs, and folded away sooner."""
+
+            wide = max(250, round(200 * self.size))
+            self.split.set_max_sidebar_width(max(wide, self.split.get_min_sidebar_width()))
+            self.split.set_min_sidebar_width(wide)
+            self.split.set_max_sidebar_width(wide)
+            below = f"max-width: {round(640 * self.size)}sp"
+            self.narrow.set_condition(Adw.BreakpointCondition.parse(below))
 
         def restyle(self) -> None:
             dark = self.styles.get_dark()
-            wanted = (dark, self.bridge.gradient)
+            wanted = (dark, self.bridge.gradient, self.size)
             if wanted == self.styled:
                 return
             self.styled = wanted
-            self.css.load_from_string(window_css(dark, self.bridge.gradient, self.grain))
+            self.css.load_from_string(window_css(dark, self.bridge.gradient, self.grain, self.size))
 
         # -- events
 
@@ -1403,7 +1581,45 @@ def _application():  # noqa: C901 - the window is one piece of UI
                 body = json.loads(value.to_json(0))
             except (TypeError, ValueError):
                 return
+            if isinstance(body, dict) and body.get("size") in (-1, 0, 1):
+                self.resize_text(int(body["size"]))  # Settings, Text size
+                return
             self.bridge.receive(body)
+
+        def on_save(self, _manager, value) -> None:
+            """A transcript or a picture (the year's) to save as a file, where the user says."""
+
+            try:
+                body = json.loads(value.to_json(0))
+                name = str(body["name"])
+                data = str(body["text"]).encode("utf-8")
+                if body.get("png"):
+                    data = base64.b64decode(str(body["png"]), validate=True)
+            except (KeyError, TypeError, ValueError):
+                return
+
+            def saved(file, result) -> None:
+                try:
+                    file.replace_contents_finish(result)
+                    self.say(f"Saved {file.get_basename()}")
+                except GLib.Error as exc:
+                    self.say(exc.message, error=True)
+
+            def chosen(dialog, result) -> None:
+                try:
+                    file = dialog.save_finish(result)
+                except GLib.Error:  # closed without choosing
+                    return
+                file.replace_contents_bytes_async(
+                    GLib.Bytes.new(data),
+                    None,
+                    False,
+                    Gio.FileCreateFlags.NONE,
+                    None,
+                    saved,
+                )
+
+            Gtk.FileDialog(initial_name=name).save(self, None, chosen)
 
         def on_policy(self, _web, decision, kind) -> bool:
             if kind not in (
@@ -1435,7 +1651,7 @@ def _application():  # noqa: C901 - the window is one piece of UI
                 try:
                     launcher.launch_finish(result)
                 except GLib.Error:
-                    self.toasts.add_toast(Adw.Toast(title="Couldn’t open the link"))
+                    self.say("Couldn’t open the link", error=True)
 
             Gtk.UriLauncher(uri=uri).launch(self, None, done)
 
@@ -1501,7 +1717,7 @@ def _application():  # noqa: C901 - the window is one piece of UI
             except Exception:
                 # No way to ask: keep the window and its typing, and let the next close ask again.
                 self.asking = False
-                self.toasts.add_toast(Adw.Toast(title="Not closed: changes aren’t saved"))
+                self.say("Not closed: changes aren’t saved", error=True)
                 raise
 
         def confirm_discard(self) -> None:
@@ -1533,7 +1749,7 @@ def _application():  # noqa: C901 - the window is one piece of UI
 
             def then(unsaved: bool) -> None:
                 if unsaved:
-                    self.toasts.add_toast(Adw.Toast(title="Not closed: changes aren’t saved"))
+                    self.say("Not closed: changes aren’t saved", error=True)
                 else:
                     self.close_now()
 

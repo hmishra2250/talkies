@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import socket
+import subprocess
 import sys
 
 import pytest
@@ -45,14 +46,24 @@ def test_lsof_gives_the_owner_of_the_listener_for_the_address() -> None:
 
 def test_a_listener_of_another_account_or_none_seen_is_not_mine(monkeypatch) -> None:
     me = os.getuid()
-    monkeypatch.setattr(port_owner, "listeners", lambda port, peer: [me])
+    monkeypatch.setattr(port_owner, "listeners", lambda port, peer, timeout: [me])
     assert port_owner.owned_by_me(1, "127.0.0.1")
-    monkeypatch.setattr(port_owner, "listeners", lambda port, peer: [me + 1])
+    monkeypatch.setattr(port_owner, "listeners", lambda port, peer, timeout: [me + 1])
     assert not port_owner.owned_by_me(1, "127.0.0.1")
-    monkeypatch.setattr(port_owner, "listeners", lambda port, peer: [me, me + 1])
+    monkeypatch.setattr(port_owner, "listeners", lambda port, peer, timeout: [me, me + 1])
     assert not port_owner.owned_by_me(1, "127.0.0.1")
-    monkeypatch.setattr(port_owner, "listeners", lambda port, peer: [])
+    monkeypatch.setattr(port_owner, "listeners", lambda port, peer, timeout: [])
     assert not port_owner.owned_by_me(1, "127.0.0.1")
+
+
+def test_a_system_too_busy_to_say_is_not_taken_for_another_account(monkeypatch) -> None:
+    def slow(command, *, timeout, **_kwargs):
+        raise subprocess.TimeoutExpired(command, timeout)
+
+    monkeypatch.setattr(port_owner, "IS_MACOS", True)
+    monkeypatch.setattr(port_owner.subprocess, "run", slow)
+    with pytest.raises(port_owner.CannotTellError):
+        port_owner.owned_by_me(11434, "127.0.0.1")
 
 
 def test_a_listener_this_process_opened_is_mine() -> None:

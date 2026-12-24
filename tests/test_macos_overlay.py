@@ -66,7 +66,7 @@ def test_every_state_is_26_tall_and_as_wide_as_drawn(controller, name: str) -> N
     assert controller.body.frame().size.height == mo.HEIGHT == 26
     assert controller.body.layer().cornerRadius() == 13
     assert controller.body.frame().size.width == width
-    assert ov.PILL_MIN_WIDTH <= width <= mo.PILL_MAX_WIDTH
+    assert ov.PILL_MIN_WIDTH <= width <= ov.PILL_MAX_WIDTH
     if drawn is not None:
         assert width == pytest.approx(drawn, abs=2)
     for view in controller.parts:
@@ -104,6 +104,88 @@ def test_hands_free_stop_has_a_28_point_hit_area(controller) -> None:
         stop.origin.x + stop.size.width / 2
     )
     assert controller.quiet.stringValue().count(":") == 1
+
+
+def test_a_dictation_that_ends_by_itself_has_a_ring_round_the_microphone(controller) -> None:
+    state = {"kind": "handsfree", "message": "Hands-free", "started_at": 100.0, "ring": True}
+    width = _render(controller, state)
+    ring, stop, mic = (
+        v.frame() for v in (controller.ring_view, controller.stop_view, controller.mic)
+    )
+    assert not controller.ring_view.isHidden() and not controller.mic.isHidden()
+    assert ring.size.width == stop.size.width  # as large, and as far from its own end
+    assert ring.origin.x == pytest.approx(width - stop.origin.x - stop.size.width)
+    assert mic.origin.x + mic.size.width / 2 == pytest.approx(ring.origin.x + ring.size.width / 2)
+
+    controller.ring.motion.take((1.0, 2.0), time.monotonic())
+    controller.ring.tick()
+    assert controller.ring.left.strokeEnd() == pytest.approx(0.5, abs=0.05)
+    _render(controller, state)  # said again, for another reason: the ring goes on
+    controller.ring.tick()
+    assert controller.ring.left.strokeEnd() < 0.6
+    _render(controller, {**state, "started_at": 200.0})  # the next dictation begins with a full one
+    controller.ring.tick()
+    assert controller.ring.left.strokeEnd() == 1.0
+
+    _render(controller, {**state, "ring": False})
+    assert controller.ring_view.isHidden() and not controller.mic.isHidden()
+
+
+def test_the_app_the_words_go_to_sits_after_the_clock(controller, tmp_path) -> None:
+    from AppKit import NSBitmapImageRep, NSCalibratedRGBColorSpace
+
+    picture = NSBitmapImageRep.alloc()
+    picture = picture.initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel_(  # noqa: E501
+        None, 80, 80, 8, 4, True, False, NSCalibratedRGBColorSpace, 0, 0
+    )
+    path = tmp_path / "app.png"
+    path.write_bytes(bytes(picture.representationUsingType_properties_(4, None)))
+    target = {"name": "Slack", "icon": str(path), "note": ""}
+    state = {"kind": "handsfree", "message": "Hands-free", "started_at": 1.0, "target": target}
+    plain = _render(controller, {**state, "target": {}})
+    assert controller.target_icon.isHidden()
+    width = _render(controller, state)
+    icon, clock, stop = (
+        view.frame() for view in (controller.target_icon, controller.quiet, controller.stop_view)
+    )
+    assert not controller.target_icon.isHidden() and width > plain
+    assert clock.origin.x + clock.size.width <= icon.origin.x + mo.TARGET_EDGE < stop.origin.x
+    assert controller.target_icon.toolTip() == "Goes to Slack"
+    assert controller.target_icon.alphaValue() == 1.0
+
+    _render(controller, {**state, "target": {**target, "note": "No text field"}})
+    assert controller.note.stringValue() == "No text field" and not controller.note.isHidden()
+    assert controller.target_icon.alphaValue() == mo.TARGET_FAINT
+    _render(controller, {**state, "target": {**target, "icon": str(tmp_path / "gone.png")}})
+    assert controller.target_icon.isHidden()  # no gap for a picture that can't be read
+
+
+def test_a_held_dictation_has_two_buttons_side_by_side(controller) -> None:
+    held = {
+        "kind": "held",
+        "message": "“Could you send me the quarterly plan…”",
+        "detail": "Couldn’t check the field",
+        "action": "paste_here",
+        "second_action": "paste_back",
+    }
+    width = _render(controller, held)
+    shown = [view for view in controller.parts if not view.isHidden()]
+    assert shown == [controller.label, controller.quiet, controller.chip, controller.second]
+    assert controller.quiet.stringValue() == "Couldn’t check the field"
+    assert width <= ov.PILL_HELD_MAX_WIDTH
+    here, back = controller.button.frame(), controller.second_button.frame()
+    assert not controller.button.isHidden() and not controller.second_button.isHidden()
+    assert here.origin.x + here.size.width <= back.origin.x
+    assert (controller.target.pending, controller.second_target.pending) == (
+        "paste_here",
+        "paste_back",
+    )
+    for button in (controller.button, controller.second_button):  # a click, not a drag's start
+        spot = button.frame()
+        middle = (spot.origin.x + spot.size.width / 2, spot.origin.y + spot.size.height / 2)
+        assert controller.root.hitTest_(middle) is button
+    _render(controller, {**held, "second_action": ""})
+    assert controller.second_button.isHidden() and controller.second_target.pending == ""
 
 
 def test_pasted_shows_the_undo_hint(controller) -> None:
@@ -202,6 +284,32 @@ def test_the_control_puts_its_action_on_the_queue(state: dict) -> None:
 
     assert actions.get_nowait() == pill_content(state).action
     assert controller.button.acceptsFirstMouse_(None)
+
+
+@pytest.mark.parametrize(
+    ("kind", "side", "name"),
+    [("handsfree", "pause", "Pause"), ("paused", "resume", "Resume")],
+)
+def test_pause_has_a_button_of_its_own_before_stop(kind, side, name) -> None:
+    actions: queue.Queue[str] = queue.Queue()
+    controller = mo.OverlayController(actions, appearance="dark", reduce_motion=True)
+    state = {"kind": kind, "message": "Meeting", "detail": "3:06", "side": side}
+    width = _render(controller, state)
+
+    pause, stop = controller.side_view.frame(), controller.stop_view.frame()
+    assert not controller.side_view.isHidden() and width <= ov.PILL_MAX_WIDTH
+    assert pause.origin.x + pause.size.width < stop.origin.x
+    assert controller.side_button.accessibilityLabel() == name
+    # Each is pressed by itself.
+    controller.side_button.performClick_(None)
+    controller.button.performClick_(None)
+    assert [actions.get_nowait(), actions.get_nowait()] == [side, "stop"]
+    middle = (mo.MARGIN + pause.origin.x + 9, mo.MARGIN + mo.HEIGHT / 2)
+    assert controller.root.hitTest_(middle) is controller.side_button
+
+    # And gone with the next state.
+    _render(controller, SPEC_STATES["pasted"][0])
+    assert controller.side_view.isHidden() and controller.side_button.isHidden()
 
 
 def test_legacy_cancel_selector_still_cancels() -> None:
@@ -359,3 +467,117 @@ def test_a_voice_note_straight_after_the_hold_key_is_not_cut_off(monkeypatch) ->
     finally:
         controller.hide()
         pump(0.3)
+
+
+def test_a_paused_dictation_lies_flat_and_offers_to_go_on_and_to_finish(controller) -> None:
+    state = {
+        **{"kind": "paused", "message": "Paused", "detail": "0:42"},
+        **{"action": "resume", "second_action": "stop"},
+    }
+    _render(controller, state)
+    heights = {bar.frame().size.height for bar in controller.bars.bars}
+    assert heights == {mo.BAR_FLAT}
+    assert not controller.bars_view.isHidden() and controller.mic.isHidden()
+    assert controller.label.stringValue() == "Paused"
+    assert controller.quiet.stringValue() == "0:42"
+    assert controller.chip_label.stringValue() == "Go on"
+    assert controller.second_label.stringValue() == "Finish"
+    assert (controller.target.pending, controller.second_target.pending) == ("resume", "stop")
+    first, second = controller.button.frame(), controller.second_button.frame()
+    assert first.origin.x + first.size.width <= second.origin.x
+    _render(controller, {**state, "key": "⌃⌘P"})  # where the keys are heard, the button says so
+    assert controller.chip_label.stringValue() == "Go on ⌃⌘P"
+    # Going on, the bars are the microphone's again.
+    _render(controller, {"kind": "handsfree", "message": "Hands-free", "started_at": time.time()})
+    assert len({bar.frame().size.height for bar in controller.bars.bars}) > 1
+
+
+def test_the_five_minute_reminder_is_never_cut(controller) -> None:
+    state = {
+        **{"kind": "paused", "message": "Still paused. Your words are safe.", "detail": "12:42"},
+        **{"action": "resume", "second_action": "stop"},
+    }
+    assert _render(controller, state) <= ov.PILL_HELD_MAX_WIDTH
+    label = controller.label
+    assert label.frame().size.width >= label.fittingSize().width - 0.5
+    assert not controller.quiet.isHidden()
+
+
+def test_an_earlier_dictation_has_a_card_that_holds_still() -> None:
+    from talkies.macos_recall import RecallCard
+    from talkies.stepback import Card
+
+    card = RecallCard(queue.Queue(), appearance="light", reduce_transparency=True)
+    long = card.render(
+        Card(text="The review moves to Thursday. " * 8, foot="Slack, 18:46 · 2 of 9")
+    )
+    assert long.width == 420
+    assert [bool(line.stringValue()) for line in card.lines] == [True, True]
+    assert card.lines[1].stringValue().endswith("…")
+    assert card.title.stringValue() == "Slack, 18:46 · 2 of 9"
+    ink = card.lines[0].textColor()
+    short = card.render(Card(text="Yes.", foot="Mail, 18:40 · 3 of 9"))
+    assert (short.width, short.height) == (long.width, long.height)
+    assert [line.stringValue() for line in card.lines] == ["Yes.", ""]
+    card.render(Card(text="Private dictation", foot="Mail, 18:40 · 4 of 9"))
+    assert card.lines[0].textColor() != ink  # it stands in for the words
+    assert not card.visible and card.chip.isHidden() and card.button.isHidden()
+
+
+def test_the_pill_a_question_and_an_earlier_dictation_take_turns(monkeypatch) -> None:
+    from talkies import macos_question, macos_recall
+
+    calls: list[str] = []
+
+    def stand_in(name: str):
+        class View:
+            def __init__(self, _queue) -> None:
+                pass
+
+            def show(self, _content) -> None:
+                calls.append(f"{name} up")
+
+            def hide(self) -> None:
+                calls.append(f"{name} away")
+
+            def _announce(self, _text) -> None:
+                pass
+
+        return View
+
+    monkeypatch.setattr(mo, "OverlayController", stand_in("pill"))
+    monkeypatch.setattr(macos_question, "QuestionCard", stand_in("question"))
+    monkeypatch.setattr(macos_recall, "RecallCard", stand_in("said"))
+    ticks: list = []
+
+    class App:
+        @staticmethod
+        def sharedApplication():  # noqa: N802
+            return App()
+
+        def setActivationPolicy_(self, _policy) -> None:  # noqa: N802
+            pass
+
+        def run(self) -> None:
+            ticks[0](None)
+
+    class Timer:
+        @staticmethod
+        def scheduledTimerWithTimeInterval_repeats_block_(_every, _again, block):  # noqa: N802
+            ticks.append(block)
+
+    monkeypatch.setattr(mo, "NSApplication", App)
+    monkeypatch.setattr(mo, "NSTimer", Timer)
+    states: queue.Queue = queue.Queue()
+    for state in (
+        {"kind": "recall", "message": "earlier", "detail": "Slack, 18:46 · 2 of 9"},
+        {"kind": "question", "message": "Which one?"},
+        {"kind": "live", "message": "Listening"},
+    ):
+        states.put(ov._normalise_state(state))
+    mo.run_overlay(states, queue.Queue())
+    assert calls == [
+        *("pill away", "said up"),
+        *("said away", "pill away", "question up"),
+        *("said away", "question away", "pill up"),
+    ]

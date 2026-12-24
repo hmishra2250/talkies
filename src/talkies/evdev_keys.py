@@ -12,11 +12,16 @@ captures a new key, which the user starts, the key pressed is named so it can be
 
 Keyboards plugged in later are picked up within a couple of seconds, and the same key held on
 two keyboards counts once.
+
+Mice are opened only when one of their side buttons is set to talk, and the kernel is asked for
+that button and nothing else of theirs. It can't be kept from the app in front, which also gets
+the click.
 """
 
 from __future__ import annotations
 
 import contextlib
+import ctypes
 import errno
 import fcntl
 import logging
@@ -46,7 +51,7 @@ INPUT_DIR = "/dev/input"
 # struct input_event on 64-bit Linux: struct timeval (two longs), __u16 type, __u16 code,
 # __s32 value.
 EVENT = struct.Struct("llHHi")
-EV_SYN, EV_KEY = 0, 1
+EV_SYN, EV_KEY, EV_REL, EV_ABS, EV_MSC = 0, 1, 2, 3, 4
 SYN_REPORT, SYN_DROPPED = 0, 3
 DROPPED = -1  # key_events' mark for "read the state again"
 KEY_BYTES = 96  # KEY_MAX (0x2ff) + 1 bits
@@ -54,6 +59,8 @@ KEY_UP, KEY_DOWN = 0, 1  # 2 is auto-repeat, which says nothing new
 X_KEYCODE_OFFSET = 8  # an X keycode is the kernel's key code plus 8, on every X server
 RESCAN_SECONDS = 2.0
 OTHER_KEY = "other"
+MOUSE_BUTTONS = range(0x110, 0x118)  # BTN_LEFT to BTN_TASK
+TALK_BUTTON_CODES = {"Mouse_Back": 0x113, "Mouse_Forward": 0x114}  # BTN_SIDE, BTN_EXTRA
 
 # Kernel key codes (linux/input-event-codes.h) with the X key names Talkies' bindings use,
 # for when no X key map is at hand (a Wayland session without Xwayland).
@@ -107,6 +114,14 @@ def builtin_keymap() -> dict[int, tuple[str, ...]]:
 def keyboard_devices(devices_text: str) -> list[str]:
     """The event devices of everything the kernel calls a keyboard (its ``kbd`` handler)."""
 
+    return _devices(devices_text, re.compile(r"kbd\Z"))
+
+
+def mouse_devices(devices_text: str) -> list[str]:
+    return _devices(devices_text, re.compile(r"mouse\d+\Z"))
+
+
+def _devices(devices_text: str, wanted: re.Pattern[str]) -> list[str]:
     paths = []
     for block in devices_text.split("\n\n"):
         for line in block.splitlines():
@@ -115,17 +130,25 @@ def keyboard_devices(devices_text: str) -> list[str]:
                 continue
             handlers = match.group(1).split()
             event = _EVENT_HANDLER_RE.search(match.group(1))
-            if "kbd" in handlers and event:
+            if event and any(wanted.match(handler) for handler in handlers):
                 paths.append(os.path.join(INPUT_DIR, f"event{event.group(1)}"))
     return paths
 
 
 def find_keyboards() -> list[str]:
+    return keyboard_devices(_read_devices())
+
+
+def find_mice() -> list[str]:
+    return mouse_devices(_read_devices())
+
+
+def _read_devices() -> str:
     try:
         with open(DEVICES, encoding="utf-8", errors="replace") as handle:
-            return keyboard_devices(handle.read())
+            return handle.read()
     except OSError:
-        return []
+        return ""
 
 
 def readable_keyboards(paths: Iterable[str] | None = None) -> list[str]:
@@ -175,6 +198,26 @@ def keys_down(fd: int) -> set[int] | None:
     }
 
 
+def hear_only(fd: int, codes: Iterable[int]) -> None:
+    """Ask the kernel (EVIOCSMASK) for these keys of a device and nothing else, so a moving
+    mouse wakes nobody. A kernel that can't (before 4.4) sends the rest, which is ignored."""
+
+    keys = bytearray(KEY_BYTES)
+    for code in codes:
+        keys[code // 8] |= 1 << code % 8
+    request = (1 << 30) | (16 << 16) | (ord("E") << 8) | 0x93  # _IOC_WRITE, EVIOCSMASK
+    for kind, bits in (
+        (EV_KEY, keys),
+        (EV_REL, b"\0" * 8),
+        (EV_ABS, b"\0" * 8),
+        (EV_MSC, b"\0" * 8),
+    ):
+        buffer = ctypes.create_string_buffer(bytes(bits), len(bits))
+        mask = struct.pack("IIQ", kind, len(bits), ctypes.addressof(buffer))
+        with contextlib.suppress(OSError):
+            fcntl.ioctl(fd, request, mask)
+
+
 class KeyTracker:
     """Merge several keyboards: a key is down while any keyboard holds it."""
 
@@ -220,7 +263,10 @@ class EvdevHotkeyListener(HotkeyListener):
         lock_key: str | None = None,
         cancel_key: str | None = None,
         note_key: str | None = None,
+        talk_button: str | None = None,
+        correct_key: str | None = None,
         keyboards=find_keyboards,
+        mice=find_mice,
         clock=time.monotonic,
     ) -> None:
         super().__init__(
@@ -231,8 +277,11 @@ class EvdevHotkeyListener(HotkeyListener):
             lock_key=lock_key,
             cancel_key=cancel_key,
             note_key=note_key,
+            talk_button=talk_button,
+            correct_key=correct_key,
         )
         self._keyboards = keyboards
+        self._mice = mice
         self._clock = clock
         self._tracker = KeyTracker()
         self._open: dict[str, int] = {}
@@ -241,6 +290,10 @@ class EvdevHotkeyListener(HotkeyListener):
 
     def readable(self) -> bool:
         return bool(readable_keyboards(self._keyboards()))
+
+    @property
+    def talk_button_reaches_apps(self) -> bool:
+        return True
 
     def _interrupt(self) -> None:
         if self._wake_w >= 0:
@@ -259,6 +312,7 @@ class EvdevHotkeyListener(HotkeyListener):
             for key in (self.machine.lock_key, self.machine.cancel_key, self.machine.note_key)
             if key
         )
+        wanted.update(self.machine.correct_keys)
         # Transforms' shortcuts: their keys and modifiers, and nothing else, are named.
         wanted.update(self.shortcuts.key_names())
         if f"keycode:{xkeycode}" in wanted:
@@ -276,6 +330,9 @@ class EvdevHotkeyListener(HotkeyListener):
         return KeyEvent(kind, names[0] if names else f"keycode:{xkeycode}", when, xkeycode)
 
     def feed(self, device: str, code: int, value: int) -> None:
+        if code in MOUSE_BUTTONS:
+            self._feed_button(device, code, value)
+            return
         with self._lock:
             named = self._named(code + X_KEYCODE_OFFSET)
         if not named and code not in self._tracker.down.get(device, ()):
@@ -287,6 +344,19 @@ class EvdevHotkeyListener(HotkeyListener):
         kind = self._tracker.feed(device, code, value)
         if kind:
             self._handle_event(self.event_for(code, kind, self._clock()))
+
+    def _feed_button(self, device: str, code: int, value: int) -> None:
+        """A mouse's button, wherever it is (some keyboards' receivers have one): the one that
+        talks, and no other."""
+
+        button = self.machine.talk_button
+        if code != TALK_BUTTON_CODES.get(button or "") and code not in self._tracker.down.get(
+            device, ()
+        ):
+            return
+        kind = self._tracker.feed(device, code, value)
+        if kind and button:
+            self._handle_event(KeyEvent(kind, button, self._clock(), None))
 
     def resync(self, device: str, held: set[int] | None) -> None:
         """After lost events: release the keys this keyboard no longer holds."""
@@ -304,10 +374,19 @@ class EvdevHotkeyListener(HotkeyListener):
                 self._selector.unregister(fd)
         os.close(fd)
         for code in self._tracker.remove(path):
+            if code in MOUSE_BUTTONS:
+                if self.machine.talk_button:
+                    self._handle_event(
+                        KeyEvent(KEY_RELEASE, self.machine.talk_button, self._clock(), None)
+                    )
+                continue
             self._handle_event(self.event_for(code, KEY_RELEASE, self._clock()))
 
     def _rescan(self) -> None:
         present = set(self._keyboards())
+        talking = TALK_BUTTON_CODES.get(self.machine.talk_button or "")
+        mice = set(self._mice()) - present if talking else set()
+        present |= mice
         for path in list(self._open):
             if path not in present:
                 self._drop(path)
@@ -319,6 +398,8 @@ class EvdevHotkeyListener(HotkeyListener):
                     LOG.debug("Could not open a keyboard: %s", exc)
                 continue
             self._open[path] = fd
+            if path in mice:
+                hear_only(fd, TALK_BUTTON_CODES.values())
             if self._selector is not None:
                 self._selector.register(fd, selectors.EVENT_READ, path)
 
@@ -336,7 +417,7 @@ class EvdevHotkeyListener(HotkeyListener):
                 if now >= next_scan:
                     self._rescan()
                     next_scan = now + RESCAN_SECONDS
-                for key, _mask in self._selector.select(timeout=self.poll_seconds):
+                for key, _mask in self._selector.select(timeout=self._until_tick()):
                     path = key.data
                     if path is None:
                         os.read(self._wake_r, 64)

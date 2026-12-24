@@ -15,7 +15,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from . import build, client, gnome_window
+from . import build, client, gnome_window, one_service, outbound, uninstall, update_flow
 from .companion import ASSISTANTS, PRESETS
 from .config import (
     ensure_user_dirs,
@@ -26,31 +26,43 @@ from .config import (
 )
 from .daemon import Daemon, socket_path
 from .dashboard import write_launch_page
+from .importers import command as import_command
 from .install import (
     HOTKEY,
     LAUNCH_AGENT_LABEL,
     NOTE_BINDING,
+    NotNow,
+    busy,
+    busy_with,
     install,
     install_tray,
     launch_agent_path,
     launchd_domain,
     mark_user_setup,
     talkies_command,
+    told_it_waits,
     user_setup_needed,
 )
+from .looking import looking
+from .macos_bundle import default_app_path, running_bundle
+from .mcp_install import CLIENTS as MCP_CLIENTS
+from .overlay import clock_text
 from .platform import IS_MACOS, python_command
 from .store import TranscriptStore
 from .writeup import DEFAULT_TEMPLATE
 
+# How long a service that has agreed to end may take: it saves what it records, and puts the
+# computer's sound and the clipboard back.
+ENDING_SECONDS = 20.0
+
 
 def _app_bundle() -> Path | None:
-    """The installed Talkies.app on macOS, if there is one."""
+    """The installed Talkies.app on macOS, if there is one: the one this is (from the disk image,
+    wherever it was dragged to), or the one a source install built in ~/Applications."""
 
     if not IS_MACOS:
         return None
-    from .macos_bundle import default_app_path
-
-    path = default_app_path()
+    path = running_bundle() or default_app_path()
     return path if (path / "Contents/MacOS").is_dir() else None
 
 
@@ -202,7 +214,7 @@ def open_dashboard(url: str, page: str | None = None) -> bool:
     """
 
     # The Talkies window reads the dashboard's key itself; a browser is given it in the
-    # address's fragment, which it never sends to a server (app.js keeps it for the tab and
+    # address's fragment, which it never sends to a server (web/js keeps it for the tab and
     # takes it out of the address). On macOS webbrowser hands the address to osascript on its
     # standard input, and the browser receives it in an Apple event: on no command line.
     if IS_MACOS:
@@ -320,6 +332,18 @@ def _listening(path: Path) -> bool | None:
     return False
 
 
+def ask_running(request: dict[str, Any]) -> dict[str, Any]:
+    """``send_request`` for a command that only reports (``only_reads``): a Talkies that isn't
+    running is said to be, and never started. Starting it listens to the keyboard and loads a
+    speech model, which nobody asks for by asking how things are."""
+
+    response = send_request(request, autostart=False)
+    if response.get("unreachable"):
+        message = "Talkies isn't running. `talkies dashboard` opens it."
+        response = {**response, "error": message, "not_running": True}
+    return response
+
+
 def print_response(response: dict[str, Any], *, quiet: bool = False) -> int:
     if quiet:
         return 0 if response.get("ok") else 1
@@ -332,19 +356,23 @@ def print_response(response: dict[str, Any], *, quiet: bool = False) -> int:
     if response.get("note_path"):
         print(f"Saved: {response['note_path']}", file=sys.stderr)
     if not response.get("ok"):
-        print(f"talkies: {response.get('error', 'unknown error')}", file=sys.stderr)
+        prefix = "" if response.get("not_running") else "talkies: "
+        print(f"{prefix}{response.get('error', 'unknown error')}", file=sys.stderr)
         return 1
     return 0
 
 
 def _mac_checks(config: Any) -> dict[str, bool]:
+    from . import mic
     from .audio import recorder_kind
 
     recorder = recorder_kind(config.audio)
+    how = {"native": "microphone helper", "pyav": "PyAV, in-process", "ffmpeg": "ffmpeg"}[recorder]
+    if recorder == "native" and mic.available() is None:
+        # Still a way to record, though one that can lose sound: no developer tools, or an old Mac.
+        how = "PyAV, in-process; no microphone helper"
     checks = {
-        # Without an ffmpeg binary (the packaged app) PyAV records in-process.
-        f"recording ({'PyAV, in-process' if recorder == 'pyav' else 'ffmpeg'})": recorder == "pyav"
-        or bool(shutil.which("ffmpeg")),
+        f"recording ({how})": recorder != "ffmpeg" or bool(shutil.which("ffmpeg")),
         "pbcopy": bool(shutil.which("pbcopy")),
         "osascript": bool(shutil.which("osascript")),
     }
@@ -481,8 +509,8 @@ def _doctor_report(config: Any, checks: dict[str, bool]) -> int:
             subject = "Talkies" if _app_bundle() else os.path.realpath(sys.executable)
             print(
                 f"  Allow {subject} under System Settings → "
-                "Privacy & Security → Accessibility and Input Monitoring, then run "
-                "`talkies restart`."
+                "Privacy & Security → Accessibility and Input Monitoring. It takes effect "
+                "within a few seconds."
             )
     return 0 if all(checks.values()) else 1
 
@@ -613,6 +641,17 @@ def _clock(seconds: float) -> str:
     )
 
 
+def _fetch_model(model: str) -> int:
+    """``_download_model``, saying so when "Never send anything" (or an unwritable record of
+    what left this computer) stops it."""
+
+    try:
+        return _download_model(model)
+    except outbound.Blocked as exc:
+        print(f"talkies: {exc}", file=sys.stderr)
+        return 1
+
+
 def _download_model(model: str) -> int:
     """Download a model for offline use. "auto" fetches the default for the configured
     language (Parakeet v3 where it runs) and the Whisper model that stands in for it if
@@ -716,8 +755,9 @@ def _download_nemotron() -> None:
 # A packaged install (the .deb) sets itself up for each user the first time it runs: the
 # speech models, the background service and the keyboard shortcuts. Not before these: the
 # service itself and the top-bar icon (a service too), the setup and downloads, an assistant's
-# MCP pipe (stdout is its protocol), checks, and the macOS app.
+# MCP pipe (stdout is its protocol), a coding agent's hook, checks, and the macOS app.
 NO_SETUP = {
+    "agent-waiting",
     "daemon",
     "install",
     "setup",
@@ -727,9 +767,47 @@ NO_SETUP = {
     "app",
     "build-app",
     "tray",
+    "update",
+    "uninstall",
 }
-MODELS_SIZE = "about 1.6 GB"  # Parakeet (int8), Whisper small.en, the voice models, Nemotron
 NEMOTRON_SIZE = "about 400 MB"
+VOICES_BYTES = 430_000_000  # that and the voice models
+
+
+def _models_size() -> str:
+    """What ``setup`` downloads: the speech model, the Whisper that stands in for it, the voice
+    models and Nemotron. More where the GPU has room for a larger Whisper (transcriber.py)."""
+
+    from . import speech_model
+    from .transcriber import whisper_stand_in
+
+    config = load_config().transcription
+    names = {speech_model.wanted(config), whisper_stand_in(config)}
+    size = sum(speech_model.approximate_size(name) or 0 for name in names) + VOICES_BYTES
+    return f"about {size / 1e9:.1f} GB"
+
+
+def only_reads(args: argparse.Namespace) -> bool:
+    """Whether a command only reports. Such a command never starts Talkies (``ask_running``).
+    It skips ``_first_run`` too: setting Talkies up for this user starts it, and restarting it
+    after an upgrade would end a recording."""
+
+    command, action = args.command, getattr(args, "action", None)
+    return (
+        command in {"status", "history"}
+        or (command == "folders" and action in {None, "list"})
+        or (command == "templates" and action in {None, "list", "show"})
+        or (command == "mode" and not (args.clear or args.default or " ".join(args.name).strip()))
+        or (command == "transform" and not " ".join(args.name).strip())
+        or (command == "speakers" and not (args.name or args.again or args.forget is not None))
+        or (command == "chat" and args.show)
+        or (command == "context" and args.print)
+        or (command == "calendar" and not args.allow)
+        or (command == "import" and not (args.apply or args.undo))
+        or (command == "export-dictionary" and args.output is None)
+        or (command == "update" and args.check)
+        or (command == "uninstall" and args.dry_run)
+    )
 
 
 def _terminal(command: list[str]) -> list[str] | None:
@@ -741,6 +819,37 @@ def _terminal(command: list[str]) -> list[str] | None:
         if executable:
             return [executable, flag, *command]
     return None
+
+
+def _update_waits() -> None:
+    """Say that the version just installed starts later. Opened from the app grid or by a
+    shortcut, there is no terminal to read it in: a notification too, once for each version."""
+
+    print(
+        "Talkies was updated. The new version starts once nothing is being recorded, "
+        "transcribed or written up.",
+        file=sys.stderr,
+    )
+    if not sys.stderr.isatty() and not told_it_waits():
+        from .daemon import notify
+
+        notify(
+            "Talkies was updated",
+            "Talkies is busy now. Open it again when nothing is being recorded, transcribed or "
+            "written up, and the new version starts.",
+        )
+
+
+def _upgraded() -> None:
+    """After the service has restarted on the version just installed: the top-bar icon too, and a
+    note that it is done. A failure is said, and never keeps the command from what it is for."""
+
+    try:
+        # The icon came after the first packages: set it up for users who set up an earlier one.
+        install_tray()
+        mark_user_setup()
+    except (OSError, subprocess.SubprocessError) as exc:
+        print(f"talkies: couldn't finish the update: {exc}", file=sys.stderr)
 
 
 def _first_run(command: str | None) -> int | None:
@@ -755,17 +864,22 @@ def _first_run(command: str | None) -> int | None:
     if needed is None:
         return None
     if needed == "upgraded":
-        # The service still runs the version before the upgrade until it restarts.
+        if command == "restart":  # which does this itself, or says why not
+            return None
+        # The service still runs the version before the upgrade until it restarts. Not while that
+        # would cut a recording off, or lose what is being made of one: the Mac's installer asks
+        # the same (busy). It stays to be done, by the next command that finds Talkies idle, and
+        # the window says that it waits (update_flow.Updates.waiting).
+        if busy():
+            _update_waits()
+            return None
         subprocess.run(
             ["systemctl", "--user", "try-restart", "talkies.service"],
             check=False,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
-        # The top-bar icon came after the first packages: set it up for users who set up an
-        # earlier one, and restart it on this version.
-        install_tray()
-        mark_user_setup()
+        _upgraded()
         return None
     if sys.stdin.isatty() and sys.stdout.isatty():
         status = setup()
@@ -785,7 +899,7 @@ def _first_run(command: str | None) -> int | None:
 
     notify(
         "Setting up Talkies",
-        f"Downloading the speech models ({MODELS_SIZE}). Talkies opens when they are ready.",
+        f"Downloading the speech models ({_models_size()}). Talkies opens when they are ready.",
     )
     ensure_user_dirs()
     with (runtime_dir() / "setup.log").open("ab") as log:
@@ -819,17 +933,18 @@ def setup(*, open_window: bool = False, hotkey: str = HOTKEY, models: bool = Tru
     print("Setting up Talkies for you. This happens once.\n")
     downloaded = 0
     if models:
-        print(f"1. The speech models ({MODELS_SIZE}). They stay on this computer.")
+        print(f"1. The speech models ({_models_size()}). They stay on this computer.")
         try:
-            downloaded = _download_model("auto")
+            downloaded = _fetch_model("auto")
         except Exception as exc:  # the network, the disk, the model hub: say so and go on
             print(f"   Couldn't download them: {exc}")
             downloaded = 1
         print("\n2. Talkies' background service and keyboard shortcuts.")
     else:
         print("Talkies' background service and keyboard shortcuts.")
+    waits: list[bool] = []
     try:
-        service_path, hotkey_command = install(hotkey)
+        service_path, hotkey_command = install(hotkey, when_busy=lambda: waits.append(True))
     except (OSError, subprocess.SubprocessError, ValueError) as exc:
         print(f"   Couldn't set them up: {exc}")
         service_path = None
@@ -839,7 +954,9 @@ def setup(*, open_window: bool = False, hotkey: str = HOTKEY, models: bool = Tru
             print(f"   Dictation: {hotkey} (press, speak, press again)")
             print(f"   Voice note: {NOTE_BINDING} (again to save)")
     if downloaded == 0 and service_path:
-        mark_user_setup()
+        mark_user_setup(restarted=not waits)
+        if waits:
+            _update_waits()
         if models:
             print("\nTalkies is ready. Press Ctrl+Super+Space, speak, then press it again.")
         else:
@@ -917,6 +1034,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="toggle Command Mode: say what to do with the selected text (needs a local model)",
     )
     subparsers.add_parser("meeting", help="toggle a microphone + speaker meeting recording")
+    mode = subparsers.add_parser(
+        "mode",
+        help="list the modes, or pick one for the next dictation, such as Exact",
+    )
+    mode.add_argument("name", nargs="*", help="the mode's name (see Modes in the window)")
+    which = mode.add_mutually_exclusive_group()
+    which.add_argument("--clear", action="store_true", help="take back the mode picked")
+    which.add_argument("--default", action="store_true", help="make it the default from now on")
     transform = subparsers.add_parser(
         "transform",
         help='rewrite the selected text with a saved transform, such as "Fix grammar"; '
@@ -928,6 +1053,20 @@ def build_parser() -> argparse.ArgumentParser:
         "--mode", choices=["dictation", "note", "meeting", "command"], default="dictation"
     )
     subparsers.add_parser("stop", help="stop, transcribe, and deliver the active recording")
+    subparsers.add_parser(
+        "pause",
+        help="pause the meeting, voice note or hands-free dictation being recorded: nothing is "
+        "captured",
+    )
+    subparsers.add_parser("resume", help="go on recording what was paused")
+    cue = subparsers.add_parser(
+        "cue", help="hands-free in a mode with cue words: go to the next one, or back one"
+    )
+    cue.add_argument("way", nargs="?", choices=["next", "back"], default="next")
+    subparsers.add_parser(
+        "read",
+        help="read the selected text aloud, or the last dictation; again stops it",
+    )
     context = subparsers.add_parser(
         "context",
         help="the meeting so far, for an AI assistant: paste, copy or print it",
@@ -988,7 +1127,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     calendar = subparsers.add_parser(
         "calendar",
-        help="whether Talkies can read your calendar (Settings > Calendar), and the next meeting",
+        help="whether Talkies can read your calendar (Settings, Connections), and the next meeting",
     )
     calendar.add_argument(
         "--next", action="store_true", help="the next meeting in the hour, with its brief"
@@ -1179,9 +1318,50 @@ def build_parser() -> argparse.ArgumentParser:
         help="also copy your past Wispr dictations into Talkies' History and Insights",
     )
     wispr.add_argument("--dry-run", action="store_true", help="show what would change")
+    import_command.add_parsers(subparsers)
     subparsers.add_parser("doctor", help="check local dependencies")
-    subparsers.add_parser("mcp", help="serve Talkies to an AI assistant over MCP (stdio)")
-    subparsers.add_parser("restart", help="restart the background daemon")
+    mcp = subparsers.add_parser(
+        "mcp",
+        help="let AI assistants read Talkies (MCP); `talkies mcp install claude-code` connects one",
+        description="On its own, serves Talkies to an AI assistant over MCP (stdio): the "
+        "assistant starts it. `install` connects an assistant on this computer.",
+    )
+    mcp_do = mcp.add_subparsers(dest="mcp_command", metavar="install")
+    connect = mcp_do.add_parser(
+        "install",
+        help="connect Claude Code, Claude Desktop, Codex or Cursor to Talkies",
+        description="Adds Talkies to the assistant's own list of MCP servers. It shows the exact "
+        "change and asks before making it, and keeps a copy of the file beside it. Nothing else "
+        "in the file is touched.",
+    )
+    connect.add_argument("client", choices=list(MCP_CLIENTS), help="which assistant")
+    connect_how = connect.add_mutually_exclusive_group()
+    connect_how.add_argument(
+        "--print", action="store_true", help="show what to add, and change nothing"
+    )
+    connect_how.add_argument("--remove", action="store_true", help="disconnect it again")
+    connect.add_argument(
+        "--yes", action="store_true", help="make the change without asking (it is still shown)"
+    )
+    subparsers.add_parser(
+        "next-agent", help="go to the coding agent that has waited longest for you, or the next one"
+    )
+    waiting = subparsers.add_parser(
+        "agent-waiting",
+        help="for a coding agent's hook: notify that it needs you (see docs/agent-loop.md)",
+        description="Shows a notification saying which coding agent is waiting for you, and in "
+        "which folder. Claude Code, Codex or Cursor runs it, once you add it as a hook.",
+    )
+    waiting.add_argument("event", nargs="?", help="the hook's JSON (default: read from stdin)")
+    restart = subparsers.add_parser("restart", help="restart the background daemon")
+    if not IS_MACOS:  # there, quitting the app does it
+        restart.add_argument(
+            "--force",
+            action="store_true",
+            help="even while Talkies is busy: a recording ends there, its audio kept",
+        )
+    update_flow.add_parser(subparsers)
+    uninstall.add_parser(subparsers)
     subparsers.add_parser("daemon", help=argparse.SUPPRESS)
     subparsers.add_parser("tray", help="show Talkies' icon and menu in the top bar (Linux)")
     app = subparsers.add_parser("app", help="run the Talkies menu bar app (macOS)")
@@ -1210,27 +1390,80 @@ def parse_env(pairs: list[str]) -> dict[str, str]:
     return environment
 
 
+def _restart_linux(*, force: bool = False) -> int:
+    if not force and (why := busy_with()):
+        print(
+            f"talkies: {why}. It was not restarted. Try again when it is done, or run "
+            "`talkies restart --force` to restart it all the same.",
+            file=sys.stderr,
+        )
+        return 1
+    command = ["systemctl", "--user", "restart", "talkies.service"]
+    status = subprocess.run(command, check=False).returncode
+    if status == 0 and user_setup_needed() == "upgraded":  # done with this: see _first_run
+        _upgraded()
+    return status
+
+
 def _restart_macos() -> int:
     bundle = _app_bundle()
+    again = "or quit Talkies from its menu and open it again."
+    if launch_agent_path().exists():
+        # The agent from before the app is what runs, and has no menu: installing takes it out,
+        # and one that was refused because it is busy has built the app all the same.
+        again = (
+            f"or run `launchctl kickstart -k {launchd_domain()}/{LAUNCH_AGENT_LABEL}` to restart "
+            "it all the same. That cuts off a recording under way, whose sound comes back at the "
+            "next start (what else it is working on may be lost)."
+        )
+    if not _end_service(again):
+        return 1
     if bundle is None:
         if launch_agent_path().exists():
             command = ["launchctl", "kickstart", "-k", f"{launchd_domain()}/{LAUNCH_AGENT_LABEL}"]
             return subprocess.run(command, check=False).returncode
-        send_request({"command": "shutdown"}, autostart=False, timeout=30)
-        _wait_for_socket(present=False)
         _start_daemon()
     else:
         from .macos_app import app_running
 
         # The app supervises the daemon: a daemon that exits is started again within seconds.
-        send_request({"command": "shutdown"}, autostart=False, timeout=30)
-        _wait_for_socket(present=False)
         if not app_running():
             _open_app(bundle)
     if not _wait_for_socket(present=True, seconds=20):
         print("talkies: the daemon did not come back; see `talkies doctor`", file=sys.stderr)
         return 1
     return print_response(send_request({"command": "status"}, autostart=False, timeout=10))
+
+
+def _end_service(again: str) -> bool:
+    """Ask the service to end, for a restart, and wait until it has. When it is busy, doesn't
+    answer or takes long, says so, and ``again`` as the way to do it all the same: nothing is
+    started beside it, and False."""
+
+    not_now = f"It was not restarted. Try again when it is done, {again}"
+    if why := busy_with():
+        print(f"talkies: {why}. {not_now}", file=sys.stderr)
+        return False
+    answer = send_request({"command": "shutdown"}, autostart=False, timeout=30)
+    if answer.get("unreachable"):  # none was running, or one that crashed and left its socket
+        _wait_for_socket(present=False)
+        return True
+    if answer.get("ok"):
+        if _wait_for_socket(present=False, seconds=ENDING_SECONDS):
+            return True
+        why = "Talkies is still ending"
+    else:
+        why = str(answer.get("error") or "Talkies did not say whether it would end")
+    if answer.get("ok") or answer.get("timeout"):
+        # It may still have the request, and end once it is free.
+        advice = (
+            "It has not restarted, but may still end in a moment. See how it is with `talkies "
+            f"status`, {again}"
+        )
+    else:
+        advice = not_now
+    print(f"talkies: {why.rstrip('.')}. {advice}", file=sys.stderr)
+    return False
 
 
 def _wait_for_socket(*, present: bool, seconds: float = 5) -> bool:
@@ -1256,7 +1489,15 @@ def _show_app_window() -> bool:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    stop = _first_run(args.command)
+    outbound.guard()  # nothing connects off this computer unrecorded, from here on
+    ending = args.command in {"stop", "cancel"}  # with nothing running, there is nothing to end
+    pausing = args.command in {
+        "pause",
+        "resume",
+        "cue",
+        "next-agent",
+    }  # nor to pause, nor anyone waiting
+    stop = None if ending or pausing or only_reads(args) else _first_run(args.command)
     if stop is not None:
         return stop
     if args.command == "setup":
@@ -1271,10 +1512,30 @@ def main(argv: list[str] | None = None) -> int:
             level=logging.INFO,
             format="%(asctime)s %(levelname)s %(name)s: %(message)s",
         )
+        other = one_service.claim(
+            lambda: _listening(socket_path()),
+            lambda: bool(client.request({"command": "status"}, timeout=2).get("ok")),
+        )
+        if other is one_service.Other.RUNNING:
+            # Not a failure: systemd and launchd would start it again, and again.
+            print("Talkies is already running.", file=sys.stderr)
+            return 0
+        if other is one_service.Other.SILENT:
+            # A failure, so that they do: the user would be left without a Talkies.
+            print("Another Talkies hasn’t shut down yet. Try again in a minute.", file=sys.stderr)
+            return 1
         Daemon().serve()
         return 0
     if args.command == "install":
-        service_path, command = install(args.hotkey)
+        if IS_MACOS and (bundle := running_bundle()):
+            # Building a second Talkies.app around this one's Python would leave two of them.
+            print(f"talkies: {bundle} is the whole of Talkies; open it to use it", file=sys.stderr)
+            return 2
+        try:
+            service_path, command = install(args.hotkey)
+        except NotNow as exc:
+            print(f"talkies: {exc}", file=sys.stderr)
+            return 1
         if IS_MACOS:
             print(f"Installed Talkies.app: {service_path}")
             print("Talkies is in the menu bar and opens when you log in.")
@@ -1320,12 +1581,15 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "restart":
         if IS_MACOS:
             return _restart_macos()
-        command = ["systemctl", "--user", "restart", "talkies.service"]
-        return subprocess.run(command, check=False).returncode
+        return _restart_linux(force=args.force)
     if args.command == "doctor":
         return doctor()
+    if args.command == "update":
+        return update_flow.command(args)
+    if args.command == "uninstall":
+        return uninstall.command(args)
     if args.command == "download-model":
-        return _download_model(args.model or load_config().transcription.model)
+        return _fetch_model(args.model or load_config().transcription.model)
     if args.command == "dashboard":
         if IS_MACOS and args.live_panel and not args.no_open:
             # The menu bar app holds the panel (macos_live_panel.py): ask it, as ⌃⌘L does.
@@ -1383,11 +1647,25 @@ def main(argv: list[str] | None = None) -> int:
             print(benchmark_to_json(report), end="")
         return 0 if all(item["status"] == "ok" for item in report["models"]) else 1
     if args.command == "mcp":
+        if args.mcp_command == "install":
+            from . import mcp_install
+
+            return mcp_install.run(
+                args.client, printing=args.print, removing=args.remove, yes=args.yes
+            )
         from .mcp import serve
 
         return serve()
+    if args.command == "agent-waiting":
+        from . import agent_waiting
+
+        return agent_waiting.run(args.event)
     if args.command == "import-wispr":
         return import_wispr(args)
+    if args.command in {"import", "export-dictionary"}:
+        return import_command.run(
+            args, ask=send_request, load_config=load_config, open_store=TranscriptStore
+        )
     if args.command == "export-benchmark":
         pairs = TranscriptStore().corrected_pairs()
         args.output.parent.mkdir(parents=True, exist_ok=True)
@@ -1402,6 +1680,17 @@ def main(argv: list[str] | None = None) -> int:
         return _shadow(args)
     if args.command == "templates":
         return _templates(args)
+    if args.command == "status":
+        response = ask_running({"command": "status"})
+        if response.get("not_running"):
+            print(response["error"])  # on stdout: it is the answer
+            return 1
+        return print_response(response)
+    if ending:
+        response = ask_running({"command": args.command})
+        if response.get("not_running"):
+            response["error"] = f"Talkies isn't running, so there is nothing to {args.command}."
+        return print_response(response)
     request: dict[str, Any]
     if args.command in {None, "toggle"}:
         request = {"command": "toggle", "mode": "dictation"}
@@ -1409,12 +1698,20 @@ def main(argv: list[str] | None = None) -> int:
         request = {"command": "toggle", "mode": args.command}
     elif args.command == "start":
         request = {"command": "start", "mode": args.mode}
+    elif args.command in {"pause", "resume"}:
+        return _pause(args.command)
+    elif args.command == "read":
+        request = {"command": "read_toggle"}
+    elif args.command == "cue":
+        return print_response(ask_running({"command": f"cue_{args.way}"}))
+    elif args.command == "next-agent":
+        return print_response(ask_running({"command": "next_agent"}))
     elif args.command == "undo":
         request = {"command": "undo", "transcript_id": args.transcript_id}
     elif args.command == "context":
         options = {"minutes": args.minutes, "preset": args.preset}
         if args.print:
-            response = send_request({"command": "meeting_context", **options})
+            response = ask_running({"command": "meeting_context", **options})
             if response.get("ok"):
                 print(response["text"], end="")
                 return 0
@@ -1425,6 +1722,8 @@ def main(argv: list[str] | None = None) -> int:
         return _speakers(args)
     elif args.command == "chat":
         return _chat(args)
+    elif args.command == "mode":
+        return _mode(" ".join(args.name), clear=args.clear, default=args.default)
     elif args.command == "transform":
         return _transform(" ".join(args.name))
     elif args.command == "calendar":
@@ -1484,6 +1783,23 @@ def main(argv: list[str] | None = None) -> int:
     return print_response(response, quiet=False)
 
 
+def _pause(command: str) -> int:
+    """`talkies pause` and `talkies resume`. Neither starts Talkies: there would be nothing
+    to pause."""
+
+    response = ask_running({"command": command})
+    if response.get("not_running"):
+        response["error"] = f"Talkies isn't running, so there is nothing to {command}."
+    if not response.get("ok"):
+        return print_response(response, quiet=False)
+    recorded = clock_text(float(response.get("recorded") or 0.0))
+    if response.get("paused"):
+        print(f"Paused at {recorded}. Nothing is captured until `talkies resume`.")
+    else:
+        print(f"Recording again, from {recorded}.")
+    return 0
+
+
 def _print_chat(thread: dict[str, Any] | None) -> None:
     for message in (thread or {}).get("messages") or []:
         if message["role"] == "you":
@@ -1502,7 +1818,10 @@ def _chat(args: argparse.Namespace) -> int:
         return 2
     which: dict[str, Any] = {"transcript_id": args.meeting} if args.meeting is not None else {}
     if args.show or args.clear:
-        response = send_request({"command": "chat_clear" if args.clear else "chat_thread", **which})
+        if args.clear:
+            response = send_request({"command": "chat_clear", **which})
+        else:
+            response = ask_running({"command": "chat_thread", **which})
         if not response.get("ok"):
             return print_response(response, quiet=False)
         if args.clear:
@@ -1552,6 +1871,51 @@ def _chat(args: argparse.Namespace) -> int:
     return 0
 
 
+def _mode(name: str, *, clear: bool = False, default: bool = False) -> int:
+    """`talkies mode NAME` picks a mode for the next dictation; `talkies mode` lists them."""
+
+    name = name.strip()
+    if default and not name:
+        print("Name the mode to make the default: talkies mode Exact --default", file=sys.stderr)
+        return 2
+    if clear and name:
+        print("--clear takes no name: talkies mode --clear", file=sys.stderr)
+        return 2
+    if name or clear:
+        request = (
+            {"command": "set_option", "key": "default_mode", "value": name}
+            if default
+            else {"command": "pick_mode", "name": name}
+        )
+        response = send_request(request)
+        if not response.get("ok"):
+            return print_response(response, quiet=False)
+        if default:
+            print(f"{response.get('value') or name} is the default from now on.")
+        elif clear:
+            print("No mode picked: the app in front, or the default, chooses.")
+        else:
+            print(f"{response.get('next') or name} for your next dictation.")
+        return 0
+    response = ask_running({"command": "modes"})
+    if not response.get("ok"):
+        return print_response(response, quiet=False)
+    for entry in response.get("modes") or []:
+        marks = [
+            "default" if entry["name"] == response.get("default") else "",
+            "next dictation" if entry["name"] == response.get("next") else "",
+            *(f"{kind} apps" for kind in entry.get("kinds") or []),
+            *(entry.get("apps") or []),
+            entry.get("key") or "",
+        ]
+        said = ", ".join(mark for mark in marks if mark)
+        print(f"  {entry['name']}" + (f"  ({said})" if said else ""))
+        if entry.get("trouble"):
+            print(f"      {entry['trouble']}")
+    print(response.get("order") or "")
+    return 0
+
+
 def _transform(name: str) -> int:
     """`talkies transform NAME` rewrites the selection; `talkies transform` lists them."""
 
@@ -1566,12 +1930,12 @@ def _transform(name: str) -> int:
             "when the model answers. talkies cancel stops it."
         )
         return 0
-    response = send_request({"command": "status"})
+    response = ask_running({"command": "status"})
     if not response.get("ok"):
         return print_response(response, quiet=False)
     transforms = response.get("transforms") or []
     if not transforms:
-        print("No transforms yet: add one in Settings, Transforms.")
+        print("No transforms yet: add one in Settings, Rewriting.")
     for entry in transforms:
         key = f"  ({entry['key']})" if entry.get("key") else ""
         print(f"  {entry['name']}{key}")
@@ -1599,7 +1963,7 @@ def _speakers(args: argparse.Namespace) -> int:
             print(f"Forgot {args.forget.strip()}'s voice; meetings keep the name.")
         return _people(response)
     if args.people:
-        return _people(send_request({"command": "people"}))
+        return _people(ask_running({"command": "people"}))
     meeting = {"transcript_id": args.transcript_id} if args.transcript_id else {}
     if args.again:
         response = send_request({"command": "separate_voices", **meeting})
@@ -1622,7 +1986,7 @@ def _speakers(args: argparse.Namespace) -> int:
         if not response.get("ok"):
             return print_response(response, quiet=False)
     if not args.name:
-        response = send_request({"command": "voices", **meeting})
+        response = ask_running({"command": "voices", **meeting})
     if not response.get("ok"):
         return print_response(response, quiet=False)
     status = response.get("status")
@@ -1665,11 +2029,17 @@ def _history(args: argparse.Namespace) -> int:
                 print(f"talkies: no folder called {args.folder!r}", file=sys.stderr)
                 return 2
             folder = int(found["id"])
-    rows = store.search(
-        limit=max(1, min(args.limit, 100)),
-        query=args.search or "",
-        mode=args.mode or "",
-        folder=folder,
+    looked = looking(args.search) if (args.search or "").strip() else None
+    rows = (
+        store.search(
+            limit=max(1, min(args.limit, 100)),
+            looked=looked,
+            mode=args.mode or "",
+            folder=folder,
+            about=True,
+        )
+        if looked is None or looked
+        else []
     )
     for item in rows:
         preview = str(item["text"]).replace("\n", " ")[:100]
@@ -1818,7 +2188,7 @@ def _calendar(args: argparse.Namespace) -> int:
             return 0
         return print_response(response, quiet=False)
     if args.next:
-        response = send_request({"command": "calendar_next"})
+        response = ask_running({"command": "calendar_next"})
         if not response.get("ok"):
             return print_response(response, quiet=False)
         upcoming = response.get("next")
@@ -1839,7 +2209,7 @@ def _calendar(args: argparse.Namespace) -> int:
             for meeting in brief.get("meetings") or []:
                 print(f"  Meeting {meeting['id']}: {meeting['title']} ({meeting['why']})")
         return 0
-    response = send_request({"command": "calendar_status"})
+    response = ask_running({"command": "calendar_status"})
     if not response.get("ok"):
         return print_response(response, quiet=False)
     source = (
@@ -1849,7 +2219,7 @@ def _calendar(args: argparse.Namespace) -> int:
     )
     state = response.get("state")
     if state == "off":
-        print("Calendar: off. Turn on Settings > Calendar > Names meetings from your calendar.")
+        print("Calendar: off. Turn on Settings > Connections > Names meetings from your calendar.")
     elif state == "ok":
         upcoming = response.get("next")
         then = ""

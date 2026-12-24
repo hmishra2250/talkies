@@ -1,0 +1,245 @@
+"use strict";
+
+/* ---------- data ---------- */
+
+async function loadHealth() {
+  try {
+    const response = await getJson("/api/health");
+    // "busy" is also true for the moment the service answers another request of this page: it is
+    // a recording being written after one was made, or when it still is at the next look.
+    const before = S.service;
+    S.service = response.service || {};
+    S.transcribing = Boolean(S.service.busy && (before?.busy || before?.state === "recording"));
+    S.offline = false;
+    // Talkies was updated while this window stayed open: load the new page, unless the user
+    // is typing (they'll get it on the next check after they stop).
+    if (response.build) {
+      if (!S.build) S.build = response.build;
+      else if (response.build !== S.build && !hasUnsavedWork() && !document.activeElement?.matches?.("input, textarea, select")) {
+        window.location.reload();
+        return;
+      }
+    }
+  } catch {
+    S.offline = true;
+  }
+  renderStatus();
+  const writing = S.service?.writing_up || [];
+  const finished = S.writing.filter((id) => !writing.includes(id));
+  const started = writing.some((id) => !S.writing.includes(id));
+  S.writing = writing;
+  if (finished.length || started) refreshWritten(finished).then(() => rewrittenNotes(finished));
+  // Whether the recording that is being saved now was a note, for the Voice notes page.
+  if (S.service?.state === "recording") S.noteRecording = S.service.mode === "note";
+  else if (!S.service?.busy) S.noteRecording = false;
+  const learnedRevision = S.service?.learned_revision ?? S.service?.learned ?? 0;
+  if (learnedRevision !== S.appLearnedRevision && !S.appLearnedLoading) loadAppLearned(learnedRevision);
+  const projectsRevision = S.service?.projects_revision;
+  if (projectsRevision !== undefined && projectsRevision !== S.projectsRevision && !S.projectsLoading) loadProjects(projectsRevision);
+  const misspelledRevision = S.service?.misspelled_revision;
+  if (["dictionary", "insights"].includes(S.page) && misspelledRevision !== undefined && misspelledRevision !== S.misspelled?.revision) loadMisspelled();
+  noteUpdate(S.service?.update);
+  const download = S.service?.model_download;
+  const sig = JSON.stringify([
+    S.offline, S.service?.state, S.service?.mode, S.service?.paused, S.service?.busy, S.service?.permissions, S.service?.screen_recording,
+    S.service?.model_ready, S.service?.model_upgrade, download?.state, download?.done, download?.error, S.service?.meaning,
+  ]);
+  if (sig !== S.serviceSig) {
+    S.serviceSig = sig;
+    if (S.page === "home" || S.page === "settings" || S.page === "notes") updatePage();
+    // A download finished, or a recording ended and the choice made during it now applies.
+    if (S.page === "settings" && S.speech) loadSpeech();
+  }
+}
+
+// Work that lives only in this page and a reload would lose: a transcript being corrected,
+// notes not yet saved, or a form filled in and not yet added (a snippet's expansion with the
+// focus already on its button). Also asked by the native window before it quits.
+function hasUnsavedWork() {
+  if (S.editing || S.drafts.size || notesDraft || S.addingFiles) return true;
+  if ([...S.lineDrafts.values()].some(lineChanged) || mineWaits()) return true;
+  if (S.xform.text.trim() && S.xform.text.trim() !== savedInstruction(S.xform.app)) return true;
+  if (S.tx.text.trim() && S.tx.text.trim() !== savedTransform(S.tx.editing)?.instruction) return true;
+  if (S.tpl.open && (S.tpl.name.trim() || S.tpl.instructions.trim() || S.tpl.sections.trim())) return true;
+  if (S.tpl.editing) return true;
+  if ((S.fold.open || S.fold.editing != null) && S.fold.name.trim()) return true;
+  if (S.newFolder?.name.trim() || S.titleEdit || S.calAddress.trim()) return true;
+  if (S.words.text.trim() || S.words.parts || S.things.file?.ticked) return true; // a word half typed, a file looked at
+  if ((S.dest.open || S.dest.editing) && (S.dest.name.trim() || S.dest.url || S.dest.token)) return true;
+  // A question about past meetings is not work: asking it again costs nothing.
+  const fields = nodes.page.querySelectorAll('form[data-form]:not([data-form="ask-meetings"]):not([data-form="chat"]) input, form[data-form] textarea');
+  return [...fields].some((field) => field.value !== field.defaultValue);
+}
+
+async function loadStats() {
+  try {
+    const response = await getJson("/api/stats");
+    S.stats = response.stats || {};
+    S.count = Number(S.stats.count || 0);
+    renderNav();
+    renderHeader();
+  } catch {
+    /* the health check reports the outage */
+  }
+}
+
+async function loadSettings() {
+  try {
+    const response = await getJson("/api/settings");
+    const typing = S.settings?.options?.typing_wpm;
+    S.settings = response.settings || {};
+    // The typing speed changed elsewhere (another window, config.toml): time saved is recounted.
+    if (typing !== undefined && S.settings.options?.typing_wpm !== typing) S.insights.clear();
+    applyBackground();
+    renderNav();
+    if (S.page === "dictionary" || S.page === "settings" || S.page === "home") updatePage();
+  } catch {
+    /* shown as empty */
+  }
+  loadPeople();
+}
+
+async function loadHotkey() {
+  try {
+    const response = await getJson("/api/hotkey");
+    S.hotkey = response.hotkey || {};
+    if (S.page === "shortcuts" || S.page === "home") updatePage();
+  } catch {
+    S.hotkey = null;
+  }
+}
+
+async function loadInsights(days) {
+  const kept = S.insights.get(days);
+  const typing = S.settings?.options?.typing_wpm;
+  // Kept unless counted at another typing speed than the one set now.
+  if (kept && (typing === undefined || kept.typing_wpm === undefined || kept.typing_wpm === typing)) return kept;
+  const response = await getJson(`/api/insights?days=${days}`);
+  S.insights.set(days, response.insights);
+  return response.insights;
+}
+
+async function loadRecent() {
+  const response = await getJson("/api/history?mode=dictation&limit=8");
+  S.recent = response.items || [];
+}
+
+function historyQuery(extra = {}) {
+  const query = new URLSearchParams({ limit: notesOnly() ? "100" : "40", ...extra });
+  if (S.hist.query) query.set("query", S.hist.query);
+  if (S.hist.filter.startsWith("folder:")) query.set("folder", S.hist.filter.slice(7));
+  if (["dictation", "note", "meeting"].includes(S.hist.filter)) query.set("mode", S.hist.filter);
+  if (S.hist.filter === "failed") query.set("recovery", "all");
+  if (S.hist.filter.startsWith("recovery:")) query.set("recovery", S.hist.filter.slice(9));
+  if (S.hist.filter.startsWith("status:")) query.set("status", S.hist.filter.slice(7));
+  else if (!notesOnly()) query.set("discarded", "no"); // counted, and listed under their own filter (discard.js)
+  return query;
+}
+
+async function loadHistory({ reset = false, append = false } = {}) {
+  // The last item's id and date: the next page starts after it, by date, even once it's deleted.
+  const list = S.hist;
+  const asked = S.hist.query;
+  const query = historyQuery(append && S.hist.next ? { before_id: String(S.hist.next), ...(S.hist.nextAt ? { before_at: S.hist.nextAt } : {}) } : {});
+  try {
+    const response = await getJson(`/api/history?${query}`);
+    if (S.hist !== list) return void (list.stale = true); // the other list was opened meanwhile
+    const items = response.items || [];
+    S.hist.items = append ? [...S.hist.items, ...items] : items;
+    S.hist.shownFor = asked;
+    if (!append) Object.assign(S.hist, { total: response.total ?? null, gone: response.discarded || 0, held: response.held || null, day: response.day || null, forms: Boolean(response.forms) });
+    S.hist.hasMore = Boolean(response.has_more);
+    S.hist.next = response.next_before_id;
+    S.hist.nextAt = response.next_before_at || "";
+    S.hist.recoveryCounts = response.recovery_counts || null;
+    S.hist.error = "";
+  } catch (error) {
+    if (S.hist !== list) return void (list.stale = true);
+    S.hist.error = error.message;
+    if (reset) S.hist.items = [];
+  }
+  S.hist.loaded = true;
+  if (!append) {
+    // Items chosen for a move that the filter or search now hides are no longer chosen: a
+    // move files only what is shown.
+    const shown = new Set(S.hist.items.map((item) => item.id));
+    for (const id of [...S.multi]) if (!shown.has(id)) S.multi.delete(id);
+    if (S.newFolder?.ids.some((id) => !shown.has(id))) S.newFolder = null;
+    if (S.multi.size === 1) S.sel = [...S.multi][0]; // one left: it is the item shown
+    if (S.multi.size <= 1) S.multi.clear();
+  }
+  if (!inSight().some((item) => item.id === S.sel)) {
+    S.sel = inSight()[0]?.id ?? null;
+    leaveEditing();
+  }
+  showFound(S.hist.items.find((item) => item.id === S.sel));
+}
+
+async function loadFolders() {
+  try {
+    const response = await getJson("/api/folders");
+    S.folders = response.folders || [];
+  } catch {
+    S.folders = []; /* an older service: no folders */
+  }
+  // A folder chosen as History's filter and deleted since (elsewhere): show everything.
+  const { history } = S.lists;
+  if (history.filter.startsWith("folder:") && history.filter !== "folder:none" && !S.folders.some((f) => `folder:${f.id}` === history.filter)) {
+    Object.assign(history, { filter: "all", stale: true });
+  }
+}
+
+let liveRequest = null;
+function loadLive() {
+  // The general refresh and live timer share one request: a slow response cannot overlap a
+  // newer one and put an earlier draft back on screen.
+  if (!liveRequest) {
+    liveRequest = getJson("/api/live")
+      .then((live) => { S.live = live; })
+      .catch(() => { S.live = null; })
+      .finally(() => { liveRequest = null; });
+  }
+  return liveRequest;
+}
+
+async function loadMeetings({ append = false } = {}) {
+  const after = append ? S.olderMeetings : null;
+  const response = await getJson(`/api/history?${new URLSearchParams({ mode: "meeting", limit: "30", ...(after || {}) })}`);
+  S.meetings = [...(after ? S.meetings || [] : []), ...(response.items || [])];
+  S.olderMeetings = response.has_more && response.next_before_id
+    ? { before_id: String(response.next_before_id), ...(response.next_before_at ? { before_at: response.next_before_at } : {}) }
+    : null;
+}
+
+// Who writes notes and answers. Nobody (null) is looked for again each time: Ollama may have been
+// started since.
+async function loadNotesModel({ fresh = false } = {}) {
+  if (S.notesModel && !fresh) return;
+  try {
+    const response = await getJson("/api/notes-model");
+    S.notesModel = response.model || null;
+    S.templates = response.templates || [];
+  } catch {
+    S.notesModel = null;
+  }
+  // Nobody can write: whether a model is on its way, asked for before this page was opened.
+  if (!S.notesModel && !S.notesHere) await loadNotesHere();
+}
+
+async function refreshWritten(ids) {
+  for (const id of ids) {
+    try {
+      const { item } = await getJson(`/api/transcripts/${id}`);
+      if (S.meeting?.id === id) S.meeting.item = item;
+      for (const list of everyList()) {
+        const at = list.findIndex((candidate) => candidate.id === id);
+        if (at >= 0) list[at] = item;
+      }
+    } catch {
+      /* it was deleted meanwhile */
+    }
+  }
+  if (S.page === "home" && ids.length) await loadRecall(); // its decisions and action items
+  if (S.page === "todos" && ids.length) await loadTodos().catch(() => {}); // the list stays as it was
+  if (["history", "notes", "meetings", "meeting", "home", "todos"].includes(S.page)) updatePage();
+}

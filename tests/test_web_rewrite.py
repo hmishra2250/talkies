@@ -1,10 +1,11 @@
-"""Rewrite by app in the window (web/app.js): Settings adds, edits and removes an app's
+"""Rewrite by app in the window (web/js): Settings adds, edits and removes an app's
 instruction, and History says what the model did and puts it back."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 from test_web_app import run_page
 
 SETTINGS = """
@@ -166,6 +167,93 @@ return { before, sent: H.sent("/api/transcripts/5/transform").map((r) => r.body)
     }
 
 
+def test_history_says_when_a_modes_guess_let_a_rewrite_in_unchecked(tmp_path: Path) -> None:
+    by_mode = 'model: "qwen3", kind: "mode", name: "Ask", guessed: "new",'
+    result = run_page(
+        tmp_path,
+        HISTORY.replace('model: "qwen3",', by_mode)
+        + """
+const note = "Not checked against your words: this mode writes something new.";
+const before = page().includes(note) && page().includes('data-action="mode-show" data-name="Ask"');
+await click({ action: "xform-undo" });
+await H.advance(0);
+return { before, after: page().includes(note) };
+""",
+    )
+    assert result == {"before": True, "after": False}  # put back, it is the user's words again
+
+
+@pytest.mark.parametrize(
+    ("fields", "group"),
+    [("", "Rewrite by app"), ('kind: "transform", name: "Reply", ', "Transforms")],
+)
+def test_history_says_when_another_rewrite_went_in_unchecked_by_a_guess(
+    tmp_path: Path, fields: str, group: str
+) -> None:
+    guessed = f'model: "qwen3", {fields}guessed: "new",'
+    result = run_page(
+        tmp_path,
+        HISTORY.replace('model: "qwen3",', guessed)
+        + f"""
+const note = "Not checked against your words: this rewrite writes something new.";
+const place = `${{pageLabel("settings")}} › {group}`;
+const link = `"settings" data-group="{group}">See its instruction in ${{place}}<`;
+return {{ note: page().includes(note), link: page().includes(link),
+  change: page().includes("Change that") }};
+""",
+    )
+    assert result == {"note": True, "link": True, "change": False}  # nothing to choose there
+
+
+def test_a_link_to_a_group_of_settings_opens_it_there_once(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        SETTINGS
+        + """
+const went = [];
+const find = nodes.page.querySelector.bind(nodes.page);
+nodes.page.querySelector = (selector) => {
+  const found = find(selector);
+  if (found) found.scrollIntoView = () => went.push(selector);
+  return found;
+};
+const dataset = { pageLink: "settings", group: "Rewrite by app" };
+await onClick({ target: { closest: (sel) => (sel === "[data-page-link]" ? { dataset } : null) } });
+await H.advance(0);
+const linked = { page: S.page, to: [...new Set(went)] };
+went.length = 0;
+go("home");
+await H.advance(0);
+go("settings"); // from the sidebar: at the top, as ever
+await H.advance(0);
+return { linked, later: went.length };
+""",
+    )
+    assert result == {
+        "linked": {"page": "settings", "to": ['[data-region="group Rewrite by app"]']},
+        "later": 0,
+    }
+
+
+def test_history_says_when_a_transform_of_a_selection_went_in_unchecked(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        HISTORY.replace('mode: "dictation"', 'mode: "command"').replace(
+            "metadata: { transform: record } };",
+            """metadata: { transform_name: "Reply", instruction: "Write a reply", model: "qwen3",
+    selection_chars: 20, guessed: "new" } };""",
+        )
+        + """
+const note = "Not checked against your words: this rewrite writes something new.";
+const free = page().includes(note) && page().includes("› Transforms<");
+item.metadata.guard = { code: "refusal", reason: "The model declined" };
+updateHistory();
+return { free, held: page().includes(note) };
+""",
+    )
+    assert result == {"free": True, "held": False}  # held back, it did not go in
+
+
 def test_history_says_why_a_dictation_went_in_as_spoken(tmp_path: Path) -> None:
     result = run_page(
         tmp_path,
@@ -179,3 +267,57 @@ return { why: page().includes("Pasted as spoken: no local model running."),
 """,
     )
     assert result == {"why": True, "undo": False, "again": True}
+
+
+HELD = HISTORY.replace(
+    "seconds: 0.4 };",
+    """seconds: 0.4, fallback: "The edit added “14”",
+  guard: { code: "number", reason: "The edit added “14”" },
+  proposed: "The build is green on 14 <b>machines</b>" };""",
+).replace('text: "build\'s green ✅"', 'text: "The build is green"')
+
+
+def test_history_shows_the_version_that_was_held_back_and_uses_it_when_asked(
+    tmp_path: Path,
+) -> None:
+    result = run_page(
+        tmp_path,
+        HELD
+        + """
+const before = { why: page().includes("<b>Kept your words</b>: the edit added “14”. qwen3 wrote:"),
+  marked: page().includes('The build is green <mark class="fix">on 14 &lt;b&gt;machines'),
+  raw: page().includes("<b>machines"), spoken: page().includes("Pasted as spoken"),
+  use: page().includes(">Use this version<"), again: page().includes(">Rewrite again<") };
+await click({ action: "xform-use" });
+await H.advance(0);
+return { before, sent: H.sent("/api/transcripts/5/transform").map((r) => r.body) };
+""",
+    )
+    assert result == {
+        "before": {
+            "why": True,
+            "marked": True,
+            "raw": False,
+            "spoken": False,
+            "use": True,
+            "again": True,
+        },
+        "sent": [{"action": "use"}],
+    }
+
+
+def test_history_says_a_command_that_was_held_back_was_not_pasted(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        HISTORY.replace('mode: "dictation"', 'mode: "command"').replace(
+            "metadata: { transform: record } };",
+            """metadata: { instruction: "Make it formal", selection_chars: 20, model: "qwen3",
+    guard: { code: "number", reason: "The edit lost “50”" } } };""",
+        )
+        + """
+return { list: nodes.page.innerHTML.includes("Command in Slack · not pasted")
+    || region("list").innerHTML.includes("Command in Slack · not pasted"),
+  why: page().includes("qwen3 wrote this. It wasn’t pasted: the edit lost “50”.") };
+""",
+    )
+    assert result == {"list": True, "why": True}

@@ -74,7 +74,7 @@ def inspect_audio(path: Path) -> dict[str, Any]:
                 result["signal"] = (
                     "quiet" if 20 * math.log10(peak / 32768) < QUIET_PEAK_DBFS else "present"
                 )
-    except (OSError, EOFError, wave.Error, ValueError, OverflowError):
+    except (OSError, EOFError, wave.Error, ValueError, OverflowError, RuntimeError):
         # Uncertainty must not be mistaken for an empty capture.
         result["signal"] = "unknown"
     return result

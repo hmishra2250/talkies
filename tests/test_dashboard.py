@@ -254,6 +254,13 @@ def test_dashboard_settings_include_dictionary_and_repaste_uses_service(tmp_path
             f"{handle.url}api/styles", "POST", {"category": "email", "style": "formal"}
         )
         assert styled["settings"]["styles"] == {"messages": "casual", "email": "formal"}
+        for style in ("formal", None):  # one app's own, and taken away again
+            _send_json(f"{handle.url}api/styles", "POST", {"app": "Slack", "style": style})
+            assert service.requests[-1] == {
+                "command": "set_app_style",
+                "app": "Slack",
+                "style": style,
+            }
         switched = _send_json(f"{handle.url}api/options", "POST", {"key": "paste", "value": False})
         assert switched["settings"]["switches"]["paste"] is False
         assert service.requests[-1] == {"command": "set_option", "key": "paste", "value": False}
@@ -391,12 +398,13 @@ def test_dashboard_script_targets_exist_in_markup(tmp_path: Path) -> None:
     handle = start_dashboard(store, port=0, token=TOKEN)
     try:
         html = _read_text(handle.url)
-        script = _read_text(f"{handle.url}app.js")
+        sources = re.findall(r'<script src="([^"]+)"', html)
+        script = "\n".join(_read_text(f"{handle.url}{source}") for source in sources)
         css = _read_text(f"{handle.url}app.css")
     finally:
         handle.shutdown()
     ids = set(re.findall(r'querySelector\("#([A-Za-z][\w-]*)"\)', script))
-    assert ids, "expected app.js to bind elements by id"
+    assert ids, "expected the scripts to bind elements by id"
     missing = sorted(name for name in ids if f'id="{name}"' not in html)
     assert missing == []
     icons = set(re.findall(r'"(i-[\w-]+)"', script))
@@ -628,9 +636,9 @@ def test_health_carries_the_window_build_so_an_open_window_reloads_after_an_upda
         assert len(health["build"]) == 12
     finally:
         handle.shutdown()
-    app = (dashboard.WEB_ROOT / "app.js").read_text()
+    app = dashboard.web_script()
     assert "response.build !== S.build" in app and "window.location.reload()" in app
-    assert "S.hist.stale = true" in app  # new dictations reach History when it next opens
+    assert "staleLists();" in app  # new dictations reach History when it next opens
 
 
 def test_long_meeting_notes_reach_the_service(tmp_path: Path) -> None:
@@ -873,7 +881,9 @@ def test_every_answer_refuses_framing_sniffing_and_other_origins(tmp_path: Path)
         for headers in answers:
             assert headers["X-Content-Type-Options"] == "nosniff"
             assert headers["Cross-Origin-Resource-Policy"] == "same-origin"
-            assert headers["Content-Security-Policy"] == "frame-ancestors 'none'"
+            policy = headers["Content-Security-Policy"]
+            assert "frame-ancestors 'none'" in policy and "connect-src 'self'" in policy
+            assert "default-src 'none'" in policy  # nothing from anywhere else
             assert headers["X-Frame-Options"] == "DENY"
     finally:
         handle.shutdown()
@@ -882,7 +892,7 @@ def test_every_answer_refuses_framing_sniffing_and_other_origins(tmp_path: Path)
 def test_the_page_keeps_the_key_from_the_fragment_and_sends_it() -> None:
     from talkies import dashboard
 
-    app = (dashboard.WEB_ROOT / "app.js").read_text()
+    app = dashboard.web_script()
     assert 'hash.startsWith("t=")' in app and "window.history.replaceState" in app
     assert "sessionStorage.setItem(KEY_ITEM" in app
     assert '"X-Talkies-Token": key' in app
@@ -934,7 +944,9 @@ def test_settings_offer_words_as_you_speak_off_until_switched_on(tmp_path: Path)
         assert changed["settings"]["switches"]["live_words"] is True
     finally:
         handle.shutdown()
-    app = (Path(__file__).parents[1] / "src" / "talkies" / "web" / "app.js").read_text()
+    from talkies import dashboard
+
+    app = dashboard.web_script()
     assert '["live_words", "Shows words as you speak"' in app  # in "While you dictate"
 
 
@@ -1090,6 +1102,30 @@ def test_settings_reset_puts_the_pill_back(tmp_path: Path) -> None:
         handle.shutdown()
     assert response["ok"] is True
     assert service.requests == [{"command": "reset_pill"}]
+
+
+def test_settings_updates_steps_reach_the_service_only_when_clicked(tmp_path: Path) -> None:
+    service = FakeService(TranscriptStore(tmp_path / "history.sqlite3"))
+    handle = start_dashboard(service, port=0, token=TOKEN)
+    try:
+        _read_json(f"{handle.url}api/update")
+        for step in ("check", "download", "cancel", "install", "copy", "page"):
+            assert _send_json(f"{handle.url}api/update/{step}", "POST", {})["ok"] is True
+        # A page elsewhere can't start one: the key and this origin, as for every write.
+        bare = Request(f"{handle.url}api/update/install", data=b"{}", method="POST")
+        assert _status(bare)[0] in {401, 403}
+        assert _status(Request(f"{handle.url}api/update/check"))[0] in {401, 403, 404}
+    finally:
+        handle.shutdown()
+    assert [request["command"] for request in service.requests] == [
+        "update_status",
+        "update_check",
+        "update_download",
+        "update_cancel",
+        "update_install",
+        "update_copy",
+        "update_page",
+    ]
 
 
 def test_a_window_gone_mid_request_prints_no_traceback(capsys) -> None:
@@ -1251,5 +1287,33 @@ def test_missing_audio_remains_visible_as_failed_without_retry_audio(tmp_path: P
         assert failures["recovery_counts"]["all"] == 0
         retryable = _read_json(f"{handle.url}api/history?recovery=all")
         assert retryable["items"] == []
+    finally:
+        handle.shutdown()
+
+
+def test_the_window_pauses_a_recording_and_shows_where_it_was_paused(tmp_path: Path) -> None:
+    store = TranscriptStore(tmp_path / "history.sqlite3")
+    segments = [
+        {"start": 0.0, "end": 2.0, "text": "Before.", "speaker": "you", "words": [["Before.", 0]]},
+        {"start": 7.0, "end": 9.0, "text": "After.", "speaker": "you"},
+    ]
+    metadata = {"segments": segments, "pauses": [{"at": 6.0, "seconds": 300.0}]}
+    store.save(mode="meeting", text="x", audio_path=None, note_path=None, metadata=metadata)
+    service = FakeService(store)
+    handle = start_dashboard(service, port=0, token=TOKEN)
+    try:
+        for command in ("pause", "resume"):
+            url = f"{handle.url}api/meeting/{command}"
+            assert _status(_post(url, {}))[0] == 200
+            assert service.requests[-1]["command"] == command
+            # Another page, or another program, has no key and can do neither.
+            count = len(service.requests)
+            bare = Request(url, data=b"{}", method="POST")
+            bare.add_header("Content-Type", "application/json")
+            assert _status(bare)[0] in {401, 403} and len(service.requests) == count
+        [item] = _read_json(f"{handle.url}api/history?mode=meeting")["items"]
+        shown = item["metadata"]["segments"]
+        assert [line.get("after_pause") for line in shown] == [None, 300.0]
+        assert "words" not in shown[0]
     finally:
         handle.shutdown()

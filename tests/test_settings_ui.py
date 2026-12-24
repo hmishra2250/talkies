@@ -44,8 +44,8 @@ def _everything_offered(monkeypatch) -> None:
 
 
 def test_every_setting_with_a_value_is_offered_by_the_window() -> None:
-    # config.py's own lists against what Settings draws (app.js OPTIONS and SWITCHES).
-    script = (Path(dashboard.WEB_ROOT) / "app.js").read_text()
+    # config.py's own lists against what Settings draws (web/js OPTIONS and SWITCHES).
+    script = dashboard.web_script()
     for key in (*CHOICES, *NUMBERS, *TEXTS):
         assert f"\n  {key}: [" in script, key
     for key in SWITCHES:
@@ -63,12 +63,12 @@ def test_every_setting_in_every_section_is_in_the_window() -> None:
     offered = {*SWITCHES, *CHOICES, *NUMBERS, *TEXTS}
     # Changed from their own pickers or groups: talk key (Shortcuts), notes provider, the
     # language, speech model and microphone (Settings, Transcription), the model for meetings
-    # (Settings, Meetings), and Settings' Calendar group (calendarGroup in app.js).
+    # (Settings, Meetings), and Settings' Calendar group (calendarGroup in web/js).
     elsewhere = {"hold_key", "notes_provider", "model", "language", "microphone"}
     elsewhere |= {"meeting_model"}
     elsewhere |= {"calendar_names", "calendar_source", "calendar_ics", "meeting_brief"}
     elsewhere |= {"meeting_reminder"}
-    # Settings' Cleanup level picker and AI editing's "Edit text with" (app.js), the window's
+    # Settings' Cleanup level picker and AI editing's "Edit text with" (web/js), the window's
     # background (Settings, Window).
     elsewhere |= {"cleanup_level", "edit_provider", "background"}
     # Settings' Shadow cleanup picker; and where llama-server is, which only config.toml sets:
@@ -78,7 +78,7 @@ def test_every_setting_in_every_section_is_in_the_window() -> None:
     research_flag = "experimental_v3_log_offset"
     assert getattr(Config().transcription, research_flag) is False
     assert research_flag not in offered
-    assert research_flag not in (Path(dashboard.WEB_ROOT) / "app.js").read_text()
+    assert research_flag not in dashboard.web_script()
     elsewhere.add(research_flag)
     sections = {
         "audio": config_module.AudioConfig,
@@ -92,26 +92,41 @@ def test_every_setting_in_every_section_is_in_the_window() -> None:
         for key in fields & offered:
             assert section_of(key) == name, key  # saved where it is read from
     # The tables of entries, each with a page or group of its own: the Dictionary, Snippets,
-    # Style by app, Rewrite by app and Transforms (their shortcuts with them).
-    tables = {"replacements", "snippets", "styles", "transforms", "named_transforms"}
+    # Style by app, Rewrite by app, Transforms (their shortcuts with them) and Modes.
+    tables = {"replacements", "snippets", "styles", "transforms", "named_transforms", "modes"}
     tables |= {"transform_keys"}
+    # On the Dictionary page, both through one route (tests/test_web_project_names.py).
+    tables |= {"project_folders", "project_words_off"}
     assert set(Config.__annotations__) - set(sections) == tables
-    script = (Path(dashboard.WEB_ROOT) / "app.js").read_text()
-    for route in ("replacements", "snippets", "styles", "transforms", "named-transforms"):
+    script = dashboard.web_script()
+    for route in ("words", "snippets", "styles", "transforms", "named-transforms", "modes"):
         assert f'"/api/{route}"' in script, route
 
 
 @pytest.mark.parametrize(
     ("key", "value"),
     [
+        ("paste_where", "ask"),
+        ("paste_where", "return"),
+        ("look_over", "always"),
+        ("look_over", "off"),
+        ("app_aliases", "editor = Visual Studio Code, chat = Slack"),
+        ("readable_terminals", True),
+        ("fit_cursor", True),
+        ("voice_routing", True),
+        ("voice_routing_return", True),
         ("meeting_detection", "auto"),
         ("meeting_detection", "zoom_meet"),
         ("meeting_detection", "off"),
         ("meeting_detection", "calendar"),
         ("speaker_separation", "classic"),
         ("speaker_separation", "nemotron"),
+        ("dictation_text", "whole"),
         ("dictation_audio_retention_days", 30),
         ("dictation_audio_retention_days", 0),
+        ("dictation_text_retention_days", 7),
+        ("left_retention_days", 90),
+        ("left_retention_days", 0),
         ("max_dictation_minutes", 30),
         ("clipboard_restore_delay_ms", 750),
         ("transform_timeout_seconds", 10),
@@ -122,6 +137,14 @@ def test_every_setting_in_every_section_is_in_the_window() -> None:
         ("edit_provider_model", "haiku"),
         ("cloud_edit_timeout_seconds", 60),
         ("note_key", "m"),
+        ("pause_key", "b"),
+        ("pause_key", ""),
+        ("agent_key", "g"),
+        ("agent_key", ""),
+        ("talk_button", "back"),
+        ("talk_button", "off"),
+        ("correct_key", "super"),
+        ("correct_key", "off"),
         ("restore_clipboard", False),
         ("keep_note_audio", False),
         ("keep_meeting_audio", False),
@@ -142,6 +165,7 @@ def test_every_setting_in_every_section_is_in_the_window() -> None:
         ("vad_filter", False),
         ("offline", False),
         ("initial_prompt", "Glossary: Talkies, Kubernetes."),
+        ("always_record", "Zoom, Google Meet"),
     ],
 )
 def test_a_setting_round_trips_through_config_toml(tmp_path: Path, monkeypatch, key, value) -> None:
@@ -169,6 +193,7 @@ def test_a_setting_round_trips_through_config_toml(tmp_path: Path, monkeypatch, 
         ("meeting_detection", "always", "one of notify, calendar, auto, zoom_meet, off"),
         ("speaker_separation", "magic", "one of auto, nemotron, classic"),
         ("dictation_audio_retention_days", -1, "from 0 to 3650"),
+        ("left_retention_days", -1, "from 0 to 3650"),
         ("dictation_audio_retention_days", 2.5, "whole number"),
         ("dictation_audio_retention_days", True, "is a number"),
         ("max_dictation_minutes", "10", "is a number"),
@@ -179,6 +204,13 @@ def test_a_setting_round_trips_through_config_toml(tmp_path: Path, monkeypatch, 
         ("notes_model", "a\nb", "one line"),
         ("note_key", "nm", "at most 1"),
         ("note_key", "!", "a letter or a digit"),
+        ("pause_key", "!", "a letter or a digit"),
+        ("pause_key", "v", "already pastes the last dictation"),
+        ("pause_key", "k", "already opens the panel"),
+        ("pause_key", "j", "already goes to a waiting agent"),
+        ("agent_key", "!", "a letter or a digit"),
+        ("agent_key", "p", "already pauses a recording"),
+        ("agent_key", "c", "already copies the last dictation"),
         ("live_transcription", "yes", "true or false"),
         ("recorder", "sox", "one of auto, ffmpeg, pyav"),
         ("sample_rate", 12345, "one of 16000, 22050, 32000, 44100, 48000"),
@@ -237,6 +269,9 @@ def test_the_hold_key_and_note_key_change_the_running_listener(tmp_path: Path, m
     class Listener:
         note = "n"
 
+        def set_talk_button(self, button):
+            self.button = button
+
         def set_note_key(self, key):
             if key == "1":
                 raise ValueError("1 is not a key Talkies can use for voice notes")
@@ -245,6 +280,8 @@ def test_the_hold_key_and_note_key_change_the_running_listener(tmp_path: Path, m
     instance.hotkeys = Listener()
     assert _set(instance, "note_key", "M")["value"] == "m"
     assert instance.hotkeys.note == "m"
+    assert _set(instance, "talk_button", "forward")["value"] == "forward"
+    assert instance.hotkeys.button == "forward"
     assert _set(instance, "note_key", "")["ok"] is True and instance.hotkeys.note is None
     refused = _set(instance, "note_key", "1")
     assert "can use for voice notes" in refused["error"] and load_config().behavior.note_key == ""
@@ -271,7 +308,7 @@ let settings = { replacements: [], snippets: [], notes_provider: "local",
     dictation_audio_retention_days: 14, max_dictation_minutes: 10,
     clipboard_restore_delay_ms: 350, transform_timeout_seconds: 4,
     model_idle_timeout_seconds: 1800, notes_model_url: "", notes_model: "",
-    notes_provider_model: "", note_key: "n" } };
+    notes_provider_model: "", talk_button: "off", note_key: "n" } };
 H.routes["/api/settings"] = () => ({ ok: true, settings });
 H.routes["/api/options"] = ({ body }) => {
   const where = body.key in settings.switches ? "switches" : "options";
@@ -295,6 +332,10 @@ def test_settings_groups_the_new_settings_and_saves_a_choice(tmp_path: Path) -> 
         PAGE
         + """
 await loadSettings();
+H.routes["/api/retention"] = ({ body }) => {
+  settings = { ...settings, options: { ...settings.options, [body.setting]: body.days } };
+  return { ok: true, saved: true, deletes: 0 };
+};
 go("settings");
 await H.advance(0);
 const before = { heads: heads(), detection: chosen("meeting_detection"),
@@ -305,23 +346,34 @@ await H.advance(0);
 change("dictation_audio_retention_days", "90", true);
 await H.advance(0);
 return { before, sent: H.sent("/api/options").map((r) => r.body),
+  days: H.sent("/api/retention").map((r) => r.body),
   detection: chosen("meeting_detection"), retention: chosen("dictation_audio_retention_days") };
 """,
     )
     assert result["before"] == {
         "heads": [
-            "Transcription",
-            "While you dictate",
+            "General",
+            "Speech",
+            "While you speak",
+            "Where your words go",
+            "Cleanup",
+            "How it is written",
+            "Rewriting",
             "Keys",
-            "Recordings",
             "Meetings",
+            "Transcript",
+            "Who is speaking",
             "Meeting notes",
             "Folders",
+            "Connections",
             "Send to other tools",
-            "Pill",
-            "Window",
+            "Move from another app",
+            "Privacy",
+            "Recordings",
+            "In History now",
             "Advanced",
-            "History",
+            "Clipboard",
+            "Speech model",
         ],
         "detection": "notify",
         "retention": "14",
@@ -331,9 +383,41 @@ return { before, sent: H.sent("/api/options").map((r) => r.body),
     }
     assert result["sent"] == [
         {"key": "meeting_detection", "value": "auto"},
-        {"key": "dictation_audio_retention_days", "value": 90},
     ]
+    # Its own request: one that would delete audio already saved is asked about first.
+    assert result["days"] == [{"setting": "dictation_audio_retention_days", "days": 90}]
     assert result["detection"] == "auto" and result["retention"] == "90"
+
+
+@needs_node
+def test_a_mouse_button_that_talks_is_chosen_and_said(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        PAGE
+        + """
+await loadSettings();
+S.hotkey = { binding: "Control_R", available: true, talk_button_reaches_apps: false };
+go("settings");
+await H.advance(0);
+const before = { button: chosen("talk_button"), warned: page().includes("gets the click too") };
+change("talk_button", "back", false);
+await H.advance(0);
+const sent = H.sent("/api/options").map((r) => r.body);
+S.hotkey = { ...S.hotkey, talk_button_reaches_apps: true };  // Wayland
+updatePage();
+const warned = page().includes("gets the click too");
+go("shortcuts");
+await H.advance(0);
+const keys = nodes.page.querySelector('[data-region="keys"]').innerHTML;
+return { before, sent, warned, listed: keys.includes("The mouse’s back button does the same") };
+""",
+    )
+    assert result == {
+        "before": {"button": "off", "warned": False},
+        "sent": [{"key": "talk_button", "value": "back"}],
+        "warned": True,
+        "listed": True,
+    }
 
 
 @needs_node
@@ -348,7 +432,7 @@ go("settings");
 await H.advance(0);
 const offered = select("meeting_detection").includes(
   '<option value="calendar">Record it if it’s in my calendar</option>');
-const note = () => page().includes("Turn on Names meetings from your calendar");
+const note = () => page().includes("Turn on “Names meetings from your calendar”");
 const quiet = note();  // "Offer to record it" needs no calendar
 change("meeting_detection", "calendar", false);
 await H.advance(0);
@@ -709,6 +793,37 @@ return { before, sent: H.sent("/api/options").map((r) => r.body) };
 
 
 @needs_node
+def test_settings_warns_of_the_ffmpeg_program_on_a_mac_only(tmp_path: Path) -> None:
+    look = """
+const row = (recorder) => optionRows({ recorder }, ["recorder"]).join("");
+return { ffmpeg: row("ffmpeg"), auto: row("auto") };
+"""
+    warning = "the ffmpeg program loses about a tenth of what you say"
+    mac = run_page(tmp_path, PAGE + look, search="?shell=native")
+    assert warning in mac["ffmpeg"] and warning not in mac["auto"]
+    linux = run_page(tmp_path, PAGE + look, search="?skin=gnome")
+    assert warning not in linux["ffmpeg"] and "keeps every sample" not in linux["auto"]
+
+
+@needs_node
+def test_settings_says_how_to_get_the_ffmpeg_program_that_is_chosen_and_gone(
+    tmp_path: Path,
+) -> None:
+    look = """
+const row = (recorder, here) => optionRows({ recorder }, ["recorder"], { recorder: here }).join("");
+return { gone: row("ffmpeg", ["auto", "pyav"]), here: row("ffmpeg", ["auto", "ffmpeg", "pyav"]),
+  auto: row("auto", ["auto", "pyav"]) };
+"""
+    for search, command in (
+        ("?shell=native", "brew install ffmpeg"),
+        ("?skin=gnome", "sudo apt install ffmpeg"),
+    ):
+        shown = run_page(tmp_path, PAGE + look, search=search)
+        assert command in shown["gone"] and "nothing can be recorded" in shown["gone"]
+        assert command not in shown["here"] + shown["auto"]
+
+
+@needs_node
 def test_advanced_on_a_mac_shows_what_a_mac_can_change(tmp_path: Path) -> None:
     mac = run_page(
         tmp_path,
@@ -879,9 +994,63 @@ settings.choices = CHOICES;
 await loadSettings();
 go("settings");
 await H.advance(0);
-return { device: select("device").includes(">NVIDIA GPU (CUDA) (not on this computer)<"),
+return { device: select("device").includes(">NVIDIA graphics card (CUDA) (not on this computer)<"),
   auto: select("device").includes('<option value="auto">Automatic<') };
 """,
         search="?skin=gnome",
     )
     assert result == {"device": True, "auto": True}
+
+
+def test_deleting_dictations_after_a_week_says_how_many_and_waits(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        """
+let days = 0, asked = [];
+const retention = () => ({ preset: "everything", days: 30, words: days, voices: true,
+  audio: { dictation: 0, note: 0, meeting: 0 } });
+H.routes["/api/settings"] = () => ({ ok: true, settings: { retention: retention(),
+  switches: { keep_dictation_audio: true }, options: { dictation_text_retention_days: days } } });
+H.routes["/api/retention"] = ({ body }) => {
+  asked.push(body);
+  const saved = !body.days || Boolean(body.confirmed);
+  if (saved) days = body.days;
+  return { ok: true, saved, deletes: 0, deletes_words: body.days ? 12 : 0 };
+};
+await loadSettings();
+go("settings");
+await H.advance(0);
+const page = () => nodes.page.innerHTML;
+const ask = () => page().match(/<div class="keep-ask"[^>]*><p><b>([^<]*)/)?.[1] || "";
+const KEY = "dictation_text_retention_days";
+const choose = async (value) => {
+  onChange({ target: { dataset: { input: "option", key: KEY }, value } });
+  await H.advance(0);
+};
+const press = (action) => {
+  const button = { dataset: { action } };
+  return onClick({ target: { closest: (sel) => (sel === "[data-action]" ? button : null) } });
+};
+const out = {};
+await choose("7");
+out.asks = [ask(), days];
+await press("keep-cancel");
+out.kept = [ask(), days];
+await choose("7");
+await press("keep-confirm");
+await H.advance(0);
+out.gone = [ask(), days, keepSentence().slice(0, 57)];
+out.asked = asked.length;
+return out;
+""",
+    )
+    assert result == {
+        "asks": ["This deletes 12 dictations now, words and all.", 0],
+        "kept": ["", 0],
+        "gone": [
+            "",
+            7,
+            "The words of a dictation stay on this Mac for 1 week, and",
+        ],
+        "asked": 3,
+    }

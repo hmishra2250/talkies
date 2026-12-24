@@ -20,7 +20,7 @@ def _word_diff(raw: str, text: str, options: dict | None = None) -> dict:
     node = shutil.which("node")
     if node is None:
         pytest.skip("Node is not installed")
-    source = (dashboard.WEB_ROOT / "app.js").read_text(encoding="utf-8")
+    source = dashboard.web_script()
     script = (
         _function(source, "esc")
         + _function(source, "wordDiff")
@@ -29,6 +29,16 @@ def _word_diff(raw: str, text: str, options: dict | None = None) -> dict:
     )
     output = subprocess.run([node, "-e", script], capture_output=True, text=True, check=True)
     return json.loads(output.stdout)
+
+
+def test_hindi_in_latin_letters_is_no_correction() -> None:
+    raw, text = "कल मिलते हैं, Kriya को बताना", "Kal milte hain, Priya ko batana"
+    diff = _word_diff("कल मिलते हैं at Kriya", "Kal milte hain at Priya")
+    assert diff["html"] == 'Kal milte hain at <mark class="fix">Priya</mark>'
+    assert diff["pairs"] == [["Priya", "Kriya"]]
+    assert _word_diff(raw, text)["pairs"] == []
+    # Side by side, both are shown.
+    assert _word_diff(raw, text, {"removed": True})["changed"]
 
 
 def test_compare_sees_words_only_added_or_only_left_out() -> None:
@@ -43,6 +53,6 @@ def test_compare_sees_words_only_added_or_only_left_out() -> None:
 
 
 def test_compare_card_decides_sameness_on_any_change() -> None:
-    source = (dashboard.WEB_ROOT / "app.js").read_text(encoding="utf-8")
+    source = dashboard.web_script()
     card = _function(source, "compareCard")
     assert re.search(r"const same = diff && !diff\.changed;", card)

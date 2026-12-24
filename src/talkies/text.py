@@ -2,8 +2,25 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections import Counter
+from collections.abc import Iterable
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
+
+from . import said_twice
+from .other_languages import words_not_sounds
+from .project_terms import (
+    Project,
+    WrittenBefore,
+    apply_project_terms,
+    apply_written_before,
+    everyday_word,
+    one_of,
+)
+from .spoken_code import write_code
+from .spoken_marks import bullet_points, keep_mentions, release
+from .spoken_numbers import write_numbers
 
 # The letters and vowel signs of Devanagari and the other Indic scripts, without the danda (।)
 # and double danda (॥), their full stops. Python's \w leaves out the vowel signs (मैंने is
@@ -18,33 +35,18 @@ SPOKEN_COMMANDS = (
     (re.compile(r"\b(?:new paragraph|skip a line)\b[,.]?", re.IGNORECASE), "\n\n"),
     (re.compile(r"\b(?:new line|next line|line break)\b[,.]?", re.IGNORECASE), "\n"),
 )
-# A layout word used as a noun is content, not a command: "put a new line in the sign-in
-# sheet", "start a new paragraph at clause four", "the line break inside the field". A command
-# is said bare, so a determiner just before it means the thing, not the key press.
-_LAYOUT_AS_WORD = re.compile(
-    r"\b(?:a|an|the|another|each|every|no|any|this|that|its|their|our|your|my|his|her"
-    r"|extra|blank|empty|single|double|per)\s+$",
-    re.IGNORECASE,
-)
-# "New Line Cinema", "New Line is the poetry night": a name, capitalised as one and running on
-# into the sentence. The command is followed by a pause or by the next line's words.
-_LAYOUT_NAME = re.compile(r"(?:New Line|Next Line|Line Break|New Paragraph)(?= [A-Za-z])")
 
 
 def spoken_layout(text: str) -> str:
-    """ "Dear Sam new line thanks" -> "Dear Sam\nthanks", unless the words are a noun or a
-    name in the sentence ("a new line", "New Line Cinema")."""
+    """ "Dear Sam new line thanks" -> "Dear Sam\nthanks", unless the words are a noun, a name or
+    a mention in the sentence ("a new line", "New Line Cinema"; see spoken_marks.py)."""
 
+    return release(_write_layout(keep_mentions(text)))
+
+
+def _write_layout(text: str) -> str:
     for pattern, replacement in SPOKEN_COMMANDS:
-
-        def apply(match: re.Match[str], replacement: str = replacement, text: str = text) -> str:
-            if _LAYOUT_AS_WORD.search(text[: match.start()]):
-                return match.group(0)
-            if _LAYOUT_NAME.match(text, match.start()):
-                return match.group(0)
-            return replacement
-
-        text = pattern.sub(apply, text)
+        text = pattern.sub(replacement, text)
     return text
 
 
@@ -78,21 +80,6 @@ _MARKS = {
     "close parenthesis": ")",
     "em dash": "\u2014",
 }
-# "the trial period", "a comma splice", "my colon": the word, not the mark.
-_AS_WORD = re.compile(
-    r"(?:\b(?:the|a|an|this|that|each|every|per|same|whole|entire|my|your|his|her|our|their"
-    r"|its|grace|trial|time|waiting|cooling|billing|notice|rest|free|probation|probationary"
-    r"|first|second|third|last|next|sigmoid|transverse|trailing|leading|extra|missing|stray"
-    r"|oxford|serial|final)\s+)$",
-    re.IGNORECASE,
-)
-# "ends in dot dot dot", "a list without commas": after these the word is a thing. Not "log in
-# period" (a verb's own "in"), and not question and exclamation marks, which may follow one:
-# "Where is it from question mark".
-_AFTER_PREPOSITION = re.compile(
-    r"\b(?:with|without|of|than|(?:ends?|ended|ending|starts?|started|starting)\s+in)\s+$",
-    re.IGNORECASE,
-)
 _SPOKEN_MARK = re.compile(
     r"[ \t]*[,.;:!?…]*[ \t]*\b("
     + "|".join(sorted(_MARKS, key=len, reverse=True))
@@ -102,23 +89,30 @@ _SPOKEN_MARK = re.compile(
 _OPENING = {"\u201c", "("}
 
 
-def spoken_punctuation(text: str) -> str:
-    """ "Hello comma how are you question mark" -> "Hello, how are you?" """
+# A space left before a mark, once the words between are gone. Not the space before ".env", ":wq"
+# or "..", nor around the dot of "git add . and commit".
+_LOOSE_MARK = re.compile(
+    r"[ \t]+(?=(?:[,;:!?…\u201d)]|\.\.\.|\.(?!\.))(?:$|[,.;:!?…\"'\u201d\u2019)\]]|\s))"
+    r"(?!\.[ \t]+[a-z])"
+)
 
+
+def spoken_punctuation(text: str) -> str:
+    """ "Hello comma how are you question mark" -> "Hello, how are you?", where the word is
+    said as a command and not talked about (spoken_marks.py)."""
+
+    return release(_write_marks(keep_mentions(text)))
+
+
+def _write_marks(text: str) -> str:
     out: list[str] = []
     position = 0
     capitalise = False
     for match in _SPOKEN_MARK.finditer(text):
-        word = match.group(1).lower()
         before = text[position : match.start()]
-        if _AS_WORD.search(text[: match.start(1)]) or (
-            not word.startswith(("question", "exclamation"))
-            and _AFTER_PREPOSITION.search(text[: match.start(1)])
-        ):
-            continue
         if capitalise:
             before = _capitalise_first(before)
-        mark = _MARKS[word]
+        mark = _MARKS[match.group(1).lower()]
         out.append(before)
         if mark in _OPENING:
             out.append(" " + mark)
@@ -134,10 +128,7 @@ def spoken_punctuation(text: str) -> str:
             out.append(" ")
     tail = text[position:]
     out.append(_capitalise_first(tail) if capitalise else tail)
-    value = "".join(out)
-    value = re.sub(r"^\s+", "", value)
-    value = re.sub(r"[ \t]+([,.;:!?…\u201d)])", r"\1", value)
-    return value
+    return _LOOSE_MARK.sub("", re.sub(r"^\s+", "", "".join(out)))
 
 
 def _capitalise_first(text: str) -> str:
@@ -152,18 +143,23 @@ def _capitalise_first(text: str) -> str:
 # "mm" is left alone because it is also millimetres.
 _FILLER = re.compile(
     r"(?P<before>,[ \t]*)?"
-    r"(?<![\w'’-])(?:[Uu]+[Mm]+|[Uu]+[Hh]+|[Uu]hm+|[Ee]rm+|[Ee]r|[Hh]m{2,}|HMM+)(?![\w'’-])"
+    r"(?<![\w'’-])(?P<sound>[Uu]+[Mm]+|[Uu]+[Hh]+|[Uu]hm+|[Ee]rm+|[Ee]r|[Hh]m{2,}|HMM+)"
+    r"(?![\w'’-])"
     r"(?P<after>[ \t]*(?:,|\.\.\.|…|-{1,2}|—))?"
 )
 _SENTENCE_START = re.compile(r"(?:^|[.!?][\"')\]]?\s+|\n\s*)$")
 _CAPITAL = "\x00"
 
 
-def remove_fillers(text: str) -> str:
+def remove_fillers(text: str, language: str = "") -> str:
     """Drop um, uh, er and hmm with the commas around them; a sentence they began is
-    capitalised again ("Um, so we can" -> "So we can")."""
+    capitalised again ("Um, so we can" -> "So we can"). ``language``: the one set, if any."""
+
+    words = words_not_sounds(text, language)
 
     def drop(match: re.Match[str]) -> str:
+        if match.group("sound").casefold() in words:
+            return match.group(0)
         return _CAPITAL if _SENTENCE_START.search(text[: match.start()]) else " "
 
     value = _FILLER.sub(drop, text)
@@ -171,7 +167,7 @@ def remove_fillers(text: str) -> str:
         _CAPITAL, ""
     )
     value = re.sub(r"[ \t]{2,}", " ", value)
-    value = re.sub(r"[ \t]+([,.!?;:])", r"\1", value)
+    value = _LOOSE_MARK.sub("", value)
     value = re.sub(r",([.!?])", r"\1", value)
     value = re.sub(r"(^|\n)[ \t]+", r"\1", value)
     # "Um." alone was only a hesitation: no stray full stop is left behind.
@@ -180,8 +176,53 @@ def remove_fillers(text: str) -> str:
     return value.strip()
 
 
+# The sounds that are never a word, for the Exact profile: not "er" (a suffix, a diagram), nor
+# "hmm" (an answer), nor "5 um" (micrometres), nor one that is quoted or named.
+_HESITATION = re.compile(
+    r"(?P<before>,[ \t]*|(?<=[ \t])|^|(?<=\n))(?P<sound>[Uu]+[Mm]+|[Uu]+[Hh]+|[Uu]hm+|[Ee]rm+)"
+    r"(?![\w'’/(=\[-]|\.\w)(?P<after>[ \t]*(?:,|\.\.\.|…))?[ \t]*"
+)
+_NOT_HESITATION = re.compile(
+    r"(?:[\d\"'“‘`]|\b(?:the|a|an|words?|say|says|said|called|named|type|variable|every))[ \t]*$",
+    re.IGNORECASE,
+)
+# "Open the, uh, second file": no clause ends here, so both commas were the hesitation's.
+_MID_PHRASE = re.compile(
+    r"\b(?:the|an?|my|your|our|their|its|to|of|in|on|at|for|from|with|by|and|or|but|is|are|was)$",
+    re.IGNORECASE,
+)
+
+
+def remove_hesitations(text: str, language: str = "") -> str:
+    """Drop "um" and "uh" and nothing else. remove_fillers with every doubt settled for keeping
+    the word, and a pause that stood on both sides still marked by one comma."""
+
+    words = words_not_sounds(text, language)
+
+    def drop(match: re.Match[str]) -> str:
+        if match.group("sound").casefold() in words:
+            return match.group(0)
+        before = text[: match.start()]
+        paused = "," in match.group("before")
+        if not paused and _NOT_HESITATION.search(before):
+            return match.group(0)
+        if _SENTENCE_START.search(before):
+            return _CAPITAL
+        clause = paused and match.group("after") and not _MID_PHRASE.search(before)
+        return ", " if clause else " "
+
+    value = _HESITATION.sub(drop, text)
+    if value == text:
+        return text
+    value = re.sub(_CAPITAL + r"(\w)?", lambda m: (m.group(1) or "").upper(), value)
+    value = re.sub(r"[ \t]{2,}", " ", _LOOSE_MARK.sub("", value))
+    value = re.sub(r",[ \t]*([.!?])", r"\1", value).strip()
+    return value if re.search(r"\w", value) else ""
+
+
 # Verbal tics: "you know", "I mean", "like", a stray "yeah", and words said twice. Measured on
-# 2,453 dictations against what Wispr Flow's cleanup wrote; see remove_verbal_tics.
+# 2,453 dictations against what Wispr Flow's cleanup wrote, then narrowed to where the word is
+# certain to be a filler; see remove_verbal_tics.
 _LIKE_KEEP_AFTER = frozenset(
     {
         *("feel", "feels", "felt", "feeling", "look", "looks", "looked", "looking", "seem"),
@@ -191,24 +232,12 @@ _LIKE_KEEP_AFTER = frozenset(
         *("doesn't", "really", "also", "not", "'d", "to", "what's", "whats", "just", "me"),
     }
 )
-_LIKE_KEEP_BEFORE = frozenset(
-    {
-        *("that", "shit", "crazy", "hell", "crap", "new"),
-        # A comparison: "in a place like this", "like everybody does".
-        *("this", "these", "those", "everybody", "everyone", "anybody", "anyone", "somebody"),
-        *("someone", "nobody", "him", "them", "us"),
-    }
-)
-# "Like I said", "like you told me": "like" as "as", before someone saying something.
-_LIKE_AS = re.compile(
-    r"[^\w'’]*(?:I|you|we|they|he|she)\s+(?:said|say|says|told|mentioned|wrote|asked|explained"
-    r"|was saying|were saying|suggested)\b",
+# "I mean" opens a sentence when a new one follows it: "I mean we could try", "I mean, it works".
+# Without the comma "it", "you" and "that" may be what is meant ("I mean it", "I mean you").
+_I_MEAN_OPENS = re.compile(
+    r"(?:,\s*(?:it|you|that|this|there)\b(?!,)|,?\s*(?:I|we|they|he|she"
+    r"|(?:I|we|they|he|she|it|you|that|there|let)['’]\w+)\b)(?!,)",
     re.IGNORECASE,
-)
-# "I mean it", "I mean to ask him", "I mean that literally": the verb, not the tic, when it runs
-# straight on into its object.
-_I_MEAN_OBJECT = frozenset(
-    {"it", "to", "that", "this", "what", "every", "exactly", "business", "well", "no", "him", "her"}
 )
 _LIKE_NUMBERS = frozenset(
     {
@@ -216,33 +245,79 @@ _LIKE_NUMBERS = frozenset(
         *("twenty", "thirty", "forty", "fifty", "hundred", "thousand", "half", "couple"),
     }
 )
+# Where a clause begins, and the words that join it to the one before.
+_CLAUSE = r"(?:^|[.!?,;:\n]\s*)"
+_JOINS = re.compile(_CLAUSE + r"(?:and|but|so|because|or)\s+$", re.IGNORECASE)
+# "It was like": who or what it is said of. Of a person it may be what they said or thought.
+_BE = re.compile(
+    r"(?:\b(?P<person>I|we|you|they|he|she|who|everyone|everybody)"
+    r"(?:\s+(?:was|were|am|is|are)|['’](?:s|re|m))|\b(?:was|were|is|are)|['’]s),?\s+$",
+    re.IGNORECASE,
+)
+_VERY = r"(?:really|very|super|totally|completely|absolutely|extremely|incredibly|quite)"
+# "It was like really slow", but not "it's like really good coffee", a comparison.
+_LIKE_VERY = re.compile(
+    rf"\s+{_VERY}\s+[\w'’-]+(?:\s*(?:[.,;:!?\n]|$)|\s+(?:to|and|but|for|in|on|at|when|because)\b)",
+    re.IGNORECASE,
+)
+_LIKE_DOING = re.compile(r"\s+(?:thinking|wondering|trying|hoping|going to|gonna)\b", re.IGNORECASE)
+_OF_A_PERSON = re.compile(rf",\s+(?:{_VERY}|so|an?|the|\w+ing)\b", re.IGNORECASE)
+# "And like we could wait", "so like what do we do": a clause of its own. With a comma to come it
+# may be "as": "and like we should have known, it failed".
+_LIKE_CLAUSE = re.compile(
+    r"\s+(?:(?:I|we|they|he|she|it)\s+(?:could|should|might|can|can['’]t|need to|have to)"
+    r"\s+(?!have\b|see\b|tell\b|expect\b|imagine\b)|(?:what|why|how|when|where|who)\s+"
+    r"(?:do|does|did|is|are|can|could|should|would)\s)[^.,;:!?\n]*(?:[.!?\n]|$)",
+    re.IGNORECASE,
+)
+# "We need like a better cache", but not "what we need, like a cache", nor "like a week" (about).
+_HAS = re.compile(
+    _CLAUSE + r"(?:(?:and|but|so|because|or|then|maybe|I think)\s+)*(?:there(?:['’]s|\s+(?:is|was))"
+    r"|(?:I|we|you|they|he|she|it)\s+(?:(?:just|really|also|only|still)\s+)?"
+    r"(?:need|want|have|add)(?:s|ed)?|(?:I|we|you|they|he|she|it)\s+(?:has|had))\s+$",
+    re.IGNORECASE,
+)
+_LIKE_A = re.compile(
+    r",?\s+an?\s+(?!(?:second|minute|hour|day|week|month|quarter|year|dozen|hundred|thousand"
+    r"|million|billion|couple|few|lot|bit|half|third)\b)",
+    re.IGNORECASE,
+)
+# "Can we, like, move lunch": asked for or offered, and paused on both sides. "What we like" has
+# no such word before it.
+_LIKE_ASKED = re.compile(
+    r"\b(?:can|could|shall|should|will|would|may|might|must|do|did|does)\s+"
+    r"(?:I|we|you|they|he|she|it),\s*$",
+    re.IGNORECASE,
+)
+# "Users can follow, like, and share a post": the verb, in a list of them.
+_LIKE_LISTED = re.compile(r",\s+(?:[\w'’-]+,?\s+)?(?:and|or)\b", re.IGNORECASE)
 _YOU_KNOW_KEEP_AFTER = frozenset(
     {"do", "did", "don't", "didn't", "if", "would", "as", "could", "let", "lets", "let's"}
 )
-_YOU_KNOW_KEEP_BEFORE = frozenset(
-    {"how", "where", "who", "why", "him", "her", "them", "it", "what", "whether", "that"}
+_AND_YOU_KNOW = re.compile(_CLAUSE + r"(?:and|but)\s+$", re.IGNORECASE)
+_KNOWN = re.compile(r"\bknows?\b[^.!?\n]*$", re.IGNORECASE)  # "I know, and you know, that ..."
+_YOU_KNOW_ASKS = re.compile(r",?\s+(?:right|don['’]t you|do you|and|or)\b", re.IGNORECASE)
+# "It was you know the best", but not "all that matters is you know the risks".
+_IT_IS = re.compile(
+    _CLAUSE + r"(?:(?:and|but|so|because)\s+)?(?:it|this|that|he|she|they)"
+    r"(?:\s+(?:was|were|is|are)|['’](?:s|re))\s+$",
+    re.IGNORECASE,
 )
-# "You know the drill", "you know my number": the verb with its object, but only where it starts
-# a clause; mid-clause ("it was you know the best") these words follow the filler too.
-_YOU_KNOW_KEEP_CLAUSE = frozenset(
-    {"the", "this", "these", "those", "my", "your", "our", "his", "their"}
+_YOU_KNOW_THEN = re.compile(rf"\s+(?:the|an?|just|not|so|{_VERY})\b", re.IGNORECASE)
+# "It's hard you know": nobody means "it's hard that you know", as with "good" or "funny".
+_HARD = one_of(
+    "hard difficult tricky tough easy slow fast expensive cheap complicated long big small boring"
+    " busy tired late broken messy noisy"
+)
+_ENDS_HERE = re.compile(r"\s*(?:[.!]|\n|$)")
+# "She said yeah", "no, yeah, I agree": the answer.
+_YEAH_KEEP_AFTER = one_of(
+    "say says said saying like goes went answer answered no nope nah yes yep oh hell a"
 )
 # "When I say urgent, I mean before noon": "I mean" defines the word, it is no tic or correction.
 _I_MEAN_DEFINES = re.compile(
     r"\b(?:when|whenever|if)\s+(?:I|we)\s+(?:say|said|write|wrote|talk about)\b[^.!?\n]*$",
     re.IGNORECASE,
-)
-# Said twice on purpose: "had had", "that that", "very very", "no no", "bye bye".
-_REPEAT_OK = frozenset(
-    {
-        *("had", "that", "very", "no", "yes", "bye", "really", "so", "well", "is"),
-        # "sorry sorry sorry", "please please", "dot dot dot" (an ellipsis said aloud).
-        *("sorry", "please", "dot", "ha"),
-        # Digits read out: "GH four four seven", "twenty twenty three", "double one one".
-        *("zero", "oh", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"),
-        *("ten", "eleven", "twelve", "twenty", "thirty", "forty", "fifty", "sixty", "seventy"),
-        *("eighty", "ninety", "hundred", "thousand"),
-    }
 )
 _TIC = re.compile(
     r"(?P<before>,[ \t]*)?(?<![\w'’-])"
@@ -251,22 +326,80 @@ _TIC = re.compile(
 )
 _WORD_BEFORE = re.compile(r"([\w'’]+)[^\w'’]*$")
 _WORD_AFTER = re.compile(r"^[^\w'’]*([\w'’]+)")
-# Not "question question mark": the second word is part of the spoken mark.
-_REPEAT = re.compile(
-    r"(?<![\w'’-])([\w'’]+)(?:,?[ \t]+\1)+(?![\w'’-])(?! mark\b| point\b)", re.IGNORECASE
-)
+
+
+def _like_goes(text: str, match: re.Match[str], previous: str, following: str) -> bool:
+    """Whether this "like" is plainly a filler: between pauses, or in one of a few patterns."""
+
+    lead, end = text[: match.start("tic")], match.end("tic")
+    start = _SENTENCE_START.search(lead) is not None
+    joins = _JOINS.search(lead) is not None
+    said_of = _BE.search(lead)
+    person = said_of is not None and said_of.group("person") is not None
+    paused = lead.rstrip().endswith(",")
+    if match.group("after") and (start or joins or paused):
+        if following[:1].isdigit() or following.casefold() in _LIKE_NUMBERS:
+            return False  # about: "like, ten minutes"
+        if following[:1].isupper() and following != "I":
+            return False  # an example: "a model, like, VLM"
+        if person:
+            return _OF_A_PERSON.match(text, end) is not None
+        if _LIKE_ASKED.search(lead):
+            return True
+        listed = said_of is None and _LIKE_LISTED.match(text, end) is not None
+        plural = len(previous) > 3 and previous.endswith("s") and not previous.endswith("ss")
+        return not (listed or plural or previous in _LIKE_KEEP_AFTER)
+    if paused:
+        return False
+    return bool(
+        (said_of and (_LIKE_DOING if person else _LIKE_VERY).match(text, end))
+        or (joins and _LIKE_CLAUSE.match(text, end))
+        or (_HAS.search(lead) and _LIKE_A.match(text, end))
+    )
+
+
+def _you_know_goes(text: str, match: re.Match[str], previous: str) -> bool:
+    """Whether this "you know" is plainly a filler, and not what somebody knows."""
+
+    lead, end = text[: match.start("tic")], match.end("tic")
+    if previous in _YOU_KNOW_KEEP_AFTER or previous in ("know", "knows"):
+        return False
+    paused = lead.rstrip().endswith(",")
+    if match.group("after"):
+        opens = _SENTENCE_START.search(lead) or _AND_YOU_KNOW.search(lead)
+        if paused or (opens and not _KNOWN.search(lead)):
+            return not _YOU_KNOW_ASKS.match(text, match.end())
+    if _KNOWN.search(lead):
+        return False
+    if paused:
+        return _ENDS_HERE.match(text, end) is not None
+    if previous in _HARD:
+        return match.group("after") is not None or _ENDS_HERE.match(text, end) is not None
+    return bool(_IT_IS.search(lead) and _YOU_KNOW_THEN.match(text, end))
+
+
+def _yeah_goes(text: str, match: re.Match[str], previous: str) -> bool:
+    """Whether this "yeah" is only said along the way, and not the answer."""
+
+    if previous in _YEAH_KEEP_AFTER:
+        return False
+    lead = text[: match.start("tic")]
+    ends = _ENDS_HERE.match(text, match.end()) is not None
+    if lead.rstrip().endswith(","):
+        return match.group("after") is not None or ends
+    joins = _JOINS.search(lead) is not None
+    return joins or (previous == "so" and (match.group("after") is not None or ends))
 
 
 def remove_verbal_tics(text: str) -> str:
     """Drop "you know", "I mean", "like" and a stray "yeah" used as filler, and words said twice.
 
-    Wispr Flow's cleanup deletes these (on one user's 2,453 dictations it dropped 96% of "you
-    know" and 79% of "like"). Each is kept where it carries meaning: "like" after a verb of
-    seeming or liking ("feels like", "I like", "would like") and before "that"; "you know"
-    asked or followed by its object ("do you know", "you know how"); "I mean" except at the start
-    of a sentence or between commas; "yeah" at the start of a sentence (an answer). "like"
-    also stays before examples ("tools like Codex", ", like the ...") and numbers ("like 500").
-    Against Wispr Flow's choices: 94.4% of the words removed were words it removed too.
+    A filler left in looks untidy; a word erased changes the message and nobody notices. So each
+    goes only where it is plainly a filler: between pauses ("it was, like, hard"), opening a
+    sentence before one, or in a few patterns that mean nothing else ("it was like really slow",
+    "and like we could wait", "it was you know the best"). Everywhere else it may compare ("someone
+    like you"), or be the verb ("let me know what you know"), and stays. "I mean" goes only where
+    it opens a sentence, as it may correct what was said before it ("tabs, no, I mean spaces").
     """
 
     def drop(match: re.Match[str]) -> str:
@@ -275,67 +408,32 @@ def remove_verbal_tics(text: str) -> str:
         start = _SENTENCE_START.search(before_text) is not None
         word_before = _WORD_BEFORE.search(before_text)
         previous = word_before.group(1).casefold() if word_before and not start else ""
-        word_after = _WORD_AFTER.search(text[match.end("tic") :])
-        following = word_after.group(1).casefold() if word_after else ""
-        commas = bool(match.group("before") or match.group("after"))
-        keep = False
         if tic == "like":
-            keep = (
-                previous in _LIKE_KEEP_AFTER
-                # Examples after a plural: "tools like Codex", "products like these".
-                or (len(previous) > 3 and previous.endswith("s") and not previous.endswith("ss"))
-                or (not match.group("after") and following in _LIKE_KEEP_BEFORE)
-                # Examples: "logs, like Sentry", "a model like VLM", ", like the best of both".
-                or (
-                    word_after is not None
-                    and word_after.group(1)[:1].isupper()
-                    and following != "i"
-                )
-                or (
-                    match.group("before")
-                    and not match.group("after")
-                    and following in {"the", "a", "an"}
-                )
-                # About: "like 500 tokens", "like ten minutes".
-                or following[:1].isdigit()
-                or following in _LIKE_NUMBERS
-                or (not match.group("after") and _LIKE_AS.match(text, match.end("tic")))
-            )
+            word_after = _WORD_AFTER.search(text[match.end("tic") :])
+            goes = _like_goes(text, match, previous, word_after.group(1) if word_after else "")
         elif tic == "you know":
-            keep = previous in _YOU_KNOW_KEEP_AFTER or (
-                not match.group("after")
-                and (
-                    following in _YOU_KNOW_KEEP_BEFORE
-                    or (following in _YOU_KNOW_KEEP_CLAUSE and (start or match.group("before")))
-                )
-            )
+            goes = _you_know_goes(text, match, previous)
         elif tic == "i mean":
-            keep = not (start or commas) or (
-                not match.group("after")
-                and (following in _I_MEAN_OBJECT or _I_MEAN_DEFINES.search(before_text))
-            )
-        elif tic == "yeah":
-            keep = start and not previous
-        if keep:
+            opens = _I_MEAN_OPENS.match(text, match.end("tic"))
+            goes = start and bool(opens or (match.group("after") and not before_text.strip()))
+        else:
+            goes = not start and _yeah_goes(text, match, previous)
+        if not goes:
             return match.group(0)
         if start:
             return _CAPITAL
+        if tic != "yeah" and _JOINS.search(before_text):
+            return " "  # "but like, why" -> "but why"
         # "it's hard you know, but" -> "it's hard, but": the comma after it ended a clause.
-        return ", " if match.group("after") and not match.group("before") else " "
+        paused = text[: match.start("tic")].rstrip().endswith(",")
+        return ", " if match.group("after") and not paused else " "
 
     value = _TIC.sub(drop, text)
-    value = _REPEAT.sub(
-        lambda m: (
-            m.group(0)
-            if m.group(1).casefold() in _REPEAT_OK or m.group(1).isdigit()
-            else m.group(1)
-        ),
-        value,
-    )
+    value = said_twice.once(value)
     value = re.sub(_CAPITAL + r"[\s,]*(\w)?", lambda m: (m.group(1) or "").upper(), value)
     value = value.replace(_CAPITAL, "")
     value = re.sub(r"[ \t]{2,}", " ", value)
-    value = re.sub(r"[ \t]+([,.!?;:])", r"\1", value)
+    value = _LOOSE_MARK.sub("", value)
     value = re.sub(r",([.!?])", r"\1", value)
     value = re.sub(r",{2,}", ",", value)
     value = re.sub(r"(^|\n)[ \t]+", r"\1", value)
@@ -402,11 +500,18 @@ def collapse_repeats(texts: list[str], *, limit: int = 2) -> list[int]:
 
 # Backtracking: the speaker takes back what they just said.
 _SCRATCH = re.compile(
-    # "Delete that file" and "scratch that itch" are not retractions; the others need a pause.
     r"\bscratch that\b(?! itch)[.!,।]?"
-    r"|\b(?:delete|strike|forget|cancel) that(?:[.!,।]|\s*$)"
-    r"|(?:(?<=^)|(?<=[.!?,।॥] )|(?<=[।॥])|(?<=\n))never ?mind\b[.!,।]?",
+    # "There's a stale lock file. Delete that." is for the agent. Said alone it is for Talkies.
+    r"|^\s*delete that[.!]*\s*$"
+    # "Never mind" as a sentence of its own after another, or as the last words. "Never mind the
+    # styling" and "if it's missing, never mind, just create it" are instructions.
+    r"|(?:(?<=[.!?।॥] )|(?<=[।॥])|(?<=\n))never ?mind[.!।](?=\s)"
+    r"|(?:^|(?<=[.!?,।॥] )|(?<=[।॥])|(?<=\n))never ?mind[.!।…]*\s*$",
     re.IGNORECASE,
+)
+# "If they time out, never mind."
+_CONDITION = re.compile(
+    r"\b(?:if|when|whenever|unless|where|in case)\b[^.!?।॥\n]*,\s*$", re.IGNORECASE
 )
 # A danda ends a Hindi sentence, a space after it or not.
 _BOUNDARY = re.compile(r"[.!?]\s+|[।॥]\s*|\n")
@@ -425,9 +530,20 @@ _SCRATCH_VERB_BEFORE = re.compile(
     re.IGNORECASE,
 )
 _SCRATCH_OBJECT_AFTER = re.compile(r"(?:\s+[\w'’-]+){0,2}\s+(?:off|from)\b", re.IGNORECASE)
+# What says that a correction follows, alone or in a row ("no wait", "sorry, I mean").
+_CORRECTS = r"(?:no|actually|sorry|i mean|or rather|make (?:that|it)|wait)"
 _MARKER = re.compile(
-    r",?\s+(?:actually|sorry|i mean|or rather|make (?:that|it)|wait)[,:]?\s+"
-    r"|,\s+no,?\s+",
+    rf"(?P<pause>,)?\s+(?P<marks>{_CORRECTS}(?:,?\s+{_CORRECTS})*)(?P<after>[,:])?\s+",
+    re.IGNORECASE,
+)
+# These take something back. "Actually", "wait" and "make it" also begin new words: "port 3000,
+# wait 10 seconds", "to 14, make it 16 on mobile".
+_TAKES_BACK = re.compile(r"\b(?:no|sorry|i mean|or rather)\b", re.IGNORECASE)
+# "It isn't Tuesday, no, Wednesday", "5 instead of 3, actually 4": the second in the place of the
+# first would say the opposite. Not "why don't we meet Tuesday".
+_DENIED = re.compile(
+    r"\b(?:not|never|no(?!,)|nor|without|cannot|instead of|rather than"
+    r"|\w+n['’]t(?!\s+(?:we|you|I)\b))\b[^.!?।॥\n]*$",
     re.IGNORECASE,
 )
 _NUMBER_WORDS = (
@@ -464,10 +580,66 @@ def _kind(word: str) -> str | None:
     return None
 
 
+# The words restated, up to a pause: "1.5" and "3 p.m. on Tuesday" are whole.
+_RESTATED = re.compile(r"(?:[^.,!?;।॥\n]|[.,](?=\w)|(?<=[ap]\.m)\.(?=\s+[a-z]))+", re.IGNORECASE)
+# Punctuation said aloud ends them as well; it isn't written as such yet.
+_SAID_MARK = re.compile(
+    r"\s+(?:comma|period|full stop|question mark|exclamation (?:mark|point)"
+    r"|new (?:line|paragraph))\b",
+    re.IGNORECASE,
+)
+_CLOCK = re.compile(r"\d\s?[ap]\.?m\b", re.IGNORECASE)
+_WHEN = re.compile(
+    r"(?:at|on|in|the|around|next|this|week|night|[ap]\.?m|o['’]clock|\d+(?:st|nd|rd|th))$",
+    re.IGNORECASE,
+)
+_MORE = (
+    r"(?:(?:at|on|in|for|to|from|with|by|before|after|and|or) "
+    r"(?:(?:the|an?|my|our|your|their) )?\S+)"
+)
+_THINGS = (
+    r"(?:(?!(?:is|was|has|does|works|fails|passes|needs)\b)[a-z]\w*s|people|percent|px|[kmg]b)"
+)
+_GOES_ON = re.compile(_MORE, re.IGNORECASE)
+_THINGS_GO_ON = re.compile(rf"{_THINGS}(?: {_MORE})?|{_MORE}", re.IGNORECASE)
+# After a pause the sentence goes on: "at 2, actually 3, and bring the slides".
+_THEN = re.compile(r"[^,]|$|,\s+(?:and|then|so|please|(?:on\s+)?\w+day)\b", re.IGNORECASE)
+# Before the number that "make it" changes: "padding to 8", not "column 2".
+_AMOUNT = re.compile(
+    r"\b(?:to|at|for|by|of|is|from|every|need|want|get|make (?:it|that))\s+$", re.IGNORECASE
+)
+
+
+def _alike(old: str, new: str) -> bool:
+    """Whether a word is said again, or another of its kind ("2 p.m." and "3 a.m.")."""
+
+    def bare(word: str) -> str:
+        word = word.strip(".,!?;:\"'()").casefold().replace(".", "")
+        return re.sub(r"^[ap]m$", "pm", re.sub(r"\d+(?:st|nd|rd|th)?", "0", word))
+
+    return bare(old) == bare(new) or (_kind(old) is not None and _kind(old) == _kind(new))
+
+
+def _goes_on(more: list[str], kind: str, *, clock: bool, takes_back: bool) -> bool:
+    """Whether the words after the restated one belong to it ("Wednesday at noon"). In "actually
+    Monday is better" they make a sentence of their own, and nothing is corrected."""
+
+    if not more or more in (["instead"], ["please"]) or all(_kind(word) == kind for word in more):
+        return True
+    if (clock or kind not in {"number", "name"}) and all(
+        _WHEN.match(word) or _kind(word) not in {None, "name"} for word in more
+    ):
+        return True
+    goes_on = _THINGS_GO_ON if kind == "number" else _GOES_ON
+    return takes_back and goes_on.fullmatch(" ".join(more)) is not None
+
+
 def _scratch(value: str) -> str:
     position = 0
     while match := _SCRATCH.search(value, position):
-        if _NEGATED.search(value[: match.start()]):
+        said_before = value[: match.start()]
+        never_mind = match.group(0).casefold().startswith("never")
+        if _NEGATED.search(said_before) or (never_mind and _CONDITION.search(said_before)):
             position = match.end()
             continue
         if (
@@ -496,30 +668,95 @@ def _scratch(value: str) -> str:
     return value
 
 
-def _correct(value: str) -> str:
-    """ "at 2, actually 3" -> "at 3": the restated words replace the ones they correct."""
+# "Move lunch to one? Actually no, let's say one thirty.": the correction is a sentence of its own.
+# Said with both "no" and "actually" or "wait", and "let's say" or "make it", up to its end.
+_NO_LETS_SAY = re.compile(
+    r"(?P<end>[.?!]|,)\s+(?P<marks>(?:oh,?\s+)?(?:(?:actually|wait),?\s+no|no,?\s+(?:actually|wait))[,.]?"
+    r"\s+(?:let['’]?s\s+(?:say|make\s+(?:it|that))|make\s+(?:it|that)))\s+"
+    r"(?P<new>(?:[^.,!?;।॥\n]|[.,](?=\w))+)(?P<stop>[.!?]+(?=\s|$)|$)",
+    re.IGNORECASE,
+)
+
+
+def _correct_after(value: str, taken: list[tuple[str, str, str]] | None = None) -> str:
+    """ "Can we move lunch to one? Actually no, let's say one thirty." -> "Can we move lunch to
+    one thirty?": only the last word before it, and only for another of its kind."""
+
+    position = 0
+    while match := _NO_LETS_SAY.search(value, position):
+        position = match.end()
+        before, new_words = value[: match.start()], match.group("new").split()
+        old_words = before.split(" ")
+        kind = _kind(old_words[-1])
+        clock = _CLOCK.search(match.group("new")) is not None
+        if (
+            kind in {None, "name"}
+            or not new_words
+            or len(new_words) > 4
+            or _kind(new_words[0]) != kind
+            or not _goes_on(new_words[1:], str(kind), clock=clock, takes_back=False)
+            or _part_of_longer(old_words[:-1], str(kind), new_words)
+            or _DENIED.search(before)
+        ):
+            continue
+        end = match.group("end") if match.group("end") != "," else match.group("stop")
+        new = " ".join(new_words)
+        if taken is not None:
+            taken.append((old_words[-1], match.group("marks"), new))
+        kept = " ".join([*old_words[:-1], new]) + end
+        value = kept + value[match.end() :]
+        position = len(kept)
+    return value
+
+
+def _correct(value: str, taken: list[tuple[str, str, str]] | None = None) -> str:
+    """ "at 2, actually 3" -> "at 3": the restated words replace the ones they correct. Only when
+    that is certain: the reader understands a correction left in, and can't see one made wrongly."""
 
     position = 0
     while match := _MARKER.search(value, position):
-        position = match.start() + 1
+        position = match.end() - 1
         before = value[: match.start()]
         tail = value[match.end() :]
+        marks = " ".join(match.group("marks").replace(",", " ").casefold().split())
         # "The budget is 5. Actually 3 people are coming.": a marker that starts a new
         # sentence begins new words, it doesn't correct the finished sentence.
-        if before.rstrip()[-1:] in ".!?" and match.group(0).lstrip(" ,")[:1].isupper():
+        if before.rstrip()[-1:] in ".!?" and match.group("marks")[:1].isupper():
             continue
         if before.rstrip()[-1:] in "।॥":  # after a Hindi sentence: new words, as above
             continue
         # "When I say five, I mean five sharp": a definition, not a correction.
-        if "mean" in match.group(0).casefold() and _I_MEAN_DEFINES.search(before):
+        if "mean" in marks and _I_MEAN_DEFINES.search(before):
             continue
-        restated = re.match(r"[^.,!?;।॥\n]+", tail)
+        if marks.startswith(("no", "make", "i mean")) and not match.group("pause"):
+            continue  # "there are no 3", "these 2 make it 5", "by noon I mean midday"
+        if marks.endswith("wait") and not match.group("after"):
+            continue
+        if _DENIED.search(before):
+            continue
+        restated = _RESTATED.match(tail)
         if not restated:
             continue
-        new_words = restated.group(0).split()
+        mark = _SAID_MARK.search(tail, 0, restated.end())
+        end = mark.start() if mark else restated.end()
+        new_words = tail[:end].split()
         if not new_words or len(new_words) > 4:
             continue
         kind = _kind(new_words[0])
+        if not kind:
+            continue
+        rest = tail[end:]
+        takes_back = _TAKES_BACK.search(marks) is not None
+        if kind == "name" and (
+            # "On Chrome, no Firefox", "I gave it to Priya, sorry Tom", "in Settings, make it Dark"
+            (marks.endswith(("no", "sorry")) and not match.group("after"))
+            or marks.endswith("make it")
+        ):
+            continue
+        # "Ask Priya, actually Tom, can you?", "3000, actually 3001, if it is free"
+        if (not takes_back or (kind == "name" and "sorry" in marks)) and not _THEN.match(rest):
+            continue
+        clock = _CLOCK.search(tail[:end]) is not None
         old_words = before.split(" ")
         # The corrected word is among the last few before the marker, of the same kind.
         for back in range(1, min(4, len(old_words)) + 1):
@@ -531,26 +768,66 @@ def _correct(value: str) -> str:
             if back > 1 and word[-1:] in "।॥":
                 break
             first_of_sentence = index == 0 or old_words[index - 1][-1:] in ".!?"
-            if kind and _kind(word) == kind and not (kind == "name" and first_of_sentence):
-                kept = " ".join(old_words[:index])
-                rest = tail[restated.end() :]
-                value = (kept + " " if kept else "") + " ".join(new_words) + rest
-                position = len(kept)
-                break
+            if _kind(word) != kind or (kind == "name" and first_of_sentence):
+                continue
+            if _part_of_longer(old_words[:index], kind, new_words):
+                continue
+            # What stood between them would be lost, unless it is said again.
+            between = old_words[index + 1 :]
+            again = new_words[1:back]
+            if len(again) < len(between) or not all(map(_alike, between, again)):
+                continue
+            if not _goes_on(new_words[back:], kind, clock=clock, takes_back=takes_back):
+                continue
+            kept = " ".join(old_words[:index])
+            amount = between or takes_back or not marks.endswith(("make it", "make that"))
+            if kind == "number" and not amount and not _AMOUNT.search(kept + " "):
+                continue
+            if taken is not None:
+                old = " ".join(old_words[index:])
+                taken.append((old, match.group("marks"), " ".join(new_words)))
+            value = (kept + " " if kept else "") + " ".join(new_words) + rest
+            position = len(kept)
+            break
     return value
 
 
-def apply_backtrack(text: str) -> str:
-    """Take back what the speaker retracted: "scratch that", "never mind", and restated
-    corrections ("Tuesday, no, Wednesday")."""
+def _part_of_longer(before: list[str], kind: str, new_words: list[str]) -> bool:
+    """Whether the word after these is only the end of a number or a name: "twenty five", "a
+    hundred", "Google Drive"."""
 
-    return _correct(_scratch(text)).strip()
+    if not before or before[-1][-1:] in ".,!?;:":
+        return False
+    if kind == "number" and before[-1].casefold() in {"a", "point", "minus"}:
+        return True
+    if kind == "name" and (len(before) == 1 or before[-2][-1:] in ".!?") and len(new_words) == 1:
+        return False  # "Ask John": the capital is the sentence's
+    return kind in {"number", "name"} and _kind(before[-1]) == kind
+
+
+def apply_backtrack(text: str, taken: list[tuple[str, str, str]] | None = None) -> str:
+    """Take back what the speaker retracted: "scratch that", "never mind", and restated
+    corrections ("Tuesday, no, Wednesday"). Each of the last is added to ``taken`` as (what was
+    said first, the words that took it back, what was said instead)."""
+
+    return _correct(_correct_after(_scratch(text), taken), taken).strip()
 
 
 # Said at the very end of a dictation: paste, then press Return (Wispr Flow's "press enter").
 # "Send it" is left out on purpose: "review the doc and send it" is ordinary dictation.
 _SUBMIT = re.compile(
     r"(?:^|[\s,.;:!?…]+)(?:press|hit|and press|then press) (?:enter|return)[\s.!,]*$",
+    re.IGNORECASE,
+)
+
+
+# "Please do not press enter", "it closes when I press enter", "the words press enter": about
+# the key, said straight on. A send nobody asked for is worse than one said again.
+_ABOUT_RETURN = re.compile(
+    r"(?:\b(?:not|never|to|dont|didnt|doesnt|wont|cant|shouldnt|cannot|i|you|we|they|he|she|it"
+    r"|who|someone|somebody|users?|people|can|could|should|must|may|might|will|would|when|if|after"
+    r"|before|or|by|the|a|an|words?|say|says|said|saying|type|types|phrase|command|called|named"
+    r"|labelled|labeled|reads|literal|literally|always|only)|n['’]t|['’](?:ll|d|ve))$",
     re.IGNORECASE,
 )
 
@@ -562,12 +839,8 @@ def take_submit_command(text: str) -> tuple[str, bool]:
     if not match:
         return text, False
     kept = text[: match.start()]
-    # "Please do not press enter", "remember to press enter": words about the key, said
-    # straight on, not the command.
     said_straight_on = not re.match(r"[\s,.;:!?…]*", match.group(0)).group(0).strip()
-    if said_straight_on and re.search(
-        r"(?:\b(?:not|never|to|dont|didnt|doesnt|wont|cant|shouldnt)|n['’]t)$", kept, re.I
-    ):
+    if said_straight_on and _ABOUT_RETURN.search(kept):
         return text, False
     # Keep the sentence's own full stop: "Thanks. Press enter." -> "Thanks."
     trailing = match.group(0)
@@ -740,9 +1013,47 @@ def _markers(text: str) -> list[tuple[int, int, bool]] | None:
             if re.fullmatch(r"finally|lastly", text[match[0] : match[1]], re.IGNORECASE):
                 break
         counts = len(found) >= 2 and (all(strong for *_, strong in found) or len(found) >= 3)
+        # "Number one" is said for a list only; "first" and "finally" in any account of things.
+        if family == 0 and counts:
+            counts = _is_list(text, found)
         if counts and (best is None or found[0][0] < best[0][0]):
             best = found
     return best
+
+
+# "There are two reasons", "a few things", "the steps are": said before a list, not in passing.
+_ANNOUNCES = re.compile(
+    r"\b(?:two|three|four|five|six|seven|eight|nine|ten|few|several|some|following|these|\d)\s+"
+    r"(?:[\w'’-]+\s+){0,2}[\w'’-]+s\b"
+    r"|\bhere(?:['’]s| is| are)\b"
+    r"|\b(?:list|steps|reasons|things|options|points|items|tasks|goals|agenda|plan|order|to-?dos?"
+    r"|questions|changes|issues|priorities|requirements|ways|follows)\b[^.!?]{0,20}$|:\s*$",
+    re.IGNORECASE,
+)
+_ITEM_WORDS = 15  # an item of a list that nothing else gives away is short, and one sentence
+_ANNOUNCED_ITEM_WORDS = 60
+
+
+def _is_list(text: str, markers: list[tuple[int, int, bool]]) -> bool:
+    """Whether "first ... second ..." are the items of a list, and not an account that happens to
+    count: said close together, announced as one, or counted on to a third."""
+
+    spans = [(start, end) for start, end, _strong in markers]
+    counted = [text[start:end].casefold() not in ("finally", "lastly") for start, end in spans]
+    on_to_a_third = sum(counted) >= 3 and all(strong for *_, strong in markers)
+    before = _LIST_SENTENCE_END.split(text[: spans[0][0]].strip())
+    # The sentence the first item is in, or the whole one just before it.
+    said_before = next((part for part in reversed(before) if part.strip()), "")
+    announced = on_to_a_third or _ANNOUNCES.search(said_before.strip()) is not None
+    for (_, end), (start, _) in zip(spans, spans[1:], strict=False):
+        item = text[end:start]
+        sentences = len(_LIST_SENTENCE_END.findall(item))
+        words = len(item.split())
+        if words > (_ANNOUNCED_ITEM_WORDS if announced else _ITEM_WORDS):
+            return False
+        if not announced and sentences > 1:
+            return False
+    return True
 
 
 def _item(text: str) -> str:
@@ -758,13 +1069,7 @@ def format_lists(text: str) -> str:
     sentence; what follows becomes a paragraph after the list (and may hold another list).
     """
 
-    bullets = list(
-        re.finditer(
-            r"(?<![\w'])(?:bullet\s+point|new\s+bullet|next\s+bullet)(?![\w'])[,:]?",
-            text,
-            re.IGNORECASE,
-        )
-    )
+    bullets = bullet_points(text)
     # One "next bullet" inside a sentence is talk about bullets ("say next bullet between each
     # one"); a single bullet is a list only where a sentence or line starts.
     if len(bullets) == 1 and not _SENTENCE_START.search(text[: bullets[0].start()]):
@@ -820,44 +1125,58 @@ def apply_vocabulary(text: str, vocabulary: list[str] | set[str]) -> str:
 
     - Squashed matches: the same letters and digits once case, spaces and hyphens are ignored
       ("PostgresQL", "use effect", "type script" for PostgreSQL, useEffect, TypeScript). A word
-      heard all in lowercase keeps its case ("kubectl" may be the command).
+      heard all in lowercase keeps its case ("kubectl" may be the command), and lowercase words
+      heard apart are never joined into a name spelled as one plain word: "our sales force" is
+      not Salesforce, nor "the co-pilot" Copilot. "Sales Force", heard as a name, is.
     - Near spellings of a word written as a name (capitalised, not starting a sentence) when
       the dictionary word is a name too, of about the same length and at least 0.8 alike:
       "Jithub" for GitHub, "Kriya" for Priya. Ordinary lowercase words are never touched, so
-      "motion" never becomes "Notion".
+      "motion" never becomes "Notion"; nor is a word the language has ("the Motion app"), or
+      one inside somebody's longer name ("Natalie Portman" is not Postman).
+
+    The guards are Run 14's (talkies-experiments/run14-vocab): with the same 40 words, on public
+    speech they kept every identifier the rule without them got right and changed 0 everyday
+    texts in place of 5.
     """
 
-    from difflib import SequenceMatcher
-
-    words = sorted(
-        {word.strip() for word in vocabulary if len(_squash(word)) >= 2},
-        key=lambda word: -len(word),
-    )
-    if not words or not text:
+    if not text:
         return text
-    squashed = {_squash(word): word for word in words}
+    squashed, names = _prepared(tuple(vocabulary))
+    if not squashed:
+        return text
     tokens = list(_VOCABULARY_TOKEN.finditer(text))
+    letters = [_squash(token.group()) for token in tokens]
+    # Only words joined by one space or hyphen are read together: never across punctuation.
+    joined = [
+        b.start() - a.end() == 1 and text[a.end()] in " -"
+        for a, b in zip(tokens, tokens[1:], strict=False)
+    ]
     out: list[str] = []
     position = 0
     index = 0
     while index < len(tokens):
         replaced = False
         for size in (3, 2, 1):
+            if index + size > len(tokens) or not all(joined[index : index + size - 1]):
+                continue
+            target = squashed.get("".join(letters[index : index + size]))
+            if target is None and size > 1:
+                continue
             group = tokens[index : index + size]
-            if len(group) < size:
-                continue
-            # Only words joined by spaces or hyphens: never across punctuation.
-            gaps = [text[a.end() : b.start()] for a, b in zip(group, group[1:], strict=False)]
-            if any(not re.fullmatch(r"[ -]", gap) for gap in gaps):
-                continue
             heard = text[group[0].start() : group[-1].end()]
-            target = squashed.get(_squash(heard))
             # Case alone is left as heard when it's all lowercase: in a terminal "kubectl" or
             # "typescript" may be a command, and capitalising it would break the command.
             if target is not None and heard.casefold() == target.casefold() and heard.islower():
                 target = None
+            if (
+                target is not None
+                and (size > 1 or "-" in heard)
+                and _plain_name(target)
+                and _heard_in_lowercase(text, group[0].start(), heard)
+            ):
+                target = None
             if target is None and size == 1:
-                target = _near_name(text, group[0], words, SequenceMatcher)
+                target = _near_name(text, group[0], names)
             if target is not None and heard != target:
                 out.append(text[position : group[0].start()] + target)
                 position = group[-1].end()
@@ -867,6 +1186,63 @@ def apply_vocabulary(text: str, vocabulary: list[str] | set[str]) -> str:
         if not replaced:
             index += 1
     return "".join(out) + text[position:]
+
+
+# A name of the dictionary: as written, without case, and its letters as bits.
+_Known = tuple[str, str, int]
+
+
+@lru_cache(maxsize=4)
+def _prepared(vocabulary: tuple[str, ...]) -> tuple[dict[str, str], dict[int, list[_Known]]]:
+    """The dictionary ready to be looked up, once for each version of it: an imported one can
+    hold thousands of words. The words by their letters alone, and the names by their length."""
+
+    words = sorted(
+        {word.strip() for word in vocabulary if len(_squash(word)) >= 2},
+        key=lambda word: (-len(word), word),
+    )
+    names: dict[int, list[_Known]] = {}
+    for word in words:
+        # Names only: acronyms like API match only exactly ("April" is not "API").
+        if word[:1].isupper() and not word.isupper() and word.isalpha():
+            folded = word.casefold()
+            names.setdefault(len(word), []).append((word, folded, _letters(folded)))
+    return {_squash(word): word for word in words}, names
+
+
+def _letters(word: str) -> int:
+    """Which letters a word has, as bits. Two letters may share one, which only makes words
+    look more alike than they are."""
+
+    mask = 0
+    for letter in word:
+        mask |= 1 << (ord(letter) & 63)
+    return mask
+
+
+def _replace_words(text: str, replacements: dict[str, str]) -> str:
+    """The dictionary's phrases replaced, whole words in any case. Those of more words come first,
+    or "grafanna" would leave nothing of "grafanna clout" to find; otherwise in its order."""
+
+    def special(value: str) -> bool:  # the two letters that re and casefold pair differently
+        return "ı" in value or "İ" in value
+
+    folded, odd = text.casefold(), special(text)
+    for source, target in sorted(replacements.items(), key=lambda entry: -entry[0].count(" ")):
+        # Looked for first: a pattern for each of thousands of phrases would take a tenth of a
+        # second for every dictation.
+        if not (odd or special(source) or source.casefold() in folded):
+            continue
+        replaced = re.sub(
+            _whole_word(source),
+            lambda _, replacement=target: replacement,
+            text,
+            flags=re.IGNORECASE,
+        )
+        if replaced != text:
+            text = replaced
+            folded, odd = text.casefold(), special(text)
+    return text
 
 
 def vocabulary_terms(initial_prompt: str, replacements: dict[str, str]) -> list[str]:
@@ -881,24 +1257,68 @@ def vocabulary_terms(initial_prompt: str, replacements: dict[str, str]) -> list[
     return [t for t in terms if t and not (t.casefold() in seen or seen.add(t.casefold()))]
 
 
-def _near_name(text: str, token: re.Match[str], words: list[str], matcher: Any) -> str | None:
+def _plain_name(term: str) -> bool:
+    """One capitalised word (Dropbox, Salesforce), so that its parts in lowercase are English."""
+
+    return term.isalpha() and term[:1].isupper() and term[1:].islower()
+
+
+def _starts_sentence(text: str, start: int) -> bool:
+    return re.search(r"(?:^|[.!?:]\s+|\n)$", text[:start]) is not None
+
+
+def _heard_in_lowercase(text: str, start: int, heard: str) -> bool:
+    """Written without a capital, or with only the one that starts the sentence."""
+
+    return heard[1:].islower() and (heard[:1].islower() or _starts_sentence(text, start))
+
+
+_TITLES = frozenset({"mr", "mrs", "ms", "mx", "dr", "prof", "sir", "st"})
+
+
+def _in_longer_name(text: str, token: re.Match[str]) -> bool:
+    """A name beside it that is no ordinary word, or a title: "Natalie Portman", "Mr Dockery"."""
+
+    def name(word: str) -> bool:
+        return word[:1].isupper() and word != "I" and not common_word(word)
+
+    before = re.search(r"([^\W\d_][\w'’.-]*)\s+$", text[: token.start()])
+    if before:
+        word = before.group(1).rstrip(".")
+        if word.casefold() in _TITLES or name(word):
+            return True
+    after = re.match(r"\s+([^\W\d_][\w'’-]*)", text[token.end() :])
+    return after is not None and name(after.group(1))
+
+
+def _near_name(text: str, token: re.Match[str], names: dict[int, list[_Known]]) -> str | None:
+    from difflib import SequenceMatcher
+
     heard = token.group()
-    starts_sentence = re.search(r"(?:^|[.!?:]\s+|\n)$", text[: token.start()]) is not None
+    starts_sentence = _starts_sentence(text, token.start())
     if starts_sentence or not heard[:1].isupper() or len(heard) < 5 or not heard.isalpha():
         return None
     best, score = None, 0.0
-    for word in words:
-        # Names only (acronyms like API match only exactly: "April" is not "API"), and about
-        # the same length ("Graph" is not "GraphQL").
-        name = word[:1].isupper() and not word.isupper() and word.isalpha()
-        if not name or abs(len(word) - len(heard)) > 1:
-            continue
-        ratio = matcher(None, heard.casefold(), word.casefold()).ratio()
-        if ratio > score:
-            best, score = word, ratio
+    folded = heard.casefold()
+    mine = _letters(folded)
+    # Of about the same length ("Graph" is not "GraphQL"), the longest first.
+    for length in (len(heard) + 1, len(heard), len(heard) - 1):
+        for word, known, theirs in names.get(length, ()):
+            # 0.8 alike is 0.4 of the letters of both, so a few that the other lacks rule it out.
+            most = min(
+                len(folded) - (mine & ~theirs).bit_count(),
+                len(known) - (theirs & ~mine).bit_count(),
+            )
+            if most < 0.4 * (len(folded) + len(known)) - 1e-9:
+                continue
+            ratio = SequenceMatcher(None, folded, known).ratio()
+            if ratio > score:
+                best, score = word, ratio
     # 0.8 keeps "Jithub" -> GitHub and "Kriya" -> Priya; over 2,400 real dictations, 0.7 also
     # turned "Mishra" into "Aisha" and "Huyen" into "Nguyen".
-    return best if score >= 0.8 else None
+    if score < 0.8 or known_word(heard) or _in_longer_name(text, token):
+        return None
+    return best
 
 
 # ---- words on screen -----------------------------------------------------------------------------
@@ -908,23 +1328,34 @@ CONTEXT_SIMILARITY = 0.8  # as the dictionary's names ("Kriya" for Priya)
 CONTEXT_MARGIN = 0.1  # and clearly nearer than the next name on screen
 _CONTEXT_WORD = re.compile(r"[^\W\d_][\w'’.+#-]*[\w+#]|[^\W\d_]", re.UNICODE)
 _COMMON: set[str] | None = None
+_LISTED_NAMES: set[str] = set()
 
 
 def common_word(word: str) -> bool:
     """A word of the language (lowercase in the system word list), so never someone's name.
 
     macOS ships /usr/share/dict/words, with names capitalised and ordinary words in lowercase;
-    without it (most Linux systems) nothing counts as common and the other checks still hold.
+    without it (a small Linux install; scripts/install.sh adds it) nothing counts as common and the
+    other checks still hold.
     """
 
-    global _COMMON
+    global _COMMON, _LISTED_NAMES
     if _COMMON is None:
         try:
             listed = Path("/usr/share/dict/words").read_text(encoding="utf-8", errors="ignore")
         except OSError:
             listed = ""
         _COMMON = {line for line in listed.split() if line.islower()}
+        _LISTED_NAMES = {line.casefold() for line in listed.split() if not line.islower()}
     return word.casefold() in _COMMON
+
+
+def known_word(word: str) -> bool:
+    """In the system word list in any case, names included, or its singular is."""
+
+    key = word.casefold().rstrip(".")
+    singular = key[:-1] if key.endswith("s") else key
+    return any(common_word(form) or form in _LISTED_NAMES for form in (key, singular))
 
 
 def context_terms(parts: list[str], *, limit: int = CONTEXT_TERMS) -> list[str]:
@@ -1072,6 +1503,7 @@ def learn_corrections(
     vocabulary: list[str] | None = None,
     *,
     limit: int = 3,
+    skipped: Counter[str] | None = None,
 ) -> list[dict[str, str]]:
     """Dictionary entries an edit suggests: words the user fixed by hand.
 
@@ -1081,6 +1513,7 @@ def learn_corrections(
     GitHub). Ordinary word fixes ("their" -> "there"), rewrites, dates and days, and words the
     dictionary already has are left out. ``{"heard", "written"}``; heard equals written when
     the word alone is enough (its spacing or case was wrong, and apply_vocabulary fixes that).
+    ``skipped`` counts why the other changes were left out, for the log: never the words.
     """
 
     from difflib import SequenceMatcher
@@ -1095,12 +1528,21 @@ def learn_corrections(
     matcher = SequenceMatcher(None, [bare(w) for w in old], [bare(w) for w in new], autojunk=False)
     # A rewrite, not a fix: too much changed to say which word was misheard.
     kept = sum(block.size for block in matcher.get_matching_blocks())
+    skipped = Counter() if skipped is None else skipped
     if len(old) - kept > max(3, 0.4 * len(old)):
+        skipped["rewritten"] += 1
         return []
+    english = _is_english(new)
     known_heard = {phrase.casefold() for phrase in replacements or {}}
     found: list[dict[str, str]] = []
     for tag, i1, i2, j1, j2 in matcher.get_opcodes():
-        if tag != "replace" or i2 - i1 > 3 or j2 - j1 > 3:
+        if tag == "equal":
+            continue
+        if tag != "replace":
+            skipped["words added" if tag == "insert" else "words deleted"] += 1
+            continue
+        if i2 - i1 > 3 or j2 - j1 > 3:
+            skipped["too many words"] += 1
             continue
         heard, written = _closest_span(
             [bare(word) for word in old[i1:i2]], [bare(word) for word in new[j1:j2]]
@@ -1110,21 +1552,30 @@ def learn_corrections(
             continue
         # Markup, or numbers: "$45,000" -> "45,000 dollars" is formatting, not a misheard word.
         if re.search(r"[<>$€£\d]", heard) or re.search(r"[<>]|^\d", written):
+            skipped["a number or markup"] += 1
             continue
         if heard.casefold() in known_heard or written.casefold() in _NOT_LEARNED:
+            skipped["in the dictionary, or a date"] += 1
             continue
         sentence_start = j1 == 0 or new[j1 - 1].rstrip("\"')”’").endswith((".", "!", "?", ":"))
         if heard.casefold() == written.casefold() and (
             heard[1:] == written[1:] or written.islower()
         ):
+            skipped["only its capitals"] += 1
             continue  # only the first letter's case (a sentence start), or lower-cased
-        if not _looks_like_a_term(written, sentence_start):
+        if not _looks_like_a_term(written, sentence_start) and not (
+            # "test" -> "pytest" would write every test so.
+            english and _is_no_english_word(written) and _squash(heard) not in _squash(written)
+        ):
+            skipped["an everyday word"] += 1
             continue
         # Already fixed next time: the dictionary spells it this way from what was heard.
         if vocabulary and apply_vocabulary(f"so {heard}", vocabulary)[3:] == written:
+            skipped["in the dictionary, or a date"] += 1
             continue
         similar = SequenceMatcher(None, _squash(heard), _squash(written)).ratio()
         if similar < 0.5:
+            skipped["sounds different"] += 1
             continue
         # Spacing or case alone: the word on its own is enough, unless it was heard all in
         # lowercase, which apply_vocabulary leaves alone (it may be a command).
@@ -1135,12 +1586,42 @@ def learn_corrections(
     return found[:limit]
 
 
+# Typed for speed or tone: spellings of everyday words, not terms.
+_INFORMAL = one_of(
+    "gonna wanna gotta kinda sorta dunno lemme gimme cuz coz tho thru thx thanx pls plz lol btw"
+    " idk imo omg asap yeah yep yup nope hmm haha okay alright hey hiya abt cos tbh"
+)
+
+
+def _is_no_english_word(written: str) -> bool:
+    """A term typed in lowercase, as they are in a terminal ("redis", "pytest", "nginx"): letters
+    that make no English word, nor a form of one."""
+
+    words = written.casefold().split()
+    return all(re.fullmatch(r"[a-z][a-z0-9]{2,}", word) for word in words) and any(
+        word not in _INFORMAL and not everyday_word(word) for word in words
+    )
+
+
+def _is_english(words: list[str]) -> bool:
+    """Whether most of the longer words are English ones. In another language every ordinary
+    fix would look like a term; without the system's word list nothing can be said."""
+
+    longer = [word for each in words if len(word := each.strip(_EDGE_PUNCTUATION)) > 3]
+    known = sum(everyday_word(word.casefold()) for word in longer if word.isalpha())
+    return known_word("the") and (not longer or known >= 0.5 * len(longer))
+
+
 def _closest_span(heard: list[str], written: list[str]) -> tuple[str, str]:
     """The parts of a changed stretch that correspond: "and use effect" -> "in useEffect"
-    gives ("use effect", "useEffect"), leaving out the small word changed beside it."""
+    gives ("use effect", "useEffect"), leaving out the small word changed beside it. Words
+    that became one are taken whole: "pie test" -> "pytest" is not about "test"."""
 
     from difflib import SequenceMatcher
 
+    whole = " ".join(heard), " ".join(written)
+    if len(written) == 1 and SequenceMatcher(None, *map(_squash, whole)).ratio() >= 0.75:
+        return whole
     best = (" ".join(heard), " ".join(written))
     score = -1.0
     for a in range(len(heard)):
@@ -1353,6 +1834,9 @@ def _whole_word(source: str) -> str:
     return f"{start}{re.escape(source)}{end}"
 
 
+_CASED_NAME = re.compile(r"\b(?=\w*(?:[a-z0-9][A-Z]|_))\w+")
+
+
 def normalize_text(
     text: str,
     *,
@@ -1366,7 +1850,24 @@ def normalize_text(
     vocabulary: list[str] | None = None,
     tics: bool = False,
     context: list[str] | None = None,
+    code: bool = False,
+    numbers: bool = False,
+    hesitations: bool = False,
+    language: str = "",
+    project: Project | None = None,
+    mentions: bool = False,
+    directory: Path | None = None,
+    leave: Iterable[str] = (),
+    changed: list[tuple[str, str]] | None = None,
+    before: WrittenBefore | None = None,
 ) -> str:
+    """What was recognised, cleaned as the switches say. ``code`` writes code said aloud
+    (spoken_code.py), and ``numbers`` the numbers a developer reads as digits
+    (spoken_numbers.py). Names of the ``project`` in front are spelled as it does
+    (project_terms.py), but for the phrases in ``leave``, and each is added to ``changed`` as
+    (heard, written); with ``mentions`` "at file ..." is written as ``@path``, from
+    ``directory``. Without a project, ``before`` has the names to write again."""
+
     value = re.sub(r"[ \t]+", " ", text).strip()
     if tics and has_indic(value):
         # Its rules were learned on English: in Hindi a word said twice is often grammar
@@ -1376,29 +1877,53 @@ def normalize_text(
     if spoken_commands:
         value = _NEWLINE_WORD.sub("new line", value)
     if fillers:
-        value = remove_fillers(value)
+        value = remove_fillers(value, language)
+    elif hesitations:
+        value = remove_hesitations(value, language)
     # Corrections before tics: "John, I mean Jane" needs its "I mean" to replace John.
     if backtrack:
         value = apply_backtrack(value)
     if tics:
         value = remove_verbal_tics(value)
+    asked: set[str] = set()  # names whose case was said ("camel case created at"): they stay
+    if code:
+        heard = value
+        value = write_code(value, names=project)
+        asked = set(_CASED_NAME.findall(value)) - set(_CASED_NAME.findall(heard))
     if spoken_commands:
-        value = spoken_layout(spoken_punctuation(value))
+        # Which marks are only talked about is settled first, on the sentence as it was said.
+        value = _write_layout(_write_marks(keep_mentions(value)))
+    value = release(value)
     if lists:
         value = "\n".join(format_lists(line) for line in value.split("\n"))
-    for source, target in (replacements or {}).items():
-        value = re.sub(
-            _whole_word(source),
-            lambda _, replacement=target: replacement,
-            value,
-            flags=re.IGNORECASE,
-        )
+    if replacements:
+        value = _replace_words(value, replacements)
     value = re.sub(r" *\n *", "\n", value)
     value = re.sub(r"\n{3,}", "\n\n", value)
     value = value.strip()
     if vocabulary:
         value = apply_vocabulary(value, vocabulary)
-    if context:  # after the user's own words, which win
+    if numbers:
+        value = write_numbers(value)
+    if project is not None:  # after the user's own words, which win
+        value = apply_project_terms(
+            value,
+            project,
+            keep=(*(vocabulary or ()), *asked),
+            leave=leave,
+            changed=changed,
+            mentions=mentions,
+            directory=directory,
+        )
+    elif before is not None:
+        value = apply_written_before(
+            value,
+            before,
+            keep=(*(vocabulary or ()), *asked),
+            leave=leave,
+            mentions=mentions,
+        )
+    if context:
         value = apply_context(value, context, vocabulary=vocabulary)
     if style:
         value = apply_style(value, style)

@@ -42,9 +42,13 @@ from pathlib import Path
 from typing import Any
 from urllib.request import Request
 
+from . import outbound
 from .config import SHADOW_PROVIDERS, dashboard_port_path, state_dir, write_private_file
+from .edit_contract import TIDY
+from .edit_guard import check, unmarked
 from .llm import CLI_PROVIDERS, ProviderError, cli_provider
 from .llm.cli import find_cli
+from .platform import settings_page
 from .store import TranscriptStore, is_private
 from .writeup import _fetch_json, chat, find_model
 
@@ -219,7 +223,7 @@ class EditorServer:
             self._stop()
             path = Path(self.model).expanduser()
             if not self.model or path.suffix.lower() != ".gguf" or not path.is_file():
-                raise ProviderError("Choose the editor's .gguf file in Settings")
+                raise ProviderError(f"Choose the editor's .gguf file in {settings_page()}")
             port = self._port()
             argv = [
                 self.executable,
@@ -389,6 +393,7 @@ class ShadowCleanup:
         self._worker: threading.Thread | None = None
         self._closed = False
         self.running: int | None = None  # the dictation being worked on now
+        self._stop_run: Callable[[], None] | None = None  # kills the cloud CLI it was given to
         self.dropped = 0  # dictations dropped unasked: more were waiting than max_pending
         self.editor: EditorServer | None = None
 
@@ -468,6 +473,23 @@ class ShadowCleanup:
         if self.editor is not None and self.running is None:
             self.editor.stop_if_idle(now)
 
+    def only_here(self) -> None:
+        """A shadow in the cloud was turned off: the dictations waiting for it aren't sent, and
+        a run under way is stopped. Called once the setting says so."""
+
+        with self._lock:
+            here = [job for job in self._jobs if job.provider not in CLI_IDS]
+            self._jobs.clear()
+            self._jobs.extend(here)
+            stop, self._stop_run = self._stop_run, None
+        if stop is not None:
+            stop()
+
+    def _may_ask(self, job: Job) -> bool:
+        """Whether the user still has dictations sent to a cloud, for a job that is one's."""
+
+        return job.provider not in CLI_IDS or self._behavior().shadow_provider in CLI_IDS
+
     def close(self) -> None:
         """No more dictations; llama-server is stopped."""
 
@@ -511,7 +533,7 @@ class ShadowCleanup:
         """Ask the shadow about one dictation and keep what it says (or its error) in the
         dictation's metadata; None when it is no longer one to ask about."""
 
-        if not self._still_shadowable(job.transcript_id):
+        if not self._still_shadowable(job.transcript_id) or not self._may_ask(job):
             return None
         prompt = shadow_prompt(job.raw_text, job.pasted)
         # The model as configured, until the provider says which it is (the local server's first).
@@ -528,6 +550,11 @@ class ShadowCleanup:
             text = clean_answer(ask(prompt), job.pasted)
             record["text"] = text
             record["same"] = same_words(text, job.pasted)
+            if not record["same"]:
+                # Whether Talkies' own check would have pasted this version (edit_guard).
+                verdict = check(job.pasted, unmarked(job.pasted, text), TIDY, heard=job.raw_text)
+                if not verdict.ok:
+                    record["guard"] = verdict.record()
         except Truncated:
             # No version: counted neither as the same nor as a different one.
             record["text"] = None
@@ -538,8 +565,9 @@ class ShadowCleanup:
             record["error"] = (str(exc) or type(exc).__name__)[:300]
         record["seconds"] = round(time.monotonic() - started, 2)
         record["at"] = datetime.now().astimezone().isoformat(timespec="seconds")
-        if not self._still_shadowable(job.transcript_id):
-            return None  # made private or discarded meanwhile: nothing of the answer is kept
+        if not self._still_shadowable(job.transcript_id) or not self._may_ask(job):
+            # Made private or discarded meanwhile, or the cloud turned off: no answer is kept.
+            return None
         self.store.update_metadata(job.transcript_id, {"shadow": record})
         return record
 
@@ -589,14 +617,29 @@ class ShadowCleanup:
             program = CLI_PROVIDERS[provider_id][0].program
             raise ProviderError(f"{program} isn't installed")
 
-        def gate(_kill: Callable[[], None]) -> Callable[[], None]:
-            # Just before the dictation leaves: made private or discarded since, it doesn't.
-            if not self._still_shadowable(job.transcript_id):
-                raise ProviderError("No longer shadowed: private or discarded")
-            return lambda: None
+        def over() -> None:
+            with self._lock:
+                self._stop_run = None
 
+        def gate(kill: Callable[[], None]) -> Callable[[], None]:
+            # Just before the dictation leaves: made private or discarded since, it doesn't. Nor
+            # with the cloud turned off: only_here finds the run, or this look finds the change.
+            with self._lock:
+                self._stop_run = kill
+            if not self._still_shadowable(job.transcript_id) or not self._may_ask(job):
+                over()
+                raise ProviderError("No longer shadowed: private, discarded or turned off")
+            return over
+
+        row = self.store.get(job.transcript_id)
+        about = outbound.about(
+            gate,
+            "shadow",
+            words=outbound.words(job.pasted),
+            items=[outbound.item(row)] if row else [],
+        )
         return cli.model or cli.name, lambda prompt: cli.complete(
-            SHADOW_SYSTEM, prompt, timeout=ANSWER_TIMEOUT, gate=gate
+            SHADOW_SYSTEM, prompt, timeout=ANSWER_TIMEOUT, gate=about
         )
 
 
@@ -651,7 +694,8 @@ def shadow_consent(company: str, program: str, caveat: str = "") -> str:
 
 def stats(store: TranscriptStore, days: int = STATS_DAYS) -> dict[str, int]:
     """How many dictations of the last ``days`` days have a shadow version, how many of those
-    differ from what was pasted, and how many shadows failed. Counts only."""
+    differ from what was pasted, how many the edit check would have held back, and how many
+    shadows failed. Counts only."""
 
     since = (datetime.now().astimezone() - timedelta(days=days)).isoformat()
     return store.shadow_counts(since)
@@ -702,6 +746,7 @@ def export_lines(store: TranscriptStore, since: datetime | None = None) -> list[
                 "shadow": record["text"],
                 "provider": str(record.get("provider") or ""),
                 "model": str(record.get("model") or ""),
+                "guard": str((record.get("guard") or {}).get("code") or ""),
             }
         )
     return lines

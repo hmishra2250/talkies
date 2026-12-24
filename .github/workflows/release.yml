@@ -1,0 +1,178 @@
+name: Release
+
+# From a tag (v0.2.0, or v0.2.0-preview.1): test it, build the Mac disk image and the Ubuntu
+# package, check both, and put them in a draft release. Nothing is published here: the owner reads
+# the draft on GitHub and publishes it. Run by hand (Actions, Release, Run workflow), it does all
+# but the draft, and the files are the run's artifacts.
+#
+# The Mac app is signed and notarized when these secrets of the "release" environment are all set,
+# and signed ad hoc and named so when none is (docs/distribution.md says how to make them):
+#   MACOS_CERTIFICATE_P12, MACOS_CERTIFICATE_PASSWORD, APPLE_ID, APPLE_TEAM_ID, APPLE_APP_PASSWORD
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    name: The tag names this version
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: scripts/release-tag.sh "$GITHUB_REF_NAME"
+
+  test:
+    needs: tag
+    if: ${{ !cancelled() && needs.tag.result != 'failure' }}
+    uses: ./.github/workflows/ci.yml
+
+  macos:
+    name: Mac disk image
+    needs: test
+    if: ${{ !cancelled() && needs.test.result == 'success' }}
+    runs-on: macos-26
+    # Apple's notary usually answers in minutes, and is waited for twice.
+    timeout-minutes: 120
+    environment: release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # the build number counts every commit (scripts/build-id.sh)
+      # No cache: what is released is built from downloads uv.lock's hashes were checked against.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+      - name: The signing certificate, in a keychain of this job's own
+        id: signing
+        env:
+          CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: scripts/release-keychain.sh "$RUNNER_TEMP/talkies.keychain-db" >> "$GITHUB_OUTPUT"
+      - name: Build
+        env:
+          IDENTITY: ${{ steps.signing.outputs.identity }}
+          KEYCHAIN: ${{ steps.signing.outputs.keychain }}
+        run: |
+          uv python install 3.12
+          if [[ -n "$IDENTITY" ]]; then
+            scripts/package-macos.sh --online --sign "$IDENTITY" --notarize talkies-notary --keychain "$KEYCHAIN"
+          else
+            echo "::warning::No signing secrets: this disk image is signed ad hoc"
+            scripts/package-macos.sh --online
+          fi
+      - name: Check it
+        run: |
+          scripts/check-dmg.sh dist/Talkies-*.dmg
+          cp build/package-macos/dmg/Talkies.app/Contents/Resources/THIRD-PARTY-LICENCES.txt dist/THIRD-PARTY-LICENCES-mac.txt
+      - name: Remove the keychain
+        if: always()
+        run: security delete-keychain "$RUNNER_TEMP/talkies.keychain-db" 2>/dev/null || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mac
+          path: |
+            dist/Talkies-*.dmg
+            dist/THIRD-PARTY-LICENCES-mac.txt
+          if-no-files-found: error
+          compression-level: 0
+
+  opens:
+    name: Open the Mac app
+    needs: macos
+    if: ${{ !cancelled() && needs.macos.result == 'success' }}
+    # A runner that has only the disk image. The draft doesn't wait for this: a failure here turns
+    # the run red, for whoever is about to publish the draft (docs/distribution.md).
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mac
+          path: dist
+      - run: scripts/open-mac-app.sh dist/Talkies-*.dmg
+
+  linux:
+    name: Ubuntu package
+    needs: test
+    if: ${{ !cancelled() && needs.test.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+      - name: Build
+        env:
+          TALKIES_PACKAGE_ONLINE: "1"
+          TALKIES_MAINTAINER: ${{ github.repository_owner }} <${{ github.repository_owner }}@users.noreply.github.com>
+        run: |
+          uv python install 3.12
+          scripts/package-linux.sh
+          cp build/deb/root/usr/share/doc/talkies/THIRD-PARTY-LICENCES.txt dist/THIRD-PARTY-LICENCES-ubuntu.txt
+          uv export --frozen --no-dev --format cyclonedx1.5 --quiet -o dist/sbom.cdx.json
+      - name: The Python package, for a Mac or Linux
+        run: scripts/release-wheel.sh dist
+      - name: Install and remove it in a clean Ubuntu
+        run: |
+          docker run --rm -v "$PWD/dist:/debs:ro" -v "$PWD/scripts/check-deb.sh:/check-deb.sh:ro" \
+            ubuntu:24.04 bash /check-deb.sh "/debs/$(basename dist/talkies_*_amd64.deb)"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ubuntu
+          path: |
+            dist/talkies_*_amd64.deb
+            dist/THIRD-PARTY-LICENCES-ubuntu.txt
+            dist/sbom.cdx.json
+            dist/talkies_local-*.whl
+            dist/Talkies-constraints.txt
+          if-no-files-found: error
+          compression-level: 0
+
+  draft:
+    name: Draft release
+    needs: [macos, linux]
+    if: ${{ !cancelled() && github.ref_type == 'tag' && needs.macos.result == 'success' && needs.linux.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write # to create the draft
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # the notes list the commits since the release before
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: release
+          merge-multiple: true
+      - name: Checksums and notes
+        run: |
+          (cd release && sha256sum -- * > ../SHA256SUMS.txt && mv ../SHA256SUMS.txt . && cat SHA256SUMS.txt)
+          scripts/release-notes.sh "$GITHUB_REF_NAME" release > notes.md
+          cat notes.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Draft the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/release-draft.sh "$GITHUB_REF_NAME" release notes.md

@@ -33,12 +33,14 @@ struct Section: Identifiable, Hashable {
 let mainSections = [
     Section(id: "home", title: "Home", symbol: "house"),
     Section(id: "history", title: "History", symbol: "clock"),
-    Section(id: "insights", title: "Insights", symbol: "chart.bar.xaxis"),
-    Section(id: "dictionary", title: "Dictionary", symbol: "book"),
     Section(id: "notes", title: "Voice notes", symbol: "doc.text"),
     Section(id: "meetings", title: "Meetings", symbol: "person.2"),
+    Section(id: "insights", title: "Insights", symbol: "chart.bar.xaxis"),
+    Section(id: "dictionary", title: "Dictionary", symbol: "book"),
+    Section(id: "modes", title: "Modes", symbol: "slider.horizontal.3"),
     Section(id: "shortcuts", title: "Shortcuts", symbol: "keyboard"),
 ]
+let secondGroup = "insights"  // what shapes what you said begins here, after a space
 let settingsSection = Section(id: "settings", title: "Settings", symbol: "gearshape")
 let allSections = mainSections + [settingsSection]
 
@@ -63,6 +65,7 @@ enum Ink {
     static let ready = dynamic(0x2F7A57, 0x6FCB9C)
     static let aqua = Color(nsColor: NSColor(srgbRed: 0x85 / 255, green: 0xCE / 255, blue: 0xD1 / 255, alpha: 1))
     static let warning = dynamic(0xA8392A, 0xFF9C8A)
+    static let onWarning = dynamic(0xFFFFFF, 0x182324)  // text on it: 6.4:1 and 7.9:1
 }
 let accent = Ink.accent
 
@@ -99,9 +102,49 @@ enum Typeface {
     static let strong: CGFloat = 650
 }
 
+// View, Bigger Text: the page is zoomed as a browser would, and the sidebar and the messages
+// follow. The toolbar can't grow on a Mac, so its title and search keep their size.
+enum TextSize {
+    static let steps: [Double] = [1, 1.1, 1.25, 1.5, 1.75, 2]
+    static let key = "textSize"
+
+    static func kept() -> Double {
+        let size = UserDefaults.standard.double(forKey: key)  // 0 when never set
+        return steps.contains(size) ? size : 1
+    }
+
+    static func next(after size: Double, by step: Int) -> Double {
+        let at = steps.firstIndex(of: size) ?? 0
+        return steps[min(max(at + step, 0), steps.count - 1)]
+    }
+
+    // The sidebar's width at a size, and how narrow a window it leaves room for the page in.
+    static func sidebar(_ size: Double) -> CGFloat { size > 1 ? max(214, 214 * size * 0.8) : 214 }
+    static func foldsBelow(_ size: Double) -> CGFloat { max(900, sidebar(size) + 420 * size) }
+}
+
+private struct TextSizeKey: EnvironmentKey {
+    static let defaultValue: CGFloat = 1
+}
+
+extension EnvironmentValues {
+    var textSize: CGFloat {
+        get { self[TextSizeKey.self] }
+        set { self[TextSizeKey.self] = newValue }
+    }
+}
+
 struct Toast: Equatable {
+    // Undo, or Redo once it is taken back: one of the page's commands, with its key.
+    struct Offer: Equatable {
+        var button: String
+        var command: String
+        var keys: String
+    }
     var text: String
     var error = false
+    var offer: Offer?
+    var above: CGFloat = 0  // the height of the page's own row of buttons, which it stands clear of
 }
 
 struct Status: Equatable {
@@ -110,8 +153,8 @@ struct Status: Equatable {
     var detail = ""
 }
 
-// The page's own toolbar controls, as it describes them (toolSpec in app.js): a search field
-// with an optional filter pull-down, or a segmented range.
+// The page's own toolbar controls, as it describes them (toolSpec in web/js): a search field
+// with an optional filter pull-down and a button, or a segmented range.
 struct Tools: Equatable {
     var kind = ""
     var action = ""
@@ -121,6 +164,8 @@ struct Tools: Equatable {
     var filterAction = ""
     var filterValue = ""
     var filterOptions: [[String]] = []
+    var buttonCommand = ""
+    var buttonLabel = ""
 
     init() {}
 
@@ -142,11 +187,17 @@ struct Tools: Equatable {
             filterValue = text(filter["value"])
             filterOptions = pairs(filter["options"])
         }
+        if let button = body["button"] as? [String: Any] {
+            buttonCommand = text(button["command"])
+            buttonLabel = text(button["label"])
+        }
     }
 }
 
 @MainActor
-final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNavigationDelegate {
+final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNavigationDelegate,
+    WKUIDelegate
+{
     @Published var page = "home"
     @Published var counts: [String: String] = [:]
     @Published var status = Status()
@@ -156,6 +207,8 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
     @Published var gradient = "rich"
     @Published var back = false
     @Published var toast: Toast?
+    @Published var aside = false  // the palette or the sheet of keys is over the page
+    @Published private(set) var textSize = TextSize.kept()
     let web: WKWebView
     var base = URL(string: "http://127.0.0.1:8765/")!
     private var ready = false
@@ -166,6 +219,7 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
         web = WKWebView(frame: .zero, configuration: config)
         super.init()
         config.userContentController.add(self, name: "talkies")
+        config.userContentController.add(self, name: "talkiesSave")
         // The page's uncaught errors reach the window's log (Console.app, "TalkiesWindow"): a
         // page that fails in WebKit alone otherwise shows nothing anywhere.
         config.userContentController.addUserScript(
@@ -178,14 +232,20 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
                     """,
                 injectionTime: .atDocumentStart, forMainFrameOnly: true))
         web.navigationDelegate = self
+        web.uiDelegate = self
         web.setValue(false, forKey: "drawsBackground")  // no white flash before the page paints
+        web.pageZoom = textSize
     }
 
     // Only the page comes from a caller. The address is never taken from one: any web page can
     // open a talkies-window:// link, and a listener another account left on some loopback port
     // could relay the health check and then read the key from the page's address. load() reads
     // the port the daemon wrote for its owner alone (dashboardBase).
-    func open(page newPage: String?) {
+    // ``item``: a recording to open in History, by its number.
+    func open(page newPage: String?, item: Int? = nil) {
+        if let item {
+            if web.url != nil, ready, Self.dashboardBase() == base { openItem(item) } else { pendingItem = item }
+        }
         let wanted = newPage.flatMap { key in allSections.contains { $0.id == key } ? key : nil }
         if web.url == nil || Self.dashboardBase() != base {
             if let wanted { page = wanted }
@@ -198,12 +258,18 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
     }
 
     private var pending: String?
+    private var pendingItem: Int?  // asked for before the page was there
+
+    private func openItem(_ item: Int) {
+        web.evaluateJavaScript("typeof openItem === 'function' && void openItem(\(item))")
+    }
     private var loads = 0
 
     // The page is loaded only once the address answers as Talkies' dashboard: a port Talkies
     // used before can be another program's once it stops, and must not show under this window.
     func load() {
         ready = false
+        aside = false
         pending = nil  // this load shows `page`, the last one asked for
         loads += 1
         let attempt = loads
@@ -228,7 +294,7 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
                 return
             }
             // The dashboard's key goes in the fragment, which is never sent to a server; the
-            // page keeps it for its requests and takes it out of the address (app.js).
+            // page keeps it for its requests and takes it out of the address (web/js).
             var parts = URLComponents(url: self.base, resolvingAgainstBaseURL: false)!
             parts.queryItems = [URLQueryItem(name: "shell", value: "native")]
             if let token = Self.token() {
@@ -320,6 +386,12 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
         _ controller: WKUserContentController, didReceive message: WKScriptMessage
     ) {
         guard let body = message.body as? [String: Any] else { return }
+        if message.name == "talkiesSave" {
+            // A picture comes as base64; anything else is text.
+            let picture = (body["png"] as? String).flatMap { Data(base64Encoded: $0) }
+            save(body["name"] as? String ?? "", picture ?? Data((body["text"] as? String ?? "").utf8))
+            return
+        }
         if let line = body["log"] as? String {
             NSLog("Talkies window page: %@", String(line.prefix(2000)))
             return
@@ -331,11 +403,40 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
             load()
             return
         }
+        // Settings, Text size: a step bigger or smaller, as the View menu has it.
+        if let step = body["size"] as? Int, (-1...1).contains(step) {
+            resizeText(by: step)
+            return
+        }
         // A toast arrives on its own: the page leaves the drawing to the window.
         if let toast = body["toast"] {
             let text = (toast as? [String: Any])?["text"] as? String ?? toast as? String ?? ""
             let tone = (toast as? [String: Any])?["tone"] as? String ?? "ok"
-            if !text.isEmpty { show(Toast(text: text, error: tone == "error")) }
+            var offer: Toast.Offer?
+            if let given = toast as? [String: Any], let button = given["button"] as? String,
+                let command = given["command"] as? String, ["undo", "redo"].contains(command)
+            {
+                offer = Toast.Offer(
+                    button: button, command: command, keys: given["keys"] as? String ?? "")
+            }
+            let above = CGFloat((toast as? [String: Any])?["above"] as? Double ?? 0) * textSize
+            if !text.isEmpty {
+                show(Toast(text: text, error: tone == "error", offer: offer, above: above))
+            }
+            return
+        }
+        // The palette (⌘K) opened or closed; or ⌘F, on a page whose search is in the toolbar.
+        if let aside = body["aside"] as? Bool {
+            self.aside = aside
+            // Kept while it is open: closed without choosing anything, the cursor goes back.
+            if !aside {
+                if body["taken"] as? Bool != true { giveBack() }
+                lent = nil
+            }
+            return
+        }
+        if body["find"] as? Bool == true {
+            focusSearch()
             return
         }
         if !ready { tellFolded() }
@@ -346,6 +447,10 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
                 go(wanted)
                 return
             }
+        }
+        if let item = pendingItem {
+            pendingItem = nil
+            openItem(item)
         }
         if let key = body["page"] as? String, key != page { page = key }
         if let counts = body["counts"] as? [String: String], counts != self.counts {
@@ -372,6 +477,87 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
         if back != self.back { self.back = back }
     }
 
+    // A transcript saved as a file (History, Save as): where is the user's to say, each time.
+    private func save(_ name: String, _ data: Data) {
+        guard !name.isEmpty, let window = web.window else { return }
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = name
+        panel.canCreateDirectories = true
+        panel.beginSheetModal(for: window) { [weak self] answer in
+            guard answer == .OK, let url = panel.url else { return }
+            do {
+                try data.write(to: url, options: .atomic)
+                self?.show(Toast(text: "Saved \(url.lastPathComponent)"))
+            } catch {
+                self?.show(Toast(text: error.localizedDescription, error: true))
+            }
+        }
+    }
+
+    // The page's file field (Transcribe a file): WebKit on the Mac leaves the dialog to the app.
+    func webView(
+        _ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
+        initiatedByFrame frame: WKFrameInfo,
+        completionHandler: @escaping @MainActor ([URL]?) -> Void
+    ) {
+        guard let window = webView.window else {
+            completionHandler(nil)
+            return
+        }
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = parameters.allowsMultipleSelection
+        panel.canChooseDirectories = false
+        panel.beginSheetModal(for: window) { answer in
+            completionHandler(answer == .OK ? panel.urls : nil)
+        }
+    }
+
+    // A page from the menus. While the page is loading, it is where it will open.
+    func open(_ section: Section) {
+        if ready { command("page \(section.id)") } else { go(section.id) }
+    }
+
+    // A menu's command, by its name in the page's own table (web/js/commands.js), which the
+    // palette and the keys go by too. The page gets the keyboard with it.
+    func command(_ id: String) {
+        guard ready else { return }
+        if let window = web.window, window.firstResponder !== web {
+            if let editor = window.firstResponder as? NSTextView, editor.isFieldEditor,
+                let field = editor.delegate as? NSTextField
+            {
+                lent = (field, editor.selectedRange())
+            }
+            window.makeFirstResponder(web)
+        }
+        web.evaluateJavaScript("typeof talkiesCommand === 'function' && talkiesCommand('\(id)')")
+    }
+
+    // The toolbar's field the palette was opened from, and where the cursor was in it.
+    private var lent: (field: NSTextField, range: NSRange)?
+
+    private func giveBack() {
+        guard let lent, let window = lent.field.window else { return }
+        window.makeFirstResponder(lent.field)
+        lent.field.currentEditor()?.selectedRange = lent.range
+    }
+
+    private func focusSearch() {
+        guard let window = web.window else { return }
+        func field(in view: NSView) -> NSTextField? {
+            if let field = view as? NSTextField, field.isEditable, !field.isHidden { return field }
+            for child in view.subviews { if let found = field(in: child) { return found } }
+            return nil
+        }
+        // The window's only text field of its own: every other is in the page. In full screen
+        // macOS keeps the toolbar in a window beside it.
+        for near in [window] + (window.childWindows ?? []) + NSApp.windows.filter({ $0 !== window && $0.isVisible }) {
+            guard let top = near.contentView?.superview, let search = field(in: top) else { continue }
+            if near !== window { near.makeKey() }
+            near.makeFirstResponder(search)
+            return
+        }
+    }
+
     // Back from an item opened as its own page in a narrow window.
     func goBack() {
         guard ready else { return }
@@ -380,13 +566,66 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
 
     private var toastTimer: Timer?
 
+    // An error stays until it is dismissed or another message takes its place: it is often the
+    // only word on a setting that went back. Either is said by VoiceOver, wherever its cursor is.
     func show(_ next: Toast) {
         toast = next
         toastTimer?.invalidate()
-        toastTimer = Timer.scheduledTimer(withTimeInterval: next.error ? 4.2 : 2.4, repeats: false) {
+        let level: NSAccessibilityPriorityLevel = next.error ? .high : .medium
+        NSAccessibility.post(
+            element: (web.window ?? NSApp.mainWindow ?? NSApp!) as Any,
+            notification: .announcementRequested,
+            userInfo: [.announcement: next.text, .priority: level.rawValue])
+        guard !next.error else { return }
+        endToast(after: next.offer == nil ? 2.4 : 6)
+    }
+
+    private func endToast(after seconds: TimeInterval) {
+        toastTimer?.invalidate()
+        toastTimer = Timer.scheduledTimer(withTimeInterval: seconds, repeats: false) {
             [weak self] _ in
             Task { @MainActor in self?.toast = nil }
         }
+    }
+
+    // One with a button stays while the pointer is on it.
+    func holdToast(_ held: Bool) {
+        guard let toast, !toast.error else { return }
+        if held { toastTimer?.invalidate() } else { endToast(after: 1) }
+    }
+
+    // The message's own button: what it names, wherever the cursor is.
+    func takeOffer(_ offer: Toast.Offer) {
+        dismissToast()
+        command(offer.command)
+    }
+
+    // Edit, Undo and Redo. A field with the cursor takes back what was typed in it: the toolbar's
+    // search, or one of the page's, which the page alone can tell. Otherwise the page takes back
+    // what was done in the window (web/js/undo.js).
+    func undo(redo: Bool) {
+        let typed = { _ = NSApp.sendAction(Selector((redo ? "redo:" : "undo:")), to: nil, from: nil) }
+        guard ready, web.window?.firstResponder is NSText == false else { return typed() }
+        let way = redo ? "redo" : "undo"
+        web.evaluateJavaScript(
+            "typeof undoFromMenu === 'function' && undoFromMenu('\(way)')"
+        ) { taken, _ in
+            if taken as? Bool != true { typed() }
+        }
+    }
+
+    func dismissToast() {
+        toastTimer?.invalidate()
+        toast = nil
+    }
+
+    // ⌘+ and ⌘−, a step at a time; 0 goes back to the size it came with.
+    func resizeText(by step: Int) {
+        let next = step == 0 ? 1 : TextSize.next(after: textSize, by: step)
+        UserDefaults.standard.set(next, forKey: TextSize.key)
+        textSize = next
+        web.pageZoom = next
+        if toast?.error != true { show(Toast(text: "Text at \(Int((next * 100).rounded()))%")) }
     }
 
     // The sidebar folded away (a narrow window): the page takes the narrow gutters. The page
@@ -576,6 +815,7 @@ struct Grain: View {
 // The sidebar's footer: Talkies' state, and what to do. Its last line sits on B1.
 struct StatusFooter: View {
     let status: Status
+    @Environment(\.textSize) private var size
     var colour: Color {
         switch status.state {
         case "recording": return Ink.aqua
@@ -588,13 +828,13 @@ struct StatusFooter: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 Circle().fill(colour).frame(width: 7, height: 7)
-                Text(status.title).font(Typeface.font(12.5, weight: Typeface.strong))
+                Text(status.title).font(Typeface.font(12.5 * size, weight: Typeface.strong))
                     .foregroundStyle(Ink.primary)
             }
-            .frame(height: 18)
+            .frame(minHeight: 18)
             if !status.detail.isEmpty {
-                Text(status.detail).font(Typeface.font(11.5)).foregroundStyle(Ink.secondary)
-                    .lineLimit(2)
+                Text(status.detail).font(Typeface.font(11.5 * size)).foregroundStyle(Ink.secondary)
+                    .lineLimit(size > 1 ? 4 : 2)
                     .frame(minHeight: 16, alignment: .topLeading)
                     .padding(.leading, 15)
             }
@@ -615,26 +855,27 @@ struct SidebarRow: View {
     let selected: Bool
     let count: String?
     let action: () -> Void
+    @Environment(\.textSize) private var size
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 10) {
                 Image(systemName: section.symbol)
-                    .font(.system(size: 13.5, weight: .regular))
+                    .font(.system(size: 13.5 * size, weight: .regular))
                     .foregroundStyle(selected ? Ink.accent : Ink.secondary)
-                    .frame(width: 16, height: 16)
+                    .frame(width: 16 * size, height: 16 * size)
                 Text(section.title)
-                    .font(Typeface.font(13, weight: selected ? Typeface.strong : 400))
-                    .foregroundStyle(Ink.primary)
+                    .font(Typeface.font(13 * size, weight: selected ? Typeface.strong : 400))
+                    .foregroundStyle(selected ? Ink.primary : Ink.secondary)
                 Spacer(minLength: 4)
                 if let count, !count.isEmpty {
                     Text(count)
-                        .font(Typeface.font(12, weight: selected ? Typeface.strong : 400).monospacedDigit())
+                        .font(Typeface.font(12 * size, weight: selected ? Typeface.strong : 400).monospacedDigit())
                         .foregroundStyle(Ink.secondary)
                 }
             }
             .padding(.horizontal, 10)
-            .frame(height: 32)
+            .frame(minHeight: 32 * size)
             .contentShape(Rectangle())
             .background(
                 selected ? Ink.selection : Color.clear,
@@ -642,6 +883,71 @@ struct SidebarRow: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+// Above the pages, as in the page's own sidebar: one field for everything (⌘K, palette.js).
+struct FindRow: View {
+    let action: () -> Void
+    @Environment(\.textSize) private var size
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 12.5 * size, weight: .regular))
+                    .frame(width: 16 * size, height: 16 * size)
+                Text("Find or do").font(Typeface.font(13 * size))
+                Spacer(minLength: 4)
+                Text("⌘K").font(Typeface.font(11.5 * size))
+            }
+            .foregroundStyle(Ink.secondary)
+            .padding(.horizontal, 10)
+            .frame(minHeight: 32 * size)
+            .contentShape(Rectangle())
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(Ink.primary.opacity(0.16), lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Find or do")
+        .accessibilityHint("Pages, settings, commands and what you said. Command K")
+    }
+}
+
+struct Sidebar: View {
+    @EnvironmentObject var bridge: Bridge
+
+    func row(_ section: Section) -> some View {
+        SidebarRow(
+            section: section, selected: bridge.page == section.id,
+            count: bridge.counts[section.id]
+        ) { bridge.go(section.id) }
+    }
+
+    var groups: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(mainSections) { row($0).padding(.top, $0.id == secondGroup ? 16 : 0) }
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            FindRow { bridge.command("palette") }.padding(.bottom, 10)
+            // Bigger rows may be more than a low window holds: then they scroll.
+            ViewThatFits(in: .vertical) {
+                groups
+                ScrollView { groups }
+            }
+            Spacer(minLength: 12)
+            // Said only when it isn't ready, above Settings, which so stays where it is.
+            if bridge.status.state != "ready" { StatusFooter(status: bridge.status) }
+            row(settingsSection)
+        }
+        .padding(.horizontal, 8)
+        .padding(.top, SidebarMetrics.top)
+        .padding(.bottom, SidebarMetrics.bottom)
+        .frame(maxHeight: .infinity, alignment: .top)
     }
 }
 
@@ -672,6 +978,7 @@ struct SearchTool: View {
     let folded: Bool
     @State private var query = ""
     @State private var page = ""
+    @FocusState private var typing: Bool
 
     var body: some View {
         HStack(spacing: 7) {
@@ -688,9 +995,15 @@ struct SearchTool: View {
             )
             .textFieldStyle(.plain)
             .font(Typeface.font(12.5))
+            .focused($typing)
         }
         .padding(.horizontal, 12)
         .frame(width: folded ? 150 : 220, height: 30)
+        // The page filters by itself too ("Only from Tuesday"): the field says by what. Not while
+        // it is typed in, as the page's answer to one letter may come after the next.
+        .onChange(of: bridge.tools.value) { _, next in
+            if !typing { query = next }
+        }
         .onChange(of: bridge.page, initial: true) { _, next in
             if next != page {
                 page = next
@@ -732,6 +1045,34 @@ struct FilterTool: View {
     }
 }
 
+// What else the page does ("Transcribe a file…"): one of the window's commands. Its symbol alone
+// where the window is narrow.
+struct CommandTool: View {
+    @EnvironmentObject var bridge: Bridge
+    let command: String
+    let label: String
+    let folded: Bool
+
+    var body: some View {
+        Button {
+            bridge.command(command)
+        } label: {
+            HStack(spacing: 7) {
+                Image(systemName: "waveform.badge.plus").foregroundStyle(Ink.secondary)
+                if !folded { Text(label).font(Typeface.font(12.5, weight: 500)) }
+            }
+            .foregroundStyle(Ink.primary)
+            .padding(.horizontal, 12)
+            .frame(height: 30)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .help(label)
+        .accessibilityLabel(label)
+    }
+}
+
 struct RangeTool: View {
     @EnvironmentObject var bridge: Bridge
 
@@ -753,55 +1094,66 @@ struct RootView: View {
     @EnvironmentObject var bridge: Bridge
     @State private var columns = NavigationSplitViewVisibility.all
     @State private var folded = false  // the sidebar folded away by a narrow window, not the user
+    @State private var width: CGFloat = 0
 
-    func row(_ section: Section) -> some View {
-        SidebarRow(
-            section: section, selected: bridge.page == section.id,
-            count: bridge.counts[section.id]
-        ) { bridge.go(section.id) }
+    // At the 760 pt minimum the sidebar folds away, its button beside the window controls; with
+    // bigger text sooner, as the page needs the room.
+    func fit() {
+        let least = TextSize.foldsBelow(bridge.textSize)
+        if width < least, columns != .detailOnly {
+            columns = .detailOnly
+            folded = true
+        } else if width >= least, folded {
+            columns = .all
+            folded = false
+        }
     }
 
     var body: some View {
+        let side = TextSize.sidebar(bridge.textSize)
         NavigationSplitView(columnVisibility: $columns) {
-            VStack(alignment: .leading, spacing: 2) {
-                ForEach(mainSections) { row($0) }
-                Spacer(minLength: 12)
-                row(settingsSection)
-                StatusFooter(status: bridge.status)
-            }
-            .padding(.horizontal, 8)
-            .padding(.top, SidebarMetrics.top)
-            .padding(.bottom, SidebarMetrics.bottom)
-            .frame(maxHeight: .infinity, alignment: .top)
-            .ignoresSafeArea(.container, edges: .vertical)
-            .navigationSplitViewColumnWidth(min: 214, ideal: 214, max: 280)
+            Sidebar()
+                .ignoresSafeArea(.container, edges: .vertical)
+                .opacity(bridge.aside ? asideOpacity : 1)
+                .navigationSplitViewColumnWidth(min: side, ideal: side, max: max(280, side))
         } detail: {
             PageView(web: bridge.web)
-                .overlay(alignment: .bottom) { ToastView(toast: bridge.toast) }
+                .overlay(alignment: .bottom) {
+                    ToastView(
+                        toast: bridge.toast, dismiss: bridge.dismissToast, take: bridge.takeOffer,
+                        hold: bridge.holdToast)
+                }
                 .navigationTitle(bridge.title)
                 .toolbar {
                     PageToolbar(
                         title: bridge.title, subtitle: bridge.subtitle, tools: bridge.tools,
-                        folded: columns == .detailOnly, back: bridge.back, goBack: bridge.goBack)
+                        folded: columns == .detailOnly, back: bridge.back, aside: bridge.aside,
+                        goBack: bridge.goBack)
                 }
         }
         .modifier(GlassWindow())
         .background(Field(mode: bridge.gradient).ignoresSafeArea())
         .tint(Ink.accent)
         .frame(minWidth: 760, minHeight: 520)
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
-            // At the 760 pt minimum the sidebar folds away, its button beside the window controls.
-            if width < 900, columns != .detailOnly {
-                columns = .detailOnly
-                folded = true
-            } else if width >= 900, folded {
-                columns = .all
-                folded = false
-            }
+        .environment(\.textSize, bridge.textSize)
+        .background {
+            // ⌘+ is ⇧⌘= on many keyboards, and is pressed without the shift.
+            Button("Bigger Text") { bridge.resizeText(by: 1) }
+                .keyboardShortcut("=", modifiers: .command)
+                .opacity(0)
+                .accessibilityHidden(true)
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { next in
+            width = next
+            fit()
+        }
+        .onChange(of: bridge.textSize) { fit() }
         .onChange(of: columns, initial: true) { _, next in bridge.folded = next == .detailOnly }
     }
 }
+
+// While the palette is over the page, the window's own parts step back as the page does (app.css).
+let asideOpacity = 0.32
 
 struct PageToolbar: ToolbarContent {
     let title: String
@@ -809,6 +1161,7 @@ struct PageToolbar: ToolbarContent {
     let tools: Tools
     let folded: Bool
     let back: Bool
+    let aside: Bool
     let goBack: () -> Void
 
     var body: some ToolbarContent {
@@ -818,12 +1171,12 @@ struct PageToolbar: ToolbarContent {
                 Button(action: goBack) { Image(systemName: "chevron.backward") }
                     .help("Back")
                     .accessibilityLabel("Back")
-                    .keyboardShortcut("[", modifiers: .command)
             }
         }
         // The title is type on the field, not a control: no glass behind it (macOS 26). With the
         // sidebar showing it starts on K1, 28 in from the sidebar's edge.
         let heading = ToolbarTitle(title: title, subtitle: subtitle)
+            .opacity(aside ? asideOpacity : 1)
             .padding(.leading, folded ? 0 : SidebarMetrics.titleInset)
         if #available(macOS 26, *) {
             ToolbarItem(placement: .navigation) { heading }.sharedBackgroundVisibility(.hidden)
@@ -833,10 +1186,10 @@ struct PageToolbar: ToolbarContent {
         }
         if !tools.kind.isEmpty {
             if #available(macOS 26, *) {
-                ToolbarItem(placement: .automatic) { PageTools(tools: tools, folded: folded) }
+                ToolbarItem(placement: .automatic) { PageTools(tools: tools, folded: folded, aside: aside) }
                     .sharedBackgroundVisibility(.hidden)
             } else {
-                ToolbarItem(placement: .automatic) { PageTools(tools: tools, folded: folded) }
+                ToolbarItem(placement: .automatic) { PageTools(tools: tools, folded: folded, aside: aside) }
             }
         }
     }
@@ -847,6 +1200,7 @@ struct PageToolbar: ToolbarContent {
 struct PageTools: View {
     let tools: Tools
     let folded: Bool
+    let aside: Bool
 
     var body: some View {
         HStack(spacing: 8) {
@@ -855,11 +1209,17 @@ struct PageTools: View {
                 if !tools.filterOptions.isEmpty {
                     FilterTool().padding(.horizontal, 12).frame(height: 30).modifier(Capsuled())
                 }
+                if !tools.buttonCommand.isEmpty {
+                    CommandTool(
+                        command: tools.buttonCommand, label: tools.buttonLabel, folded: folded
+                    ).modifier(Capsuled())
+                }
             } else if tools.kind == "range", !tools.options.isEmpty {
                 RangeTool()
             }
         }
         .padding(.trailing, SidebarMetrics.trailingInset)
+        .opacity(aside ? asideOpacity : 1)
         .fixedSize()
     }
 }
@@ -887,29 +1247,67 @@ struct GlassWindow: ViewModifier {
     }
 }
 
-// A toast: what just happened ("Copied"), at the foot of the page, gone after a moment.
+// A toast: what just happened ("Copied"), at the foot of the page, gone after a moment. An error
+// waits to be dismissed, with its button or ⌘. (Cancel, on a Mac).
 struct ToastView: View {
     let toast: Toast?
+    let dismiss: () -> Void
+    let take: (Toast.Offer) -> Void
+    let hold: (Bool) -> Void
+    @Environment(\.textSize) private var size
 
     var body: some View {
         ZStack {
             if let toast {
-                Text(toast.text)
-                    .font(Typeface.font(13, weight: 500))
-                    .foregroundStyle(toast.error ? Color.white : Ink.primary)
-                    .padding(.horizontal, 16)
-                    .frame(height: 34)
-                    .background(
-                        toast.error ? AnyShapeStyle(Ink.warning) : AnyShapeStyle(.regularMaterial),
-                        in: Capsule())
-                    .shadow(color: .black.opacity(0.18), radius: 12, y: 6)
-                    .transition(.opacity)
-                    .accessibilityAddTraits(.updatesFrequently)
+                HStack(spacing: 10) {
+                    Text(toast.text)
+                        .font(Typeface.font(13 * size, weight: 500))
+                        .fixedSize(horizontal: false, vertical: true)
+                    if toast.error {
+                        Button(action: dismiss) {
+                            Image(systemName: "xmark").font(.system(size: 11 * size, weight: .semibold))
+                                .frame(width: 22 * size, height: 22 * size)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .keyboardShortcut(".", modifiers: .command)
+                        .help("Dismiss (⌘.)")
+                        .accessibilityLabel("Dismiss")
+                    }
+                    if let offer = toast.offer {
+                        Button { take(offer) } label: {
+                            HStack(spacing: 7 * size) {
+                                Text(offer.button).font(Typeface.font(13 * size, weight: 600))
+                                Text(offer.keys).font(Typeface.font(11.5 * size, weight: 500))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .padding(.horizontal, 11 * size)
+                            .frame(height: 24 * size)
+                            .background(.quaternary, in: Capsule())
+                            .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(offer.button)
+                    }
+                }
+                .onHover { if toast.offer != nil { hold($0) } }
+                .foregroundStyle(toast.error ? Ink.onWarning : Ink.primary)
+                .padding(.leading, 16)
+                .padding(.trailing, toast.error ? 8 : toast.offer == nil ? 16 : 5)
+                .padding(.vertical, 6)
+                .frame(minHeight: 34)
+                .background(
+                    toast.error ? AnyShapeStyle(Ink.warning) : AnyShapeStyle(.regularMaterial),
+                    in: RoundedRectangle(cornerRadius: 17, style: .continuous))
+                .shadow(color: .black.opacity(0.18), radius: 12, y: 6)
+                .transition(.opacity)
             }
         }
-        .padding(.bottom, 28)
+        .frame(maxWidth: 560 * size)
+        .padding(.horizontal, 24)
+        .padding(.bottom, max(28, (toast?.above ?? 0) + 12))
         .animation(.easeOut(duration: 0.2), value: toast)
-        .allowsHitTesting(false)
+        .allowsHitTesting(toast?.error == true || toast?.offer != nil)
     }
 }
 
@@ -962,14 +1360,65 @@ struct TalkiesWindowApp: App {
                 .onOpenURL { url in
                     let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
                     let value = { (name: String) in items.first { $0.name == name }?.value }
-                    bridge.open(page: value("page"))
+                    bridge.open(page: value("page"), item: value("item").flatMap { Int($0) })
                     NSApp.activate()
                 }
         }
         .defaultSize(width: 1120, height: 720)
         .windowToolbarStyle(.unified)
         .commands {
-            CommandGroup(replacing: .newItem) {}
+            // The page answers these keys itself while it has the keyboard; from here they work
+            // with the cursor in the toolbar's search too, and can be found by reading the menus.
+            CommandGroup(replacing: .newItem) {
+                Button("Record a Voice Note") { bridge.command("note") }
+                    .keyboardShortcut("n")
+                Button("Record a Meeting") { bridge.command("meeting") }
+                    .keyboardShortcut("m", modifiers: [.command, .shift])
+                Button("Transcribe a File…") { bridge.command("file") }
+                    .keyboardShortcut("o")
+            }
+            CommandGroup(replacing: .appSettings) {
+                Button("Settings…") { bridge.open(settingsSection) }
+                    .keyboardShortcut(",")
+            }
+            CommandGroup(replacing: .undoRedo) {
+                Button("Undo") { bridge.undo(redo: false) }
+                    .keyboardShortcut("z")
+                Button("Redo") { bridge.undo(redo: true) }
+                    .keyboardShortcut("z", modifiers: [.command, .shift])
+            }
+            CommandGroup(after: .pasteboard) {
+                Divider()
+                Button("Find…") { bridge.command("find") }
+                    .keyboardShortcut("f")
+            }
+            CommandMenu("Go") {
+                Button("Find a Command…") { bridge.command("palette") }
+                    .keyboardShortcut("k")
+                Button("Back") { bridge.command("back") }
+                    .keyboardShortcut("[")
+                Divider()
+                ForEach(Array(mainSections.enumerated()), id: \.element.id) { index, section in
+                    Button(section.title) { bridge.open(section) }
+                        .keyboardShortcut(KeyEquivalent(Character(String(index + 1))))
+                }
+            }
+            CommandGroup(replacing: .help) {
+                Button("Talkies Help") { bridge.command("help") }
+                Button("Keyboard Shortcuts") { bridge.command("keys") }
+                    .keyboardShortcut("/")
+            }
+            CommandGroup(after: .toolbar) {
+                Button("Bigger Text") { bridge.resizeText(by: 1) }
+                    .keyboardShortcut("+", modifiers: .command)
+                    .disabled(bridge.textSize == TextSize.steps.last)
+                Button("Smaller Text") { bridge.resizeText(by: -1) }
+                    .keyboardShortcut("-", modifiers: .command)
+                    .disabled(bridge.textSize == TextSize.steps.first)
+                Button("Actual Size") { bridge.resizeText(by: 0) }
+                    .keyboardShortcut("0", modifiers: .command)
+                Divider()
+            }
             // This is only Talkies' window: Talkies (and a meeting it is recording) carries on in
             // the menu bar, so ⌘Q closes the window rather than claiming to quit Talkies.
             CommandGroup(replacing: .appTermination) {

@@ -1,0 +1,100 @@
+"use strict";
+
+/* ---------- boot (last, so every table above is initialised) ---------- */
+
+function boot() {
+  nodes.menuButton.innerHTML = svg("menu");
+  nodes.menuButton.addEventListener("click", () => go("settings"));
+  nodes.nav.addEventListener("click", (event) => {
+    if (event.target.closest('[data-action="palette"]')) return void talkiesCommand("palette");
+    const button = event.target.closest("[data-page]");
+    if (button) go(button.dataset.page);
+  });
+  for (const bar of [nodes.tools, nodes.toolbarLeft]) {
+    bar.addEventListener("click", onClick);
+    bar.addEventListener("input", onInput);
+    bar.addEventListener("change", onChange);
+  }
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && root.dataset.side) showSide(false);
+  });
+  // A click beside the open menu only closes it.
+  document.addEventListener("pointerdown", (event) => {
+    if (root.dataset.side && !event.target.closest(".sidebar, [data-action='side']")) showSide(false, { back: false });
+  });
+  // Crossing the phone width changes History between the split and the list with its pages.
+  phone?.addEventListener?.("change", () => {
+    if (!onList()) return;
+    if (!narrow()) S.reading = false;
+    updateHistory();
+    renderHeader();
+  });
+  nodes.page.addEventListener("click", onClick);
+  nodes.page.addEventListener("input", onInput);
+  nodes.page.addEventListener("keydown", onKey);
+  nodes.page.addEventListener("change", onChange);
+  nodes.page.addEventListener("paste", pasteWords);
+  nodes.banner.addEventListener("click", onClick);
+  // These two lie over the page, and have links to a setting and to earlier meetings.
+  for (const sheet of [answererSheet, callSheet]) sheet.addEventListener("click", onClick);
+  nodes.toast.addEventListener("click", (event) => {
+    const button = event.target.closest("button");
+    if (!button) return;
+    nodes.toast.hidden = true;
+    if (button.dataset?.action) takeBack(button.dataset.action);
+  });
+  listenForFiles();
+  listenForItems();
+  listenForKeys();
+  listenForPassages();
+  watchTyping();
+  window.addEventListener("hashchange", () => {
+    if (takeKey()) {
+      // A new key: everything the old one was refused is asked for again. A refusal still
+      // marks History loaded (showing it) and the notes model as none, so those are forgotten.
+      forgetLoaded();
+      route();
+      refreshAll();
+      return;
+    }
+    route();
+  });
+  nodes.player.addEventListener("timeupdate", paintProgress);
+  nodes.player.addEventListener("ended", () => {
+    S.playing = null;
+    paintPlayer();
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) poll();
+  });
+
+  renderNav();
+  route();
+  refreshAll();
+  window.setInterval(() => {
+    if (!document.hidden) poll();
+  }, POLL_MS);
+  window.setInterval(() => {
+    if (!document.hidden && S.page === "notes") paintNoteClock();
+  }, 1000);
+  // The speech model's progress bar moves every second, not every four.
+  window.setInterval(() => {
+    const state = S.service?.model_download?.state;
+    if (!document.hidden && (state === "downloading" || state === "loading")) loadHealth();
+  }, DOWNLOAD_POLL_MS);
+  // As an update's does, and the answer to a check comes as soon as it is there.
+  window.setInterval(() => {
+    if (!document.hidden && S.page === "settings" && updateBusy()) loadHealth();
+  }, DOWNLOAD_POLL_MS);
+  // The Meeting page (and the live panel) follows the live transcript more closely than the
+  // rest of the window.
+  window.setInterval(async () => {
+    if (document.hidden || (S.page !== "meetings" && S.page !== "live") || S.offline) return;
+    await loadLive();
+    if (S.page === "meetings" || S.page === "live") updatePage();
+  }, LIVE_POLL_MS);
+}
+
+if (panelView) bootPanel();
+else if (lookView) bootLook();
+else boot();

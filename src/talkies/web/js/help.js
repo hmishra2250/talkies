@@ -1,0 +1,181 @@
+"use strict";
+
+/* ---------- Help: why nothing appeared, and what people ask first ----------
+
+   Opened from ⌘K, in whatever words ("not working", "how to dictate"), from Home while Talkies is
+   new, and from Settings. Its first half looks for what is wrong instead of listing what might be:
+   the keys, what the system allows, the speech model, pasting, and what became of the last
+   dictation. S.help: `last`, that dictation; `open`, the question open; `checked`, once looked. */
+
+S.help = { last: null, open: "", checked: false };
+
+async function loadHelp() {
+  const lastOne = (more = "") => getJson(`/api/history?limit=1&mode=dictation${more}`).then((page) => page.items?.[0] || null, () => null);
+  const [kept, cancelled] = await Promise.all([
+    lastOne(),
+    lastOne("&status=cancelled"), // left out of History's own list
+    loadSetup(),
+    S.settings ? null : loadSettings(),
+    S.speech ? null : loadSpeech(),
+  ]);
+  S.help.last = cancelled && (!kept || cancelled.id > kept.id) ? cancelled : kept;
+  S.help.checked = true;
+}
+
+const stepButton = (step, label, main = false) => `<button type="button" class="btn${main ? " pri" : ""}" data-action="setup-open" data-step="${step}" data-focus="help-${step}">${label}</button>`;
+const settingButton = (row, label, main = false) => `<button type="button" class="btn${main ? " pri" : ""}" data-page-link="settings" data-setting="${row}" data-focus="help-${row}">${label}</button>`;
+const pageButton = (page, label) => `<button type="button" class="btn" data-page-link="${page}" data-focus="help-${page}">${label}</button>`;
+
+/* ---- what was checked ---- */
+
+// Each thing a dictation needs, in the order it needs them: { ok, name, how, act }. The first that
+// isn't there is what the page says; those after it can't be blamed yet.
+function helpChecks() {
+  if (S.offline) return [{ ok: false, name: "Talkies isn’t running", how: mac() ? "Open Talkies again from your Applications folder." : "Run talkies restart in a terminal.", act: "" }];
+  const key = talkKey();
+  const talk = S.setup?.talk_key || {};
+  const refused = (S.setup?.access || []).filter(lacking).map((item) => item.key);
+  const keysRefused = refused.some((key) => key !== "microphone");
+  const system = mac() ? "macOS" : "Your desktop";
+  const model = modelState(S.service || {});
+  const heard = talk.on === false
+    ? { ok: false, name: "The talk key is turned off", how: "Until you turn it on, Talkies starts only from its menu.", act: settingButton("hold_hotkey", "Turn it on", true) }
+    : (talk.works === false || talk.needs_restart) && !keysRefused
+      ? { ok: false, name: talk.works === false ? "Talkies isn’t listening to your keys" : "Talkies has to start again once", how: mac() ? "Nothing is missing. It only has to start again, which takes a few seconds and loses nothing." : "Run talkies restart in a terminal.", act: mac() ? restartButton(true) : "" }
+      : { ok: !keysRefused, name: `Talkies hears your talk key, ${key.replace(/^the /, "")}`, act: stepButton("key", "Test it") };
+  return [
+    { ok: model.state === "ready", ...(model.state === "ready"
+      ? { name: `The part that turns speech into text is on ${where()}`, act: "" }
+      : { name: "The part that turns speech into text isn’t here yet", how: ["downloading", "loading"].includes(model.state) ? `It is being downloaded: ${model.percent}% so far. Talking works once it is here.` : `It is downloaded once${model.size ? `, ${model.size}` : ""}, and then works without the internet.`, act: stepButton("model", "Open the download", true) }) },
+    ...(setupSteps().some(([step]) => step === "access")
+      ? [refused.length
+        ? { ok: false, name: `${system} isn’t letting Talkies ${keysRefused ? "hear your key or write for you" : "use the microphone"} yet`, how: "You turn that on once. Talkies shows you where.", act: stepButton("access", "Show me where", true) }
+        : { ok: true, name: `${system} lets Talkies listen, and write where your cursor is`, act: "" }]
+      : []),
+    heard,
+    S.settings?.switches?.paste === false
+      ? { ok: false, name: "Writing into other apps is turned off", how: `Your words are kept and copied, for you to paste with ${mac() ? "⌘V" : "Ctrl+V"}.`, act: settingButton("paste", "Turn it on", true) }
+      : { ok: true, name: "Your words are written where the cursor is", act: "" },
+    ...(refused.includes("microphone") ? [] : [{ ok: true, name: `The microphone: ${stepStatus("microphone")[0]}`, act: stepButton("microphone", "Test it") }]),
+  ];
+}
+
+// What became of the last dictation, as the person who said it would ask: { ok, name, how, act }.
+function lastFate() {
+  const item = S.help.last;
+  if (!item) return null;
+  const words = Boolean((item.text || "").trim());
+  const when = `${dayLabel(item.created_at) === "Today" ? "" : `${shortWhen(item.created_at)}, `}${timeLabel(item.created_at)}`;
+  const app = appLabel(item.app_name);
+  const show = `<button type="button" class="btn" data-action="open-item" data-id="${item.id}" data-focus="help-last">Show it</button>`;
+  const said = (name, how = "", ok = false, act = show) => ({ ok, name: `${name} (${when})`, how, act });
+  if (item.status === "failed" && words) return said(`Your last dictation couldn’t be written into ${app || "the app"}`, "Your words are safe in History, ready to copy.");
+  if (item.status === "failed") {
+    const quiet = ["silent", "empty", "quiet"].includes(item.metadata?.recovery?.signal);
+    return quiet
+      ? said("Your last dictation was silent", "The microphone may be muted, or another one than you think.", false, stepButton("microphone", "Test the microphone", true))
+      : said("Your last dictation couldn’t be turned into words", keptSound(item));
+  }
+  if (item.status === "cancelled") return said("Your last dictation was cancelled or discarded", "Esc cancels while you talk. What you said is kept under Discarded in History.");
+  if (item.status === "saved" && item.metadata?.retried) return said("Your last dictation was written down when it was tried again", "It is in History, ready to copy.", true);
+  if (item.status === "saved") return said("Your last dictation had nowhere to go", "No text field had the cursor, so the words were kept. Click into the text first, then talk.");
+  return said(`Your last dictation was written${app ? ` into ${app}` : ""}`, "", true);
+}
+
+function helpNothing() {
+  if (!S.help.checked && !S.offline) return '<p class="empty">Looking for what is wrong…</p>';
+  const checks = helpChecks();
+  const last = S.offline ? null : lastFate();
+  const wrong = checks.find((one) => !one.ok) || (last && !last.ok ? last : null);
+  const key = talkKey();
+  const head = wrong
+    ? `<h2 class="big">${esc(wrong.name.replace(/ \([^)]*\)$/, ""))}</h2><p class="lead">${esc(wrong.how || "")}</p>${wrong.act ? `<div class="acts">${wrong.act}</div>` : ""}`
+    : `<h2 class="big">Everything Talkies needs is in place</h2><p class="lead">Click into the text first, so that the cursor blinks there. Then hold ${esc(key)} for as long as you talk, and let go. A moment later your words are there.</p><div class="acts">${stepButton("try", "Try it here", true)}</div>`;
+  const row = ({ ok, name, how, act }) =>
+    `<li class="fr hc${ok ? "" : " no"}"><span><b>${ok ? svg("check") : '<i class="lost-dot"></i>'}<span class="sr-only">${ok ? "Fine: " : "Not yet: "}</span>${esc(name)}</b>${how && !ok ? `<span class="s">${esc(how)}</span>` : ""}</span><span class="acts">${act.replace(" pri", "").replace(/data-focus="([^"]*)"/, 'data-focus="row-$1"')}</span></li>`;
+  const rows = [...checks, last].filter((one) => one && one !== wrong);
+  return `<div class="help-top" role="status">${head}</div>${rows.length ? `<div class="sh"><h2>What was checked</h2></div><ul class="grp checks">${rows.map(row).join("")}</ul>` : ""}`;
+}
+
+/* ---- what people ask ---- */
+
+const keysHtml = (...names) => `<span class="keys">${caps(names, true)}</span>`;
+const talkKeys = () => {
+  const name = talkKey();
+  return name.startsWith("the ") ? esc(name) : `<span class="keys">${caps((S.hotkey?.binding || S.service?.hold_key || "").split("+").filter(Boolean).map(keyLabel), true)}</span>`;
+};
+
+/* id, the question, other words for it (what is typed into ⌘K), and its answer. */
+const QUESTIONS = [
+  ["dictate", "How do I dictate?", ["how to dictate", "start talking", "how does it work", "how to use", "begin", "type with my voice", "speak"],
+    () => `<p>Click where the words should go, hold ${talkKeys()}, talk, and let go. Say it as you would to a person: Talkies adds the commas and full stops.</p><p>For something long, press ${talkKeys()} and ${keysHtml("space")} together. It then listens until you press ${talkKeys()} again.</p><div class="acts">${stepButton("try", "Try it here")}</div>`],
+  ["cancel", "How do I stop or cancel?", ["stop", "cancel", "escape", "changed my mind", "how to stop"],
+    () => `<p>Let go of ${talkKeys()} to finish. Press ${keysHtml("esc")} to throw it away: nothing is written. If that was a slip, the words are in History under Discarded.</p>`],
+  ["wrong", "A word came out wrong", ["mistake", "wrong word", "misheard", "correct", "fix", "error", "spelling mistake"],
+    () => `<p>Straight away: hold ${keysHtml(mac() ? "⇧" : "Shift")} and ${talkKeys()} and say the right word. Only that word is changed.</p><p>Later: open it in History and press Fix a word. Talkies then offers to remember a name it got wrong.</p><div class="acts">${pageButton("history", "Open History")}</div>`],
+  ["names", "How do I teach it a name?", ["teach", "names", "learn a word", "how to spell", "pronounce", "add a name", "vocabulary"],
+    () => `<p>Type the name into the Dictionary the way it is written. From then on it is spelled so whenever you say it, with its accents and capitals.</p><div class="acts">${pageButton("dictionary", "Open the Dictionary")}</div>`],
+  ["find", "Where did my words go?", ["lost", "disappeared", "find my text", "where is my text", "gone", "paste again", "get it back"],
+    () => `<p>Everything you say is kept in History, also when no text field had the cursor.${mac() ? ` ${keysHtml("⌃", "⌘", "V")} writes the last one again, wherever the cursor is.` : ""}</p><div class="acts">${pageButton("history", "Open History")}</div>`],
+  ["leaves", `What leaves ${where()}?`, ["privacy", "private", "who can hear", "is it safe", "company", "cloud", "internet", "upload", "data", "gdpr"],
+    () => `<p>${S.settings?.switches?.never_send ? "Nothing: Never send anything is on." : "Nothing you say, unless you choose a service that needs it, such as Claude for write-ups. Speech is turned into text here, without the internet."} Whatever does leave is listed, with the time and where it went.</p><div class="acts">${pageButton("left", "See the list")}${settingButton("never_send", "Never send anything")}</div>`],
+  ["kept", "How long is what I say kept?", ["delete after a week", "delete", "retention", "keep", "stored", "erase", "how long", "forget"],
+    () => `<p>${esc(keepSentence())} You can discard anything in History, and delete it for good there.</p><div class="acts">${settingButton("dictation_text_retention_days", "Change it")}</div>`],
+  ["tidy", "Can it write more tidily, or exactly what I said?", ["tidy", "clean", "exact", "word for word", "um", "too much", "changes my words", "grammar"],
+    () => `<p>Choose how much Talkies tidies: from only the words, to leaving out “um” and what you took back. History always has what you really said.</p><div class="acts">${settingButton("cleanup_level", "How much to clean up")}</div>`],
+  ["call", "How do I record a call?", ["meeting", "zoom", "teams", "record", "call", "notes of a meeting"],
+    () => `<p>Press Record a meeting when it begins. Nobody joins the call, and both sides are written down on ${where()}. Tell the others that you are recording.</p><div class="acts">${pageButton("meetings", "Open Meetings")}</div>`],
+  ["bigger", "Can I make the text bigger?", ["bigger", "larger", "small letters", "zoom", "read", "eyes", "font"],
+    () => `<p>Press ${keysHtml(mac() ? "⌘" : "Ctrl", "+")} for bigger and ${keysHtml(mac() ? "⌘" : "Ctrl", "−")} for smaller, on any page.</p><div class="acts">${settingButton("text_size", "Text size")}</div>`],
+];
+
+function keepSentence() {
+  const now = S.settings?.retention;
+  if (!now) return `It stays on ${where()} until you delete it.`;
+  const words = now.words ? `The words of a dictation stay on ${where()} for ${keepSpan(now.words)}, and are then deleted by themselves.` : `The words stay on ${where()} until you delete them. You can also have dictations deleted by themselves after a week or a month.`;
+  const days = now.audio?.dictation;
+  const sound = days === null ? "The sound isn’t kept." : days ? `The sound is kept for ${keepSpan(days)}.` : "The sound is kept as long.";
+  return `${words} ${sound}`;
+}
+
+function helpQuestions() {
+  return `<div class="sh"><h2>What people ask</h2></div><div class="grp asked">${QUESTIONS.map(([id, question, , answer]) => {
+    const open = S.help.open === id;
+    return `<div class="qa"><button type="button" class="qa-q" data-action="help-ask" data-id="${id}" data-focus="ask-${id}" aria-expanded="${open}"${open ? ` aria-controls="answer-${id}"` : ""}><span>${esc(question)}</span>${svg("down")}</button>${open ? `<div class="qa-a" id="answer-${id}">${answer()}</div>` : ""}</div>`;
+  }).join("")}</div><p class="note">For everything else, press ${keysHtml(mac() ? "⌘" : "Ctrl", "K")} and type what you want in your own words. ${keysHtml("?")} shows the keys of this window.</p>`;
+}
+
+/* ---- the page ---- */
+
+function mountHelp() {
+  nodes.page.innerHTML = '<div data-region="help-nothing"></div><div data-region="help-asked"></div>';
+}
+
+function updateHelp() {
+  if (!region("help-nothing")) return;
+  draw(region("help-nothing"), helpNothing());
+  draw(region("help-asked"), helpQuestions());
+}
+
+function openQuestion(id) {
+  S.help.open = S.help.open === id ? "" : id;
+  updateHelp();
+}
+
+// From ⌘K: the page, with that question open and under the keys.
+async function goHelp(id = "") {
+  S.help.open = id;
+  if (S.page === "help") updateHelp();
+  else go("help");
+  await sleep(0);
+  const at = id ? nodes.page.querySelector(`[data-focus="ask-${id}"]`) : null;
+  if (!id) nodes.scroller.scrollTop = 0;
+  at?.focus({ preventScroll: true });
+  at?.scrollIntoView?.({ block: "center" });
+}
+
+// What ⌘K finds of it: the page itself under what somebody types when nothing works, and each question.
+const helpCommands = () => [
+  { id: "help", group: ABOUT_APP, name: "Nothing appears when I talk", also: ["help", "not working", "doesn't work", "nothing happens", "no text", "no words", "broken", "problem", "it didn't write anything", "support", "troubleshoot", "trouble", "wrong", "not listening", "can't hear me"], icon: "ask", rare: true, detail: () => "Help looks for what is wrong", run: () => goHelp() },
+  ...QUESTIONS.map(([id, name, also]) => ({ id: `help ${id}`, group: ABOUT_APP, name, also, icon: "ask", rare: true, detail: () => "Help", run: () => goHelp(id) })),
+];

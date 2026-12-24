@@ -253,7 +253,7 @@ def test_a_runaway_answer_is_kept_as_no_version_at_all(tmp_path: Path) -> None:
     assert "same" not in record
     # Neither compared nor different: a failure.
     since = (datetime.now().astimezone() - timedelta(days=1)).isoformat()
-    assert store.shadow_counts(since) == {"compared": 0, "different": 0, "failed": 1}
+    assert store.shadow_counts(since) == {"compared": 0, "different": 0, "failed": 1, "held": 0}
 
 
 # --- in the service -----------------------------------------------------------------------------
@@ -316,7 +316,23 @@ def test_a_different_version_is_marked_so(tmp_path: Path, monkeypatch) -> None:
     assert instance.shadow.wait()
     record = json.loads(instance.store.get(result["transcript_id"])["metadata_json"])["shadow"]
     assert record["same"] is False
-    assert instance.handle({"command": "shadow_stats"})["different"] == 1
+    # Talkies' own check would not have pasted it, and says why.
+    assert record["guard"]["code"] == "date"
+    stats = instance.handle({"command": "shadow_stats"})
+    assert (stats["different"], stats["held"]) == (1, 1)
+
+
+def test_a_version_the_check_would_paste_is_not_counted_as_held(
+    tmp_path: Path, monkeypatch
+) -> None:
+    instance = service(tmp_path, monkeypatch)
+    instance.config.behavior.shadow_provider = "local"
+    _local_shadow(monkeypatch, "I'll send it on Wednesday.")
+    result = _dictate(instance, monkeypatch, "I will send it on wednesday")
+    assert instance.shadow.wait()
+    record = json.loads(instance.store.get(result["transcript_id"])["metadata_json"])["shadow"]
+    assert record["same"] is False and "guard" not in record
+    assert instance.handle({"command": "shadow_stats"})["held"] == 0
 
 
 def test_the_paste_never_waits_for_the_shadow(tmp_path: Path, monkeypatch) -> None:
@@ -645,6 +661,7 @@ def test_the_export_holds_shadowed_dictations_only_never_private(tmp_path, monke
         "shadow": "Send it Wednesday.",
         "provider": "editor",
         "model": "editor-q4.gguf",
+        "guard": "",
     }
     assert lines[1]["pasted"] == PASTED  # as first pasted, before the spoken edit
 
@@ -706,7 +723,7 @@ def test_week_counts_leave_out_older_and_failed_shadows(tmp_path: Path) -> None:
     with store._connect() as connection:  # noqa: SLF001
         stamp = (datetime.now().astimezone() - timedelta(days=8)).isoformat()
         connection.execute("UPDATE transcripts SET created_at = ? WHERE id = ?", (stamp, old))
-    assert shadow.stats(store) == {"compared": 2, "different": 1, "failed": 1}
+    assert shadow.stats(store) == {"compared": 2, "different": 1, "failed": 1, "held": 0}
 
 
 def test_the_window_reads_the_shadow_settings_and_counts(tmp_path: Path, monkeypatch) -> None:
@@ -720,7 +737,7 @@ def test_the_window_reads_the_shadow_settings_and_counts(tmp_path: Path, monkeyp
     settings = _DashboardContext.from_target(instance).settings()
     assert settings["shadow_provider"] == "local"
     assert [choice["id"] for choice in settings["shadow_providers"]] == ["", "editor", "local"]
-    assert settings["shadow"] == {"days": 7, "compared": 1, "different": 1, "failed": 0}
+    assert settings["shadow"] == {"days": 7, "compared": 1, "different": 1, "failed": 0, "held": 0}
     assert settings["options"]["shadow_model"] == ""
 
 
@@ -737,3 +754,37 @@ def test_copy_puts_the_shadow_version_on_the_clipboard(tmp_path: Path, monkeypat
         {"command": "paste_transcript", "transcript_id": bare, "what": "shadow"}
     )
     assert not refused["ok"] and "no shadow version" in refused["error"]
+
+
+def test_turned_off_no_dictation_that_waits_goes_to_the_cloud(tmp_path: Path, monkeypatch) -> None:
+    sent, stopped = [], []
+
+    class FakeCLI:
+        name, model = "Claude", "sonnet"
+
+        def complete(self, _system, prompt, *, timeout, gate=None):
+            release = gate(lambda: stopped.append(1))
+            sent.append(prompt)
+            behavior.shadow_provider = ""  # while it runs: Settings, then the worker told
+            worker.only_here()
+            release()
+            return "Send it on Wednesday."
+
+    monkeypatch.setattr("talkies.shadow.cli_provider", lambda *_a, **_k: FakeCLI())
+    store = _store(tmp_path)
+    behavior = SimpleNamespace(shadow_provider="claude", shadow_model="", notes_model_url="")
+    worker = shadow.ShadowCleanup(store, lambda: behavior)
+    jobs = [shadow.Job(_dictation(store), HEARD, PASTED, "claude", "") for _ in range(3)]
+    local = shadow.Job(_dictation(store), HEARD, PASTED, "local", "")
+    worker._jobs.extend([*jobs[1:], local])
+    assert worker.run(jobs[0]) is None  # its answer isn't kept
+    assert len(sent) == 1 and stopped == [1]
+    assert list(worker._jobs) == [local]  # what stays on this computer goes on
+    assert worker.run(jobs[1]) is None and len(sent) == 1  # one the worker had already taken
+    # Turned off between that look and the prompt: the gate looks again.
+    behavior.shadow_provider = "claude"
+    _model, ask = worker._editor_for(jobs[2])
+    behavior.shadow_provider = "local"
+    with pytest.raises(ProviderError):
+        ask("a dictation")
+    assert len(sent) == 1

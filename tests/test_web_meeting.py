@@ -1,0 +1,343 @@
+"""A meeting on its own page: opening and leaving it, its transcript as turns, finding in it, naming
+its voices by ear, and its player: what is played, what is passed over, and the word being said."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from test_web_app import MEETING, run_page
+
+# Three people over a minute and a half, with ten silent seconds; word times for the first line.
+TALK = """
+const segments = [
+  { start: 0, end: 4, speaker: "them", voice: "them-1", text: "Good morning, this is Ines." },
+  { start: 4.5, end: 8, speaker: "them", voice: "them-1", text: "I have the new screens." },
+  { start: 8, end: 10, speaker: "you", text: "Lovely." },
+  { start: 20, end: 24, speaker: "them", voice: "them-2", text: "I was in two of the tests <b>." },
+  { start: 24, end: 60, speaker: "them", voice: "them-2",
+    text: "One person asked where the screens go, and then said a great deal more about them." },
+];
+const talk = (metadata = {}, extra = {}) => ({ ...meeting(7),
+  text: segments.map((s) => s.text).join(" "),
+  duration_seconds: 90, audio_path: "a.wav", words: 40, ...extra,
+  metadata: { segments, ...metadata,
+    voices: metadata.voices || { "them-1": { name: null, seconds: 8 }, "them-2": { name: "Leo" } },
+  } });
+let asked = 0; // for when each word was said
+const serve = (item) => {
+  H.routes["/api/history"] = () => ({ ok: true, items: [item] });
+  H.routes["/api/transcripts/7"] = () => ({ ok: true, item });
+  H.routes["/api/transcripts/7/words"] = () => {
+    asked += 1;
+    return { ok: true, words: ["0 50 100 50 50", null, null, null, null] };
+  };
+  return item;
+};
+nodes.player.readyState = 1;
+nodes.player.currentTime = 0;
+nodes.player.play = async () => { nodes.player.paused = false; };
+nodes.player.pause = () => { nodes.player.paused = true; };
+loadPlayer = async () => {};
+const press = (dataset) => {
+  const button = { dataset, closest: () => null };
+  const closest = (sel) => (sel === "[data-action]" ? button : null);
+  return onClick({ target: { dataset, closest } });
+};
+const html = (name) => region(name).innerHTML;
+const open = async (item, from = "meetings") => {
+  serve(item);
+  go(from);
+  await H.advance(0);
+  await openItem(7);
+  await H.advance(0);
+};
+"""
+
+
+def test_a_meeting_opens_on_a_page_of_its_own_and_back_returns(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + TALK
+        + """
+await open(talk({ title: "Screens" }), "home");
+const page = { page: S.page, hash: window.location.hash, title: html("mt-title"),
+  facts: html("mt-facts"), more: html("mt-acts") };
+goBack();
+await H.advance(0);
+return { ...page, back: S.page };
+""",
+    )
+    assert result["page"] == "meeting" and result["hash"] == "#meeting-7"
+    assert ">Screens</button>" in result["title"]
+    assert "1 min 30 s" in result["facts"] and "Leo" in result["facts"]
+    assert 'data-input="item-folder"' in result["facts"]
+    # Nothing the meeting could do before is lost behind the one menu.
+    for action in (
+        *("mt-names", "voices-again", "edit", "mt-chat", "compare-open"),
+        *("save-as", "private", "discard"),
+    ):
+        assert f'data-action="{action}"' in result["more"]
+    assert result["back"] == "home"
+
+
+def test_a_meeting_pressed_in_history_opens_its_page_and_history_waits(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + TALK
+        + """
+serve(talk());
+go("history");
+await H.advance(0);
+await press({ action: "select", id: "7" });
+await H.advance(0);
+const opened = S.page;
+goBack();
+await H.advance(0);
+return [opened, S.page, S.sel];
+""",
+    )
+    assert result == ["meeting", "history", 7]
+
+
+def test_the_transcript_is_turns_with_a_name_above_and_a_time_beside(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + TALK
+        + 'await open(talk()); return { tab: region("mt").dataset.tab, html: html("mt-lines") };',
+    )
+    # Nothing is written up yet: what was said is shown.
+    assert result["tab"] == "words"
+    html = result["html"]
+    assert html.count('class="turn') == 3
+    assert html.count('<b class="who">Speaker 1</b>') == 1  # two lines, one turn
+    assert (
+        '<span data-line="0">Good morning, this is Ines.</span> '
+        '<span data-line="1">I have the new screens.</span></p>' in html
+    )
+    assert "tests &lt;b&gt;." in html
+    assert 'data-action="play-at" data-start="20"' in html
+
+
+def test_the_tab_last_used_is_kept_and_my_notes_always_has_one(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + TALK
+        + """
+const kept = {};
+window.localStorage = { getItem: (key) => kept[key] ?? null,
+  setItem: (key, value) => { kept[key] = value; } };
+await open(talk({ summary: "It went **well**." }));
+const first = { tab: region("mt").dataset.tab, tabs: html("mt-tabs"), text: html("mt-text") };
+await press({ action: "mt-tab", value: "words" });
+const second = region("mt").dataset.tab;
+goBack();
+await H.advance(0);
+await open(talk({ summary: "It went **well**.", notes: "ask about <colours>" }));
+const again = region("mt").dataset.tab;
+await press({ action: "mt-tab", value: "mine" });
+return { first, second, again, mine: html("mt-text"), copies: html("mt-acts") };
+""",
+    )
+    assert result["first"]["tab"] == "notes" and "It went <b>well</b>." in result["first"]["text"]
+    assert "My notes" in result["first"]["tabs"]  # to type in, where nothing was
+    assert result["second"] == result["again"] == "words"
+    assert "ask about &lt;colours&gt;" in result["mine"]
+    assert 'data-action="copy-mine"' in result["copies"]
+
+
+def test_a_line_searched_for_opens_the_tab_it_is_in(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + TALK
+        + """
+const item = talk({ summary: "**In short:** Ship on _Monday_.", notes: "- call Ana" });
+return ["In short: Ship on Monday.", "call Ana", "gone since"]
+  .map((quote) => tabOf(item, { kind: "notes", quote }))
+  .concat(tabOf(item, { kind: "said", quote: "Lovely." }));
+""",
+    )
+    assert result == ["notes", "mine", "notes", "words"]
+
+
+def test_finding_counts_goes_round_and_marks_across_lines(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + TALK
+        + """
+await open(talk());
+lookInMeeting("screens");
+const found = [find.hits.length, find.at, html("mt-hits")];
+stepHit(1);
+const next = find.at;
+stepHit(1);
+const round = find.at;
+lookInMeeting("ines. i have");
+const across = paraHtml(drawn.paras[0], [[find.hits[0].from, find.hits[0].to, 0]]);
+lookInMeeting("(nothing");
+const none = html("mt-hits");
+lookInMeeting("");
+return { found, next, round, across, none, after: html("mt-hits") };
+""",
+    )
+    assert result["found"][:2] == [2, 0] and "1 of 2" in result["found"][2]
+    assert result["next"] == 1 and result["round"] == 0
+    assert result["across"].count('<mark class="hit" data-hit="0">') == 2
+    assert "None" in result["none"]
+    assert "mt-hit" not in result["after"]
+
+
+def test_voices_without_a_name_are_asked_about_by_their_clearest_line(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + TALK
+        + """
+const offer = { name: "Ines Duarte", why: "introduced themselves" };
+const hints = { "them-1": { offer, names: [] } };
+const item = talk({ voice_hints: hints });
+await open(item);
+const card = html("mt-names");
+const long = clearestLine(item, "them-2");
+// Named: the card goes.
+S.meeting.item = talk({ voices: { "them-1": { name: "Ines" }, "them-2": { name: "Leo" } } });
+updateMeeting();
+const named = html("mt-names");
+S.meeting.naming = "all"; // asked for from the menu, to put a name right
+updateMeeting();
+return { card, long, named, all: html("mt-names") };
+""",
+    )
+    card = result["card"]
+    assert "Who is this?" in card and card.count("who-row") == 1
+    assert "Good morning, this is Ines." in card
+    assert 'data-action="voice-hear" data-voice="them-1"' in card
+    assert 'data-name="Ines Duarte"' in card
+    # Four seconds alone rather than half a minute.
+    assert (result["long"]["start"], result["long"]["end"]) == (20, 24)
+    assert result["named"] == ""
+    assert 'value="Ines"' in result["all"] and 'value="Leo"' in result["all"]
+
+
+def test_not_now_is_kept_for_that_meeting_and_the_menu_still_asks(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + TALK
+        + """
+const kept = {};
+window.localStorage = { getItem: (key) => kept[key] ?? null,
+  setItem: (key, value) => { kept[key] = value; } };
+await open(talk());
+const first = html("mt-names").includes("Who is this?");
+await press({ action: "mt-names-done" });
+const gone = html("mt-names");
+goBack();
+await H.advance(0);
+await open(talk());
+const again = html("mt-names");
+await press({ action: "mt-names" });
+return { first, gone, again, menu: html("mt-names").includes("Speakers") };
+""",
+    )
+    assert result == {"first": True, "gone": "", "again": "", "menu": True}
+
+
+def test_a_passage_begins_a_little_before_and_stops_at_its_end(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + TALK
+        + """
+const item = talk();
+await open(item);
+await playPassage(item, 20, 24);
+const began = [nodes.player.currentTime, S.playing];
+nodes.player.currentTime = 23.9;
+soundTick();
+const going = nodes.player.paused;
+nodes.player.currentTime = 24.05;
+soundTick();
+return { began, going, ended: [nodes.player.paused, S.playing] };
+""",
+    )
+    assert result == {"began": [19.5, 7], "going": False, "ended": [True, None]}
+
+
+def test_silences_and_everybody_else_are_passed_over_when_asked(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + TALK
+        + """
+const item = talk();
+await open(item);
+const menu = speedMenu(item);
+await press({ action: "listen-skip" });
+await playFrom(item, 0);
+nodes.player.currentTime = 12;
+soundTick();
+const skipped = nodes.player.currentTime;
+await press({ action: "lane-only", voice: "them-2" });
+nodes.player.currentTime = 2;
+soundTick();
+const only = nodes.player.currentTime;
+await press({ action: "lane-only", voice: "them-2" });
+return { menu, skipped, only, everybody: listening.only };
+""",
+    )
+    assert "Skip silences<small>saves 39 s</small>" in result["menu"]
+    assert result["skipped"] == 19.75 and result["only"] == 19.75
+    assert result["everybody"] is None
+
+
+def test_the_word_being_said_is_found_and_a_line_without_times_is_lit_whole(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + TALK
+        + """
+const item = talk();
+await open(item);
+await playFrom(item, 0);
+await H.advance(0);
+const at = (seconds) => { followSound(seconds); return [listening.on, listening.word]; };
+const words = [at(0.1), at(0.6), at(1.6), at(5), at(15)];
+// Corrected by hand, its lines are found again in the one text; what was changed lies between.
+const edited = talk({}, { edited: true,
+  text: "Good morning, this is Ines. I have newer screens. Lovely. I was in two tests." });
+placeLines(edited);
+return { words, drawn: html("mt-lines"), asked,
+  placed: listening.lines.slice(0, 3).map(({ from, text }) =>
+    edited.text.slice(from, from + text.length)) };
+""",
+    )
+    assert result["words"] == [[0, 0], [0, 1], [0, 2], [1, -1], [-1, -1]]
+    assert result["asked"] == 1
+    assert result["placed"] == ["Good morning, this is Ines.", "I have newer screens.", "Lovely."]
+    assert "lit" not in result["drawn"].replace("split", "")  # nothing is drawn again for it
+
+
+def test_past_meetings_are_listed_by_day(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + TALK
+        + """
+const day = 86400000, now = Date.now();
+const items = [0, 0, 3].map((back, i) => ({ ...talk({ title: `Call ${i}` }), id: 20 + i,
+  created_at: new Date(now - back * day).toISOString() }));
+H.routes["/api/history"] = () => ({ ok: true, items, has_more: true, next_before_id: 22 });
+go("meetings");
+await H.advance(0);
+return html("mtg-past");
+""",
+    )
+    assert "Today" in result and result.count('class="grp') == 2
+    assert result.count('data-action="open-item"') == 3
+    assert 'data-action="mtg-older"' in result

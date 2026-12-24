@@ -1,18 +1,20 @@
 from __future__ import annotations
 
 import contextlib
+import functools
 import json
 import os
 import re
 import stat
 import tempfile
+import threading
 import tomllib
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .cleanup import LEVEL_SWITCHES
+from .cleanup import CLEANUP_SWITCHES, LEVEL_SWITCHES, LEVELS
 from .platform import IS_MACOS
 
 # macOS mirrors Wispr Flow: hold Fn (Globe). MacBook keyboards have no Right Control.
@@ -53,17 +55,19 @@ class AudioConfig:
     microphone: str = "auto"
     sample_rate: int = 16000
     channels: int = 1
-    # "auto": the ffmpeg binary where there is one, else (macOS) PyAV in-process. "ffmpeg" or
-    # "pyav" picks one; the TALKIES_RECORDER environment variable overrides this.
+    # "auto": the ffmpeg program on Linux, Talkies' own microphone helper on a Mac (mic.py).
+    # "ffmpeg" or "pyav" picks one (on a Mac, ffmpeg loses about a tenth of the sound); the
+    # TALKIES_RECORDER environment variable overrides this.
     recorder: str = "auto"
 
 
 @dataclass(slots=True)
 class TranscriptionConfig:
     # "auto": Parakeet v3 for English and 24 other European languages where it is installed
-    # (faster, more accurate), Whisper small.en for English on a working NVIDIA GPU, else
-    # Whisper (see transcriber.candidates). Or a Whisper model ("whisper:small.en",
-    # "large-v3-turbo") or a Parakeet one ("parakeet-tdt-0.6b-v3", "parakeet-tdt-0.6b-v2").
+    # (faster, more accurate), Whisper for English on a working NVIDIA GPU (large-v3-turbo where
+    # it has 6 GB, else small.en), else Whisper small (see transcriber.candidates). Or a Whisper
+    # model by name ("whisper:small.en", "large-v3-turbo") or a Parakeet one
+    # ("parakeet-tdt-0.6b-v3", "parakeet-tdt-0.6b-v2").
     # "cohere-transcribe-2.0-nano" is experimental and only ever chosen by name (nano.py).
     model: str = "auto"
     # The model meetings are transcribed with, while they record, when they are saved and when
@@ -93,12 +97,41 @@ class TranscriptionConfig:
 @dataclass(slots=True)
 class BehaviorConfig:
     paste: bool = True
+    # Where a dictation is pasted when the keyboard has moved since it started (landing.py):
+    # "follow" pastes where the keyboard is now; "ask" pastes only in the field it started in,
+    # and otherwise the pill asks; "return" goes back to that field first, when it can be told
+    # from the others there, and asks when it can't.
+    paste_where: str = "follow"
+    # A hands-free dictation of a minute or more, looked over in blocks (look_over.py): "offer" has
+    # the pill offer it once it is pasted, "always" waits for it before anything is pasted.
+    look_over: str = "offer"
+    # Coding agents fold a long paste away as "[Pasted text]" (terminal_paste.py): one is pasted
+    # there in pieces short enough to stay readable, about a third of a second apart.
+    readable_terminals: bool = False
+    # The first capital, the space before and the full stop fit the text around the cursor
+    # (cursor_fit.py). Read as it is pasted, not kept.
+    fit_cursor: bool = False
+    # "Type in Slack, running late" goes to Slack, when it is running (voice_route.py).
+    voice_routing: bool = False
+    # And "press enter" at the end of one sends it, in an app that wasn't in front.
+    voice_routing_return: bool = False
+    # What you call your apps: "editor = Visual Studio Code, chat = Slack".
+    app_aliases: str = ""
+    # What others call you: "You" in a write-up is this in notes given to them (share.py).
+    your_name: str = ""
     restore_clipboard: bool = True
     clipboard_restore_delay_ms: int = 350
     keep_dictation_audio: bool = True
     dictation_audio_retention_days: int = 14
+    # Dictations older than this are deleted whole, words and all; 0 keeps them always. Not those
+    # in a folder, and no meeting or voice note (retention.py).
+    dictation_text_retention_days: int = 0
+    # Voice note and meeting audio is kept until these many days have passed; 0 keeps it always.
+    # The text stays, and one that failed keeps its audio (retention.py has the three together).
     keep_note_audio: bool = True
+    note_audio_retention_days: int = 0
     keep_meeting_audio: bool = True
+    meeting_audio_retention_days: int = 0
     # Transcribe meetings and voice notes while they record (live view, MCP, fast stop).
     live_transcription: bool = True
     # When a call app (Zoom, Teams, Meet in a browser, ...) uses the microphone:
@@ -107,6 +140,10 @@ class BehaviorConfig:
     # "calendar" records the calls the calendar confirms (an event under way whose call link is
     # that app's) as "auto" does and offers the rest; with the calendar off, as "notify".
     meeting_detection: str = "notify"
+    # Calls recorded by themselves whatever ``meeting_detection`` says (unless it is "off"):
+    # their names, with commas ("Zoom, Google Meet"). Empty until the user names one here or
+    # says yes to "Always record Zoom calls" on the pill, offered once (callwatch.py).
+    always_record: str = ""
     # A meeting recording running when its call ends stops then, however it was started.
     stop_with_call: bool = True
     # The live panel (a small window over the call: the live transcript and the meeting's
@@ -138,6 +175,18 @@ class BehaviorConfig:
     # per meeting each, and never recorded without a click.
     meeting_reminder: bool = True
     spoken_commands: bool = True
+    # "Camel case user id", "dash dash dry run" and "src slash index dot ts" are written as code
+    # (spoken_code.py). Off by default in the user's own cleanup; the Exact cleanup has it on.
+    spoken_code: bool = False
+    # "Port eighty eighty" is port 8080, "Python three point twelve" 3.12: numbers the recogniser
+    # left in words, only where they are surely read as digits (spoken_numbers.py).
+    spoken_numbers: bool = True
+    # Hindi in Latin letters, as people type it: "kal milte hain", not "कल मिलते हैं" (roman.py).
+    # The recogniser writes Devanagari.
+    latin_hindi: bool = False
+    # "At file auth provider" is written as @src/AuthProvider.tsx, which coding agents read as the
+    # file itself. Only for projects whose names may be read.
+    file_mentions: bool = False
     # Drop hesitation sounds (um, uh, er, hmm) from transcripts.
     remove_fillers: bool = True
     # "Scratch that", "never mind" and "2, actually 3" take back what was just said (not in
@@ -168,6 +217,11 @@ class BehaviorConfig:
     separate_channels: bool = False
     # Recognise people named in earlier meetings by their voice (kept on this machine only).
     remember_voices: bool = True
+    # Ask your meetings finds lines by what they mean, not only by their words (meaning.py).
+    # Off until the user downloads the model it needs (EmbeddingGemma 2, 207 MB) in Settings.
+    search_by_meaning: bool = False
+    # ... in meetings from before the last 90 days too: for a long history, hours of work.
+    search_by_meaning_older: bool = False
     # "you know", "I mean", filler "like", a stray "yeah" and words said twice, in dictations
     # and notes (meetings stay verbatim); see text.remove_verbal_tics.
     remove_verbal_tics: bool = True
@@ -187,14 +241,31 @@ class BehaviorConfig:
     # Words from the dictionary and the glossary are spelled the user's way when the transcript
     # nearly has them ("PostgresQL", "type script"); see text.apply_vocabulary.
     spell_vocabulary: bool = True
-    # Mute the speakers while dictating or recording a note (not a meeting), then unmute. Off
-    # by default: a call or music shouldn't cut out each time someone dictates.
-    mute_while_dictating: bool = False
+    # What becomes of other sound while dictating or recording a note (not a meeting), until it
+    # ends: one of OTHER_SOUND (see hush.py). "leave" by default: a call or music shouldn't cut
+    # out each time someone dictates. A file from when there was only mute_while_dictating
+    # keeps what that said.
+    other_sound: str = "leave"
     # A short tone when a dictation or note starts and stops (not meetings: the call would hear it).
     sound_cues: bool = False
     # The pill shows the words heard so far while you dictate (the pasted text is still the
     # final transcription). Off until it is verified on the real pill on both platforms.
     live_words: bool = False
+    # A hands-free dictation ends, and is pasted, once nothing has been said for a while
+    # (stopping.py): "off", "short" (2.5 s), "normal" (3.5 s) or "long" (6 s).
+    finish_when_quiet: str = "off"
+    # On a Mac, Return ends a hands-free dictation, pastes it and is pressed after it, as "press
+    # enter" does; with Shift it only ends and pastes. The app in front doesn't get that Return.
+    return_finishes: bool = False
+    # What is copied while dictating goes into the text, at the "this" it was copied at
+    # (while_talking.py; Mac only). Off: a copy can be for something else, and the text for
+    # somebody who shouldn't see it.
+    copy_while_talking: bool = False
+    # Where a dictation that is transcribed in pieces while it is spoken gets its text (whole.py):
+    # "whole", the recording transcribed again in one go once the key is up, when that is
+    # expected to add under 0.3 s, and joined from the pieces otherwise; "pieces", always joined;
+    # "pauses", the whole so far at each pause, so that it is ready when the key comes up.
+    dictation_text: str = "whole"
     # A dictation stops (and is transcribed) after this many minutes: a stuck or missed key
     # release can't record forever. 0 for no limit. Notes and meetings have none.
     max_dictation_minutes: int = 10
@@ -205,6 +276,26 @@ class BehaviorConfig:
     # On a Mac, this key pressed with the hold key held records a voice note (Fn+N), and again
     # saves it. Empty turns the chord off. Linux has a desktop shortcut instead (Ctrl+Super+N).
     note_key: str = "n"
+    # On a Mac, Control and Command with this key pause what is being recorded without a key held,
+    # and go on with it. Empty for none.
+    pause_key: str = "p"
+    # On a Mac, this key pressed with Control and Command opens the panel of what was said last over
+    # any app (panel.py). Empty turns it off.
+    panel_key: str = "k"
+    # On a Mac, Control and Command with this key go to the coding agent that has waited longest,
+    # while one waits (agents.py). Empty for none.
+    agent_key: str = "j"
+    # A mouse's side button that talks as the hold key does, beside it: "back", "forward" or
+    # "off" (hotkeys.TALK_BUTTONS). The app in front doesn't get the click, except on Wayland.
+    talk_button: str = "off"
+    # Held with the hold key, what you say corrects the last dictation instead of adding to it:
+    # "shift", "control", "alt" (Option), "super" (Command) or "off" (hotkeys.CORRECT_KEYS).
+    correct_key: str = "shift"
+    # Reads the selected text aloud, or the last dictation; again, or Esc, stops it (readback.py).
+    # Empty for no key. The voice is the system's own by its name there; empty for its default.
+    read_key: str = "Control+Super+r"
+    read_voice: str = ""
+    read_speed: float = 1.0
     # How long a rewrite by app (see Config.transforms) may take, finding the local model
     # included, before the dictation is pasted as spoken instead.
     transform_timeout_seconds: float = 4.0
@@ -214,6 +305,9 @@ class BehaviorConfig:
     # user in Settings. The model is the CLI's name for one; empty for its default.
     edit_provider: str = "local"
     edit_provider_model: str = ""
+    # An edit that answers, does what was said, or loses or changes a fact is not pasted: the
+    # words as spoken are, and History keeps the model's version (edit_guard.py).
+    check_edits: bool = True
     # How long a subscription CLI may take over a dictation's rewrite or polish before it is
     # pasted as spoken (they take 2 to 10 seconds; the local model has the timeout above).
     cloud_edit_timeout_seconds: float = 30.0
@@ -233,10 +327,29 @@ class BehaviorConfig:
     # come), "polished" (standard, then the edit provider smooths it), or "custom" (the
     # switches as the user set them). Empty: whichever level the switches match (see cleanup.py).
     cleanup_level: str = ""
+    # The mode a dictation uses when no shortcut, pick or app says another (modes.choose):
+    # "Everyday" is how the settings here clean one. A name that is no mode's means Everyday.
+    default_mode: str = "Everyday"
     # Let AI assistants using Talkies' MCP server (``talkies mcp``) rename a meeting's speakers
     # and add to its typed notes. Off: the server only reads. Never for a private or discarded
     # meeting, and always through the daemon (mcp.py).
     mcp_allow_changes: bool = False
+    # Ask GitHub once a day whether there is a newer Talkies, and say so when there is
+    # (updater.py). Off: Talkies asks only when the user does. Nothing is ever downloaded unasked.
+    check_for_updates: bool = False
+    # Let coding agents using that server ask one question at a time, shown on the pill and
+    # answered by holding the talk key (questions.py). Off: the tool isn't there.
+    mcp_ask_by_voice: bool = False
+    # Nothing leaves this computer, whatever else is chosen: no cloud assistant, no send, no
+    # reading through MCP, no calendar address, no download, no link opened. Every process reads
+    # it from config.toml as something is about to leave (outbound.never).
+    never_send: bool = False
+    # The menu bar's menu says how many words were said, not which (menu_rows.py).
+    hide_words_in_menu: bool = False
+    # How long a line stays in the record of what left this computer (ledger.py), in days from
+    # when it was last added to. 0: always. The record holds no words, and lines that went by
+    # themselves would weaken what it is for, so that is how Talkies comes.
+    left_retention_days: int = 0
 
 
 # behavior.shadow_provider's values (shadow.py): off, then who writes the shadow version.
@@ -256,28 +369,40 @@ DEFAULT_NAMED_TRANSFORMS = {
 # where it is used, so the next dictation, recording or meeting has it.
 SWITCHES = (
     "paste",
+    "readable_terminals",
+    "fit_cursor",
+    "voice_routing",
+    "voice_routing_return",
     "restore_clipboard",
     "remove_fillers",
     "remove_verbal_tics",
     "separate_speakers",
     "live_speakers",
     "remember_voices",
+    "search_by_meaning",
+    "search_by_meaning_older",
     "backtrack",
     "press_enter_command",
+    "return_finishes",
     "spoken_edits",
+    "check_edits",
     "spoken_lists",
     "spoken_commands",
+    "spoken_code",
+    "spoken_numbers",
+    "latin_hindi",
+    "file_mentions",
     "spell_vocabulary",
     "context_awareness",
     "learn_from_edits",
     "screen_ocr",
-    "mute_while_dictating",
     "sound_cues",
     "keep_dictation_audio",
     "keep_note_audio",
     "keep_meeting_audio",
     "live_transcription",
     "live_words",
+    "copy_while_talking",
     "separate_channels",
     "stop_with_call",
     "open_live_panel",
@@ -285,24 +410,42 @@ SWITCHES = (
     "vad_filter",
     "offline",
     "mcp_allow_changes",
+    "check_for_updates",
+    "mcp_ask_by_voice",
+    "never_send",
+    "hide_words_in_menu",
 )
+# behavior.other_sound's values: leave it, turn it down, mute it, pause players and mute the rest.
+OTHER_SOUND = ("leave", "lower", "mute", "pause")
 # One of a few values. speaker_separation's are diarize.METHODS (config doesn't import it);
 # recorder's are audio.RECORDERS and "auto". Which of the recorders, devices and compute types
 # this computer has is the service's to say (TalkiesService.option_choices).
 CHOICES: dict[str, tuple[str | int, ...]] = {
+    "paste_where": ("follow", "ask", "return"),
+    "look_over": ("offer", "always", "off"),
     "meeting_detection": ("notify", "calendar", "auto", "zoom_meet", "off"),
     "speaker_separation": ("auto", "nemotron", "classic"),
+    "dictation_text": ("pieces", "whole", "pauses"),
+    "other_sound": OTHER_SOUND,
+    "finish_when_quiet": ("off", "short", "normal", "long"),
     "recorder": ("auto", "ffmpeg", "pyav"),
     "sample_rate": (16000, 22050, 32000, 44100, 48000),
     "channels": (1, 2),
     "device": ("auto", "cpu", "cuda"),
     "compute_type": ("auto", "int8", "int8_float16", "float16", "float32"),
+    "talk_button": ("off", "back", "forward"),
+    "correct_key": ("shift", "control", "alt", "super", "off"),
 }
 # A number: (section, int or float, lowest, highest).
 NUMBERS: dict[str, tuple[str, type, float, float]] = {
     "dictation_audio_retention_days": ("behavior", int, 0, 3650),
+    "dictation_text_retention_days": ("behavior", int, 0, 3650),
+    "note_audio_retention_days": ("behavior", int, 0, 3650),
+    "meeting_audio_retention_days": ("behavior", int, 0, 3650),
+    "left_retention_days": ("behavior", int, 0, 3650),
     "max_dictation_minutes": ("behavior", int, 0, 240),
     "typing_wpm": ("behavior", int, 10, 200),
+    "read_speed": ("behavior", float, 0.5, 3),
     "clipboard_restore_delay_ms": ("behavior", int, 0, 5000),
     "transform_timeout_seconds": ("behavior", float, 1, 60),
     "cloud_edit_timeout_seconds": ("behavior", float, 5, 300),
@@ -312,14 +455,53 @@ NUMBERS: dict[str, tuple[str, type, float, float]] = {
 }
 # A line of text, at most this long.
 TEXTS: dict[str, int] = {
+    "app_aliases": 500,
+    "always_record": 200,
+    "your_name": 60,
     "notes_model_url": 300,
     "notes_model": 200,
     "notes_provider_model": 200,
     "edit_provider_model": 200,
     "shadow_model": 500,
     "note_key": 1,
+    "pause_key": 1,
+    "read_key": 60,
+    "read_voice": 200,
+    "panel_key": 1,
+    "agent_key": 1,
     "initial_prompt": 1000,
+    "default_mode": 40,
 }
+# A mode's own settings (its line in [modes]; modes.py), by kind as the settings above are:
+# parts of the cleanup it has on or off whatever its level says,
+MODE_SWITCHES = (
+    *CLEANUP_SWITCHES,
+    "hesitations",
+    "spoken_commands",
+    "spoken_code",
+    "spoken_numbers",
+    "latin_hindi",
+    "project_names",
+    "file_mentions",
+    "spoken_edits",
+    "press_enter_command",
+    "look_over",
+    "snippets",
+    "styles",
+)
+# one of a few values (its level: as Settings has the cleanup, as spoken, or one of the levels;
+# what its rewrite writes: an edit of what was said, or something new, and without it Talkies
+# goes by the instruction),
+MODE_CHOICES: dict[str, tuple[str, ...]] = {
+    "level": ("settings", "exact", *LEVELS),
+    "writes": ("edit", "new"),
+}
+# text, at most this long (an instruction may have several lines, the others one),
+MODE_TEXTS: dict[str, int] = {"instruction": 4_000, "language": 10, "key": 60}
+# and lists: the apps it applies in, by name and by kind (text.CATEGORIES, but for "other").
+MODE_LISTS = ("apps", "kinds")
+# Its cue words (cues.py): a list too, or one line of words between commas.
+MODE_CUES = "cues"
 # The table each switch, choice and text above is in, when it isn't [behavior] (a number's is
 # in NUMBERS). [audio] applies at the next recording; [transcription] reloads the speech model
 # between recordings (daemon.TalkiesService._speech_changed).
@@ -387,6 +569,13 @@ class Config:
     # How dictations read per kind of app (messages, email, code, other) or per app by name:
     # "as-said", "formal", "casual" (no final full stop) or "lowercase".
     styles: dict[str, str] = field(default_factory=lambda: dict(_DEFAULT_STYLES))
+    # Folder -> which names of the projects in it dictation is spelled with: "names" (files,
+    # folders, branches, packages), "code" (those inside the source files too) or "never".
+    # A folder that isn't here is asked about once, and not read (project_words.py).
+    project_folders: dict[str, str] = field(default_factory=dict)
+    # What was said -> the project's name Talkies wrote for it, for the ones the user said not
+    # to: these words are left as they are said.
+    project_words_off: dict[str, str] = field(default_factory=dict)
     # App name -> an instruction a local model applies to every dictation into that app before
     # it is pasted ("Slack" -> "Turn this into a short, friendly Slack message"). None by
     # default; see transforms.py.
@@ -397,6 +586,9 @@ class Config:
     named_transforms: dict[str, str] = field(default_factory=lambda: dict(DEFAULT_NAMED_TRANSFORMS))
     # Transform name -> its shortcut, in the hold key's key names ("Control+Alt+f"); optional.
     transform_keys: dict[str, str] = field(default_factory=dict)
+    # Mode name -> its settings, as config.toml has them (modes.py reads them): the modes the
+    # user made, and where the built-in ones apply once that has been said.
+    modes: dict[str, dict[str, Any]] = field(default_factory=dict)
     window: WindowConfig = field(default_factory=WindowConfig)
 
 
@@ -413,9 +605,10 @@ channels = 1
 [transcription]
 # Benchmark other models on corrected recordings before changing the default.
 # "auto" uses Parakeet v3 when installed (faster and more accurate; English and 24 other European
-# languages), Whisper small.en for English on an NVIDIA GPU, else Whisper. Experimental, and
-# never picked by "auto": "cohere-transcribe-2.0-nano" (English dictation on Apple silicon;
-# meetings and voice notes stay on Parakeet v3; `talkies download-model` it first).
+# languages), Whisper for English on an NVIDIA GPU (large-v3-turbo if it has 6 GB, otherwise
+# small.en), else Whisper small. Experimental, and never picked by "auto":
+# "cohere-transcribe-2.0-nano" (English dictation on Apple silicon; meetings and voice notes stay
+# on Parakeet v3; `talkies download-model` it first).
 model = "auto"
 # The model meetings are transcribed with: empty for the one above, or a model named as above
 # ("parakeet-tdt-0.6b-v3", "whisper:small.en"). Settings, Meetings.
@@ -437,18 +630,44 @@ experimental_v3_log_offset = false
 
 [behavior]
 paste = true
+# If you move while a dictation is transcribed: "follow" pastes where you are now, "ask" pastes
+# only where you started and otherwise asks on the pill, "return" goes back there by itself.
+paste_where = "follow"
+# After a hands-free dictation of a minute or more: "offer" to look it over in blocks once it is
+# pasted, "always" do so before anything is pasted, or "off".
+look_over = "offer"
+# Paste a long dictation into a coding agent in pieces, so that it stays readable there.
+readable_terminals = false
+# Fit the first capital, the space and the full stop to the text around the cursor.
+fit_cursor = false
+# "Type in Slack, running late" pastes in Slack, if it is running. Whether "press enter" at the
+# end of one sends it, and your own names for apps ("editor = Visual Studio Code, chat = Slack").
+voice_routing = false
+voice_routing_return = false
+app_aliases = ""
+# What others call you: "You" in a write-up reads so in the notes you share.
+your_name = ""
 restore_clipboard = true
 clipboard_restore_delay_ms = 350
 keep_dictation_audio = true
 dictation_audio_retention_days = 14
+# Days to keep dictations at all, words included; 0 keeps them always. Those in a folder stay.
+# Typed here, older ones are deleted at the next start without asking; Settings asks first.
+dictation_text_retention_days = 0
 keep_note_audio = true
+# Days to keep voice note and meeting audio; 0 keeps it always. The text stays. Typed here,
+# audio already older is deleted at the next start without asking; Settings asks first.
+note_audio_retention_days = 0
 keep_meeting_audio = true
+meeting_audio_retention_days = 0
 live_transcription = true
 # "zoom_meet" records Zoom and Google Meet and offers other calls.
 # "notify" offers to record a call that starts, "auto" records it, "off" ignores calls.
 # "calendar" records calls your calendar has a meeting for and offers the others (needs
 # calendar_names; without it, as "notify").
 meeting_detection = "notify"
+# Calls to record by themselves whatever is chosen above: "Zoom, Google Meet".
+always_record = ""
 # Stop a meeting recording when the call it records ends (when calls are detected).
 stop_with_call = true
 # Open the live panel (the live transcript and the meeting's chat, over the call) when a
@@ -481,9 +700,17 @@ remove_fillers = true
 backtrack = true
 # End a dictation with "press enter" to paste it and press Return (to send a chat message).
 press_enter_command = true
+# On a Mac, in a hands-free dictation: Return ends it, pastes it and presses Return; Shift and
+# Return ends and pastes it.
+return_finishes = false
 # Say only "change Tuesday to Wednesday", "delete that" or "make that a list" to edit the
 # dictation you just pasted (within 2 minutes, in the same app).
 spoken_edits = false
+spoken_code = false
+spoken_numbers = true
+# Hindi in Latin letters, as people type it: "kal milte hain" instead of Devanagari.
+latin_hindi = false
+file_mentions = false
 # Spoken lists ("First, ... Second, ...", "bullet point ...") are written as lists.
 spoken_lists = true
 # Leave out "you know", "I mean", filler "like" and words said twice (not in meetings).
@@ -500,6 +727,12 @@ speaker_separation = "auto"
 separate_channels = false
 # Name people you named in earlier meetings by their voice (voiceprints stay on this computer).
 remember_voices = true
+# Ask your meetings finds lines by what they mean, not only by their words. It needs a model
+# (EmbeddingGemma 2, 207 MB), which Settings downloads; everything stays on this computer.
+search_by_meaning = false
+# Read meetings from before the last 90 days for that too. Otherwise they are found by their words
+# alone. Per hour of talk, about 3 minutes of an Apple M5's processor, on mains power only.
+search_by_meaning_older = false
 # Your dictionary words are spelled your way when the transcript nearly has them.
 spell_vocabulary = true
 # Spell names as the window you dictate into shows them (read there, never stored).
@@ -509,12 +742,25 @@ learn_from_edits = true
 # On a Mac, read an app's window from the screen when it shows no text otherwise (needs the
 # Screen Recording permission; the picture is never kept).
 screen_ocr = false
-# Mute the speakers while you dictate or record a note (not meetings); unmuted afterwards.
-mute_while_dictating = false
+# Other sound while you dictate or record a note (not meetings): "leave" it, "lower" it, "mute"
+# it, or "pause" music and mute the rest. Put back as it was afterwards.
+other_sound = "leave"
 # A short tone when a dictation or note starts and stops.
 sound_cues = false
 # Show the words heard so far in the pill while you dictate.
 live_words = false
+# End a hands-free dictation, and paste it, once you have stopped talking: "off", or after a
+# "short" (2.5 seconds), "normal" (3.5) or "long" (6) silence.
+finish_when_quiet = "off"
+# Put what you copy while you dictate into the text: "why is this null" with a copy at "this" is
+# "why is [1] null", and what you copied follows (Mac only).
+copy_while_talking = false
+# A long dictation (over 12 or 24 seconds, by how fast this computer is): "whole" transcribes it
+# again in one go once you let go, if that adds under 0.3 seconds, which makes fewer mistakes;
+# "pieces" joins what was transcribed as you spoke; "pauses" transcribes all of it at each pause
+# too, so that it is ready when you let go, and uses more battery (Linux only; on a Mac it is
+# "whole").
+dictation_text = "whole"
 # Dictations stop and are transcribed after this many minutes (0: no limit).
 max_dictation_minutes = 10
 # Insights' time saved compares each dictation with typing it at this many words a minute.
@@ -523,21 +769,64 @@ hold_key = "{DEFAULT_HOLD_KEY}"
 hold_hotkey = true
 # On a Mac, the hold key and this key record a voice note, and again save it ("" for none).
 note_key = "n"
+# On a Mac, Control + Command + this key pauses a recording, and goes on with it ("" for none).
+pause_key = "p"
+# On a Mac, Control, Command and this key open the panel of what you said last ("" for none).
+panel_key = "k"
+# On a Mac, Control + Command + this key goes to the coding agent waiting longest ("" for none).
+agent_key = "j"
+# A mouse's side button that talks as the hold key does: "back", "forward" or "off".
+talk_button = "off"
+# With this key held too, the hold key corrects the last dictation: say the right word, and only
+# that is changed. "shift", "control", "alt" (Option), "super" (Command) or "off".
+correct_key = "shift"
+# This key reads the selected text aloud, or the last dictation; again, or Esc, stops it ("" for
+# none). read_voice is a voice of this computer ("" for its default); read_speed 1 is a normal pace.
+read_key = "Control+Super+r"
+read_voice = ""
+read_speed = 1.0
 # Seconds a rewrite by app (below) may take before the dictation is pasted as spoken.
 transform_timeout_seconds = 4
 # Who edits text (Command Mode, transforms, Rewrite by app, the Polished level): "local" (the
 # model above), or "claude-cli" / "codex-cli", which send that text to Anthropic or OpenAI.
 edit_provider = "local"
+# Check each edit a model makes before it is pasted: one that answers you, does what you said, or
+# loses or changes a name, a number or a "not" is held back, and your words are pasted instead.
+check_edits = true
 # Shadow cleanup: a second cleanup of each pasted dictation, kept beside it in History to compare
 # (never pasted). "" is off; "editor" (a .gguf file in shadow_model, run by llama-server on this
 # computer), "local" (the model above), or "claude" / "codex", which send each dictation to
 # Anthropic or OpenAI. Private dictations and meetings never have one.
 shadow_provider = ""
 shadow_model = ""
+# Ask GitHub once a day whether there is a newer Talkies. Off, Talkies asks only when you do
+# (Settings, General, or `talkies update`). Nothing is downloaded either way until you say so.
+check_for_updates = false
+# Nothing leaves this computer while this is true, whatever else is chosen here: no Claude Code
+# or Codex, no send to Slack, Notion or a webhook, no assistant reading through MCP, no calendar
+# address, no download. What has left is listed in the window under "What left this computer".
+never_send = false
+# The menu bar's menu shows how your last dictations begin, to paste one again. True: it says how
+# many words each has instead, for a screen that others see.
+hide_words_in_menu = false
+# Days a line stays in that list; 0 keeps them all. The list says since when it counts.
+left_retention_days = 0
 # How much dictations are cleaned up: "none", "light", "standard", "polished" or "custom".
 # A level sets the six cleanup switches above (they apply only with "custom"); empty follows
 # the switches.
 cleanup_level = ""
+# The mode a dictation uses unless its shortcut, your pick or the app says another ([modes]).
+default_mode = "Everyday"
+
+# Modes: ways to dictate. Everyday is the settings above, Exact keeps every word, and Polished
+# has a model smooth it. A mode applies in its apps, and in its kinds of app: "messages", "email"
+# or "code" (terminals, code editors and coding agents). Add your own, or say where one applies,
+# one line each, such as:
+# "Client email" = {{ level = "polished", apps = ["Mail"], key = "Control+Alt+e" }}
+# "Exact" = {{ kinds = ["code"] }}
+# "Ask" = {{ instruction = "Answer my question in two sentences.", writes = "new" }}
+# "Brief" = {{ cues = ["Goal", "What I see", "Leave alone", "Done when"] }}
+[modes]
 
 [window]
 # The colour behind the window: "rich" (the shoreline gradient), "subtle" or "off".
@@ -623,12 +912,19 @@ def load_config(path: Path | None = None) -> Config:
         for name, binding in _section(raw, "transform_keys").items()
         if str(binding).strip()
     }
+    modes = {
+        " ".join(str(name).split()): dict(mode)
+        for name, mode in _section(raw, "modes").items()
+        if str(name).strip() and isinstance(mode, dict)
+    }
     background = _section(raw, "window").get("background")
     # Files from before these settings keep what they meant: the system default microphone,
     # and no field reads for someone who turned context off (DEFAULT_CONFIG names both).
     audio = {"microphone": "default", **audio}
     if behavior.get("context_awareness") is False:
         behavior = {"learn_from_edits": False, **behavior}
+    if "other_sound" not in behavior and behavior.get("mute_while_dictating") is True:
+        behavior = {**behavior, "other_sound": "mute"}
     behavior_config = BehaviorConfig(
         **{k: v for k, v in behavior.items() if k in BehaviorConfig.__annotations__}
     )
@@ -639,9 +935,13 @@ def load_config(path: Path | None = None) -> Config:
     # A shadow provider this Talkies doesn't know (a typo, a newer one) is off, never a guess.
     if behavior_config.shadow_provider not in SHADOW_PROVIDERS:
         behavior_config.shadow_provider = ""
+    if behavior_config.other_sound not in OTHER_SOUND:
+        behavior_config.other_sound = "leave"
     for key in ("shadow_model", "shadow_llama_server"):
         if not isinstance(getattr(behavior_config, key), str):
             setattr(behavior_config, key, "")
+    if not isinstance(behavior_config.default_mode, str):
+        behavior_config.default_mode = BehaviorConfig().default_mode
     return Config(
         audio=AudioConfig(**{k: v for k, v in audio.items() if k in AudioConfig.__annotations__}),
         transcription=TranscriptionConfig(
@@ -654,10 +954,13 @@ def load_config(path: Path | None = None) -> Config:
         behavior=behavior_config,
         replacements={str(k): str(v) for k, v in replacements.items()},
         snippets={str(k): str(v) for k, v in snippets.items()},
+        project_folders={str(k): str(v) for k, v in _section(raw, "project_folders").items()},
+        project_words_off={str(k): str(v) for k, v in _section(raw, "project_words_off").items()},
         styles=styles,
         transforms=transforms,
         named_transforms=named,
         transform_keys={name: key for name, key in keys.items() if name in named},
+        modes=modes,
         window=WindowConfig(background=background if background in BACKGROUNDS else "rich"),
     )
 
@@ -753,16 +1056,17 @@ def write_private_file(path: Path, text: str) -> Path:
 
 
 @contextlib.contextmanager
-def locked_file(path: Path) -> Iterator[None]:
+def locked_file(path: Path, *, wait: bool = True) -> Iterator[None]:
     """Hold a lock on ``path`` (through ``<path>.lock``) while it is read, changed and
-    written: the window and a terminal command changing it at once don't undo each other."""
+    written: the window and a terminal command changing it at once don't undo each other.
+    ``wait=False``: BlockingIOError, at once, while somebody else holds it."""
 
     import fcntl
 
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     descriptor = os.open(path.with_name(path.name + ".lock"), os.O_RDWR | os.O_CREAT, 0o600)
     try:
-        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        fcntl.flock(descriptor, fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB)
         yield
     finally:
         os.close(descriptor)  # closing it releases the lock
@@ -782,6 +1086,19 @@ def read_dashboard_token() -> str | None:
     except (OSError, UnicodeDecodeError):
         return None
     return token if re.fullmatch(r"[A-Za-z0-9_-]{32,128}", token) else None
+
+
+# Every save reads the whole file and writes it back: two at once would undo one another.
+_SAVING = threading.RLock()
+
+
+def _one_at_a_time(save: Callable[..., None]) -> Callable[..., None]:
+    @functools.wraps(save)
+    def saved(*args: Any, **how: Any) -> None:
+        with _SAVING:
+            save(*args, **how)
+
+    return saved
 
 
 def _atomic_write_toml(path: Path, content: str) -> None:
@@ -807,10 +1124,27 @@ def save_snippets(snippets: dict[str, str], path: Path | None = None) -> None:
     _save_table("snippets", snippets, path)
 
 
+def save_project_folders(folders: dict[str, str], path: Path | None = None) -> None:
+    """The folders whose projects' names may be read, or never."""
+
+    _save_table("project_folders", folders, path)
+
+
+def save_project_words_off(words: dict[str, str], path: Path | None = None) -> None:
+    _save_table("project_words_off", words, path)
+
+
+def save_styles(styles: dict[str, str], path: Path | None = None) -> None:
+    """How dictations read in each kind of app, and in apps by name."""
+
+    _save_table("styles", styles, path)
+
+
 def save_transforms(transforms: dict[str, str], path: Path | None = None) -> None:
     _save_table("transforms", transforms, path)
 
 
+@_one_at_a_time
 def save_named_transforms(
     transforms: dict[str, str], keys: dict[str, str], path: Path | None = None
 ) -> None:
@@ -826,6 +1160,23 @@ def save_named_transforms(
     _atomic_write_toml(path, updated)
 
 
+@_one_at_a_time
+def save_modes(modes: dict[str, dict[str, Any]], path: Path | None = None) -> None:
+    """The [modes] table, one line per mode, in the order the window lists them. A mode written by
+    hand as a table of its own ([modes."Client email"]) becomes a line like the others."""
+
+    path = path or config_dir() / "config.toml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    original = path.read_text(encoding="utf-8") if path.exists() else DEFAULT_CONFIG
+    while own := re.search(_header(r"modes[ \t]*\.[^\n\]]+"), plain := _plain(original)):
+        after = re.search(_ANY_SECTION, plain[own.end() :])
+        end = own.end() + after.start() if after else len(original)
+        comments = re.search(_LAST_COMMENTS, plain[own.end() : end]) if after else None
+        about_next = original[end - len(comments.group(0)) : end] if comments else ""
+        original = original[: own.start()] + about_next + original[end:]
+    _atomic_write_toml(path, _with_table(original, "modes", modes, in_order=True))
+
+
 def _header(name: str) -> str:
     """A table's header line, which TOML lets carry spaces and a comment ("[a] # note")."""
     return rf"(?m)^[ \t]*\[[ \t]*{name}[ \t]*\][ \t]*(?:#[^\n]*)?$"
@@ -833,8 +1184,26 @@ def _header(name: str) -> str:
 
 # Any header, the next table's or an array of tables' ("[[servers]]").
 _ANY_SECTION = _header(r"\[?[^\n\]]+\]?")
+# The comment lines a table's text ends with, which are about the table after it.
+_LAST_COMMENTS = r"(?m)(?:^[ \t]*#[^\n]*\n)+\Z"
+# Strings and comments, so that the quotes of one are never taken for another's.
+_STRINGS_AND_COMMENTS = re.compile(
+    r'"""(?:\\.|[^\\])*?"{3,5}|' r"'''.*?'{3,5}|" r'"(?:\\.|[^"\\\n])*"|' r"'[^'\n]*'|#[^\n]*",
+    re.DOTALL,
+)
 
 
+def _plain(text: str) -> str:
+    """The file's text, as long as it was, with every string of several lines blanked: a line
+    of someone's instruction such as "[Tone]" is no table's header."""
+
+    return _STRINGS_AND_COMMENTS.sub(
+        lambda found: "x" * len(found[0]) if found[0].startswith(('"""', "'''")) else found[0],
+        text,
+    )
+
+
+@_one_at_a_time
 def _save_table(name: str, values: dict[str, str], path: Path | None = None) -> None:
     """Rewrite one [name] table of string pairs, leaving the rest of the file as it was."""
 
@@ -844,23 +1213,41 @@ def _save_table(name: str, values: dict[str, str], path: Path | None = None) -> 
     _atomic_write_toml(path, _with_table(original, name, values))
 
 
-def _with_table(original: str, name: str, values: dict[str, str]) -> str:
-    """The file's text with its [name] table of string pairs replaced (or added)."""
+def _toml(value: Any) -> str:
+    """A value as TOML on one line. JSON's strings (line breaks as \\n included), numbers,
+    booleans and lists are TOML's; a table is written inline."""
 
-    section = re.search(_header(re.escape(name)), original)
-    # JSON strings are valid TOML basic strings, line breaks (\n) included.
+    if isinstance(value, dict):
+        pairs = ", ".join(f"{_toml_key(key)} = {_toml(inner)}" for key, inner in value.items())
+        return f"{{ {pairs} }}" if pairs else "{}"
+    return json.dumps(value, ensure_ascii=False, default=str)
+
+
+def _toml_key(key: str) -> str:
+    return key if re.fullmatch(r"[A-Za-z0-9_-]+", key) else json.dumps(key, ensure_ascii=False)
+
+
+def _with_table(original: str, name: str, values: dict[str, Any], *, in_order: bool = False) -> str:
+    """The file's text with its [name] table of strings (or inline tables) replaced or added: by
+    name, or ``in_order`` as ``values`` has them."""
+
+    plain = _plain(original)
+    section = re.search(_header(re.escape(name)), plain)
     lines = "".join(
-        f"{json.dumps(source, ensure_ascii=False)} = {json.dumps(target, ensure_ascii=False)}\n"
-        for source, target in sorted(values.items(), key=lambda pair: pair[0].casefold())
+        f"{json.dumps(source, ensure_ascii=False)} = {_toml(target)}\n"
+        for source, target in (
+            values.items()
+            if in_order
+            else sorted(values.items(), key=lambda pair: pair[0].casefold())
+        )
     )
     if section:
-        next_section = re.search(_ANY_SECTION, original[section.end() :])
+        next_section = re.search(_ANY_SECTION, plain[section.end() :])
         end = section.end() + next_section.start() if next_section else len(original)
         # A blank line before the next table (its comments included), as the file had.
         rest = original[end:]
         if next_section:
-            before = original[section.end() : end]
-            comments = re.search(r"(?:^[ \t]*#[^\n]*\n)+\Z", before, re.M)
+            comments = re.search(_LAST_COMMENTS, plain[section.end() : end])
             if comments:
                 rest = comments.group(0) + rest
             rest = "\n" + rest
@@ -868,6 +1255,7 @@ def _with_table(original: str, name: str, values: dict[str, str]) -> str:
     return original.rstrip() + f"\n\n[{name}]\n" + lines
 
 
+@_one_at_a_time
 def save_setting(
     section_name: str, key: str, value: str | bool | int | float, path: Path | None = None
 ) -> None:

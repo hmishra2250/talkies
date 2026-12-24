@@ -256,9 +256,11 @@ def save(
     instructions: Any,
     sections: Any = None,
     template_id: str | None = None,
+    restore: bool = False,
     path: Path | None = None,
 ) -> Template:
-    """Add a template (no id) or change one of the user's own (its id)."""
+    """Add a template (no id) or change one of the user's own (its id). ``restore``: one that was
+    deleted, by the id it had."""
 
     path = path or templates_path()
     with _lock, locked_file(path):
@@ -267,6 +269,10 @@ def save(
             if template_id in TEMPLATES:
                 raise TemplateError("Built-in templates can't be changed. Duplicate it instead")
             index = next((i for i, t in enumerate(current) if t.id == template_id), None)
+            known = re.fullmatch(r"[a-z0-9-]{1,60}", template_id)
+            if index is None and restore and known and len(current) < MAX_TEMPLATES:
+                current.append(_checked(template_id, name, instructions, sections, taken=current))
+                index = len(current) - 1
             if index is None:
                 raise TemplateError("That template no longer exists")
             others = current[:index] + current[index + 1 :]

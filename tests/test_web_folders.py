@@ -1,4 +1,4 @@
-"""Folders in the window (web/app.js): History filters by folder, an item is filed from its
+"""Folders in the window (web/js): History filters by folder, an item is filed from its
 pane, several chosen with ⌘/Ctrl- and Shift-click are filed together, Settings makes and edits
 folders, and a meeting is renamed."""
 
@@ -55,7 +55,7 @@ def test_history_filters_by_folder_and_files_an_item_from_its_pane(tmp_path: Pat
         tmp_path,
         HISTORY
         + """
-const offered = histFilters().slice(-2);
+const offered = histFilters().slice(-3);
 const picker = detail().includes('data-input="item-folder"')
   && detail().includes('<option value="new">New folder…</option>');
 await change("hist-filter", "folder:1");
@@ -71,19 +71,24 @@ const filed = { sel: S.sel, folder: shown().folder, toast: nodes.toast.textConte
   sent: H.sent("/api/folders/move").pop().body };
 await change("item-folder", "new");
 const naming = detail().includes('data-form="new-folder"');
+const typed = document.activeElement.dataset.input;
 onInput({ target: { dataset: { input: "new-folder-name" }, value: "Home" } });
 const unsaved = hasUnsavedWork();
 await form("new-folder", { name: "Home" });
 await H.advance(0);
-return { offered, picker, asked, filtered, filed, naming, unsaved,
+return { offered, picker, asked, filtered, filed, naming, typed, unsaved,
   made: H.sent("/api/folders").pop().body, now: shown().folder,
   toast: nodes.toast.textContent, closed: S.newFolder };
 """,
     )
     assert result == {
-        "offered": [["folder:1", "Work (0)"], ["folder:none", "Not in a folder"]],
+        "offered": [
+            ["folder:1", "Work (0)"],
+            ["folder:none", "Not in a folder"],
+            ["status:cancelled", "Discarded"],
+        ],
         "picker": True,
-        "asked": "limit=40&folder=1",
+        "asked": "limit=40&folder=1&discarded=no",
         "filtered": [3],
         # The item shown while filtered stays chosen when the filter goes.
         "filed": {
@@ -93,6 +98,7 @@ return { offered, picker, asked, filtered, filed, naming, unsaved,
             "sent": {"ids": [3], "folder_id": 1},
         },
         "naming": True,
+        "typed": "new-folder-name",
         "unsaved": True,
         "made": {"action": "create", "name": "Home", "move": [3]},
         "now": "Home",
@@ -148,6 +154,8 @@ await H.advance(0);
 const page = () => nodes.page.innerHTML;
 const listed = page().includes("<h2>Folders</h2>") && page().includes("<b>Work</b>");
 await click({ action: "fold-new" });
+const typed = document.activeElement.dataset.input;
+document.activeElement = new H.El("button"); // the form is sent with it
 await form("folder", { name: "work", rule: "" });
 const refused = page().includes("There is already a folder called Work");
 await form("folder", { name: "Clients", rule: "acme" });
@@ -157,12 +165,13 @@ const filled = page().includes('value="Clients"') && page().includes('value="acm
 await form("folder", { name: "Customers", rule: "" });
 const saved = H.sent("/api/folders").pop().body;
 await click({ action: "fold-delete", id: "1" });
-return { listed, refused, made, filled, saved, toast: nodes.toast.textContent,
+return { listed, typed, refused, made, filled, saved, toast: nodes.toast.textContent,
   left: S.folders.map((f) => f.name) };
 """,
     )
     assert result == {
         "listed": True,
+        "typed": "fold-name",
         "refused": True,
         "made": True,
         "filled": True,
@@ -198,6 +207,21 @@ return { before, editing, after: detail().includes("<b>Acme weekly <button"),
         "after": True,
         "toast": "Renamed, and filed in Work by its rule",
     }
+
+
+def test_a_title_that_could_not_be_saved_can_be_saved_again(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        HISTORY
+        + """
+S.hist.items = [item(5, { mode: "meeting", app_name: "Zoom" })];
+S.titleEdit = { id: 5, text: "Acme weekly", saving: true };
+H.routes["/api/transcripts/5/title"] = () => { throw new Error("The disk is full"); };
+await saveTitle(5, "Acme weekly");
+return { text: S.titleEdit.text, saving: S.titleEdit.saving };
+""",
+    )
+    assert result == {"text": "Acme weekly", "saving": False}
 
 
 def test_shift_click_runs_from_the_last_item_clicked_and_mixed_folders_choose_nothing(

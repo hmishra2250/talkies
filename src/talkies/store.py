@@ -1,18 +1,28 @@
 from __future__ import annotations
 
+import contextlib
+import hashlib
 import json
+import logging
 import math
-import re
+import os
+import shutil
 import sqlite3
+import threading
 import wave
-from datetime import datetime, timedelta
+from bisect import bisect_right
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
+from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from . import notefile
 from .config import data_dir, state_dir
-from .fold import fold
+from .fold import fold, plain_lines
+from .looking import Looking
 from .recording_health import inspect_audio
+
+LOG = logging.getLogger(__name__)
 
 MIN_WPM_SAMPLE_SECONDS = 1.0
 MAX_PLAUSIBLE_WPM = 350
@@ -24,13 +34,23 @@ TYPING_WPM = 40
 INSIGHT_DAYS = 30
 INSIGHT_WEEKS = 12
 INSIGHT_APPS = 6
+RETRY_DAYS = 7  # how long a recording that wasn't written asks to be tried again
 VOICE_NOTES_APP = "Voice notes"
 # PRAGMA user_version once the folders below are in place. Each step only adds (a table, a
 # column, an index) in one transaction, so a database is never left half changed, and an older
 # Talkies can still open it: it reads the columns it knows and never sees the rest.
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 4
 MAX_FOLDER_NAME = 60
 MAX_FOLDER_RULE = 100
+# What tells whether an item's text was changed: a correction sets edited_at. When it was made too:
+# the number of an item deleted for good can be given to a new one.
+TEXT_COLUMNS = ("text", "raw_text", "edited_at", "created_at")
+SPARE_BYTES = 200_000_000  # left free on the disk when the history's file is written anew
+# Of SQLite's, between looks at whether to break that off. It takes about five for a row, however
+# long: with 10,000 a history of 300 long meetings was written anew without one look.
+PROGRESS_STEPS = 100
+# Waited at most for that to end, as the next dictation may be waiting too: 20,000 entries took 5.
+CLEARING_SECONDS = 10.0
 SEARCH_SEPARATOR = "\x1f"  # between a row's folded text and raw text in search_text
 
 
@@ -45,13 +65,91 @@ def has_recording(value: object) -> bool:
         return False
 
 
+def _memory_to_use() -> int:
+    """Bytes of memory that can be taken for some seconds: what Linux says is available. A Mac
+    doesn't say, so there an eighth of all it has."""
+
+    with contextlib.suppress(OSError, ValueError, IndexError):
+        for line in Path("/proc/meminfo").read_text(encoding="ascii").splitlines():
+            if line.startswith("MemAvailable:"):
+                return int(line.split()[1]) * 1024
+    return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") // 8
+
+
+def keep_in_memory(connection: sqlite3.Connection) -> None:
+    """What SQLite makes for a moment, it makes in memory. It would write it to a file in the
+    system's temporary folder (/var/tmp on Linux), which may be on a disk that isn't encrypted
+    though the home folder is: the whole history as it is written anew, and some megabytes of
+    words each time a long list or search is put in order."""
+
+    connection.execute("PRAGMA temp_store = MEMORY")
+
+
+class ImportedRow(NamedTuple):
+    id: int
+    mode: str
+    worked_on: bool
+
+
+def as_imported(text: str, metadata: dict[str, Any]) -> str:
+    """A mark of what an import saved in a row, kept with it. The whole of it, not a list of the
+    changes a user can make: one added to Talkies later must not count as no change."""
+
+    said = {key: value for key, value in metadata.items() if value and key != "imported_as"}
+    whole = json.dumps([text, said], sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(whole.encode("utf-8", "replace")).hexdigest()
+
+
+def _worked_on(row: sqlite3.Row) -> bool:
+    """Whether an imported row is no longer as it was imported: corrected, titled, in a folder,
+    given notes or a write-up, made private, or anything else that changes what it holds."""
+
+    if "folder_id" in row.keys() and row["folder_id"] is not None:  # noqa: SIM118
+        return True
+    metadata = json.loads(row["metadata_json"])
+    return as_imported(row["text"], metadata) != metadata.get("imported_as")
+
+
 class TranscriptStore:
     def __init__(self, database: Path | None = None) -> None:
         self.database = database or state_dir() / "history.sqlite3"
         self.database.parent.mkdir(parents=True, exist_ok=True)
+        self._not_clearing = threading.Event()  # unset only while clear_remains holds the file
+        self._not_clearing.set()
+        # What term_counts counted, and of which texts (their number, last, length and edit).
+        self._counted: tuple[tuple[object, ...] | None, dict[str, int]] = (None, {})
+        # Talkies keeps no write-ahead log. A tool that opened the history may have turned one on:
+        # that lasts, and holds what is deleted until SQLite next empties it. Turned off again; if
+        # another program has the history open now, that is left for the next start, unwaited for.
+        with (
+            contextlib.suppress(sqlite3.OperationalError),
+            contextlib.closing(sqlite3.connect(self.database, timeout=0)) as connection,
+        ):
+            connection.execute("PRAGMA journal_mode = DELETE")
+        # Only looked through first: with nothing to change, as at nearly every start, nothing is
+        # written, and Talkies starts on a full disk too.
+        try:
+            self._set_up(look=True)
+        except sqlite3.OperationalError as exc:
+            if _primary(exc) != sqlite3.SQLITE_READONLY:
+                raise
+            self._set_up()
+        # The history kept so far, folded and counted now rather than when first needed.
         with self._connect() as connection:
+            self._fold_unfolded(connection, batches=1_000_000)
+            self._words(connection, batches=1_000_000)
+
+    def _set_up(self, *, look: bool = False) -> None:
+        """The tables, indexes and triggers as this Talkies has them. With ``look`` nothing is
+        written: the first thing that isn't so yet raises SQLITE_READONLY."""
+
+        with self._connect() as connection:
+            if look:
+                connection.execute("PRAGMA query_only = ON")
             # All of it or none of it: a crash part way leaves the database as it was.
-            connection.execute("BEGIN IMMEDIATE")
+            connection.execute("BEGIN" if look else "BEGIN IMMEDIATE")
+            known = connection.execute("SELECT 1 FROM sqlite_master WHERE name = 'transcripts'")
+            new = known.fetchone() is None
             connection.execute(
                 """
                 CREATE TABLE IF NOT EXISTS transcripts (
@@ -106,6 +204,66 @@ class TranscriptStore:
                 )
                 """
             )
+            # Finding by meaning (meaning.py): what each line of a meeting is about, as numbers.
+            # Only filled where the user asked for it. A meeting's go with it when it is
+            # deleted, made private or discarded, or its words change, whichever Talkies or
+            # tool does that: the triggers are the database's own.
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS line_vectors (
+                    transcript_id INTEGER PRIMARY KEY,
+                    model TEXT NOT NULL,
+                    lines_key TEXT NOT NULL,
+                    vectors BLOB NOT NULL
+                )
+                """
+            )
+            _trigger(
+                connection,
+                """CREATE TRIGGER transcripts_deleted_vectors AFTER DELETE ON transcripts
+                   BEGIN DELETE FROM line_vectors WHERE transcript_id = old.id; END""",
+            )
+            _trigger(
+                connection,
+                f"""CREATE TRIGGER transcripts_changed_vectors
+                    AFTER UPDATE OF text, status, edited_at, metadata_json ON transcripts
+                    WHEN EXISTS (SELECT 1 FROM line_vectors WHERE transcript_id = new.id)
+                     AND (new.text IS NOT old.text OR new.edited_at IS NOT old.edited_at
+                          OR NOT EXISTS (SELECT 1 FROM transcripts
+                                         WHERE id = new.id AND {self._ASKABLE})
+                          OR (new.metadata_json IS NOT old.metadata_json AND
+                              CASE WHEN json_valid(new.metadata_json)
+                                        AND json_valid(old.metadata_json)
+                                   THEN json_extract(new.metadata_json, '$.segments')
+                                        IS NOT json_extract(old.metadata_json, '$.segments')
+                                   ELSE 1 END))
+                    BEGIN DELETE FROM line_vectors WHERE transcript_id = new.id; END""",
+            )
+            # What is searched of a meeting or note beside its words: its title, who took part and
+            # its notes, folded (_about). Worked out when Talkies is idle or next searched, and
+            # gone as soon as any of it changes or the item is deleted, whichever Talkies or tool
+            # does that. A table and not a column: metadata_json can be a megabyte, and filling a
+            # column would write the whole row again, reading one would go through all of it.
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS search_about (
+                    transcript_id INTEGER PRIMARY KEY,
+                    words TEXT NOT NULL
+                )
+                """
+            )
+            _trigger(
+                connection,
+                """CREATE TRIGGER transcripts_deleted_about AFTER DELETE ON transcripts
+                   BEGIN DELETE FROM search_about WHERE transcript_id = old.id; END""",
+            )
+            _trigger(
+                connection,
+                """CREATE TRIGGER transcripts_changed_about
+                   AFTER UPDATE OF metadata_json, mode ON transcripts
+                   WHEN new.metadata_json IS NOT old.metadata_json OR new.mode IS NOT old.mode
+                   BEGIN DELETE FROM search_about WHERE transcript_id = new.id; END""",
+            )
             # Folders the user files dictations, notes and meetings in. ``rule``: meetings whose
             # title contains it (any case) are filed here when saved, if not filed already.
             connection.execute(
@@ -124,17 +282,40 @@ class TranscriptStore:
             connection.execute(
                 "CREATE INDEX IF NOT EXISTS transcripts_folder_idx ON transcripts(folder_id)"
             )
+            # To-dos the user added by hand (own_todos.py), of a meeting or of none. ``start`` and
+            # ``end``: the moment it was said. ``due``: the day set for it, "" for none; NULL: as
+            # its words say. A meeting's go with it, whichever Talkies or tool deletes it. No number
+            # is given twice: a step to take back (⌘Z) goes by it.
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS own_todos (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    transcript_id INTEGER,
+                    text TEXT NOT NULL,
+                    start REAL,
+                    end REAL,
+                    done_at TEXT,
+                    due TEXT,
+                    created_at TEXT NOT NULL
+                )
+                """
+            )
+            _trigger(
+                connection,
+                """CREATE TRIGGER transcripts_deleted_todos AFTER DELETE ON transcripts
+                   BEGIN DELETE FROM own_todos WHERE transcript_id = old.id; END""",
+            )
             # Text changed (by this Talkies or an older one, which knows nothing of the folded
             # copy or the count): folded and counted again when next needed. Plain SQL, so any
             # SQLite can run it.
-            connection.execute("DROP TRIGGER IF EXISTS transcripts_text_changed")
-            connection.execute(
+            _trigger(
+                connection,
                 """CREATE TRIGGER transcripts_text_changed
                    AFTER UPDATE OF text, raw_text ON transcripts
                    BEGIN
                      UPDATE transcripts SET search_text = NULL, word_count = NULL
                      WHERE id = new.id;
-                   END"""
+                   END""",
             )
             # The rows still to fold or count, found without reading the table. Meetings' words
             # are never counted: no number adds them up.
@@ -151,16 +332,116 @@ class TranscriptStore:
                 "CREATE INDEX IF NOT EXISTS transcripts_mode_status_idx "
                 "ON transcripts(mode, status)"
             )
+            # Since when everything deleted is written over (_connect): from the start, or once
+            # what an earlier Talkies had only let go of is cleared (remains.py).
+            connection.execute(
+                "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
+            )
+            # SQLite gives the next row a deleted one's number when that was the last: the record of
+            # what left, a chat or an undo would then mean another recording than it did. _NUMBER
+            # goes on from here instead.
+            _trigger(
+                connection,
+                """CREATE TRIGGER transcripts_deleted_number AFTER DELETE ON transcripts
+                   WHEN old.id > coalesce((SELECT max(id) FROM transcripts), 0)
+                   BEGIN
+                       INSERT INTO meta (key, value) VALUES ('last_number', old.id)
+                       ON CONFLICT (key) DO UPDATE
+                           SET value = max(CAST(value AS INTEGER), old.id);
+                   END""",
+            )
+            if new:
+                connection.execute(
+                    "INSERT OR IGNORE INTO meta VALUES ('written_over_since', ?)",
+                    (date.today().isoformat(),),
+                )
+            since = connection.execute("SELECT 1 FROM meta WHERE key = 'written_over_since'")
+            self.has_remains = since.fetchone() is None
             version = connection.execute("PRAGMA user_version").fetchone()[0]
+            if version < 4:  # folded without a voice note's title (_about)
+                connection.execute("DELETE FROM search_about")
             if version < SCHEMA_VERSION:
                 connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
-        # The history kept so far, folded and counted now rather than when first needed.
-        with self._connect() as connection:
-            self._fold_unfolded(connection, batches=1_000_000)
-            self._words(connection, batches=1_000_000)
 
-    def _connect(self) -> sqlite3.Connection:
-        return sqlite3.connect(self.database)
+    def _connect(self, waits: float | None = None) -> sqlite3.Connection:
+        if waits is None:
+            waits = self._waits if self._not_clearing.is_set() else CLEARING_SECONDS
+        connection = sqlite3.connect(self.database, timeout=waits)
+        # What is deleted, or replaced by a correction, is written over in the file. SQLite would
+        # only let go of it: words, names and notes could be read there until something else
+        # needed the room. It holds for one connection, so each has to ask. (The journal holds
+        # them during a change and is deleted as it ends.)
+        connection.execute("PRAGMA secure_delete = ON")
+        keep_in_memory(connection)
+        return connection
+
+    # Whether the file still holds what an earlier Talkies deleted.
+    has_remains = False
+    # Seconds a connection waits for another's change to end; for Talkies' own clearing, which
+    # does end, CLEARING_SECONDS.
+    _waits = 5.0
+
+    def wait_for_clearing(self) -> bool:
+        """Wait until Talkies' own clearing (clear_remains) has let go of the file, if it is at
+        it; False when it still hasn't after CLEARING_SECONDS. Another program that holds the file
+        isn't waited for here."""
+
+        return self._not_clearing.wait(CLEARING_SECONDS)
+
+    def clear_remains(self, stop: Callable[[], bool]) -> str:
+        """Write the history's file anew, without what was deleted from it before. Why it didn't,
+        or "". ``stop`` is asked throughout, and ends it at once while the new file is being
+        made; the copying over the old one, the shorter part, is not broken off. Tried once a
+        day: that is written down first, so that one that ends Talkies isn't begun again. Locked
+        (sqlite3.OperationalError), as someone has the history open, it wasn't tried."""
+
+        today = date.today().isoformat()
+        with self._connect() as connection:
+            tried = connection.execute("SELECT value FROM meta WHERE key = 'remains_tried'")
+            if tried.fetchone() == (today,):
+                return "it was tried today"
+            connection.execute("INSERT OR REPLACE INTO meta VALUES ('remains_tried', ?)", (today,))
+        if not self._room_to_clear():
+            return "the disk lacks the room"
+        if _memory_to_use() < 2 * self.database.stat().st_size:  # 1.3 times, as measured
+            return "the computer lacks the memory"
+        connection = self._connect()
+        try:
+            # Someone has it open just now: later. Not waited for, so that the file is held
+            # by this, and by nobody else, for as long as _not_clearing says so. SQLite doesn't
+            # say when the copying begins; before that, a recording ends this in a tenth of a
+            # second or so, with the longest meetings.
+            connection.execute("PRAGMA busy_timeout = 0")
+            connection.set_progress_handler(stop, PROGRESS_STEPS)
+            self._not_clearing.clear()
+            try:
+                connection.execute("VACUUM")
+            finally:
+                self._not_clearing.set()
+            connection.set_progress_handler(None, 0)
+            connection.execute(f"PRAGMA busy_timeout = {int(self._waits * 1000)}")
+            with connection:
+                connection.execute("DELETE FROM meta WHERE key = 'remains_tried'")
+                connection.execute(
+                    "INSERT OR REPLACE INTO meta VALUES ('written_over_since', ?)", (today,)
+                )
+        except sqlite3.OperationalError as exc:  # interrupted, locked, the disk full
+            if not _busy(exc):
+                return str(exc)
+            with contextlib.suppress(sqlite3.OperationalError), self._connect() as other:
+                other.execute("DELETE FROM meta WHERE key = 'remains_tried'")
+            raise
+        finally:
+            connection.close()
+        self.has_remains = False
+        return ""
+
+    def _room_to_clear(self) -> bool:
+        """SQLite makes the new file in memory (keep_in_memory), then copies it over the old one,
+        which it keeps in a journal beside it until that is done."""
+
+        size = self.database.stat().st_size + SPARE_BYTES
+        return shutil.disk_usage(self.database.parent).free >= size
 
     # A row as the window and assistants read it: with the name of its folder. A database not
     # brought up to date yet (opened read-only by the MCP server) has no folders to name.
@@ -219,9 +500,9 @@ class TranscriptStore:
         if self._has_column(connection, "word_count"):
             self._fill(
                 connection,
-                f"SELECT id, text FROM transcripts WHERE {self._UNCOUNTED}",
+                f"SELECT id, text, metadata_json FROM transcripts WHERE {self._UNCOUNTED}",
                 "UPDATE transcripts SET word_count = ? WHERE id = ?",
-                lambda row: _word_count(row[1]),
+                lambda row: _word_count(_said(row[1], row[2])),
                 batches=batches or self._FILL_BATCHES_WHEN_ASKED,
             )
 
@@ -237,6 +518,62 @@ class TranscriptStore:
                 batches=batches or self._FILL_BATCHES_WHEN_ASKED,
             )
 
+    # The parts of a row _about reads, by SQLite: reading metadata_json here would take far longer.
+    # As bytes, since Python refuses to read, or to be given, a text with half an emoji (_readable).
+    _ABOUT_PARTS = """mode,
+        CASE WHEN json_valid(metadata_json) THEN CAST(coalesce(
+            nullif(trim(json_extract(metadata_json, '$.title')), ''),
+            json_extract(metadata_json, '$.calendar.title')) AS BLOB) END,
+        CASE WHEN json_valid(metadata_json) THEN CAST((
+            SELECT group_concat(json_extract(value, '$.name'), char(10))
+            FROM json_each(metadata_json, '$.voices') WHERE type = 'object') AS BLOB) END,
+        CASE WHEN json_valid(metadata_json) THEN CAST((
+            SELECT group_concat(json_extract(value, '$.name'), char(10))
+            FROM json_each(metadata_json, '$.calendar.attendees')
+            WHERE type = 'object') AS BLOB) END,
+        CASE WHEN json_valid(metadata_json) THEN
+            CAST(json_extract(metadata_json, '$.summary') AS BLOB) END,
+        CASE WHEN json_valid(metadata_json) THEN
+            CAST(json_extract(metadata_json, '$.notes') AS BLOB) END"""
+    _NOT_ABOUT = (
+        "mode IN ('meeting', 'note') AND id NOT IN (SELECT transcript_id FROM search_about)"
+    )
+
+    # A few at a time, as an hour's meeting takes some 6 ms, and a dictation being saved waits
+    # for them. A search works out those changed since the last; a whole history is read while
+    # Talkies is idle (daemon.py).
+    _ABOUT_BATCH = 5
+    # Whether some may be left, as at first. Until they are worked out a search doesn't find them
+    # by these, only by their words.
+    about_left = True
+
+    def fill_about(self) -> bool:
+        """Fold the titles, names and notes of a few more; whether to go on. Not where none could
+        be kept, as on a full disk or while another program writes."""
+
+        with self._connect() as connection:
+            return self._fill_about(connection) and self.about_left
+
+    def _has_search_about(self, connection: sqlite3.Connection) -> bool:
+        """Whether the history has that table yet (one opened read-only may be older)."""
+
+        there = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'search_about'"
+        return connection.execute(there).fetchone() is not None
+
+    def _fill_about(self, connection: sqlite3.Connection) -> bool:
+        waiting = f"SELECT id FROM transcripts WHERE {self._NOT_ABOUT} ORDER BY id DESC"
+        kept = self._fill(
+            connection,
+            # Which ones first: put in order with their parts, those of all would be read.
+            f"SELECT id, {self._ABOUT_PARTS} FROM transcripts "
+            f"WHERE id IN ({waiting} LIMIT {self._ABOUT_BATCH})",
+            "INSERT INTO search_about (words, transcript_id) VALUES (?, ?)",
+            lambda row: _about(*row[1:]),
+            batches=1,
+        )
+        self.about_left = connection.execute(f"{waiting} LIMIT 1").fetchone() is not None
+        return kept
+
     def _fill(
         self,
         connection: sqlite3.Connection,
@@ -245,22 +582,22 @@ class TranscriptStore:
         compute: Any,
         *,
         batches: int,
-    ) -> None:
+    ) -> bool:
         """Work out a derived column for the rows ``select`` finds, ``_FILL_BATCH`` at a time,
         each batch read and written in one transaction (a row changed meanwhile is not given a
-        value worked out from its old text). Never on a read-only store; a busy database is left
-        for next time."""
+        value worked out from its old text). Never on a read-only store; a busy database, or one
+        that can't be written to now, is left for next time, and the answer is False."""
 
         if self.read_only:
-            return
+            return False
         for _ in range(batches):
             if connection.execute(f"{select} LIMIT 1").fetchone() is None:
-                return
+                return True
             try:
                 connection.execute("BEGIN IMMEDIATE")
             except sqlite3.OperationalError as exc:
-                if _busy(exc):
-                    return  # another writer: worked out as read this time
+                if _busy(exc) or _no_writing(exc):
+                    return False  # another writer: worked out as read this time
                 raise
             try:
                 rows = connection.execute(f"{select} LIMIT {self._FILL_BATCH}").fetchall()
@@ -268,12 +605,18 @@ class TranscriptStore:
                 connection.commit()
             except sqlite3.OperationalError as exc:
                 connection.rollback()
-                if _busy(exc):
-                    return
+                if _busy(exc) or _no_writing(exc):
+                    return False
                 raise
             except BaseException:
                 connection.rollback()
                 raise
+        return True
+
+    # The number of a new row: after every one there is or was.
+    _NUMBER = """(SELECT 1 + max(
+        coalesce((SELECT max(id) FROM transcripts), 0),
+        coalesce((SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'last_number'), 0)))"""
 
     def save(
         self,
@@ -288,16 +631,38 @@ class TranscriptStore:
         duration_seconds: float | None = None,
         app_name: str | None = None,
         created_at: datetime | None = None,
+        wait: float | None = None,
+        again_since: datetime | None = None,
     ) -> int:
+        """Add a row, and return its number. ``wait``: how many seconds at most for another
+        program's change to end, whatever the others wait (sqlite3.OperationalError after).
+        ``again_since``: this was tried then, and failed. If the row got there all the same, it is
+        brought up to date, and there is no second one."""
+
         if status not in {"saved", "pasted", "cancelled", "failed"}:
             raise ValueError(f"Unknown transcript status: {status}")
         created = created_at or datetime.now().astimezone()
         with self._connect() as connection:
+            if wait is not None:
+                connection.execute(f"PRAGMA busy_timeout = {int(wait * 1000)}")
+            if again_since is not None:
+                there = connection.execute(
+                    "SELECT id FROM transcripts WHERE created_at >= ? AND mode = ? AND text = ? "
+                    "AND duration_seconds IS ?",
+                    (again_since.isoformat(timespec="seconds"), mode, text, duration_seconds),
+                ).fetchone()
+                if there is not None:
+                    connection.execute(
+                        "UPDATE transcripts SET status = ?, metadata_json = ? "
+                        "WHERE id = ? AND status != 'cancelled'",
+                        (status, json.dumps(metadata, sort_keys=True), there[0]),
+                    )
+                    return int(there[0])
             cursor = connection.execute(
-                """INSERT INTO transcripts
-                   (created_at, mode, text, audio_path, note_path, metadata_json,
+                f"""INSERT INTO transcripts
+                   (id, created_at, mode, text, audio_path, note_path, metadata_json,
                     status, raw_text, duration_seconds, app_name)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                   VALUES ({self._NUMBER}, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     created.isoformat(timespec="seconds"),
                     mode,
@@ -315,9 +680,12 @@ class TranscriptStore:
 
     # Dictations that heard nothing (saved by earlier versions): hidden from history and
     # insights. Failed ones stay visible, since their audio can be transcribed again.
-    # Meetings and notes the user marked private: never handed to an AI assistant.
+    # Meetings and notes the user marked private: never handed to an AI assistant. Also where
+    # SQLite can't read the JSON, as with a NaN in it: then by the mark as json.dumps writes it.
     _NOT_PRIVATE = (
-        "NOT (json_valid(metadata_json) AND coalesce(json_extract(metadata_json, '$.private'), 0))"
+        "NOT coalesce(CASE WHEN json_valid(metadata_json) "
+        "THEN json_extract(metadata_json, '$.private') "
+        "ELSE instr(metadata_json, '\"private\": true') END, 0)"
     )
     # Discarded (or a recording the user cancelled): kept for Restore, out of stats and Ask.
     _NOT_DISCARDED = "status != 'cancelled'"
@@ -362,6 +730,25 @@ class TranscriptStore:
             )
         return {"all": sum(counts.values()), **counts}
 
+    def to_retry(self, now: datetime | None = None) -> dict[str, object] | None:
+        """What wasn't written although its sound was kept, in the last RETRY_DAYS: how many, and
+        the newest. None when there is nothing. What Home and the sidebar's one number are about:
+        an older one is still in History, but no longer asks for anything."""
+
+        since = (now or datetime.now().astimezone()) - timedelta(days=RETRY_DAYS)
+        with self._connect() as connection:
+            connection.create_function("talkies_audio_exists", 1, has_recording)
+            rows = connection.execute(
+                f"""SELECT id, mode, created_at, app_name, duration_seconds FROM transcripts
+                    WHERE {self._RETRYABLE} AND julianday(created_at) >= julianday(?)
+                    ORDER BY julianday(created_at) DESC, id DESC""",
+                (since.isoformat(),),
+            ).fetchall()
+        if not rows:
+            return None
+        names = ("id", "mode", "created_at", "app_name", "seconds")
+        return {"count": len(rows), **dict(zip(names, rows[0], strict=True))}
+
     def search(
         self,
         *,
@@ -375,6 +762,10 @@ class TranscriptStore:
         include_private: bool = True,
         folder: int | str | None = None,
         include_discarded: bool | None = None,
+        about: bool = False,
+        ids: Sequence[int] | None = None,
+        brief: bool = False,
+        looked: Looking | None = None,
     ) -> list[dict[str, object]]:
         """Newest first, by when each was said. ``before_id`` (and ``before_at``, its
         ``created_at``) is the row the last page ended with. ``folder``: a folder's id, or "none"
@@ -382,10 +773,23 @@ class TranscriptStore:
 
         ``include_private=False`` is a search for an assistant (Ask, MCP): what the user
         discarded is left out of it too, unless ``include_discarded`` says otherwise. History
-        lists both, so a discarded item can be restored."""
+        lists both, so a discarded item can be restored.
+
+        ``about``: look through titles, the names of voices and of those invited, write-ups and
+        the user's own notes too. A store that only reads folds those not kept yet as it reads
+        them; any other finds these once they are kept (fill_about).
+
+        ``ids``: only among these. ``brief``: all there are, whatever the limit, but only each
+        one's id: a row holds its whole transcript.
+
+        ``query`` is words that stand together, as written. ``looked`` is what the user typed in
+        History, taken apart (looking.py): every word somewhere in the row, in any order."""
 
         clauses: list[str] = [self._NOT_EMPTY]
         parameters: list[object] = []
+        if ids is not None:
+            clauses.append(f"id IN ({', '.join('?' * len(ids))})")
+            parameters.extend(ids)
         if recovery == "empty":
             clauses.append(
                 "status = 'failed' AND "
@@ -410,14 +814,10 @@ class TranscriptStore:
             clauses.append("mode = ?")
             parameters.append(mode)
         if query:
-            # Compared folded (fold.py): "elodie" finds "Élodie", "strasse" finds "Straße".
-            needle = fold(query)
-            if needle and SEARCH_SEPARATOR not in needle:
-                clauses.append("instr({folded}, ?) > 0")
-                parameters.append(needle)
-            else:
-                # Nothing but accents (folded to nothing) finds nothing, not everything.
-                clauses.append("0")
+            clauses.append(self._holds(query, parameters, about=about))
+        if looked is not None:
+            self._looked(looked, clauses, parameters, about=about)
+        words = bool(query or looked)
         if status:
             clauses.append("status = ?")
             parameters.append(status)
@@ -436,13 +836,21 @@ class TranscriptStore:
                 )
                 parameters.extend([before_id, before_id])
         where = " WHERE " + " AND ".join(clauses) if clauses else ""
-        parameters.append(max(1, min(limit, 500)))
+        parameters.append(-1 if brief else max(1, min(limit, 500)))
         with self._connect() as connection:
             if recovery:
                 connection.create_function("talkies_audio_exists", 1, has_recording)
-            if query:
+            if words:
                 self._fold_unfolded(connection)
                 connection.create_function("talkies_fold", 2, _folded, deterministic=True)
+                connection.create_function("talkies_people", 6, _people, deterministic=True)
+                if about and self.read_only:
+                    connection.create_function("talkies_about", 6, _about, deterministic=True)
+                    if not self._has_search_about(connection):
+                        none = "FROM (SELECT 0 AS transcript_id, '' AS words LIMIT 0)"
+                        clauses = [clause.replace("FROM search_about", none) for clause in clauses]
+                elif about:
+                    self._fill_about(connection)
                 # A row not folded yet (read-only, or changed a moment ago) is folded as read.
                 folded = (
                     "coalesce(search_text, talkies_fold(text, raw_text))"
@@ -451,21 +859,311 @@ class TranscriptStore:
                 )
                 clauses = [clause.replace("{folded}", folded) for clause in clauses]
                 where = " WHERE " + " AND ".join(clauses)
-            if folder not in (None, "") and not self._has_folders(connection):
-                if folder != "none":
+            if not self._has_folders(connection):
+                if folder not in (None, "", "none"):
                     return []  # no folders yet, so nothing is in one
                 # A database from before folders (read, not migrated): everything is in none.
-                clauses.remove("folder_id IS NULL")
+                clauses = [clause for clause in clauses if clause != "folder_id IS NULL"]
+                clauses = [clause.replace(self._IN_FOLDER, "0") for clause in clauses]
                 where = " WHERE " + " AND ".join(clauses)
             connection.row_factory = sqlite3.Row
             rows = connection.execute(
                 # By when it was said, not when it was added: an import from Wispr Flow and a
                 # recording recovered later add old items with new ids. As UTC: julianday.
-                f"{self._select(connection)}{where} "
+                f"{'SELECT id FROM transcripts' if brief else self._select(connection)}{where} "
                 "ORDER BY julianday(created_at) DESC, id DESC LIMIT ?",
                 parameters,
             ).fetchall()
         return [dict(row) for row in rows]
+
+    def titles(self, ids: Sequence[int]) -> dict[int, tuple[str, str]]:
+        """What each of these is called (the user's title, else its calendar event's) and when it
+        was, without reading its transcript. The date is in UTC, to sort by."""
+
+        if not ids:
+            return {}
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT id, coalesce(nullif(json_extract(metadata_json, '$.title'), ''), "
+                "json_extract(metadata_json, '$.calendar.title'), ''), "
+                "datetime(julianday(created_at)) FROM transcripts "
+                f"WHERE id IN ({', '.join('?' * len(ids))})",
+                list(ids),
+            ).fetchall()
+        return {int(row[0]): (str(row[1]), str(row[2] or "")) for row in rows}
+
+    def _holds(self, words: str, parameters: list[object], *, about: bool) -> str:
+        """The clause that a row holds ``words``, together and as written."""
+
+        # Compared folded (fold.py): "elodie" finds "Élodie", "strasse" finds "Straße".
+        needle = fold(words)
+        if not needle or SEARCH_SEPARATOR in needle:
+            return "0"  # nothing but accents (folded to nothing) finds nothing, not everything
+        said = "instr({folded}, ?) > 0"
+        parameters.append(needle)
+        return f"({said}{self._or_about(needle, parameters)})" if about else f"({said})"
+
+    def _or_about(self, needle: str, parameters: list[object]) -> str:
+        said = " OR id IN (SELECT transcript_id FROM search_about WHERE instr(words, ?) > 0)"
+        parameters.append(needle)
+        if self.read_only:
+            said += f" OR ({self._NOT_ABOUT} AND instr(talkies_about({self._ABOUT_PARTS}), ?) > 0)"
+            parameters.append(needle)
+        return said
+
+    _IN_FOLDER = (
+        "folder_id IN (SELECT id FROM folders WHERE instr(talkies_fold(name, NULL), ?) > 0)"
+    )
+
+    def _looked(
+        self, looked: Looking, clauses: list[str], parameters: list[object], *, about: bool
+    ) -> None:
+        clauses.extend(self._holds(word, parameters, about=about) for word in looked.words)
+        clauses.extend(
+            f"NOT {self._holds(word, parameters, about=about)}" for word in looked.without
+        )
+        for person in looked.people:
+            # Who spoke or was invited, or whom the title names: not whom its notes mention.
+            clauses.append(
+                f"(mode = 'meeting' AND instr(talkies_people({self._ABOUT_PARTS}), ?) > 0)"
+            )
+            parameters.append(fold(person))
+        for place in looked.places:
+            needle = fold(place)
+            named = "instr(talkies_fold(coalesce(app_name, ''), NULL), ?) > 0"
+            kind = {"voice notes": "note", "notes": "note", "meetings": "meeting"}.get(needle)
+            clauses.append(f"({named} OR {self._IN_FOLDER}{' OR mode = ?' if kind else ''})")
+            parameters.extend([needle, needle, *([kind] if kind else [])])
+        for day, sign in ((looked.since, ">="), (looked.until, "<")):
+            if day is not None:
+                # Days are the user's own: from midnight where this computer is.
+                midnight = datetime(day.year, day.month, day.day).astimezone()
+                clauses.append(f"julianday(created_at) {sign} julianday(?)")
+                parameters.append(midnight.isoformat())
+
+    # What Ask may read: meetings that hold text, never a private or discarded one.
+    _ASKABLE = f"mode = 'meeting' AND {_NOT_DISCARDED} AND {_NOT_PRIVATE} AND trim(text) != ''"
+
+    _ASK_BATCH = 20
+
+    def askable_texts(self, *, originals: bool = False) -> Iterator[tuple[int, str, str]]:
+        """Every meeting Ask may read, newest first: its id, its text as search compares it
+        (fold.py) with its title and the names of its voices, and with ``originals`` its text
+        as written ("" without: twice as much to read). One pass over them all, so a question
+        of eight words doesn't read the history eight times, and a word of two letters can be
+        looked for as a word."""
+
+        title, names = (
+            "CASE WHEN json_valid(metadata_json) THEN coalesce("
+            "json_extract(metadata_json, '$.title'), "
+            "json_extract(metadata_json, '$.calendar.title')) END",
+            "CASE WHEN json_valid(metadata_json) THEN ("
+            "SELECT group_concat(json_extract(value, '$.name'), ' ') "
+            "FROM json_each(metadata_json, '$.voices')) END",
+        )
+        with self._connect() as connection:
+            self._fold_unfolded(connection)
+            connection.text_factory = _readable
+            connection.create_function("talkies_fold", 2, _folded, deterministic=True)
+            folded = (
+                "coalesce(search_text, talkies_fold(text, raw_text))"
+                if self._has_column(connection, "search_text")
+                else "talkies_fold(text, raw_text)"
+            )
+            newest_first = [
+                meeting_id
+                for (meeting_id,) in connection.execute(
+                    f"SELECT id FROM transcripts WHERE {self._ASKABLE} "
+                    "ORDER BY julianday(created_at) DESC, id DESC"
+                )
+            ]
+            # A few at a time, each read whole before any is looked in: while a query is open, a
+            # dictation can't be saved, and after five seconds of that its save fails.
+            for first in range(0, len(newest_first), self._ASK_BATCH):
+                ids = newest_first[first : first + self._ASK_BATCH]
+                rows = {
+                    row[0]: row[1:]
+                    for row in connection.execute(
+                        f"""SELECT id, {folded}, {title}, {names}, {"text" if originals else "''"}
+                            FROM transcripts
+                            WHERE id IN ({", ".join("?" * len(ids))}) AND {self._ASKABLE}""",
+                        ids,
+                    ).fetchall()
+                }
+                for meeting_id in ids:
+                    if meeting_id in rows:
+                        said, title_, names_, text = rows[meeting_id]
+                        about = fold(f"{title_ or ''} {names_ or ''}").strip()
+                        yield meeting_id, f"{about}\n{said}" if about else said, text
+
+    def askable(self, meeting_ids: list[int]) -> list[dict[str, object]]:
+        """These meetings, in this order, leaving out any that Ask may no longer read."""
+
+        marks = ", ".join("?" for _ in meeting_ids)
+        with self._connect() as connection:
+            connection.row_factory = sqlite3.Row
+            rows = {
+                row["id"]: dict(row)
+                for row in connection.execute(
+                    f"{self._select(connection)} WHERE id IN ({marks}) AND {self._ASKABLE}",
+                    meeting_ids,
+                )
+                # Again as every other reader asks it: SQLite can't read all the JSON Python can.
+                if not is_private(dict(row))
+            }
+        return [rows[meeting_id] for meeting_id in meeting_ids if meeting_id in rows]
+
+    def written_since(
+        self, since: datetime | None, *, limit: int | None = None, folder: int | None = None
+    ) -> list[dict[str, object]]:
+        """The meetings saved since then (None: any) that aren't private or discarded, newest
+        first, as Home reads them: what they are called, who was there and what was written up,
+        without what was said, which is nearly all of an hour's row. ``folder``: only its own."""
+
+        when = "" if since is None else "AND julianday(created_at) >= julianday(?)"
+        when += "" if folder is None else " AND folder_id = ?"
+        asked = [value for value in (since and since.isoformat(), folder) if value is not None]
+        with self._connect() as connection:
+            connection.row_factory = sqlite3.Row
+            rows = connection.execute(
+                f"""SELECT id, mode, status, app_name, created_at, duration_seconds,
+                    CASE WHEN json_valid(metadata_json)
+                    THEN json_remove(metadata_json, '$.segments', '$.before')
+                    ELSE metadata_json END AS metadata_json
+                    FROM transcripts
+                    WHERE mode = 'meeting' AND {self._NOT_DISCARDED} AND {self._NOT_PRIVATE} {when}
+                    ORDER BY julianday(created_at) DESC, id DESC LIMIT ?""",
+                [*asked, -1 if limit is None else limit],
+            ).fetchall()
+        # Again as every other reader asks it: SQLite can't read all the JSON Python can.
+        return [row for row in map(dict, rows) if not is_private(row)]
+
+    def said_next_to(self, day: date, *, before: bool = False) -> str | None:
+        """When the first thing kept from the start of ``day`` on was said, or the last before."""
+
+        midnight = datetime(day.year, day.month, day.day).astimezone().isoformat()
+        sign, order = ("<", "DESC") if before else (">=", "ASC")
+        with self._connect() as connection:
+            row = connection.execute(
+                f"""SELECT created_at FROM transcripts
+                    WHERE {self._NOT_EMPTY} AND {self._NOT_DISCARDED}
+                    AND julianday(created_at) {sign} julianday(?)
+                    ORDER BY julianday(created_at) {order} LIMIT 1""",
+                (midnight,),
+            ).fetchone()
+        return str(row[0]) if row else None
+
+    # Finding by meaning (meaning.py). Every read and write of the numbers asks again whether
+    # Ask may read the meeting: one made private while its lines were read is never kept.
+
+    def _may_ask(self, connection: sqlite3.Connection, meeting_ids: list[int]) -> list[int]:
+        """Those of ``meeting_ids`` that Ask may read, in their order. A few at a time, each
+        read whole, as askable_texts does: no dictation is saved while a query is open."""
+
+        allowed: set[int] = set()
+        for first in range(0, len(meeting_ids), self._ASK_BATCH):
+            some = meeting_ids[first : first + self._ASK_BATCH]
+            rows = connection.execute(
+                f"""SELECT id, CASE WHEN json_valid(metadata_json) THEN '' ELSE metadata_json END
+                    FROM transcripts
+                    WHERE id IN ({", ".join("?" * len(some))}) AND {self._ASKABLE}""",
+                some,
+            ).fetchall()
+            # Again as every other reader asks it: SQLite can't read all the JSON Python can.
+            allowed.update(row[0] for row in rows if not is_private({"metadata_json": row[1]}))
+        return [meeting_id for meeting_id in meeting_ids if meeting_id in allowed]
+
+    def may_ask(self, meeting_id: int) -> bool:
+        """Whether Ask may read this meeting now."""
+
+        with self._connect() as connection:
+            return bool(self._may_ask(connection, [meeting_id]))
+
+    # Of the last so many days; a row whose time can't be read counts as older.
+    _SINCE = "coalesce(julianday(created_at), 0) >= julianday('now', ?)"
+
+    def without_vectors(self, model: str, *, days: int | None = None) -> list[int]:
+        """The meetings Ask may read whose lines ``model`` has not read yet, newest first; with
+        ``days``, only those of the last so many."""
+
+        recent, since = (f"AND {self._SINCE}", [f"-{days} days"]) if days else ("", [])
+        with self._connect() as connection:
+            waiting = [
+                row[0]
+                for row in connection.execute(
+                    f"""SELECT id FROM transcripts WHERE mode = 'meeting' {recent} AND id NOT IN
+                         (SELECT transcript_id FROM line_vectors WHERE model = ?)
+                       ORDER BY julianday(created_at) DESC, id DESC""",
+                    (*since, model),
+                )
+            ]
+            return self._may_ask(connection, waiting)
+
+    def older_without_vectors(self, model: str, days: int) -> tuple[int, float]:
+        """How many meetings from before the last ``days`` Ask may read and ``model`` has not
+        read, and the seconds of talk in them."""
+
+        with self._connect() as connection:
+            older = dict(
+                connection.execute(
+                    f"""SELECT id, coalesce(duration_seconds, 0) FROM transcripts
+                        WHERE mode = 'meeting' AND NOT {self._SINCE} AND id NOT IN
+                          (SELECT transcript_id FROM line_vectors WHERE model = ?)""",
+                    (f"-{days} days", model),
+                ).fetchall()
+            )
+            unread = self._may_ask(connection, list(older))
+        return len(unread), float(sum(older[meeting_id] for meeting_id in unread))
+
+    def keep_vectors(self, row: dict[str, object], model: str, key: str, vectors: bytes) -> bool:
+        """Keep what ``model`` made of a meeting's lines, unless the meeting is not as ``row``
+        any more (its words changed, it was made private): it is read again then, or never."""
+
+        with self._connect() as connection:
+            kept = connection.execute(
+                f"""INSERT OR REPLACE INTO line_vectors (transcript_id, model, lines_key, vectors)
+                    SELECT id, ?, ?, ? FROM transcripts
+                    WHERE id = ? AND text = ? AND metadata_json = ? AND edited_at IS ?
+                      AND {self._ASKABLE}""",
+                (
+                    model,
+                    key,
+                    vectors,
+                    row["id"],
+                    row["text"],
+                    row["metadata_json"],
+                    row.get("edited_at"),
+                ),
+            )
+        return kept.rowcount > 0
+
+    def line_vectors(self, model: str) -> Iterator[tuple[int, str, bytes]]:
+        """What is kept of each meeting Ask may read: its id, its lines' key and vectors."""
+
+        with self._connect() as connection:
+            kept = [
+                row[0]
+                for row in connection.execute(
+                    "SELECT transcript_id FROM line_vectors WHERE model = ?", (model,)
+                )
+            ]
+            for first in range(0, len(kept), self._ASK_BATCH):
+                some = self._may_ask(connection, kept[first : first + self._ASK_BATCH])
+                yield from connection.execute(
+                    f"""SELECT transcript_id, lines_key, vectors FROM line_vectors
+                        WHERE model = ? AND transcript_id IN ({", ".join("?" * len(some))})""",
+                    (model, *some),
+                ).fetchall()
+
+    def forget_vectors(self, transcript_id: int | None = None) -> int:
+        """Delete one meeting's vectors, or every meeting's; how many meetings had some."""
+
+        with self._connect() as connection:
+            if transcript_id is None:
+                return connection.execute("DELETE FROM line_vectors").rowcount
+            return connection.execute(
+                "DELETE FROM line_vectors WHERE transcript_id = ?", (transcript_id,)
+            ).rowcount
 
     def last_dictation(self) -> dict[str, object] | None:
         """The newest non-empty dictation made in Talkies, cancelled or not.
@@ -485,6 +1183,26 @@ class TranscriptStore:
             ).fetchone()
         return dict(row) if row else None
 
+    def recent_dictations(
+        self, since: datetime, limit: int, *, waits: float | None = None
+    ) -> list[dict[str, object]]:
+        """The last ``limit`` non-empty dictations made in Talkies since then, newest first,
+        cancelled or not; the last one always, however old it is (``last_dictation``). ``waits``:
+        seconds for another's change to end, for who can't wait as long as the others."""
+
+        with self._connect(waits) as connection:
+            connection.row_factory = sqlite3.Row
+            rows = connection.execute(
+                """SELECT * FROM transcripts
+                   WHERE mode = 'dictation' AND trim(coalesce(text, '')) != ''
+                     AND NOT (json_valid(metadata_json)
+                              AND json_extract(metadata_json, '$.source') IS NOT NULL)
+                   ORDER BY id DESC LIMIT ?""",
+                (max(1, limit),),
+            ).fetchall()
+        then = [datetime.fromisoformat(str(row["created_at"])).astimezone() for row in rows]
+        return [dict(row) for at, row in enumerate(rows) if not at or then[at] >= since]
+
     def get(self, transcript_id: int) -> dict[str, object] | None:
         with self._connect() as connection:
             connection.row_factory = sqlite3.Row
@@ -497,7 +1215,8 @@ class TranscriptStore:
 
     def folders(self, *, include_private: bool = True) -> list[dict[str, object]]:
         """Every folder, by name, with how many items are in it (as History counts them;
-        without private ones, for an assistant, when ``include_private`` is False)."""
+        without private ones, for an assistant, when ``include_private`` is False: a folder that
+        holds nothing else is left out then, as its name may say what they are about)."""
 
         hidden = "" if include_private else f" AND {self._NOT_PRIVATE} AND {self._NOT_DISCARDED}"
         with self._connect() as connection:
@@ -507,10 +1226,16 @@ class TranscriptStore:
             rows = connection.execute(
                 f"""SELECT f.id, f.name, f.rule, f.created_at,
                        (SELECT COUNT(*) FROM transcripts
-                        WHERE folder_id = f.id AND {self._NOT_EMPTY}{hidden}) AS count
+                        WHERE folder_id = f.id AND {self._NOT_EMPTY}{hidden}) AS count,
+                       (SELECT COUNT(*) FROM transcripts
+                        WHERE folder_id = f.id AND mode = 'meeting' AND {self._NOT_DISCARDED}
+                        AND {self._NOT_EMPTY}{hidden}) AS meetings,
+                       EXISTS (SELECT 1 FROM transcripts WHERE folder_id = f.id) AS used
                     FROM folders f ORDER BY f.name COLLATE NOCASE"""
             ).fetchall()
-        return [dict(row) for row in rows]
+        folders = [dict(row) for row in rows]
+        shown = [f for f in folders if include_private or f["count"] or not f["used"]]
+        return [{key: value for key, value in f.items() if key != "used"} for f in shown]
 
     def folder(self, key: int | str) -> dict[str, object] | None:
         """A folder by id, or by name in any case (as SQLite's NOCASE compares names, the
@@ -594,17 +1319,66 @@ class TranscriptStore:
             raise ValueError("That folder no longer exists")
         return folder
 
+    def in_folder(self, folder_id: int) -> list[int]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT id FROM transcripts WHERE folder_id = ? ORDER BY id", (folder_id,)
+            )
+            return [int(row[0]) for row in rows]
+
+    def restore_folder(
+        self, folder_id: int, name: object, rule: object, transcript_ids: Sequence[int]
+    ) -> dict[str, object]:
+        """A deleted folder as it was, by its own number, with what was in it: whatever hasn't
+        been filed elsewhere since."""
+
+        clean, clean_rule = self._folder_name(name), self._folder_rule(rule)
+        try:
+            with self._connect() as connection:
+                connection.execute("BEGIN IMMEDIATE")
+                connection.execute(
+                    "INSERT INTO folders (id, name, rule, created_at) VALUES (?, ?, ?, ?)",
+                    (
+                        folder_id,
+                        clean,
+                        clean_rule,
+                        datetime.now().astimezone().isoformat(timespec="seconds"),
+                    ),
+                )
+                connection.executemany(
+                    "UPDATE transcripts SET folder_id = ? WHERE id = ? AND folder_id IS NULL",
+                    [(folder_id, int(one)) for one in transcript_ids],
+                )
+        except sqlite3.IntegrityError:
+            raise self._taken(clean) from None
+        folder = self.folder(folder_id)
+        assert folder is not None
+        return folder
+
     def delete_folder(self, folder_id: int) -> int:
         """Delete a folder; what was in it stays in History, in no folder. How many items."""
 
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
+            self._unfile(connection, "folder_id = ?", (folder_id,))
             moved = connection.execute(
                 "UPDATE transcripts SET folder_id = NULL WHERE folder_id = ?", (folder_id,)
             ).rowcount
             if not connection.execute("DELETE FROM folders WHERE id = ?", (folder_id,)).rowcount:
                 raise ValueError("That folder no longer exists")
         return moved
+
+    @staticmethod
+    def _unfile(connection: sqlite3.Connection, where: str, values: Sequence[int]) -> None:
+        """Note when these dictations leave their folder, just before they do: the time they are
+        kept for (_OLD_DICTATION) starts anew."""
+
+        connection.execute(
+            "UPDATE transcripts SET metadata_json = json_set(metadata_json, '$.unfiled', ?) "
+            f"WHERE {where} AND folder_id IS NOT NULL AND mode IN ('dictation', 'command') "
+            "AND json_valid(metadata_json) AND json_type(metadata_json) = 'object'",
+            (datetime.now().astimezone().isoformat(timespec="seconds"), *values),
+        )
 
     def move_to_folder(self, transcript_ids: list[int], folder_id: int | None) -> int:
         """File these items in a folder (None: take them out of theirs). How many moved."""
@@ -631,6 +1405,8 @@ class TranscriptStore:
             if missing := [item for item in ids if item not in found]:
                 # All or none: the window and the CLI say every item moved.
                 raise ValueError(f"No item {', '.join(map(str, missing))} in History")
+            if folder_id is None:
+                self._unfile(connection, f"id IN ({marks})", ids)
             cursor = connection.execute(
                 f"UPDATE transcripts SET folder_id = ? WHERE id IN ({marks})", (folder_id, *ids)
             )
@@ -658,19 +1434,21 @@ class TranscriptStore:
         return None
 
     def save_many(self, items: list[dict[str, Any]]) -> int:
-        """Insert many finished transcripts in one transaction (an import)."""
+        """Insert many finished transcripts in one transaction (an import). An ``audio_path``
+        is of a recording already in Talkies' own folder."""
 
         with self._connect() as connection:
             connection.executemany(
-                """INSERT INTO transcripts
-                   (created_at, mode, text, audio_path, note_path, metadata_json,
+                f"""INSERT INTO transcripts
+                   (id, created_at, mode, text, audio_path, note_path, metadata_json,
                     status, raw_text, duration_seconds, app_name)
-                   VALUES (?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?)""",
+                   VALUES ({self._NUMBER}, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)""",
                 [
                     (
                         item["created_at"].isoformat(timespec="seconds"),
                         item["mode"],
                         item["text"],
+                        str(item["audio_path"]) if item.get("audio_path") else None,
                         json.dumps(item.get("metadata") or {}, sort_keys=True),
                         item.get("status", "saved"),
                         item.get("raw_text"),
@@ -697,6 +1475,46 @@ class TranscriptStore:
                 ids.add(str(metadata["source_id"]))
         return ids
 
+    # What `talkies import` and "Move from another app" added, which they mark "imported". What
+    # `talkies import-wispr` added has only a source, and was never offered to be taken out.
+    _IMPORTED = (
+        "json_valid(metadata_json) AND json_extract(metadata_json, '$.source') = ? "
+        "AND json_extract(metadata_json, '$.imported') IS NOT NULL"
+    )
+
+    def imported_rows(self, source: str) -> list[ImportedRow]:
+        """The History rows an import from ``source`` added, each with whether the user has
+        worked on it since. Every one is read whole: for when that is asked, not for a list."""
+
+        with self._connect() as connection:
+            connection.row_factory = sqlite3.Row
+            rows = connection.execute(
+                f"SELECT * FROM transcripts WHERE {self._IMPORTED}", (source,)
+            )
+            return [ImportedRow(row["id"], row["mode"], _worked_on(row)) for row in rows]
+
+    def delete_imported(
+        self, source: str, ids: set[int], *, worked_on: bool = False
+    ) -> list[dict[str, object]]:
+        """Delete those of ``ids`` that an import from ``source`` added, with their voice
+        samples, in one transaction; the rows as they were, for their files to be removed. One
+        the user has worked on, even a moment ago, stays unless ``worked_on``."""
+
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            connection.row_factory = sqlite3.Row
+            rows = [
+                row
+                for row in connection.execute(
+                    f"SELECT * FROM transcripts WHERE {self._IMPORTED}", (source,)
+                )
+                if row["id"] in ids and (worked_on or not _worked_on(row))
+            ]
+            gone = [(row["id"],) for row in rows]
+            connection.executemany("DELETE FROM voice_samples WHERE transcript_id = ?", gone)
+            connection.executemany("DELETE FROM transcripts WHERE id = ?", gone)
+        return [dict(row) for row in rows]
+
     def update_text(
         self, transcript_id: int, text: str, *, by_user: bool = True
     ) -> dict[str, object] | None:
@@ -714,6 +1532,40 @@ class TranscriptStore:
                 (text, datetime.now().astimezone().isoformat(timespec="seconds"), transcript_id),
             )
         return self.get(transcript_id) if result.rowcount else None
+
+    def swap_text(
+        self,
+        transcript_id: int,
+        now: Mapping[str, object],
+        was: Mapping[str, object],
+        about: Mapping[str, object],
+    ) -> bool:
+        """Put an item's text back as it ``was`` (taking_back.py), with the entries of its
+        metadata that belong to it (``about``; None takes one out). False, and nothing changed,
+        unless its text is still what it is ``now``."""
+
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                "SELECT metadata_json, text, raw_text, edited_at FROM transcripts WHERE id = ?",
+                (transcript_id,),
+            ).fetchone()
+            if row is None or row[1:] != (now["text"], now["raw_text"], now["edited_at"]):
+                return False
+            metadata = {**json.loads(row[0] or "{}"), **about}
+            metadata = {k: v for k, v in metadata.items() if v is not None or k not in about}
+            connection.execute(
+                """UPDATE transcripts SET text = ?, raw_text = ?, edited_at = ?, metadata_json = ?
+                   WHERE id = ?""",
+                (
+                    was["text"],
+                    was["raw_text"],
+                    was["edited_at"],
+                    json.dumps(metadata, sort_keys=True),
+                    transcript_id,
+                ),
+            )
+        return True
 
     def record_spoken_edit(
         self, transcript_id: int, text: str | None, record: dict[str, object]
@@ -795,6 +1647,31 @@ class TranscriptStore:
             )
         return self.get(transcript_id)
 
+    def rework_metadata(
+        self, transcript_id: int, change: Callable[[dict[str, Any]], dict[str, Any]]
+    ) -> tuple[dict[str, Any], dict[str, Any]] | None:
+        """``update_metadata`` with what ``change`` makes of the metadata as it is, in one write
+        transaction; None takes an entry out. The metadata before and after, or None if there is no
+        such transcript. What ``change`` raises leaves it as it was."""
+
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                "SELECT metadata_json FROM transcripts WHERE id = ?", (transcript_id,)
+            ).fetchone()
+            if row is None:
+                return None
+            before = json.loads(row[0] or "{}")
+            changes = change(json.loads(row[0] or "{}"))
+            after = {**before, **changes}
+            after = {k: v for k, v in after.items() if v is not None or k not in changes}
+            if after != before:
+                connection.execute(
+                    "UPDATE transcripts SET metadata_json = ? WHERE id = ?",
+                    (json.dumps(after, sort_keys=True), transcript_id),
+                )
+        return before, after
+
     def remember_voice(
         self,
         *,
@@ -863,6 +1740,17 @@ class TranscriptStore:
             )
         return self.get(transcript_id) if result.rowcount else None
 
+    def set_delivery(self, transcript_id: int, status: str) -> bool:
+        """How a paste went ("pasted", "failed"), unless the item was discarded or deleted in
+        History meanwhile: that stands. In one step, so that no discard comes in between."""
+
+        with self._connect() as connection:
+            result = connection.execute(
+                "UPDATE transcripts SET status = ? WHERE id = ? AND status != 'cancelled'",
+                (status, transcript_id),
+            )
+        return bool(result.rowcount)
+
     def delete_discarded(self, transcript_id: int) -> dict[str, object] | None:
         """Delete a discarded item's row and its voice samples, in one transaction; the row as
         it was, for its files to be removed (notefile.delete_meeting_assets). None, and nothing
@@ -881,6 +1769,73 @@ class TranscriptStore:
             )
             connection.execute("DELETE FROM transcripts WHERE id = ?", (transcript_id,))
         return dict(row)
+
+    def join(
+        self,
+        first_id: int,
+        second_id: int,
+        *,
+        text: str,
+        raw_text: str,
+        metadata: dict[str, object],
+        duration_seconds: float,
+        unchanged: tuple[str, str],
+    ) -> dict[str, object] | None:
+        """Put the joined meeting (joining.py) in the first's row and delete the second's, in one
+        transaction. None, and nothing changed, when either row's metadata isn't what it was
+        when they were read (``unchanged``), or one is gone."""
+
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            for row_id, before in zip((first_id, second_id), unchanged, strict=True):
+                now = connection.execute(
+                    "SELECT metadata_json FROM transcripts WHERE id = ? AND status = 'saved'",
+                    (row_id,),
+                ).fetchone()
+                if now is None or now[0] != before:
+                    return None
+            connection.execute(
+                """UPDATE transcripts SET text = ?, raw_text = ?, metadata_json = ?,
+                          duration_seconds = ?, folder_id = COALESCE(folder_id,
+                              (SELECT folder_id FROM transcripts WHERE id = ?))
+                   WHERE id = ?""",
+                (
+                    text,
+                    raw_text,
+                    json.dumps(metadata, sort_keys=True),
+                    duration_seconds,
+                    second_id,
+                    first_id,
+                ),
+            )
+            connection.execute("DELETE FROM voice_samples WHERE transcript_id = ?", (second_id,))
+            # Its to-dos added by hand, their moments moved as its lines are.
+            connection.execute(
+                """UPDATE own_todos SET transcript_id = ?1, start = start + ?3 -
+                          (SELECT coalesce(duration_seconds, 0) FROM transcripts WHERE id = ?2),
+                          end = end + ?3 -
+                          (SELECT coalesce(duration_seconds, 0) FROM transcripts WHERE id = ?2)
+                   WHERE transcript_id = ?2""",
+                (first_id, second_id, duration_seconds),
+            )
+            connection.execute("DELETE FROM transcripts WHERE id = ?", (second_id,))
+        return self.get(first_id)
+
+    def outlines(self) -> list[dict[str, Any]]:
+        """Every row History has something of, oldest first, without its words: what it is, how
+        long its text is, and whether it is private or discarded. For saying what there is, and
+        taking it out (takeout.py)."""
+
+        with self._connect() as connection:
+            connection.row_factory = sqlite3.Row
+            rows = connection.execute(
+                f"""SELECT id, mode, status, created_at, audio_path,
+                       length(text) + length(coalesce(raw_text, '')) AS words,
+                       length(metadata_json) AS about,
+                       NOT {self._NOT_PRIVATE} AS private, NOT {self._NOT_DISCARDED} AS discarded
+                    FROM transcripts WHERE {self._NOT_EMPTY} ORDER BY created_at, id"""
+            ).fetchall()
+        return [dict(row) for row in rows]
 
     def files_in_use(self) -> set[str]:
         """Every recording and note a History row names (with its voices audio): a file one
@@ -902,29 +1857,44 @@ class TranscriptStore:
         text: str,
         raw_text: str,
         metadata: dict[str, object],
-        status: str,
+        status: str | None,
         note_path: Path | None,
         keep: tuple[str, ...] = (),
+        was: dict[str, object] | None = None,
+        edited_at: str | None = None,
     ) -> dict[str, object] | None:
         """A new transcription of a recording. ``keep``: metadata the user made (notes,
-        Private...), taken from the row as it is now, not as it was when transcribing began."""
+        Private...), taken from the row as it is now, not as it was when transcribing began.
+        ``status``: None leaves it as it is now. ``was``: the row as it was when transcribing
+        began; if it has been discarded, its text changed or its recording deleted since, nothing
+        is saved (None).
+        ``edited_at``: when the user corrected this text, for one that is put back."""
 
-        if status not in {"saved", "pasted", "cancelled", "failed"}:
+        if status not in {None, "saved", "pasted", "cancelled", "failed"}:
             raise ValueError(f"Unknown transcript status: {status}")
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             row = connection.execute(
-                "SELECT metadata_json FROM transcripts WHERE id = ?", (transcript_id,)
+                f"SELECT metadata_json, status, audio_path, {', '.join(TEXT_COLUMNS)} "
+                "FROM transcripts WHERE id = ?",
+                (transcript_id,),
             ).fetchone()
             if row is None:
                 return None
+            if was is not None and (
+                (row[1] == "cancelled" and was["status"] != "cancelled")
+                or (was["audio_path"] and not row[2])
+                or tuple(row[3:]) != tuple(was[key] for key in TEXT_COLUMNS)
+            ):
+                return None
             current = json.loads(row[0] or "{}")
+            keep = (*keep, "unfiled")  # when it left its folder
             metadata = {key: value for key, value in metadata.items() if key not in keep}
             metadata.update({key: current[key] for key in keep if key in current})
             result = connection.execute(
                 """UPDATE transcripts
-                   SET text = ?, raw_text = ?, metadata_json = ?, status = ?,
-                       note_path = COALESCE(?, note_path), edited_at = NULL
+                   SET text = ?, raw_text = ?, metadata_json = ?, status = COALESCE(?, status),
+                       note_path = COALESCE(?, note_path), edited_at = ?
                    WHERE id = ?""",
                 (
                     text,
@@ -932,6 +1902,7 @@ class TranscriptStore:
                     json.dumps(metadata, sort_keys=True),
                     status,
                     str(note_path) if note_path else None,
+                    edited_at,
                     transcript_id,
                 ),
             )
@@ -944,6 +1915,8 @@ class TranscriptStore:
         which hides it from the dashboard. Recovered rows are marked failed so they
         can be retried. What the user set while recording (Private, typed notes) comes from
         the recording's sidecar; a meeting or note without a readable one is kept private.
+        One that can't be saved, on a full disk say, stays as it is for the next start, and
+        its sidecar with it.
         """
         if not recordings.is_dir():
             return []
@@ -958,43 +1931,69 @@ class TranscriptStore:
                 )
             }
         recovered: list[int] = []
+        waiting: dict[Path, Exception] = {}  # sidecars of those that couldn't be saved now
         for path in sorted(recordings.glob("*.wav")):
-            if str(path) in known or path.stat().st_size <= EMPTY_WAV_BYTES:
+            if str(path) in known:
                 continue
-            created_at, mode = _recording_identity(path)
-            health = inspect_audio(path)
-            if health["signal"] == "empty":
+            try:
+                # Once one has waited for another program in vain, the rest don't.
+                added = self._recover(path, wait=0.0 if waiting else None)
+            except Exception as exc:  # noqa: BLE001 - one is no reason to lose the others
+                waiting[recording_sidecar(path)] = exc
                 continue
-            metadata: dict[str, object] = {
-                "error": "Transcription was interrupted. Audio recovered.",
-                "recovery": {**health, "reason": "interrupted", "wall_seconds": None},
-            }
-            if mode in {"note", "meeting"}:
-                kept = read_sidecar(path)
-                notes = str(kept.get("notes") or "").strip() if kept else ""
-                if notes:
-                    metadata["notes"] = notes
-                # Fail closed: unknown means private, until the user says otherwise.
-                metadata["private"] = kept.get("private") is not False if kept else True
-                chat = str(kept.get("chat_thread") or "") if kept else ""
-                if chat and all(ch in "0123456789abcdef" for ch in chat):
-                    metadata["chat_thread"] = chat  # its chat, to read on or clear
-            recovered.append(
-                self.save(
-                    mode=mode,
-                    text="",
-                    audio_path=path,
-                    note_path=None,
-                    metadata=metadata,
-                    status="failed",
-                    duration_seconds=health["audio_seconds"] or _wav_seconds(path),
-                    created_at=created_at,
-                )
+            if added is not None:
+                recovered.append(added)
+        if waiting:
+            LOG.warning(
+                "%d recording(s) couldn't be put in History, and are tried again at the next "
+                "start: %s",
+                len(waiting),
+                next(iter(waiting.values())),
             )
         for sidecar in recordings.glob("*.json"):
-            # Its recording is in history now (or gone): nothing left to recover it for.
-            sidecar.unlink(missing_ok=True)
+            if sidecar not in waiting:
+                # Its recording is in history now (or gone): nothing left to recover it for.
+                sidecar.unlink(missing_ok=True)
         return recovered
+
+    def _recover(self, path: Path, *, wait: float | None) -> int | None:
+        """The recording's row, unless there is nothing in it."""
+
+        if path.stat().st_size <= EMPTY_WAV_BYTES:
+            return None
+        created_at, mode = _recording_identity(path)
+        health = inspect_audio(path)
+        if health["signal"] == "empty":
+            return None
+        metadata: dict[str, object] = {
+            "error": "Transcription was interrupted. Audio recovered.",
+            "recovery": {**health, "reason": "interrupted", "wall_seconds": None},
+        }
+        if mode in {"note", "meeting"}:
+            kept = read_sidecar(path)
+            notes = str(kept.get("notes") or "").strip() if kept else ""
+            if notes:
+                metadata["notes"] = notes
+                if isinstance(kept.get("note_times"), list):  # when each line was typed (typed.py)
+                    metadata["note_times"] = kept["note_times"]
+            # Fail closed: unknown means private, until the user says otherwise.
+            metadata["private"] = kept.get("private") is not False if kept else True
+            chat = str(kept.get("chat_thread") or "") if kept else ""
+            if chat and all(ch in "0123456789abcdef" for ch in chat):
+                metadata["chat_thread"] = chat  # its chat, to read on or clear
+            if kept and isinstance(kept.get("pauses"), list) and kept["pauses"]:
+                metadata["pauses"] = kept["pauses"]
+        return self.save(
+            mode=mode,
+            text="",
+            audio_path=path,
+            note_path=None,
+            metadata=metadata,
+            status="failed",
+            duration_seconds=health["audio_seconds"] or _wav_seconds(path),
+            created_at=created_at,
+            wait=wait,
+        )
 
     def stats(self) -> dict[str, object]:
         """What the window polls every few seconds: counts, and the dictations' words and pace.
@@ -1061,23 +2060,15 @@ class TranscriptStore:
             "by_status": by_status,
             "by_mode": by_mode,
             "count": sum(by_status.values()),
+            "to_retry": (self.to_retry() or {"count": 0})["count"]
+            if by_status.get("failed")
+            else 0,
         }
 
-    def insights(
-        self, days: int = 7, now: datetime | None = None, *, typing_wpm: int = TYPING_WPM
-    ) -> dict[str, object]:
-        """Aggregate history for the Home and Insights pages; everything stays on this device.
+    def spoken(self, now: datetime) -> list[dict[str, Any]]:
+        """Every dictation and voice note kept: when, how many words, how long, into which app.
+        Days and hours are ``now``'s timezone's."""
 
-        ``days`` picks the range the headline numbers cover (0 means all time). The daily series
-        always covers the last 30 days and the weekly series the last 12 rolling weeks, so the
-        charts keep their shape whichever range is picked. Time saved: each dictation in the
-        range with a speaking time to measure, typed at ``typing_wpm`` against said in that time
-        (never below nothing); voice notes are thinking aloud, not text that would be typed.
-        """
-        # Bucket days and hours in the caller's timezone (the machine's own when none is given).
-        now = now if now is not None and now.tzinfo else (now or datetime.now()).astimezone()
-        today = now.replace(hour=0, minute=0, second=0, microsecond=0)
-        typing_wpm = typing_wpm if typing_wpm > 0 else TYPING_WPM
         with self._connect() as connection:
             self._words(connection)
             rows = connection.execute(
@@ -1104,6 +2095,42 @@ class TranscriptStore:
                     "edited": bool(edited_at),
                 }
             )
+        return entries
+
+    def meeting_times(self, now: datetime) -> list[tuple[date, float]]:
+        """The day of every meeting kept, and how many seconds it was recorded for."""
+
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT created_at, duration_seconds FROM transcripts "
+                f"WHERE mode = 'meeting' AND status NOT IN ('failed', 'cancelled') "
+                f"AND {self._NOT_EMPTY}"
+            ).fetchall()
+        stamps = [(_local_stamp(created, now), seconds) for created, seconds in rows]
+        return [(at.date(), float(seconds or 0)) for at, seconds in stamps if at is not None]
+
+    def insights(
+        self, days: int = 7, now: datetime | None = None, *, typing_wpm: int = TYPING_WPM
+    ) -> dict[str, object]:
+        """Aggregate history for the Home and Insights pages; everything stays on this device.
+
+        ``days`` picks the range the headline numbers cover (0 means all time). The daily series
+        always covers the last 30 days and the weekly series the last 12 rolling weeks, so the
+        charts keep their shape whichever range is picked; ``bars`` follows the range (_bars).
+        ``failed``: the dictations of the range that weren't written. Time saved: each dictation
+        in the range with a speaking time to measure, typed at ``typing_wpm`` against said in that
+        time (never below nothing); voice notes are thinking aloud, not text that would be typed.
+        """
+        # Bucket days and hours in the caller's timezone (the machine's own when none is given).
+        now = now if now is not None and now.tzinfo else (now or datetime.now()).astimezone()
+        today = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        typing_wpm = typing_wpm if typing_wpm > 0 else TYPING_WPM
+        entries = self.spoken(now)
+        with self._connect() as connection:
+            lost = connection.execute(
+                "SELECT created_at, app_name FROM transcripts "
+                "WHERE status = 'failed' AND mode = 'dictation'"
+            ).fetchall()
         first_day = min((entry["day"] for entry in entries), default=today.date())
         if days > 0:
             start = today.date() - timedelta(days=days - 1)
@@ -1158,6 +2185,11 @@ class TranscriptStore:
             apps[entry["app"]] = apps.get(entry["app"], 0) + entry["words"]
             hours[entry["stamp"].weekday()][entry["stamp"].hour // 2] += entry["words"]
         top_apps = sorted(apps.items(), key=lambda item: (-item[1], item[0]))[:INSIGHT_APPS]
+        failed = [
+            name or "Other apps"
+            for created, name in lost
+            if (stamp := _local_stamp(created, now)) is not None and stamp.date() >= start
+        ]
         previous_wpm = _pace([entry for entry in previous if entry["mode"] == "dictation"])
         streak = _streaks({entry["day"] for entry in entries}, today.date())
         return {
@@ -1173,6 +2205,9 @@ class TranscriptStore:
             "previous_wpm": previous_wpm or None,
             "typing_wpm": typing_wpm,
             "saved_minutes": round(max(0.0, saved_minutes), 1),
+            "seconds": round(sum(float(entry["seconds"] or 0) for entry in dictations), 1),
+            "failed": len(failed),
+            "bars": _bars(current, start, today.date()),
             "daily": daily,
             "weekly": weekly,
             "apps": [{"name": name, "words": total} for name, total in top_apps if total],
@@ -1181,7 +2216,7 @@ class TranscriptStore:
         }
 
     def dictated_apps(self, limit: int = 40) -> list[str]:
-        """The apps dictated into, the most used first: Settings offers them for Rewrite by app."""
+        """The apps dictated into, the most used first: Settings offers them by name."""
 
         with self._connect() as connection:
             rows = connection.execute(
@@ -1196,51 +2231,178 @@ class TranscriptStore:
         """How many times each dictionary term appears in transcripts that were kept."""
         if not terms:
             return {}
+        kept = "FROM transcripts WHERE status NOT IN ('failed', 'cancelled')"
         with self._connect() as connection:
-            texts = [
-                row[0]
-                for row in connection.execute(
-                    "SELECT text FROM transcripts WHERE status NOT IN ('failed', 'cancelled')"
-                )
-            ]
-        corpus = "\n".join(texts)
-        counts = {}
-        for term in terms:
-            if not term.strip():
-                counts[term] = 0
-                continue
-            pattern = re.compile(r"(?<!\w)" + re.escape(term.strip()) + r"(?!\w)", re.IGNORECASE)
-            counts[term] = len(pattern.findall(corpus))
-        return counts
+            # Settings asks with every change of one: counted again only when a text has changed.
+            now = tuple(
+                connection.execute(
+                    f"SELECT count(*), max(id), sum(length(text)), max(edited_at) {kept}"
+                ).fetchone()
+            )
+            was, counts = self._counted
+            counts = dict(counts) if was == now else {}
+            missing = [term for term in terms if term not in counts]
+            texts = [row[0] for row in connection.execute(f"SELECT text {kept}")] if missing else []
+        # Found as plain text and only then looked at the ends of: a pattern for each word took
+        # half a second for ten in 8,000 dictations.
+        corpus = "\n".join(texts).lower()
+        counts |= {term: _whole_words(corpus, term.strip().lower()) for term in missing}
+        self._counted = (now, counts)
+        return {term: counts[term] for term in terms}
 
-    def prune_audio(self, retention_days: int) -> int:
-        """Delete dictation audio older than ``retention_days``, the text staying. Never the
-        audio of one that failed (it can still be transcribed again; a recording recovered
-        after a crash is one) or that has no transcript at all: it is all there is of it."""
+    # Dictations and voice notes that Talkies itself heard. Not a meeting, which is mostly other
+    # people's words, nor one brought over from another app, which misspells in its own way.
+    _OWN_WORDS = (
+        "mode IN ('dictation', 'note') AND status NOT IN ('failed', 'cancelled') "
+        "AND trim(coalesce(text, '')) != '' "
+        "AND (NOT json_valid(metadata_json) OR json_extract(metadata_json, '$.source') IS NULL)"
+    )
+
+    def own_words(self, limit: int = 5000) -> list[dict[str, object]]:
+        """The latest dictations and notes, oldest first, as heard and as they read now: what
+        the dictionary's suggestions are looked for in. Never a private or discarded one."""
+
+        with self._connect() as connection:
+            rows = connection.execute(
+                f"""SELECT raw_text, text, created_at, edited_at, metadata_json FROM transcripts
+                    WHERE {self._OWN_WORDS} AND {self._NOT_PRIVATE}
+                    ORDER BY id DESC LIMIT ?""",
+                (limit,),
+            ).fetchall()
+        return [
+            {
+                "heard": raw or text,
+                "text": _said(text, kept),
+                "day": str(at)[:10],
+                "fixed": bool(edited),
+            }
+            for raw, text, at, edited, kept in reversed(rows)
+        ]
+
+    def words_mark(self) -> tuple[object, ...]:
+        """Changes when own_words() does: something said, corrected, deleted, discarded or made
+        private. Reads no text."""
+
+        with self._connect() as connection:
+            return tuple(
+                connection.execute(
+                    "SELECT count(*), max(id), max(edited_at) FROM transcripts "
+                    "WHERE mode IN ('dictation', 'note') "
+                    f"AND status NOT IN ('failed', 'cancelled') AND {self._NOT_PRIVATE}"
+                ).fetchone()
+            )
+
+    def project_word_counts(self) -> dict[str, int]:
+        """How often a project's names were of use: the dictations made with a project's names at
+        hand, those with a name spelled from them, and how many names that was."""
+
+        with self._connect() as connection:
+            row = connection.execute(
+                f"""SELECT count(*), coalesce(sum(names > 0), 0), coalesce(sum(names), 0) FROM (
+                      SELECT json_array_length(metadata_json, '$.project_words') AS names
+                      FROM transcripts
+                      WHERE mode = 'dictation' AND json_valid(metadata_json)
+                        AND json_type(metadata_json, '$.project_words') = 'array'
+                        AND {self._NOT_DISCARDED})"""
+            ).fetchone()
+        return {"dictations": int(row[0]), "spelled": int(row[1]), "names": int(row[2])}
+
+    # Audio that may go once it is old enough: of the mode asked for, never one that failed (it
+    # can still be transcribed again; a recording recovered after a crash is one) or that has no
+    # transcript at all: it is all there is of it.
+    # As moments, not as text: a date has the time zone it was written in, and somebody who flew
+    # east would lose a day's worth early.
+    _PRUNABLE = """mode = ? AND julianday(created_at) < julianday(?) AND audio_path IS NOT NULL
+            AND status != 'failed'
+            AND (trim(coalesce(text, '')) != '' OR trim(coalesce(raw_text, '')) != '')"""
+
+    @staticmethod
+    def _prune_cutoff(retention_days: int) -> str:
+        return (datetime.now().astimezone() - timedelta(days=retention_days)).isoformat()
+
+    def count_prunable(self, retention_days: int, mode: str = "dictation") -> int:
+        """How many recordings ``prune_audio`` would delete the audio of now."""
 
         if retention_days <= 0:
             return 0
-        cutoff = (datetime.now().astimezone() - timedelta(days=retention_days)).isoformat()
-        prunable = """mode = 'dictation' AND created_at < ? AND audio_path IS NOT NULL
-            AND status != 'failed'
-            AND (trim(coalesce(text, '')) != '' OR trim(coalesce(raw_text, '')) != '')"""
+        with self._connect() as connection:
+            (count,) = connection.execute(
+                f"SELECT COUNT(*) FROM transcripts WHERE {self._PRUNABLE}",
+                (mode, self._prune_cutoff(retention_days)),
+            ).fetchone()
+        return int(count)
+
+    def prune_audio(
+        self, retention_days: int, mode: str = "dictation", *, busy: Collection[int] = ()
+    ) -> int:
+        """Delete audio of ``mode`` older than ``retention_days``, the text staying; 0 deletes
+        nothing. ``busy``: ones Talkies is reading now (its voices being told apart, a new
+        transcription), left for the next time."""
+
+        if retention_days <= 0:
+            return 0
+        cutoff = self._prune_cutoff(retention_days)
         pruned = 0
         with self._connect() as connection:
             rows = connection.execute(
-                f"SELECT id, audio_path FROM transcripts WHERE {prunable}",
-                (cutoff,),
+                f"SELECT id, audio_path, note_path FROM transcripts WHERE {self._PRUNABLE}",
+                (mode, cutoff),
             ).fetchall()
-            for transcript_id, audio_path in rows:
+            for transcript_id, audio_path, note_path in rows:
+                if transcript_id in busy:
+                    continue
                 # Asked again as the row is changed: a retry may have failed it since.
                 changed = connection.execute(
-                    f"UPDATE transcripts SET audio_path = NULL WHERE id = ? AND {prunable}",
-                    (transcript_id, cutoff),
+                    f"UPDATE transcripts SET audio_path = NULL WHERE id = ? AND {self._PRUNABLE}",
+                    (transcript_id, mode, cutoff),
                 ).rowcount
                 if changed:
                     connection.commit()  # the row no longer names it before it is deleted
                     Path(audio_path).unlink(missing_ok=True)
+                    if note_path:  # its Markdown note names the recording
+                        notefile.forget_audio(Path(note_path), str(audio_path))
                     pruned += 1
         return pruned
+
+    # Said into an app, or an instruction for a selection: not in a folder, which is where one is
+    # put to be kept. One taken out of its folder is as old as that (_unfile), or deleting a folder
+    # would delete within the hour what the window has just said stays.
+    _OLD_DICTATION = """mode IN ('dictation', 'command') AND folder_id IS NULL
+            AND julianday(created_at) < julianday(:cutoff)
+            AND NOT (json_valid(metadata_json) AND coalesce(
+                julianday(json_extract(metadata_json, '$.unfiled')) >= julianday(:cutoff), 0))"""
+
+    def old_dictations(self, retention_days: int) -> list[int]:
+        """Those that are to go, words and all, after so many days (retention.WORDS); 0: none."""
+
+        if retention_days <= 0:
+            return []
+        with self._connect() as connection:
+            rows = connection.execute(
+                f"SELECT id FROM transcripts WHERE {self._OLD_DICTATION} ORDER BY id",
+                {"cutoff": self._prune_cutoff(retention_days)},
+            ).fetchall()
+        return [int(row[0]) for row in rows]
+
+    def delete_old_dictation(
+        self, transcript_id: int, retention_days: int
+    ) -> dict[str, object] | None:
+        """Delete one of ``old_dictations``: the row as it was, for its files to be removed. None,
+        and nothing deleted, if it isn't one any more (put in a folder meanwhile, say)."""
+
+        if retention_days <= 0:
+            return None
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            connection.row_factory = sqlite3.Row
+            row = connection.execute(
+                f"SELECT * FROM transcripts WHERE id = :id AND {self._OLD_DICTATION}",
+                {"id": transcript_id, "cutoff": self._prune_cutoff(retention_days)},
+            ).fetchone()
+            if row is None:
+                return None
+            connection.execute("DELETE FROM transcripts WHERE id = ?", (transcript_id,))
+        return dict(row)
 
     # A dictation's shadow version (shadow.py): one with text, and no error.
     _SHADOWED = (
@@ -1251,7 +2413,8 @@ class TranscriptStore:
 
     def shadow_counts(self, since: str) -> dict[str, int]:
         """Dictations since ``since`` (ISO time) the shadow cleanup compared, how many of those
-        it wrote differently, and how many it couldn't (an error, or cut short). Counts only."""
+        it wrote differently, how many the edit check would have held back, and how many it
+        couldn't (an error, or cut short). Counts only."""
 
         with self._connect() as connection:
             row = connection.execute(
@@ -1261,6 +2424,8 @@ class TranscriptStore:
                                    AND json_extract(metadata_json, '$.shadow.same') = 0
                                    THEN 1 END), 0),
                       coalesce(sum(CASE WHEN json_extract(metadata_json, '$.shadow.error')
+                                   IS NOT NULL THEN 1 END), 0),
+                      coalesce(sum(CASE WHEN json_extract(metadata_json, '$.shadow.guard.code')
                                    IS NOT NULL THEN 1 END), 0)
                    FROM transcripts
                    WHERE mode = 'dictation' AND julianday(created_at) >= julianday(?)
@@ -1268,7 +2433,12 @@ class TranscriptStore:
                      AND json_extract(metadata_json, '$.shadow') IS NOT NULL""",
                 (since,),
             ).fetchone()
-        return {"compared": int(row[0]), "different": int(row[1]), "failed": int(row[2])}
+        return {
+            "compared": int(row[0]),
+            "different": int(row[1]),
+            "failed": int(row[2]),
+            "held": int(row[3]),
+        }
 
     def shadowed(self, since: str | None = None) -> list[dict[str, object]]:
         """The dictations with a shadow version, oldest first, since ``since`` (ISO time) if
@@ -1306,8 +2476,74 @@ def _busy(error: sqlite3.OperationalError) -> bool:
     return any(word in str(error).lower() for word in ("locked", "busy"))
 
 
+def _primary(error: sqlite3.Error) -> int:
+    return (getattr(error, "sqlite_errorcode", None) or 0) & 0xFF  # without what narrows it down
+
+
+def _no_writing(error: sqlite3.OperationalError) -> bool:
+    """The disk is full (with nothing free at all, SQLite can't even open its journal), or the
+    file or its folder can't be written to."""
+
+    return _primary(error) in {
+        sqlite3.SQLITE_FULL,
+        sqlite3.SQLITE_CANTOPEN,
+        sqlite3.SQLITE_IOERR,
+        sqlite3.SQLITE_READONLY,
+    }
+
+
+def _trigger(connection: sqlite3.Connection, sql: str) -> None:
+    """The trigger that ``sql`` creates. One that is so already is left alone; another Talkies'
+    is replaced."""
+
+    name = sql.split()[2]
+    there = connection.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?", (name,)
+    ).fetchone()
+    if there != (sql,):
+        connection.execute(f"DROP TRIGGER IF EXISTS {name}")
+        connection.execute(sql)
+
+
+def _whole_words(corpus: str, term: str) -> int:
+    """How often ``term`` stands in ``corpus`` as words of its own, both in small letters."""
+
+    def in_word(at: int) -> bool:
+        return 0 <= at < len(corpus) and (corpus[at].isalnum() or corpus[at] == "_")
+
+    count = 0
+    at = corpus.find(term) if term else -1
+    while at >= 0:
+        end = at + len(term)
+        whole = not in_word(at - 1) and not in_word(end)
+        count += whole
+        at = corpus.find(term, end if whole else at + 1)
+    return count
+
+
+def _said(text: object, metadata: object) -> object:
+    """A dictation's text without what was copied while it was said (while_talking.py): nobody
+    said that."""
+
+    if not text or '"copied"' not in str(metadata or ""):
+        return text
+    from .while_talking import split
+
+    try:
+        return split(str(text), json.loads(str(metadata)).get("copied"))[0]
+    except (ValueError, AttributeError):
+        return text
+
+
 def _word_count(text: object) -> int:
     return len(str(text or "").split())
+
+
+def _readable(data: bytes) -> str:
+    """Text from SQLite without what isn't UTF-8. The metadata's JSON may hold half an emoji (a
+    name cut in two), which json_extract hands on as it is and Python would refuse to read."""
+
+    return data.decode("utf-8", "ignore")
 
 
 def _folded(text: object, raw_text: object) -> str:
@@ -1317,6 +2553,31 @@ def _folded(text: object, raw_text: object) -> str:
     # characters as they are), so no match spans the end of one and the start of the other.
     folded = fold(str(text or ""))
     return folded + SEARCH_SEPARATOR + fold(str(raw_text)) if raw_text else folded
+
+
+def _about(mode: str, *parts: bytes | None) -> str:
+    """What a search finds a meeting or note by beside its words, folded: the parts the window
+    shows (found.py; read by _ABOUT_PARTS), each line apart so that no match spans two."""
+
+    title, names, invited, summary, notes = (_readable(part or b"") for part in parts)
+    lines = [*plain_lines(summary), *plain_lines(notes)]
+    lines = (_named(title, names, invited) if mode == "meeting" else [title]) + lines
+    return SEARCH_SEPARATOR.join(fold(line) for line in lines)
+
+
+def _named(title: str, names: str, invited: str) -> list[str]:
+    # A calendar can give an address as the name: no address is shown or looked through.
+    shown = [title, *names.splitlines()]
+    shown += [name for name in invited.splitlines() if "@" not in name]
+    return [" ".join(line.split()) for line in shown]
+
+
+def _people(mode: str, *parts: bytes | None) -> str:
+    """Who took part in a meeting, and its title, folded (read by _ABOUT_PARTS)."""
+
+    del mode
+    title, names, invited = (_readable(part or b"") for part in parts[:3])
+    return SEARCH_SEPARATOR.join(fold(line) for line in _named(title, names, invited))
 
 
 def _streaks(active: set[Any], today: Any) -> dict[str, int]:
@@ -1366,8 +2627,8 @@ def _wav_seconds(path: Path) -> float | None:
             frame_bytes = audio.getnchannels() * audio.getsampwidth()
             held = max(0, path.stat().st_size - WAV_HEADER_BYTES) // frame_bytes
             return min(audio.getnframes(), held) / audio.getframerate()
-    except (wave.Error, EOFError, OSError, ZeroDivisionError):
-        return None
+    except (wave.Error, EOFError, OSError, ZeroDivisionError, RuntimeError):
+        return None  # RuntimeError: a length in the header leads out of the file
 
 
 def _local_stamp(value: object, now: datetime) -> datetime | None:
@@ -1378,6 +2639,37 @@ def _local_stamp(value: object, now: datetime) -> datetime | None:
     if stamp.tzinfo is None:
         return stamp.replace(tzinfo=now.tzinfo)
     return stamp.astimezone(now.tzinfo)
+
+
+def _bars(entries: list[dict[str, Any]], start: date, today: date) -> list[dict[str, object]]:
+    """The range's chart: a bar a day for up to a month, a week (from Monday) for up to half a
+    year, then a month. Each with its first and last day, both in the range, so that it can be
+    looked up in History, and how many dictations and notes it holds."""
+
+    spans: list[tuple[date, date]] = []
+    length = (today - start).days + 1
+    first = start
+    while first <= today:
+        if length <= 31:
+            last = first
+        elif length <= 183:
+            last = first + timedelta(days=6 - first.weekday())
+        else:
+            last = date(first.year + first.month // 12, first.month % 12 + 1, 1) - timedelta(days=1)
+        spans.append((first, min(last, today)))
+        first = last + timedelta(days=1)
+    bars = [
+        {"from": one.isoformat(), "to": end.isoformat(), "words": 0, "dictations": 0, "notes": 0}
+        for one, end in spans
+    ]
+    begins = [one for one, _end in spans]
+    for entry in entries:
+        if entry["day"] > today:  # a clock put back since: not in any bar
+            continue
+        bar = bars[bisect_right(begins, entry["day"]) - 1]
+        bar["words"] += entry["words"]
+        bar["notes" if entry["mode"] == "note" else "dictations"] += 1
+    return bars
 
 
 def _pace(entries: list[dict[str, object]]) -> int:
@@ -1411,10 +2703,14 @@ def write_note(
     notes: str = "",
     calendar: dict[str, Any] | None = None,
     model: str | None = None,
+    title: str = "",
+    file: str = "",
 ) -> Path:
+    """``title`` and ``file``: those of a file added in the window, which wasn't recorded now."""
+
     directory = data_dir() / ("meetings" if mode == "meeting" else "notes")
     stamp = started_at.astimezone().strftime("%Y-%m-%d_%H-%M-%S")
-    title = "Meeting transcript" if mode == "meeting" else "Voice note"
+    title = title or ("Meeting transcript" if mode == "meeting" else "Voice note")
     event_title = " ".join(str((calendar or {}).get("title") or "").split())
     if mode == "meeting" and event_title:
         title = event_title  # named after the calendar event it was
@@ -1433,9 +2729,10 @@ def write_note(
         directory,
         f"{stamp}-{mode}",
         f"# {title}\n\n"
-        f"- Recorded: {started_at.astimezone().isoformat(timespec='seconds')}\n"
-        f"{invited_line}"
-        f"{audio_line}"
+        f"- {'Added' if file else 'Recorded'}: "
+        f"{started_at.astimezone().isoformat(timespec='seconds')}\n"
+        + (f"- File: {file}\n" if file else "")
+        + f"{invited_line}{audio_line}"
         f"{model_line}\n"
         # Typed notes are escaped like the transcript: a "## " line in them is not a section.
         + (f"## My notes\n\n{notefile.transcript_body(notes.strip())}\n\n" if notes.strip() else "")
@@ -1460,13 +2757,23 @@ def recording_sidecar(audio: Path) -> Path:
 
 
 def write_sidecar(
-    audio: Path, *, private: bool, notes: str, chat_thread: str | None = None
+    audio: Path,
+    *,
+    private: bool,
+    notes: str,
+    chat_thread: str | None = None,
+    pauses: list[dict[str, Any]] | None = None,
+    note_times: list[Any] | None = None,
 ) -> None:
     path = recording_sidecar(audio)
     temporary = path.with_suffix(".json.tmp")
     kept: dict[str, Any] = {"private": private, "notes": notes}
     if chat_thread:
         kept["chat_thread"] = chat_thread
+    if pauses:
+        kept["pauses"] = pauses
+    if note_times:
+        kept["note_times"] = note_times
     temporary.write_text(json.dumps(kept), encoding="utf-8")
     temporary.replace(path)  # whole or not at all: a half-written one would read as unknown
 

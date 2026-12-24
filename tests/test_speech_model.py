@@ -9,6 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from mac_keyboard import eventually
 from test_service import FakeRecorder, FakeTranscriber, service
 
 from talkies import daemon, parakeet, speech_model, transcriber
@@ -97,10 +98,11 @@ def test_the_default_is_offered_while_another_model_stands_in(monkeypatch) -> No
     assert speech_model.upgrade(config) is None
     _have(monkeypatch, "small.en")
     assert speech_model.upgrade(TranscriptionConfig(model="whisper:small.en")) is None
-    # With an NVIDIA GPU small.en is the English default: nothing to offer once it is here.
+    # With a small NVIDIA GPU small.en is the English default: nothing to offer once it is here.
     from talkies import transcriber
 
     monkeypatch.setattr(transcriber, "nvidia_gpu", lambda _config: True)
+    monkeypatch.setattr(transcriber, "_gpu_memory", lambda: 4096)
     assert speech_model.wanted(config) == "small.en"
     assert speech_model.stand_ins(config) == [PARAKEET, V2]
     assert speech_model.upgrade(config) is None
@@ -247,7 +249,7 @@ def test_a_failed_download_says_why_and_can_be_tried_again(monkeypatch) -> None:
     download.wait(5)
     snapshot = download.snapshot()
     assert snapshot["state"] == "failed"
-    assert snapshot["error"] == "There isn’t enough disk space for the speech model"
+    assert snapshot["error"] == "There isn’t enough disk space for the model"
     assert not download.running
     halfway, go = _fake_download(monkeypatch)
     assert download.start(PARAKEET, lambda: None)  # Retry
@@ -375,14 +377,14 @@ def test_the_download_command_shows_progress_then_loads_without_a_restart(
     assert status["model_download"]["percent"] == 50
     assert instance.handle({"command": "download_model"})["started"] is False  # one at a time
     assert instance.handle({"command": "hold_for_update"})["held"] is False  # nor an update
-    assert not instance.should_recycle_model(now=time.monotonic() + 10**6)
+    assert not instance.should_release_model(now=time.monotonic() + 10**6)
 
     _have(monkeypatch, PARAKEET)  # the files are in
     go.set()
     instance.download.wait(5)
     assert isinstance(instance.transcriber, NewTranscriber)
     assert instance.transcriber.loaded  # loaded now, not at the next start
-    assert old.closed
+    assert eventually(lambda: old.closed)
     status = instance.handle({"command": "status"})
     assert status["model_ready"] is True
     assert status["model_download"]["state"] == "done"
@@ -477,7 +479,7 @@ def test_downloading_v3_from_the_window_replaces_v2(tmp_path: Path, monkeypatch)
     go.set()
     instance.download.wait(5)
     assert isinstance(instance.transcriber, NewTranscriber) and instance.transcriber.loaded
-    assert old.closed  # v2's memory is let go
+    assert eventually(lambda: old.closed)  # v2's memory is let go
     assert instance._resolved_model == PARAKEET
     assert instance.handle({"command": "status"})["model_upgrade"] is None
 
@@ -495,7 +497,7 @@ def test_v2_in_use_is_let_go_only_once_the_dictation_ends(tmp_path: Path, monkey
     assert not old.closed  # the recording's live transcription may still use it
     instance.active = None
     instance.switch_to_downloaded_model(now=0.0)
-    assert old.closed
+    assert eventually(lambda: old.closed)
 
 
 def test_v3_downloaded_in_a_terminal_replaces_v2_between_dictations(
@@ -520,7 +522,7 @@ def test_v3_downloaded_in_a_terminal_replaces_v2_between_dictations(
     assert instance.transcriber is old  # looked at again only every few seconds
     instance.switch_to_downloaded_model(now=10.0 + daemon.MODEL_CHECK_SECONDS)
     assert isinstance(instance.transcriber, NewTranscriber)
-    assert old.closed and warmed == ["warm"]  # v3 loads now, as v2 was loaded
+    assert eventually(lambda: old.closed) and warmed == ["warm"]  # v3 loads now, as v2 was loaded
     instance.switch_to_downloaded_model(now=20.0 + daemon.MODEL_CHECK_SECONDS)
     assert warmed == ["warm"]  # once
 

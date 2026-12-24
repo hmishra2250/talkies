@@ -13,7 +13,7 @@ from test_service import service
 from talkies import transforms
 from talkies.config import config_dir, load_config
 from talkies.dashboard import start_dashboard
-from talkies.writeup import LocalModel
+from talkies.writeup import LocalModel, command_prompt
 
 SLACK = "Turn this into a short, friendly Slack message"
 LOCAL = LocalModel("Ollama", "http://127.0.0.1:11434/v1", "qwen3")
@@ -64,7 +64,7 @@ def test_only_dictations_into_the_app_are_rewritten(tmp_path: Path, monkeypatch)
     assert done["ok"] and done["text"] == "hey, the build is green ✅"
     assert instance.injector.value == "hey, the build is green ✅"
     # The model was given the cleaned dictation (Slack's casual style: no final full stop).
-    assert asked == [f"Instruction: {SLACK}\n\nText:\nThe build is green"]
+    assert asked == [command_prompt(SLACK, "The build is green", tag="dictation")]
     row, metadata = _row(instance, done["transcript_id"])
     assert row["text"] == "hey, the build is green ✅" and row["status"] == "pasted"
     assert row["raw_text"] == "The build is green."  # as heard, kept
@@ -191,7 +191,7 @@ def test_history_puts_a_rewrite_back_as_said_and_rewrites_it_again(
         {"command": "transform_transcript", "transcript_id": transcript_id, "action": "retry"}
     )
     assert again["ok"] and again["text"] == "THE BUILD IS GREEN"
-    assert asked == ["Instruction: Shout it\n\nText:\nThe build is green"]
+    assert asked == [command_prompt("Shout it", "The build is green", tag="dictation")]
     assert states == []  # asked in the window: no pill over it
     row, metadata = _row(instance, transcript_id)
     assert row["text"] == "THE BUILD IS GREEN" and "undone" not in metadata["transform"]
@@ -204,6 +204,28 @@ def test_history_puts_a_rewrite_back_as_said_and_rewrites_it_again(
     )
     assert failed["ok"] is False and transforms.NO_MODEL in failed["error"]
     assert _row(instance, transcript_id)[0]["text"] == "THE BUILD IS GREEN"
+
+
+def test_a_rewrite_that_ends_late_leaves_what_changed_meanwhile(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """The recording was transcribed again, or the text corrected, while the model wrote."""
+
+    instance = service(tmp_path, monkeypatch)
+    instance.config.transforms = {"Slack": SLACK}
+    _model(monkeypatch)
+    transcript_id = _dictate(instance, monkeypatch)["transcript_id"]
+
+    def rewrite(_app, text, **_kwargs):
+        instance.store.update_text(transcript_id, "The build is red.")
+        return transforms.Rewrite("the build is green, again", {"original": text})
+
+    monkeypatch.setattr(instance, "_rewrite_for_app", rewrite)
+    late = instance.handle(
+        {"command": "transform_transcript", "transcript_id": transcript_id, "action": "retry"}
+    )
+    assert late["ok"] is False and "changed meanwhile" in late["error"]
+    assert _row(instance, transcript_id)[0]["text"] == "The build is red."
 
 
 def test_history_refuses_a_dictation_that_was_not_rewritten(tmp_path: Path, monkeypatch) -> None:
@@ -298,3 +320,106 @@ def test_press_enter_over_a_rewrite_pastes_it_but_never_sends_it(
     _model(monkeypatch, answer=TimeoutError("slow"))
     _dictate(instance, monkeypatch, said="The build is green. Press enter.")
     assert instance.injector.submitted == 1
+
+
+ANSWERED = "The build is green because 14 tests passed."
+
+
+def _transform(instance, transcript_id, action):
+    return instance.handle(
+        {"command": "transform_transcript", "transcript_id": transcript_id, "action": action}
+    )
+
+
+def test_an_edit_that_is_none_is_held_back_and_can_be_used_anyway(
+    tmp_path: Path, monkeypatch, caplog
+) -> None:
+    instance = service(tmp_path, monkeypatch)
+    instance.config.transforms = {"Slack": SLACK}
+    states: list[dict] = []
+    monkeypatch.setattr("talkies.daemon.publish", states.append)
+    _model(monkeypatch, ANSWERED)
+    with caplog.at_level("INFO"):
+        done = _dictate(instance, monkeypatch)
+    transcript_id = done["transcript_id"]
+    assert done["ok"] and instance.injector.value == "The build is green"
+    assert states[-1] == {
+        "kind": "done",
+        "message": "Kept your words",
+        "detail": "The edit added “14”",
+        "action": "undo_paste",
+    }
+    # The log has the kind of fault, never the words in it.
+    assert "held back (number)" in caplog.text and "14" not in caplog.text.split("held back")[1][:9]
+    row, metadata = _row(instance, transcript_id)
+    record = metadata["transform"]
+    assert row["text"] == "The build is green" and record["proposed"] == ANSWERED
+    assert record["guard"]["code"] == "number" and record["fallback"] == "The edit added “14”"
+
+    # Held back again: the newest version is the one kept beside the words.
+    _model(monkeypatch, "The build is green on 2 machines")
+    again = _transform(instance, transcript_id, "retry")
+    assert again["ok"] and again["text"] == "The build is green"
+    row, metadata = _row(instance, transcript_id)
+    assert row["text"] == "The build is green"
+    assert metadata["transform"]["proposed"] == "The build is green on 2 machines"
+
+    used = _transform(instance, transcript_id, "use")
+    assert used["ok"] and used["text"] == "The build is green on 2 machines"
+    row, metadata = _row(instance, transcript_id)
+    record = metadata["transform"]
+    assert row["text"] == "The build is green on 2 machines" and record["used"] is True
+    assert "fallback" not in record and record["original"] == "The build is green"
+    # And back again.
+    assert _transform(instance, transcript_id, "undo")["text"] == "The build is green"
+
+
+def test_only_a_version_that_was_held_back_can_be_used(tmp_path: Path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    instance.config.transforms = {"Slack": SLACK}
+    monkeypatch.setattr("talkies.daemon.find_model", lambda *_a, **_k: None)
+    done = _dictate(instance, monkeypatch)
+    refused = _transform(instance, done["transcript_id"], "use")
+    assert refused["ok"] is False
+    assert _row(instance, done["transcript_id"])[0]["text"] == "The build is green"
+
+
+def test_a_retry_that_is_held_back_leaves_an_accepted_rewrite_alone(
+    tmp_path: Path, monkeypatch
+) -> None:
+    instance = service(tmp_path, monkeypatch)
+    instance.config.transforms = {"Slack": SLACK}
+    _model(monkeypatch)
+    done = _dictate(instance, monkeypatch)
+    _model(monkeypatch, ANSWERED)
+    failed = _transform(instance, done["transcript_id"], "retry")
+    assert failed["ok"] is False and "The edit added “14”" in failed["error"]
+    row, metadata = _row(instance, done["transcript_id"])
+    assert row["text"] == "hey, the build is green ✅" and "guard" not in metadata["transform"]
+
+
+def test_with_the_check_off_whatever_the_model_wrote_is_pasted(tmp_path: Path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    instance.config.transforms = {"Slack": SLACK}
+    assert instance.config.behavior.check_edits is True  # on unless turned off
+    instance.set_option("check_edits", False)
+    assert load_config().behavior.check_edits is False
+    _model(monkeypatch, ANSWERED)
+    assert _dictate(instance, monkeypatch)["text"] == ANSWERED
+
+
+def test_an_app_whose_instruction_asks_for_a_reply_is_recorded_as_unchecked(
+    tmp_path: Path, monkeypatch
+) -> None:
+    instance = service(tmp_path, monkeypatch)
+    instance.config.transforms = {"Slack": "Write a reply to this message."}
+    _model(monkeypatch, "Thanks, Tuesday works for me.")
+    done = _dictate(instance, monkeypatch, said="Can we meet on Tuesday?")
+    assert done["text"] == "Thanks, Tuesday works for me."
+    record = _row(instance, done["transcript_id"])[1]["transform"]
+    assert record["guessed"] == "new" and "guard" not in record
+    # An instruction that edits is checked, and says nothing.
+    instance.config.transforms = {"Slack": SLACK}
+    _model(monkeypatch)
+    done = _dictate(instance, monkeypatch)
+    assert "guessed" not in _row(instance, done["transcript_id"])[1]["transform"]

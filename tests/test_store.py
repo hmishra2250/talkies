@@ -403,6 +403,21 @@ def test_insights_cover_range_series_apps_and_hours(tmp_path: Path) -> None:
     assert everything["previous_wpm"] is None
 
 
+def test_words_are_counted_again_once_a_text_changes(tmp_path: Path) -> None:
+    store = TranscriptStore(tmp_path / "history.sqlite3")
+
+    def save(text: str) -> int:
+        return store.save(mode="dictation", text=text, audio_path=None, note_path=None, metadata={})
+
+    first = save("Kubernetes, kubernetes_1 and re-Kubernetes. Naïve NAÏVE")
+    terms = ["Kubernetes", "naïve", "ubern"]
+    assert store.term_counts(terms) == {"Kubernetes": 2, "naïve": 2, "ubern": 0}
+    save("kubernetes")
+    assert store.term_counts([*terms, "and"])["Kubernetes"] == 3
+    store.set_status(first, "cancelled")
+    assert store.term_counts(terms) == {"Kubernetes": 1, "naïve": 0, "ubern": 0}
+
+
 def test_term_counts_match_whole_words_case_insensitively(tmp_path: Path) -> None:
     store = TranscriptStore(tmp_path / "history.sqlite3")
     for text, status in (
@@ -611,3 +626,50 @@ def test_retention_rechecks_a_row_a_retry_failed_meanwhile(tmp_path: Path, monke
     assert store.prune_audio(14) == 0
     monkeypatch.setattr(store, "_connect", connect)
     assert store.get(row)["audio_path"] == str(audio) and audio.exists()
+
+
+def test_how_often_project_names_helped_is_counted_from_history(tmp_path: Path) -> None:
+    store = TranscriptStore(tmp_path / "history.sqlite3")
+    assert store.project_word_counts() == {"dictations": 0, "spelled": 0, "names": 0}
+
+    def dictated(metadata: dict, **more) -> None:
+        kept = {"mode": "dictation", "text": "x", "audio_path": None, "note_path": None, **more}
+        store.save(metadata=metadata, **kept)
+
+    pair = ["auth provider", "AuthProvider"]
+    dictated({"project_words": [pair, ["use session hook", "useSessionHook"]]})
+    dictated({"project_words": [pair]})
+    dictated({"project_words": []})  # made in a project, with none of its names said
+    dictated({})  # not made in one
+    dictated({"project_words": [pair]}, status="cancelled")
+    assert store.project_word_counts() == {"dictations": 3, "spelled": 2, "names": 3}
+
+
+def test_own_words_leave_out_what_is_not_the_users_or_not_to_be_read(tmp_path: Path) -> None:
+    store = TranscriptStore(tmp_path / "history.sqlite3")
+    empty = store.words_mark()
+
+    def keep(text: str, *, mode: str = "dictation", **more) -> int:
+        given = {"audio_path": None, "note_path": None, "metadata": {}, **more}
+        return store.save(mode=mode, text=text, **given)
+
+    first = keep("Ask Priya", raw_text="Ask Kriya")
+    keep("A note", mode="note")
+    keep("What they said", mode="meeting")
+    keep("Private", metadata={"private": True})
+    keep("From another app", metadata={"source": "wispr-flow"})
+    keep("Discarded", status="cancelled")
+    keep("", status="failed")
+    assert [(row["heard"], row["text"], row["fixed"]) for row in store.own_words()] == [
+        ("Ask Kriya", "Ask Priya", False),
+        ("A note", "A note", False),
+    ]
+    assert [row["text"] for row in store.own_words(limit=1)] == ["A note"]
+    mark = store.words_mark()
+    assert mark != empty
+    store.update_text(first, "Ask Priya now")
+    assert store.words_mark() != mark
+    assert store.own_words()[0]["fixed"]
+    mark = store.words_mark()
+    store.update_metadata(first, {"private": True})
+    assert store.words_mark() != mark

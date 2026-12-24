@@ -16,18 +16,18 @@ return { row: histRow(item), detail: detailCard(item),
   missing: detailCard({ ...item, audio_path: null, text: "" }) };
 """,
     )
-    assert "Transcription failed" in result["row"]
-    assert "recording saved" in result["row"]
+    assert "Not written" in result["row"]
+    assert "sound kept" in result["row"]
     assert "No speech" not in result["row"]
     assert 'data-action="play"' in result["detail"]
     assert 'data-action="retry"' in result["detail"]
-    assert "Retry transcription" in result["detail"]
+    assert "Try again" in result["detail"]
     assert "Decoder &lt;failed&gt;" in result["detail"]
     assert "Only the start &lt;spoken&gt;" in result["detail"]
     assert "may be incomplete" in result["detail"]
     assert 'data-action="copy"' not in result["detail"]
     assert 'data-action="retry"' not in result["missing"]
-    assert "No recording is available" in result["missing"]
+    assert "Its sound was not kept" in result["missing"]
 
 
 def test_failed_meeting_offers_recording_instead_of_chat(tmp_path: Path) -> None:
@@ -43,10 +43,10 @@ return { page: nodes.page.innerHTML, past: region("mtg-past").innerHTML,
   chat: S.chatTarget };
 """,
     )
-    assert "Last meeting needs transcription" in result["page"]
-    assert 'data-action="open-item" data-id="7">Listen or retry' in result["page"]
-    assert "Transcription failed" in result["past"]
-    assert "recording saved" in result["past"]
+    assert "The last meeting wasn’t written" in result["page"]
+    assert 'data-action="open-item" data-id="7">Listen or try again' in result["page"]
+    assert "Not written" in result["past"]
+    assert "sound kept" in result["past"]
     assert "No speech" not in result["past"]
     assert "Chat about the last meeting" not in result["page"]
     assert result["chat"] is None
@@ -109,14 +109,14 @@ return ["all", "failed", "recovery:signal", "recovery:quiet",
 });
 """,
     )
-    common = {"limit": "40", "before_id": "18", "query": "find this"}
+    common = {"limit": "40", "before_id": "18", "query": "find this", "discarded": "no"}
     assert result == [
         common,
         {**common, "recovery": "all"},
         {**common, "recovery": "signal"},
         {**common, "recovery": "quiet"},
         {**common, "recovery": "error"},
-        {**common, "status": "failed"},
+        {**{k: v for k, v in common.items() if k != "discarded"}, "status": "failed"},
         {**common, "mode": "meeting"},
     ]
 
@@ -129,20 +129,25 @@ H.routes["/api/history"] = () => ({ ok: true, items: [],
   recovery_counts: { all: 18, signal: 7, quiet: 0, error: 11 } });
 await loadHistory({ reset: true });
 const counted = histFilters().filter(([key]) => key === "failed" || key.startsWith("recovery:"));
+await setHistFilter("failed");
+const kinds = failureKinds().match(/<button.*?<\\/button>/g)
+  .map((one) => one.replace(/<[^>]+>/g, ""));
 H.routes["/api/history"] = () => ({ ok: true, items: [] });
 await loadHistory({ reset: true });
-return { counted, older: histFilters().find(([key]) => key === "failed")[1] };
+return { counted, kinds, older: histFilters().find(([key]) => key === "failed")[1] };
 """,
     )
     assert result == {
-        "counted": [
-            ["failed", "Needs retry (18)"],
-            ["recovery:signal", "Sound recorded, no text (7)"],
-            ["recovery:quiet", "Quiet or silent, no text (0)"],
-            ["recovery:error", "Recording or processing error (11)"],
-            ["recovery:empty", "No audio captured"],
+        # One entry in the pull-down; the kinds there are, once it is chosen.
+        "counted": [["failed", "Needs a look (18)"]],
+        "kinds": [
+            "Can be tried again 18",
+            "Sound, but no text 7",
+            "Stopped by an error 11",
+            "No audio",
+            "All",
         ],
-        "older": "Needs retry",
+        "older": "Needs a look",
     }
 
 
@@ -203,5 +208,4 @@ S.settings = { switches: { keep_dictation_audio: false,
 return settingsPage();
 """,
     )
-    assert "Failed recordings are kept in History for retry" in result
-    assert "even when normal audio retention is off" in result
+    assert "A recording that failed keeps its audio whatever you choose" in result

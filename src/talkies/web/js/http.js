@@ -1,0 +1,112 @@
+"use strict";
+
+/* ---------- toast and HTTP ---------- */
+
+let toastTimer = null;
+
+const TOAST_MS = 2400;
+const TOAST_BUTTON_MS = 6000; // long enough to read what happened and reach for the button
+const TOAST_BUTTONS = { undo: "Undo", redo: "Redo" };
+
+// ``button``: "undo" or "redo", for what has just been done or taken back (undo.js).
+function showToast(text, tone = "ok", button = "") {
+  const offer = button ? { button: TOAST_BUTTONS[button], command: button, keys: undoKeys(button) } : {};
+  if (nativePost({ toast: { text, tone, ...offer, ...(button ? { above: footHeight() } : {}) } })) return; // the shell shows it
+  window.clearTimeout(toastTimer);
+  nodes.toast.hidden = false;
+  nodes.toast.dataset.tone = tone;
+  // An error stays until it is dismissed or another message takes its place, and is said at once.
+  const failed = tone === "error";
+  nodes.toast.setAttribute("role", failed ? "alert" : "status");
+  nodes.toast.setAttribute("aria-live", failed ? "assertive" : "polite");
+  nodes.toast.textContent = text;
+  if (failed) nodes.toast.insertAdjacentHTML?.("beforeend", `<button type="button" aria-label="Dismiss" title="Dismiss">${svg("x")}</button>`);
+  if (button) nodes.toast.insertAdjacentHTML?.("beforeend", `<button type="button" class="undo" data-action="${button}">${TOAST_BUTTONS[button]} <kbd aria-hidden="true">${undoKeys(button)}</kbd></button>`);
+  nodes.toast.style.animation = "none";
+  void nodes.toast.offsetWidth;
+  nodes.toast.style.animation = "";
+  if (!failed) toastTimer = window.setTimeout(endToast, button ? TOAST_BUTTON_MS : TOAST_MS);
+}
+
+// For who listens to the page instead of seeing it change: a button that says "Copied" for a moment
+// is not read out by itself.
+function tellReader(text) {
+  if (nodes.told) nodes.told.textContent = text;
+}
+
+// How far from the window's foot a message has to stand to leave the item's buttons free, or the
+// player's: 0 where there are none.
+function footHeight() {
+  const top = nodes.page.querySelector(".it-bar, .mt .listen")?.getBoundingClientRect().top;
+  return top ? Math.round(window.innerHeight - top) : 0;
+}
+
+// It stays while the pointer or the keyboard is on it.
+function endToast() {
+  if (nodes.toast.matches?.(":hover, :focus-within")) toastTimer = window.setTimeout(endToast, 1000);
+  else nodes.toast.hidden = true;
+}
+
+async function getJson(path) {
+  return readResponse(await fetch(path, { headers: keyHeaders({ Accept: "application/json" }) }));
+}
+
+// A picture the service has, or null: an <img> can't send the page's key.
+async function getBlob(path) {
+  const response = await fetch(path, { headers: keyHeaders() });
+  return response.ok && response.status !== 204 ? response.blob() : null;
+}
+
+async function sendJson(path, method, body) {
+  return readResponse(
+    await fetch(path, {
+      method,
+      headers: keyHeaders({ Accept: "application/json", "Content-Type": "application/json" }),
+      body: JSON.stringify(body),
+    }),
+  );
+}
+
+// A file's own bytes, as the browser reads them: never the whole of it in memory.
+async function sendFile(path, file) {
+  return readResponse(
+    await fetch(path, {
+      method: "PUT",
+      headers: keyHeaders({ Accept: "application/json", "Content-Type": "application/octet-stream" }),
+      body: file,
+    }),
+  );
+}
+
+async function readResponse(response) {
+  let payload;
+  try {
+    payload = await response.json();
+  } catch {
+    throw new Error(`Talkies returned an unexpected response (HTTP ${response.status})`);
+  }
+  if (response.status === 403 && payload.auth) keyRefused();
+  if (!response.ok || payload.ok === false) {
+    const error = new Error(payload.error || `HTTP ${response.status}`);
+    error.body = payload; // what else the service said: which fields were wrong, say
+    throw error;
+  }
+  return payload;
+}
+
+/* The service refused this tab's key: Talkies restarted since the page loaded, with a new one.
+   The window that hosts the page reads the new key and loads the page again, unless the page
+   holds typing that isn't saved (the user can copy it first; the next refusal asks again).
+   Asked at most every 15 seconds; a browser tab can only be opened again with `talkies dashboard`. */
+function keyRefused() {
+  if (hasUnsavedWork()) return;
+  let last = 0;
+  try {
+    last = Number(window.sessionStorage.getItem("talkies.reload") || 0);
+    if (Date.now() - last < 15000) return;
+    window.sessionStorage.setItem("talkies.reload", String(Date.now()));
+  } catch {
+    return;
+  }
+  nativePost({ reload: true });
+}

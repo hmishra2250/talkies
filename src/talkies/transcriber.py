@@ -3,12 +3,14 @@ from __future__ import annotations
 import logging
 import os
 import shutil
+import subprocess
 from dataclasses import replace
 from functools import cache
 from pathlib import Path
 from threading import Lock
 from typing import Any
 
+from . import outbound
 from .config import TranscriptionConfig
 from .text import collapse_repeats, is_hallucination
 
@@ -16,7 +18,11 @@ LOG = logging.getLogger(__name__)
 
 
 WHISPER_FALLBACK = "small.en"
-# transcription.language for "hear which language is spoken" (Settings, Language, Auto): Parakeet
+# The Whisper that mishears least, for an NVIDIA GPU with room for it: it takes 1.4 GB there, and
+# the screen and other programs need theirs. On a CPU it is far too slow to wait for.
+ACCURATE_WHISPER = "large-v3-turbo"
+ACCURATE_NEEDS = 6000  # MB of memory, on the GPU in all
+# transcription.language for "hear which language is spoken" (Settings, Speech, Language): Parakeet
 # v3 among its 25 languages, Whisper among all of its own. An empty language stays what it was:
 # any language, which only Whisper covers.
 AUTO_LANGUAGE = "auto"
@@ -44,13 +50,14 @@ def whisper_path(name: str, *, offline: bool = True) -> str:
     if os.path.isdir(name):
         return name
     revision = WHISPER_REVISIONS.get(whisper_repo(name))
-    if revision:
-        try:
-            return download_model(name, local_files_only=offline, revision=revision)
-        except Exception:
-            if not offline:
-                raise
-    return download_model(name, local_files_only=offline)
+    with outbound.download(f"the speech model Whisper {name}", offline=offline):
+        if revision:
+            try:
+                return download_model(name, local_files_only=offline, revision=revision)
+            except Exception:
+                if not offline:
+                    raise
+        return download_model(name, local_files_only=offline)
 
 
 def whisper_stand_in(config: TranscriptionConfig) -> str:
@@ -72,6 +79,29 @@ def nvidia_gpu(config: TranscriptionConfig) -> bool:
     if config.device == "cuda":
         return True
     return config.device == "auto" and shutil.which("nvidia-smi") is not None and _cuda_runs()
+
+
+def room_for_accurate() -> bool:
+    """Whether the GPU is one that ACCURATE_WHISPER fits on, beside everything else."""
+
+    return _gpu_memory() >= ACCURATE_NEEDS
+
+
+@cache
+def _gpu_memory() -> int:
+    """The memory of the first NVIDIA GPU, in MB; 0 when it can't be told. Asked once."""
+
+    try:
+        asked = subprocess.run(
+            ["nvidia-smi", "--query-gpu=memory.total", "--format=csv,noheader,nounits"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=True,
+        )
+        return int(asked.stdout.split()[0])
+    except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+        return 0
 
 
 @cache
@@ -103,7 +133,12 @@ def candidates(config: TranscriptionConfig) -> list[str]:
     small.en first: measured on an RTX 4070 laptop against v3 int8 on the CPU (ONNX Runtime
     has no GPU there), it made as few mistakes on 36 dictations (9.8% against 9.9%, fillers
     left out) in half the time or less (0.17 s against 0.34 s for 5 s of speech, 1.1 s
-    against 3.5 s for a minute). A Parakeet or Qwen3-ASR model by name has Whisper behind it.
+    against 3.5 s for a minute). Where the GPU has room for it, large-v3-turbo comes before that:
+    in a comparison on real dictations, transcribed in pieces as they are while someone speaks,
+    it misheard clearly fewer words (counted against other models' transcripts, not a person's).
+    It takes a little longer for a few seconds of speech, and no longer for twenty. A Parakeet or
+    Qwen3-ASR model by name has Whisper behind it.
+
     "auto" never picks Qwen3-ASR: it is chosen by name (Settings suggests it for Hindi).
 
     Nor does it ever pick Cohere Transcribe 2 Nano (experimental, nano.py): chosen by name, it
@@ -129,8 +164,10 @@ def candidates(config: TranscriptionConfig) -> list[str]:
     names = [parakeet.DEFAULT]
     if parakeet.speaks(parakeet.PREVIOUS, config.language):
         names.append(parakeet.PREVIOUS)
-    english = whisper == WHISPER_FALLBACK
-    return [whisper, *names] if english and nvidia_gpu(config) else [*names, whisper]
+    if whisper != WHISPER_FALLBACK or not nvidia_gpu(config):
+        return [*names, whisper]
+    accurate = [ACCURATE_WHISPER] if room_for_accurate() else []
+    return [*accurate, whisper, *names]
 
 
 def resolve_model(config: TranscriptionConfig, *, strict: bool = False) -> str:
@@ -285,10 +322,28 @@ def whisper_installed(name: str) -> bool:
     repo = _MODELS.get(name)
     if not repo:
         return False
+
+    def here(revision: str | None) -> bool:
+        # The tokenizer too: without it faster-whisper would fetch one as it loads, even
+        # offline (see whisper_tokenizer).
+        return all(
+            isinstance(try_to_load_from_cache(repo, name, revision=revision), str)
+            for name in ("model.bin", "tokenizer.json")
+        )
+
     revision = WHISPER_REVISIONS.get(repo)
-    if revision and isinstance(try_to_load_from_cache(repo, "model.bin", revision=revision), str):
-        return True
-    return isinstance(try_to_load_from_cache(repo, "model.bin"), str)
+    return bool(revision and here(revision)) or here(None)
+
+
+def whisper_tokenizer(folder: str, *, offline: bool) -> None:
+    """Refuse, offline, a Whisper folder without its tokenizer: faster-whisper would fetch one
+    from the Hugging Face Hub as it loads, whatever ``local_files_only`` says."""
+
+    if offline and os.path.isdir(folder) and not os.path.isfile(f"{folder}/tokenizer.json"):
+        raise TranscriptionError(
+            f"The Whisper model in {folder} has no tokenizer.json. Download it again, or add the "
+            "file: Talkies doesn’t go online to transcribe"
+        )
 
 
 def snapshot_revision(path: str | Path | None) -> str | None:
@@ -460,6 +515,16 @@ class WhisperOnGpu:
             return None
         return self._words
 
+    def in_language(self, language: str) -> Any:
+        """See the function: the model that took over, if one did, may not be told a language."""
+
+        return InLanguage(self, language, self._run)
+
+    def spoken_language(self, samples: Any) -> tuple[str, float] | None:
+        """As Transcriber's; None once a model that hears it for itself has taken over."""
+
+        return self._run(lambda engine: spoken_language(engine, samples))
+
     def _words(self, samples: Any, *, careful: bool = False) -> list[tuple[Any, ...]]:
         return self._run(lambda engine: engine.transcribe_words(samples, careful=careful))
 
@@ -550,6 +615,9 @@ def cpu_threads(configured: int = 0) -> int:
     return max(4, min(8, (os.cpu_count() or 4) - 2))
 
 
+SAMPLE_RATE = 16000
+
+
 class TranscriptionError(RuntimeError):
     pass
 
@@ -613,17 +681,22 @@ class Transcriber:
                 ) from exc
             device, compute_type = self.preferred_backend()
             # The folder, found (or fetched, when not offline) at the pinned commit.
-            source = whisper_path(self.config.model, offline=self.config.offline)
+            source, offline = outbound.or_here(
+                lambda offline: whisper_path(self.config.model, offline=offline),
+                self.config.offline,
+            )
             self._source = source
+            whisper_tokenizer(source, offline=offline)
             try:
-                self._model = WhisperModel(
+                model = WhisperModel(
                     source,
                     device=device,
                     compute_type=compute_type,
                     cpu_threads=cpu_threads(self.config.cpu_threads),
-                    local_files_only=self.config.offline,
+                    local_files_only=offline,
                 )
-                self._device, self._compute_type = device, compute_type
+                self._first_run(model, device)
+                self._model, self._device, self._compute_type = model, device, compute_type
             except Exception:
                 if device == "cpu" or not self._cpu_fallback:
                     raise
@@ -633,15 +706,45 @@ class Transcriber:
                     device="cpu",
                     compute_type="int8",
                     cpu_threads=cpu_threads(self.config.cpu_threads),
-                    local_files_only=self.config.offline,
+                    local_files_only=offline,
                 )
                 self._device, self._compute_type = "cpu", "int8"
 
-    def transcribe(self, audio_path: Path) -> tuple[str, dict[str, object]]:
+    def _first_run(self, model: Any, device: str) -> None:
+        """Transcribe a second of silence, as Parakeet does on loading. The first run is slow
+        (a GPU sets its kernels up, the voice detector loads): better while the user is still
+        speaking than once they let go. A GPU that loads the model but can't run it (no cuDNN)
+        fails here, in time for the CPU to take over."""
+
+        import numpy as np
+
+        # With the detector on, no silence is transcribed (with the language on automatic, the
+        # encoder still runs once, to say which it is). On a CPU the model's own first run is no
+        # slower than the next, and would only make loading longer.
+        runs = [False] if device == "cuda" else []
+        for detector in [*runs, *([True] if self.config.vad_filter else [])]:
+            segments, _info = model.transcribe(
+                np.zeros(SAMPLE_RATE, dtype=np.float32),
+                language=whisper_language(self.config.language),
+                beam_size=self.config.beam_size,
+                vad_filter=detector,
+            )
+            for _segment in segments:
+                pass
+
+    def in_language(self, language: str) -> Any:
+        return InLanguage(self, language)
+
+    def transcribe(
+        self, audio_path: Path, *, language: str | None = None
+    ) -> tuple[str, dict[str, object]]:
+        """``language``: this recording's, in place of the one in Settings."""
+
         self.load()
         assert self._model is not None
+        asked = (audio_path, language) if language else (audio_path,)
         try:
-            return self._transcribe(audio_path)
+            return self._transcribe(*asked)
         except Exception as exc:
             if self._device != "cuda" or not self._cpu_fallback:
                 raise TranscriptionError(f"Transcription failed: {exc}") from exc
@@ -650,7 +753,7 @@ class Transcriber:
             self.config = on_cpu(self.config)
             self.load()
             try:
-                return self._transcribe(audio_path)
+                return self._transcribe(*asked)
             except Exception as retry_exc:
                 raise TranscriptionError(f"Transcription failed: {retry_exc}") from retry_exc
 
@@ -660,7 +763,9 @@ class Transcriber:
         with self._inference_lock:
             self._model = None
 
-    def transcribe_samples(self, samples: Any) -> list[tuple[float, float, str]]:
+    def transcribe_samples(
+        self, samples: Any, *, language: str | None = None
+    ) -> list[tuple[float, float, str]]:
         """Transcribe mono float32 samples at 16 kHz into (start, end, text) segments.
 
         Used for live transcription while a meeting or note is still recording.
@@ -675,7 +780,7 @@ class Transcriber:
             # noise in 4 of 16 non-speech clips against 1: that fix waits on a guard for it.
             segments, _info = self._model.transcribe(
                 samples,
-                language=whisper_language(self.config.language),
+                language=whisper_language(language or self.config.language),
                 beam_size=self.config.beam_size,
                 vad_filter=self.config.vad_filter,
                 initial_prompt=self.config.initial_prompt or None,
@@ -688,16 +793,45 @@ class Transcriber:
                 for segment in heard
             ]
 
-    def _transcribe(self, audio_path: Path) -> tuple[str, dict[str, object]]:
+    def spoken_language(self, samples: Any) -> tuple[str, float] | None:
+        """Which language is spoken in ``samples``, and how sure the model is of it (0 to 1): "" if
+        no speech is heard. None if that is no question: Settings name one, or it knows only one.
+
+        For a recording given to it in pieces, which each would be heard in a language of their
+        own (model_turns.one_language). Given one whole, it hears it from the first 30 seconds."""
+
+        if whisper_language(self.config.language):
+            return None
+        with self._inference_lock:
+            self.load()  # in the lock: close() can't let the model go before it is asked
+            assert self._model is not None
+            if not self._model.model.is_multilingual:
+                return None
+            if self.config.vad_filter:  # as when it transcribes: only what is speech to it
+                import numpy as np
+                from faster_whisper.vad import collect_chunks, get_speech_timestamps
+
+                speech, _where = collect_chunks(samples, get_speech_timestamps(samples))
+                samples = np.concatenate(speech) if speech else samples[:0]
+            if not len(samples):
+                return "", 0.0
+            language, sure, _all = self._model.detect_language(samples)
+        return str(language), float(sure)
+
+    def _transcribe(
+        self, audio_path: Path, language: str | None = None
+    ) -> tuple[str, dict[str, object]]:
         assert self._model is not None
         with self._inference_lock:
-            return self._transcribe_locked(audio_path)
+            return self._transcribe_locked(audio_path, language)
 
-    def _transcribe_locked(self, audio_path: Path) -> tuple[str, dict[str, object]]:
+    def _transcribe_locked(
+        self, audio_path: Path, language: str | None
+    ) -> tuple[str, dict[str, object]]:
         assert self._model is not None
         segments, info = self._model.transcribe(
             str(audio_path),
-            language=whisper_language(self.config.language),
+            language=whisper_language(language or self.config.language),
             beam_size=self.config.beam_size,
             vad_filter=self.config.vad_filter,
             initial_prompt=self.config.initial_prompt or None,
@@ -718,6 +852,45 @@ class Transcriber:
         if dropped:
             metadata["dropped"] = dropped
         return text.strip(), metadata
+
+
+def in_language(engine: Any, language: str) -> Any:
+    """``engine``, for one recording in ``language`` whatever Settings says; as it is for a model
+    that hears the language itself (Parakeet v3, Qwen3-ASR) or knows only one."""
+
+    told = getattr(engine, "in_language", None)
+    return told(language) if language and told is not None else engine
+
+
+def spoken_language(engine: Any, samples: Any) -> tuple[str, float] | None:
+    """Transcriber.spoken_language of an engine that may not have it (Parakeet: None)."""
+
+    ask = getattr(engine, "spoken_language", None)
+    return ask(samples) if ask is not None else None
+
+
+class InLanguage:
+    """A Whisper with one recording's language. Everything else (loaded, config, ...) is the
+    Whisper's own; ``run`` calls it as its owner would (WhisperOnGpu, which may hand over)."""
+
+    spoken_language = None  # no question any more
+
+    def __init__(self, engine: Any, language: str, run: Any = None) -> None:
+        self._engine = engine
+        self.language = language
+        self._run = run or (lambda call: call(engine))
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._engine, name)
+
+    def transcribe(self, audio_path: Path) -> tuple[str, dict[str, object]]:
+        return self._run(lambda engine: engine.transcribe(audio_path, **self._told(engine)))
+
+    def transcribe_samples(self, samples: Any) -> list[tuple[float, float, str]]:
+        return self._run(lambda engine: engine.transcribe_samples(samples, **self._told(engine)))
+
+    def _told(self, engine: Any) -> dict[str, str]:
+        return {"language": self.language} if hasattr(engine, "in_language") else {}
 
 
 def keep_heard(segments: list[Any]) -> tuple[list[Any], list[str]]:

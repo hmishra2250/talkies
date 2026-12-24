@@ -1,15 +1,17 @@
 "use strict";
 
-/* Runs the window's app.js in node with a tiny stand-in for the browser, for tests/test_web_app.py.
+/* Runs the window's scripts (web/js) in node with a tiny stand-in for the browser, for tests/test_web_app.py.
 
-   Usage: node web_harness.js app.js scenario.js. The scenario is the body of an async function
-   that gets H (this harness) and sees app.js's top-level names (S, go, load, ...); whatever it
-   returns is printed as JSON. Only what app.js touches is modelled: elements keep their HTML as
-   a string, and querySelector finds [data-region]/[data-input] elements by looking for them in
-   it. Timers are fake: H.advance(ms) moves the clock. fetch answers from H.routes.
+   Usage: node web_harness.js index.html scenario.js. The scenario is the body of an async function
+   that gets H (this harness) and sees the scripts' top-level names (S, go, load, ...); whatever it
+   returns is printed as JSON. Only what they touch is modelled: elements keep their HTML as
+   a string, and querySelector finds an element by its data attributes (and name) by looking for
+   its tag in it, with the value a field is drawn with. As in a browser, an element whose HTML is
+   replaced takes the focus with it when the focused one was inside. Timers are fake: H.advance(ms) moves the clock. fetch answers from H.routes.
 
    HARNESS_HASH is the address's fragment at load (the windows pass the dashboard key there:
-   "#t=<key>&page=<page>"); H.storage is the tab's sessionStorage, and each request records its
+   "#t=<key>&page=<page>"); H.storage is the tab's sessionStorage, H.kept the window's
+   localStorage (HARNESS_KEPT has what it starts with, as JSON), and each request records its
    headers. H.status(path) answers a route with that HTTP status instead of 200 or 400.
 
    HARNESS_SEARCH (the environment) is the page's query string, e.g. "?shell=native" for the
@@ -18,9 +20,10 @@
    window being resized does, telling the page's listeners. */
 
 const fs = require("fs");
+const path = require("path");
 const vm = require("vm");
 
-const [appPath, scenarioPath] = process.argv.slice(2);
+const [pagePath, scenarioPath] = process.argv.slice(2);
 
 class El {
   constructor(tag = "div") {
@@ -45,24 +48,43 @@ class El {
     return this._html;
   }
   set innerHTML(html) {
+    if (this.contains(document.activeElement) && document.activeElement !== this) document.activeElement = document.body;
     this._html = String(html);
     this.children.clear();
   }
+  contains(node) {
+    return node === this || [...this.children.values()].some((child) => child.contains(node));
+  }
   querySelector(selector) {
-    const match = selector.match(/^\[data-(region|input)="([^"]+)"\]$/);
-    if (!match) return null;
-    if (this._html.includes(`data-${match[1]}="${match[2]}"`)) {
-      if (!this.children.has(selector)) {
-        const tag = match[1] === "input" && /<textarea[^>]*data-input/.test(this._html) ? "textarea" : "div";
-        this.children.set(selector, new El(tag));
-      }
-      return this.children.get(selector);
+    // One element by its attributes, or by those of the form it is in and its own.
+    const own = selector.split("] ").at(-1);
+    if (!/^(\[(data-[a-z-]+|name)="[^"]*"\])+$/.test(own)) return null;
+    const attributes = [...own.matchAll(/\[([^\]]+)\]/g)].map((match) => match[1]);
+    const open = [...this._html.matchAll(/<([a-z0-9]+)\b(?:[^>"]|"[^"]*")*>/g)].find((tag) => attributes.every((one) => tag[0].includes(` ${one}`)));
+    if (open) {
+      const key = open.index;
+      if (!this.children.has(key)) this.children.set(key, this.element(open));
+      return this.children.get(key);
     }
     for (const child of this.children.values()) {
       const found = child.querySelector(selector);
       if (found) return found;
     }
     return null;
+  }
+  element(open) {
+    const child = new El(open[1]);
+    const plain = (text) => text.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&");
+    for (const [, name, value] of open[0].matchAll(/ data-([a-z-]+)="([^"]*)"/g)) {
+      child.dataset[name.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase())] = plain(value);
+    }
+    child.disabled = / disabled[ >]/.test(open[0]);
+    child.name = open[0].match(/ name="([^"]*)"/)?.[1] || "";
+    const drawn = open[1] === "textarea"
+      ? this._html.slice(open.index + open[0].length).split("</textarea>")[0]
+      : open[0].match(/ value="([^"]*)"/)?.[1] || "";
+    if (["textarea", "input"].includes(open[1])) child.value = child.defaultValue = plain(drawn);
+    return child;
   }
   querySelectorAll() {
     return this.fields;
@@ -101,6 +123,7 @@ const H = {
   reloads: 0,
   posted: [],
   storage: new Map(),
+  kept: new Map(Object.entries(JSON.parse(process.env.HARNESS_KEPT || "{}"))),
   statuses: {},
   narrow: false,
   mediaListeners: [],
@@ -131,6 +154,9 @@ const H = {
   },
 };
 
+const pageHtml = fs.readFileSync(process.argv[2], "utf8");
+const startsHidden = (selector) => new RegExp(`<[^>]*\\bid="${selector.slice(1)}"[^>]*\\shidden[\\s>]`).test(pageHtml);
+
 const documentBody = new El("body");
 const byId = new Map();
 const document = {
@@ -140,10 +166,18 @@ const document = {
   title: "",
   documentElement: { dataset: {} },
   querySelector(selector) {
-    if (!byId.has(selector)) byId.set(selector, new El());
+    if (!byId.has(selector)) {
+      byId.set(selector, new El());
+      byId.get(selector).hidden = startsHidden(selector); // as index.html has it
+    }
     return byId.get(selector);
   },
   addEventListener() {},
+  createElement(tag) {
+    const made = new El(tag);
+    made.content = made; // a template's
+    return made;
+  },
 };
 
 const windowListeners = {};
@@ -179,7 +213,7 @@ const DEFAULTS = {
 async function fetch(url, options = {}) {
   const [path, query = ""] = String(url).split("?");
   const method = options.method || "GET";
-  const body = options.body ? JSON.parse(options.body) : null;
+  const body = typeof options.body === "string" ? JSON.parse(options.body) : options.body || null; // or a file
   H.requests.push({ path, query, method, body, headers: options.headers || {} });
   const handler = H.routes[path] || DEFAULTS[path] || (() => ({ ok: true }));
   const payload = await handler({ path, query: new URLSearchParams(query), method, body });
@@ -204,6 +238,10 @@ const sandbox = {
     sessionStorage: {
       getItem: (key) => (H.storage.has(key) ? H.storage.get(key) : null),
       setItem: (key, value) => H.storage.set(key, String(value)),
+    },
+    localStorage: {
+      getItem: (key) => (H.kept.has(key) ? H.kept.get(key) : null),
+      setItem: (key, value) => H.kept.set(key, String(value)),
     },
     history: {
       replaceState(_state, _title, url) {
@@ -240,7 +278,14 @@ const sandbox = {
 sandbox.setTimeout = sandbox.window.setTimeout;
 sandbox.clearTimeout = sandbox.window.clearTimeout;
 const context = vm.createContext(sandbox);
-vm.runInContext(fs.readFileSync(appPath, "utf8"), context, { filename: "app.js" });
+// The page's scripts, in index.html's order; they share one top-level scope, as in a browser.
+for (const [, name] of fs.readFileSync(pagePath, "utf8").matchAll(/<script src="([^"]+)"/g)) {
+  const file = path.join(path.dirname(pagePath), name);
+  vm.runInContext(fs.readFileSync(file, "utf8"), context, { filename: name });
+}
+// Settings shows one pane at a time. Most scenarios are about a setting, not where it is: they
+// see every pane at once, unless they say "panesShown = onePane".
+vm.runInContext('var onePane = panesShown; panesShown = () => PANES.map((pane) => pane[0]);', context);
 const scenario = vm.runInContext(
   `(async (H) => {\n${fs.readFileSync(scenarioPath, "utf8")}\n})`,
   context,
