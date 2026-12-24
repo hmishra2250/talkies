@@ -278,6 +278,59 @@ return { off, asks, on: callSheet.innerHTML,
         assert said in result["on"], said
 
 
+def test_links_in_the_sheets_lead_somewhere(tmp_path: Path) -> None:
+    """They closed the sheet and did nothing: only the page itself was listened to."""
+
+    result = run_page(
+        tmp_path,
+        OFFER
+        + """
+const follow = async (sheet, dataset) => {
+  sheet.open = true;
+  const link = { dataset, closest: (what) => {
+    const asked = what.includes("page-link") && dataset.pageLink;
+    return asked || (what.includes("data-do") && dataset.do) ? link : null;
+  } };
+  for (const each of sheet.listeners.click) await each({ target: link });
+  return [sheet.open, window.location.hash, S.set.land];
+};
+const never = await follow(answererSheet,
+  { pageLink: "settings", setting: "never_send", do: "close" });
+go("home");
+const address = await follow(callSheet, { pageLink: "settings", setting: "calendar_source" });
+return { never, address };
+""",
+    )
+    assert result["never"] == [False, "#settings", "never_send"]
+    assert result["address"] == [False, "#settings", "calendar_source"]
+
+
+def test_the_keyboard_is_not_lost_when_the_offer_that_opened_the_sheet_is_gone(
+    tmp_path: Path,
+) -> None:
+    result = run_page(
+        tmp_path,
+        OFFER
+        + """
+H.routes["/api/next-call"] = () => ({ ok: true, state: "ok", event: null });
+const first = new H.El("button");
+nodes.page.querySelector = (what) => (what === ".todo.fix button" ? first : null);
+await openNextCall();
+callSheet.focus();
+callSheet.close();
+const stays = document.activeElement === first;
+// A link in it leads to another page, which has the focus from there.
+await openNextCall();
+callSheet.focus();
+const link = { dataset: { pageLink: "settings" },
+  closest: (what) => (what.includes("data-page-link") ? link : null) };
+for (const each of callSheet.listeners.click) each({ target: link });
+return [stays, callSheet.open, document.activeElement === first];
+""",
+    )
+    assert result == [True, False, False]
+
+
 @pytest.mark.parametrize(
     "typed", ["next call", "next meeting", "calendar", "brief", "prepare", "agenda"]
 )

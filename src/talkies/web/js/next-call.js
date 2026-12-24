@@ -38,13 +38,22 @@ callSheet.addEventListener("click", (event) => {
   const button = event.target.closest?.("[data-do]");
   if (button?.dataset.do === "on") turnCalendarOn();
   else if (button?.dataset.do === "allow") askForCalendar();
-  else if (button || event.target.closest?.("[data-action], [data-page-link]")) callSheet.close();
+  else if (button) callSheet.close();
+  else if (event.target.closest?.("[data-action], [data-page-link]")) {
+    nextCall.left = true; // for another page, which says itself where the keys go on
+    callSheet.close();
+  }
 });
 callSheet.addEventListener("keydown", (event) => event.stopPropagation()); // not for the page under it
-callSheet.addEventListener("close", () => window.clearTimeout(nextCall.timer));
+callSheet.addEventListener("close", () => {
+  window.clearTimeout(nextCall.timer);
+  // Turned on, the offer that opened it is gone from the page: the keys go on from what is there.
+  const lost = document.activeElement === document.body || callSheet.contains(document.activeElement);
+  if (lost && !nextCall.left) (nodes.page.querySelector(".todo.fix button") || nodes.page.querySelector("button"))?.focus();
+});
 
 async function openNextCall({ on = false } = {}) {
-  Object.assign(nextCall, { now: null, asked: false, busy: false, error: "", html: "" });
+  Object.assign(nextCall, { now: null, asked: false, busy: false, error: "", html: "", left: false });
   drawNextCall();
   callSheet.showModal();
   if (on && !calendarOn()) await turnCalendarOn();
