@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import queue
+import subprocess
+import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -1042,3 +1045,43 @@ def test_a_helper_that_ignores_terminate_is_killed_and_reaped() -> None:
     helper.terminate()
     assert process.calls == ["terminate", "wait", "kill", "wait"]
     assert not helper.is_alive()
+
+
+ORPHAN = """
+import multiprocessing, os, sys, time
+from talkies.overlay import service_gone
+
+def pill(queue, path):
+    assert not service_gone()
+    open(path + ".up", "w").close()
+    until = time.monotonic() + 20
+    while time.monotonic() < until and not service_gone():
+        time.sleep(0.05)
+    with open(path, "w") as done:
+        done.write("gone" if service_gone() else "still there")
+
+if __name__ == "__main__":
+    spawn = multiprocessing.get_context("spawn")
+    queue = spawn.Queue()
+    spawn.Process(target=pill, args=(queue, sys.argv[1]), daemon=True).start()
+    while not os.path.exists(sys.argv[1] + ".up"):
+        time.sleep(0.05)
+    os.kill(os.getpid(), 9)  # this process alone: a service that crashes
+"""
+
+
+def test_a_pill_knows_that_its_service_has_crashed(tmp_path) -> None:
+    script, done = tmp_path / "orphan.py", tmp_path / "done"
+    script.write_text(ORPHAN)
+    subprocess.run([sys.executable, str(script), str(done)], check=False, timeout=30)
+    until = time.monotonic() + 10
+    while not (done.exists() and done.read_text()) and time.monotonic() < until:
+        time.sleep(0.05)
+    assert done.read_text() == "gone"
+    assert not overlay.service_gone()  # not a pill's process at all
+
+
+@pytest.mark.parametrize("pill", ["overlay.py", "macos_overlay.py"])
+def test_each_pill_looks_whether_its_service_is_there(pill) -> None:
+    source = (Path(overlay.__file__).parent / pill).read_text(encoding="utf-8")
+    assert "except queue.Empty:\n                if service_gone():" in source
