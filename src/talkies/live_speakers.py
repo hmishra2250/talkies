@@ -335,7 +335,7 @@ class LiveSpeakers:
 
     While the call's side is silent the process hears the microphone in its place (Recording),
     and the lines from there ("mic") get voices too: a person heard on the call before keeps
-    theirs, others are "room-1", "room-2"..., and ``you``, the user's voice when it is known,
+    theirs, others are numbered on from there, and ``you``, the user's voice when it is known,
     makes the user's lines "You" once enough of them was heard.
     """
 
@@ -356,8 +356,8 @@ class LiveSpeakers:
         self._lock = threading.Lock()
         self._turns: tuple[int, list[diarize.Turn]] = (-1, [])
         self._order: dict[int, str] = {}  # Nemotron's column -> the voice shown for it
-        self._room: dict[int, str] = {}  # the same, of those heard on the microphone alone
-        self._rooms = 0  # numbers given to them: never twice, for a name may be typed for one
+        self._mic_only: dict[int, str] = {}  # the same, of those not heard on the call itself
+        self._numbers = 0  # given to voices: never one twice, for a name may be typed for it
         self.you: list[float] | None = None  # the user's voice, from their dictations
         self._labelled: dict[tuple[float, float, str], list[dict[str, Any]]] = {}
         self._child: subprocess.Popen[str] | None = None
@@ -488,10 +488,10 @@ class LiveSpeakers:
                     continue
                 column = int(str(voice).rsplit("-", 1)[-1])
                 if column not in self._order:
-                    self._order[column] = f"them-{len(self._order) + 1}"
+                    self._order[column] = self._mic_only.pop(column, "") or self._number()
                 segment["voice"] = self._order[column]
             labelled = self._only_mic(labelled)
-            order = self._order | self._room
+            order = self._order | self._mic_only
         voices: dict[str, Any] = {}
         for column, key in order.items():
             voices[key] = {
@@ -506,6 +506,10 @@ class LiveSpeakers:
             if key in voices and not voices[key]["name"]:
                 voices[key].update(fields)
         return labelled, voices
+
+    def _number(self) -> str:
+        self._numbers += 1
+        return f"them-{self._numbers}"
 
     def _only_mic(self, labelled: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """The lines heard on the microphone alone given to who said them, as after the meeting
@@ -524,21 +528,19 @@ class LiveSpeakers:
             best = max(alike, key=alike.__getitem__)
             user = best if alike[best] >= diarize.YOU_SIMILARITY else None
         for column in heard:
-            if column == user or column in self._order:
-                before = self._room.pop(column, "")
-                if column != user and (typed := self.names.pop(before, "")):
-                    # Heard on the call since: the name typed for them goes along.
-                    self.names.setdefault(self._order[column], typed)
-            elif column not in self._room and (len(heard) > 1 or user is not None):
-                self._rooms += 1
-                self._room[column] = f"room-{self._rooms}"
+            if column == user:
+                self._mic_only.pop(column, "")
+            elif column not in self._order | self._mic_only and (
+                len(heard) > 1 or user is not None
+            ):
+                self._mic_only[column] = self._number()
         out = []
         for line, column in zip(labelled, columns, strict=True):
             if column is None:
                 out.append(line)
             elif column == user:
                 out.append(diarize.from_microphone(line, None))
-            elif voice := self._order.get(column) or self._room.get(column):
+            elif voice := self._order.get(column) or self._mic_only.get(column):
                 out.append(diarize.from_microphone(line, voice))
             else:
                 out.append({k: v for k, v in line.items() if k != "voice"})
@@ -584,7 +586,7 @@ class LiveSpeakers:
         no such voice yet, or the meeting is already being saved."""
 
         with self._lock:
-            if self.sealed or voice not in {*self._order.values(), *self._room.values()}:
+            if self.sealed or voice not in {*self._order.values(), *self._mic_only.values()}:
                 return False
             name = " ".join(str(name or "").split())[:60]
             if name:

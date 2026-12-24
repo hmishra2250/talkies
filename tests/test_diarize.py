@@ -321,10 +321,10 @@ def test_lines_heard_on_the_microphone_alone_go_to_who_said_them() -> None:
     assert [(s["text"], s["speaker"], s.get("voice")) for s in lines] == [
         ("on the call", "them", "them-1"),
         ("mine", "you", None),
-        ("theirs", "you", "room-1"),
+        ("theirs", "them", "them-2"),
         ("mine again", "you", None),
     ]
-    assert voices == {"room-1": {"name": None, "seconds": 40.0, "embedding": [0.0, 1.0, 0.0]}}
+    assert voices == {"them-2": {"name": None, "seconds": 40.0, "embedding": [0.0, 1.0, 0.0]}}
     # Told apart again, they are nobody's first: the same answer, not lines of the call's.
     again = diarize.as_heard(lines)
     assert [s["speaker"] for s in again] == ["them", "mic", "mic", "mic"]
@@ -335,16 +335,21 @@ def test_a_person_heard_on_the_call_before_keeps_their_voice_on_the_microphone()
     heard = {"them-1": {"embedding": [0.0, 0.98, 0.199]}, "them-2": {"embedding": [0.0, 0.0, 1.0]}}
     lines, voices = diarize.label_only_mic(_only_mic_segments(), _mic(), [1.0, 0.0, 0.0], heard)
     assert (lines[2]["speaker"], lines[2]["voice"]) == ("them", "them-1") and voices == {}
-    # One in the room, too, and a new one there is numbered after them.
+    # One in the room, too; and somebody new is not said to be there.
+    room = {"room-1": {"embedding": [0.0, 1.0, 0.0]}}
+    lines, voices = diarize.label_only_mic(_only_mic_segments(), _mic(), [1.0, 0.0, 0.0], room)
+    assert (lines[2]["speaker"], lines[2]["voice"]) == ("you", "room-1") and voices == {}
     room = {"room-1": {"embedding": [0.0, 0.0, 1.0]}}
     lines, voices = diarize.label_only_mic(_only_mic_segments(), _mic(), [1.0, 0.0, 0.0], room)
-    assert lines[2]["voice"] == "room-2" and list(voices) == ["room-2"]
+    assert (lines[2]["speaker"], lines[2]["voice"]) == ("them", "them-1") and set(voices) == {
+        "them-1"
+    }
 
 
 def test_without_the_users_voice_nobody_on_the_microphone_is_called_you() -> None:
     lines, voices = diarize.label_only_mic(_only_mic_segments(), _mic(), None, {})
-    assert [s.get("voice") for s in lines[1:]] == ["room-1", "room-2", "room-1"]
-    assert set(voices) == {"room-1", "room-2"}
+    assert [s.get("voice") for s in lines[1:]] == ["them-1", "them-2", "them-1"]
+    assert set(voices) == {"them-1", "them-2"}
     # One voice, and nothing says whose: the lines stay as they were.
     alone = {"turns": [[0.0, 90.0, 1]], "voices": {"1": {"embedding": [1.0, 0.0, 0.0]}}}
     segments = _only_mic_segments()

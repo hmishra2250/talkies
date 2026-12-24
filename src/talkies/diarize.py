@@ -1325,7 +1325,9 @@ def label_only_mic(
 
     ``result`` is ``separate`` on the microphone, ``you`` the user's voice when it is known,
     ``voices`` those already found in this meeting: a person heard on the call before it went
-    silent keeps their voice, and so does one in the room. Others become "room-2", "room-3"...
+    silent keeps their voice, and so does one in the room. Others become "them-2", "them-3"...: on
+    a call they are most likely on it, over the speakers, and nothing here says who sits beside
+    the user.
     With one voice and nothing to say whose it is, the lines stay as they are.
     """
 
@@ -1349,7 +1351,7 @@ def label_only_mic(
         user = ""
     names: dict[str, str | None] = {}
     new: dict[str, Any] = {}
-    taken = [int(key.rsplit("-", 1)[-1]) for key in voices if key.startswith("room-")]
+    taken = [int(key.rsplit("-", 1)[-1]) for key in voices if key.startswith("them-")]
     for key in heard:
         if key == user:
             names[key] = None
@@ -1365,8 +1367,8 @@ def label_only_mic(
         if not user and len(heard) < 2:
             return segments, {}
         taken.append(max(taken, default=0) + 1)
-        names[key] = f"room-{taken[-1]}"
-        new[f"room-{taken[-1]}"] = {
+        names[key] = f"them-{taken[-1]}"
+        new[f"them-{taken[-1]}"] = {
             "name": None,
             "seconds": (found.get(key) or {}).get("seconds"),
             "embedding": prints[key],

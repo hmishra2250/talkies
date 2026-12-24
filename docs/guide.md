@@ -1847,7 +1847,7 @@ every measurement are in [meetings.md](meetings.md).
   microphone hears meanwhile is written down all the same. Such lines say **Mic** at first, as they
   can be anybody's, until the voices in them are told apart: yours become "You" (Talkies knows your
   voice from kept dictation audio), a person heard on the call before keeps their voice, and others
-  are "Room 1", "Room 2". That happens after the meeting, and during it with **Labels the speakers
+  are "Them", or "Speaker 1", "Speaker 2" when there are several. That happens after the meeting, and during it with **Labels the speakers
   during the call** on.
 - **Cleanup.** Meeting lines keep verbal tics, backtracking, spoken commands, lists and snippets
   as said. "Um" and "uh" are dropped when that switch is on, and your dictionary's spellings

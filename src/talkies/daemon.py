@@ -6171,6 +6171,10 @@ class TalkiesService:
             if isinstance(result, Exception):
                 raise result
             heard = found.get(0)
+            if isinstance(heard, Exception) and any(
+                s.get("heard") == "mic" and s.get("voice") for s in lines
+            ):
+                raise heard  # who spoke while the call was silent is known, and stays so
             if isinstance(heard, Exception):  # the call's voices still count
                 LOG.warning("Voices in the room for %s: %s", transcript_id, heard)
             else:
@@ -6234,10 +6238,12 @@ class TalkiesService:
         segments, voices = diarize.label(heard, result)
         kept_room: dict[str, Any] = {}
         if room is not None:
-            segments, room_voices = diarize.label_room(segments, room, you, voices)
-            voices.update(room_voices)
+            # First those heard while the call was silent: the same person is one of them, not
+            # somebody in the room, where the microphone heard them beside the call.
             segments, mic_voices = diarize.label_only_mic(segments, room, you, voices)
             voices.update(mic_voices)
+            segments, room_voices = diarize.label_room(segments, room, you, voices)
+            voices.update(room_voices)
         else:
             # No pass on the microphone this time (it failed, or the user's voice is unknown):
             # its lines keep the room voices found before, and so do their names.

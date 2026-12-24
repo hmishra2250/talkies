@@ -364,20 +364,20 @@ def test_lines_from_the_microphone_alone_are_told_apart_live(tmp_path: Path) -> 
     labelled, voices = speakers.label(lines)
     assert [(s["speaker"], s.get("voice")) for s in labelled] == [
         ("them", "them-1"),
-        ("you", "room-1"),
-        ("you", "room-2"),
+        ("them", "them-2"),
+        ("them", "them-3"),
         ("them", "them-1"),  # heard on the call before: the same person
     ]
-    assert set(voices) == {"them-1", "room-1", "room-2"}
-    assert speakers.name("room-2", "Priya")
+    assert set(voices) == {"them-1", "them-2", "them-3"}
+    assert speakers.name("them-3", "Priya")
     # The user's voice is known, and enough of it was heard by now.
     speakers.you, speakers.prints = [1.0, 0.0], {2: [0.9, 0.436], 3: [0.0, 1.0]}
     labelled, voices = speakers.label(lines)
     assert [(s["speaker"], s.get("voice")) for s in labelled[1:3]] == [
         ("you", None),
-        ("you", "room-2"),
+        ("them", "them-3"),
     ]
-    assert voices["room-2"]["name"] == "Priya" and "room-1" not in voices
+    assert voices["them-3"]["name"] == "Priya" and "them-2" not in voices
 
 
 def test_one_voice_on_the_microphone_alone_stays_mic(tmp_path: Path) -> None:

@@ -416,15 +416,16 @@ def live_lines(speakers: LiveSpeakers, *columns: int) -> list[str | None]:
 
 def test_a_name_typed_live_never_passes_to_somebody_else(tmp_path) -> None:
     speakers = LiveSpeakers(tmp_path / "call.wav")
-    assert live_lines(speakers, 1, 2) == ["room-1", "room-2"]
-    assert speakers.name("room-2", "Me")
+    assert live_lines(speakers, 1, 2) == ["them-1", "them-2"]
+    assert speakers.name("them-2", "Me")
     speakers.you, speakers.prints = USER, {2: USER}  # heard enough of: it is the user
-    assert live_lines(speakers, 1, 2, 3) == ["room-1", None, "room-3"]
-    # The call is heard again, and room-1 with it: the name typed goes along.
-    assert speakers.name("room-1", "Priya")
-    speakers._order[1] = "them-1"
-    assert live_lines(speakers, 1, 2, 3) == ["them-1", None, "room-3"]
-    assert speakers.names["them-1"] == "Priya"
+    assert live_lines(speakers, 1, 2, 3) == ["them-1", None, "them-3"]
+    assert speakers.name("them-3", "Priya")
+    # The call is heard again, and Priya on it: the same voice, with its name.
+    speakers._probs = [np.zeros((1000, 8), np.float32)]
+    speakers._probs[0][:, 2], speakers._frames, speakers.steps = 0.9, 1000, 1
+    lines, voices = speakers.label([line(1, 9, "them")])
+    assert lines[0]["voice"] == "them-3" and voices["them-3"]["name"] == "Priya"
 
 
 def test_a_name_typed_for_the_microphones_voice_is_kept_when_it_is_a_caller() -> None:
@@ -484,3 +485,25 @@ def test_a_silent_call_joined_to_the_part_before_keeps_who_spoke() -> None:
     # Told apart again, or transcribed again, they can still be told from the call's own lines.
     again = diarize.as_heard(whole["segments"])
     assert [each["speaker"] for each in again] == ["them", "mic", "mic", "mic", "mic"]
+
+
+def test_voices_known_from_a_silent_call_survive_a_microphone_that_fails(
+    tmp_path, monkeypatch
+) -> None:
+    service = Desk(tmp_path, monkeypatch).service
+    kept = [line(0, 8, "them", voice="them-1"), line(20, 28, "them", voice="them-2", heard="mic")]
+    voices = {"them-1": {"name": "Priya", "embedding": PRIYA}, "them-2": {"name": "Ana"}}
+    item = service.store.save(
+        mode="meeting",
+        text="x",
+        audio_path=None,
+        note_path=None,
+        metadata={"segments": kept, "voices": voices},
+    )
+    monkeypatch.setattr(service, "_your_voice", lambda: USER)
+    found = {1: {"turns": [[0, 8, 1]], "voices": {}}, 0: RuntimeError("no memory")}
+    monkeypatch.setattr("talkies.diarize.run_channels", lambda *_a, **_k: found)
+    assert not service._separate_voices(item, tmp_path / "call.wav")["ok"]
+    saved = json.loads(service.store.get(item)["metadata_json"])
+    assert (saved["segments"], saved["voices"]) == (kept, voices)
+    assert saved["voices_status"] == "failed"
