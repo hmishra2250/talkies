@@ -2010,7 +2010,7 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
             alert = NSAlert.alloc().init()
             alert.setMessageText_("Quit Talkies now?")
             alert.setInformativeText_("\n\n".join(cut))
-            # The first button is the one Return presses; Esc presses the one named Cancel.
+            # Esc presses Cancel, and no key presses Quit Anyway: that takes a click.
             alert.addButtonWithTitle_("Cancel")
             alert.addButtonWithTitle_("Quit Anyway")
             return show_alert(alert) == 1001  # NSAlertSecondButtonReturn

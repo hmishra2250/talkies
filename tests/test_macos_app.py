@@ -1278,3 +1278,72 @@ def test_talkies_opened_while_it_quits_waits_for_its_turn(tmp_path) -> None:
     assert lock is not None
     assert macos_app.QUITTING not in path.read_text()  # the new one's own
     lock.close()
+
+
+# --- the controller, without its app --------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def controller_class():
+    """The app's own class, defined once: AppKit takes a class's name once in a process."""
+
+    if not ON_MAC:
+        pytest.skip("needs AppKit")
+    objc = pytest.importorskip("objc")
+    pytest.importorskip("WebKit")
+    macos_app._define_ui()
+    return objc.lookUpClass("TalkiesAppController")
+
+
+@pytest.fixture
+def controller(controller_class, monkeypatch):
+    from AppKit import NSMenu
+
+    monkeypatch.setattr(macos_app, "microphone_status", lambda: "granted")
+    shown = _meeting()
+    supervisor = SimpleNamespace(alive=True, tick=lambda daemon_reachable: None, stop=lambda: None)
+    core = macos_app.AppCore(supervisor, request=lambda payload, **_how: dict(shown))
+    made = controller_class.alloc().initWithCore_showWindow_(core, False)
+    made.now = shown  # what the service says when asked
+    button = SimpleNamespace(setImage_=lambda _image: None, setToolTip_=lambda _text: None)
+    made.statusItem = SimpleNamespace(button=lambda: button)
+    made.menu = NSMenu.alloc().init()
+    return made
+
+
+def _shown(menu) -> list[str]:
+    return [str(menu.itemAtIndex_(index).title()) for index in range(menu.numberOfItems())]
+
+
+def test_the_menu_opens_on_now_and_changes_while_it_is_open(controller) -> None:
+    controller.menuNeedsUpdate_(controller.menu)  # nothing has been polled yet
+    assert "Stop and Save" in _shown(controller.menu)
+    stop = controller.menu.itemWithTitle_("Stop and Save")
+    controller.now.clear()
+    controller.now.update({"ok": True, "state": "idle"})
+    controller.core.poll_once()
+    controller.tick_(None)
+    assert "Stop and Save" not in _shown(controller.menu)
+    assert "Start Dictation" in _shown(controller.menu)
+    asked: list[dict] = []
+    controller.core.dispatch = asked.append
+    controller.primary_(stop)  # clicked all the same
+    assert asked == [{"command": "stop", "recording": "A"}]
+
+
+def test_the_microphones_permission_is_seen_with_the_menu_closed(controller, monkeypatch) -> None:
+    controller.now.update({"state": "idle", "permissions": {"accessibility": True}})
+    controller.core.poll_once()
+    controller.tick_(None)
+    assert controller.core.state().title == "Talkies is ready"
+    monkeypatch.setattr(macos_app, "microphone_status", lambda: "denied")
+    controller.mic_at -= macos_app.MICROPHONE_SECONDS
+    controller.tick_(None)
+    assert controller.core.state().needs_permission
+
+
+def test_an_app_that_quits_says_so_beside_its_lock(controller) -> None:
+    lock = macos_app.acquire_single_instance()
+    controller.applicationWillTerminate_(None)
+    assert macos_app.QUITTING in macos_app.app_lock_path().read_text().split()
+    lock.close()
