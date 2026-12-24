@@ -23,6 +23,7 @@ from . import joining, meetings, notefile
 from .call_log import CallLog
 from .pauses import is_paused
 from .platform import settings_page
+from .store import _wav_seconds
 
 if TYPE_CHECKING:
     from .daemon import TalkiesService
@@ -306,12 +307,24 @@ class CallWatch:
 
     # ---- one call, one meeting ---------------------------------------------------------------
 
+    def on_during(self, active: Any, call: Any) -> None:
+        """A call is on while ``active`` records a meeting. What follows the recording is told, for
+        its side may be silent from the start. Not of a browser that only may be in a call."""
+
+        if active is None or active.mode != "meeting" or call.guess:
+            return
+        at = _wav_seconds(active.path) or 0.0
+        for following in (active.live, active.speakers):
+            if following is not None:
+                following.call_began(at)
+
     def began(self, active: Any, call: Any) -> None:
         """A meeting recording begins during ``call``. Whether that is the last call, back again,
         is asked once this one is saved (facts): the last one may still be being transcribed."""
 
         if call is not None:
             active.call["began"] = {"app": call.app, "room": joining.room_of(call)}
+            self.on_during(active, call)
             if self._was_private(active, call):
                 active.private = True
 

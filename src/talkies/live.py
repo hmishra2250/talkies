@@ -62,6 +62,7 @@ SILENCE_RMS = 0.004  # a chunk quieter than this throughout is skipped without t
 SILENCE_WINDOW_SECONDS = 0.25  # judged over windows this short, on each channel by itself
 SPEAKER_RATIO = 1.6  # one side must be this much louder to name the speaker
 REMOTE_ZERO_SECONDS = 12.0  # report a sustained digital-zero call track after it carried audio
+UNHEARD_CALL_WORDS = 40  # and one that never did, once this much was said into the microphone
 # Parakeet now and then leaves a whole sentence out of a chunk: its greedy decoding skips ahead
 # several seconds, and which sentence depends on where the chunk starts. So in a meeting, where
 # the voice detector hears speech that no word covers, that stretch is transcribed again by
@@ -672,7 +673,8 @@ class LiveTranscript:
         self._preview_runs = 0
         self._preview_failures = 0
         self._preview_visible_until = float("-inf")
-        self._remote_seen = False
+        self._remote_seen = False  # its silence counts: it has been heard, or a call is on
+        self._remote_heard = False
         self._remote_zero_from: float | None = None
         self._remote_gaps: list[list[float]] = []
         self._remote_gap_open = False
@@ -750,18 +752,33 @@ class LiveTranscript:
                     self._remote_gap_open = False
                     remote = samples[left:right, 1]
                     if float((remote**2).mean()) ** 0.5 >= SILENCE_RMS:
-                        self._remote_seen = True
+                        self._remote_seen = self._remote_heard = True
             mic = samples[-self.rate :, 0]
             # Once said, it stands until the call is heard again: not for each pause in the talk.
             self._remote_silent = self._remote_gap_open and (
-                self._remote_silent
-                or float(((mic - mic.mean()) ** 2).mean()) ** 0.5 >= SILENCE_RMS
+                self._remote_silent or float(((mic - mic.mean()) ** 2).mean()) ** 0.5 >= SILENCE_RMS
             )
 
-    def remote_silent(self) -> bool:
-        """Whether the mic is active after a previously active remote track became zero."""
+    def call_began(self, at: float) -> None:
+        """A call is on, from ``at`` seconds into the recording: its side counts as silent from
+        there though nothing was heard on it yet (the call app's own volume at 0). Without a call,
+        a meeting in a room, silence there says nothing and the microphone stays the user's."""
+
         with self._lock:
-            return self._remote_silent
+            if not self._remote_seen:
+                self._remote_seen = True
+                if self._remote_zero_from is not None:
+                    self._remote_zero_from = max(self._remote_zero_from, at)
+
+    def remote_silent(self) -> bool:
+        """Whether the mic is active while the remote track, active before, is zero. In a call never
+        heard at all only once people talk: before the others join, it is silent for good reason."""
+        with self._lock:
+            return self._remote_silent and (
+                self._remote_heard
+                or sum(len(s.text.split()) for s in self._segments if s.speaker == "mic")
+                >= UNHEARD_CALL_WORDS
+            )
 
     def remote_silent_seconds(self) -> float:
         """How long the call's side has been silent now, once it had been heard; else 0."""

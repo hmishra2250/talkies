@@ -3,11 +3,22 @@ are put in the user's mouth. Made-up calls, lines and sound only."""
 
 from __future__ import annotations
 
+import io
+import wave
+from types import SimpleNamespace
+
+import numpy as np
 import pytest
 from test_callwatch import Desk
 
+from talkies import live_speakers
 from talkies.call_signs import CallSigns, View
+from talkies.daemon import _carry_voices
+from talkies.live import LiveTranscript
+from talkies.live_speakers import LiveSpeakers, Recording
 from talkies.meetings import MeetingWatcher, MicUser
+
+RATE = 16000
 
 ZOOM = MicUser(1, "us.zoom.xos")
 MUTED = MicUser(1, "us.zoom.xos", muted=True)  # how a Mac shows Zoom without the microphone
@@ -68,3 +79,207 @@ def test_a_silent_call_whose_app_quits_is_over_at_once(tmp_path, monkeypatch) ->
     desk.view = View(alive=False)
     desk.run(3)
     assert desk.service.active is None and len(desk.meetings()) == 1
+
+
+# ---- a call silent from its start ------------------------------------------------------------
+
+
+def sound(*parts: tuple[float, bool, bool]) -> np.ndarray:
+    """(seconds, whether the microphone hears speech, whether the call does) as stereo frames.
+    A silent microphone still hears the room; a silent call is exact zeros."""
+
+    rng = np.random.default_rng(1)
+    frames = []
+    for seconds, mic, call in parts:
+        count = int(seconds * RATE)
+        left = rng.normal(0, 0.1 if mic else 0.0003, count)
+        right = rng.normal(0, 0.1, count) if call else np.zeros(count)
+        frames.append(np.stack([left, right], axis=1))
+    return (np.clip(np.concatenate(frames), -1, 1) * 32767).astype("<i2")
+
+
+def write(path, frames: np.ndarray) -> None:
+    with wave.open(str(path), "wb") as out:
+        out.setnchannels(2)
+        out.setsampwidth(2)
+        out.setframerate(RATE)
+        out.writeframes(frames.tobytes())
+
+
+def words(mono) -> list[tuple]:
+    """Two words for each second with speech in it."""
+
+    seconds = [mono[at : at + RATE] for at in range(0, len(mono) - RATE + 1, RATE)]
+    loud = [at for at, one in enumerate(seconds) if float((one**2).mean()) ** 0.5 > 0.01]
+    return [(float(at), at + 1.0, "two words", [float(at), at + 0.5]) for at in loud]
+
+
+def follow(path) -> LiveTranscript:
+    return LiveTranscript(path, words, read_seconds=2.0)
+
+
+def finished(live: LiveTranscript) -> list:
+    while live.unread():
+        live.step()
+    return live.finish()
+
+
+def test_a_call_silent_from_its_start_is_not_the_user_talking(tmp_path) -> None:
+    write(tmp_path / "call.wav", sound((60, True, False)))
+    live = follow(tmp_path / "call.wav")
+    live.call_began(0.0)
+    lines = finished(live)
+    assert {line.speaker for line in lines if line.start < 11} == {"you"}
+    assert {line.speaker for line in lines if line.start >= 12} == {"mic"}
+    assert live.remote_silent() and live.remote_silent_seconds() == pytest.approx(60)
+
+
+def test_a_meeting_in_a_room_stays_the_users(tmp_path) -> None:
+    write(tmp_path / "room.wav", sound((60, True, False)))
+    live = follow(tmp_path / "room.wav")
+    assert {line.speaker for line in finished(live)} == {"you"}
+    assert not live.remote_silent() and live.remote_silent_seconds() == 0
+
+
+def test_a_call_that_begins_later_says_nothing_of_the_time_before_it(tmp_path) -> None:
+    write(tmp_path / "late.wav", sound((60, True, False)))
+    live = follow(tmp_path / "late.wav")
+    live.step()  # two seconds in, the silence has begun
+    live.call_began(30.0)
+    lines = finished(live)
+    assert {line.speaker for line in lines if line.start < 41} == {"you"}
+    assert {line.speaker for line in lines if line.start >= 42} == {"mic"}
+
+
+def test_waiting_alone_for_the_others_is_no_warning(tmp_path) -> None:
+    write(tmp_path / "early.wav", sound((30, False, False), (10, True, False), (5, False, False)))
+    live = follow(tmp_path / "early.wav")
+    live.call_began(0.0)
+    finished(live)
+    assert not live.remote_silent()  # the user said a few words to somebody at home
+
+
+@pytest.mark.parametrize("known", [None, 0.0, 9.0])
+def test_the_voices_are_listened_for_where_the_lines_say_mic(tmp_path, known) -> None:
+    """Both processes follow the same recording, across a pause (a second of silence)."""
+
+    path = tmp_path / "both.wav"
+    heard = (5, False, True) if known is None else (5, True, False)
+    write(path, sound(heard, (8, True, False), (1, False, False), (20, True, False), (3, 1, 1)))
+    live, recording = follow(path), Recording(path, 1)
+    if known is not None:
+        live.call_began(known)
+        recording.call_began(known)
+    live.end_part(13.0)
+    lines = finished(live)
+    recording.new()
+    gaps = [[round(at * RATE) for at in gap] for gap in live._remote_gaps]
+    assert recording._swapped == gaps and len(gaps) == 1
+    begin = gaps[0][0] / RATE
+    assert {ln.speaker for ln in lines if begin <= ln.start < 34} == {"mic"}
+    assert {ln.speaker for ln in lines if 5 <= ln.start < begin} == {"you"}
+    assert np.abs(recording[gaps[0][0] : gaps[0][1]]).max() > 0.1  # the microphone's
+
+
+def test_the_process_is_told_of_the_call(monkeypatch, tmp_path) -> None:
+    written = io.StringIO()
+    speakers = LiveSpeakers(tmp_path / "call.wav")
+    speakers.call_began(0.0)  # not started: nothing to tell
+    speakers._child = SimpleNamespace(stdin=written)
+    speakers.call_began(0.0)
+    speakers.call_began(12.5)
+    told = []
+
+    def listen(_path, _channel, _say, stopped, *, calls, **_more) -> None:
+        assert stopped.wait(5)  # its input has ended
+        told.extend(calls)
+
+    monkeypatch.setattr(live_speakers, "listen", listen)
+    monkeypatch.setattr("sys.stdin", io.StringIO(written.getvalue()))
+    assert live_speakers.main([str(tmp_path / "call.wav")]) == 0
+    assert told == [0.0, 12.5]
+    written.close()
+    speakers.call_began(1.0)  # its process has ended: no error
+
+
+class Following:
+    def __init__(self) -> None:
+        self.calls: list[float] = []
+
+    def call_began(self, at: float) -> None:
+        self.calls.append(at)
+
+    def __getattr__(self, name):
+        raise AttributeError(name)
+
+
+def test_what_follows_a_recording_hears_of_its_call(tmp_path, monkeypatch) -> None:
+    desk = Desk(tmp_path, monkeypatch)
+    following = Following()
+    began = desk.calls.began
+
+    def with_live(active, call) -> None:
+        active.live = following
+        began(active, call)
+        active.live = None
+
+    monkeypatch.setattr(desk.calls, "began", with_live)
+    desk.call(ZOOM)
+    assert desk.ask("record_meeting")["ok"]
+    assert len(following.calls) == 1
+
+
+def test_a_call_that_begins_during_the_recording_is_told_too(tmp_path, monkeypatch) -> None:
+    desk = Desk(tmp_path, monkeypatch, "auto")
+    assert desk.ask("record_meeting")["ok"]
+    active, following = desk.service.active, Following()
+    desk.calls.on_during(
+        SimpleNamespace(mode="note", path=active.path, live=following), SimpleNamespace(guess=False)
+    )
+    desk.calls.on_during(
+        SimpleNamespace(mode="meeting", path=active.path, live=following),
+        SimpleNamespace(guess=True),
+    )
+    assert following.calls == []  # a voice note, and a browser that only may be in a call
+    seen = []
+    monkeypatch.setattr(desk.calls, "on_during", lambda one, call: seen.append((one, call.app)))
+    desk.call(ZOOM)
+    assert seen == [(active, "Zoom")]
+
+
+# ---- transcribed again -------------------------------------------------------------------------
+
+
+def line(start: float, end: float, speaker: str, **more) -> dict:
+    return {"start": start, "end": end, "text": "said", "speaker": speaker, **more}
+
+
+@pytest.mark.parametrize("now", ["mic", "you"])
+def test_transcribed_again_the_microphones_lines_keep_who_said_them(now) -> None:
+    """``now``: as the new transcript has them, "you" where it can't know that a call was on."""
+
+    before = [
+        line(0, 8, "them", voice="them-1"),
+        line(20, 28, "you", voice="room-1", heard="mic"),
+        line(30, 38, "you", heard="mic"),  # the user
+        line(40, 48, "them", voice="them-1", heard="mic"),
+        line(50, 58, "mic"),
+    ]
+    again = [line(0, 8, "them"), *(line(at, at + 8, now) for at in (20, 30, 40, 50))]
+    assert _carry_voices(again, before) == before
+
+
+def test_a_line_over_two_people_on_the_microphone_is_nobodys() -> None:
+    before = [line(0, 4, "you", heard="mic"), line(4, 8, "you", voice="room-1", heard="mic")]
+    assert _carry_voices([line(0, 8, "you")], before) == [line(0, 8, "mic")]
+    # The user's own lines, heard while the call was too, are nobody else's.
+    assert _carry_voices([line(0, 8, "you")], [line(0, 8, "you")]) == [line(0, 8, "you")]
+
+
+def test_voices_are_told_apart_where_only_the_microphone_heard_them(tmp_path, monkeypatch) -> None:
+    service = Desk(tmp_path, monkeypatch).service
+    monkeypatch.setattr("talkies.diarize.available", lambda **_how: True)
+    monkeypatch.setattr(service, "_your_voice_known", lambda: False)
+    assert service._can_separate_voices([line(0, 8, "you"), line(20, 28, "mic")])
+    assert service._can_separate_voices([line(20, 28, "you", voice="room-1", heard="mic")])
+    assert not service._can_separate_voices([line(0, 8, "you")])
