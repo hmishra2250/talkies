@@ -336,7 +336,8 @@ function restartButton(primary) {
 async function restartTalkies() {
   S.restarting = true;
   if (S.page === "help") updateHelp();
-  else updateSetup();
+  else if (region("setup")) updateSetup();
+  renderBanner();
   try {
     await sendJson("/api/setup/restart", "POST", {});
     // The service ends and the app starts another, which refuses this page's key: the window then
@@ -364,6 +365,7 @@ async function restartTalkies() {
   S.restarting = false;
   if (region("setup")) updateSetup();
   if (S.page === "help") updateHelp();
+  renderBanner();
 }
 
 /* ---------- microphone ---------- */

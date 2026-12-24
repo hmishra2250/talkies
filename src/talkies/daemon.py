@@ -1890,7 +1890,13 @@ class TalkiesService:
             # Whether there is a newer Talkies, once asked (update_flow.py), for the menu.
             "update": self.updates.summary(),
             **({"permissions": self._permissions()} if IS_MACOS else {}),
-            **({"starting_again": True} if self.starting_again else {}),
+            # A restart for a permission macOS tells only a new process: about to come by itself, or
+            # left to the user (window_home.start_again).
+            **(
+                {"starting_again" if self.starting_again else "needs_restart": True}
+                if self.first_run.recovery.allowed_since
+                else {}
+            ),
             # Screen reading when an app shows no text (macOS): whether Talkies may record the
             # screen, asked only once it is turned on.
             **(

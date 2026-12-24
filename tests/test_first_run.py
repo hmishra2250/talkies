@@ -345,7 +345,7 @@ def late(tmp_path, monkeypatch):
     recovery = instance.first_run.recovery = first_run.TalkKeyRecovery(tuple, lambda: False)
 
     def round_(seconds: float) -> None:
-        recovery._checked -= seconds
+        instance.first_run.recovery._checked -= seconds
         if instance.starting_again:
             instance.starting_again -= seconds
         server._listen_again()
@@ -386,6 +386,28 @@ def test_that_restart_is_not_promised_where_nothing_starts_talkies_again(late) -
     late.go(6)
     assert late.server.running and not late.service.starting_again
     assert late.service.first_run.status()["talk_key"]["needs_restart"] is True
+    health = late.service.handle({"command": "status"})  # the window has a button for it
+    assert health["needs_restart"] is True and "starting_again" not in health
+
+
+def test_it_does_not_go_on_starting_again_for_ever(late, monkeypatch) -> None:
+    """Were macOS to tell the new process no all the same."""
+
+    clock = SimpleNamespace(time=lambda: 1000.0, monotonic=time.monotonic)
+    monkeypatch.setattr(window_home, "time", clock)
+
+    def ended() -> bool:
+        late.service.first_run.recovery = first_run.TalkKeyRecovery(tuple, lambda: True)
+        late.service.starting_again, late.service.restart_requested = 0.0, False
+        late.service._held_until, late.server.running = 0.0, True
+        late.go(4)
+        late.go(6)
+        return not late.server.running
+
+    assert [ended() for _ in range(5)] == [True, True, True, False, False]
+    assert late.service.handle({"command": "status"})["needs_restart"] is True
+    clock.time = lambda: 1601.0
+    assert ended()
 
 
 def test_a_listener_that_mends_itself_is_left_to_it() -> None:

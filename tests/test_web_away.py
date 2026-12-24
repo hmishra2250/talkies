@@ -119,6 +119,33 @@ return { recording, over, held: await look() };
     assert waits in result["held"]["says"]  # something else keeps it
 
 
+def test_where_it_does_not_restart_by_itself_there_is_a_button(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        WINDOW
+        + """
+permissions.accessibility = false;
+service.needs_restart = true;
+const asks = await look();
+let pressed = "";
+H.routes["/api/setup/restart"] = () => {
+  pressed = nodes.banner.innerHTML;
+  return { ok: false, error: "Run it in a terminal" };
+};
+const button = { dataset: { action: "setup-restart" } };
+onClick({ target: { closest: (sel) => (sel === "[data-action]" ? button : null) } });
+await H.advance(0);
+await H.settle();
+return { asks, pressed, after: nodes.banner.innerHTML };
+""",
+    )
+    says = result["asks"]["says"]
+    assert "Accessibility is on, but Talkies has to start again to use it." in says
+    assert "Restart Talkies" in says and "off and on" not in says  # that wouldn't help
+    assert "Restarting…" in result["pressed"] and "disabled" in result["pressed"]
+    assert "Restart Talkies" in result["after"]
+
+
 @pytest.mark.parametrize(
     ("missing", "names", "pane"),
     [
