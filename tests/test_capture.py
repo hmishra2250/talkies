@@ -175,6 +175,31 @@ def test_sound_avfoundation_lost_is_silence_where_it_was(monkeypatch) -> None:
     assert len(heard(source(False))) == 7 * 1600  # PulseAudio's comes late, not never
 
 
+def test_a_long_gap_a_microphone_fills_itself_is_not_filled_twice(tmp_path) -> None:
+    """Stuck for 15 s the mixer goes on without it; DeviceSource then brings those 15 s as
+    silence, and all that follows would come 15 s late."""
+
+    def seconds(count: float, level: int) -> bytes:
+        return np.full(round(count * 1000), level, "<i2").tobytes()
+
+    path = tmp_path / "meeting.wav"
+    mixer = Mixer(WavWriter(path, sample_rate=1000, channels=2), 2)
+    for second in range(45):
+        if second < 10 or second > 25:
+            mixer.push(0, seconds(1, 7))
+        elif second == 25:  # its own silence in two parts, then sound
+            mixer.push(0, seconds(4, 0))
+            mixer.push(0, seconds(11, 0) + seconds(1, 7))
+        mixer.push(1, seconds(1, 5))
+    mixer.finish()
+    mixer.writer.close()
+    with wave.open(str(path)) as said:
+        frames = np.frombuffer(said.readframes(said.getnframes()), "<i2").reshape(-1, 2)
+    assert len(frames) == 45_000 and (frames[:, 1] == 5).all()
+    heard = np.flatnonzero(frames[:, 0])
+    assert len(heard) == 30_000 and heard[10_000] == 25_000
+
+
 # ---- the recorder, with fake devices -----------------------------------------------------------
 
 

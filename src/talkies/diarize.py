@@ -1315,6 +1315,30 @@ def from_microphone(segment: dict[str, Any], voice: str | None) -> dict[str, Any
     return line | {"speaker": "them" if voice.startswith("them-") else "you", "voice": voice}
 
 
+VOICE_SECONDS = 3.0  # a voice without a print, as it is short, counts from this much on
+
+
+def same_people(prints: dict[str, Any], voices: dict[str, Any]) -> dict[str, str]:
+    """Which of ``voices`` each print is, where it surely is one: the likest pairs first, so that
+    nobody takes a voice from the person it is."""
+
+    pairs = sorted(
+        (
+            (similarity(print_, value.get("embedding")), key, other)
+            for key, print_ in prints.items()
+            for other, value in voices.items()
+        ),
+        reverse=True,
+    )
+    found: dict[str, str] = {}
+    for score, key, other in pairs:
+        if score < RECOGNISE_SIMILARITY:
+            break
+        if key not in found and other not in found.values():
+            found[key] = other
+    return found
+
+
 def label_only_mic(
     segments: list[dict[str, Any]],
     result: dict[str, Any],
@@ -1327,8 +1351,8 @@ def label_only_mic(
     ``voices`` those already found in this meeting: a person heard on the call before it went
     silent keeps their voice, and so does one in the room. Others become "them-2", "them-3"...: on
     a call they are most likely on it, over the speakers, and nothing here says who sits beside
-    the user.
-    With one voice and nothing to say whose it is, the lines stay as they are.
+    the user. With one voice and nothing to say whose it is, the lines stay as they are, and so do
+    those of a voice too short to be anybody's (a cough).
     """
 
     found = result.get("voices") or {}
@@ -1343,36 +1367,41 @@ def label_only_mic(
         )
     ]
     # In the order they first speak, each once.
-    heard = dict.fromkeys(key for piece, key in placed if piece.get("speaker") == "mic" and key)
-    prints = {key: (found.get(key) or {}).get("embedding") for key in heard}
+    heard = [
+        key
+        for key in dict.fromkeys(key for piece, key in placed if piece.get("speaker") == "mic")
+        if (voice := found.get(key))
+        and (voice.get("embedding") or float(voice.get("seconds") or 0.0) >= VOICE_SECONDS)
+    ]
+    prints = {key: found[key].get("embedding") for key in heard}
     likeness = {key: similarity(print_, you) if you else 0.0 for key, print_ in prints.items()}
     user = max(likeness, key=likeness.__getitem__, default="")
-    if not user or likeness[user] < YOU_SIMILARITY:
+    known = same_people(prints, voices)
+    if likeness.get(user, 0.0) < YOU_SIMILARITY or (
+        # Somebody on the call who sounds a little like the user, who said nothing here.
+        user in known
+        and similarity(prints[user], voices[known[user]].get("embedding")) > likeness[user]
+    ):
         user = ""
-    names: dict[str, str | None] = {}
+    known = same_people({key: value for key, value in prints.items() if key != user}, voices)
+    names: dict[str, str | None] = {user: None} if user else {}
     new: dict[str, Any] = {}
     taken = [int(key.rsplit("-", 1)[-1]) for key in voices if key.startswith("them-")]
     for key in heard:
         if key == user:
-            names[key] = None
             continue
-        alike = [
-            (similarity(prints[key], value.get("embedding")), other)
-            for other, value in voices.items()
-            if other not in names.values()
-        ]
-        if alike and max(alike)[0] >= RECOGNISE_SIMILARITY:
-            names[key] = max(alike)[1]
-            continue
-        if not user and len(heard) < 2:
-            return segments, {}
-        taken.append(max(taken, default=0) + 1)
-        names[key] = f"them-{taken[-1]}"
-        new[f"them-{taken[-1]}"] = {
-            "name": None,
-            "seconds": (found.get(key) or {}).get("seconds"),
-            "embedding": prints[key],
-        }
+        if key in known:
+            names[key] = known[key]
+        elif user or len(heard) > 1:
+            taken.append(max(taken, default=0) + 1)
+            names[key] = f"them-{taken[-1]}"
+            new[f"them-{taken[-1]}"] = {
+                "name": None,
+                "seconds": found[key].get("seconds"),
+                "embedding": prints[key],
+            }
+    if not names:
+        return segments, {}
     out = []
     for piece, key in placed:
         if piece.get("speaker") != "mic":
@@ -1434,15 +1463,10 @@ def label_room(
         return unchanged, {}
     kept = [turn for turn in turns if str(turn[2]) in room | {user}]
     labelled = assign(unchanged, kept, side="you")
-    callers: dict[str, str] = {}
-    for key in sorted(room, key=lambda key: -heard[key]):
-        alike = [
-            (similarity(found[key].get("embedding"), value.get("embedding")), other)
-            for other, value in (voices or {}).items()
-            if other.startswith("them-") and other not in callers.values()
-        ]
-        if alike and max(alike)[0] >= RECOGNISE_SIMILARITY:
-            callers[key] = max(alike)[1]
+    callers = same_people(
+        {key: found[key].get("embedding") for key in room},
+        {key: value for key, value in (voices or {}).items() if key.startswith("them-")},
+    )
     order: dict[str, str] = {}
     for at, segment in enumerate(labelled):
         voice = segment.get("voice")

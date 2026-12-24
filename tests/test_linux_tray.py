@@ -742,6 +742,14 @@ def test_a_menu_about_to_show_asks_the_daemon_first() -> None:
     assert "Start Dictation" in labels(bus)
 
 
+def test_one_late_answer_takes_no_stop_from_the_menu() -> None:
+    tray, bus, daemon, *_ = make_tray(recording("meeting"))
+    before = labels(bus)
+    daemon.status = {"ok": False, "timeout": True}
+    tray.core.poll_once()
+    assert not tray.refresh() and labels(bus) == before
+
+
 # --- quitting -------------------------------------------------------------------------------------
 
 
@@ -789,3 +797,24 @@ def test_the_windows_names_are_the_ones_it_has() -> None:
     from talkies import gnome_window
 
     assert linux_tray.WINDOW_NAMES == (gnome_window.APP_ID, gnome_window.LIVE_PANEL_APP_ID)
+
+
+@pytest.mark.parametrize(("anyway", "ended"), [(True, [41, 42]), (False, [])])
+def test_a_window_that_stays_is_shown_and_ended_only_if_the_user_says_so(
+    monkeypatch, anyway, ended
+) -> None:
+    here = {"dev.talkies.Window": 41, "dev.talkies.LivePanel": 42}
+    done: list[object] = []
+    monkeypatch.setattr(linux_tray, "ask_to_quit", lambda _said, unasked: anyway)
+    quits = linux_tray.stay_open(
+        here.get, lambda: done.append("shown"), kill=lambda pid, _signal: done.append(pid)
+    )
+    assert quits is anyway and done == ["shown", *ended]
+
+
+def test_a_window_that_stays_is_never_ended_unasked(monkeypatch) -> None:
+    def run(*_command, **_how):
+        raise OSError("no python")
+
+    monkeypatch.setattr(linux_tray.subprocess, "run", run)
+    assert not linux_tray.stay_open({"dev.talkies.Window": 41}.get, lambda: None, kill=pytest.fail)

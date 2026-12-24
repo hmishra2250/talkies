@@ -1,3 +1,4 @@
+import io
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
@@ -818,3 +819,23 @@ def test_restart_puts_an_upgraded_package_in_place_once(linux_restart, capsys) -
     # Refused, or failed: it is still to be done.
     assert linux_restart("restart", busy="Talkies is busy", **upgraded) == (1, [])
     assert linux_restart("restart", status=1, **upgraded) == (1, ["restart"])
+
+
+@pytest.mark.parametrize("quitting", [True, False])
+def test_the_window_of_a_talkies_that_quits_is_opened_by_the_next(
+    monkeypatch, tmp_path, quitting
+) -> None:
+    done: list[object] = []
+    lock = io.StringIO()
+    monkeypatch.setattr("talkies.macos_app.app_running", lambda path=None: True)
+    monkeypatch.setattr(
+        "talkies.macos_app.wait_for_quitting", lambda path=None: lock if quitting else None
+    )
+    monkeypatch.setattr("talkies.macos_app.post_show_window", lambda: done.append("asked it"))
+    monkeypatch.setattr(cli, "_app_bundle", lambda: tmp_path)
+    monkeypatch.setattr(
+        cli, "_open_app", lambda bundle, show_window: (done.append((bundle, show_window)), 0)[1]
+    )
+    assert cli._show_app_window()
+    assert done == ([(tmp_path, True)] if quitting else ["asked it"])
+    assert lock.closed is quitting

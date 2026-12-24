@@ -6237,22 +6237,24 @@ class TalkiesService:
         heard = diarize.as_heard(before, side="them" if room is None else "")
         segments, voices = diarize.label(heard, result)
         kept_room: dict[str, Any] = {}
-        if room is not None:
-            # First those heard while the call was silent: the same person is one of them, not
-            # somebody in the room, where the microphone heard them beside the call.
-            segments, mic_voices = diarize.label_only_mic(segments, room, you, voices)
-            voices.update(mic_voices)
-            segments, room_voices = diarize.label_room(segments, room, you, voices)
-            voices.update(room_voices)
-        else:
-            # No pass on the microphone this time (it failed, or the user's voice is unknown):
-            # its lines keep the room voices found before, and so do their names.
+        if room is None or not you:
+            # People in the room can't be told apart this time (the microphone's pass failed, or
+            # the user's voice is unknown): the voices found before stay on their lines, and so
+            # do their names.
             used = {segment.get("voice") for segment in segments}
             kept_room = {
                 key: value
                 for key, value in previous.items()
                 if key.startswith("room-") and key in used
             }
+        if room is not None:
+            # First those heard while the call was silent: the same person is one of them, not
+            # somebody in the room, where the microphone heard them beside the call.
+            segments, mic_voices = diarize.label_only_mic(segments, room, you, voices | kept_room)
+            voices.update(mic_voices)
+            if you:
+                segments, room_voices = diarize.label_room(segments, room, you, voices)
+                voices.update(room_voices)
         # Names typed during the call go to the voices whose lines they were typed for.
         voices, carried = live_speakers.carry_live_names(segments, voices, before, previous)
         others = {

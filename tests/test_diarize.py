@@ -346,6 +346,45 @@ def test_a_person_heard_on_the_call_before_keeps_their_voice_on_the_microphone()
     }
 
 
+def _voices_on_the_microphone(*prints, seconds: float = 20.0) -> tuple[list[dict], dict]:
+    """Lines of 20 s, a voice each in this order, and what ``separate`` says of them."""
+
+    starts = [20.0 * at for at in range(len(prints))]
+    return (
+        [_segment(at, at + 19, "mic", text=str(n)) for n, at in enumerate(starts, 1)],
+        {
+            "turns": [[at, at + 19, n] for n, at in enumerate(starts, 1)],
+            "voices": {
+                str(n): {"seconds": seconds if print_ else 1.0, "embedding": print_}
+                for n, print_ in enumerate(prints, 1)
+            },
+        },
+    )
+
+
+def test_a_callers_voice_goes_to_whom_it_is_likest() -> None:
+    call = {"them-1": {"name": "Priya", "embedding": [1.0, 0.0, 0.0]}}
+    lines, found = _voices_on_the_microphone([0.72, 0.694, 0.0], [0.99, 0.0, 0.141])
+    lines, voices = diarize.label_only_mic(lines, found, None, call)
+    assert [s["voice"] for s in lines] == ["them-2", "them-1"] and list(voices) == ["them-2"]
+
+
+def test_a_caller_who_sounds_a_little_like_the_user_is_not_the_user() -> None:
+    call = {"them-1": {"name": "Priya", "embedding": [1.0, 0.0, 0.0]}}
+    lines, found = _voices_on_the_microphone([0.98, 0.199, 0.0])
+    lines, voices = diarize.label_only_mic(lines, found, [0.4, 0.9165, 0.0], call)
+    assert diarize.similarity([0.98, 0.199, 0.0], [0.4, 0.9165, 0.0]) > diarize.YOU_SIMILARITY
+    assert (lines[0]["speaker"], lines[0]["voice"]) == ("them", "them-1") and voices == {}
+
+
+def test_a_cough_makes_nobody_of_one_voice_two() -> None:
+    lines, found = _voices_on_the_microphone([1.0, 0.0, 0.0], None)
+    assert diarize.label_only_mic(lines, found, None, {}) == (lines, {})
+    said, voices = diarize.label_only_mic(lines, found, [1.0, 0.0, 0.0], {})
+    assert [(s["speaker"], s.get("voice")) for s in said] == [("you", None), ("mic", None)]
+    assert voices == {}
+
+
 def test_without_the_users_voice_nobody_on_the_microphone_is_called_you() -> None:
     lines, voices = diarize.label_only_mic(_only_mic_segments(), _mic(), None, {})
     assert [s.get("voice") for s in lines[1:]] == ["them-1", "them-2", "them-1"]

@@ -411,7 +411,8 @@ def live_lines(speakers: LiveSpeakers, *columns: int) -> list[str | None]:
     lines = [
         line(at * 10, at * 10 + 8, "mic", voice=f"mic-{one}") for at, one in enumerate(columns)
     ]
-    return [one.get("voice") for one in speakers._only_mic(lines)]
+    talk = dict.fromkeys(columns, 8.0)
+    return [one.get("voice") for one in speakers._only_mic(lines, talk)]
 
 
 def test_a_name_typed_live_never_passes_to_somebody_else(tmp_path) -> None:
@@ -507,3 +508,71 @@ def test_voices_known_from_a_silent_call_survive_a_microphone_that_fails(
     saved = json.loads(service.store.get(item)["metadata_json"])
     assert (saved["segments"], saved["voices"]) == (kept, voices)
     assert saved["voices_status"] == "failed"
+
+
+def test_a_name_typed_live_stays_with_most_of_that_person() -> None:
+    """Priya on the call, then as long on the microphone alone, where her voice is told from the
+    one on the call after the meeting: the name is on the first of the two."""
+
+    live = [
+        line(0, 40, "them", voice="them-1"),
+        line(60, 100, "them", voice="them-1", heard="mic"),
+    ]
+    after = [live[0], {**live[1], "voice": "them-2"}]
+    typed = {"them-1": {"name": "Priya", "live": True}}
+    found = {"them-1": {"name": None}, "them-2": {"name": None}}
+    voices, carried = live_speakers.carry_live_names(after, found, live, typed)
+    assert voices["them-1"]["name"] == "Priya" and carried == {"them-1"}
+
+
+def test_people_in_the_room_stay_when_the_users_voice_is_no_longer_known(
+    tmp_path, monkeypatch
+) -> None:
+    service = Desk(tmp_path, monkeypatch).service
+    kept = [
+        line(0, 8, "you"),
+        line(10, 18, "you", voice="room-1"),
+        line(20, 28, "them", voice="them-1"),
+        line(40, 48, "mic"),
+        line(50, 58, "mic"),
+    ]
+    voices = {
+        "them-1": {"name": "Priya", "embedding": PRIYA},
+        "room-1": {"name": "Ana", "embedding": ANA},
+    }
+    item = service.store.save(
+        mode="meeting",
+        text="x",
+        audio_path=None,
+        note_path=None,
+        metadata={"segments": kept, "voices": voices},
+    )
+    call = {"turns": [[20, 28, 1]], "voices": {"1": {"seconds": 8, "embedding": PRIYA}}}
+    room = {
+        "turns": [[0, 8, 1], [10, 18, 2], [40, 48, 2], [50, 58, 1]],
+        "voices": {
+            "1": {"seconds": 16, "embedding": USER},
+            "2": {"seconds": 16, "embedding": ANA},
+        },
+    }
+    assert service._label_voices(item, call, room, None, 0.0)["ok"]
+    saved = json.loads(service.store.get(item)["metadata_json"])
+    said = [speaker_label(each, saved["voices"]) for each in saved["segments"]]
+    assert said == ["You", "Ana", "Priya", "Ana", "Speaker 2"]
+
+
+def test_a_part_of_the_meeting_does_not_make_somebody_else_the_user(tmp_path) -> None:
+    speakers = LiveSpeakers(tmp_path / "call.wav")
+    alike = [0.0, 0.84, 0.54]  # a little like the user
+    speakers.you, speakers.prints = USER, {1: USER, 2: alike}
+    assert live_lines(speakers, 1, 2) == [None, "them-1"]
+    assert speakers.name("them-1", "Priya")
+    assert live_lines(speakers, 2) == ["them-1"]  # "the last five minutes"
+    assert speakers.names == {"them-1": "Priya"}
+
+
+def test_a_cough_makes_no_second_person_live(tmp_path) -> None:
+    speakers = LiveSpeakers(tmp_path / "call.wav")
+    lines = [line(0, 60, "mic", voice="mic-1"), line(61, 62, "mic", voice="mic-2")]
+    said = speakers._only_mic(lines, {1: 60.0, 2: 1.0})
+    assert [(one["speaker"], one.get("voice")) for one in said] == [("mic", None)] * 2

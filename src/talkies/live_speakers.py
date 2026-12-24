@@ -357,6 +357,7 @@ class LiveSpeakers:
         self._turns: tuple[int, list[diarize.Turn]] = (-1, [])
         self._order: dict[int, str] = {}  # Nemotron's column -> the voice shown for it
         self._mic_only: dict[int, str] = {}  # the same, of those not heard on the call itself
+        self._user: int | None = None  # the user's column, once it is clear
         self._numbers = 0  # given to voices: never one twice, for a name may be typed for it
         self.you: list[float] | None = None  # the user's voice, from their dictations
         self._labelled: dict[tuple[float, float, str], list[dict[str, Any]]] = {}
@@ -490,8 +491,9 @@ class LiveSpeakers:
                 if column not in self._order:
                     self._order[column] = self._mic_only.pop(column, "") or self._number()
                 segment["voice"] = self._order[column]
-            labelled = self._only_mic(labelled)
+            labelled = self._only_mic(labelled, talk)
             order = self._order | self._mic_only
+            order.pop(self._user, None)
         voices: dict[str, Any] = {}
         for column, key in order.items():
             voices[key] = {
@@ -511,9 +513,13 @@ class LiveSpeakers:
         self._numbers += 1
         return f"them-{self._numbers}"
 
-    def _only_mic(self, labelled: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    def _only_mic(
+        self, labelled: list[dict[str, Any]], talk: dict[int, float]
+    ) -> list[dict[str, Any]]:
         """The lines heard on the microphone alone given to who said them, as after the meeting
-        (``diarize.label_only_mic``). One voice alone, not known to be the user's, stays "Mic"."""
+        (``diarize.label_only_mic``). One voice alone, not known to be the user's, stays "Mic".
+        ``talk``: the seconds each column has spoken. ``labelled`` may be a part of the meeting:
+        who is the user is judged by everybody heard so far."""
 
         columns = [
             int(str(line["voice"]).rsplit("-", 1)[-1])
@@ -521,18 +527,26 @@ class LiveSpeakers:
             else None
             for line in labelled
         ]
-        heard = list(dict.fromkeys(column for column in columns if column is not None))
-        user = None
-        if self.you and heard:
-            alike = {c: diarize.similarity(self.prints.get(c), self.you) for c in heard}
-            best = max(alike, key=alike.__getitem__)
-            user = best if alike[best] >= diarize.YOU_SIMILARITY else None
+        heard = [
+            column
+            for column in dict.fromkeys(columns)
+            if column is not None
+            and (self.prints.get(column) or talk.get(column, 0.0) >= diarize.VOICE_SECONDS)
+        ]
+        # Somebody heard on the call itself is not the user, whatever they sound like.
+        likeness = {
+            column: diarize.similarity(print_, self.you)
+            for column, print_ in self.prints.items()
+            if self.you and column not in self._order
+        }
+        best = max(likeness, key=likeness.__getitem__, default=None)
+        user = best if best is not None and likeness[best] >= diarize.YOU_SIMILARITY else None
+        self._user = user
         for column in heard:
-            if column == user:
-                self._mic_only.pop(column, "")
-            elif column not in self._order | self._mic_only and (
-                len(heard) > 1 or user is not None
-            ):
+            # The user's number is kept, unseen: it may turn out to be somebody else's after all.
+            if column == user or column in self._order or column in self._mic_only:
+                continue
+            if len(heard) > 1 or user is not None:
                 self._mic_only[column] = self._number()
         out = []
         for line, column in zip(labelled, columns, strict=True):
@@ -684,54 +698,60 @@ def carry_live_names(
             until = max(until, end)
         return total
 
-    def spans(lines: list[dict[str, Any]]) -> dict[str, list[tuple[float, float]]]:
-        found: dict[str, list[tuple[float, float]]] = {}
+    def spans(lines: list[dict[str, Any]]) -> dict[tuple[Any, str], list[tuple[float, float]]]:
+        found: dict[tuple[Any, str], list[tuple[float, float]]] = {}
         for line in lines:
             if line.get("voice"):
-                found.setdefault(str(line["voice"]), []).append(
+                found.setdefault((_heard_on(line), str(line["voice"])), []).append(
                     (float(line["start"]), float(line["end"]))
                 )
         return found
 
+    # Each side by itself: on the call, and on the microphone while the call was silent. The same
+    # person can be two voices after the call, one on each, and is still most of one of them.
     old_seconds = {key: duration(value) for key, value in spans(live_segments or []).items()}
     new_seconds = {key: duration(value) for key, value in spans(segments).items()}
-    shared_spans: dict[tuple[str, str], list[tuple[float, float]]] = {}
+    shared_spans: dict[tuple[Any, str, str], list[tuple[float, float]]] = {}
     for old in live_segments or []:
         if not old.get("voice"):
             continue
         for new in segments:
-            # On the microphone alone, somebody live only in the room can be known as a caller now.
-            if not new.get("voice") or _heard_on(new) != _heard_on(old):
+            side = _heard_on(old)
+            if not new.get("voice") or _heard_on(new) != side:
                 continue
             start = max(float(new["start"]), float(old["start"]))
             end = min(float(new["end"]), float(old["end"]))
             if end > start:
-                pair = (str(old["voice"]), str(new["voice"]))
+                pair = (side, str(old["voice"]), str(new["voice"]))
                 shared_spans.setdefault(pair, []).append((start, end))
     overlap = {pair: duration(value) for pair, value in shared_spans.items()}
-    best: dict[str, tuple[float, str]] = {}
-    for (old, new), seconds in overlap.items():
+    best: list[tuple[bool, float, str, str]] = []
+    for (side, old, new), seconds in overlap.items():
         if old not in typed:
             continue
-        rival_new = max(
-            (value for (a, b), value in overlap.items() if a == old and b != new), default=0.0
-        )
-        rival_old = max(
-            (value for (a, b), value in overlap.items() if a != old and b == new), default=0.0
+        rival = max(
+            (
+                value
+                for (a, b, c), value in overlap.items()
+                if a == side and (b == old) != (c == new)
+            ),
+            default=0.0,
         )
         if (
             seconds >= NAME_OVERLAP_SECONDS
-            and seconds >= NAME_COVERAGE * old_seconds[old]
-            and seconds >= NAME_COVERAGE * new_seconds[new]
-            and seconds >= NAME_MARGIN * max(rival_new, rival_old)
+            and seconds >= NAME_COVERAGE * old_seconds[side, old]
+            and seconds >= NAME_COVERAGE * new_seconds[side, new]
+            and seconds >= NAME_MARGIN * rival
         ):
-            best[old] = (seconds, new)
+            best.append((side != "mic", seconds, old, new))
     carried: set[str] = set()
-    for old, (_seconds, new) in sorted(best.items(), key=lambda item: -item[1][0]):
-        if new not in out or out[new].get("name") or new in carried:
+    given: set[str] = set()
+    for _on_call, _seconds, old, new in sorted(best, reverse=True):  # what the call said first
+        if new not in out or out[new].get("name") or new in carried or old in given:
             continue
         out[new]["name"] = typed[old]
         carried.add(new)
+        given.add(old)
     return out, carried
 
 

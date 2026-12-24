@@ -53,7 +53,10 @@ def listed(talkies) -> list[dict]:
     return talkies.handle({"command": "home_todos"})["items"]
 
 
-def test_one_by_itself_is_added_ticked_given_a_day_and_taken_away_again(talkies) -> None:
+def test_one_by_itself_is_added_ticked_given_a_day_and_taken_away_again(
+    talkies, monkeypatch
+) -> None:
+    monkeypatch.setattr("talkies.due.NIGHT", 0)  # after midnight, "tomorrow" is left open
     item = added(talkies, "  Call the   bank by tomorrow ")
     assert (item["text"], item["whose"], item["meeting_id"], item["title"]) == (
         "Call the bank by tomorrow", "you", 0, "",

@@ -1240,7 +1240,8 @@ def test_an_open_nsmenu_is_updated_in_place() -> None:
         ([], None, "none", ["window", "leave"]),
         (["A meeting"], True, "quit", ["ask", "window", "leave"]),
         (["A meeting"], False, "quit", ["ask"]),  # Cancel: nothing has been closed
-        ([], None, "busy", ["window", "stay"]),  # it holds typing not saved
+        ([], False, "busy", ["window", "stay"]),  # it holds typing not saved
+        ([], True, "busy", ["window", "stay", "leave"]),  # or hangs: Quit Anyway
     ],
 )
 def test_a_quit_the_user_picks_asks_first(cut, anyway, window, did) -> None:
@@ -1253,7 +1254,7 @@ def test_a_quit_the_user_picks_asks_first(cut, anyway, window, did) -> None:
         cut_short=lambda: cut,
         ask=note("ask", anyway),
         close_window=note("window", window),
-        stay=note("stay"),
+        stay=note("stay", anyway),
         leave=note("leave"),
     )
     assert done == did and left is ("leave" in did)
@@ -1329,6 +1330,39 @@ def test_the_menu_opens_on_now_and_changes_while_it_is_open(controller) -> None:
     controller.core.dispatch = asked.append
     controller.primary_(stop)  # clicked all the same
     assert asked == [{"command": "stop", "recording": "A"}]
+
+
+def test_one_late_answer_takes_no_stop_from_the_open_menu(controller) -> None:
+    controller.menuNeedsUpdate_(controller.menu)
+    before = _shown(controller.menu)
+    controller.now.clear()
+    controller.now.update({"ok": False, "timeout": True})
+    controller.core.poll_once()
+    controller.tick_(None)
+    assert _shown(controller.menu) == before and "Stop and Save" in before
+    controller.core._good_at -= macos_app.LATE_SECONDS  # none for longer: it is busy
+    controller.tick_(None)
+    assert "Stop and Save" not in _shown(controller.menu)
+
+
+@pytest.mark.parametrize(
+    ("answer", "outcome"), [(True, "busy"), (False, "quit"), (None, "quit"), ("never", "busy")]
+)
+def test_the_apps_own_window_is_asked_about_typing_too(
+    controller, monkeypatch, answer, outcome
+) -> None:
+    from PyObjCTools import AppHelper
+
+    def evaluate(script, answered) -> None:
+        assert "hasUnsavedWork()" in script
+        if answer != "never":
+            answered(answer, None)
+
+    controller.webview = SimpleNamespace(evaluateJavaScript_completionHandler_=evaluate)
+    monkeypatch.setattr(AppHelper, "callAfter", lambda work, *given: work(*given))
+    monkeypatch.setattr(macos_app, "WINDOW_SECONDS", 0.05)
+    monkeypatch.setattr("talkies.macos_window.quit_running", lambda **_how: "quit")
+    assert controller.closeWindow() == outcome
 
 
 def test_the_microphones_permission_is_seen_with_the_menu_closed(controller, monkeypatch) -> None:

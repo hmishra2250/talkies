@@ -555,6 +555,8 @@ class TrayIcon:
         """Show the latest status: the icon, its tooltip and the menu. True when the menu's
         layout changed."""
 
+        if self.core.late:
+            return False
         state = self.core.state()
         status = self.core.last_good_status
         binding = status.get("hold_key")
@@ -839,19 +841,20 @@ sys.exit(answer[0])
 CANT_ASK = 3
 
 
-def ask_to_quit(cut: list[str]) -> bool:
-    """Whether to quit all the same, though it would cut short what ``cut`` says."""
+def ask_to_quit(cut: list[str], *, unasked: bool = True) -> bool:
+    """Whether to quit all the same, though it would cut short what ``cut`` says; ``unasked``
+    where nobody can be asked."""
 
     command = [sys.executable, "-I", "-c", ASK_TO_QUIT, "\n\n".join(cut)]
     try:
         done = subprocess.run(command, check=False, stdin=subprocess.DEVNULL, capture_output=True)
     except OSError as exc:
         LOG.warning("Couldn't ask before quitting: %s", exc)
-        return True
+        return unasked
     if b"Traceback" in done.stderr or done.returncode == CANT_ASK:
         # No GTK, or no screen for it. Not quitting would leave no way to quit from here at all.
         LOG.warning("Couldn't ask before quitting: %s", done.stderr.decode(errors="replace")[-500:])
-        return True
+        return unasked
     return done.returncode == 0
 
 
@@ -879,6 +882,26 @@ def close_windows(
                 return "busy"
             time.sleep(0.1)
     return found
+
+
+def stay_open(
+    owner: Callable[[str], int | None],
+    show: Callable[[], None],
+    *,
+    kill: Callable[[int, int], None] = os.kill,
+) -> bool:
+    """Show the window that didn't close, and say so. Whether to quit all the same: then it is
+    ended, whatever it holds."""
+
+    show()
+    said = "Its window didn’t close. It may have changes that aren’t saved: quitting loses them."
+    if not ask_to_quit([said], unasked=False):
+        return False
+    for name in WINDOW_NAMES:
+        if (pid := owner(name)) is not None:
+            with contextlib.suppress(ProcessLookupError):
+                kill(pid, signal.SIGKILL)
+    return True
 
 
 def bus_owner(connection: Any, variant: Callable) -> Callable[[str], int | None]:
@@ -979,11 +1002,12 @@ def main(argv: list[str] | None = None) -> int:
             if not asking.acquire(blocking=False):
                 return  # Quit picked again, with the question still up
             try:
+                owner = bus_owner(connection, GLib.Variant)
                 quit_by_user(
                     cut_short=core.cut_short,
                     ask=ask_to_quit,
-                    close_window=lambda: close_windows(bus_owner(connection, GLib.Variant)),
-                    stay=lambda: spawn(window_command(talkies)),  # in front, with its message
+                    close_window=lambda: close_windows(owner),
+                    stay=lambda: stay_open(owner, lambda: spawn(window_command(talkies))),
                     leave=leave,
                 )
             except Exception:

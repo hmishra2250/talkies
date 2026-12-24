@@ -1842,8 +1842,8 @@ every measurement are in [meetings.md](meetings.md).
   to say whose it is.
 - **No sound from the call.** Turning the Mac's volume down or muting it changes nothing: Talkies
   hears the call before that. The call app's own speaker volume is another matter: at zero, Zoom
-  hands over silence, to Talkies too. If the call's side has been wholly silent for 20 seconds while
-  something plays, Talkies connects to the sound anew; after 30 seconds it tells you once. What the
+  hands over silence, to Talkies too. If the call was heard and is then wholly silent for 20 seconds
+  while something plays, Talkies connects to the sound anew; after 30 seconds it tells you once. What the
   microphone hears meanwhile is written down all the same. Such lines say **Mic** at first, as they
   can be anybody's, until the voices in them are told apart: yours become "You" (Talkies knows your
   voice from kept dictation audio), a person heard on the call before keeps their voice, and others
@@ -2332,7 +2332,8 @@ service and closes the window. `talkies dashboard` opens the same window from a 
 **Quit Talkies** asks first when it would cut something short, such as a recording, words still
 being transcribed or a meeting's notes being written, and says what. The sound of a recording is
 kept either way: after the next start, **Try again** in History transcribes it. A window that holds
-changes you haven't saved doesn't close, and then Talkies stays open too and shows it to you. The
+changes you haven't saved doesn't close, and then Talkies stays open too and shows it to you, with
+**Quit Anyway** if you don't need them. The
 same goes for the Linux top bar, which asks with GTK (`gir1.2-gtk-4.0` or `gir1.2-gtk-3.0`); without
 it, Talkies quits without asking.
 

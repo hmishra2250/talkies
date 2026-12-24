@@ -120,7 +120,8 @@ class Mixer:
     and after either ends its side is silence while the other carries on (a microphone
     unplugged mid-call must not lose the rest of the call). So it is while one is stuck, open
     and delivering nothing: the other would be held in memory, and lost if Talkies ended. When it
-    delivers again it goes on from there. ``finish`` writes what either has left.
+    delivers again it goes on from there, and silence it brings for that time itself
+    (DeviceSource) is not written twice. ``finish`` writes what either has left.
     """
 
     def __init__(self, writer: WavWriter, inputs: int) -> None:
@@ -128,6 +129,7 @@ class Mixer:
         self._parts = [bytearray() for _ in range(inputs)]
         self._ended = [False] * inputs
         self._stuck = [False] * inputs
+        self._filled = [0] * inputs  # bytes of silence written for a side while it was stuck
         self._began: float | None = None  # when the file's first sample was captured
         self._frames = 0  # written so far
         self._lock = threading.Lock()
@@ -165,6 +167,12 @@ class Mixer:
 
     def push(self, index: int, pcm: bytes) -> None:
         with self._lock:
+            if pcm and self._filled[index] and not len(self._parts[index]) % 2:
+                silent = len(pcm) - len(pcm.lstrip(b"\0"))
+                known = min(silent - silent % 2, self._filled[index])
+                # Its next silence is of the same time, until it brings sound.
+                self._filled[index] = self._filled[index] - known if known == len(pcm) else 0
+                pcm = pcm[known:]
             self._parts[index] += pcm
             if pcm and self._stuck[index]:
                 self._stuck[index] = False
@@ -204,9 +212,11 @@ class Mixer:
         if size <= 0:
             return
         sides = []
-        for part in self._parts:
+        for index, part in enumerate(self._parts):
             side = np.zeros(size // 2, dtype="<i2")
             have = min(size, len(part) - len(part) % 2)
+            if self._stuck[index]:
+                self._filled[index] += size - have
             side[: have // 2] = np.frombuffer(bytes(part[:have]), dtype="<i2")
             del part[:have]
             sides.append(side)

@@ -51,6 +51,7 @@ CHECK_FOR_UPDATES = {"command": "update_check", "source": "menu"}
 POLL_SECONDS = 0.5
 STATUS_TIMEOUT_SECONDS = 1.5
 MENU_STATUS_SECONDS = 0.2  # what a menu about to open waits for a fresh status, at most
+LATE_SECONDS = 5.0  # without an answer this long, the service is busy with something, not late
 ERROR_SECONDS = 60.0  # how long the menu and the tooltip tell of a request that failed
 MICROPHONE_SECONDS = 5.0  # between two looks at the microphone's permission: each takes 10 ms
 QUITTING_SECONDS = 20.0  # what a Talkies opened while the last one quits waits for it, at most
@@ -698,6 +699,7 @@ class AppCore:
         self._status: dict[str, Any] = {}
         self._last_good: dict[str, Any] = {}
         self._asked = itertools.count(1)
+        self._good_at = float("-inf")  # when it last said how things are
         self._answered = 0  # the last question about the status whose answer was taken
         self._ending: dict[str, Any] = {}  # the Stop or Cancel in flight
         self.last_error: str | None = None
@@ -747,6 +749,16 @@ class AppCore:
             self._status = response
             if response.get("ok"):
                 self._last_good = response
+                self._good_at = self._clock()
+
+    @property
+    def late(self) -> bool:
+        """Whether the last answer didn't come in time, but one did a moment ago: that says nothing
+        of what goes on, and must not take Stop from a menu that is open."""
+
+        with self._lock:
+            just_now = self._clock() - self._good_at < LATE_SECONDS
+            return bool(self._status.get("timeout")) and just_now
 
     def look_now(self, limit: float = MENU_STATUS_SECONDS) -> None:
         """Ask how things are at this moment, for a menu about to open. It waits ``limit`` seconds
@@ -1335,21 +1347,21 @@ def quit_by_user(
     cut_short: Callable[[], list[str]],
     ask: Callable[[list[str]], bool],
     close_window: Callable[[], str],
-    stay: Callable[[], None],
+    stay: Callable[[], bool],
     leave: Callable[[], None],
 ) -> bool:
     """Quit Talkies as the user picked it, here and in the Linux top bar; whether it does.
 
     What it would cut short is asked about first, while nothing has been closed yet. Then the
     window, a program of its own, is asked to go; one that holds typing not saved doesn't, and
-    then Talkies stays too. An installer's quit, or a logout, never comes this way: nobody may be
-    there to answer."""
+    then Talkies stays too, unless the user, told so (``stay``), quits all the same: a window that
+    hangs must not keep Talkies open for good. An installer's quit, or a logout, never comes this
+    way: nobody may be there to answer."""
 
     cut = cut_short()
     if cut and not ask(cut):
         return False
-    if close_window() == "busy":
-        stay()
+    if close_window() == "busy" and not stay():
         return False
     leave()
     return True
@@ -1882,12 +1894,13 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
                 if time.monotonic() - self.mic_at >= MICROPHONE_SECONDS:
                     self.refreshMicrophone()  # allowed or refused with the menu closed
                 state = self.refreshIcon()
-                if self.drawn:
+                late = self.core.late
+                if self.drawn and not late:
                     # Open: its items go with what Talkies does, not only its first line.
                     items = self.menuItems()
                     update_menu(self.menu, self.drawn, items, self)
                     self.drawn, self.header_item = items, self.menu.itemAtIndex_(0)
-                if self.header_item is not None:
+                if self.header_item is not None and not late:
                     # The elapsed time keeps counting while the menu is open.
                     self.header_item.setAttributedTitle_(
                         header_title(
@@ -1994,7 +2007,7 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
                     quit_by_user(
                         cut_short=self.core.cut_short,
                         ask=lambda cut: on_main(lambda: self.askToQuit(cut)),
-                        close_window=lambda: macos_window.quit_running(timeout=WINDOW_SECONDS),
+                        close_window=self.closeWindow,
                         stay=lambda: on_main(self.stayOpen),
                         leave=lambda: AppHelper.callAfter(nsapp().terminate_, None),
                     )
@@ -2016,15 +2029,43 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
             return show_alert(alert) == 1001  # NSAlertSecondButtonReturn
 
         @objc.python_method
+        def closeWindow(self):
+            """Not on the main thread, which the page answers on. A page that doesn't answer may
+            hold typing too."""
+
+            if self.webview is not None:  # the window Talkies shows itself, without Swift's
+                unsaved: Future[bool] = Future()
+                ask = "typeof hasUnsavedWork === 'function' && hasUnsavedWork()"
+                AppHelper.callAfter(
+                    self.webview.evaluateJavaScript_completionHandler_,
+                    ask,
+                    lambda result, _error: unsaved.set_result(result is not None and bool(result)),
+                )
+                try:
+                    if unsaved.result(WINDOW_SECONDS):
+                        return "busy"
+                except TimeoutError:
+                    return "busy"
+            return macos_window.quit_running(timeout=WINDOW_SECONDS)
+
+        @objc.python_method
         def stayOpen(self):
+            """Say that the window didn't close, and show it. Whether to quit all the same."""
+
             alert = NSAlert.alloc().init()
-            alert.setMessageText_("Talkies is still open")
+            alert.setMessageText_("Talkies’ window didn’t close")
             alert.setInformativeText_(
-                "Its window has changes that aren’t saved. Save or discard them, then quit again."
+                "It may have changes that aren’t saved. Save or discard them, then quit again. "
+                "Quit Anyway loses them."
             )
+            alert.addButtonWithTitle_("OK")
+            alert.addButtonWithTitle_("Quit Anyway")
             self.showWindow()
-            show_alert(alert)
+            if show_alert(alert) == 1001:  # NSAlertSecondButtonReturn
+                macos_window.end_running()
+                return True
             self.showWindow()  # in front again, now that the message has gone
+            return False
 
         @objc.python_method
         def sendDrawn(self, sender):

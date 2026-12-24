@@ -1479,11 +1479,14 @@ def _wait_for_socket(*, present: bool, seconds: float = 5) -> bool:
 def _show_app_window() -> bool:
     """Show the Talkies window of the macOS app; False when there is no app to show it."""
 
-    from .macos_app import app_running, post_show_window
+    from .macos_app import app_running, post_show_window, wait_for_quitting
 
     if app_running():
-        post_show_window()
-        return True
+        # One on its way out shows nothing any more: once it has gone, the app is opened anew.
+        if (gone := wait_for_quitting()) is None:
+            post_show_window()
+            return True
+        gone.close()
     bundle = _app_bundle()
     return bool(bundle) and _open_app(bundle, show_window=True) == 0
 
