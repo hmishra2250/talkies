@@ -36,7 +36,6 @@ from . import (
     retention,
     shadow,
     shapes,
-    things,
     typed,
     while_talking,
     window_home,
@@ -507,11 +506,16 @@ class _DashboardContext:
 
         if not hasattr(self.target, "replaced"):
             raise DashboardError(HTTPStatus.NOT_IMPLEMENTED, "This needs the Talkies service")
+        mine = self.target.replaced.own_notes(key)
         try:
             transcript_id, again = self.target.replaced.put_back(self.store, key)
         except ValueError as exc:
             raise DashboardError(HTTPStatus.CONFLICT, str(exc)) from exc
-        note_error = self.target.sync_note(transcript_id)  # its Markdown file goes back with it
+        # Its Markdown file goes back with it.
+        if mine is None:
+            note_error = self.target.sync_note(transcript_id)
+        else:
+            note_error = self.target.sync_my_notes(transcript_id, mine)
         return {
             **self.get(transcript_id),
             "undo": again,
@@ -1448,7 +1452,7 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                 return
             if parsed.path in window_home.WRITES:
                 command, fields = window_home.WRITES[parsed.path]
-                most = things.LIMITS.get(parsed.path, MAX_BODY_BYTES)
+                most = window_home.LIMITS.get(parsed.path, MAX_BODY_BYTES)
                 payload = self._read_json(most) if self._has_body() else {}
                 request = {"command": command, **{k: payload[k] for k in fields if k in payload}}
                 self._send_json(self.server.context.command(request))
@@ -1495,6 +1499,7 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                     "start",
                     "end",
                     "ago",
+                    "replace",
                 ):
                     if payload.get(key) is not None:
                         request[key] = payload[key]

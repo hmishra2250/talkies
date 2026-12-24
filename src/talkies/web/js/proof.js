@@ -107,8 +107,8 @@ function proofButton(id, n, { who = false, stop = true, words = "", about = "" }
   const time = place && place.start !== null ? fmtDur(Math.floor(saidAt(place))) : "";
   const speaker = who && place ? place.speaker.replace(/^(?!Speaker \d)(\S+) .*$/, "$1") : ""; // the first name
   // A decision or a promise nobody can be heard making is told apart before it is passed on.
-  const unheard = !place && Boolean(found.lines[n].item);
-  const label = [time, speaker].filter(Boolean).join(" ") || (unheard ? "No source" : "Source");
+  const unheard = !place && Boolean(found.lines[n].item) && !found.lines[n].yours;
+  const label = [time, speaker].filter(Boolean).join(" ") || (unheard ? "No source" : found.lines[n].yours ? "Yours" : "Source");
   const name = `proof-${id}-${n}`;
   const named = words ? ` aria-labelledby="${words} ${name}"` : "";
   return `<button type="button" class="pf-b${place ? "" : unheard ? " none" : " bare"}" id="${name}" data-action="proof" data-id="${id}" data-n="${n}" data-focus="${name}" tabindex="${stop ? 0 : -1}"${place && wordsBeside(id) ? "" : ` aria-expanded="${isHeard(id, n)}"`}${named}>${proofIcon(found, place, key)}<span>${esc(label)}</span>${about ? `<span class="sr-only">, ${esc(about)}</span>` : ""}</button>`;
@@ -117,10 +117,10 @@ function proofButton(id, n, { who = false, stop = true, words = "", about = "" }
 function proofCard(id, n) {
   if (!isHeard(id, n)) return "";
   const found = S.proofs.get(id);
-  const { places, sure } = found.lines[n];
+  const { places, sure, yours } = found.lines[n];
   const close = `<button type="button" class="pf-x" data-action="proof-close" data-focus="proof-close" title="Close (Esc)" aria-label="Close">${svg("x")}</button>`;
   if (!places.length) {
-    return `<div class="proof" data-proof="${id}" data-n="${n}"><p class="pf-h"><b>No source found</b>${close}</p><p class="pf-q dim">Nothing in the transcript is close enough to this line.</p></div>`;
+    return `<div class="proof" data-proof="${id}" data-n="${n}"><p class="pf-h"><b>${yours ? "You wrote this line" : "No source found"}</b>${close}</p><p class="pf-q dim">Nothing in the transcript is close enough to this line.</p></div>`;
   }
   const said = places.map((place, p) => {
     const key = passageKey(id, n, p);

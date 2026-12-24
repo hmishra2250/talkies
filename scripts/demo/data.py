@@ -127,6 +127,20 @@ RAMBLE = [
     ("Don't change any code before I've read the plan.", 0.3),
 ]
 
+# And what it writes about a meeting, by something said in it: the notes written up again.
+WRITTEN_AGAIN = {
+    "I have the numbers from the last two weeks": """**In short:** Nine of twelve people use the pilot every day. Priya needs a date for single sign-on, and the importer comes first.
+
+**Decisions**
+- The importer gets a dry run
+- Single sign-on ships in February
+- The pilot goes on for four weeks at the same price
+
+**Action items**
+- [ ] You: send Priya the export numbers by Thursday
+- [ ] Priya: ask the two people who stopped what happened""",
+}
+
 # What the made-up model says (serve.py, --model): (how the note begins, what is asked) -> answer.
 SHAPES = {
     ("So thinking about search", "Tidy this voice note"): (

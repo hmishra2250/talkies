@@ -67,6 +67,17 @@ except RuntimeError as exc:
     assert "clipboard" in str(exc)
 else:
     raise AssertionError("the demo looks at the clipboard")
+
+# Nor is a model somebody runs here asked: with --model, the made-up one writes up a meeting too.
+from talkies import writeup
+from talkies.llm import local
+asked = []
+writeup._fetch_json = lambda *what, **more: asked.append(what)
+serve.time.sleep = lambda _seconds: None
+serve.made_up_model()
+model = local.LocalProvider(writeup.LocalModel("Ollama", "http://127.0.0.1:11434/v1", "m"))
+wrote = model.complete("", "them: So, I have the numbers from the last two weeks.", timeout=1)
+assert "Decisions" in wrote and not asked, (wrote, asked)
 print("sealed")
 """
 

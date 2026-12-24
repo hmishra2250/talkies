@@ -37,21 +37,26 @@ function localNotes() {
 /* A little Markdown, for write-ups: headings, bold, bullets and checklists. Escaped first.
    ``unit``: draws the words of a line in its own way (proof.js), with what goes under them.
    ``group``: the user's own lines a list item stands under (typed.js), "" for none.
-   ``tick``: the box of a to-do that can be ticked where it stands; else it only says how it is. */
-function markdown(text, unit = null, group = null, tick = null) {
+   ``tick``: the box of a to-do that can be ticked where it stands; else it only says how it is.
+   ``edit``: a line's field, { instead } of its words or { under } it (writeup-edit.js); each line
+   then says which it is, for the pointer and the keys to come to. */
+function markdown(text, unit = null, group = null, tick = null, edit = null) {
   const inline = (line) => esc(line).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>");
   const out = [];
   let list = false;
   for (const [at, raw] of String(text || "").split("\n").entries()) {
     const line = raw.trimEnd().replace(/^_(.+)_$/, "$1");
+    const { instead = "", under = "" } = edit?.(at, raw) || {};
+    const number = edit ? ` data-at="${at}" tabindex="-1"` : "";
     const item = line.match(/^\s*[-*] (?:\[( |x|X)\] )?(.*)$/);
     if (item) {
       if (!list) out.push("<ul>");
       list = true;
       const ticked = item[1] !== " ";
       const box = item[1] === undefined ? "" : tick ? tick(at, item[2], ticked) : `<span class="box${ticked ? " on" : ""}"></span>`;
-      const own = unit?.(at, item[2], inline);
-      const drawn = `<li${box ? ' class="todo"' : ""}>${box}${own ? `<div class="pf-in">${own.words}${own.card}</div>` : inline(item[2])}</li>`;
+      const own = instead ? null : unit?.(at, item[2], inline);
+      const said = instead || inline(item[2]);
+      const drawn = `<li${box ? ' class="todo"' : ""}${number}>${box}${own ? `<div class="pf-in">${own.words}${own.card}</div>` : box && edit ? `<div class="pf-in">${said}</div>` : said}</li>${under ? `<li class="we-new">${under}</li>` : ""}`;
       const above = group?.(at);
       out.push(above ? `<li class="ty">${above}<ul>${drawn}</ul></li>` : drawn);
       continue;
@@ -59,11 +64,12 @@ function markdown(text, unit = null, group = null, tick = null) {
     if (list) out.push("</ul>");
     list = false;
     const heading = line.match(/^#{1,6} (.*)$/);
-    if (heading) out.push(`<h4>${inline(heading[1])}</h4>`);
+    if (heading) out.push(`<h4${number}>${instead || inline(heading[1])}</h4>`);
     else if (line.trim()) {
-      const own = unit?.(at, line, inline);
-      out.push(own ? `<p>${own.words}</p>${own.card}` : `<p>${inline(line)}</p>`);
+      const own = instead ? null : unit?.(at, line, inline);
+      out.push(own ? `<p${number}>${own.words}</p>${own.card}` : `<p${number}>${instead || inline(line)}</p>`);
     }
+    if (under) out.push(`<p class="we-new">${under}</p>`);
   }
   if (list) out.push("</ul>");
   return out.join("");
@@ -100,13 +106,16 @@ async function sawPrivate(id) {
 }
 
 async function writeUp(target) {
-  const body = { template: S.template };
+  if (asksToReplace(knownItem(Number(target.dataset.id)), target)) return;
+  const body = { template: S.template, ...(target.dataset.sure ? { replace: true } : {}) };
   if (target.dataset.id) body.transcript_id = Number(target.dataset.id);
   if (target.dataset.with !== "local") body.assistant = target.dataset.with;
   try {
     const response = await sendJson("/api/meeting/write-up", "POST", body);
     if (response.writing) {
       S.writing = [...new Set([...S.writing, response.transcript_id])];
+      if (knownItem(response.transcript_id)?.metadata?.summary) rewrote.add(response.transcript_id);
+      replaceAsked = null;
       showToast(`Writing up notes with ${response.model.model}. They appear here when ready.`);
       updatePage();
     }

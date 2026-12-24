@@ -136,3 +136,90 @@ return { loading, clicked: document.activeElement?.dataset?.focus };
 """,
     )
     assert result == {"loading": True, "clicked": "share-mine"}
+
+
+OWN = (
+    SHEET.replace(
+        "({ id, html, marks, out })", "({ id, html, marks, out, words: html, own: false })"
+    )
+    + """
+const box = (name) => {
+  const field = shareSheet.querySelector(`[data-focus="share-${name}"]`);
+  if (field) field.matches = (asked) => /textarea/.test(asked) || asked.includes(`share-${name}]`);
+  return field;
+};
+const key = (target, name) => shareSheet.listeners.keydown.forEach((one) => one({
+  key: name, target, preventDefault() {}, stopPropagation() {} }));
+const type = (field, value) => { field.value = value;
+  shareSheet.listeners.input.forEach((one) => one({ target: field })); };
+await openShare(shownItem());
+"""
+)
+
+
+def test_a_line_on_top_and_a_reworded_one_go_with_it_and_are_then_forgotten(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        OWN
+        + """
+type(box("top"), "Hi Priya");
+await H.advance(1000);
+SHARE_DOES.say("w2");
+const field = box("words").value;
+type(box("words"), "Leo tests it");
+key(box("words"), "Enter");
+await H.advance(0);
+await SHARE_DOES.copy();
+const sent = H.sent("/api/share/copy")[0].body;
+await openShare(shownItem());
+const again = H.sent("/api/share").at(-1).body;
+const kept = [again.top, again.words, box("top").value];
+return { field, top: sent.top, words: sent.words, again: kept };
+""",
+    )
+    assert result["field"] == "Leo: test it"
+    assert result["top"] == "Hi Priya" and result["words"] == {"w2": "Leo tests it"}
+    assert not any(result["again"])
+
+
+def test_escape_leaves_the_line_and_not_the_sheet_and_an_emptied_one_is_left_out(
+    tmp_path: Path,
+) -> None:
+    result = run_page(
+        tmp_path,
+        OWN
+        + """
+SHARE_DOES.say("w1");
+type(box("words"), "Something else");
+key(box("words"), "Escape");
+await H.advance(0);
+const left = { open: shareSheet.open, field: Boolean(box("words")), words: { ...sharing.words } };
+SHARE_DOES.say("w1");
+type(box("words"), " ");
+key(box("words"), "Enter");
+await H.advance(0);
+SHARE_DOES.say("w1"); // left out: nothing to reword
+return { left, out: H.sent("/api/share").at(-1).body.out, field: Boolean(box("words")) };
+""",
+    )
+    assert result["left"] == {"open": True, "field": False, "words": {}}
+    assert result["out"] == ["w1"] and not result["field"]
+
+
+def test_notes_changed_meanwhile_drop_the_rewording_and_keep_the_line_on_top(
+    tmp_path: Path,
+) -> None:
+    result = run_page(
+        tmp_path,
+        OWN
+        + """
+type(box("top"), "Hi Priya");
+sharing.words = { w2: "Leo tests it" };
+view = { basis: "b2" };
+await loadShare();
+await H.advance(1000);
+return { words: { ...sharing.words }, top: sharing.top, sent: H.sent("/api/share").at(-1).body };
+""",
+    )
+    assert result["words"] == {} and result["top"] == "Hi Priya"
+    assert "words" not in result["sent"] and result["sent"]["top"] == "Hi Priya"

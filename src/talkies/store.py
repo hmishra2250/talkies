@@ -1619,6 +1619,31 @@ class TranscriptStore:
             )
         return self.get(transcript_id)
 
+    def rework_metadata(
+        self, transcript_id: int, change: Callable[[dict[str, Any]], dict[str, Any]]
+    ) -> tuple[dict[str, Any], dict[str, Any]] | None:
+        """``update_metadata`` with what ``change`` makes of the metadata as it is, in one write
+        transaction; None takes an entry out. The metadata before and after, or None if there is no
+        such transcript. What ``change`` raises leaves it as it was."""
+
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                "SELECT metadata_json FROM transcripts WHERE id = ?", (transcript_id,)
+            ).fetchone()
+            if row is None:
+                return None
+            before = json.loads(row[0] or "{}")
+            changes = change(json.loads(row[0] or "{}"))
+            after = {**before, **changes}
+            after = {k: v for k, v in after.items() if v is not None or k not in changes}
+            if after != before:
+                connection.execute(
+                    "UPDATE transcripts SET metadata_json = ? WHERE id = ?",
+                    (json.dumps(after, sort_keys=True), transcript_id),
+                )
+        return before, after
+
     def remember_voice(
         self,
         *,

@@ -566,6 +566,7 @@ def made_up_model() -> None:
     import data
 
     from talkies import daemon
+    from talkies.llm import local
     from talkies.writeup import LocalModel
 
     def chat(_local, _system, prompt, **_kwargs) -> str:
@@ -573,12 +574,16 @@ def made_up_model() -> None:
         for (begins, asked), answer in data.SHAPES.items():
             if begins in prompt and asked in prompt.split("<", 1)[0]:
                 return answer
+        for begins, answer in data.WRITTEN_AGAIN.items():
+            if begins in prompt:
+                return answer
         raise OSError("The demo's model has only what it was given")
 
     daemon.find_model = lambda *_args, **_kwargs: LocalModel(
         "Ollama", "http://127.0.0.1:11434/v1", "gemma-4-e4b"
     )
     daemon.chat = chat
+    local.chat = chat  # a meeting's write-up asks here: never the model somebody really has
 
 
 def expect_a_call(service) -> None:

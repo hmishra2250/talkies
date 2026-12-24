@@ -138,7 +138,9 @@ def _text(made: share.Paper) -> tuple[Any, list[tuple[int, int]]]:
             words = run.text if run.text == "\n" else " ".join(run.text.splitlines())
             whole.appendAttributedString_(_styled(words, font, LINK if run.link else colour, style))
 
-    add([share.Run(made.title)], _style(after=4), 21, bold=True)
+    for line in made.top.split("\n") if made.top else []:
+        add([share.Run(line)], _style(after=2 if line else 0))
+    add([share.Run(made.title)], _style(before=16 if made.top else 0, after=4), 21, bold=True)
     add([share.Run(made.facts)], _style(after=14), 10, colour=QUIET)
     heads: list[tuple[int, int]] = []
     numbers: dict[int, int] = {}

@@ -189,6 +189,7 @@ def find(row: dict[str, Any], metadata: dict[str, Any], voices: Any, kind: str) 
         return Outcomes(TRANSCRIPT, items[:MAX_GUESSES], left_out=max(0, len(items) - MAX_GUESSES))
     found = Outcomes(WRITE_UP, stale=notefile.summary_is_stale(row))
     said = proof.transcript(row, {**metadata, "voices": voices})
+    before = proof.first_words(metadata)
     for written, done in sections(summary)[kind]:
         text = _TIME.sub("", written).strip()  # as a write-up of a long meeting has them
         owner = _OWNER.match(text) if kind == ACTIONS else None
@@ -196,7 +197,7 @@ def find(row: dict[str, Any], metadata: dict[str, Any], voices: Any, kind: str) 
         when = due.of(written, row, metadata)[0] if kind == ACTIONS and not done else None
         if when and not when.week:
             item.due = when.day.isoformat()
-        places = said.prove(written, kind=kind).places
+        places = proof.rests_on(said, written, before.get(written.strip()), kind=kind).places
         if places:
             main = said.said[places[0].main]
             item.line = _line_of(lines, main)

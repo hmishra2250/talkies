@@ -28,7 +28,7 @@ async function loadHealth() {
   const finished = S.writing.filter((id) => !writing.includes(id));
   const started = writing.some((id) => !S.writing.includes(id));
   S.writing = writing;
-  if (finished.length || started) refreshWritten(finished);
+  if (finished.length || started) refreshWritten(finished).then(() => rewrittenNotes(finished));
   // Whether the recording that is being saved now was a note, for the Voice notes page.
   if (S.service?.state === "recording") S.noteRecording = S.service.mode === "note";
   else if (!S.service?.busy) S.noteRecording = false;
@@ -57,6 +57,7 @@ async function loadHealth() {
 // focus already on its button). Also asked by the native window before it quits.
 function hasUnsavedWork() {
   if (S.editing || S.drafts.size || notesDraft || S.addingFiles) return true;
+  if ([...S.lineDrafts.values()].some(lineChanged) || mineWaits()) return true;
   if (S.xform.text.trim() && S.xform.text.trim() !== savedInstruction(S.xform.app)) return true;
   if (S.tx.text.trim() && S.tx.text.trim() !== savedTransform(S.tx.editing)?.instruction) return true;
   if (S.tpl.open && (S.tpl.name.trim() || S.tpl.instructions.trim() || S.tpl.sections.trim())) return true;

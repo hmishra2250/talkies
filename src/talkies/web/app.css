@@ -2676,3 +2676,38 @@ html[data-skin] .nsh .seg button.cant { font-weight: 400; color: var(--ink3); }
 .more-on { margin-top: 20px; }
 .more-on > summary { width: fit-content; border-radius: 6px; font-size: 13px; color: var(--accInk); font-weight: var(--ui-strong); cursor: default; }
 .more-on > summary:focus-visible { outline: 2px solid var(--accInk); outline-offset: 3px; }
+
+/* ---------- Notes put right where they stand (writeup-edit.js, my-notes.js) ---------- */
+
+/* The field stands where the words stood, to the pixel: only its frame is new. */
+.we { display: block; flex: 1; min-width: 0; cursor: default; }
+.we-t { display: block; box-sizing: border-box; width: calc(100% + 16px); min-height: calc(1lh + 6px); margin: -3px -8px; padding: 3px 8px; border: 0; border-radius: 7px; outline: 2px solid var(--accInk); outline-offset: -1px; background: var(--solid); color: var(--ink1); font: inherit; letter-spacing: inherit; resize: none; overflow: hidden; -webkit-appearance: none; appearance: none; }
+.we-keys { display: flex; flex-wrap: wrap; gap: 2px 4px; margin: 8px -6px 6px; }
+.we-keys button { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 6px; border: 0; border-radius: 6px; background: none; color: var(--ink2); font: 400 12.5px/18px var(--f-ui, inherit); letter-spacing: 0; }
+.we-keys button:hover { background: var(--hover); color: var(--ink1); }
+.we-keys button:focus-visible { outline: 2px solid var(--accInk); outline-offset: -1px; }
+[data-region="mt-text"] [data-at] { cursor: text; border-radius: 5px; }
+[data-region="mt-text"] [data-at]:focus { outline: none; }
+[data-region="mt-text"] [data-at]:focus-visible { outline: 2px solid var(--accInk); outline-offset: 3px; }
+.summary.proofs:has(.we) { overflow: visible; }
+.summary .we-new { list-style: none; margin-top: 8px; }
+.summary ul > .we-new { margin-left: 0; }
+.we-ask { margin: 12px 0 0; padding: 16px 18px; border-radius: 12px; box-shadow: inset 0 0 0 1px var(--hair); }
+.we-ask p { margin: 0 0 12px; font-size: 13.5px; line-height: 20px; }
+.we-ask .acts { margin: 0; }
+.we-lost { overflow-wrap: anywhere; }
+.mn-t { display: block; box-sizing: border-box; width: calc(100% + 24px); min-height: 240px; margin: -10px -12px 10px; padding: 10px 12px; border: 0; border-radius: 10px; outline: none; background: none; color: var(--ink1); font: 400 15px/28px var(--f-ui, inherit); resize: none; overflow: hidden; -webkit-appearance: none; appearance: none; box-shadow: inset 0 0 0 1px var(--hair); transition: box-shadow var(--t-press) var(--ease); }
+.mn-t:focus { box-shadow: inset 0 0 0 1.5px var(--accInk); }
+.mn-t::placeholder { color: var(--ink2); }
+.mine { min-height: 160px; cursor: text; }
+.mine .err { color: var(--danger); }
+@media (prefers-reduced-motion: reduce) { .mn-t { transition: none; } }
+.summary.typed li.ty > ul > li.we-new { margin-top: 10px; }
+
+/* In the sheet that shares them (share.js). */
+.sh-hi { margin-bottom: 14px; }
+.sh-hi textarea { display: block; box-sizing: border-box; width: calc(100% + 16px); max-width: calc(68ch + 16px); margin: -6px -8px 0; padding: 5px 8px; border: 0; border-radius: 7px; outline: none; background: none; box-shadow: inset 0 0 0 1px var(--hair); color: var(--ink1); font: inherit; resize: none; overflow: hidden; -webkit-appearance: none; appearance: none; }
+.sh-hi textarea:focus { box-shadow: inset 0 0 0 1.5px var(--accInk); }
+.sh-hi textarea::placeholder { color: var(--ink2); }
+.sh-b > p > span:has(.we-t) { flex: 1; min-width: 0; }
+.sh-b:is(.item, .step) .we-t { width: calc(100% + 13px); margin-left: -5px; padding-left: 5px; }
