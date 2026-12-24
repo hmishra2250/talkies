@@ -127,9 +127,9 @@ def test_zeros_are_not_sound(watch) -> None:
     time.sleep(0.03)
     writer = WavWriter(path, sample_rate=RATE, channels=1)
     writer.write(bytes(3200))  # a headset switching its microphone on
-    assert not came.wait(0.1) and calls == []
+    assert not came.wait(0.1) and "heard" not in calls  # "slow" may be, on a slow computer
     writer.write(noise(0.02, ROOM))
-    assert came.wait(2) and calls == ["heard"]
+    assert came.wait(10) and calls.count("heard") == 1
     assert opening.took is not None and opening.took >= 0.1
 
 

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import subprocess
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -107,6 +109,42 @@ def test_the_state_of_each_permission_is_said_as_it_is(
         "talk_key": talk_key,
     }
     assert mac.asked == []  # looking never prompts
+
+
+@pytest.mark.parametrize(
+    "here, afresh, since",
+    [
+        ("missing", "1\n", True),
+        ("missing", "0\n", False),
+        ("missing", "", False),  # it failed
+        ("granted", None, False),  # and isn't asked
+        ("limited", None, False),
+    ],
+)
+def test_a_new_process_is_asked_what_this_one_may_not_be_told(
+    monkeypatch, here, afresh, since
+) -> None:
+    monkeypatch.setattr(mac_keys, "control_access", lambda *_a: here)
+    asked = []
+
+    def run(command, **options):
+        asked.append(options["timeout"])
+        return SimpleNamespace(stdout=afresh)
+
+    assert mac_keys.control_allowed_since(run) is since
+    assert len(asked) == (afresh is not None)
+
+    def fails(*_a, **_k):
+        raise subprocess.TimeoutExpired("python", 5)
+
+    assert mac_keys.control_allowed_since(fails) is False
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="asks macOS itself")
+def test_the_new_process_says_what_macos_says(monkeypatch) -> None:
+    here = mac_keys.control_access() != "missing"
+    monkeypatch.setattr(mac_keys, "control_access", lambda *_a: "missing")
+    assert mac_keys.control_allowed_since() is here
 
 
 def test_asking_for_a_permission_asks_for_that_one(mac) -> None:

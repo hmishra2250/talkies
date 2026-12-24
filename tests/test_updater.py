@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import threading
+from collections import Counter
 from collections.abc import Callable, Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -515,8 +516,11 @@ def test_of_two_at_the_same_moment_one_downloads_and_the_other_is_told(
     assert (file.name, file.read_bytes()) == (DEB, b"package")
     assert _asked_for_the_package(github) == 1
     # The refused one asked GitHub for nothing but the list, and the record says so.
-    made = sorted((trip["why"], trip["state"], trip["times"]) for trip in ledger.trips())
-    assert made == [("update", "done", 2), ("update_download", "done", 1)]
+    made: Counter[str] = Counter()  # its line is one of its own when the download began in between
+    for trip in ledger.trips():
+        assert trip["state"] == "done"
+        made[trip["why"]] += trip["times"]
+    assert made == {"update": 2, "update_download": 1}
 
 
 def test_a_second_one_that_is_stopped_leaves_the_first_alone(

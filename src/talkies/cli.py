@@ -510,7 +510,8 @@ def _doctor_report(config: Any, checks: dict[str, bool]) -> int:
             print(
                 f"  Allow {subject} under System Settings → "
                 "Privacy & Security → Accessibility and Input Monitoring. It takes effect "
-                "within a few seconds."
+                "within a few seconds.\n  If a switch is on already, turn it off and on again: "
+                "after an update it may no longer count."
             )
     return 0 if all(checks.values()) else 1
 

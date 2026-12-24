@@ -35,6 +35,7 @@ from . import (
     words,
     year,
 )
+from .config import runtime_dir, write_private_file
 from .looking import Looking
 from .platform import IS_MACOS
 
@@ -88,6 +89,8 @@ WRITES = {
 }
 PAGE = 500  # the most rows one search gives
 ENDS_WITHIN_SECONDS = 60.0  # longer than Talkies takes to let go of everything
+TOLD_SECONDS = 5.0  # longer than the window waits between two looks (POLL_MS in core.js)
+BY_ITSELF, WITHIN_SECONDS = 3, 600.0  # the most restarts nobody asked for, and in how long
 RECORDING = "Talkies is recording or transcribing: restart it when that’s done"
 
 
@@ -180,11 +183,40 @@ def _restart(service: Any, _request: dict[str, Any]) -> dict[str, Any]:
     return {"ok": True}
 
 
+def _once_more() -> bool:
+    """Whether Talkies may restart by itself once more, which is noted. Were macOS to go on telling
+    the new process no, it would never end: then the window has a button for it."""
+
+    path, now = runtime_dir() / "own-restarts.json", time.time()
+    try:
+        kept = json.loads(path.read_text(encoding="utf-8"))
+        lately = [at for at in kept if 0 <= now - at < WITHIN_SECONDS]
+    except (OSError, ValueError, TypeError):
+        lately = []
+    if len(lately) >= BY_ITSELF:
+        return False
+    write_private_file(path, json.dumps([*lately, now]) + "\n")
+    return True
+
+
+def start_again(service: Any, now: float | None = None) -> None:
+    """Restart by itself, for a permission macOS tells only a new process. The window is told
+    first (``starting_again`` in /api/health): for some seconds it finds nobody there, which looks
+    like a fault right after the user did as asked. It waits while something is under way."""
+
+    current = time.monotonic() if now is None else now
+    if not service.starting_again:
+        if _app_running() and _once_more():  # without the app nothing would start Talkies again
+            service.starting_again = current
+    elif current - service.starting_again >= TOLD_SECONDS and not busy_with(service):
+        service.restart_requested = True
+
+
 def ends_now(service: Any) -> bool:
-    """Whether the service is to end for the restart setup asked for, a moment ago. Something
-    begun since is not cut short, and the restart is dropped: it would otherwise come by itself
-    when a meeting ends, long after. The page says that Talkies didn't restart. Once it is to
-    end, no recording begins: it would be cut off."""
+    """Whether the service is to end for the restart asked for a moment ago (in setup, or by
+    start_again). Something begun since is not cut short, and the restart is dropped: it would
+    otherwise come by itself when a meeting ends, long after. The page says that Talkies didn't
+    restart. Once it is to end, no recording begins: it would be cut off."""
 
     if not service.restart_requested:
         return False

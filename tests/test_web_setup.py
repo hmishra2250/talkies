@@ -371,11 +371,35 @@ return { first, stuck, fine: { main: part("step-main"), done: done() } };
     )
     assert "2 of 3 still needed" in result["first"]["status"]
     assert "Privacy_ListenEvent" in result["first"]["main"]
-    assert "sometimes only tells an app when it starts" in result["first"]["main"]
+    # An update can leave a switch on that no longer counts, and nothing in macOS says so.
+    assert "Turn its switch off and on again" in result["first"]["main"]
     assert "won’t let Talkies hear keys until it starts again" in result["stuck"]["main"]
     assert "needs a restart" in result["stuck"]["status"]
     assert "access" not in result["stuck"]["done"]
     assert "Restart" not in result["fine"]["main"] and "access" in result["fine"]["done"]
+
+
+def test_a_restart_that_talkies_does_by_itself_is_said_and_not_asked_for(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        SETUP
+        + """
+await open();
+setup.access[0].state = setup.access[1].state = "allowed";
+setup.talk_key = { on: true, works: false, needs_restart: true };
+setup.starting_again = true;
+S.setupAt = 0;
+await H.advance(600);
+const access = { status: part("status-access"), main: part("step-main"), done: done(),
+  line: nodes.banner.hidden ? "" : nodes.banner.innerHTML };
+await step("key");
+return { access, key: part("step-state") };
+""",
+    )
+    access = result["access"]
+    assert "Starting again" in access["status"] and "access" not in access["done"]
+    assert "Accessibility is on. Talkies is starting again to use it" in access["line"]
+    assert "Restart Talkies" not in access["main"] and "Restart Talkies" not in result["key"]
 
 
 def test_on_wayland_the_step_says_what_to_run_and_x11_has_no_such_step(tmp_path: Path) -> None:

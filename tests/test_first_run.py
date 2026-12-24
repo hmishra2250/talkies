@@ -12,7 +12,7 @@ from urllib.error import HTTPError
 import pytest
 from test_service import service
 
-from talkies import first_run, window_home
+from talkies import daemon, first_run, window_home
 from talkies.audio import FfmpegMissing
 from talkies.config import state_dir
 from talkies.hotkeys import KEY_PRESS, KEY_RELEASE, HotkeyListener, KeyEvent
@@ -254,7 +254,7 @@ def stand_in(**listener) -> SimpleNamespace:
 def test_the_talk_key_comes_back_when_it_is_allowed() -> None:
     allowed = [False, False]
     talkies = stand_in()
-    recovery = first_run.TalkKeyRecovery(lambda: tuple(allowed))
+    recovery = first_run.TalkKeyRecovery(lambda: tuple(allowed), lambda: False)
     for now in range(0, 40, 4):  # nothing allowed: nothing to try
         assert recovery.check(talkies, now) is False
     allowed[0] = True
@@ -275,7 +275,7 @@ def test_the_talk_key_comes_back_when_it_is_allowed() -> None:
 def test_the_lesser_listener_is_replaced_once_accessibility_is_allowed() -> None:
     allowed = [False, True]
     talkies = stand_in(running=True, tap_listen_only=True)
-    recovery = first_run.TalkKeyRecovery(lambda: tuple(allowed))
+    recovery = first_run.TalkKeyRecovery(lambda: tuple(allowed), lambda: False)
     assert recovery.check(talkies, 0) is False
     allowed[0] = True
     assert recovery.check(talkies, 4) is True
@@ -284,7 +284,7 @@ def test_the_lesser_listener_is_replaced_once_accessibility_is_allowed() -> None
 def test_recovery_leaves_a_recording_and_a_choice_alone() -> None:
     talkies = stand_in()
     allowed = [False]
-    recovery = first_run.TalkKeyRecovery(lambda: tuple(allowed))
+    recovery = first_run.TalkKeyRecovery(lambda: tuple(allowed), lambda: False)
     recovery.check(talkies, 0)
     allowed[0] = True
     talkies.active = object()
@@ -292,15 +292,128 @@ def test_recovery_leaves_a_recording_and_a_choice_alone() -> None:
     talkies.active = None
     talkies.config.behavior.hold_hotkey = False  # turned off in Settings
     assert recovery.check(talkies, 8) is False
-    xorg = first_run.TalkKeyRecovery(lambda: ())
+    xorg = first_run.TalkKeyRecovery(tuple, lambda: False)
     assert xorg.check(stand_in(), 0) is False and xorg.needs_restart is False
     assert talkies.calls == []
+
+
+def test_a_permission_macos_keeps_from_this_process_calls_for_a_new_one() -> None:
+    late: list[bool] = []
+    recovery = first_run.TalkKeyRecovery(lambda: (False, True), lambda: bool(late))
+    talkies = stand_in(running=True, tap_state="partly")
+    recovery.check(talkies, 0)
+    assert recovery.allowed_since is False and recovery.needs_restart is False
+    late.append(True)
+    talkies.config.behavior.hold_hotkey = False  # pasting needs it without a talk key as well
+    recovery.check(talkies, 4)
+    assert recovery.allowed_since is True and recovery.needs_restart is True
+    late.clear()  # known now: not asked again while the restart waits
+    recovery.check(talkies, 8)
+    assert recovery.allowed_since is True and talkies.calls == []
+
+
+def test_a_permission_never_given_is_looked_for_less_often_in_time() -> None:
+    asked: list[int] = []
+    recovery = first_run.TalkKeyRecovery(lambda: (False,), lambda: bool(asked.append(1)))
+    for look in range(first_run.OFTEN + 100):
+        recovery.check(stand_in(tap_state="off"), look * first_run.RECOVERY_SECONDS)
+    assert len(asked) == first_run.OFTEN + 10
+
+
+@pytest.fixture
+def late(tmp_path, monkeypatch):
+    """24 December 2026: Accessibility was switched on, and the window went on asking for it. The
+    service, and what goes round in its loop, ``seconds`` after the time before."""
+
+    instance = service(tmp_path, monkeypatch)
+    monkeypatch.setattr(daemon, "IS_MACOS", True)
+    monkeypatch.setattr(first_run, "IS_MACOS", True)
+    monkeypatch.setattr(
+        daemon, "_mac_permissions", lambda: {"accessibility": False, "input_monitoring": True}
+    )
+    monkeypatch.setattr(
+        "talkies.macos.permission_state",
+        lambda _listener: {
+            **dict.fromkeys(("microphone", "input_monitoring"), "granted"),
+            "accessibility": "missing",
+        },
+    )
+    app = SimpleNamespace(running=True)
+    monkeypatch.setattr(window_home, "_app_running", lambda: app.running)
+    server = daemon.Daemon.__new__(daemon.Daemon)
+    server.service, server.running = instance, True
+    recovery = instance.first_run.recovery = first_run.TalkKeyRecovery(tuple, lambda: False)
+
+    def round_(seconds: float) -> None:
+        instance.first_run.recovery._checked -= seconds
+        if instance.starting_again:
+            instance.starting_again -= seconds
+        server._listen_again()
+        server._end_for_setup()
+
+    return SimpleNamespace(service=instance, server=server, recovery=recovery, app=app, go=round_)
+
+
+def test_talkies_starts_again_by_itself_and_says_so_first(late) -> None:
+    late.go(4)
+    health = late.service.handle({"command": "status"})
+    assert "starting_again" not in health and health["permissions"]["accessibility"] is False
+    late.recovery._since = lambda: True
+    late.go(4)
+    assert late.server.running  # the window looks every four seconds, and has yet to hear of it
+    health = late.service.handle({"command": "status"})
+    assert health["starting_again"] is True and health["permissions"]["accessibility"] is True
+    rows = {row["key"]: row["state"] for row in late.service.first_run.status()["access"]}
+    assert rows["accessibility"] == "allowed"
+    late.go(6)
+    assert late.server.running is False
+
+
+def test_that_restart_waits_for_a_recording_and_then_comes_by_itself(late) -> None:
+    late.recovery._since = lambda: True
+    assert late.service.handle({"command": "start", "mode": "note"})["ok"]
+    for _ in range(4):
+        late.go(6)
+    assert late.server.running and late.service.active  # not cut short
+    late.service.handle({"command": "cancel"})
+    late.go(1)
+    assert late.server.running is False
+
+
+def test_that_restart_is_not_promised_where_nothing_starts_talkies_again(late) -> None:
+    late.recovery._since, late.app.running = (lambda: True), False
+    late.go(6)
+    late.go(6)
+    assert late.server.running and not late.service.starting_again
+    assert late.service.first_run.status()["talk_key"]["needs_restart"] is True
+    health = late.service.handle({"command": "status"})  # the window has a button for it
+    assert health["needs_restart"] is True and "starting_again" not in health
+
+
+def test_it_does_not_go_on_starting_again_for_ever(late, monkeypatch) -> None:
+    """Were macOS to tell the new process no all the same."""
+
+    clock = SimpleNamespace(time=lambda: 1000.0, monotonic=time.monotonic)
+    monkeypatch.setattr(window_home, "time", clock)
+
+    def ended() -> bool:
+        late.service.first_run.recovery = first_run.TalkKeyRecovery(tuple, lambda: True)
+        late.service.starting_again, late.service.restart_requested = 0.0, False
+        late.service._held_until, late.server.running = 0.0, True
+        late.go(4)
+        late.go(6)
+        return not late.server.running
+
+    assert [ended() for _ in range(5)] == [True, True, True, False, False]
+    assert late.service.handle({"command": "status"})["needs_restart"] is True
+    clock.time = lambda: 1601.0
+    assert ended()
 
 
 def test_a_listener_that_mends_itself_is_left_to_it() -> None:
     allowed = [True, False]
     talkies = stand_in(tap_state="off")
-    recovery = first_run.TalkKeyRecovery(lambda: tuple(allowed))
+    recovery = first_run.TalkKeyRecovery(lambda: tuple(allowed), lambda: False)
     assert recovery.check(talkies, 0) is False and recovery.needs_restart is False
     allowed[1] = True
     recovery.check(talkies, 4)

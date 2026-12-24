@@ -4,7 +4,6 @@ windows."""
 
 from __future__ import annotations
 
-import time
 import types
 from dataclasses import replace
 
@@ -662,11 +661,10 @@ def test_return_waits_for_the_words_and_isnt_pressed_without_them(
 
 def test_the_pill_neednt_wait_for_the_clipboard_but_the_next_paste_does(monkeypatch) -> None:
     board, _seen = _mac_board(monkeypatch, RICH)
-    instance = injector.TextInjector(restores_later=True, restore_delay_ms=200)
-    began = time.monotonic()
+    instance = injector.TextInjector(restores_later=True, restore_delay_ms=700)
     instance.inject("hello there", target_window_id="42")
-    assert time.monotonic() - began < 0.15
-    assert [item.kinds for item in board.items] != [RICH]  # the app may still be reading it
+    # Not waited for: it is still to go back, as the app may still be reading what is there.
+    assert [item.kinds for item in board.items] != [RICH]
     instance.inject("and again", target_window_id="42")
     instance.settle()
     # The second paste found the user's clipboard, not the first one's text.

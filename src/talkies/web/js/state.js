@@ -10,6 +10,8 @@ const S = {
   page: "home",
   service: null,
   offline: false,
+  awaySince: 0, // when it first didn't answer
+  starting: { since: 0, at: 0 }, // when Talkies said that it starts again by itself: first, and last
   stats: null,
   count: null,
   settings: null,

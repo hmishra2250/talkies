@@ -1,5 +1,4 @@
 import subprocess
-import time
 
 import pytest
 
@@ -152,10 +151,11 @@ def test_macos_plays_cues_in_process_and_keeps_them(tmp_path, monkeypatch) -> No
             self.plays += 1
 
     monkeypatch.setattr(media, "_mac_sound", Sound)
+    waited: list[float] = []
+    monkeypatch.setattr(media.time, "sleep", waited.append)
     speakers = media.Speakers(tmp_path / "muted.json", tmp_path / "sounds")
-    started = time.perf_counter()
     speakers.play("start").result()
     speakers.play("start").result()
     assert made == [f"start-v{media.CUE_VERSION}.wav"]
     assert speakers._mac_sounds["start"].plays == 2
-    assert time.perf_counter() - started < 0.6  # the cue's length, not afplay's 0.85 s
+    assert len(waited) == 2 and sum(waited) < 0.6  # the cue's length, not afplay's 0.85 s

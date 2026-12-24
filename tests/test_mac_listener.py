@@ -21,7 +21,7 @@ from mac_keyboard import (
     eventually,
 )
 
-from talkies import macos
+from talkies import mac_keys, macos
 
 pytestmark = pytest.mark.macos
 
@@ -176,6 +176,42 @@ def test_a_tap_that_will_not_come_back_on_is_made_again(mac, listen):
     assert eventually(lambda: said == ["start"])
 
 
+def test_a_tap_macos_makes_and_turns_off_at_once_is_no_leave_to_listen(mac, listen, caplog):
+    """Without Input Monitoring: Talkies took it for allowed, and made and logged it for ever."""
+
+    caplog.set_level("INFO", "talkies")
+    mac.accessibility = mac.input_monitoring = False
+    mac.makes_it_all_the_same = True
+    listener, said = listen()
+    assert eventually(lambda: "Input Monitoring" in (listener.tap_error or ""))
+    seen = set()
+    for _ in range(40):
+        seen.add((listener.tap_state, listener.running))
+        time.sleep(0.01)
+    assert seen == {("off", False)}
+    assert mac_keys.permission_state(listener)["input_monitoring"] == "missing"
+    lines = [record.getMessage() for record in caplog.records]
+    assert sum("as soon as it is made" in line for line in lines) == 1
+    assert sum("turned the key event tap off" in line for line in lines) == 1
+    assert sum("Key event tap at the" in line for line in lines) <= 2
+    mac.input_monitoring = True
+    assert eventually(lambda: listener.tap_state == "partly" and listener.running)
+    assert listener.tap_error is None
+    mac.press(FN)
+    assert eventually(lambda: said == ["start"])
+
+
+def test_accessibility_given_after_such_a_tap_brings_the_whole_talk_key(mac, listen):
+    mac.accessibility = mac.input_monitoring = False
+    mac.makes_it_all_the_same = True
+    listener, said = listen()
+    assert eventually(lambda: listener.tap_state == "off" and listener.tap_error)
+    mac.accessibility = True
+    assert eventually(lambda: listener.tap_state == "working" and listener.tap_error is None)
+    mac.press(FN)
+    assert eventually(lambda: said == ["start"])
+
+
 # ---- a Mac too busy to run Talkies at once ----------------------------------------------------
 
 
@@ -223,12 +259,14 @@ def test_a_talk_key_heard_late_is_logged_and_no_other_key_is(mac, listen, caplog
 @pytest.mark.parametrize("tells", [True, False])
 def test_the_log_says_how_long_the_tap_was_off(mac, listen, caplog, tells):
     caplog.set_level("INFO", "talkies")
+    began = time.monotonic()
     listen()
     mac.busy(0.4)
     mac.tap_off(tells=tells)
     assert eventually(lambda: "event tap off" in caplog.text)
     (said,) = [r.getMessage() for r in caplog.records if "event tap off" in r.message]
-    assert "at most 0.4" in said or "at most 0.5" in said
+    seconds = float(said.split("at most ")[1].split()[0])
+    assert 0.4 <= seconds <= time.monotonic() - began + 0.05  # rounded to a tenth
     assert ("didn't answer in time" in said) is tells
 
 

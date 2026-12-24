@@ -341,7 +341,8 @@ Permissions                                   (section header; shown only if one
   ✓ Microphone                                 otherwise collapse to a single
   Accessibility — Allow…                       "Permissions: All Allowed ✓" row)
   Input Monitoring — Allow…
-─────────────
+  Switched On Already? Turn It Off and On     (disabled; after an update a switch can look on and
+─────────────                                  no longer count, and macOS doesn't say so)
 Open at Login                         ✓
 Quit Talkies                       ⌘Q
 ```

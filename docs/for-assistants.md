@@ -20,8 +20,9 @@ models (about 3.4 GB on Apple Silicon; on Linux 1.6 GB, or 2.5 GB with an NVIDIA
    `git clone https://github.com/hmishra2250/talkies.git && cd talkies && ./install.sh`
 4. Tell the user what only they can do:
    - **macOS:** allow **Talkies** under Input Monitoring, Accessibility and Microphone in System
-     Settings › Privacy & Security, then run `talkies restart`. Don't try to grant these from a
-     script.
+     Settings › Privacy & Security. Talkies takes them up within a few seconds, and starts again by
+     itself if it has to. If `talkies doctor` shows `✗` for one whose switch is on, it is from before
+     an update: turn it off and on again. Don't try to grant these from a script.
    - **Linux on Wayland:** `sudo usermod -aG input $USER`, then log out and in, for the hold key.
 5. Run `talkies doctor` again and read its lines to the user. `✗` marks what is missing.
 
