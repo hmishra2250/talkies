@@ -233,13 +233,15 @@ def test_home_has_the_next_meeting_as_soon_as_it_was_asked_for(tmp_path, monkeyp
 
 
 def ended(**metadata) -> dict:
-    began = NOW - timedelta(minutes=metadata.pop("ago", 50))
+    """A meeting's row, made as it stopped."""
+
+    stopped = NOW - timedelta(minutes=metadata.pop("ago", 20))
     return {
         "id": metadata.pop("id", 7),
         "mode": "meeting",
         "status": metadata.pop("status", "saved"),
         "app_name": "Zoom",
-        "created_at": began.isoformat(),
+        "created_at": stopped.isoformat(),
         "duration_seconds": 1800,
         "metadata_json": json.dumps(metadata),
     }
@@ -261,7 +263,6 @@ def test_a_meeting_that_just_ended_says_what_it_needs() -> None:
     "row",
     [
         ended(ago=26 * 60),  # more than a day since it ended
-        ended(ago=10),  # it hasn't ended: its start and length say it goes on
         ended(private=True),
         ended(status="failed"),  # said by its own line
         ended(status="cancelled"),

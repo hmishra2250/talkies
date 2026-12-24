@@ -593,6 +593,8 @@ takes. One press then does the rest, and the notes that were asked for are writt
    for a call: Gemma 3 12B (8.1 GB) from 24 GB of memory, Gemma 3 4B (3.3 GB) from 12 GB, else
    Llama 3.2 3B (2 GB). It then makes a copy with room for 8,192 tokens, `gemma3:4b-talkies`, which
    shares the same file. A model that is there already is used as it is, and nothing is fetched.
+   If Settings names a model that is no longer there, or an address that doesn't answer, it then
+   names the one that writes.
 
 The sheet can be closed meanwhile: the meeting's page shows how far it is, and **Stop** ends it
 (Ollama keeps what it has, so the next try goes on from there). All of it is on the list of what

@@ -109,7 +109,7 @@ def _runner(runner: Runner, asked_for: str) -> dict[str, Any]:
         model = None
         for wanted in dict.fromkeys((asked_for, "")):  # the one set, else whichever it has
             try:
-                model = writeup.find_model(runner.url, wanted)
+                model = writeup.find_model(runner.url, wanted, listed=True)
             except (OSError, ValueError):
                 continue
             if model:

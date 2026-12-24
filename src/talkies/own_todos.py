@@ -203,6 +203,8 @@ def add(service: Any, request: dict[str, Any]) -> dict[str, Any]:
         row = service.store.get(meeting_id)
         if row is None or row.get("mode") != "meeting":
             raise ValueError("That meeting is no longer in History")
+        if row.get("status") == "cancelled":
+            raise ValueError("That meeting is discarded. Put it back first")
         if request.get("start") is not None:
             start = max(0.0, float(request["start"]))
             end = max(start, float(request.get("end") or start))

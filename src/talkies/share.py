@@ -10,7 +10,8 @@ message in the user's own mail program, or made a PDF (share_pdf.py). Talkies se
 - What is wrong with a line is said to the user, never in what is given: that no source was found
   for it (proof.py), or that it still says "you". Any line can be left out.
 - For this one time, a line can say it another way, and a few words of the user's own go on top.
-  The notes stay as they are, and nothing of it is kept.
+  The notes stay as they are, and nothing of it is kept, but for a Send that failed: until it is
+  tried again.
 - Neither the model's name nor the times it cites go in, nor Markdown's own signs.
 
 ``window_home`` lists the commands.

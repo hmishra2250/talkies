@@ -198,7 +198,7 @@ class NotesHere:
             refuse(runner)
         with self._lock:
             self._wanted[transcript_id] = template
-            if not self.busy:
+            if not self.busy or self._stop.is_set():  # the last one was given up, and is ending
                 self._stop = threading.Event()
                 self._now = {"phase": "look"}
                 self._thread = threading.Thread(
@@ -249,7 +249,10 @@ class NotesHere:
             runner = self._runner()
             state, name = runner["state"], runner["name"]
             if state == answerers.READY:
-                return ""
+                asked = self.service.config.behavior.notes_model
+                has = str(runner.get("model") or "")
+                # The one Settings names was taken off this computer: another that is here.
+                return has if asked and has and not writeup.same_model(asked, has) else ""
             if state == answerers.NO_MODEL and runner["id"] == OLLAMA.id:
                 return self._fetch(stop)
             if state == answerers.STOPPED and runner["do"] == answerers.OPEN:
@@ -283,8 +286,14 @@ class NotesHere:
         began = time.monotonic()
         parts: dict[str, list[int]] = {}  # digest -> bytes here at first, here now, and in all
         self._say(stop, "fetch", done=0, total=model.size)
+        mine: list[socket.socket] = []
+
+        def opened(sock: socket.socket) -> None:
+            mine.append(sock)
+            self._opened(sock)
+
         try:
-            for said in _lines(model.id, self._opened):
+            for said in _lines(model.id, opened):
                 if said.get("error"):
                     raise OSError(f"Ollama couldn’t download it: {said['error']}")
                 if said.get("digest") and said.get("total"):
@@ -309,7 +318,8 @@ class NotesHere:
                 raise outbound.Blocked(outbound.refusal(outbound.FETCHED)) from exc
             raise
         finally:
-            self._sock = None
+            if mine and self._sock is mine[0]:  # not the next one's, after this was given up
+                self._sock = None
         self._say(stop, "fetch", done=1, total=1, left=0)
         return _with_room(model.id)
 
@@ -328,8 +338,15 @@ class NotesHere:
             service.set_option("notes_model", made)
         with self._lock:
             wanted, self._wanted = self._wanted, {}
+        failed: list[Exception] = []
         for transcript_id, template in wanted.items():
-            service.write_up_meeting(transcript_id=transcript_id, template=template)
+            try:
+                service.write_up_meeting(transcript_id=transcript_id, template=template)
+            except Exception as exc:  # noqa: BLE001 - deleted meanwhile, say: the others are written
+                LOG.warning("Couldn't begin the notes of #%s: %s", transcript_id, exc)
+                failed.append(exc)
+        if failed and len(failed) == len(wanted):
+            raise failed[0]
 
 
 def refuse(runner: dict[str, Any]) -> None:

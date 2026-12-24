@@ -8,12 +8,13 @@ import json
 import re
 import sys
 from dataclasses import replace
+from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from test_service import service
 
-from talkies import ledger, outbound, share
+from talkies import destinations, ledger, outbound, share
 
 SUMMARY = """**In short:** The pilot is going well. [12:30]
 
@@ -380,3 +381,28 @@ def test_a_long_write_up_is_a_pdf_of_several_pages(given) -> None:
     provider = Quartz.CGDataProviderCreateWithCFData(NSData.dataWithBytes_length_(data, len(data)))
     pages = Quartz.CGPDFDocumentGetNumberOfPages(Quartz.CGPDFDocumentCreateWithProvider(provider))
     assert pages in {3, 4}
+
+
+def test_a_line_on_top_is_not_kept_after_it_was_sent(tmp_path, monkeypatch):
+    t = service(tmp_path, monkeypatch)
+    m = t.store.save(
+        mode="meeting",
+        text="hi",
+        audio_path=None,
+        note_path=None,
+        duration_seconds=9,
+        metadata={"summary": "## Decisions\n- Ship it"},
+        status="saved",
+    )
+    out = SimpleNamespace(fingerprint=lambda: "f")
+    monkeypatch.setattr(
+        destinations, "get", lambda _i: SimpleNamespace(id="s", name="Slack", kind="slack")
+    )
+    monkeypatch.setattr(destinations, "build", lambda *_a: out)
+    monkeypatch.setattr(destinations, "deliver", lambda *_a, **_k: "ok")
+    paper = share.paper_asked(
+        {"parts": ["notes"], "out": [], "top": "Between us: Bob goes", "name": "H"}
+    )
+    answer = t.send_to(m, "s", ["notes"], fingerprint="f", paper=paper)
+    assert answer["ok"]
+    assert "Bob goes" not in t.store.get(m)["metadata_json"]

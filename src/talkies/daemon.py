@@ -7360,7 +7360,7 @@ class TalkiesService:
             "at": datetime.now().astimezone().isoformat(timespec="seconds"),
             "parts": [part for part in destinations.PARTS if part in parts],
             "auto": auto,
-            **({"paper": paper} if paper else {}),  # for Retry
+            **({"paper": dict(paper)} if paper else {}),  # for Retry
         }
 
         def proceed() -> str:
@@ -7399,6 +7399,9 @@ class TalkiesService:
             )
             return {"ok": False, "error": str(exc), "retry": True}
         LOG.info("Sent #%s to a %s destination", transcript_id, destination.kind)
+        # What the user wrote for this one time was for whoever has it now, and isn't kept here.
+        for once in ("top", "words"):
+            (record.get("paper") or {}).pop(once, None)
         self._record_send(transcript_id, destination.id, {**record, "ok": True})
         return {"ok": True, "sent": True, "message": message}
 

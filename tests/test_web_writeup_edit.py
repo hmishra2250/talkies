@@ -256,3 +256,104 @@ return { read, says, tries, saved: item.metadata.notes };
     assert not result["read"]  # read until it is pressed
     assert "Not saved: Your notes have changed" in result["says"]
     assert result["tries"] == 1 and result["saved"] == "ring Bo now"
+
+
+def test_redo_of_my_notes_shows_them_again(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        PAGE
+        + """
+await show();
+H.routes["/api/undo"] = ({ body }) => {
+  const back = body.key === "again";
+  item = serve({ ...item, metadata: { ...item.metadata, notes: back ? "ring Bo" : "" } });
+  return { ok: true, item: { ...item, undo: back ? "first" : "again" } };
+};
+await press({ action: "mt-tab", value: "mine" });
+typed(box("my-notes"), "ring Bo");
+document.activeElement = document.body;
+await closeMine(7);
+await H.advance(0);
+const read = html("mt-text").includes("ring Bo");
+await Promise.all([takeBack("undo"), H.advance(0)]);
+const undone = [Boolean(box("my-notes")), item.metadata.notes];
+await Promise.all([takeBack("redo"), H.advance(0)]);
+await H.advance(0);
+return { read, undone, service: item.metadata.notes, shows: html("mt-text").includes("ring Bo") };
+""",
+    )
+    assert result["service"] == "ring Bo" and result["shows"]
+
+
+def test_a_note_added_by_an_assistant_shows_where_the_empty_field_was(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        PAGE
+        + """
+await show();
+await press({ action: "mt-tab", value: "mine" });
+item = serve({ ...item, metadata: { ...item.metadata, notes: "from Claude: ring Bo" } });
+await refreshWritten([7]);
+await H.advance(0);
+return { field: box("my-notes")?.value, shows: html("mt-text").includes("ring Bo") };
+""",
+    )
+    assert result["shows"]
+
+
+def test_words_typed_while_a_line_is_being_saved(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        PAGE
+        + """
+await show();
+openLine(shownItem(), 3);
+typed(box(), "send it to Ana");
+const saving = saveLine(shownItem(), { focus: false });
+if (box()) typed(box(), "send it to Ana by Friday");
+await H.advance(0); await saving; await H.advance(0);
+return { draft: S.lineDrafts.get(7)?.text, now: lines()[3] };
+""",
+    )
+    assert "by Friday" in (result["draft"] or result["now"])
+
+
+def test_a_line_that_could_not_be_saved_as_another_was_opened(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        PAGE
+        + """
+await show();
+openLine(shownItem(), 3);
+typed(box(), "send it to Ana, a long and careful sentence");
+refuse = "Talkies is writing this meeting up";
+await saveLine(shownItem(), { focus: false }); // as onLineLeft does when another line is pressed
+await H.advance(0);
+const waits = [...S.lineDrafts.values()].map((one) => one.text);
+openLine(shownItem(), 4); // the double click on it
+return { waits, drafts: [...S.lineDrafts.values()].map((one) => one.text) };
+""",
+    )
+    assert result["waits"] == result["drafts"] == ["send it to Ana, a long and careful sentence"]
+
+
+def test_my_notes_are_saved_again_after_one_save_did_not_get_there(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        PAGE
+        + """
+await show();
+await press({ action: "mt-tab", value: "mine" });
+const works = H.routes["/api/notes/mine"];
+H.routes["/api/notes/mine"] = () => { throw new TypeError("Failed to fetch"); }; // restarting
+typed(box("my-notes"), "ring Bo");
+await H.advance(1000);
+H.routes["/api/notes/mine"] = works;
+typed(box("my-notes"), "ring Bo, and ten more minutes of notes");
+await H.advance(60000);
+go("home");
+await H.advance(1000);
+return { service: item.metadata.notes || "", left: S.mine.size, says: S.mine.get(7)?.problem };
+""",
+    )
+    assert "ten more minutes" in result["service"]

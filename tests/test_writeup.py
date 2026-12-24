@@ -405,3 +405,11 @@ def test_an_item_that_may_be_another_is_never_ticked(earlier, again) -> None:
     assert keep_ticks(f"**Action items**\n{again}\n", f"**Action items**\n{earlier}\n") == (
         f"**Action items**\n{again}\n"
     )
+
+
+def test_a_model_that_was_taken_off_this_computer_is_not_ready() -> None:
+    def fetch(request, _timeout):
+        return {"data": [{"id": "llama3.2:latest"}]} if request.full_url.endswith("/models") else {}
+
+    assert find_model("", "qwen3:8b", fetch=fetch, listed=True) is None
+    assert find_model("", "llama3.2", fetch=fetch, listed=True).model == "llama3.2"

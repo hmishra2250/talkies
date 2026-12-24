@@ -4,6 +4,7 @@ notes asked for are written by themselves (notes_here.py). Only fakes: nothing i
 from __future__ import annotations
 
 import json
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -247,3 +248,46 @@ def test_the_model_is_given_room_to_read_half_an_hour(monkeypatch) -> None:
 
     monkeypatch.setattr(notes_here.writeup, "_fetch_json", refuses)
     assert notes_here._with_room("gemma3:4b") == "gemma3:4b"
+
+
+def test_one_meeting_deleted_meanwhile_does_not_lose_the_others_notes(way) -> None:
+    store = way.service.store
+    other = store.save(
+        mode="meeting",
+        text="hello again",
+        status="saved",
+        duration_seconds=60,
+        metadata={},
+        audio_path=None,
+        note_path=None,
+    )
+    wrote = []
+
+    def write(*, transcript_id, template):
+        if store.get(transcript_id) is None:
+            raise ValueError("That meeting is no longer in History")
+        wrote.append(transcript_id)
+
+    way.service.write_up_meeting = write
+    here = way.service.notes_here
+    here._wanted = {way.meeting: "general", other: "general"}
+    store.set_status(way.meeting, "cancelled")
+    store.delete_discarded(way.meeting)
+    way.looks = [EMPTY]
+    here._run(here._stop)
+    assert wrote == [other] and here._now["phase"] == "done"
+
+
+def test_given_up_and_asked_again_at_once_it_begins_again(way, monkeypatch) -> None:
+    gate = threading.Event()
+    monkeypatch.setattr(notes_here, "_with_room", lambda model: gate.wait(5) and model)
+    way.looks = [EMPTY]
+    begin = {"command": "notes_here_begin", "transcript_id": way.meeting, "template": "general"}
+    way.service.handle(begin)
+    first = way.service.notes_here._thread
+    way.service.handle({"command": "notes_here_begin", "stop": True})
+    way.service.handle(begin)
+    gate.set()
+    first.join(5)
+    way.service.notes_here._thread.join(5)
+    assert way.did.count(("write", way.meeting, "general")) == 1

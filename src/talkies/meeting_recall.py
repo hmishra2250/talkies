@@ -196,10 +196,9 @@ def ended(rows: Iterable[dict[str, Any]], *, now: datetime | None = None) -> lis
     now = (now or datetime.now()).astimezone()
     found = []
     for row, metadata in _shareable(rows):
-        began = _when(row)
-        if began is None or metadata.get("file"):  # a file added to be transcribed: no call ended
+        end = _when(row)  # a meeting's row is made as it stops
+        if end is None or metadata.get("file"):  # a file added to be transcribed: no call ended
             continue
-        end = began + timedelta(seconds=float(row.get("duration_seconds") or 0))
         if not timedelta(0) <= now - end <= JUST:
             continue
         voices = metadata.get("voices")

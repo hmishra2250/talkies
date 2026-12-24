@@ -9,6 +9,7 @@
 // ``first``: what the field was drawn with; ``key``: what puts back the notes from before it.
 S.mine = new Map();
 const MINE_PAUSE = 600; // after the last letter
+const MINE_AGAIN = 4000; // Talkies didn't answer: it may be starting again
 
 const mineBox = () => nodes.page.querySelector('[data-input="my-notes"]');
 const notesOf = (item) => String(item?.metadata?.notes || "");
@@ -20,6 +21,12 @@ function mineDraft(item) {
 }
 
 function mineTab(item) {
+  // Nothing was typed in it, and the notes are others by now (⇧⌘Z, an assistant's): those are shown.
+  const open = S.mine.get(item.id);
+  if (open && !open.busy && !open.key && open.text === open.saved && notesOf(item) !== open.saved) {
+    if (mineBox() && document.activeElement === mineBox()) open.text = open.saved = open.first = notesOf(item);
+    else S.mine.delete(item.id);
+  }
   if (!S.mine.has(item.id) && hasMine(item)) return `<div class="summary read mine">${typedNotes(item, (text, unit) => readable(text, unit, null, null, () => ({})))}</div>`;
   const mine = mineDraft(item);
   return `<div class="mn"><textarea class="mn-t" data-input="my-notes" data-focus="my-notes" aria-label="My notes" aria-describedby="mn-says" maxlength="${NOTES_MAX_CHARS}" placeholder="Type your notes here" spellcheck="true">${esc(mine.first)}</textarea><p class="why" id="mn-says" data-part="mine-said" role="status">${mineSays(mine)}</p></div>`;
@@ -27,6 +34,7 @@ function mineTab(item) {
 
 function mineSays(mine) {
   if (mine.problem) return `<span class="err">Not saved: ${esc(mine.problem)}.</span> <button type="button" class="link" data-action="mine-anyway">Save it anyway</button>`;
+  if (mine.away) return "Not saved yet: Talkies doesn’t answer. It is tried again.";
   return "Saved as you type.";
 }
 
@@ -102,12 +110,14 @@ async function saveMine(id, { anyway = false } = {}) {
   mine.busy = (async () => {
     try {
       const done = await sendJson("/api/notes/mine", "POST", { id, text, ...(anyway ? {} : { was: mine.saved }), since: mine.key });
-      Object.assign(mine, { key: done.undo, saved: text, problem: "" });
+      Object.assign(mine, { key: done.undo, saved: text, problem: "", away: false });
       const item = knownItem(id);
       if (item) item.metadata = { ...item.metadata, notes: text };
       if (done.note_error) showToast(done.note_error, "error");
     } catch (error) {
-      mine.problem = error.message.replace(/\.$/, "");
+      // Refused, it waits for the user. Unheard, as while Talkies starts again, it is tried again.
+      if (error.body) mine.problem = error.message.replace(/\.$/, "");
+      mine.away = !error.body;
     }
   })();
   await mine.busy;
@@ -116,7 +126,8 @@ async function saveMine(id, { anyway = false } = {}) {
     sayMine(mine);
     paint("mt-acts", actsHtml(shownItem(), "mine", region("mt")?.dataset.wide === "1"));
   }
-  if (mine.text !== mine.saved && !mine.problem) await saveMine(id); // typed meanwhile
+  if (mine.away) mine.timer = window.setTimeout(() => closeMine(id), MINE_AGAIN);
+  else if (mine.text !== mine.saved && !mine.problem) await saveMine(id); // typed meanwhile
 }
 
 // The field is left: all of it is saved, and it is read again. What couldn't be saved stays open.

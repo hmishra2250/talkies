@@ -215,3 +215,13 @@ def test_put_back_it_has_its_number_again_and_no_other_ever_gets_it(talkies) -> 
     assert added(talkies, **was)["own"] == item["own"]
     assert "already" in talkies.handle({"command": "own_todo_add", **was})["error"]
     assert len(listed(talkies)) == 2
+
+
+def test_a_discarded_meetings_line_makes_none(talkies) -> None:
+    meeting = call_with(talkies.store)
+    talkies.store.set_status(meeting, "cancelled")
+    request = {"command": "own_todo_add", "text": "Send it", "meeting_id": meeting, "start": 0}
+    assert "discarded" in talkies.handle(request)["error"]
+    assert own_todos.rows(talkies.store, meeting_id=meeting) == []
+    with talkies.store._connect() as connection:
+        assert connection.execute("SELECT count(*) FROM own_todos").fetchone() == (0,)

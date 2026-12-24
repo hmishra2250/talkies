@@ -25,7 +25,7 @@ def machine(monkeypatch, tmp_path):
             raise ConnectionRefusedError
         return {"data": []}
 
-    def model(url, wanted=""):
+    def model(url, wanted="", **_how):
         found = has.servers[url]
         if isinstance(found, Exception):
             raise found

@@ -771,8 +771,8 @@ def test_a_send_never_goes_on_for_the_next_recording_that_takes_a_deleted_id(
     plain = destinations.deliver
 
     def deliver(outgoing, **kwargs):
-        # Deleted permanently as the send starts, and a new sound kept: SQLite gives it
-        # the same id.
+        # Deleted permanently as the send starts, and a new sound kept under the same id, as
+        # an older Talkies on the same database gives it.
         instance.store.set_status(meeting, "cancelled")
         assert instance.handle({"command": "delete_permanently", "transcript_id": meeting})["ok"]
         reused = instance.store.save(
@@ -783,7 +783,9 @@ def test_a_send_never_goes_on_for_the_next_recording_that_takes_a_deleted_id(
             metadata={},
             created_at=datetime.now().astimezone() + timedelta(minutes=1),
         )
-        assert reused == meeting
+        assert reused != meeting
+        with instance.store._connect() as connection:
+            connection.execute("UPDATE transcripts SET id = ? WHERE id = ?", (meeting, reused))
         return plain(outgoing, **kwargs)
 
     monkeypatch.setattr(destinations, "deliver", deliver)

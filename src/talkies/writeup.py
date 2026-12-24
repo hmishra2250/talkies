@@ -126,6 +126,10 @@ def _tagged(model: str) -> str:
     return model if ":" in model else f"{model}:latest"
 
 
+def same_model(one: str, other: str) -> bool:
+    return _tagged(one) == _tagged(other)
+
+
 LOOK_SECONDS = 0.6  # for each server that may not be running
 LIST_SECONDS = 5.0  # for one that has answered, so it is there: worth waiting for
 
@@ -237,12 +241,18 @@ def _fetch_json(request: Request, timeout: float) -> Any:
 
 
 def find_model(
-    url: str = "", model: str = "", *, fetch: Fetch = _fetch_json, timeout: float | None = None
+    url: str = "",
+    model: str = "",
+    *,
+    fetch: Fetch = _fetch_json,
+    timeout: float | None = None,
+    listed: bool = False,
 ) -> LocalModel | None:
     """The first local model server that answers, or the configured one; None if none does.
 
     A configured URL that is not on this computer is refused, not used. ``timeout`` is for each
-    request, and is given by what can't wait (a dictation about to be inserted).
+    request, and is given by what can't wait (a dictation about to be inserted). ``listed``: only
+    a ``model`` that the server says it has.
     """
 
     if url and not is_loopback(url):
@@ -263,6 +273,8 @@ def find_model(
         except (OSError, ValueError):
             continue
         ids = [str(item.get("id")) for item in (listing or {}).get("data", []) if item.get("id")]
+        if listed and model and not any(same_model(model, item) for item in ids):
+            continue
         # Embedding models can't write, and cloud models don't run here; skip them when
         # choosing for the user.
         usable = [item for item in ids if "embed" not in item.lower() and not is_cloud_model(item)]

@@ -102,6 +102,13 @@ function openLine(item, line, { add = false, caret = null } = {}) {
   const raw = summaryLines(item)[line];
   if (!canCorrect(raw)) return;
   if (S.writing.includes(item.id)) return void showToast("The notes are being written up. Correct them when that’s done");
+  // Another line that couldn't be saved keeps its words: they are saved or let go first.
+  const open = lineDraft(item);
+  if (open && !open.busy && lineChanged(open)) {
+    showToast("The line you typed before isn’t saved yet. Save it, or press Esc to let it go", "error");
+    lineBox()?.focus();
+    return;
+  }
   const first = add ? "" : lineWords(raw);
   S.lineDrafts.set(item.id, { line, was: raw, first, text: first, add, busy: false });
   updateMeeting();
@@ -138,13 +145,20 @@ async function saveLine(item, { next = null, focus = true } = {}) {
     done = await sendJson("/api/notes/line", "POST", { id: item.id, line, was, text, ...(add ? { add } : {}) });
   } catch (error) {
     draft.busy = false; // the words stay in the field
+    const other = lineDraft(item);
+    if (other !== draft && !(other && lineChanged(other))) {
+      S.lineDrafts.set(item.id, draft); // another line was opened meanwhile: back to this one
+      updateMeeting();
+    }
     showToast(error.message, "error");
     if (focus) lineBox()?.focus();
     return;
   }
+  const more = lineDraft(item) === draft && draft.text !== text && done.line !== null; // typed on meanwhile
   const before = summaryLines(item).length;
-  if (lineDraft(item) === draft) S.lineDrafts.delete(item.id);
   const at = done.line ?? line;
+  if (more) Object.assign(draft, { line: at, was: `${was.match(LINE_MARK)?.[1] ?? ""}${text}`, first: text, add: false, busy: false });
+  else if (lineDraft(item) === draft) S.lineDrafts.delete(item.id);
   lineShut = { id: item.id, line: at };
   const out = done.line === null;
   staleLists(); // and so are the lists with its to-dos and decisions
@@ -156,6 +170,11 @@ async function saveLine(item, { next = null, focus = true } = {}) {
   await refreshWritten([item.id]);
   if (done.note_error) showToast(done.note_error, "error");
   const now = shownItem();
+  if (more) {
+    draft.was = summaryLines(now?.id === item.id ? now : knownItem(item.id))[draft.line] ?? draft.was;
+    if (document.activeElement !== lineBox()) await saveLine(item, { focus: false });
+    return;
+  }
   if (now?.id !== item.id || lineDraft(now)) return;
   if (next) next(at, summaryLines(now).length - before);
   else if (focus) lineEl(at)?.focus({ preventScroll: true });
