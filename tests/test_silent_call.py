@@ -12,10 +12,20 @@ import numpy as np
 import pytest
 from test_callwatch import Desk
 
-from talkies import chat, companion, diarize, live_speakers, mcp, meeting_recall, outcomes, proof
+from talkies import (
+    chat,
+    companion,
+    diarize,
+    joining,
+    live_speakers,
+    mcp,
+    meeting_recall,
+    outcomes,
+    proof,
+)
 from talkies.call_signs import CallSigns, View
 from talkies.daemon import _carry_voices
-from talkies.live import LiveTranscript
+from talkies.live import LiveTranscript, speaker_label
 from talkies.live_speakers import LiveSpeakers, Recording
 from talkies.meetings import MeetingWatcher, MicUser
 
@@ -426,3 +436,51 @@ def test_a_name_typed_for_the_microphones_voice_is_kept_when_it_is_a_caller() ->
     # Another side at the same time is still another person.
     over = [line(20, 28, "them", voice="them-1")]
     assert not live_speakers.carry_live_names(over, {"them-1": {"name": None}}, live, typed)[1]
+
+
+# ---- pauses, and two parts joined --------------------------------------------------------------
+
+
+@pytest.mark.parametrize("paused", [False, True])
+def test_a_word_after_a_pause_is_not_given_to_who_spoke_before_it(tmp_path, paused) -> None:
+    path = tmp_path / "pause.wav"
+    write(path, sound((6, True, False), (4, True, True)))  # the user, then both at once
+
+    def heard(mono) -> list[tuple]:
+        if len(mono) > 5 * RATE:
+            return [(0.0, 5.9, "one two three four five six", [0.0, 1.0, 2.0, 3.0, 4.0, 5.0])]
+        return [(0.5, 1.0, "yes", [0.5])]
+
+    live = LiveTranscript(path, heard, chunk_seconds=6, max_chunk_seconds=6)
+    if paused:
+        live.end_part(6.0)
+    live._cut_point = lambda _mono: 6 * RATE
+    lines = [(one.text, one.speaker) for one in finished(live)]
+    assert lines[0][1] == "you" and lines[1] == ("yes", None if paused else "you")
+
+
+def test_a_silent_call_joined_to_the_part_before_keeps_who_spoke() -> None:
+    one = {
+        "segments": [line(0, 8, "them", voice="them-1")],
+        "voices": {"them-1": {"name": "Priya", "embedding": PRIYA, "seconds": 8}},
+    }
+    two = {
+        "segments": [
+            line(0, 8, "them", voice="them-2", heard="mic"),
+            line(10, 18, "you", voice="room-1", heard="mic"),
+            line(20, 28, "you", heard="mic"),
+            line(30, 38, "mic"),
+        ],
+        "voices": {
+            "them-2": {"name": None, "embedding": PRIYA, "seconds": 8},
+            "room-1": {"name": "Ana", "embedding": ANA, "seconds": 8},
+        },
+    }
+    whole = joining.merged(one, two, at=9.0, gap={"seconds": 5.0})
+    said = [(speaker_label(each, whole["voices"]), each.get("heard")) for each in whole["segments"]]
+    assert said == [
+        ("Priya", None), ("Priya", "mic"), ("Ana", "mic"), ("You", "mic"), ("Mic", None)
+    ]  # fmt: skip
+    # Told apart again, or transcribed again, they can still be told from the call's own lines.
+    again = diarize.as_heard(whole["segments"])
+    assert [each["speaker"] for each in again] == ["them", "mic", "mic", "mic", "mic"]

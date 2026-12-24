@@ -971,8 +971,10 @@ class LiveTranscript:
         if self.by_channel and chunk.shape[1] == 2:
             found = self._by_channel(chunk, start)
         else:
+            # Not across a pause: the line before it can be minutes older than the file says.
+            resumed = any(abs(part - start) < 0.01 for part in self._parts)
             with self._lock:
-                before = self._segments[-1] if self._segments else None
+                before = self._segments[-1] if self._segments and not resumed else None
             found = with_neighbours(self._mixed(chunk, start), before)
         self.chunks += 1
         with self._lock:
