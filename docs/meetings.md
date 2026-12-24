@@ -415,7 +415,8 @@ call must hold the microphone for 6 s to count. It ends on the surest sign there
 plays nothing any more, after 2 s; only the microphone let go, after 15 s. An app that lets go
 of the microphone on mute stays in the call while the others are still heard: as long as the
 app plays and the recording's call side had sound in the last 12 s, no missing window ends it (a
-title can go while a screen is shared). Too late costs some silence, too early costs words. In a
+title can go while a screen is shared). Nor does silence while Zoom's meeting window is open: the
+user is still in it, and people in the room are heard on the microphone. Too late costs some silence, too early costs words. In a
 browser the sound can be another tab's, so once it has let go of the microphone, which browsers
 keep while a page is muted, sound carries the call for at most 5 minutes after its title or page
 last showed it. While

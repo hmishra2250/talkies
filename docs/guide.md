@@ -1726,7 +1726,8 @@ every measurement are in [meetings.md](meetings.md).
   not appear. An automatic recording stops when Talkies detects the call has ended: about 3
   seconds after the app quits, its meeting window closes or its sound stops, and about 15 when
   all there is to see is that it let go of the microphone. While you are muted and the others are
-  still heard it goes on, whatever the window shows. In a browser that sound can be another
+  still heard it goes on, whatever the window shows, and in Zoom for as long as its meeting window
+  is open, however silent everybody is. In a browser that sound can be another
   tab's: if a video plays as you close a call's tab, the recording can go on for up to about five
   minutes, so stop it yourself then.
   An offer you miss isn't lost: while the call lasts and isn't recorded, the menu bar or tray
