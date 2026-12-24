@@ -96,6 +96,12 @@ def test_one_made_of_a_line_is_heard_there_and_a_new_write_up_leaves_it(talkies)
     ]
 
 
+def test_one_of_a_speaker_without_a_name_is_waited_for(talkies) -> None:
+    meeting = call_with(talkies.store)
+    added(talkies, "Speaker 3: find them", meeting_id=meeting, start=5.0, end=9.0)
+    assert [one["group"] for one in listed(talkies)] == ["others"]
+
+
 def test_an_old_one_stays_until_it_is_done_and_goes_with_its_meeting(talkies) -> None:
     long_ago = (datetime.now().astimezone() - timedelta(days=80)).isoformat()
     old = added(talkies, "Renew the passport", added_at=long_ago)

@@ -12,6 +12,7 @@ const NAME_FIELDS = '[data-input="voice-name"], [data-input="live-voice-name"]';
 const NAMES_SHOWN = 6;
 let knownAt = 0; // when they were last asked for
 let nameList = null; // the list while it is open: { field, el, options, on }
+let nameTaken = null; // the one last chosen from it, saved already: { field, name }
 
 async function loadKnown() {
   if (Date.now() - knownAt < 60000 && S.known) return;
@@ -57,6 +58,14 @@ function fitting(names, typed) {
   return [...fits.filter(({ name }) => foldName(name).startsWith(asked)), ...fits.filter(({ name }) => !foldName(name).startsWith(asked))];
 }
 
+// What is offered for a voice with one click (voiceOffer), by the whole name where it is known.
+function voiceGuess(voice, value, about) {
+  const offer = voiceOffer(voice, value, about.voice_hints, invitedNames(about.calendar, about.voices));
+  if (!offer) return wholeName(voice, value, about);
+  const whole = wholeName(voice, offer, about);
+  return whole ? { ...offer, name: whole.name } : offer;
+}
+
 // For a voice called by a first name that is one known person's: the whole name to offer, and why.
 function wholeName(voice, value, about) {
   const called = foldName(value.name);
@@ -84,8 +93,9 @@ function openNames(field) {
     return;
   }
   const options = fits.slice(0, NAMES_SHOWN);
-  // One person fits: Return takes them. Whoever is called just that is one arrow away.
-  const only = Boolean(typed) && fits.length === 1;
+  // A whole first or last name that is one person's: Return takes them, and whoever is called just
+  // that is one arrow away. "Ana" may still be somebody new beside the Anabel one knows.
+  const only = fits.length === 1 && foldName(fits[0].name).split(" ").includes(foldName(typed));
   if (only) options.push({ name: typed, why: "", just: true });
   if (nameList?.field !== field) closeNames();
   const el = nameList?.el || document.createElement("div");
@@ -135,7 +145,7 @@ function takeName(n, { go = false } = {}) {
   field.value = options[n].name;
   closeNames();
   field.dispatchEvent(new Event("change", { bubbles: true })); // set by itself, no browser says so
-  field.dataset.taken = field.value;
+  nameTaken = { field, name: field.value };
   if (go) field.form?.requestSubmit?.();
 }
 
@@ -148,7 +158,7 @@ document.addEventListener("focusout", (event) => {
 document.addEventListener("input", (event) => {
   const field = event.target;
   if (!field.matches?.(NAME_FIELDS)) return;
-  delete field.dataset.taken;
+  nameTaken = null;
   if (field.value.trim()) openNames(field);
   else closeNames();
   if (!S.known) loadKnown().then(() => document.activeElement === field && field.value.trim() && openNames(field));
@@ -163,7 +173,7 @@ document.addEventListener("scroll", (event) => {
 document.addEventListener("change", (event) => {
   const field = event.target;
   if (!field.matches?.(NAME_FIELDS)) return;
-  if (field.dataset.taken !== undefined && field.dataset.taken === field.value) {
+  if (nameTaken?.field === field && nameTaken.name === field.value) {
     event.stopImmediatePropagation();
     return;
   }

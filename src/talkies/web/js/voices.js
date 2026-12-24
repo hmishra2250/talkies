@@ -111,7 +111,6 @@ function speakersCard(item) {
   if (!rows.length && lines.them) rows.push({ key: "them", name: null, seconds: null });
   if (!rows.length) return "";
   const invitation = invitedNames(meta.calendar, voices);
-  const hints = meta.voice_hints; // name_cues.suggest, kept with the meeting
   wantKnown();
   const busy = meta.voices_status === "working";
   const again = item.audio_path && !busy
@@ -123,7 +122,7 @@ function speakersCard(item) {
         const label = row.key === "them" ? "Them" : speakerLabel({ speaker: meta.file ? "" : row.key.split("-")[0], voice: row.key }, voices) || `Speaker ${row.key.split("-").pop()}`;
         const tint = row.key === "them" ? "" : ` ${voiceTint(row.key)}`;
         const talk = [row.seconds ? fmtDur(row.seconds) : "", lines[row.key] ? `${lines[row.key]} ${plural(lines[row.key], "line")}` : ""].filter(Boolean).join(", ");
-        const offer = voiceOffer(row.key, row, hints, invitation) || wholeName(row.key, row, meta);
+        const offer = voiceGuess(row.key, row, meta);
         const hint = row.named_by === "voice"
           ? `<span class="hint">Recognised by voice</span>`
           : offer ? offerButton("voice-accept", row.key, offer) : "";
@@ -153,14 +152,14 @@ function whoAreThese(item) {
   const how = S.meeting.naming || (keptChoice("unnamed", []).includes(item.id) ? "none" : "");
   const rows = how === "none" ? null : wantsNames(item, { all: how === "all" });
   if (!rows) return "";
-  const { voices = {}, calendar, voice_hints: hints } = item.metadata;
+  const { voices = {}, calendar } = item.metadata;
   const invitation = invitedNames(calendar, voices);
   wantKnown();
   const said = rows.map((row) => {
     const label = row.key === "them" ? "Them" : speakerLabel({ speaker: item.metadata.file ? "" : row.key.split("-")[0], voice: row.key }, { ...voices, [row.key]: { ...row, name: "" } }) || `Speaker ${row.key.split("-").pop()}`;
     const line = clearestLine(item, row.key);
     const hear = item.audio_path && line ? `<button type="button" class="play" data-action="voice-hear" data-voice="${esc(row.key)}" data-focus="hear-${esc(row.key)}" aria-label="Hear ${esc(label)}">${svg("play")}</button>` : '<span class="play none"></span>';
-    const offer = voiceOffer(row.key, row, hints, invitation) || wholeName(row.key, row, item.metadata);
+    const offer = voiceGuess(row.key, row, item.metadata);
     const hint = row.named_by === "voice" ? '<span class="hint">Recognised by voice</span>' : offer ? offerButton("voice-accept", row.key, offer) : "";
     return `<form class="who-row ${row.key === "them" ? "them" : voiceTint(row.key)}" data-form="voice" data-voice="${esc(row.key)}">${hear}<span class="who-said"><b class="who">${esc(label)}</b>${line ? `<q class="lit-in" data-quote="${esc(row.key)}">${esc(line.text)}</q>` : ""}</span><span class="who-name">${nameField("voice-name", row.key, row, label)}${hint}</span></form>`;
   });
@@ -318,14 +317,12 @@ function tellingApart(meta) {
 function liveSpeakersCard(live, { compact = false } = {}) {
   const voices = Object.entries(live.voices || {}).filter(([key]) => key.startsWith("them-"));
   if (!voices.length) return "";
-  const invitation = invitedNames(live.calendar, live.voices);
-  const hints = live.voice_hints; // name_cues.suggest, from what has been said so far
   wantKnown();
   const rows = voices
     .map(([key, value]) => {
       const label = speakerLabel({ speaker: "them", voice: key }, live.voices);
       const talk = value.seconds ? fmtDur(value.seconds) : "";
-      const offer = voiceOffer(key, value, hints, invitation) || wholeName(key, value, live);
+      const offer = voiceGuess(key, value, live);
       const hint = value.named_by === "voice"
         ? `<span class="hint">Recognised by voice</span>`
         : offer ? offerButton("live-voice-accept", key, offer, live.started_at) : "";

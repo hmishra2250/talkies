@@ -533,6 +533,29 @@ Otherwise the page offers to record (naming a call Talkies noticed) and lists pa
 with Ask and Write up for one that ended in the last 3 hours. Endpoints: `GET /api/live`,
 `GET /api/notes-model`, `POST /api/meeting/{start,stop,notes,copy,ask,write-up,private}`.
 
+### Calls by client, and to-dos of one's own (done)
+
+- **A folder is a client's page.** Above the past meetings stand **All** and each folder that holds
+  meetings, with its number (one stop for Tab, then <kbd>←</kbd> <kbd>→</kbd>). One of them lists
+  its meetings only, and above them what is still open from the last 90 days of it, what is due
+  first, and what was decided last. The choice stays while the window is open. ⌘K finds a folder by
+  its name and goes there, or to History, filtered, when it holds no meeting. `clients.py`,
+  `web/js/clients.js`, `GET /api/meetings/folder?id=`.
+- **A to-do by hand.** In To-dos (<kbd>N</kbd>), in ⌘K (**Add a to-do**), or from a line of a
+  transcript: the line's **…**, a right-click, or <kbd>T</kbd> there. "I'll find the five people" is
+  offered as "Find the five people", or with their name first when somebody else said it, and the
+  moment is kept, to be heard again. A day in its words is the day it is due. <kbd>⌫</kbd> removes
+  one, ⌘Z brings it back.
+- They are kept in a table of their own (`own_todos` in the history database, `own_todos.py`), not
+  in the write-up: a new write-up leaves them alone, two joined parts of a call keep them with their
+  moments, and deleting the meeting for good deletes them with it. An older Talkies opens the same
+  file and doesn't see them. Ask, the day's update, **Copy list** and the MCP server's
+  `get_action_items` have them too. Those of a private meeting are shown in the window alone.
+- **Naming a voice** suggests the people Talkies knows: likely ones for that voice, those invited,
+  those named in other meetings or known by voice, found by first or last name. A first name that is
+  one known person's is offered whole ("It's Leo Brandt"), so that one person isn't kept as two.
+  `web/js/names.js`, `GET /api/people/known`.
+
 ### 6. Write-ups (done)
 
 `talkies write-up [ID] --template T --with local|claude|chatgpt`, or Write up in the window

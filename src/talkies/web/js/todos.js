@@ -63,7 +63,7 @@ async function tickTodo(item, done) {
 // tick that is put back.
 async function putTick(item, done, at = "") {
   const mark = (to) => {
-    for (const one of new Set([item, ...(S.todos.items || []), ...(S.recall?.actions || [])])) {
+    for (const one of new Set([item, ...(S.todos.items || []), ...(S.recall?.actions || []), ...(S.mtgIn.page?.todos || [])])) {
       if (todoKey(one) === todoKey(item)) Object.assign(one, { done: to, turned: true });
     }
     updatePage();

@@ -97,7 +97,9 @@ def grouped(items: Iterable[dict[str, Any]], now: datetime | None = None) -> lis
     for item in items:
         group, say = item["whose"], item["text"]
         label = _LABEL.match(say)
-        if label and group == meeting_recall.OTHERS and _NOBODY_SURE.fullmatch(label[1].strip()):
+        unsure = label and _NOBODY_SURE.fullmatch(label[1].strip())
+        # "Speaker 3: find them", which the user added, is somebody they wait for.
+        if unsure and group == meeting_recall.OTHERS and not item.get("own"):
             group = meeting_recall.NOBODY
         if label and group == meeting_recall.YOU and not _SEVERAL.search(label[1]):
             say = say[label.end() :]

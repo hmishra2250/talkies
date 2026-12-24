@@ -13,6 +13,7 @@ const folderShown = () => meetingFolders().find((folder) => folder.id === S.mtgI
 
 // Its meetings, and what they come to. ``append``: the older ones, under those shown.
 async function loadMeetingsIn({ append = false } = {}) {
+  if (!folderShown()) S.mtgIn.id = 0; // deleted since, or its last meeting taken out: all of them
   const { id, older } = S.mtgIn;
   if (!id) return;
   const after = append ? older : null;

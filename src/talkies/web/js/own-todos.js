@@ -187,6 +187,11 @@ function openLineTodo(index) {
   field?.scrollIntoView?.({ block: "nearest" });
 }
 
+function lineTodoHere() {
+  if (!twoColumns(shownItem()) && region("mt")?.dataset.tab !== "words") showTab("words");
+  openLineTodo(lineHere());
+}
+
 function closeLineTodo() {
   const at = S.lineTodo?.para;
   S.lineTodo = null;
@@ -346,7 +351,7 @@ function ownKey(event) {
     removeOwn(Number(own.dataset.own));
   } else if (S.page === "meeting" && key === "t" && drawn?.paras.length && !S.editing) {
     event.preventDefault();
-    openLineTodo(lineHere());
+    lineTodoHere();
   }
 }
 document.addEventListener("keydown", ownKey);
