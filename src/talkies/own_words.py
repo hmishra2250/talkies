@@ -223,7 +223,7 @@ def _worth_it(word: str) -> bool:
 def places(heard: Sequence[str], words: tuple[str, ...]) -> list[Place]:
     """Where the text nearly has one of the user's ``words``, and may have been that word."""
 
-    listed = set(words)  # the short ones too: a "Zoe" that is right isn't somebody else's "Zoom"
+    listed = set(words)  # the short ones too: an "Ana" that is right isn't also an "Anna"
     words = tuple(word for word in words if _worth_it(word))
     if not words or not heard:
         return []

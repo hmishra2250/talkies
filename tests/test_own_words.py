@@ -65,8 +65,8 @@ def test_a_name_of_two_words_counts_only_with_two_capitals_inside_a_sentence():
 
 def test_a_word_that_is_right_already_is_left_alone():
     assert near("we use Supabase and Supabase's") == []
-    assert near("a call with Zoe", ("Zoom", "Zoey")) == [("Zoe", "Zoey"), ("Zoe", "Zoom")]
-    assert near("a call with Zoe", ("Zoom", "Zoey", "Zoe")) == []  # too short to listen for
+    assert near("a call with Ana", ("Anna",)) == [("Ana", "Anna")]
+    assert near("a call with Ana", ("Anna", "Ana")) == []  # listed, if too short to listen for
 
 
 def test_no_place_goes_across_a_comma():
