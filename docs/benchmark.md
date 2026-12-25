@@ -124,6 +124,26 @@ A name heard as two words with a capital each ("Orbit Lane") has been checked to
 measured. That rule changed no listed word in the first half and put none in a wrong place there; it
 hasn't had a test of its own.
 
+### Words that were right and shouldn't change
+
+That test set had no abbreviations in it, and a review found what it missed: with "APIs" on the list
+every API became APIs. So three versions were compared on people talking about their work: ten
+interviews of the [Kubernetes Podcast](https://kubernetespodcast.com/), 156 minutes, word by word
+against the published transcripts, which are edited. "Changed for the worse" is a word that was
+right without the check against the sound and no longer is, listed or not.
+
+| | Words in the transcripts, of them listed | Listed words right: no check, first version, now | Changed for the worse: first version, now |
+|---|---|---|---|
+| Four interviews the list of 40 was made from | 9,035, 286 | 243, 264, 261 | 41, 3 |
+| Three more, the same list | 6,604, 85 | 84, 84, 84 | 5, 2 |
+| Three not used before, a list of 45 | 11,449, 216 | 177, 182, 183 | 37, 3 |
+
+The rule was written after seeing the first seven. The last three were run once, with the list made
+by a rule beforehand and plurals of abbreviations put on it on purpose. 85 of its 216 listed words
+are "Kubernetes" and the gain is small, so they say more about harm than about help. What is still
+wrong: somebody called Letterman became Lieberman, who was on the list, twice. A listed name can
+still take the place of another person's that sounds much like it.
+
 ## Parakeet v3 on Linux
 
 Outside Apple silicon Parakeet runs with weights rounded to 8 bits. Its publisher made them anew in
