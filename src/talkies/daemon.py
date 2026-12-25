@@ -46,6 +46,7 @@ from . import (
     field_watch,
     files,
     finishing,
+    fixed_lines,
     heard,
     hearing,
     importers,
@@ -6716,14 +6717,18 @@ class TalkiesService:
         self, row: dict[str, Any], metadata: dict[str, Any]
     ) -> list[dict[str, Any]]:
         """A saved transcript's timed lines as they are read or handed over, with where the
-        recording was paused. None once the user has edited the text: then it is as they left
-        it, not as first heard."""
+        recording was paused. None once the user has edited the text in a way its lines don't
+        have (fixed_lines.py): then it is as they left it, not as first heard."""
 
-        if row.get("edited_at"):
+        if fixed_lines.text_only(row.get("edited_at"), row.get("text"), metadata):
             return []
-        segments = self._kept_segments(
-            str(row["mode"]), str(row.get("raw_text") or ""), metadata.get("segments") or []
-        )
+        segments = metadata.get("segments") or []
+        if row["mode"] != "meeting":
+            segments = self._kept_segments(
+                str(row["mode"]), str(row.get("raw_text") or ""), segments
+            )
+        # A meeting's as they were saved, the dictionary applied then: as the page and an
+        # assistant have them, whatever was added to it since.
         return pauses.marked(segments, metadata.get("pauses"))
 
     def _row_context(self, row: dict[str, Any], **options: Any) -> MeetingContext:
@@ -7599,7 +7604,8 @@ class TalkiesService:
             self.store.update_metadata(
                 transcript_id, {"summary_basis": notefile.fingerprint(row.get("text"))}
             )
-        updated = self.store.update_text(transcript_id, text)
+        with self._voices_lock:  # which may be putting other voices on the lines just now
+            updated = self.store.update_text(transcript_id, text)
         if updated is None:
             return None
         note_error = self._sync_note(transcript_id)

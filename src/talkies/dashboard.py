@@ -28,6 +28,7 @@ from . import (
     exports,
     files,
     finding,
+    fixed_lines,
     found,
     gnome_window,
     notefile,
@@ -2118,6 +2119,8 @@ def _normalise_transcript(row: dict[str, object]) -> dict[str, object]:
         "app_name": str(row["app_name"]) if row.get("app_name") else None,
         "raw_text": str(row["raw_text"]) if row.get("raw_text") else None,
         "edited": bool(row.get("edited_at")),
+        # Corrected, and not in its timed lines, which are as first heard: not to be shown.
+        "text_only": fixed_lines.text_only(row.get("edited_at"), text, parsed),
         "shown": earlier_text.shown(small),  # comes back with a button that replaces the text
         # Its write-up was made from a transcript corrected since (notefile.summary_is_stale).
         "summary_stale": notefile.summary_is_stale(small),

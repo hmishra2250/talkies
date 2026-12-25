@@ -1597,7 +1597,7 @@ go("meetings");
 await H.advance(0);
 // Corrected by hand: found by its words, however its lines are broken.
 await cite(untimed("L2", "M1", 13, "text", "It goes live (at last)."),
-  kept(13, { edited: true, text: "Hello.\\nIt goes\\nlive (at last). <b>" }));
+  kept(13, { edited: true, text_only: true, text: "Hello.\\nIt goes\\nlive (at last). <b>" }));
 await H.advance(0);
 return { silent, text: lines(), started: nodes.player.started || 0,
   gone: markQuote("other words", "It goes live") };

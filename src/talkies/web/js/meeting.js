@@ -195,7 +195,7 @@ function actsHtml(item, tab, wide) {
 function moreMenu(item) {
   const about = item.metadata || {};
   const entry = (action, label, more = "") => `<button type="button" role="menuitem" data-action="${action}"${more}>${label}</button>`;
-  const timed = !item.edited && about.segments?.length;
+  const timed = !item.text_only && about.segments?.length;
   const formats = [["txt", "Text"], ["md", "Markdown"], ...(timed ? [["srt", "Subtitles, SRT"], ["vtt", "Subtitles, WebVTT"]] : [])];
   const groups = [
     [
@@ -297,7 +297,7 @@ function failedMeeting(item) {
 /* ---------- Transcript ---------- */
 
 function wordsTab(item) {
-  const segments = item.edited ? [] : item.metadata?.segments || [];
+  const segments = item.text_only ? [] : item.metadata?.segments || [];
   if (S.editing) {
     const busy = S.busy.has(item.id) ? " disabled" : "";
     paint("mt-names", "");

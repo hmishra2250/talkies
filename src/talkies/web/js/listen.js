@@ -80,7 +80,7 @@ function placeLines(item) {
   const segments = item.metadata?.segments || [];
   const words = wordTimes.get(item.id)?.words || [];
   const lines = segments.map((seg, i) => ({ start: Number(seg.start) || 0, end: Number(seg.end) || 0, text: String(seg.text || ""), steps: words[i] || null, from: 0, index: i }));
-  if (item.mode === "meeting" && !item.edited) {
+  if (item.mode === "meeting" && !item.text_only) {
     for (const line of lines) line.holder = () => nodes.page.querySelector(`[data-line="${line.index}"]`);
   } else {
     const holder = () => nodes.page.querySelector(`[data-said="${item.id}"]`);

@@ -549,7 +549,7 @@ function detailCard(item) {
   }
   note += missingNote(item);
   // A meeting as said, line by line and by speaker, until the user edits its text.
-  const segments = item.mode === "meeting" && !item.edited ? item.metadata?.segments || [] : [];
+  const segments = item.mode === "meeting" && !item.text_only ? item.metadata?.segments || [] : [];
   const at = S.at?.id === item.id ? S.at : null;
   const shape = shapeShown(item);
   const text = shape

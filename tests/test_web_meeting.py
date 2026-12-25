@@ -309,7 +309,7 @@ await H.advance(0);
 const at = (seconds) => { followSound(seconds); return [listening.on, listening.word]; };
 const words = [at(0.1), at(0.6), at(1.6), at(5), at(15)];
 // Corrected by hand, its lines are found again in the one text; what was changed lies between.
-const edited = talk({}, { edited: true,
+const edited = talk({}, { edited: true, text_only: true,
   text: "Good morning, this is Ines. I have newer screens. Lovely. I was in two tests." });
 placeLines(edited);
 return { words, drawn: html("mt-lines"), asked,
@@ -321,6 +321,24 @@ return { words, drawn: html("mt-lines"), asked,
     assert result["asked"] == 1
     assert result["placed"] == ["Good morning, this is Ines.", "I have newer screens.", "Lovely."]
     assert "lit" not in result["drawn"].replace("split", "")  # nothing is drawn again for it
+
+
+def test_a_meeting_with_a_fixed_word_is_still_shown_by_speaker(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + TALK
+        + """
+await open(talk({}, { edited: true, text_only: false }));
+const fixed = { lines: html("mt-lines"), more: html("mt-acts") };
+await open(talk({}, { edited: true, text_only: true, text: "In my own words." }));
+return { fixed, own: { lines: html("mt-lines"), more: html("mt-acts") } };
+""",
+    )
+    assert "Leo" in result["fixed"]["lines"] and "data-line" in result["fixed"]["lines"]
+    assert "Subtitles, SRT" in result["fixed"]["more"]
+    assert "In my own words." in result["own"]["lines"] and "Leo" not in result["own"]["lines"]
+    assert "Subtitles, SRT" not in result["own"]["more"]
 
 
 def test_past_meetings_are_listed_by_day(tmp_path: Path) -> None:

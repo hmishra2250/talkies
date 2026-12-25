@@ -16,7 +16,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from . import notefile
+from . import fixed_lines, notefile
 from .config import data_dir, state_dir
 from .fold import fold, plain_lines
 from .looking import Looking
@@ -1519,7 +1519,8 @@ class TranscriptStore:
         self, transcript_id: int, text: str, *, by_user: bool = True
     ) -> dict[str, object] | None:
         """New text for a transcript. ``by_user``: a fix the user made, marked as edited (and
-        learnt from); a spoken edit is not one, and leaves the mark as it was."""
+        learnt from), and put in a meeting's lines too (fixed_lines.py); a spoken edit is not
+        one, and leaves the mark as it was."""
 
         with self._connect() as connection:
             if not by_user:
@@ -1527,22 +1528,40 @@ class TranscriptStore:
                     "UPDATE transcripts SET text = ? WHERE id = ?", (text, transcript_id)
                 )
                 return self.get(transcript_id) if result.rowcount else None
+            connection.execute("BEGIN IMMEDIATE")
+            now = datetime.now().astimezone().isoformat(timespec="seconds")
             result = connection.execute(
-                "UPDATE transcripts SET text = ?, edited_at = ? WHERE id = ?",
-                (text, datetime.now().astimezone().isoformat(timespec="seconds"), transcript_id),
+                "SELECT mode, text, edited_at, metadata_json FROM transcripts WHERE id = ?",
+                (transcript_id,),
+            ).fetchone()
+            if result is None:
+                return None
+            mode, shown, edited_at, kept = result
+            if mode == "meeting":
+                metadata = json.loads(kept or "{}")
+                row = {"text": shown, "edited_at": edited_at}
+                if changes := fixed_lines.after_fix(row, metadata, text):
+                    metadata |= changes
+                    metadata = {
+                        k: v for k, v in metadata.items() if v is not None or k not in changes
+                    }
+                    kept = json.dumps(metadata, sort_keys=True)
+            connection.execute(
+                "UPDATE transcripts SET text = ?, edited_at = ?, metadata_json = ? WHERE id = ?",
+                (text, now, kept, transcript_id),
             )
-        return self.get(transcript_id) if result.rowcount else None
+        return self.get(transcript_id)
 
     def swap_text(
         self,
         transcript_id: int,
         now: Mapping[str, object],
         was: Mapping[str, object],
-        about: Mapping[str, object],
+        about: Callable[[dict[str, Any]], Mapping[str, object]],
     ) -> bool:
         """Put an item's text back as it ``was`` (taking_back.py), with the entries of its
-        metadata that belong to it (``about``; None takes one out). False, and nothing changed,
-        unless its text is still what it is ``now``."""
+        metadata that belong to it (``about``, told the metadata as it is; None takes one out).
+        False, and nothing changed, unless its text is still what it is ``now``."""
 
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
@@ -1552,8 +1571,10 @@ class TranscriptStore:
             ).fetchone()
             if row is None or row[1:] != (now["text"], now["raw_text"], now["edited_at"]):
                 return False
-            metadata = {**json.loads(row[0] or "{}"), **about}
-            metadata = {k: v for k, v in metadata.items() if v is not None or k not in about}
+            metadata = json.loads(row[0] or "{}")
+            changes = about(metadata)
+            metadata = {**metadata, **changes}
+            metadata = {k: v for k, v in metadata.items() if v is not None or k not in changes}
             connection.execute(
                 """UPDATE transcripts SET text = ?, raw_text = ?, edited_at = ?, metadata_json = ?
                    WHERE id = ?""",

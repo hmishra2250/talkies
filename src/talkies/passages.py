@@ -21,6 +21,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from .fixed_lines import text_only
 from .live import speaker_label
 
 # A passage is about this long: a minute of talk. The next begins about half way through it.
@@ -77,7 +78,8 @@ def meeting_lines(row: dict[str, Any], metadata: dict[str, Any] | None = None) -
     text."""
 
     metadata = row_metadata(row) if metadata is None else metadata
-    segments = metadata.get("segments") if not row.get("edited_at") else None
+    corrected = text_only(row.get("edited_at"), row.get("text"), metadata)
+    segments = None if corrected else metadata.get("segments")
     if isinstance(segments, list) and segments:
         lines = _from_segments(segments, metadata.get("voices"))
         if lines:

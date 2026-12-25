@@ -198,7 +198,7 @@ function fileNote(item) {
 }
 
 function saveFormats(item) {
-  const timed = !shapeShown(item) && !item.edited && item.metadata?.segments?.length;
+  const timed = !shapeShown(item) && !item.text_only && item.metadata?.segments?.length;
   return [["txt", "Text"], ["md", "Markdown"], ...(timed ? [["srt", "Subtitles, SRT"], ["vtt", "Subtitles, WebVTT"]] : [])];
 }
 

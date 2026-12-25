@@ -29,6 +29,7 @@ from threading import Lock
 from typing import Any
 
 from . import brief
+from .fixed_lines import text_only
 from .fold import fold
 from .live import speaker_label
 from .passages import meeting_lines, row_metadata
@@ -226,7 +227,8 @@ def pieces(row: dict[str, Any], metadata: dict[str, Any]) -> list[Piece]:
 
     segments = metadata.get("segments")
     voices = metadata.get("voices") if isinstance(metadata.get("voices"), dict) else None
-    if row.get("mode") == "meeting" and not row.get("edited_at") and isinstance(segments, list):
+    corrected = text_only(row.get("edited_at"), row.get("text"), metadata)
+    if row.get("mode") == "meeting" and not corrected and isinstance(segments, list):
         found = _timed(segments, voices)
         if found:
             return found
