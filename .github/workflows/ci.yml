@@ -10,6 +10,9 @@ on:
 permissions:
   contents: read
 
+env:
+  UV_HTTP_RETRIES: "8" # a runner's network can be gone for a minute: three tries were too few
+
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   # A newer push to a pull request replaces the run before it; main's runs all finish.
