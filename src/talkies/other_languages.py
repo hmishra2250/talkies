@@ -73,3 +73,9 @@ def words_not_sounds(text: str, language: str = "") -> frozenset[str]:
         return frozenset().union(*(_WORDS[code] for code, n in counts.items() if n == most))
     code = language.casefold().partition("-")[0]
     return _WORDS.get(_ALSO.get(code, code), frozenset()) if most == english else frozenset()
+
+
+def german(text: str) -> bool:
+    """Whether ``text`` is in German, where any noun is written with a capital, as a name is."""
+
+    return words_not_sounds(text) == _WORDS["de"]

@@ -29,6 +29,11 @@ _NOBODY = one_of(
     " group groups guild helpdesk info list meeting meetings notifications office projector room"
     " rooms sales squad staff support team teams zoom"
 )
+# Words of meetings that the word list hasn't, and that a title writes with a capital.
+_OF_MEETINGS = one_of(
+    "kickoff offboarding offsite onboarding onsite planning podcast retro roadmap scrum standup"
+    " teardown timeline walkthrough webinar workstream"
+)
 _AFTER = one_of("jr sr ii iii iv phd md mba esq")  # "Tavrin Jr", "Ana Tavrin, PhD"
 _BESIDE = re.compile(r"\([^)]*\)|\[[^\]]*\]|<[^>]*>")  # "Ana Tavrin (Kestrevo)"
 _AND_MORE = re.compile(r"\s+(?:[-–—|/@]|via)\s+.*$", re.IGNORECASE)  # "Ana Tavrin | Kestrevo"
@@ -120,4 +125,10 @@ def _in_title(title: Any) -> list[str]:
     words = [re.sub(r"['’]s$", "", word) for word in re.findall(WORD, str(title or ""))]
     if not known_word("the") or not _is_english(words):
         return []
-    return [word for word in words if _plain_name(word) and not everyday_word(word.casefold())]
+    return [
+        word
+        for word in words
+        if _plain_name(word)
+        and word.casefold() not in _OF_MEETINGS
+        and not everyday_word(word.casefold())
+    ]

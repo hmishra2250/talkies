@@ -104,8 +104,11 @@ def test_a_title_gives_only_a_plain_name_among_english_words() -> None:
     assert names_on(invited(title="Kestrevo weekly review")) == ["Kestrevo"]
     assert names_on(invited(title="Budget review with Kestrevo's people")) == ["Kestrevo"]
     # Joined words, capitals and other languages are left alone: "one on one" stays that.
-    for title in ("OneOnOne weekly review", "Weekly KTV review", "Planung Zeichnung Rechnung"):
-        assert names_on(invited(title=title)) == []
+    for title in (
+        *("OneOnOne weekly review", "Weekly KTV review", "Planung Zeichnung Rechnung"),
+        *("Offsite Planning with the Team", "Webinar: how to write"),
+    ):
+        assert names_on(invited(title=title)) == [], title
 
 
 def test_a_title_gives_nothing_without_a_word_list(monkeypatch) -> None:
@@ -190,6 +193,17 @@ def test_a_meeting_transcribed_again_has_its_names(tmp_path, monkeypatch) -> Non
     again = instance.handle({"command": "retry_transcript", "transcript_id": meeting})
     assert again["ok"] and again["text"] == SPELLED
     assert instance.store.get(meeting)["raw_text"] == HEARD
+
+
+def test_in_german_a_noun_is_not_taken_for_a_name(tmp_path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    bauer = Attendee("Oksanne Bauer", "ob@example.com")
+    row = {"metadata_json": json.dumps({"calendar": invited(bauer)})}
+    said = "Wir wissen noch nicht, ob die Dauer für das Projekt mit Oksanne bauer klar ist."
+    [line] = instance._clean_segments([{"text": said}], row)
+    assert line["text"] == said.replace("bauer", "Bauer")
+    [line] = instance._clean_segments([{"text": "Then we ask Dauer about the plan."}], row)
+    assert line["text"] == "Then we ask Bauer about the plan."
 
 
 def test_the_switch_for_the_dictionary_is_theirs_too(tmp_path, monkeypatch) -> None:

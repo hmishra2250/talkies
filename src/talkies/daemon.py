@@ -65,6 +65,7 @@ from . import (
     name_cues,
     nano,
     notefile,
+    other_languages,
     outbound,
     pauses,
     place,
@@ -5471,7 +5472,7 @@ class TalkiesService:
         ``meeting``: the recording it is from, for the names of the people on it."""
 
         latin = profile.latin_hindi and roman.has_devanagari(raw_text)
-        words = self._words_for(meeting, profile.replacements)
+        words = self._words_for(meeting, profile.replacements, said=raw_text)
         style = style_for(app_name, profile.styles) if profile.styles is not None else None
         text = normalize_text(
             raw_text,
@@ -6693,10 +6694,11 @@ class TalkiesService:
         """Segments with the user's dictionary applied, and the names of the people on the
         ``meeting`` they are from (_words_for), as their transcript has it."""
 
-        vocabulary = self._vocabulary(meeting)
+        items = [asdict(one) if not isinstance(one, dict) else dict(one) for one in segments]
+        said = " ".join(str(item.get("text") or "") for item in items) if meeting else ""
+        vocabulary = self._vocabulary(meeting, said)
         cleaned = []
-        for segment in segments:
-            item = asdict(segment) if not isinstance(segment, dict) else dict(segment)
+        for item in items:
             item["text"] = normalize_text(
                 str(item.get("text") or ""),
                 replacements=self.config.replacements,
@@ -8452,25 +8454,28 @@ class TalkiesService:
             self._learned_revision += 1
 
     def _vocabulary(
-        self, meeting: ActiveRecording | dict[str, Any] | None = None
+        self, meeting: ActiveRecording | dict[str, Any] | None = None, said: str = ""
     ) -> list[str] | None:
         """The words spelled the user's way (_words_for); None where Settings has that off."""
 
         if not self.config.behavior.spell_vocabulary:
             return None
-        return self._words_for(meeting)
+        return self._words_for(meeting, said=said)
 
     def _words_for(
         self,
         meeting: ActiveRecording | dict[str, Any] | None = None,
         replacements: dict[str, str] | None = None,
+        *,
+        said: str = "",
     ) -> list[str]:
         """The user's own words and, for a ``meeting`` (the one being recorded, or its row in
         History), the names of the people on it after them (meeting_words.py).
 
         Worked out anew each time, and nothing is kept or changed: the calendar may answer a
         moment after the meeting began, and a voice can be named at any time. ``replacements``:
-        the dictionary to read, where a mode has its own."""
+        the dictionary to read, where a mode has its own. ``said``: the words to be spelled, if
+        there are any yet; in German only full names count, or "Dauer" would become Bauer."""
 
         if replacements is None:
             replacements = self.config.replacements
@@ -8485,7 +8490,10 @@ class TalkiesService:
             named = [voice.get("name") for voice in voices if isinstance(voice, dict)]
         else:
             return own
-        return [*own, *meeting_words.beside(own, meeting_words.names_on(calendar, named))]
+        names = meeting_words.names_on(calendar, named)
+        if other_languages.german(said):
+            names = [name for name in names if " " in name]
+        return [*own, *meeting_words.beside(own, names)]
 
     def set_style(self, category: str, style: str) -> dict[str, Any]:
         """How dictations read in one kind of app, now and in config.toml."""
