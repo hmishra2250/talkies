@@ -33,7 +33,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, BinaryIO
 
-from . import decode, model_turns, speech_model
+from . import decode, model_turns, own_words, speech_model
 from .config import data_dir
 from .live import LiveTranscript, format_segments, speech_finder
 from .store import write_note
@@ -452,7 +452,8 @@ class _Transcript(LiveTranscript):
         self._estimate()
 
     def _hear(self, mono: Any, *, careful: bool = False) -> list[tuple[Any, ...]]:
-        with self.jobs.turn(self.job) as waited:
+        listed = own_words.listening_for(self.jobs.service._words_to_hear())
+        with self.jobs.turn(self.job) as waited, listed:
             self.waited += waited
             engine, _notice = self.engine()
             if self.language and model_turns.hears_the_language(engine):  # as Settings are now

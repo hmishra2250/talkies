@@ -68,6 +68,7 @@ from . import (
     notefile,
     other_languages,
     outbound,
+    own_words,
     pauses,
     place,
     questions,
@@ -2135,7 +2136,7 @@ class TalkiesService:
         recording.live = _or_without(
             "transcribing as it records",
             lambda: self._transcribe_live(
-                mode, destination, engine, timed=recording.cues is not None
+                mode, destination, engine, timed=recording.cues is not None, recording=recording
             ),
         )
         if mode == "meeting" and recording.live is not None:
@@ -2273,10 +2274,17 @@ class TalkiesService:
         return _or_without("how Talkies is", self.status, going)
 
     def _transcribe_live(
-        self, mode: str, path: Path, engine: Any, *, timed: bool = False
+        self,
+        mode: str,
+        path: Path,
+        engine: Any,
+        *,
+        timed: bool = False,
+        recording: ActiveRecording | None = None,
     ) -> LiveTranscript | None:
         """What transcribes a recording while it is made, started; None when nothing does.
-        ``timed``: a dictation with when each word was said (cues.py)."""
+        ``timed``: a dictation with when each word was said (cues.py). ``recording``: whose words
+        and names to listen for."""
 
         transcribe_samples = getattr(engine, "transcribe_samples", None)
         # transcribe_samples takes 16 kHz audio; at other rates the file is transcribed at stop.
@@ -2294,10 +2302,12 @@ class TalkiesService:
         if mode == "dictation":
             live = self._live_dictation(path, engine, timed=timed)
         else:
+            listed = functools.partial(self._words_to_hear, recording)
+            transcribe_samples = own_words.checked(transcribe_samples, listed)
             live = LiveTranscript(
                 path,
-                words if meeting else transcribe_samples,
-                fill_holes=_careful(engine) if meeting else None,
+                own_words.checked(words, listed) if meeting else transcribe_samples,
+                fill_holes=own_words.checked(_careful(engine), listed) if meeting else None,
                 speech=speech_finder(engine),
                 by_channel=mode == "meeting" and self._channels_apart(),
                 preview=transcribe_samples if mode == "meeting" else None,
@@ -2517,6 +2527,7 @@ class TalkiesService:
         """What transcribes a dictation as it is spoken, and how its text is made up at the end."""
 
         hear, tries = self._pace.timed(engine, words=timed), Tries(engine)
+        hear = own_words.checked(hear, self._words_to_hear)
         if self.config.behavior.dictation_text == "pieces" or not whole.suits(engine):
             return LiveTranscript(path, hear, tries=tries)
         expected = functools.partial(self._pace.expected, engine)
@@ -5284,12 +5295,13 @@ class TalkiesService:
                 LOG.warning("Meeting model: %s", notice)
                 notify("Transcribing with dictation’s model", notice, urgency="normal")
             try:
-                raw_text, metadata = _transcribe_again(
-                    model_turns.InTurns(engine, self.model_turns.turn),
-                    path,
-                    item,
-                    by_channel=self._channels_apart(),
-                )
+                with own_words.listening_for(self._words_to_hear(item)):
+                    raw_text, metadata = _transcribe_again(
+                        model_turns.InTurns(engine, self.model_turns.turn),
+                        path,
+                        item,
+                        by_channel=self._channels_apart(),
+                    )
                 notice = notice or getattr(engine, "notice", None)
                 if notice:
                     metadata = {**metadata, "model_notice": notice}
@@ -5473,7 +5485,8 @@ class TalkiesService:
         ``meeting``: the recording it is from, for the names of the people on it."""
 
         latin = profile.latin_hindi and roman.has_devanagari(raw_text)
-        words = self._words_for(meeting, profile.replacements, said=raw_text)
+        heard = self._heard_names(meeting)
+        words = self._words_for(None if heard else meeting, profile.replacements, said=raw_text)
         style = style_for(app_name, profile.styles) if profile.styles is not None else None
         text = normalize_text(
             raw_text,
@@ -6362,7 +6375,8 @@ class TalkiesService:
 
         self._say({"kind": "work", "message": "Listening to the instruction"})
         try:
-            raw_text, _metadata = active.transcriber.transcribe(path)
+            with own_words.listening_for(self._words_to_hear()):
+                raw_text, _metadata = active.transcriber.transcribe(path)
         finally:
             self._last_model_activity = time.monotonic()
             path.unlink(missing_ok=True)
@@ -6574,9 +6588,10 @@ class TalkiesService:
                 loaded_now = True
             self._alternate_used = time.monotonic()
             try:
-                raw_text, metadata = _transcribe_again(
-                    self._alternate[1], path, item, by_channel=self._channels_apart()
-                )
+                with own_words.listening_for(self._words_to_hear(item)):
+                    raw_text, metadata = _transcribe_again(
+                        self._alternate[1], path, item, by_channel=self._channels_apart()
+                    )
             finally:
                 self._alternate_used = time.monotonic()
         return raw_text, {**metadata, "model": model, "_loaded_now": loaded_now}
@@ -8462,11 +8477,29 @@ class TalkiesService:
     def _vocabulary(
         self, meeting: ActiveRecording | dict[str, Any] | None = None, said: str = ""
     ) -> list[str] | None:
-        """The words spelled the user's way (_words_for); None where Settings has that off."""
+        """The words spelled the user's way (_words_for); None where Settings has that off.
+
+        Not the names on a call that was checked for them by its sound: by the letters alone,
+        one guest's name could be put in place of somebody else's that is near it."""
 
         if not self.config.behavior.spell_vocabulary:
             return None
-        return self._words_for(meeting, said=said)
+        return self._words_for(None if self._heard_names(meeting) else meeting, said=said)
+
+    def _heard_names(self, meeting: ActiveRecording | dict[str, Any] | None) -> bool:
+        """Whether the model was asked about the names as it transcribed (own_words.py)."""
+
+        if isinstance(meeting, ActiveRecording):
+            backend = getattr(meeting.transcriber or self.transcriber, "backend", "")
+        else:
+            backend = earlier_text.metadata_of(meeting).get("backend") if meeting else ""
+        return str(backend).startswith("mlx/")
+
+    def _words_to_hear(self, meeting: ActiveRecording | dict[str, Any] | None = None) -> list[str]:
+        """The words to listen for as something is transcribed (own_words.py): those spelled the
+        user's way afterwards, none where Settings has that off."""
+
+        return self._words_for(meeting) if self.config.behavior.spell_vocabulary else []
 
     def _words_for(
         self,

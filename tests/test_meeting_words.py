@@ -236,3 +236,16 @@ def test_a_voice_named_on_the_call_is_a_word_of_that_meeting(tmp_path, monkeypat
     assert json.loads(row["metadata_json"])["voices"]["them-1"]["name"] == "Oksanne Tavrin"
     assert instance._words_for(row)[-3:] == ["Oksanne Tavrin", "Oksanne", "Tavrin"]
     assert "Tavrin" not in instance._words_for()
+
+
+def test_names_checked_by_their_sound_are_not_put_in_by_their_letters(tmp_path, monkeypatch):
+    """Where the model was asked about the guests' names, the letters alone change nobody's."""
+
+    talkies = service(tmp_path, monkeypatch)
+    row = {"metadata_json": json.dumps({"calendar": {"attendees": [{"name": "Tomas Kestrel"}]}})}
+    asked = json.loads(row["metadata_json"]) | {"backend": "mlx/gpu"}
+    heard = {"metadata_json": json.dumps(asked)}
+    assert "Tomas Kestrel" in talkies._words_to_hear(row)
+    assert talkies._words_to_hear(heard) == talkies._words_to_hear(row)
+    assert "Tomas Kestrel" in talkies._vocabulary(row)
+    assert "Tomas Kestrel" not in talkies._vocabulary(heard)

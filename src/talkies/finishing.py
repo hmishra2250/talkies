@@ -38,6 +38,7 @@ from . import (
     modes,
     nano,
     outbound,
+    own_words,
     place,
     questions,
     return_key,
@@ -498,11 +499,12 @@ def recognise(run: Finish, capture: Capture) -> Words:
             # The file is that one piece: given to the model as it is, it gives nothing again.
             raw_text, metadata = "", {**live_result[1], "speech_without_words": True}
         else:
-            raw_text, metadata = engine.transcribe(capture.path)
-            if active.mode == "dictation" and not raw_text.strip():
-                again = tries.whole_file(capture.path)
-                if again is not None:
-                    raw_text, metadata = again[0], {**metadata, **again[1]}
+            with own_words.listening_for(service._words_to_hear(active)):
+                raw_text, metadata = engine.transcribe(capture.path)
+                nothing = active.mode == "dictation" and not raw_text.strip()
+                again = tries.whole_file(capture.path) if nothing else None
+            if again is not None:
+                raw_text, metadata = again[0], {**metadata, **again[1]}
         notice = active.model_notice or getattr(engine, "notice", None)
         if notice:
             metadata = {**metadata, "model_notice": notice}
