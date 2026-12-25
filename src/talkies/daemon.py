@@ -2571,7 +2571,7 @@ class TalkiesService:
         }
         # A meeting is read line by line; a dictation or note is one text.
         texts = [segment.text for segment in segments]
-        names = self._words_for(active)
+        names = self._words_for(active if active.mode == "meeting" else None)
         if active.mode == "dictation":  # one text, however often it was paused
             texts = after_pauses(segments, active.pauses.gaps, names)
         return joined(texts, live.seams if active.mode != "meeting" else (), names), metadata
