@@ -1580,8 +1580,8 @@ that mostly is ("Kestrevo weekly review").
   dictionary if you need them.
 - In German, where every noun has a capital, only full names count.
 - A last name heard wrong right after a first name stays as heard, as any longer name does.
-- A name given to a voice after the meeting counts where its lines are shown. The saved text has it
-  once the meeting is transcribed again.
+- A name given to a voice after the meeting counts in write-ups, exports and what you share. History
+  spells it once the meeting is transcribed again.
 - **Spells your dictionary words your way** (`behavior.spell_vocabulary`) turns this off too.
 
 ## Screen context

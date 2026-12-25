@@ -88,7 +88,7 @@ def _parts(name: Any) -> list[str]:
         turned = first and first.casefold().replace(".", "") not in _AFTER
         value = f"{first} {last}" if turned and (" " not in last or last[0].islower()) else last
     parts = value.split()
-    if any(re.search(r"[\d@_:]", part) or part.casefold() in _NOBODY for part in parts):
+    if any(re.search(r"[\d@_:]|\w\w\.\w", part) or part.casefold() in _NOBODY for part in parts):
         return []
     # Initials say nothing of how a name is spelled, and "Ana L" would be found in other words.
     parts = [part.strip(".,;'’\"") for part in parts if not re.fullmatch(r"\w\.?|(\w\.)+", part)]
@@ -123,7 +123,7 @@ def _in_title(title: Any) -> list[str]:
     any noun would look like a name; without a word list, any word."""
 
     words = [re.sub(r"['’]s$", "", word) for word in re.findall(WORD, str(title or ""))]
-    if not known_word("the") or not _is_english(words):
+    if not words or not known_word("the") or not _is_english(words):
         return []
     return [
         word

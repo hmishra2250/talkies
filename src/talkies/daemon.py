@@ -8491,7 +8491,7 @@ class TalkiesService:
         else:
             return own
         names = meeting_words.names_on(calendar, named)
-        if other_languages.german(said):
+        if names and other_languages.german(said):
             names = [name for name in names if " " in name]
         return [*own, *meeting_words.beside(own, names)]
 

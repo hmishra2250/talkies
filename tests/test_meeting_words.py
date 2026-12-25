@@ -79,6 +79,7 @@ def test_a_name_is_read_as_calendars_write_it(name: str, words: list[str]) -> No
     [
         Attendee("", "oksanne.tavrin@example.com"),  # only an address: how it is spelled is a guess
         Attendee("oksanne@example.com", "oksanne@example.com"),
+        Attendee("oksanne.tavrin", "ot@example.com"),
         Attendee("Tavrin Room", "r@example.com", kind="room"),
         Attendee("Tavrin Room", "r@example.com"),  # as some calendars list it
         Attendee("Oksanne 4", "r@example.com"),
