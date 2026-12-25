@@ -78,7 +78,7 @@ so, and says it.
 
 A line from `search_transcripts` or from `get_transcript` with `lines: true` is a sentence or two
 by one speaker. These are the same lines that Ask about your meetings cites in the window. A
-meeting has them only if its times were kept: one you corrected by hand, imported, or recorded
+meeting has them only if its times were kept: one you wrote anew by hand, imported, or recorded
 before Talkies kept times gives its text and an empty list of lines, never a guessed time.
 
 ### Decisions and action items

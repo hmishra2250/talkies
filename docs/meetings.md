@@ -658,7 +658,7 @@ on Monday.` It is told to put the number after each thing it says. Each number i
 against what was sent. One that was sent becomes the meeting, the start and end, the speaker and
 the line's own words; one that was not is taken out, and a point left with none is marked "no
 source". An answer that cites nothing says that it points to no line in your meetings, and shows
-the nearest lines instead. A transcript corrected by hand, or an old or imported one, has no
+the nearest lines instead. A transcript written anew by hand, or an old or imported one, has no
 times: its lines are cited by their words, without a time, and nothing is said to be played.
 
 **Finding by meaning** (`meaning.py`, `meaning_worker.py`; off by default). "Why are people

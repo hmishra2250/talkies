@@ -147,7 +147,7 @@ shows when that was said, "▸ 14:22": press it to hear just that passage and to
 the line, with **Open in transcript** (<kbd>O</kbd>) below them. By keyboard, <kbd>Tab</kbd> goes to
 the write-up, <kbd>↑</kbd> and <kbd>↓</kbd> from line to line, <kbd>Space</kbd> plays and
 <kbd>Esc</kbd> closes. On a touch screen, tap the line. Without its recording you get the words
-alone, and without times when the transcript was corrected by hand.
+alone, and without times when the transcript was [written anew by hand](#cancel-undo-and-corrections).
 
 Talkies finds the passage itself, by the words, with no model. A number, date or name in the line
 has to have been said there, and a to-do has to have been taken on by whoever it names, or there is
@@ -1292,7 +1292,7 @@ its sound is kept or not as **Settings → Meetings** says for meetings.
 **Save as**, in the **More** menu of a meeting, voice note or file, saves its transcript as text,
 Markdown (with the write-up and your notes), or SRT or WebVTT subtitles. The people speaking are
 named when there is more than one. Subtitles need the times of the words, so they aren't offered
-once you have edited the text.
+once you have [written much of the text anew](#cancel-undo-and-corrections).
 
 ### In a terminal
 
@@ -1416,7 +1416,15 @@ it comes out right next time. A term typed in lowercase counts when it is no Eng
 to redis). Nothing is added without a click. Everyday words ("their" to "they're"), days and dates,
 numbers, case and punctuation, rewrites, and words the dictionary already fixes are not suggested:
 run over 883 of Wispr Flow's own style edits it suggested one entry, and over the benchmark's
-misheard terms it suggested only the right words.
+misheard terms it suggested only the right words. The length of the text doesn't matter: a word fixed
+in a meeting of two hours is offered as well.
+
+In a meeting, a word you fix is fixed in the line it was said in, which keeps its speaker and its
+time: the page, the write-up, the note, the exports and an assistant all read the line as you
+corrected it. So it is with words you add or take out inside a line. Where Talkies can't tell whose
+the new words are (a sentence typed between two people's lines, more than about 20 words in one
+place, or much of the text written anew), it doesn't guess: your text is kept just as you typed it,
+and that meeting is shown as one text, without speakers and times. ⌘Z brings the lines back.
 
 A fix to a meeting or voice note reaches its Markdown note too, and what Send to sends. Talkies
 owns two sections of that note, `## Summary` and `## Transcript`: a fix, **Transcribe again**, a
@@ -1479,6 +1487,12 @@ to write when it hears something else ("grafanna" is Grafana). It works in dicta
 meetings and files. Talkies also suggests words, from a fix you make and from names it keeps getting
 wrong, and adds none until you press **Add**. In code,
 [names from your projects](#names-from-your-projects) need no entries here.
+
+A word counts from the next recording on. What is in History stays as it was written, and an older
+meeting's page, write-up, exports and an assistant all read it that way: put the word right there
+with [Fix a word](#cancel-undo-and-corrections), then press **Rewrite** for the write-up. What is
+written can hold what is heard ("Plimsy" is Plimsy Cloud): where you said all of it, nothing is
+added.
 
 One field adds them. Type a word and press Return. Type `->` after it, or press ⌘Return (Ctrl+Return
 on Linux), and the field splits into what is heard and what is written. Paste a list, one on each
@@ -1798,7 +1812,8 @@ every measurement are in [meetings.md](meetings.md).
   said is lit, in voice notes too, and the page follows until you scroll away. Click a word to
   play from it. Above the transcript each voice has a lane with a bar wherever it spoke: click a
   bar to go there, or a name to play that person alone. Recordings from before Talkies kept each
-  word's time, and transcripts you corrected, light the line instead.
+  word's time, and [transcripts written anew by hand](#cancel-undo-and-corrections), light the line
+  instead.
 - **Who said what.** After a meeting, Talkies tells apart the people on the call by voice, on
   this computer, and labels their lines **Speaker 1**, **Speaker 2** and so on in History, the
   meeting's note and what Ask and write-ups hand to an assistant. It runs in the
@@ -1906,7 +1921,7 @@ every measurement are in [meetings.md](meetings.md).
     looks through the last 30 days, or the time you name ("this week", "last month"), and says
     which. If none of yours fits, or the question isn't in English, what was said is searched.
   - Every citation is checked against the lines that were sent. One the model made up is removed,
-    and a point left without any is marked **no source**. A transcript you corrected, and an old or
+    and a point left without any is marked **no source**. A transcript you wrote anew, and an old or
     imported one, has no times: its lines are quoted without one.
   - Ask in English, Hindi or Hinglish, whichever the meeting was in. Names such as `C++`, `node.js`
     and `APP-341` are searched as written, case and accents are ignored ("Elodie" finds Élodie), and
