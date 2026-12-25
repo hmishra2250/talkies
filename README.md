@@ -626,6 +626,7 @@ Other measured results, each with its scope:
 | What | Result | Measured on |
 | --- | --- | --- |
 | Dictionary spelling for Parakeet | word errors 6.8% → 5.8% (Parakeet v2) | 48 synthesized clips with 15 names and terms as the dictionary; over 2,453 real dictations in Wispr Flow it changed 11, each read and found right |
+| Dictionary words checked against the sound (Mac) | listed words exactly right 54% → 70% | 160 sentences spoken by a Mac's voices, 40 words listed, Parakeet v3; 209 clips of people speaking were left as they were ([how](docs/benchmark.md#your-own-words)) |
 | Names as shown on screen | restored 40 of 42 names, one wrong change | a synthetic test with one letter of a shown name changed; over 2,423 Wispr Flow dictations it changed one, of unclear benefit |
 | Speaker separation, Nemotron (`speaker_separation = "auto"`) against the classic way, before Silero filled its gaps | diarization error 8.82% → 5.36% | six AMI meetings it was developed on (ES2004a–c, IS1009a–c); its settings were chosen on them |
 | The same, on meetings not used for any choice | 10.93% → 9.01% | four other AMI meetings (TS3003a–d) |

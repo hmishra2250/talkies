@@ -93,3 +93,29 @@ counted as errors.
   pass `--include-snippets`.
 
 Add `--json` for machine-readable output.
+
+## Your own words
+
+How well the words you list come out, with Parakeet v3 on a Mac (`own_words.py`), measured on 25
+December 2026. The limits were set on one half of a test set and tried once on the other, with the
+pass mark written down before. This is the other half, 463 clips: 160 sentences with a listed word,
+94 with a sound-alike or the ordinary word ("the cloud backup"), and 209 public clips of people
+speaking.
+
+| | Spelled afterwards only | Also checked against the sound |
+|---|---|---|
+| Listed words written exactly right | 87 of 160 (54%) | 112 of 160 (70%) |
+| Listed words that were right and no longer are | | 0 |
+| Listed words written where they weren't said, 40 words listed | 0 | 2, both in the sound-alikes |
+| The same with 540 listed | 0 | 8, of them 5 in the people speaking |
+| The same with 1,040 listed | 0 | 10, of them 7 in the people speaking |
+| Word errors, people speaking | 5.5% | 5.5%, and 0.1 points more with 1,040 listed |
+| Time added to the transcription | | 5% with 40 words, 20% with 1,040 |
+
+The gain in listed words is 15.6 points, 95% interval 8.8 to 23.1. In a separate test of 20 pairs of
+near names, one of them invited to the call (Meyer and Meera), no wrong person was named, and the
+invited one's name was right 19 times of 20 against 16 without.
+
+What this doesn't show: the sentences with listed words and the pairs of names are spoken by a Mac's
+voices, not by people, who say names less clearly. There were 40 listed words in this half, so another
+40 could give quite another number. Hesitation, long dictations and mixed languages were not tried.

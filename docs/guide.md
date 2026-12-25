@@ -1564,7 +1564,8 @@ installer does.
 
 ### How dictionary spelling works
 
-Parakeet takes no vocabulary prompt, so Talkies spells your words afterwards: the words in your
+Parakeet takes no vocabulary prompt, so Talkies spells your words afterwards, and on a Mac with
+Apple silicon it [listens for them](#listening-for-your-words) first: the words in your
 dictionary (a word on its own, or what a phrase is written as) and a "Glossary: ..." prompt such
 as `talkies import-wispr` writes. Spacing and case are fixed wherever they occur ("PostgresQL",
 "use effect" and "type script" become PostgreSQL, useEffect and TypeScript), except a word heard
@@ -1578,6 +1579,26 @@ real dictations in Wispr Flow it changed 11, each read and found right. If Parak
 installed or not downloaded, Talkies uses Whisper `small.en`. To use Whisper anyway, set
 `transcription.model = "whisper:small.en"`.
 
+#### Listening for your words
+
+On a Mac with Apple silicon, Parakeet's text is checked against the sound. Where it nearly has one of
+your words, the model scores both spellings on the same moment of the recording, and yours is written
+when it fits about as well: "superbase" becomes Supabase. This works in dictations, meetings, voice
+notes and files, and nothing leaves the computer.
+
+- **A word that is also English** ("cursor", "linear") gets your capital when the words around it fit
+  the name: "I opened the repo in cursor", not "move the cursor".
+- **Ordinary words with other letters are never changed.** "Cloud" doesn't become Claude. If a word is
+  always heard as an ordinary one, add it with what Talkies hears.
+- Words under four letters, addresses and numbers aren't listened for, only spelled as above.
+- A name heard as something quite different stays wrong. Add what was heard to the dictionary.
+- **Keep the list to words you say.** With 40 words, ordinary speech was left alone; with 1,000,
+  some names that weren't on the list were changed to ones that were
+  ([numbers](benchmark.md#your-own-words)).
+
+**Spells your dictionary words your way** (`behavior.spell_vocabulary`) turns this off. On Linux, and
+with Whisper or Qwen3-ASR, only the spelling above applies.
+
 #### Names on a call
 
 In a meeting, the names of the people on the call are spelled the same way, without being in your
@@ -1587,13 +1608,16 @@ meeting (one you gave, or known from an earlier call): the full name, the first 
 name in the event's title counts too, when it is one capitalised word that isn't English in a title
 that mostly is ("Kestrevo weekly review").
 
+- On a Mac with Apple silicon they are checked against the sound, as your words are, and never by the
+  letters alone, so that one guest's name isn't put in place of somebody else's.
 - They count in that meeting only: in the live panel, in the saved transcript and when it is
   transcribed again. Nothing is added to your dictionary, and your own spelling wins.
 - Someone invited by address alone, rooms and mailing lists give no names, nor do parts of a name
   that are ordinary English words ("Mark", "Long") or shorter than three letters. Add those to your
   dictionary if you need them.
 - In German, where every noun has a capital, only full names count.
-- A last name heard wrong right after a first name stays as heard, as any longer name does.
+- Where only the letters are compared, a last name heard wrong right after a first name stays as
+  heard, as any longer name does.
 - A name given to a voice after the meeting counts in write-ups, exports and what you share. History
   spells it once the meeting is transcribed again.
 - **Spells your dictionary words your way** (`behavior.spell_vocabulary`) turns this off too.
