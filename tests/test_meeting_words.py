@@ -249,3 +249,36 @@ def test_names_checked_by_their_sound_are_not_put_in_by_their_letters(tmp_path, 
     assert talkies._words_to_hear(heard) == talkies._words_to_hear(row)
     assert "Tomas Kestrel" in talkies._vocabulary(row)
     assert "Tomas Kestrel" not in talkies._vocabulary(heard)
+
+
+class HeardBy(Says):
+    """Hears ``said``, on ``backend``: one with MLX was asked for the names, another not."""
+
+    def __init__(self, said: str, backend: str) -> None:
+        super().__init__(said)
+        self.backend = backend
+
+    def transcribe(self, _path: Path):
+        lines = [{"start": 0.0, "end": 3.0, "text": self.said}]
+        return self.said, {"model": "fake", "backend": self.backend, "segments": lines}
+
+
+@pytest.mark.parametrize("before", ["mlx/gpu", "cpu/int8"])
+@pytest.mark.parametrize(("now", "written"), [("mlx/gpu", HEARD), ("cpu/int8", SPELLED)])
+def test_a_second_pass_goes_by_the_model_that_made_it(
+    tmp_path, monkeypatch, before, now, written
+) -> None:
+    """Not by the first one's, which may have checked the names by their sound, or not."""
+
+    monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
+    talkies = service(tmp_path, monkeypatch)
+    talkies.config.behavior.calendar_names = True
+    talkies.config.behavior.keep_meeting_audio = True
+    talkies.config.behavior.live_transcription = False
+    talkies.transcriber = HeardBy("First pass in this meeting.", before)
+    item = _recorded(talkies)["transcript_id"]
+    talkies.transcriber = HeardBy(HEARD, now)
+    again = talkies.handle({"command": "retry_transcript", "transcript_id": item})
+    kept = json.loads(talkies.store.get(item)["metadata_json"])
+    assert kept["backend"] == now and again["text"] == written
+    assert [line["text"] for line in kept["segments"]] == [written]

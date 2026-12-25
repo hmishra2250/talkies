@@ -14,7 +14,7 @@ from test_service import service
 
 from talkies import exports, joining
 from talkies.dashboard import _DashboardContext
-from talkies.fixed_lines import mended
+from talkies.fixed_lines import across, mended
 from talkies.found import found
 from talkies.passages import meeting_lines
 
@@ -249,3 +249,55 @@ def test_a_word_added_since_changes_no_reader_of_an_older_meeting(window) -> Non
     for reader, text in _readers(window, item).items():
         assert text.count("Kriya") == 2 and "plim see cloud build" in text, reader
     assert _texts(window, item) == [text for *_who, text in LINES]
+
+
+def test_a_word_over_the_end_of_a_line_is_right_in_the_lines_too(window) -> None:
+    """The text is cleaned as a whole and each line by itself: a name that goes on in the next
+    line was right in one and not in the other, before the user changed anything and after."""
+
+    talkies = window.target
+    talkies.config.replacements["plim see cloud"] = "Plimsy Cloud"
+    pieces = ("I moved plim see", "cloud to Friday. Tell Kriya.")
+    lines = [_segment("them", "them-1", 4.0 * at, said) for at, said in enumerate(pieces)]
+    cleaned = talkies._clean_segments(lines, to_keep=True)
+    assert [line["text"] for line in cleaned] == [
+        "I moved Plimsy Cloud",
+        "to Friday. Tell Kriya.",
+    ]
+    assert [line["start"] for line in cleaned] == [0.0, 4.0]
+    assert [len(line["words"]) for line in cleaned] == [4, 4]
+    text = " ".join(line["text"] for line in cleaned)
+    item = talkies.store.save(
+        mode="meeting",
+        text=text,
+        audio_path=None,
+        note_path=None,
+        metadata={"segments": cleaned, "voices": VOICES},
+    )
+    window.update_text(item, text.replace("Kriya", "Priya"))
+    for reader, said in _readers(window, item).items():
+        assert "Plimsy Cloud" in said and "Priya" in said, reader
+
+
+def test_lines_are_read_on_only_for_what_one_person_said() -> None:
+    def clean(text: str) -> str:
+        return text.replace("plim see cloud", "Plimsy Cloud")
+
+    two = [_segment("them", "them-1", 0.0, "the plim see"), _segment("you", None, 3.0, "cloud is")]
+    assert across(two, clean) == two
+    same = [_segment("you", None, 0.0, "nothing here"), _segment("you", None, 3.0, "to change")]
+    assert across(same, clean) == same
+    assert across([], clean) == []
+
+
+def test_a_line_isnt_changed_for_having_been_cut_short() -> None:
+    """What would be written otherwise in only a part of a line says nothing of the line."""
+
+    def clean(text: str) -> str:
+        return text[:1].upper() + text[1:]
+
+    lines = [
+        _segment("you", None, 0.0, "We saw one two three four five six"),
+        _segment("you", None, 3.0, "And then we left"),
+    ]
+    assert across(lines, clean) == lines

@@ -11,7 +11,7 @@ stays as the user left it, and is shown without lines.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from .notefile import fingerprint
@@ -20,6 +20,7 @@ from .text import changed_words, rewritten
 KEPT = "lines_of"  # in the metadata: the fingerprint of the corrected text the lines go with
 MOST = 20  # words typed in one place, about a sentence: more can be what several people said
 ACROSS = 3  # words changed one for one where one person ends and another begins
+NEXT = 6  # words on each side of where a line ends, in which a word can go on in the next one
 
 
 def text_only(edited: Any, text: Any, metadata: Mapping[str, Any]) -> bool:
@@ -93,6 +94,28 @@ def mended(lines: list[Any], before: str | None, after: str) -> list[dict[str, A
         fixed.append(_line(line, now[first:last]))
         first = last
     return [line for line in fixed if _words(line)] or None
+
+
+def across(lines: list[dict[str, Any]], clean: Callable[[str], str]) -> list[dict[str, Any]]:
+    """``lines``, each already as ``clean`` writes it, with what it writes otherwise once two of
+    one person's are read on: a name said over the end of a line ("we use lang", "chain here").
+    The text, which is cleaned as a whole, has it so already. The name goes to the first line."""
+
+    done: list[dict[str, Any]] = []
+    for line in lines:
+        if done and _who(done[-1]) == _who(line):
+            ends, starts = _words(done[-1])[-NEXT:], _words(line)[:NEXT]
+            apart = (" ".join(ends), " ".join(starts))
+            said = " ".join(apart)
+            now = clean(said)
+            # Not what only comes of reading less than a whole line.
+            if now.split() != said.split() and all(clean(one) == one for one in apart):
+                before, rest = _words(done[-1])[: -len(ends)], _words(line)[len(starts) :]
+                whole = " ".join([*before, *now.split(), *rest])
+                done[-1:] = mended([done[-1], line], None, whole) or [done[-1], line]
+                continue
+        done.append(line)
+    return done
 
 
 def _words(line: Mapping[str, Any]) -> list[str]:

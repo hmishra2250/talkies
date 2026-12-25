@@ -75,6 +75,17 @@ def words_not_sounds(text: str, language: str = "") -> frozenset[str]:
     return _WORDS.get(_ALSO.get(code, code), frozenset()) if most == english else frozenset()
 
 
+def not_english(text: str) -> str:
+    """The language of these that ``text`` is surely in, "" for English or where few of its words
+    tell: "no" and "as" alone are small words of Portuguese too."""
+
+    said = _WORD.findall(text.casefold())
+    counts = {code: sum(word in small for word in said) for code, small in _SMALL_WORDS.items()}
+    code = max(counts, key=lambda one: counts[one])
+    enough = counts[code] >= 3 and counts[code] > sum(word in _ENGLISH for word in said)
+    return code if enough else ""
+
+
 def german(text: str) -> bool:
     """Whether ``text`` is in German, where any noun is written with a capital, as a name is."""
 

@@ -14,6 +14,9 @@ How much worse it may fit depends on what was heard (``_allowed``):
 - a name that is also a word ("Versal"): some, in the middle of a sentence.
 - ordinary words with other letters ("cloud" for Claude): never. That would put words in
   somebody's mouth.
+- what is a term of its own (``_another``): never. An API isn't one of the user's APIs, nor a CPU
+  a GPU, nor GPT-4 their GPT-5, and in a sentence that isn't English a word the English list
+  doesn't have is most likely just a word.
 
 The limits were set on one half of a test set and tried once on the other; docs/benchmark.md has
 the numbers. The words come with each recording (``listening_for``), as a meeting adds the names
@@ -31,7 +34,9 @@ from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any
 
-from .text import known_word
+from . import other_languages
+from .project_terms import one_of
+from .text import common_word, known_word
 
 SHORTEST = 4  # letters: a shorter word is in too much of what people say
 LONGEST = 4  # words heard in place of one of the user's
@@ -47,7 +52,19 @@ NO_WORD = 3.0
 NO_WORD_ALIKE = 10.0  # and so much more for each 1.0 they are more alike than ALIKE_FROM
 ALIKE_FROM = 0.7
 
+# Abbreviations the model writes by itself: one of them in the text, in capitals, was said. None of
+# two letters, which can be a piece of a name it doesn't know.
+KNOWN_ABBREVIATIONS = one_of(
+    "ACL AJAX AMD API ARM ASCII AWS BIOS CDN CEO CFO CLI CMS CORS CPU CRD CRM CRUD CSS CSV"
+    " CTO CVE DDOS DHCP DNS DOM ERP ETL FAQ FTP GCP GDPR GPU GRPC GUI HDMI HIPAA HTML HTTP"
+    " HTTPS IAM IDE IOT IPC ISO JPEG JPG JSON JWT KPI LLM LLVM MCP MFA MVP NAT NFS NLP NPM"
+    " NPU OCR OKR OOM ORM PDF PHP PNG POC PRD RAG RAID RAM RBAC RDP REGEX RFC RGB ROI RPC RSS"
+    " SAAS SDK SEO SKU SLA SLO SMTP SOC SQL SRE SSD SSH SSL SSO SVG TCP TLS TOML TPU TTL TTS"
+    " UDP URI URL USB UTC UTF UUID VAT VLAN VPC VPN WASM XML XSS YAML ZIP"
+)
+
 _MARKS = '.,?!;:"'
+_ABBREVIATION = re.compile(r"[A-Z][A-Z0-9]{1,6}s?")
 _WORDS: ContextVar[tuple[str, ...]] = ContextVar("talkies_own_words", default=())
 
 
@@ -145,6 +162,8 @@ def alike(heard: str, word: str) -> float:
     from difflib import SequenceMatcher
 
     letters = SequenceMatcher(None, _squash(heard), _squash(word), autojunk=False).ratio()
+    if _ABBREVIATION.fullmatch(word):
+        return letters  # said letter by letter: "a PaaS" is nothing like APIs
     sounds = SequenceMatcher(None, _sound(heard), _sound(word), autojunk=False).ratio()
     return max(letters, _SOUND_COUNTS * sounds)
 
@@ -275,9 +294,56 @@ def _may_change(heard: Sequence[str], at: int, size: int, core: str, word: str) 
     if core.casefold() == word.casefold() and word[:1].islower():
         # "Kubectl get pods": the capital is the sentence's.
         return at > 0 and heard[at - 1][-1:] not in ".?!"
-    if _squash(core) == _squash(word) or not ordinary(core):
+    if _squash(core) == _squash(word):
         return True
-    return _is_name(heard, at, core)
+    if _another(core, word) or _foreign(tuple(heard), core, word):
+        return False
+    return not ordinary(core) or _is_name(heard, at, core)
+
+
+def _another(core: str, word: str) -> bool:
+    """Whether what was heard is a term of its own beside the user's ``word``, however near: with
+    another number in it, an abbreviation, or an ordinary word with another ending."""
+
+    if _digits(core) != _digits(word):
+        return True  # GPT-4 for GPT-5
+    parts = core.split()
+    if any(part.removesuffix("s") in KNOWN_ABBREVIATIONS for part in parts):
+        return True  # an API for APIs, JSON for Jason
+    short = _ABBREVIATION.fullmatch(word) is not None
+    if short and any(map(_ABBREVIATION.fullmatch, parts)):
+        return True
+    if not short and not (ordinary(core) and _common(word)):
+        return False  # "Clauding Chrome" is Claude in Chrome
+    return _stem(core) == _stem(word)  # the Computing for Compute
+
+
+def _common(word: str) -> bool:
+    """A word of English, or several of one, and not a name."""
+
+    plain = word.casefold()
+    return common_word(plain) or common_word(plain.removesuffix("s"))
+
+
+def _digits(text: str) -> str:
+    return "".join(letter for letter in text if letter.isdigit())
+
+
+def _stem(text: str) -> str:
+    return re.sub("(?:ings?|ed|ers?|es|e|s)$", "", _squash(text))
+
+
+@lru_cache(64)
+def _language(heard: tuple[str, ...]) -> str:
+    return other_languages.not_english(" ".join(heard))
+
+
+def _foreign(heard: tuple[str, ...], core: str, word: str) -> bool:
+    """Whether it says nothing here that a word is none of English, as the rest isn't either: so
+    for a word without a capital and, in German, for any noun. A full name is still a name."""
+
+    language = _language(heard)
+    return bool(language) and (core.islower() or language == "de" and " " not in word)
 
 
 def _is_name(heard: Sequence[str], at: int, core: str) -> bool:
@@ -496,8 +562,9 @@ class Listener:
 
 
 def _with_marks(heard: str, word: str) -> str:
-    """``word`` with the possessive and the comma or full stop that were heard with it."""
+    """``word`` with the possessive, the quotes and the comma or full stop heard with it."""
 
     core = heard.strip(_MARKS)
-    tail = heard[len(heard.rstrip(_MARKS)) :]
-    return word + ("'s" if core.endswith("'s") and not word.endswith("'s") else "") + tail
+    first, tail = heard[: -len(heard.lstrip(_MARKS))], heard[len(heard.rstrip(_MARKS)) :]
+    whose = "'s" if core.endswith("'s") and not word.endswith("'s") else ""
+    return first + word + whose + tail
