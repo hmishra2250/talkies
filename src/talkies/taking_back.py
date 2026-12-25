@@ -18,6 +18,8 @@ from collections import OrderedDict
 from collections.abc import Mapping
 from typing import Any, NamedTuple
 
+from . import fixed_lines
+
 MOST = 40  # texts, of all the window's steps back and forth
 COLUMNS = ("text", "raw_text", "edited_at")
 # What the user sets, or has written, beside the text: taking a text back never touches it. A new
@@ -51,6 +53,16 @@ class Swap(NamedTuple):
     now: dict[str, Any]
     was_about: dict[str, Any]
     now_about: dict[str, Any]
+
+    def about(self, metadata: Mapping[str, Any]) -> dict[str, Any]:
+        """The entries to put back in ``metadata``. A meeting's lines may have been given to other
+        voices since a word was fixed in them: then only the words go back."""
+
+        lines, fix = metadata.get("segments"), self.was["raw_text"] == self.now["raw_text"]
+        if not fix or not lines or lines == self.now_about.get("segments", lines):
+            return self.was_about
+        words = fixed_lines.mended(lines, self.now["text"], self.was["text"])
+        return {**self.was_about, "segments": words or self.was_about["segments"]}
 
 
 class Notes(NamedTuple):
@@ -182,7 +194,7 @@ class Replaced:
             raise ValueError(GONE)
         if isinstance(swap, Notes):
             return self._put_notes_back(store, key, swap)
-        if not store.swap_text(swap.transcript_id, swap.now, swap.was, swap.was_about):
+        if not store.swap_text(swap.transcript_id, swap.now, swap.was, swap.about):
             raise ValueError(CHANGED if store.get(swap.transcript_id) else GONE)
         with self._lock:
             self._kept.pop(key, None)

@@ -98,7 +98,7 @@ function updateLiveLines(lines, live, { copy = false } = {}) {
 
 // Name the voices in a meeting: everywhere it is shown, and two named alike become one.
 function speakersCard(item) {
-  if (item.mode !== "meeting" || item.edited) return "";
+  if (item.mode !== "meeting" || item.text_only) return "";
   const meta = item.metadata || {};
   const voices = meta.voices || {};
   const segments = meta.segments || [];
@@ -138,7 +138,7 @@ function speakersCard(item) {
 // The voices to name: those without one, and those named since the card came; or every voice.
 function wantsNames(item, { all = false } = {}) {
   const segments = item.metadata?.segments || [];
-  if (item.mode !== "meeting" || item.edited || !segments.length || item.status === "failed") return null;
+  if (item.mode !== "meeting" || item.text_only || !segments.length || item.status === "failed") return null;
   const voices = item.metadata.voices || {};
   const rows = Object.entries(voices).map(([key, value]) => ({ key, ...value }));
   if (!rows.length && all && segments.some((seg) => seg.speaker === "them")) rows.push({ key: "them", name: null });

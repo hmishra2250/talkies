@@ -41,7 +41,17 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import IO, Any
 
-from . import apart, meeting_recall, notefile, outbound, outcomes, own_todos, pauses, questions
+from . import (
+    apart,
+    fixed_lines,
+    meeting_recall,
+    notefile,
+    outbound,
+    outcomes,
+    own_todos,
+    pauses,
+    questions,
+)
 from .companion import MAX_CONTEXT_CHARS, PRESETS
 from .config import load_config, state_dir
 from .fold import fold, fold_find
@@ -1134,7 +1144,9 @@ class Server:
         metadata.pop("shapes", None)  # other ways of saying what the note says
         metadata.pop("voice_hints", None)  # names for the window to offer, not for an assistant
         segments = metadata.pop("segments", None) or []
-        if row.get("edited_at") or row["mode"] != "meeting":
+        corrected = fixed_lines.text_only(row.get("edited_at"), text, metadata)
+        fixed = {fixed_lines.KEPT: metadata.pop(fixed_lines.KEPT, None)}
+        if corrected or row["mode"] != "meeting":
             # As first heard: the user has edited the text since. A voice note's text is the
             # whole of it; its timed lines can hold words the speaker took back ("scratch
             # that") that the text leaves out.
@@ -1155,7 +1167,7 @@ class Server:
         labelled = format_segments(segments, voices) if segments else ""
         part = None
         if moment is not None:
-            every = _timed_lines(row, {"segments": segments, "voices": voices})
+            every = _timed_lines(row, {**fixed, "segments": segments, "voices": voices})
             part = _part(transcript_id, every, moment)
             whole = len(labelled)
             labelled = "\n".join(map(_line_text, part))
@@ -1179,7 +1191,7 @@ class Server:
             item["lines"] = part
         elif with_lines:
             # Empty where no times were kept (or the text was corrected since).
-            item["lines"] = _timed_lines(row, {"segments": segments, "voices": voices})
+            item["lines"] = _timed_lines(row, {**fixed, "segments": segments, "voices": voices})
             # In the text as well: it is all that Claude Code and Codex are given.
             labelled = "\n".join(map(_line_text, item["lines"])) or labelled
         header = [_summary_line(item)]

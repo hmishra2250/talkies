@@ -4,8 +4,8 @@ A line is what an answer cites and what a click plays: a sentence or two of one 
 timed segments the meeting was saved with. Segments of a few words ("Yeah.", "So, um") are joined
 to what the same person says next, as alone they would make a poor quote.
 
-A transcript the user has corrected, an imported one and one from before Talkies kept segments
-have no times: their lines are their sentences, with the text exact and the time unknown
+A transcript the user wrote anew (fixed_lines.py), an imported one and one from before Talkies kept
+segments have no times: their lines are their sentences, with the text exact and the time unknown
 (``start`` is None), and nothing pretends otherwise. The meeting's written-up notes are lines
 too, of kind "notes": what a model wrote about the meeting, not what was said in it.
 
@@ -21,6 +21,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from .fixed_lines import text_only
 from .live import speaker_label
 
 # A passage is about this long: a minute of talk. The next begins about half way through it.
@@ -77,7 +78,8 @@ def meeting_lines(row: dict[str, Any], metadata: dict[str, Any] | None = None) -
     text."""
 
     metadata = row_metadata(row) if metadata is None else metadata
-    segments = metadata.get("segments") if not row.get("edited_at") else None
+    corrected = text_only(row.get("edited_at"), row.get("text"), metadata)
+    segments = None if corrected else metadata.get("segments")
     if isinstance(segments, list) and segments:
         lines = _from_segments(segments, metadata.get("voices"))
         if lines:

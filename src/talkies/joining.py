@@ -28,7 +28,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from . import brief, typed
+from . import brief, fixed_lines, typed
 from .diarize import combined, similarity
 from .live import wav_data_offset
 from .meetings import MEET_APP, MEET_ROOM, MeetingSignal
@@ -119,7 +119,10 @@ def check(first: dict[str, Any] | None, second: dict[str, Any] | None) -> None:
     chats = [_metadata(row).get("chat_thread") for row in (first, second)]
     if all(chats):
         raise CannotJoin("Both meetings have a chat, and one meeting has one. Clear one first")
-    if first.get("edited_at") or second.get("edited_at"):
+    if any(
+        fixed_lines.text_only(row.get("edited_at"), row.get("text"), _metadata(row))
+        for row in (first, second)
+    ):
         raise CannotJoin("One of them was corrected by hand, so its lines no longer have times")
 
 
@@ -146,6 +149,8 @@ def join(
     metadata = merged(one, two, at=recorded, gap=gap(first, second, one, automatic=automatic))
     text = "\n".join(t for t in (str(first["text"]), str(second["text"])) if t.strip())
     metadata |= _write_ups(first, second, text)
+    if fixed_lines.KEPT in metadata:  # a word was fixed in one, in its lines as well
+        metadata[fixed_lines.KEPT] = fingerprint(text)
     row = None
     try:
         if joined is not None and audio is not None and before is not None:

@@ -129,10 +129,12 @@ def test_the_clock_sees_audio_arrive_by_itself(tmp_path: Path) -> None:
     time.sleep(0.2)
     arrived = time.monotonic()
     clock.path.write_bytes(bytes(shortfall._HEADER_BYTES + 3200))  # a tenth of a second of it
+    while clock._part.seen is None and time.monotonic() < arrived + 20:
+        time.sleep(0.01)  # its own thread sees it, on a busy computer a moment late
     time.sleep(0.4)
     clock.stop()
     # From when it arrived, however long the computer took: not from the clock's start.
-    assert 0.4 <= clock.seconds <= time.monotonic() - arrived + 0.15
+    assert 0.5 <= clock.seconds <= time.monotonic() - arrived + 0.15
 
 
 # ---- through the service ------------------------------------------------------------------------

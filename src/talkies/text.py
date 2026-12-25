@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from bisect import bisect_left
 from collections import Counter
 from collections.abc import Iterable
 from functools import lru_cache
@@ -1220,29 +1221,89 @@ def _letters(word: str) -> int:
     return mask
 
 
+_PASSES = 6  # one entry may write what another hears, and that one what a third does
+
+
 def _replace_words(text: str, replacements: dict[str, str]) -> str:
     """The dictionary's phrases replaced, whole words in any case. Those of more words come first,
-    or "grafanna" would leave nothing of "grafanna clout" to find; otherwise in its order."""
+    or "grafanna" would leave nothing of "grafanna clout" to find; otherwise in its order.
+
+    What is written the user's way already stays: with "Plimsy" written "Plimsy Cloud", the text
+    "Plimsy Cloud" is not made "Plimsy Cloud Cloud", nor is a "cloud" in it replaced by an entry
+    of its own. So the dictionary can be applied to a text again and changes nothing. Entries that
+    go round in circles never come to that: they are applied once."""
+
+    once = text
+    every = entries = sorted(replacements.items(), key=lambda entry: -entry[0].count(" "))
+    for turn in range(_PASSES):
+        text, wrote = _replaced_once(text, entries, replacements)
+        if not wrote:
+            return text
+        once = once if turn else text
+        # Only an entry with a word of what was just written can have more to do.
+        new = "\n".join(wrote).casefold()
+        entries = [
+            entry
+            for entry in every
+            if "" in wrote or any(word in new for word in entry[0].casefold().split())
+        ]
+    return once
+
+
+def _replaced_once(
+    text: str, entries: list[tuple[str, str]], replacements: dict[str, str]
+) -> tuple[str, set[str]]:
+    """``text`` with each of ``entries`` replaced in turn, and what was written that way."""
 
     def special(value: str) -> bool:  # the two letters that re and casefold pair differently
         return "ı" in value or "İ" in value
 
+    wrote: set[str] = set()
     folded, odd = text.casefold(), special(text)
-    for source, target in sorted(replacements.items(), key=lambda entry: -entry[0].count(" ")):
+    for source, target in entries:
         # Looked for first: a pattern for each of thousands of phrases would take a tenth of a
         # second for every dictation.
         if not (odd or special(source) or source.casefold() in folded):
             continue
+        around = _written_around(source, replacements)
+        # The longest first; each in a group of its own, to tell which was found.
+        pattern = "|".join(f"({one})" for one in [*map(_as_written, around), _whole_word(source)])
+        others = {at for at, written in enumerate(around, 1) if written != target}
         replaced = re.sub(
-            _whole_word(source),
-            lambda _, replacement=target: replacement,
+            pattern,
+            lambda found, others=others, target=target: (
+                found.group() if found.lastindex in others else target
+            ),
             text,
             flags=re.IGNORECASE,
         )
         if replaced != text:
             text = replaced
             folded, odd = text.casefold(), special(text)
-    return text
+            wrote.add(target)
+    return text, wrote
+
+
+def _written_around(source: str, replacements: dict[str, str]) -> list[str]:
+    """What the dictionary writes that has ``source`` in it and more, the longest first."""
+
+    heard, pattern = source.casefold(), re.compile(_whole_word(source), re.IGNORECASE)
+    around = {
+        one
+        for one in replacements.values()
+        if heard in (whole := one.casefold()) and whole != heard and pattern.search(one)
+    }
+    return sorted(around, key=lambda one: (-len(one), one))
+
+
+def _as_written(target: str) -> str:
+    """A pattern for ``target`` where a text has it already, with either apostrophe. An end that
+    is no letter ("C++") needs no space after it."""
+
+    letter = rf"[\w{INDIC}]"
+    start = f"(?<!{letter})" if re.match(letter, target[:1]) else ""
+    end = f"(?!{letter})" if re.match(letter, target[-1:]) else ""
+    return start + re.sub("['’]", "['’]", re.escape(target)) + end
 
 
 def vocabulary_terms(initial_prompt: str, replacements: dict[str, str]) -> list[str]:
@@ -1496,6 +1557,74 @@ _NOT_LEARNED = frozenset(
 _EDGE_PUNCTUATION = ".,;:!?\"'“”‘’()[]{}…"
 
 
+Change = tuple[str, int, int, int, int]  # as difflib has it: "replace", old[a:b], new[c:d]
+_MEET = 8  # so many words in a row that are the same again end a changed part
+_COMPARED = 400_000  # old words times new ones: a larger part is taken as changed whole
+
+
+def changed_words(old: list[str], new: list[str]) -> list[Change]:
+    """Where two texts differ, word by word: difflib's opcodes without those that are equal.
+
+    difflib alone takes seconds for a long meeting. Here the words that are the same are
+    passed over, and it is only given each part that changed, up to where the texts meet again."""
+
+    from difflib import SequenceMatcher
+
+    first, last_old, last_new = 0, len(old), len(new)
+    while first < min(last_old, last_new) and old[first] == new[first]:
+        first += 1
+    while min(last_old, last_new) > first and old[last_old - 1] == new[last_new - 1]:
+        last_old, last_new = last_old - 1, last_new - 1
+    runs: dict[tuple[str, ...], list[int]] = {}  # where each run of words stands in the new text
+    for at in range(first, last_new - _MEET + 1):
+        runs.setdefault(tuple(new[at : at + _MEET]), []).append(at)
+    changes: list[Change] = []
+    i = j = first
+    while i < last_old or j < last_new:
+        if i < last_old and j < last_new and old[i] == new[j]:
+            i, j = i + 1, j + 1
+            continue
+        a, b = _meet_again(old, runs, (i, j), (last_old, last_new))
+        if (a - i) * (b - j) > _COMPARED:
+            changes.append(("replace", i, a, j, b))
+        else:
+            parts = SequenceMatcher(None, old[i:a], new[j:b], autojunk=False).get_opcodes()
+            changes += [
+                (tag, i + i1, i + i2, j + j1, j + j2)
+                for tag, i1, i2, j1, j2 in parts
+                if tag != "equal"
+            ]
+        i, j = a, b
+    return changes
+
+
+def _meet_again(
+    old: list[str],
+    runs: dict[tuple[str, ...], list[int]],
+    at: tuple[int, int],
+    end: tuple[int, int],
+) -> tuple[int, int]:
+    """The nearest place after ``at`` from which both texts go on alike, else their ``end``."""
+
+    (i, j), best = at, end
+    away = end[0] - i + end[1] - j
+    for a in range(i, end[0] - _MEET + 1):
+        if a - i >= away:
+            break
+        places = runs.get(tuple(old[a : a + _MEET]), [])
+        place = bisect_left(places, j)
+        if place < len(places) and a - i + places[place] - j < away:
+            best, away = (a, places[place]), a - i + places[place] - j
+    return best
+
+
+def rewritten(changes: list[Change], words: int) -> bool:
+    """A rewrite of a text of ``words`` words, not a fix: too much changed to say what was
+    misheard, or where the new words belong."""
+
+    return sum(i2 - i1 for _tag, i1, i2, _j1, _j2 in changes) > max(3, 0.4 * words)
+
+
 def learn_corrections(
     before: str,
     after: str,
@@ -1519,25 +1648,21 @@ def learn_corrections(
     from difflib import SequenceMatcher
 
     old, new = before.split(), after.split()
-    if not old or not new or len(old) * len(new) > 400_000:
+    if not old or not new:
         return []
 
     def bare(word: str) -> str:
         return word.strip(_EDGE_PUNCTUATION)
 
-    matcher = SequenceMatcher(None, [bare(w) for w in old], [bare(w) for w in new], autojunk=False)
-    # A rewrite, not a fix: too much changed to say which word was misheard.
-    kept = sum(block.size for block in matcher.get_matching_blocks())
+    changes = changed_words([bare(word) for word in old], [bare(word) for word in new])
     skipped = Counter() if skipped is None else skipped
-    if len(old) - kept > max(3, 0.4 * len(old)):
+    if rewritten(changes, len(old)):
         skipped["rewritten"] += 1
         return []
     english = _is_english(new)
     known_heard = {phrase.casefold() for phrase in replacements or {}}
     found: list[dict[str, str]] = []
-    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
-        if tag == "equal":
-            continue
+    for tag, i1, i2, j1, j2 in changes:
         if tag != "replace":
             skipped["words added" if tag == "insert" else "words deleted"] += 1
             continue
@@ -1607,9 +1732,12 @@ def _is_english(words: list[str]) -> bool:
     """Whether most of the longer words are English ones. In another language every ordinary
     fix would look like a term; without the system's word list nothing can be said."""
 
-    longer = [word for each in words if len(word := each.strip(_EDGE_PUNCTUATION)) > 3]
-    known = sum(everyday_word(word.casefold()) for word in longer if word.isalpha())
-    return known_word("the") and (not longer or known >= 0.5 * len(longer))
+    # Each looked up once: a long meeting says the same few thousand again and again.
+    longer = Counter(word for each in words if len(word := each.strip(_EDGE_PUNCTUATION)) > 3)
+    known = sum(
+        times for word, times in longer.items() if word.isalpha() and everyday_word(word.casefold())
+    )
+    return known_word("the") and known >= 0.5 * longer.total()
 
 
 def _closest_span(heard: list[str], written: list[str]) -> tuple[str, str]:

@@ -147,7 +147,7 @@ shows when that was said, "▸ 14:22": press it to hear just that passage and to
 the line, with **Open in transcript** (<kbd>O</kbd>) below them. By keyboard, <kbd>Tab</kbd> goes to
 the write-up, <kbd>↑</kbd> and <kbd>↓</kbd> from line to line, <kbd>Space</kbd> plays and
 <kbd>Esc</kbd> closes. On a touch screen, tap the line. Without its recording you get the words
-alone, and without times when the transcript was corrected by hand.
+alone, and without times when the transcript was [written anew by hand](#cancel-undo-and-corrections).
 
 Talkies finds the passage itself, by the words, with no model. A number, date or name in the line
 has to have been said there, and a to-do has to have been taken on by whoever it names, or there is
@@ -873,7 +873,7 @@ just before, instead of being pasted itself. The Shortcuts page lists them too.
 
 | Say | What happens |
 | --- | --- |
-| "change Tuesday to Wednesday", "replace the meeting with a call" | Those words become the new ones wherever they are in it (whole words, any case; a capital at a sentence start stays). Up to 5 words to find and 6 to write. If they aren't in it, what you said is pasted as a dictation |
+| "change Tuesday to Wednesday", "replace the meeting with a call" | Those words become the new ones wherever they are in it (whole words, any case; a capital at a sentence start stays). Up to 5 words to find and 6 to write. Both are spelled as your dictionary writes them; the words to find are looked for as you said them first. If they aren't in it, what you said is pasted as a dictation |
 | "delete that", "scratch that" | Deletes it |
 | "undo that", "undo" | Takes back the last spoken edit; with none, the paste |
 | "delete the last word", "delete the last sentence" | Deletes the end of it |
@@ -1292,7 +1292,7 @@ its sound is kept or not as **Settings → Meetings** says for meetings.
 **Save as**, in the **More** menu of a meeting, voice note or file, saves its transcript as text,
 Markdown (with the write-up and your notes), or SRT or WebVTT subtitles. The people speaking are
 named when there is more than one. Subtitles need the times of the words, so they aren't offered
-once you have edited the text.
+once you have [written much of the text anew](#cancel-undo-and-corrections).
 
 ### In a terminal
 
@@ -1416,7 +1416,15 @@ it comes out right next time. A term typed in lowercase counts when it is no Eng
 to redis). Nothing is added without a click. Everyday words ("their" to "they're"), days and dates,
 numbers, case and punctuation, rewrites, and words the dictionary already fixes are not suggested:
 run over 883 of Wispr Flow's own style edits it suggested one entry, and over the benchmark's
-misheard terms it suggested only the right words.
+misheard terms it suggested only the right words. The length of the text doesn't matter: a word fixed
+in a meeting of two hours is offered as well.
+
+In a meeting, a word you fix is fixed in the line it was said in, which keeps its speaker and its
+time: the page, the write-up, the note, the exports and an assistant all read the line as you
+corrected it. So it is with words you add or take out inside a line. Where Talkies can't tell whose
+the new words are (a sentence typed between two people's lines, more than about 20 words in one
+place, or much of the text written anew), it doesn't guess: your text is kept just as you typed it,
+and that meeting is shown as one text, without speakers and times. ⌘Z brings the lines back.
 
 A fix to a meeting or voice note reaches its Markdown note too, and what Send to sends. Talkies
 owns two sections of that note, `## Summary` and `## Transcript`: a fix, **Transcribe again**, a
@@ -1479,6 +1487,12 @@ to write when it hears something else ("grafanna" is Grafana). It works in dicta
 meetings and files. Talkies also suggests words, from a fix you make and from names it keeps getting
 wrong, and adds none until you press **Add**. In code,
 [names from your projects](#names-from-your-projects) need no entries here.
+
+A word counts from the next recording on. What is in History stays as it was written, and an older
+meeting's page, write-up, exports and an assistant all read it that way: put the word right there
+with [Fix a word](#cancel-undo-and-corrections), then press **Rewrite** for the write-up. What is
+written can hold what is heard ("Plimsy" is Plimsy Cloud): where you said all of it, nothing is
+added.
 
 One field adds them. Type a word and press Return. Type `->` after it, or press ⌘Return (Ctrl+Return
 on Linux), and the field splits into what is heard and what is written. Paste a list, one on each
@@ -1550,7 +1564,8 @@ installer does.
 
 ### How dictionary spelling works
 
-Parakeet takes no vocabulary prompt, so Talkies spells your words afterwards: the words in your
+Parakeet takes no vocabulary prompt, so Talkies spells your words afterwards, and on a Mac with
+Apple silicon it [listens for them](#listening-for-your-words) first: the words in your
 dictionary (a word on its own, or what a phrase is written as) and a "Glossary: ..." prompt such
 as `talkies import-wispr` writes. Spacing and case are fixed wherever they occur ("PostgresQL",
 "use effect" and "type script" become PostgreSQL, useEffect and TypeScript), except a word heard
@@ -1563,6 +1578,49 @@ terms as the dictionary, this took Parakeet v2's word errors from 6.8% to 5.8%; 
 real dictations in Wispr Flow it changed 11, each read and found right. If Parakeet is not
 installed or not downloaded, Talkies uses Whisper `small.en`. To use Whisper anyway, set
 `transcription.model = "whisper:small.en"`.
+
+#### Listening for your words
+
+On a Mac with Apple silicon, Parakeet's text is checked against the sound. Where it nearly has one of
+your words, the model scores both spellings on the same moment of the recording, and yours is written
+when it fits about as well: "superbase" becomes Supabase. This works in dictations, meetings, voice
+notes and files, and nothing leaves the computer.
+
+- **A word that is also English** ("cursor", "linear") gets your capital when the words around it fit
+  the name: "I opened the repo in cursor", not "move the cursor".
+- **Ordinary words with other letters are never changed.** "Cloud" doesn't become Claude. If a word is
+  always heard as an ordinary one, add it with what Talkies hears.
+- Words under four letters, addresses and numbers aren't listened for, only spelled as above.
+- A name heard as something quite different stays wrong. Add what was heard to the dictionary.
+- **Keep the list to words you say.** With 40 words, ordinary speech was left alone; with 1,000,
+  some names that weren't on the list were changed to ones that were
+  ([numbers](benchmark.md#your-own-words)).
+
+**Spells your dictionary words your way** (`behavior.spell_vocabulary`) turns this off. On Linux, and
+with Whisper or Qwen3-ASR, only the spelling above applies.
+
+#### Names on a call
+
+In a meeting, the names of the people on the call are spelled the same way, without being in your
+dictionary: "Kriya" becomes Priya when Priya is invited. They are taken from the meeting's calendar
+event, when [Calendar](#meetings) is on, and from the voices with a name in that
+meeting (one you gave, or known from an earlier call): the full name, the first name and the last. A
+name in the event's title counts too, when it is one capitalised word that isn't English in a title
+that mostly is ("Kestrevo weekly review").
+
+- On a Mac with Apple silicon they are checked against the sound, as your words are, and never by the
+  letters alone, so that one guest's name isn't put in place of somebody else's.
+- They count in that meeting only: in the live panel, in the saved transcript and when it is
+  transcribed again. Nothing is added to your dictionary, and your own spelling wins.
+- Someone invited by address alone, rooms and mailing lists give no names, nor do parts of a name
+  that are ordinary English words ("Mark", "Long") or shorter than three letters. Add those to your
+  dictionary if you need them.
+- In German, where every noun has a capital, only full names count.
+- Where only the letters are compared, a last name heard wrong right after a first name stays as
+  heard, as any longer name does.
+- A name given to a voice after the meeting counts in write-ups, exports and what you share. History
+  spells it once the meeting is transcribed again.
+- **Spells your dictionary words your way** (`behavior.spell_vocabulary`) turns this off too.
 
 ## Screen context
 
@@ -1798,7 +1856,8 @@ every measurement are in [meetings.md](meetings.md).
   said is lit, in voice notes too, and the page follows until you scroll away. Click a word to
   play from it. Above the transcript each voice has a lane with a bar wherever it spoke: click a
   bar to go there, or a name to play that person alone. Recordings from before Talkies kept each
-  word's time, and transcripts you corrected, light the line instead.
+  word's time, and [transcripts written anew by hand](#cancel-undo-and-corrections), light the line
+  instead.
 - **Who said what.** After a meeting, Talkies tells apart the people on the call by voice, on
   this computer, and labels their lines **Speaker 1**, **Speaker 2** and so on in History, the
   meeting's note and what Ask and write-ups hand to an assistant. It runs in the
@@ -1906,7 +1965,7 @@ every measurement are in [meetings.md](meetings.md).
     looks through the last 30 days, or the time you name ("this week", "last month"), and says
     which. If none of yours fits, or the question isn't in English, what was said is searched.
   - Every citation is checked against the lines that were sent. One the model made up is removed,
-    and a point left without any is marked **no source**. A transcript you corrected, and an old or
+    and a point left without any is marked **no source**. A transcript you wrote anew, and an old or
     imported one, has no times: its lines are quoted without one.
   - Ask in English, Hindi or Hinglish, whichever the meeting was in. Names such as `C++`, `node.js`
     and `APP-341` are searched as written, case and accents are ignored ("Elodie" finds Élodie), and
@@ -1958,7 +2017,8 @@ every measurement are in [meetings.md](meetings.md).
 - **Calendar (off by default).** Settings › Connections › **Names meetings from your calendar**
   names a meeting after the calendar event under way when it starts, matched by time and by the
   call's link or app, and keeps who was invited. The Speakers list then offers the invitees as
-  names, and "It's <name>" when one voice and one invitee are left. **Briefs you before
+  names, and "It's <name>" when one voice and one invitee are left. The invitees' names are also
+  spelled right in that meeting ([Names on a call](#names-on-a-call)). **Briefs you before
   meetings** (Cmd-K, "next call", shows the next one at any time, or turns both on) shows, in the hour before a meeting and while it records, earlier meetings with the
   same name or people and their decisions and open action items from write-ups, with a
   notification five minutes before. The brief uses no model. A call your calendar has a
@@ -2520,7 +2580,7 @@ Useful defaults:
 | `behavior.finish_when_quiet` | `"off"` | A hands-free dictation ends by itself once you have stopped talking for 2.5 (`"short"`), 3.5 (`"normal"`) or 6 seconds (`"long"`); see [It stops when you do](#it-stops-when-you-do) |
 | `behavior.spoken_edits` | `false` | A dictation that is only "change X to Y", "delete that", "undo that", "make that a list" and the like edits the dictation pasted just before, in the same app within 2 minutes, once Talkies has checked it is still there ([Spoken edits](#spoken-edits)) |
 | `behavior.remove_verbal_tics` | `true` | Leave out "you know", "I mean", filler "like", a stray "yeah" and words said twice, in dictations and notes (meetings keep them). Each goes only where it is plainly a filler: between pauses ("it was, like, hard"), before a pause where a sentence opens ("You know, we should wait"), or in a few patterns that mean nothing else ("it was like really slow", "and like we could wait"). In doubt it stays: "someone like you", "like 500", "she was like, no way", "let me know what you know", "she said yeah", "I mean it". So do numbers, "sorry sorry" and "dot dot dot" said twice, and what Hindi doubles on purpose ("ek ek karke", "alag alag"; "do do" where the words around it are Hindi). A word that ends one clause and begins the next stays twice ("once you find it it becomes easy"). Earlier rules, which took out more, were measured against Wispr Flow's cleanup of 2,453 dictations: 94% of the words removed were ones it removed too |
-| `behavior.spell_vocabulary` | `true` | Dictionary and glossary words are spelled your way when the transcript nearly has them |
+| `behavior.spell_vocabulary` | `true` | Dictionary and glossary words are spelled your way when the transcript nearly has them, and in a meeting the [names of the people on the call](#names-on-a-call) |
 | `behavior.context_awareness` | `true` | Names and terms in the app you dictate into (the text around the cursor, the window's title and what it shows, read through Accessibility on macOS and AT-SPI on Linux when you start; see [Screen context](#screen-context)) are spelled as shown: "Kriya" becomes Priya when Priya is on screen, "git hub" GitHub. Read in the background, used for that dictation only, never stored or sent. Over 2,423 Wispr Flow dictations with the screen as Flow saw it, it changed one, and whether that change helped is unclear. In a synthetic test, where one letter of a name shown on screen was changed in the transcript, it restored 40 of 42 names and made one wrong change |
 | `behavior.learn_from_edits` | `true` | A dictation fixed where it was pasted suggests dictionary entries (see [Learns from your fixes](#learns-from-your-fixes)) |
 | `behavior.screen_ocr` | `false` | macOS: read an app's window with Vision when Accessibility shows no text; needs Screen Recording (see [Screen context](#screen-context)) |
@@ -2544,7 +2604,7 @@ Useful defaults:
 | `behavior.search_by_meaning` | `false` | Ask your meetings also finds lines by what they mean, once its model is downloaded in Settings (EmbeddingGemma 2, 207 MB; see [Meetings](#meetings)) |
 | `behavior.search_by_meaning_older` | `false` | Reads meetings from before the last 90 days for that too. Otherwise they are found by their words alone |
 | `behavior.separate_channels` | `false` | Transcribes your microphone and the call each by itself (see [Meetings](#meetings)) |
-| `behavior.calendar_names` | `false` | Names meetings after the calendar event under way, and offers its invitees as speaker names |
+| `behavior.calendar_names` | `false` | Names meetings after the calendar event under way, offers its invitees as speaker names, and spells their names right in it |
 | `behavior.calendar_source` | `"system"` | `"system"` (Calendar on macOS, GNOME Calendar on Linux) or `"ics"` |
 | `behavior.calendar_ics` | `""` | For `"ics"`: an `https://` (or `webcal://`) iCal address, or an `.ics` file's path |
 | `behavior.meeting_brief` | `false` | Earlier meetings' decisions and open action items before a meeting (needs `calendar_names`) |

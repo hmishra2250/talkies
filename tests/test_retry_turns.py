@@ -26,6 +26,7 @@ from talkies import (
     files,
     model_turns,
     nano,
+    own_words,
     parakeet,
     qwen,
     window_home,
@@ -456,7 +457,12 @@ def test_in_turn_a_long_recording_gives_what_the_model_gives_at_once(monkeypatch
     model = parakeet.ParakeetTranscriber(TranscriptionConfig(model="parakeet-tdt-0.6b-v3"))
     model._model = object()
 
-    def recognise(piece: Any, *, words: bool, careful: bool) -> list[tuple[Any, ...]]:
+    listened: list[tuple[str, ...]] = []
+
+    def recognise(
+        piece: Any, *, words: bool, careful: bool, listed: tuple[str, ...]
+    ) -> list[tuple[Any, ...]]:
+        listened.append(listed)
         at = lambda audio: audio.__array_interface__["data"][0]  # noqa: E731
         offset = (at(piece) - at(samples)) / 4 / RATE
         seconds = len(piece) / RATE
@@ -485,7 +491,12 @@ def test_in_turn_a_long_recording_gives_what_the_model_gives_at_once(monkeypatch
         model._untimed = False
         at_once = getattr(model, hear)(samples)
         model._untimed = False
-        assert getattr(in_turns, hear)(samples) == at_once
+        assert set(listened) == {()}
+        listened.clear()
+        with own_words.listening_for(["Kestrevo"]):  # the user's words go with every piece
+            assert getattr(in_turns, hear)(samples) == at_once
+        assert len(listened) >= 2 and set(listened) == {("Kestrevo",)}
+        listened.clear()
     assert len(asked) >= 4
     heard = " ".join(str(result[2]) for result in at_once).split()
     if gives == "word times":

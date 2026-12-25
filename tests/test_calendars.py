@@ -59,7 +59,7 @@ def test_call_links_and_people() -> None:
     meta = calendars.as_meta(found, source="ics", matched_by="link")
     assert meta["attendees"] == [
         {"name": "Ana Lopez", "email": "ana@example.com"},
-        {"name": "Ben Okafor", "email": "ben.okafor@example.com"},
+        {"name": "Ben Okafor", "email": "ben.okafor@example.com", "from_address": True},
     ]
     assert meta["link"] == "https://meet.google.com/abc-defg-hij"
     zoom = event("Zoom", 0, url="https://us02web.zoom.us/j/123456789?pwd=secret")

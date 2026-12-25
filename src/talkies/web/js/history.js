@@ -548,8 +548,8 @@ function detailCard(item) {
     note = `<p class="why">You said <b>“${esc(item.metadata.instruction)}”</b>${item.metadata.selection_chars ? ` to ${fmt(item.metadata.selection_chars)} selected characters` : ""}, and ${esc(item.metadata.model || "the local model")} wrote this.${item.metadata.guard ? ` It wasn’t pasted: ${heldReason(item.metadata.guard)}.` : uncheckedNote({ guessed: item.metadata.guessed, name: item.metadata.transform_name })}</p>`;
   }
   note += missingNote(item);
-  // A meeting as said, line by line and by speaker, until the user edits its text.
-  const segments = item.mode === "meeting" && !item.edited ? item.metadata?.segments || [] : [];
+  // A meeting as said, line by line and by speaker, until the user writes its text anew (fixed_lines.py).
+  const segments = item.mode === "meeting" && !item.text_only ? item.metadata?.segments || [] : [];
   const at = S.at?.id === item.id ? S.at : null;
   const shape = shapeShown(item);
   const text = shape

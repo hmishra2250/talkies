@@ -139,7 +139,7 @@ async function setNeverSend(on) {
 }
 
 function fileFormats(item) {
-  return [["txt", "Text"], ["md", "Markdown"], ...(!item.edited && item.metadata?.segments?.length ? [["srt", "Subtitles, SRT"], ["vtt", "Subtitles, WebVTT"]] : [])];
+  return [["txt", "Text"], ["md", "Markdown"], ...(!item.text_only && item.metadata?.segments?.length ? [["srt", "Subtitles, SRT"], ["vtt", "Subtitles, WebVTT"]] : [])];
 }
 
 /* ---------- the table ---------- */

@@ -19,6 +19,7 @@ from collections.abc import Iterator, Sequence
 from itertools import accumulate, pairwise
 from typing import Any
 
+from .fixed_lines import text_only
 from .fold import fold, fold_find, plain_lines
 from .live import speaker_label
 from .passages import Line, meeting_lines
@@ -220,7 +221,8 @@ def _segments(item: dict[str, Any]) -> list[dict[str, Any]]:
     """What was said in a meeting, with its times, or none if the window shows its text alone."""
 
     segments = item["metadata"].get("segments")
-    if item["mode"] != "meeting" or item["edited"] or not isinstance(segments, list):
+    corrected = text_only(item["edited"], item["text"], item["metadata"])
+    if item["mode"] != "meeting" or corrected or not isinstance(segments, list):
         return []
     said = (segment for segment in segments if isinstance(segment, dict))
     return [segment for segment in said if str(segment.get("text") or "").strip()]

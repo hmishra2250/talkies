@@ -166,7 +166,7 @@ S.sel = 7;
 updateHistory();
 const card = region("detail").innerHTML;
 await click({ action: "save-as", format: "srt" });
-const edited = saveAsMenu({ ...item, edited: true });
+const edited = saveAsMenu({ ...item, edited: true, text_only: true });
 return { card, saved, edited, dictation: saveAsMenu({ ...item, mode: "dictation" }),
   asked: H.requests.filter((r) => r.path.endsWith("/export")).map((r) => r.query) };
 """,

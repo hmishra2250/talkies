@@ -38,6 +38,7 @@ from . import (
     modes,
     nano,
     outbound,
+    own_words,
     place,
     questions,
     return_key,
@@ -498,11 +499,12 @@ def recognise(run: Finish, capture: Capture) -> Words:
             # The file is that one piece: given to the model as it is, it gives nothing again.
             raw_text, metadata = "", {**live_result[1], "speech_without_words": True}
         else:
-            raw_text, metadata = engine.transcribe(capture.path)
-            if active.mode == "dictation" and not raw_text.strip():
-                again = tries.whole_file(capture.path)
-                if again is not None:
-                    raw_text, metadata = again[0], {**metadata, **again[1]}
+            with own_words.listening_for(service._words_to_hear(active)):
+                raw_text, metadata = engine.transcribe(capture.path)
+                nothing = active.mode == "dictation" and not raw_text.strip()
+                again = tries.whole_file(capture.path) if nothing else None
+            if again is not None:
+                raw_text, metadata = again[0], {**metadata, **again[1]}
         notice = active.model_notice or getattr(engine, "notice", None)
         if notice:
             metadata = {**metadata, "model_notice": notice}
@@ -563,6 +565,7 @@ def normalise(run: Finish, words: Words, profile: CleanupProfile) -> Words:
         context=run.service._context_terms(run.active) if profile.context_awareness else None,
         front=front,
         changed=changed,
+        meeting=run.active,
     )
     if words.cued:
         words = cues.each(words, clean, raw=True)
@@ -584,6 +587,10 @@ def edit_by_voice(
     if not (profile.spoken_edits and run.pastes) or run.cancelled or words.named or words.cued:
         return words
     spoken = edits.parse(words.raw)
+    if spoken:
+        own = run.service._words_for(run.active, profile.replacements)
+        own = own if profile.spell_vocabulary else []
+        spoken = edits.spelled(spoken, profile.replacements, own)
     outcome = (
         run.service._spoken_edit(
             run.active, spoken, capture.path, (words.text, words.raw, words.metadata)
@@ -639,7 +646,7 @@ def add_details(run: Finish, capture: Capture, words: Words) -> Words:
 
     service, active, metadata = run.service, run.active, words.metadata
     if metadata.get("segments"):
-        segments = service._kept_segments(active.mode, words.raw, metadata["segments"])
+        segments = service._kept_segments(active.mode, words.raw, metadata["segments"], active)
         metadata = {**metadata, "segments": segments}
         if not segments:
             del metadata["segments"]

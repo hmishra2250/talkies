@@ -15,7 +15,16 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from . import build, client, gnome_window, one_service, outbound, uninstall, update_flow
+from . import (
+    build,
+    client,
+    gnome_window,
+    one_service,
+    outbound,
+    own_words,
+    uninstall,
+    update_flow,
+)
 from .companion import ASSISTANTS, PRESETS
 from .config import (
     ensure_user_dirs,
@@ -608,7 +617,8 @@ def _transcribe_files(args: argparse.Namespace) -> int:
     for path in args.files:
         started = time.perf_counter()
         try:
-            segments = transcribe_file(path, transcriber, clean)
+            with own_words.listening_for(vocabulary or ()):
+                segments = transcribe_file(path, transcriber, clean)
         except Exception as exc:  # a file ffmpeg can't read, a model that can't load
             print(f"talkies: {path}: {exc}", file=sys.stderr)
             failed += 1

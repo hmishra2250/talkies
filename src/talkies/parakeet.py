@@ -9,9 +9,9 @@ elsewhere on the CPU with ONNX Runtime (onnx-asr, int8). Unlike Whisper it does 
 to 30 seconds, so a short dictation costs little, and it writes nothing for silence.
 
 Parakeet takes no prompt, so ``initial_prompt`` does not apply; the dictionary's replacements
-still do. Nor does it take a language: v3 hears which of its languages is spoken. Recordings
-longer than 25 s are cut into pieces where the speaker pauses, all of the audio kept (see
-chunks.py).
+still do, and with MLX the user's words are checked against the sound (own_words.py). Nor does it
+take a language: v3 hears which of its languages is spoken. Recordings longer than 25 s are cut
+into pieces where the speaker pauses, all of the audio kept (see chunks.py).
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ from pathlib import Path
 from threading import Lock
 from typing import Any
 
-from . import chunks, outbound, pcmm
+from . import chunks, outbound, own_words, pcmm
 
 LOG = logging.getLogger(__name__)
 
@@ -169,6 +169,7 @@ class ParakeetTranscriber:
             and use_mlx()
         )
         self._model: Any = None
+        self._listener: own_words.Listener | None = None
         self._path: Path | None = None
         self._pcmm = pcmm.selected(config.model)
         self._lock = Lock()
@@ -287,7 +288,7 @@ class ParakeetTranscriber:
         from .transcriber import keep_heard
 
         self.load()
-        segments = self._worker.submit(self._recognise_all, samples).result()
+        segments = self._worker.submit(self._recognise_all, samples, own_words.wanted()).result()
         self._worker.submit(_release_memory)
         heard, _dropped = keep_heard([_Segment(*segment) for segment in segments])
         return [(segment.start, segment.end, segment.text) for segment in heard]
@@ -305,7 +306,7 @@ class ParakeetTranscriber:
 
         self.load()
         segments = self._worker.submit(
-            self._recognise_all, samples, words=True, careful=careful
+            self._recognise_all, samples, own_words.wanted(), words=True, careful=careful
         ).result()
         self._worker.submit(_release_memory)
         heard, _dropped = keep_heard([_Segment(*segment) for segment in segments])
@@ -316,6 +317,7 @@ class ParakeetTranscriber:
 
         def drop() -> None:
             self._model = None
+            self._listener = None
             _release_memory()
 
         with self._lock:
@@ -323,8 +325,16 @@ class ParakeetTranscriber:
             self._worker.shutdown(wait=True)
 
     def _recognise_all(
-        self, samples: Any, *, words: bool = False, careful: bool = False
+        self,
+        samples: Any,
+        listed: tuple[str, ...] = (),
+        *,
+        words: bool = False,
+        careful: bool = False,
     ) -> list[tuple[float, float, str, list[float] | None]]:
+        """``listed``: the user's words to check for (own_words.wanted, asked on the thread that
+        wants the text, as this runs on the model's)."""
+
         # Pieces that overlap are joined by when their words start: without word times (an
         # onnx-asr that can't give them) they only meet.
         timed = use_mlx() or hasattr(self._model, "with_timestamps")
@@ -338,12 +348,42 @@ class ParakeetTranscriber:
                 _release_memory()
             later = True
             part = len(audio) < len(samples)  # joined by its word times, wanted or not
-            return self._recognise(audio, words=words or part, careful=careful)
+            return self._recognise(audio, words=words or part, careful=careful, listed=listed)
 
         return chunks.hear(samples, recognise, lambda: timed and not self._untimed, careful=careful)
 
+    def _decode(self, mel: Any, *, careful: bool, listed: tuple[str, ...]) -> Any:
+        """parakeet-mlx's own ``generate``, with the user's words checked before the text is made
+        of its pieces."""
+
+        if not careful and not listed:
+            return self._model.generate(mel)[0]
+        import mlx.core as mx
+        from parakeet_mlx import Beam, DecodingConfig
+        from parakeet_mlx.alignment import sentences_to_result, tokens_to_sentences
+
+        config = DecodingConfig(decoding=Beam(beam_size=BEAM_SIZE)) if careful else DecodingConfig()
+        if not listed:
+            return self._model.generate(mel, decoding_config=config)[0]
+        features, lengths = self._model.encoder(mel if mel.ndim == 3 else mel[None])
+        mx.eval(features, lengths)
+        tokens = self._model.decode(features, lengths, config=config)[0][0]
+        try:
+            if self._listener is None:
+                self._listener = own_words.Listener(self._model)
+            changes = self._listener.changes(features, tokens, listed)
+            tokens = _rewritten(tokens, changes, self._model.vocabulary)
+        except Exception:  # noqa: BLE001 - the text as it was heard is still good
+            LOG.exception("Couldn't check for the user's words")
+        return sentences_to_result(tokens_to_sentences(tokens, config.sentence))
+
     def _recognise(
-        self, samples: Any, *, words: bool = False, careful: bool = False
+        self,
+        samples: Any,
+        *,
+        words: bool = False,
+        careful: bool = False,
+        listed: tuple[str, ...] = (),
     ) -> list[tuple[float, float, str, list[float] | None]]:
         import numpy as np
 
@@ -358,13 +398,7 @@ class ParakeetTranscriber:
 
             frontend = _v3_logmel if self._small_offset else get_logmel
             mel = frontend(mx.array(samples), self._model.preprocessor_config)
-            if careful:
-                from parakeet_mlx import Beam, DecodingConfig
-
-                beam = DecodingConfig(decoding=Beam(beam_size=BEAM_SIZE))
-                result = self._model.generate(mel, decoding_config=beam)[0]
-            else:
-                result = self._model.generate(mel)[0]
+            result = self._decode(mel, careful=careful, listed=listed)
             sentences = [
                 (float(item.start), float(item.end), item.text, _word_starts(item.tokens))
                 for item in result.sentences
@@ -388,6 +422,30 @@ class ParakeetTranscriber:
                 self._untimed = True
         text = str(self._model.recognize(samples, sample_rate=SAMPLE_RATE))
         return [(0.0, duration, text, None)]
+
+
+def _rewritten(tokens: list[Any], changes: list[own_words.Change], vocabulary: list[str]) -> list:
+    """parakeet-mlx's ``tokens`` with the ``changes``, each in the time of what it replaces."""
+
+    from parakeet_mlx.alignment import AlignedToken
+
+    result, done = [], 0
+    for change in changes:
+        old = tokens[change.first : change.last]
+        start, each = old[0].start, (old[-1].end - old[0].start) / len(change.ids)
+        result += tokens[done : change.first]
+        result += [
+            AlignedToken(
+                piece,
+                vocabulary[piece].replace("▁", " "),
+                start + at * each,
+                each,
+                min(token.confidence for token in old),
+            )
+            for at, piece in enumerate(change.ids)
+        ]
+        done = change.last
+    return [*result, *tokens[done:]]
 
 
 def _release_memory() -> None:
