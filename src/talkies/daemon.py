@@ -5581,7 +5581,7 @@ class TalkiesService:
         before = earlier_text.replaced(current, KEPT_ON_RETRY)
         if metadata.get("segments"):
             heard = _heard_by(current, metadata)
-            segments = self._kept_segments(mode, raw_text, metadata["segments"], heard)
+            segments, text = self._kept(mode, raw_text, metadata["segments"], heard, text)
             lines = files.with_side({**previous, "segments": segments})
             lines = _carry_voices(lines, files.with_side(previous))
             metadata = {**metadata, "segments": files.without_side(previous, lines)}
@@ -6720,11 +6720,11 @@ class TalkiesService:
         segments: list[Any],
         meeting: ActiveRecording | dict[str, Any] | None = None,
         *,
-        to_keep: bool = False,
+        whole: bool = False,
     ) -> list[dict[str, Any]]:
         """Segments with the user's dictionary applied, and the names of the people on the
-        ``meeting`` they are from (_words_for), as their transcript has it. ``to_keep``: with a
-        name that goes on in the next line too, which would be slow each time a live one is read."""
+        ``meeting`` they are from (_words_for), as their transcript has it. ``whole``: with the
+        names said over the end of one too, which takes as long again."""
 
         items = [asdict(one) if not isinstance(one, dict) else dict(one) for one in segments]
         said = " ".join(str(item.get("text") or "") for item in items) if meeting else ""
@@ -6736,12 +6736,13 @@ class TalkiesService:
             fillers=self.config.behavior.remove_fillers,
             vocabulary=vocabulary,
         )
+        heard = " ".join(str(item.get("text") or "") for item in items) if whole else ""
         cleaned = []
         for item in items:
             item["text"] = clean(str(item.get("text") or ""))
             if item["text"]:  # a segment that was only "Um." is gone
                 cleaned.append(item)
-        return fixed_lines.across(cleaned, clean) if to_keep else cleaned
+        return fixed_lines.agreed(cleaned, clean(heard))[0] if whole else cleaned
 
     def _kept_segments(
         self,
@@ -6763,7 +6764,22 @@ class TalkiesService:
             )
             if apply_backtrack(heard) != heard:
                 return []
-        return self._clean_segments(segments, meeting, to_keep=True)
+        # A meeting's are given the words of its text, which is saved with them (_kept).
+        return self._clean_segments(segments, meeting, whole=mode != "meeting")
+
+    def _kept(
+        self,
+        mode: str,
+        raw_text: str,
+        segments: list[Any],
+        meeting: ActiveRecording | dict[str, Any],
+        text: str,
+    ) -> tuple[list[dict[str, Any]], str]:
+        """The timed lines to keep with a transcript (_kept_segments), and its ``text``: a
+        meeting's have the same words, whichever of the two is read."""
+
+        lines = self._kept_segments(mode, raw_text, segments, meeting)
+        return fixed_lines.agreed(lines, text) if mode == "meeting" else (lines, text)
 
     def _shown_segments(
         self, row: dict[str, Any], metadata: dict[str, Any]

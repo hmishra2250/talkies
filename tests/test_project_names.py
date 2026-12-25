@@ -28,6 +28,11 @@ def git(root: Path, *arguments: str) -> None:
             "GIT_AUTHOR_EMAIL": "sam@example.com",
             "GIT_COMMITTER_NAME": "Sam",
             "GIT_COMMITTER_EMAIL": "sam@example.com",
+            # Else a commit leaves git tidying up in the background, which touches the folder
+            # after a test has noted when it was last changed.
+            "GIT_CONFIG_COUNT": "1",
+            "GIT_CONFIG_KEY_0": "maintenance.auto",
+            "GIT_CONFIG_VALUE_0": "false",
         },
     )
 

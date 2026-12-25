@@ -14,7 +14,7 @@ from test_service import service
 
 from talkies import exports, joining
 from talkies.dashboard import _DashboardContext
-from talkies.fixed_lines import across, mended
+from talkies.fixed_lines import agreed, mended
 from talkies.found import found
 from talkies.passages import meeting_lines
 
@@ -251,53 +251,127 @@ def test_a_word_added_since_changes_no_reader_of_an_older_meeting(window) -> Non
     assert _texts(window, item) == [text for *_who, text in LINES]
 
 
-def test_a_word_over_the_end_of_a_line_is_right_in_the_lines_too(window) -> None:
-    """The text is cleaned as a whole and each line by itself: a name that goes on in the next
-    line was right in one and not in the other, before the user changed anything and after."""
+NAME = ("plim see cloud", "Plimsy Cloud")
+SPLIT = {
+    "in one line": ("I moved plim see cloud", "to Friday. Tell Kriya."),
+    "over two": ("I moved plim see", "cloud to Friday. Tell Kriya."),
+    "over three": ("I moved plim", "see", "cloud to Friday. Tell Kriya."),
+    "two whole lines": ("I moved", "plim see", "cloud", "to Friday. Tell Kriya."),
+}
+
+
+@pytest.mark.parametrize("pieces", SPLIT.values(), ids=SPLIT)
+@pytest.mark.parametrize("before", [False, True], ids=["saved now", "saved before"])
+def test_a_name_over_the_end_of_a_line_is_the_same_for_every_reader(window, pieces, before) -> None:
+    """The text is cleaned as a whole and each line by itself: a name that goes on in the next line
+    was right in one and not in the other. ``before``: saved so, and a word fixed in it since."""
 
     talkies = window.target
-    talkies.config.replacements["plim see cloud"] = "Plimsy Cloud"
-    pieces = ("I moved plim see", "cloud to Friday. Tell Kriya.")
+    talkies.config.replacements[NAME[0]] = NAME[1]
     lines = [_segment("them", "them-1", 4.0 * at, said) for at, said in enumerate(pieces)]
-    cleaned = talkies._clean_segments(lines, to_keep=True)
-    assert [line["text"] for line in cleaned] == [
-        "I moved Plimsy Cloud",
-        "to Friday. Tell Kriya.",
-    ]
-    assert [line["start"] for line in cleaned] == [0.0, 4.0]
-    assert [len(line["words"]) for line in cleaned] == [4, 4]
-    text = " ".join(line["text"] for line in cleaned)
+    said = " ".join(pieces)
+    meeting = {"mode": "meeting", "text": said, "metadata_json": "{}"}
+    text = talkies._clean_retranscription(meeting, said)
+    if not before:
+        lines, text = talkies._kept("meeting", said, lines, meeting, text)
+        assert " ".join(line["text"] for line in lines) == text
     item = talkies.store.save(
         mode="meeting",
         text=text,
         audio_path=None,
         note_path=None,
-        metadata={"segments": cleaned, "voices": VOICES},
+        metadata={"segments": lines, "voices": VOICES},
     )
-    window.update_text(item, text.replace("Kriya", "Priya"))
-    for reader, said in _readers(window, item).items():
-        assert "Plimsy Cloud" in said and "Priya" in said, reader
+    shown = window.update_text(item, text.replace("Kriya", "Priya"))
+    assert shown["text"] == "I moved Plimsy Cloud to Friday. Tell Priya."
+    assert not shown["text_only"]
+    readers = _readers(window, item)
+    readers["subtitles"] = exports.for_window(talkies, window.store.get(item), "srt")
+    for reader, words in readers.items():
+        assert "Plimsy Cloud" in words and "Priya" in words, reader
+    assert _kept(window, item)["segments"][0]["start"] == 0.0
 
 
-def test_lines_are_read_on_only_for_what_one_person_said() -> None:
-    def clean(text: str) -> str:
-        return text.replace("plim see cloud", "Plimsy Cloud")
-
-    two = [_segment("them", "them-1", 0.0, "the plim see"), _segment("you", None, 3.0, "cloud is")]
-    assert across(two, clean) == two
-    same = [_segment("you", None, 0.0, "nothing here"), _segment("you", None, 3.0, "to change")]
-    assert across(same, clean) == same
-    assert across([], clean) == []
+def _two(first: str, second: str) -> list[dict[str, Any]]:
+    return [_segment("them", "them-1", 0.0, first), _segment("you", None, 4.0, second)]
 
 
-def test_a_line_isnt_changed_for_having_been_cut_short() -> None:
-    """What would be written otherwise in only a part of a line says nothing of the line."""
+def test_no_name_is_made_of_what_two_people_said(window) -> None:
+    window.target.config.replacements[NAME[0]] = NAME[1]
+    lines = _two("The plim see", "cloud is on\nFriday.")
+    said = "The plim see cloud is on Friday."
+    text = window.target._clean_retranscription({"mode": "meeting"}, said)
+    assert text == "The Plimsy Cloud is on Friday."
+    assert agreed(lines, text) == (lines, "The plim see cloud is on Friday.")
+    # Saved so before that: the text is what the user reads and corrects, so it is the lines that
+    # follow, and nobody loses the names of who spoke for it.
+    item = window.store.save(
+        mode="meeting",
+        text=text,
+        audio_path=None,
+        note_path=None,
+        metadata={"segments": lines, "voices": VOICES},
+    )
+    assert not window.update_text(item, text.replace("Friday", "Monday"))["text_only"]
+    assert _texts(window, item) == ["The Plimsy Cloud", "is on Monday."]
+    assert "[00:04] You: is on Monday." in _readers(window, item)["write-up"]
 
-    def clean(text: str) -> str:
-        return text[:1].upper() + text[1:]
 
-    lines = [
-        _segment("you", None, 0.0, "We saw one two three four five six"),
-        _segment("you", None, 3.0, "And then we left"),
-    ]
-    assert across(lines, clean) == lines
+def test_a_line_keeps_its_own_capital_and_marks() -> None:
+    lines = [_segment("you", None, 0.0, "We left."), _segment("you", None, 3.0, "And then, no")]
+    text = "We left and then no"
+    assert agreed(lines, text) == (lines, text)
+    assert agreed([], "") == ([], "")
+
+
+def test_words_only_one_of_the_two_has_are_not_lost() -> None:
+    lines = _two("One two three four", "five six seven eight")
+    more = "One two three four and so on five six seven eight"
+    assert agreed(lines, more) == (lines, more)  # who said them can't be told
+    less = "One two three\nseven eight"
+    assert agreed(lines, less) == (lines, "One two three\nfour five six seven eight")
+    assert agreed(lines, "Nothing of all this is in there") == (
+        lines,
+        "Nothing of all this is in there",
+    )
+    long = " ".join(f"word{n}" for n in range(30))
+    mine = [_segment("you", None, 0.0, f"{TEXT} {long} {TEXT} {TEXT} {TEXT}")]
+    without = " ".join([TEXT] * 4)
+    assert agreed(mine, without) == (mine, mine[0]["text"])
+
+
+def test_a_meeting_whose_lines_say_something_else_is_shown_as_corrected(window) -> None:
+    """Saved before the two were given the same words, and nobody can tell whose the others are."""
+
+    ours = "eight words here that are not in the lines"
+    text = TEXT.replace("It was slow. Fine,", f"{ours} well,")
+    item = _meeting(window.target, text)
+    assert window.update_text(item, text.replace("Kriya", "Priya"))["text_only"]
+
+
+def test_the_two_have_the_same_words_after_any_cleaning() -> None:
+    chance = random.Random(5)
+    same = 0
+    for _ in range(1_000):
+        lines = [
+            _segment(
+                chance.choice(["you", "them"]),
+                None,
+                10.0 * n,
+                " ".join(chance.choices("abcd", k=chance.randint(1, 8))),
+            )
+            for n in range(12)
+        ]
+        words = " ".join(line["text"] for line in lines).split()
+        for _ in range(chance.randint(0, 3)):  # a name of one to three words, for one to three
+            at = chance.randint(0, len(words) - 1)
+            words[at : at + chance.randint(1, 3)] = chance.choices("XYZ", k=chance.randint(1, 3))
+        kept, text = agreed(lines, " ".join(words))
+        ours, theirs = " ".join(line["text"] for line in kept).split(), text.split()
+        same += ours == theirs
+        rest = iter(theirs)  # the text can have more, where two people meet, and never less
+        assert all(word in rest for word in ours)
+        assert all(len(line["words"]) == len(line["text"].split()) for line in kept)
+        whose = {line["start"]: line["speaker"] for line in lines}
+        assert all(whose[line["start"]] == line["speaker"] for line in kept)
+    assert same > 950

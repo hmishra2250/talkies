@@ -7,11 +7,16 @@ text as it is now, and its fingerprint is kept to say so (``KEPT``).
 
 Where it can't be told whose the new words are, or too much is new, nothing is guessed: the text
 stays as the user left it, and is shown without lines.
+
+The two are cleaned apart, the text as a whole and each line by itself, so a name said over the end
+of a line is only found in the text. They are given the same words when a meeting is saved
+(``agreed``), and one saved before that when a word is fixed in it.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+import re
+from collections.abc import Mapping
 from typing import Any
 
 from .notefile import fingerprint
@@ -20,7 +25,8 @@ from .text import changed_words, rewritten
 KEPT = "lines_of"  # in the metadata: the fingerprint of the corrected text the lines go with
 MOST = 20  # words typed in one place, about a sentence: more can be what several people said
 ACROSS = 3  # words changed one for one where one person ends and another begins
-NEXT = 6  # words on each side of where a line ends, in which a word can go on in the next one
+NAME = 6  # words of a name, at most, that began in one person's line and ends in another's
+MARKS = ".,;:!?…\"'“”‘’()"  # around a word: a line has its own, and its own capital at the start
 
 
 def text_only(edited: Any, text: Any, metadata: Mapping[str, Any]) -> bool:
@@ -40,6 +46,11 @@ def after_fix(row: Mapping[str, Any], metadata: Mapping[str, Any], text: str) ->
     shown = str(row.get("text") or "")
     if text_only(row.get("edited_at"), shown, metadata):
         shown = None  # what was typed before is in no line: they are compared with all of it
+    elif all(isinstance(line, dict) for line in lines):
+        # From before the two were saved with the same words, or they'd be said to go together.
+        lines, apart = _following(lines, shown, begun=NAME)
+        if apart is None or apart:
+            return {KEPT: None}
     fixed = mended(lines, shown, text)
     return {KEPT: None} if fixed is None else {"segments": fixed, KEPT: fingerprint(text)}
 
@@ -88,34 +99,78 @@ def mended(lines: list[Any], before: str | None, after: str) -> list[dict[str, A
             now[right] = [*typed, *now[right]]
         else:
             return None
-    fixed, first = [], 0
-    for line in lines:
-        last = first + len(_words(line))
-        fixed.append(_line(line, now[first:last]))
-        first = last
-    return [line for line in fixed if _words(line)] or None
+    return _with(lines, now) or None
 
 
-def across(lines: list[dict[str, Any]], clean: Callable[[str], str]) -> list[dict[str, Any]]:
-    """``lines``, each already as ``clean`` writes it, with what it writes otherwise once two of
-    one person's are read on: a name said over the end of a line ("we use lang", "chain here").
-    The text, which is cleaned as a whole, has it so already. The name goes to the first line."""
+def agreed(lines: list[dict[str, Any]], text: str) -> tuple[list[dict[str, Any]], str]:
+    """``lines``, each cleaned by itself, and their ``text``, cleaned as a whole, with the same
+    words: a name said over the end of a line ("we use lang", "chain here") is only found in the
+    text. One person's lines take the words of the text, a name in the line where it began. Where
+    two people meet the text takes the lines': neither of them said the name."""
 
-    done: list[dict[str, Any]] = []
-    for line in lines:
-        if done and _who(done[-1]) == _who(line):
-            ends, starts = _words(done[-1])[-NEXT:], _words(line)[:NEXT]
-            apart = (" ".join(ends), " ".join(starts))
-            said = " ".join(apart)
-            now = clean(said)
-            # Not what only comes of reading less than a whole line.
-            if now.split() != said.split() and all(clean(one) == one for one in apart):
-                before, rest = _words(done[-1])[: -len(ends)], _words(line)[len(starts) :]
-                whole = " ".join([*before, *now.split(), *rest])
-                done[-1:] = mended([done[-1], line], None, whole) or [done[-1], line]
-                continue
-        done.append(line)
-    return done
+    lines, apart = _following(lines, text)
+    stands = [found.span() for found in re.finditer(r"\S+", text)]
+    for first, last, said in reversed(apart or []):
+        if not said:
+            continue  # words in no line: they aren't lost for that
+        words = " ".join(said)
+        if first < last:
+            text = text[: stands[first][0]] + words + text[stands[last - 1][1] :]
+        elif first < len(stands):
+            text = f"{text[: stands[first][0]]}{words} {text[stands[first][0] :]}"
+        else:
+            text = f"{text} {words}".lstrip()
+    return lines, text
+
+
+def _following(
+    lines: list[dict[str, Any]], text: str, *, begun: int = 0
+) -> tuple[list[dict[str, Any]], list[tuple[int, int, list[str]]] | None]:
+    """``lines`` with the words of ``text`` where theirs are others, and the places where they
+    aren't given them: which words of the text, and what the lines have there. All of it is one
+    (None) when they have little in common. Those are the places where two people meet, but for a
+    name of up to ``begun`` words, which goes to who began it, and any with too much in it."""
+
+    said = [(at, word) for at, line in enumerate(lines) for word in _words(line)]
+    spoken, new = [word for _at, word in said], text.split()
+    changes = []
+    for tag, i1, i2, j1, j2 in changed_words(spoken, new):
+        j1 = _past_a_name(spoken[i1:i2], new, j1, j2)
+        if _plain(spoken[i1:i2]) != _plain(new[j1:j2]):
+            changes.append((tag, i1, i2, j1, j2))
+    if rewritten(changes, len(spoken)):
+        return lines, None
+    now = [[word] for word in spoken]
+    apart = []
+    for _tag, i1, i2, j1, j2 in changes:
+        typed = new[j1:j2]
+        places = range(i1, i2) if i1 < i2 else range(max(0, i1 - 1), min(i1 + 1, len(said)))
+        people = {_who(lines[said[place][0]]) for place in places}
+        most = MOST if len(people) == 1 else begun
+        if max(i2 - i1, len(typed)) > most:
+            apart.append((j1, j2, spoken[i1:i2]))
+        elif i1 == i2:
+            now[places[0]] = [*now[places[0]], *typed] if i1 else [*typed, *now[0]]
+        elif len(typed) == i2 - i1:
+            now[i1:i2] = [[word] for word in typed]
+        else:
+            now[i1:i2] = [typed, *([] for _ in range(i1 + 1, i2))]
+    return _with(lines, now), apart
+
+
+def _past_a_name(said: list[str], new: list[str], first: int, last: int) -> int:
+    """Where what was said begins in ``new[first:last]``: after the name of who said it, which a
+    text can have before their words ("Ines: Yes") and no line has."""
+
+    if not any(word.endswith(":") for word in said):
+        for at in range(last - 1, first - 1, -1):
+            if new[at].endswith(":"):
+                return at + 1
+    return first
+
+
+def _plain(words: list[str]) -> list[str]:
+    return [plain for word in words if (plain := word.strip(MARKS).casefold())]
 
 
 def _words(line: Mapping[str, Any]) -> list[str]:
@@ -140,6 +195,17 @@ def _places(old: list[str], spoken: list[str]) -> list[int | None] | None:
         ahead = j2 - i2
     places += [at + ahead for at in range(len(places), len(old))]
     return places if 2 * places.count(None) <= len(old) else None
+
+
+def _with(lines: list[dict[str, Any]], now: list[list[str]]) -> list[dict[str, Any]]:
+    """``lines`` with the words that ``now`` stand for each of theirs, without any left empty."""
+
+    fixed, first = [], 0
+    for line in lines:
+        last = first + len(_words(line))
+        fixed.append(_line(line, now[first:last]))
+        first = last
+    return [line for line in fixed if _words(line)]
 
 
 def _line(line: dict[str, Any], words: list[list[str]]) -> dict[str, Any]:

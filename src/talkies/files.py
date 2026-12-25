@@ -33,7 +33,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, BinaryIO
 
-from . import decode, model_turns, own_words, speech_model
+from . import decode, fixed_lines, model_turns, own_words, speech_model
 from .config import data_dir
 from .live import LiveTranscript, format_segments, speech_finder
 from .store import write_note
@@ -484,9 +484,9 @@ def _keep(
     engine, notice = transcript.engine()
     spoken = transcript.language[0] if transcript.language else None
     heard = [segment.as_dict() for segment in transcript.segments()]
-    segments = service._clean_segments(heard, to_keep=True)
     raw_text = " ".join(str(segment["text"]) for segment in heard)
     text = service._clean_retranscription({"mode": "meeting"}, raw_text)
+    segments, text = fixed_lines.agreed(service._clean_segments(heard), text)
     if not text.strip():
         raise FileError("No speech was heard in this file")
     keep = service.config.behavior.keep_meeting_audio
