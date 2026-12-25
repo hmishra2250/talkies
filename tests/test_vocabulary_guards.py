@@ -88,3 +88,13 @@ def test_a_dictionary_of_thousands_changes_the_same_words() -> None:
     assert normalize_text("we told Kriya about Kubernets today", vocabulary=names) == (
         "we told Priya about Kubernetes today"
     )
+
+
+def test_several_of_a_joined_word_are_joined_too() -> None:
+    words = ["subagent", "ClickUp", "Salesforce"]
+    assert (
+        apply_vocabulary("three sub agents and sub-agents", words)
+        == "three subagents and subagents"
+    )
+    assert apply_vocabulary("one sub agent", words) == "one subagent"
+    assert apply_vocabulary("our sales forces", words) == "our sales forces"
