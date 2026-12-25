@@ -243,6 +243,38 @@ def test_download_model_auto_fetches_the_default_and_its_stand_in(monkeypatch, t
     assert fetched == ["small.en"]
 
 
+def test_download_model_replaces_an_earlier_version_and_keeps_it_when_it_cannot(
+    monkeypatch, tmp_path, capsys
+) -> None:
+    from talkies import cli, parakeet, speech_model
+
+    model = "parakeet-tdt-0.6b-v3"
+    pinned, before, *_older = parakeet.versions(f"istupakov/{model}-onnx")
+    here = [tmp_path / before]
+    fetched: list[str] = []
+
+    def fetch(name, **_options):
+        fetched.append(name)
+        here[0] = tmp_path / pinned
+        return here[0]
+
+    def offline(name, **_options):
+        raise OSError("no network")
+
+    monkeypatch.setattr(parakeet, "use_mlx", lambda: False)
+    monkeypatch.setattr(parakeet, "runtime_installed", lambda: True)
+    monkeypatch.setattr(speech_model, "local_path", lambda name: here[0])
+    monkeypatch.setattr(speech_model, "fetch", offline)
+    assert cli._download_model(model) == 0
+    said = capsys.readouterr()
+    assert f"Ready: {tmp_path / before}" in said.out and "stays in use" in said.err
+    monkeypatch.setattr(speech_model, "fetch", fetch)
+    assert cli._download_model(model) == 0
+    assert fetched == [model] and f"Ready: {tmp_path / pinned}" in capsys.readouterr().out
+    assert cli._download_model(model) == 0  # the pinned one is here: nothing to download
+    assert fetched == [model]
+
+
 def test_setup_downloads_the_models_before_starting_the_service(monkeypatch, tmp_path) -> None:
     from talkies import cli
 
