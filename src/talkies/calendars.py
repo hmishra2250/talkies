@@ -198,10 +198,13 @@ def as_meta(event: Event, *, source: str, matched_by: str = "") -> dict[str, Any
             and display_name(you)
             else {}
         ),
+        # A name made from an address may not be how it is spelled (meeting_words.py).
+        **({"you_from_address": True} if you and not you.name.strip() else {}),
         "attendees": [
             {
                 "name": display_name(attendee),
                 **({"email": attendee.email} if attendee.email else {}),
+                **({} if attendee.name.strip() else {"from_address": True}),
             }
             for attendee in people(event)
         ],

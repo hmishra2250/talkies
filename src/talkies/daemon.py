@@ -58,6 +58,7 @@ from . import (
     macos_pasteboard,
     macos_window,
     meaning,
+    meeting_words,
     menu_rows,
     mic,
     model_turns,
@@ -65,6 +66,7 @@ from . import (
     name_cues,
     nano,
     notefile,
+    other_languages,
     outbound,
     pauses,
     place,
@@ -2558,7 +2560,7 @@ class TalkiesService:
         }
         # A meeting is read line by line; a dictation or note is one text.
         texts = [segment.text for segment in segments]
-        names = vocabulary_terms(self.config.transcription.initial_prompt, self.config.replacements)
+        names = self._words_for(active)
         if active.mode == "dictation":  # one text, however often it was paused
             texts = after_pauses(segments, active.pauses.gaps, names)
         return joined(texts, live.seams if active.mode != "meeting" else (), names), metadata
@@ -2651,7 +2653,7 @@ class TalkiesService:
             chosen = everything[max(0, after_segment) :]
         else:
             chosen = live.segments(since_seconds) if since_seconds is not None else everything
-        cleaned = self._clean_segments(chosen)
+        cleaned = self._clean_segments(chosen, active)
         voices = None
         hints: dict[str, Any] | None = None
         if active.speakers is not None:
@@ -2660,7 +2662,7 @@ class TalkiesService:
             if len(chosen) < len(everything):
                 # Voices are numbered by their first line in the whole meeting, whatever part
                 # of it is asked for first.
-                whole, _ = active.speakers.label(self._clean_segments(everything), known)
+                whole, _ = active.speakers.label(self._clean_segments(everything, active), known)
             cleaned, voices = active.speakers.label(cleaned, known)
             if voices:  # from the names said so far in the whole call, not the part asked for
                 hints = self._voice_hints(
@@ -5428,7 +5430,9 @@ class TalkiesService:
             before = self.project_words.written_before(
                 metadata.get("project_words"), str(item.get("text") or "")
             )
-        return self._cleaned(raw_text, profile, app_name=item.get("app_name"), before=before)
+        return self._cleaned(
+            raw_text, profile, app_name=item.get("app_name"), before=before, meeting=item
+        )
 
     def _cleaned(
         self,
@@ -5437,10 +5441,13 @@ class TalkiesService:
         *,
         app_name: str | None,
         before: WrittenBefore | None = None,
+        meeting: dict[str, Any] | None = None,
     ) -> str:
         """All of ``profile``'s cleanup but the model's, for text that isn't being dictated."""
 
-        text = self._normalised(raw_text, profile, app_name=app_name, before=before)
+        text = self._normalised(
+            raw_text, profile, app_name=app_name, before=before, meeting=meeting
+        )
         if profile.press_enter_command:
             text, _submit = take_submit_command(text)  # never presses keys
         if profile.snippets:
@@ -5458,13 +5465,15 @@ class TalkiesService:
         front: FrontProject | None = None,
         before: WrittenBefore | None = None,
         changed: list[tuple[str, str]] | None = None,
+        meeting: ActiveRecording | dict[str, Any] | None = None,
     ) -> str:
         """What was recognised, cleaned as ``profile`` says; its snippets come later, once a
         closing "press enter" is off. The names written as the project in ``front`` spells them
-        are added to ``changed``; without one, those written ``before`` are written again."""
+        are added to ``changed``; without one, those written ``before`` are written again.
+        ``meeting``: the recording it is from, for the names of the people on it."""
 
         latin = profile.latin_hindi and roman.has_devanagari(raw_text)
-        words = vocabulary_terms(self.config.transcription.initial_prompt, profile.replacements)
+        words = self._words_for(meeting, profile.replacements, said=raw_text)
         style = style_for(app_name, profile.styles) if profile.styles is not None else None
         text = normalize_text(
             raw_text,
@@ -5548,7 +5557,7 @@ class TalkiesService:
         kept |= {key: cleaned_as[key] for key in earlier_text.WITH_THE_MODE if key in cleaned_as}
         before = earlier_text.replaced(current, KEPT_ON_RETRY)
         if metadata.get("segments"):
-            segments = self._kept_segments(mode, raw_text, metadata["segments"])
+            segments = self._kept_segments(mode, raw_text, metadata["segments"], current)
             lines = files.with_side({**previous, "segments": segments})
             lines = _carry_voices(lines, files.with_side(previous))
             metadata = {**metadata, "segments": files.without_side(previous, lines)}
@@ -6680,24 +6689,35 @@ class TalkiesService:
                 return row
         raise ValueError("No meeting to write up yet: record a meeting or a voice note first")
 
-    def _clean_segments(self, segments: list[Any]) -> list[dict[str, Any]]:
-        """Segments with the user's dictionary applied, as their transcript has it."""
+    def _clean_segments(
+        self, segments: list[Any], meeting: ActiveRecording | dict[str, Any] | None = None
+    ) -> list[dict[str, Any]]:
+        """Segments with the user's dictionary applied, and the names of the people on the
+        ``meeting`` they are from (_words_for), as their transcript has it."""
 
+        items = [asdict(one) if not isinstance(one, dict) else dict(one) for one in segments]
+        said = " ".join(str(item.get("text") or "") for item in items) if meeting else ""
+        vocabulary = self._vocabulary(meeting, said)
         cleaned = []
-        for segment in segments:
-            item = asdict(segment) if not isinstance(segment, dict) else dict(segment)
+        for item in items:
             item["text"] = normalize_text(
                 str(item.get("text") or ""),
                 replacements=self.config.replacements,
                 spoken_commands=False,
                 fillers=self.config.behavior.remove_fillers,
-                vocabulary=self._vocabulary(),
+                vocabulary=vocabulary,
             )
             if item["text"]:  # a segment that was only "Um." is gone
                 cleaned.append(item)
         return cleaned
 
-    def _kept_segments(self, mode: str, raw_text: str, segments: list[Any]) -> list[dict[str, Any]]:
+    def _kept_segments(
+        self,
+        mode: str,
+        raw_text: str,
+        segments: list[Any],
+        meeting: ActiveRecording | dict[str, Any],
+    ) -> list[dict[str, Any]]:
         """The timed lines to keep with a transcript, cleaned; none for a voice note in which
         the speaker took words back ("scratch that"), as only its cleaned text leaves them out.
         (A meeting's words are never taken back: there they are what someone said.)"""
@@ -6711,7 +6731,7 @@ class TalkiesService:
             )
             if apply_backtrack(heard) != heard:
                 return []
-        return self._clean_segments(segments)
+        return self._clean_segments(segments, meeting)
 
     def _shown_segments(
         self, row: dict[str, Any], metadata: dict[str, Any]
@@ -6725,7 +6745,7 @@ class TalkiesService:
         segments = metadata.get("segments") or []
         if row["mode"] != "meeting":
             segments = self._kept_segments(
-                str(row["mode"]), str(row.get("raw_text") or ""), segments
+                str(row["mode"]), str(row.get("raw_text") or ""), segments, row
             )
         # A meeting's as they were saved, the dictionary applied then: as the page and an
         # assistant have them, whatever was added to it since.
@@ -6792,7 +6812,9 @@ class TalkiesService:
                 raise ValueError(PRIVATE_REFUSAL)
             context = build_context(
                 pauses.marked(
-                    self._clean_segments(recording.live.segments()) if recording.live else [],
+                    self._clean_segments(recording.live.segments(), recording)
+                    if recording.live
+                    else [],
                     recording.pauses.gaps,
                 ),
                 started_at=recording.started_at,
@@ -7700,7 +7722,7 @@ class TalkiesService:
             return [{k: v for k, v in s.items() if k != "words"} for s in segments]
 
         if isinstance(target, ActiveRecording):
-            segments = self._clean_segments(target.live.segments()) if target.live else []
+            segments = self._clean_segments(target.live.segments(), target) if target.live else []
             segments = pauses.marked(segments, target.pauses.gaps)
             voices = None
             if target.speakers is not None:
@@ -8437,12 +8459,47 @@ class TalkiesService:
             ]
             self._learned_revision += 1
 
-    def _vocabulary(self) -> list[str] | None:
-        """The user's words, spelled their way (Parakeet takes no vocabulary prompt)."""
+    def _vocabulary(
+        self, meeting: ActiveRecording | dict[str, Any] | None = None, said: str = ""
+    ) -> list[str] | None:
+        """The words spelled the user's way (_words_for); None where Settings has that off."""
 
         if not self.config.behavior.spell_vocabulary:
             return None
-        return vocabulary_terms(self.config.transcription.initial_prompt, self.config.replacements)
+        return self._words_for(meeting, said=said)
+
+    def _words_for(
+        self,
+        meeting: ActiveRecording | dict[str, Any] | None = None,
+        replacements: dict[str, str] | None = None,
+        *,
+        said: str = "",
+    ) -> list[str]:
+        """The user's own words and, for a ``meeting`` (the one being recorded, or its row in
+        History), the names of the people on it after them (meeting_words.py).
+
+        Worked out anew each time, and nothing is kept or changed: the calendar may answer a
+        moment after the meeting began, and a voice can be named at any time. ``replacements``:
+        the dictionary to read, where a mode has its own. ``said``: the words to be spelled, if
+        there are any yet; in German only full names count, or "Dauer" would become Bauer."""
+
+        if replacements is None:
+            replacements = self.config.replacements
+        own = vocabulary_terms(self.config.transcription.initial_prompt, replacements)
+        if isinstance(meeting, ActiveRecording):
+            calendar = meeting.calendar
+            named = meeting.speakers.named() if meeting.speakers is not None else []
+        elif meeting is not None:
+            metadata = earlier_text.metadata_of(meeting)
+            calendar, voices = metadata.get("calendar"), metadata.get("voices")
+            voices = voices.values() if isinstance(voices, dict) else ()
+            named = [voice.get("name") for voice in voices if isinstance(voice, dict)]
+        else:
+            return own
+        names = meeting_words.names_on(calendar, named)
+        if names and other_languages.german(said):
+            names = [name for name in names if " " in name]
+        return [*own, *meeting_words.beside(own, names)]
 
     def set_style(self, category: str, style: str) -> dict[str, Any]:
         """How dictations read in one kind of app, now and in config.toml."""

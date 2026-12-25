@@ -611,6 +611,13 @@ class LiveSpeakers:
             self.recognised.pop(voice, None)  # the user's word settles it
             return True
 
+    def named(self) -> list[str]:
+        """The names the call's voices have: typed by the user, or known from earlier calls."""
+
+        with self._lock:
+            known = [fields.get("name") for fields in list(self.recognised.values())]
+            return [name for name in [*self.names.values(), *known] if name]
+
     def forget(self, name: str) -> None:
         """A person forgotten during the call: no longer named or suggested by voice (a name
         the user typed stays)."""
