@@ -203,6 +203,17 @@ def test_no_word_typed_is_lost_or_put_twice() -> None:
     assert put > 1_000
 
 
+def test_a_meeting_fixed_before_lines_were_gets_them_back_with_the_next_fix(window) -> None:
+    item = _meeting(window.target)
+    window.update_text(item, TEXT.replace("Kriya", "Priya"))
+    lines = [_segment(*line) for line in LINES]  # as first heard, and nothing to say they are not
+    window.store.update_metadata(item, {"segments": lines}, drop=("lines_of",))
+    assert window.get(item)["text_only"]
+    fixed = TEXT.replace("Kriya", "Priya").replace("plim see cloud", "Plimsy Cloud")
+    assert not window.update_text(item, fixed)["text_only"]
+    assert " ".join(_texts(window, item)) == fixed
+
+
 def test_names_written_in_the_text_alone_are_no_words_of_a_line(window) -> None:
     text = "\n".join(f"{'You' if who == 'you' else 'Ines'}: {said}" for who, _v, _s, said in LINES)
     item = _meeting(window.target, text)
