@@ -74,7 +74,7 @@ function lineTimes(line) {
 }
 
 /* Where each line stands in the text on the page: in an element of its own on a meeting's page
-   (data-line), else somewhere in one text (data-said: a voice note, a meeting corrected by hand).
+   (data-line), else somewhere in one text (data-said: a voice note, a meeting written anew by hand).
    What was corrected isn't found there: it is lit as a whole, between the lines around it. */
 function placeLines(item) {
   const segments = item.metadata?.segments || [];

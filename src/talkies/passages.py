@@ -4,8 +4,8 @@ A line is what an answer cites and what a click plays: a sentence or two of one 
 timed segments the meeting was saved with. Segments of a few words ("Yeah.", "So, um") are joined
 to what the same person says next, as alone they would make a poor quote.
 
-A transcript the user has corrected, an imported one and one from before Talkies kept segments
-have no times: their lines are their sentences, with the text exact and the time unknown
+A transcript the user wrote anew (fixed_lines.py), an imported one and one from before Talkies kept
+segments have no times: their lines are their sentences, with the text exact and the time unknown
 (``start`` is None), and nothing pretends otherwise. The meeting's written-up notes are lines
 too, of kind "notes": what a model wrote about the meeting, not what was said in it.
 

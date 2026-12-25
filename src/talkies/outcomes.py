@@ -152,8 +152,9 @@ def clock(seconds: float) -> str:
 
 def transcript_lines(row: dict[str, Any], metadata: dict[str, Any], voices: Any) -> list[Line]:
     """The transcript's lines with their times and speakers, grouped as format_segments groups
-    them, so a time given here is one the transcript shows. Without either once the user has
-    edited the text, and for a voice note: its text is the whole of it (as get_transcript)."""
+    them, so a time given here is one the transcript shows. Without either where the user
+    wrote the text anew (fixed_lines.py), and for a voice note: its text is the whole of it (as
+    get_transcript)."""
 
     segments = metadata.get("segments") or []
     corrected = text_only(row.get("edited_at"), row.get("text"), metadata)
