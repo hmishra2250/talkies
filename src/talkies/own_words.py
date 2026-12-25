@@ -223,10 +223,10 @@ def _worth_it(word: str) -> bool:
 def places(heard: Sequence[str], words: tuple[str, ...]) -> list[Place]:
     """Where the text nearly has one of the user's ``words``, and may have been that word."""
 
+    listed = set(words)  # the short ones too: an "Ana" that is right isn't also an "Anna"
     words = tuple(word for word in words if _worth_it(word))
     if not words or not heard:
         return []
-    listed = set(words)
 
     def is_there(word: str) -> bool:
         bare = word.strip(_MARKS)
@@ -270,18 +270,24 @@ def places(heard: Sequence[str], words: tuple[str, ...]) -> list[Place]:
 
 def _may_change(heard: Sequence[str], at: int, size: int, core: str, word: str) -> bool:
     """Whether these words may have been the user's at all: ordinary ones with other letters are
-    left as they are, but for one with a capital in the middle of a sentence, a name there."""
+    left as they are, but where each has a capital in the middle of a sentence, a name there."""
 
     if core.casefold() == word.casefold() and word[:1].islower():
         # "Kubectl get pods": the capital is the sentence's.
         return at > 0 and heard[at - 1][-1:] not in ".?!"
     if _squash(core) == _squash(word) or not ordinary(core):
         return True
-    return size == 1 and _is_name(heard, at, core)
+    return _is_name(heard, at, core)
 
 
 def _is_name(heard: Sequence[str], at: int, core: str) -> bool:
-    return core[:1].isupper() and at > 0 and heard[at - 1][-1:] not in ".?!"
+    """Written as a name: "Swift", or each word of "Orbit Lane", and not because a sentence
+    starts there. "So I" and "C A" have capitals too: several words have three letters each."""
+
+    words = core.split()
+    if not all(word[:1].isupper() and (len(words) == 1 or len(word) > 2) for word in words):
+        return False
+    return at > 0 and heard[at - 1][-1:] not in ".?!"
 
 
 def _allowed(heard: Sequence[str], place: Place, score: float, word: str) -> float:

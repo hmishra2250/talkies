@@ -26,7 +26,7 @@ def few_ordinary_words(monkeypatch):
 
     said = (
         "the a move cursor in cloud to region stack overflow happens when versal is by way get pods"
-        " i use and launch deploy our on we"
+        " i use and launch deploy our on we orbit lane so call with"
     )
     known = set(said.split())
     monkeypatch.setattr(own_words, "known_word", known.__contains__)
@@ -55,8 +55,18 @@ def test_a_name_that_is_also_a_word_counts_only_inside_a_sentence():
     assert near("Versal is by the way") == []
 
 
+def test_a_name_of_two_words_counts_only_with_two_capitals_inside_a_sentence():
+    words = ("Orbilane", "Sowie")
+    assert near("a call with Orbit Lane.", words) == [("Orbit Lane.", "Orbilane")]
+    assert near("move the orbit lane", words) == near("move the Orbit lane", words) == []
+    assert near("We deploy. Orbit Lane is on", words) == []
+    assert near("a call, So I use", words) == []  # "I" has a capital wherever it stands
+
+
 def test_a_word_that_is_right_already_is_left_alone():
     assert near("we use Supabase and Supabase's") == []
+    assert near("a call with Ana", ("Anna",)) == [("Ana", "Anna")]
+    assert near("a call with Ana", ("Anna", "Ana")) == []  # listed, if too short to listen for
 
 
 def test_no_place_goes_across_a_comma():

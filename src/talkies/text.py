@@ -1160,7 +1160,12 @@ def apply_vocabulary(text: str, vocabulary: list[str] | set[str]) -> str:
         for size in (3, 2, 1):
             if index + size > len(tokens) or not all(joined[index : index + size - 1]):
                 continue
-            target = squashed.get("".join(letters[index : index + size]))
+            together = "".join(letters[index : index + size])
+            heard_as = tokens[index].group()
+            target = squashed.get(together)
+            if target is None and together.endswith("s") and (size > 1 or "-" in heard_as):
+                several = squashed.get(together[:-1])  # "sub agents", "sub-agents"
+                target = several and several + "s"
             if target is None and size > 1:
                 continue
             group = tokens[index : index + size]
