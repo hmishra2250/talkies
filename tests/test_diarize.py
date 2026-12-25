@@ -274,6 +274,24 @@ def test_someone_in_the_room_is_told_apart_from_the_user_by_the_users_voice() ->
     assert voices == {"room-1": {"name": None, "seconds": 40.0, "embedding": [0.0, 1.0, 0.0]}}
 
 
+def test_a_caller_the_microphone_hears_too_keeps_one_name() -> None:
+    you = [0.95, 0.31, 0.0]
+    call = {"them-1": {"embedding": [0.0, 0.9, 0.436]}, "them-2": {"embedding": [0.0, 0.0, 1.0]}}
+    lines, voices = diarize.label_room(_room_segments(), _mic(), you, call)
+    assert [(s["text"], s["speaker"], s.get("voice")) for s in lines] == [
+        ("mine", "you", None),
+        ("theirs", "them", "them-1"),
+        ("call", "them", "them-1"),
+        ("mine again", "you", None),
+    ]
+    assert voices == {}
+    # Told apart again, the same; and somebody not on the call is still in the room.
+    again, _voices = diarize.label_only_mic(diarize.as_heard(lines), _mic(), you, call)
+    assert again == lines
+    lines, voices = diarize.label_room(_room_segments(), _mic(), you, {"them-2": call["them-2"]})
+    assert lines[1]["voice"] == "room-1" and set(voices) == {"room-1"}
+
+
 def test_the_microphone_is_left_alone_unless_the_user_is_surely_there() -> None:
     segments = _room_segments()
     plain = [{k: v for k, v in s.items()} for s in segments]
@@ -285,6 +303,97 @@ def test_the_microphone_is_left_alone_unless_the_user_is_surely_there() -> None:
     # A room voice from an earlier run goes when it no longer stands.
     stale = [{**segments[1], "voice": "room-1"}]
     assert "voice" not in diarize.label_room(stale, _mic(), None)[0][0]
+
+
+def _only_mic_segments() -> list[dict]:
+    return [
+        _segment(0.0, 5.0, "them", voice="them-1", text="on the call"),
+        _segment(6.0, 29.0, "mic", text="mine"),
+        _segment(30.5, 69.0, "mic", text="theirs"),
+        _segment(81.0, 89.0, "mic", text="mine again"),
+    ]
+
+
+def test_lines_heard_on_the_microphone_alone_go_to_who_said_them() -> None:
+    you = [0.95, 0.31, 0.0]
+    segments = _only_mic_segments()
+    lines, voices = diarize.label_only_mic(segments, _mic(), you, {"them-1": {"embedding": None}})
+    assert [(s["text"], s["speaker"], s.get("voice")) for s in lines] == [
+        ("on the call", "them", "them-1"),
+        ("mine", "you", None),
+        ("theirs", "them", "them-2"),
+        ("mine again", "you", None),
+    ]
+    assert voices == {"them-2": {"name": None, "seconds": 40.0, "embedding": [0.0, 1.0, 0.0]}}
+    # Told apart again, they are nobody's first: the same answer, not lines of the call's.
+    again = diarize.as_heard(lines)
+    assert [s["speaker"] for s in again] == ["them", "mic", "mic", "mic"]
+    assert diarize.label_only_mic(again, _mic(), you, {"them-1": {"embedding": None}})[0] == lines
+
+
+def test_a_person_heard_on_the_call_before_keeps_their_voice_on_the_microphone() -> None:
+    heard = {"them-1": {"embedding": [0.0, 0.98, 0.199]}, "them-2": {"embedding": [0.0, 0.0, 1.0]}}
+    lines, voices = diarize.label_only_mic(_only_mic_segments(), _mic(), [1.0, 0.0, 0.0], heard)
+    assert (lines[2]["speaker"], lines[2]["voice"]) == ("them", "them-1") and voices == {}
+    # One in the room, too; and somebody new is not said to be there.
+    room = {"room-1": {"embedding": [0.0, 1.0, 0.0]}}
+    lines, voices = diarize.label_only_mic(_only_mic_segments(), _mic(), [1.0, 0.0, 0.0], room)
+    assert (lines[2]["speaker"], lines[2]["voice"]) == ("you", "room-1") and voices == {}
+    room = {"room-1": {"embedding": [0.0, 0.0, 1.0]}}
+    lines, voices = diarize.label_only_mic(_only_mic_segments(), _mic(), [1.0, 0.0, 0.0], room)
+    assert (lines[2]["speaker"], lines[2]["voice"]) == ("them", "them-1") and set(voices) == {
+        "them-1"
+    }
+
+
+def _voices_on_the_microphone(*prints, seconds: float = 20.0) -> tuple[list[dict], dict]:
+    """Lines of 20 s, a voice each in this order, and what ``separate`` says of them."""
+
+    starts = [20.0 * at for at in range(len(prints))]
+    return (
+        [_segment(at, at + 19, "mic", text=str(n)) for n, at in enumerate(starts, 1)],
+        {
+            "turns": [[at, at + 19, n] for n, at in enumerate(starts, 1)],
+            "voices": {
+                str(n): {"seconds": seconds if print_ else 1.0, "embedding": print_}
+                for n, print_ in enumerate(prints, 1)
+            },
+        },
+    )
+
+
+def test_a_callers_voice_goes_to_whom_it_is_likest() -> None:
+    call = {"them-1": {"name": "Priya", "embedding": [1.0, 0.0, 0.0]}}
+    lines, found = _voices_on_the_microphone([0.72, 0.694, 0.0], [0.99, 0.0, 0.141])
+    lines, voices = diarize.label_only_mic(lines, found, None, call)
+    assert [s["voice"] for s in lines] == ["them-2", "them-1"] and list(voices) == ["them-2"]
+
+
+def test_a_caller_who_sounds_a_little_like_the_user_is_not_the_user() -> None:
+    call = {"them-1": {"name": "Priya", "embedding": [1.0, 0.0, 0.0]}}
+    lines, found = _voices_on_the_microphone([0.98, 0.199, 0.0])
+    lines, voices = diarize.label_only_mic(lines, found, [0.4, 0.9165, 0.0], call)
+    assert diarize.similarity([0.98, 0.199, 0.0], [0.4, 0.9165, 0.0]) > diarize.YOU_SIMILARITY
+    assert (lines[0]["speaker"], lines[0]["voice"]) == ("them", "them-1") and voices == {}
+
+
+def test_a_cough_makes_nobody_of_one_voice_two() -> None:
+    lines, found = _voices_on_the_microphone([1.0, 0.0, 0.0], None)
+    assert diarize.label_only_mic(lines, found, None, {}) == (lines, {})
+    said, voices = diarize.label_only_mic(lines, found, [1.0, 0.0, 0.0], {})
+    assert [(s["speaker"], s.get("voice")) for s in said] == [("you", None), ("mic", None)]
+    assert voices == {}
+
+
+def test_without_the_users_voice_nobody_on_the_microphone_is_called_you() -> None:
+    lines, voices = diarize.label_only_mic(_only_mic_segments(), _mic(), None, {})
+    assert [s.get("voice") for s in lines[1:]] == ["them-1", "them-2", "them-1"]
+    assert set(voices) == {"them-1", "them-2"}
+    # One voice, and nothing says whose: the lines stay as they were.
+    alone = {"turns": [[0.0, 90.0, 1]], "voices": {"1": {"embedding": [1.0, 0.0, 0.0]}}}
+    segments = _only_mic_segments()
+    assert diarize.label_only_mic(segments, alone, None, {}) == (segments, {})
+    assert diarize.label_only_mic(segments, alone, [1.0, 0.0, 0.0], {})[0][1]["speaker"] == "you"
 
 
 def test_learning_a_voice_runs_in_a_process_of_its_own(tmp_path: Path, monkeypatch) -> None:
@@ -1271,8 +1380,11 @@ def test_equal_nearest_turns_leave_voice_unknown() -> None:
     assert diarize.assign([_segment(1.5, 2.5)], [[0, 1, 1], [3, 4, 1]])[0]["voice"] == "them-1"
 
 
-def test_competing_voiced_word_does_not_inherit_its_neighbours_name() -> None:
+def test_a_stretch_two_voices_share_is_nobodys_but_a_word_of_it_goes_with_its_line() -> None:
     line = {**_segment(0, 3), "text": "one two three", "words": [0.0, 1.0, 2.0]}
     pieces = diarize.assign([line], [[0, 3, 1], [1, 2, 2]])
-    assert [part["text"] for part in pieces] == ["one", "two", "three"]
+    assert [(part["text"], part.get("voice")) for part in pieces] == [("one two three", "them-1")]
+    text = " ".join(f"w{i}" for i in range(12))
+    line = {**_segment(0, 12), "text": text, "words": [float(i) for i in range(12)]}
+    pieces = diarize.assign([line], [[0, 12, 1], [3, 9, 2]])
     assert [part.get("voice") for part in pieces] == ["them-1", None, "them-1"]

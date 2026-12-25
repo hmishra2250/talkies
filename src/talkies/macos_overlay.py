@@ -78,6 +78,7 @@ from .overlay import (
     reset_pill_spots,
     ring_update,
     save_pill_spot,
+    service_gone,
     spot_origin,
 )
 from .question_card import card_content
@@ -1604,6 +1605,8 @@ def run_overlay(state_queue: Any, action_queue: Any) -> None:
             try:
                 item = state_queue.get_nowait()
             except queue.Empty:
+                if service_gone():
+                    app.terminate_(None)
                 return
             except (EOFError, OSError):
                 app.terminate_(None)

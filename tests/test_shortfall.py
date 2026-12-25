@@ -209,6 +209,37 @@ def test_silence_written_for_lost_sound_is_found_though_the_length_is_right(
     assert _record(leaky, monkeypatch)["audio_missing"]["missing_seconds"] == 2.0
 
 
+@pytest.mark.parametrize("kind", ["PyAVRecorder", "NativeRecorder"])
+def test_what_pyav_lost_and_filled_with_silence_is_told(tmp_path, monkeypatch, kind) -> None:
+    from talkies import capture, mic
+    from talkies.config import AudioConfig
+
+    class Leaking:
+        def __init__(self, *_what, **_how) -> None:
+            self.lost_seconds = 0.0
+
+        def read(self) -> bytes:
+            self.lost_seconds = 2.0
+            time.sleep(0.005)
+            return bytes(320)
+
+        flush = read
+
+        def close(self) -> None: ...
+
+    monkeypatch.setattr(capture, "DeviceSource", Leaking)
+    monkeypatch.setattr(mic, "ready", lambda: None)
+    monkeypatch.setattr(mic, "available", lambda **_how: None)
+    recorder = {"PyAVRecorder": capture.PyAVRecorder, "NativeRecorder": mic.NativeRecorder}[kind](
+        AudioConfig(microphone="mic")
+    )
+    for name in ("one", "two"):
+        recorder.start(tmp_path / f"{name}.wav")
+        time.sleep(0.05)
+        recorder.stop()
+        assert recorder.lost_seconds == 2.0  # of this recording, not of both
+
+
 def test_transcribing_again_keeps_what_was_missing(leaky, monkeypatch) -> None:
     _record(leaky, monkeypatch)
     [row] = leaky.store.search()

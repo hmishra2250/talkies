@@ -704,15 +704,22 @@ def _carry_voices(
     segments: list[dict[str, Any]], previous: list[dict[str, Any]] | None
 ) -> list[dict[str, Any]]:
     """The voices on an earlier transcript's lines, on a new transcript's lines of the same
-    recording: each line takes the voice heard longest while it was said, on its own side."""
+    recording: each line takes the voice heard longest while it was said, on its own side.
+
+    A line heard on the microphone alone takes the side found for it as well, the user's own too:
+    the new transcript says only "mic", or "you" where nothing showed that a call was on."""
 
     out = []
     for segment in segments:
         item = {key: value for key, value in segment.items() if key != "voice"}
-        heard: dict[str, float] = {}
+        heard: dict[tuple[str, str], float] = {}  # (voice, side found for the microphone's)
+        only_mic = 0.0
         for old in previous or []:
+            from_mic = "mic" in (old.get("speaker"), old.get("heard"))
             if (
-                not old.get("voice")
+                item.get("speaker") not in ("mic", "you")
+                if from_mic
+                else not old.get("voice")
                 or not item.get("speaker")
                 or old.get("speaker") != item["speaker"]
             ):
@@ -721,17 +728,24 @@ def _carry_voices(
                 float(item["start"]), float(old["start"])
             )
             if overlap > 0:
-                heard[str(old["voice"])] = heard.get(str(old["voice"]), 0.0) + overlap
+                who = (str(old.get("voice") or ""), str(old["speaker"]) if from_mic else "")
+                heard[who] = heard.get(who, 0.0) + overlap
+                only_mic += overlap if from_mic else 0.0
+        if only_mic >= live_speakers.NAME_COVERAGE * (float(item["end"]) - float(item["start"])):
+            item["speaker"] = "mic"  # until one of them is clear, below
         if heard:
             # Retry can change the line boundaries. A sliver of the previous
             # speaker or an ambiguous overlap cannot identify the new line.
             ranked = sorted(heard.items(), key=lambda pair: pair[1], reverse=True)
-            voice, overlap = ranked[0]
+            (voice, side), overlap = ranked[0]
             duration = float(item["end"]) - float(item["start"])
             if overlap >= live_speakers.NAME_COVERAGE * duration and (
                 len(ranked) == 1 or overlap >= live_speakers.NAME_MARGIN * ranked[1][1]
             ):
-                item["voice"] = voice
+                if side in ("you", "them"):
+                    item = diarize.from_microphone(item, voice or None)
+                elif voice:
+                    item["voice"] = voice
         out.append(item)
     return out
 
@@ -775,6 +789,8 @@ ANSWER_SECONDS = 60.0  # for an answer to be taken, there
 ANSWERS_AT_ONCE = 32
 LAST_ANSWERS_SECONDS = 2.0  # what Talkies gives the answers under way as it ends
 BUSY = "Talkies is busy"
+# Asked to end, or pause, a recording that is over: nothing is done, and nothing went wrong.
+RECORDING_ENDED = {"ok": False, "error": "That recording has ended", "ended": True}
 WORD_SECONDS = 0.5  # a start that failed sooner has no word in it: the key's click and the room
 UPDATE_HOLD_SECONDS = 60.0  # how long an installer's hold refuses new recordings, at most
 # The pill's level meter: the peak of the last tenth of a second, sent about 12 times a second.
@@ -810,6 +826,8 @@ def watch_field(
 
 CALL_LOST = "Not hearing the call"
 ONLY_MIC = "Only mic audio"
+# A call that works is seldom exactly silent this long: there is some noise on the line.
+CALL_SILENT_SECONDS = 30.0
 _MIC_HINT = (
     "Talkies hears nothing. Check the input device in System Settings › Sound, and that the "
     "microphone isn’t muted."
@@ -1830,6 +1848,8 @@ class TalkiesService:
             "mode": active.mode if active else None,
             "hands_free": bool(active and active.hands_free),
             "started_at": active.started_at.isoformat() if active else None,
+            # Its name, for who asks to stop, cancel or pause this one and no other.
+            "recording_id": active.capture_id if active else None,
             # A meeting or note can be paused. Its clock shows the time since it started less the
             # seconds away, and stands at the seconds recorded while it is paused.
             "paused": bool(active and active.pauses.since),
@@ -2295,6 +2315,12 @@ class TalkiesService:
                 LOG.exception("Couldn't read the voices remembered")
         speakers = live_speakers.LiveSpeakers(recording.path)
         try:
+            # Only as remembered: learning it from dictations takes a while (_your_voice).
+            if samples := self.store.voice_samples("you"):
+                speakers.you = next(iter(diarize.profiles(samples).values()))["embedding"]
+        except Exception:  # noqa: BLE001 - the user's lines are a voice like the others
+            LOG.exception("Couldn't read the user's voice")
+        try:
             speakers.start()
         except Exception as exc:  # noqa: BLE001 - its voices are told apart after the meeting
             LOG.warning("Couldn't tell the call's voices apart live: %s", exc)
@@ -2732,6 +2758,7 @@ class TalkiesService:
         if mode not in DETECTING and event.kind == "started":
             return None  # off: only the end of the call detection recorded matters
         if event.kind == "started":
+            self.calls.on_during(active, event.signal)
             if event.evidence == NAMED and self.calls.got_a_name(app):
                 return event
             self.calls.started()
@@ -3495,8 +3522,19 @@ class TalkiesService:
                         f"{problem} Stop the meeting and record it again to hear both sides.",
                         urgency="critical",
                     )
-            elif silent and warning is None:
-                warning = ONLY_MIC
+            elif silent:
+                warning = warning or ONLY_MIC
+                quiet = active.live.remote_silent_seconds() if active.live else 0.0
+                if quiet >= CALL_SILENT_SECONDS and not active.call_silent_noticed:
+                    active.call_silent_noticed = True
+                    app = active.app_name or "the call app"
+                    notify(
+                        "No sound from the call",
+                        f"Talkies hears only your microphone. If others are talking, check the "
+                        f"speaker volume in {app} itself: at zero there, nothing reaches Talkies. "
+                        "Your Mac’s own volume doesn’t matter.",
+                        urgency="critical",
+                    )
         if active.mode == "dictation" and limit > 0 and elapsed >= limit - LIMIT_WARNING_SECONDS:
             warning = f"Stopping in {max(1, round(limit - elapsed))} s"
         if warning == MIC_SILENT and not active.silent_noticed:
@@ -4519,6 +4557,12 @@ class TalkiesService:
             # A CLI still running (the caller gave up waiting) is stopped, and one not yet
             # started never sends.
             edit.close()
+
+    def _has_ended(self, named: object) -> bool:
+        """Whether the recording a request names isn't the one under way any more."""
+
+        active = self.active
+        return bool(named) and (active is None or active.capture_id != named)
 
     def cancel_edit(self) -> bool:
         """Stop every edit a model is doing now; whether there was one."""
@@ -5658,12 +5702,13 @@ class TalkiesService:
             LOG.warning("Couldn't note what the recording was set to: %s", exc)
 
     def _can_separate_voices(self, segments: list[dict[str, Any]]) -> bool:
-        sides = {segment.get("speaker") for segment in segments}
+        sides = {segment.get(key) for segment in segments for key in ("speaker", "heard")}
         return (
             self.config.behavior.separate_speakers
             # The call's voices; or, with nobody on the call, people sharing the microphone,
-            # told apart once the user's own voice is known.
-            and ("them" in sides or ("you" in sides and self._your_voice_known()))
+            # told apart once the user's own voice is known; or whoever was heard on the
+            # microphone alone while the call was silent.
+            and (sides & {"them", "mic"} or ("you" in sides and self._your_voice_known()))
             and diarize.available(method=self.config.behavior.speaker_separation)
         )
 
@@ -6103,7 +6148,12 @@ class TalkiesService:
             you = None if self._from_file(transcript_id) else self._your_voice()
             # One process, the call first: two at once each loaded the models and fought
             # over the cores (see diarize.run_channels).
-            channels = (1, 0) if you is not None else (1,)
+            # Not so for what was heard on the microphone alone, the call silent: there it can be
+            # anybody, and nobody is called "You" without the user's voice (label_only_mic).
+            row = self.store.get(transcript_id) or {}
+            lines = json.loads(str(row.get("metadata_json") or "{}")).get("segments") or []
+            only_mic = any("mic" in (s.get("speaker"), s.get("heard")) for s in lines)
+            channels = (1, 0) if you is not None or only_mic else (1,)
             shown = [0.0]
 
             def progress(channel: int, done: float) -> None:
@@ -6121,6 +6171,10 @@ class TalkiesService:
             if isinstance(result, Exception):
                 raise result
             heard = found.get(0)
+            if isinstance(heard, Exception) and any(
+                s.get("heard") == "mic" and s.get("voice") for s in lines
+            ):
+                raise heard  # who spoke while the call was silent is known, and stays so
             if isinstance(heard, Exception):  # the call's voices still count
                 LOG.warning("Voices in the room for %s: %s", transcript_id, heard)
             else:
@@ -6178,20 +6232,29 @@ class TalkiesService:
         metadata = json.loads(str(row.get("metadata_json") or "{}"))
         previous = metadata.get("voices") or {}
         before = files.with_side(metadata)
-        segments, voices = diarize.label(before, result)
+        # Without the microphone's pass, a caller's lines from there would be looked for on the
+        # silent call: nobody's until it works. The others keep who they were given to (below).
+        heard = diarize.as_heard(before, side="them" if room is None else "")
+        segments, voices = diarize.label(heard, result)
         kept_room: dict[str, Any] = {}
-        if room is not None:
-            segments, room_voices = diarize.label_room(segments, room, you)
-            voices.update(room_voices)
-        else:
-            # No pass on the microphone this time (it failed, or the user's voice is unknown):
-            # its lines keep the room voices found before, and so do their names.
+        if room is None or not you:
+            # People in the room can't be told apart this time (the microphone's pass failed, or
+            # the user's voice is unknown): the voices found before stay on their lines, and so
+            # do their names.
             used = {segment.get("voice") for segment in segments}
             kept_room = {
                 key: value
                 for key, value in previous.items()
                 if key.startswith("room-") and key in used
             }
+        if room is not None:
+            # First those heard while the call was silent: the same person is one of them, not
+            # somebody in the room, where the microphone heard them beside the call.
+            segments, mic_voices = diarize.label_only_mic(segments, room, you, voices | kept_room)
+            voices.update(mic_voices)
+            if you:
+                segments, room_voices = diarize.label_room(segments, room, you, voices)
+                voices.update(room_voices)
         # Names typed during the call go to the voices whose lines they were typed for.
         voices, carried = live_speakers.carry_live_names(segments, voices, before, previous)
         others = {
@@ -9142,6 +9205,8 @@ class TalkiesService:
             return {**self.status(), **rows}
         if command == "open_permissions":
             return open_permissions()
+        if command == "cut_short":  # the menu's Quit asks first
+            return {"ok": True, "cut_short": window_home.cut_short(self)}
         if command in window_home.COMMANDS:
             return window_home.run(self, request)
         if self.first_run.trying_key(request):
@@ -9214,6 +9279,8 @@ class TalkiesService:
             # Outside the operation lock too: a pause means now, whatever else is under way.
             try:
                 with self._capture_lock:
+                    if self._has_ended(request.get("recording")):
+                        return dict(RECORDING_ENDED)
                     if command == "pause":
                         return pauses.pause(self, publish)
                     if command == "toggle_pause":
@@ -9385,10 +9452,15 @@ class TalkiesService:
             # Outside the operation lock, and at once: an agent asks after its question twice a
             # second, while the answer to it is being transcribed too.
             return self.questions.handle(command, request)
-        if command == "cancel" and not self.active and self.cancel_edit():
+        if command == "cancel_edit":
+            # The menu's Cancel Editing: never the recording begun since, nor a question.
+            return {"ok": True, "cancelled": "edit" if self.cancel_edit() else ""}
+        # One that names its recording is for that recording alone, though it has ended.
+        loose = command == "cancel" and not self.active and not request.get("recording")
+        if loose and self.cancel_edit():
             # A model editing text holds the operation lock: Cancel reaches it without.
             return {"ok": True, "cancelled": "edit"}
-        if command == "cancel" and not self.active and self.questions.decline():
+        if loose and self.questions.decline():
             return {"ok": True, "cancelled": "question"}
         if command == "toggle":
             try:
@@ -9413,10 +9485,10 @@ class TalkiesService:
             return {"ok": False, "error": BUSY}
         detector, starts = request.get("source") == "detector", False
         try:
-            named = request.get("recording")
-            if named and (self.active is None or self.active.capture_id != named):
-                # A time limit, or a call that ended: about a recording that has ended since.
-                return {"ok": False, "error": "That recording has ended"}
+            if self._has_ended(request.get("recording")):
+                # A time limit, a call that ended or the menu's Stop: about a recording that has
+                # ended since.
+                return dict(RECORDING_ENDED)
             note = bool(self.active and self.active.mode == "note")
             ends_recording = (
                 command in {"stop", "cancel"}

@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import contextlib
 import fcntl
+import itertools
+import json
 import logging
 import os
 import signal
@@ -24,8 +26,10 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from concurrent.futures import Future
+from dataclasses import dataclass, replace
 from datetime import datetime
+from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -46,6 +50,14 @@ LOOK_OVER_NOTIFICATION = "dev.talkies.app.lookOver"
 CHECK_FOR_UPDATES = {"command": "update_check", "source": "menu"}
 POLL_SECONDS = 0.5
 STATUS_TIMEOUT_SECONDS = 1.5
+MENU_STATUS_SECONDS = 0.2  # what a menu about to open waits for a fresh status, at most
+LATE_SECONDS = 5.0  # without an answer this long, the service is busy with something, not late
+ERROR_SECONDS = 60.0  # how long the menu and the tooltip tell of a request that failed
+MICROPHONE_SECONDS = 5.0  # between two looks at the microphone's permission: each takes 10 ms
+QUITTING_SECONDS = 20.0  # what a Talkies opened while the last one quits waits for it, at most
+WINDOW_SECONDS = 3.0  # a window asked to quit has gone by then, or it stays for what it holds
+QUITTING = "quitting"  # in the lock's file, after the number of the app that has it
+ENDS_RECORDING = frozenset({"stop", "cancel"})
 MAX_BACKOFF_SECONDS = 60.0
 HEALTHY_UPTIME_SECONDS = 30.0
 LOG_ROTATE_BYTES = 5_000_000
@@ -189,6 +201,7 @@ class MenuState:
     elapsed: str = ""  # m:ss recorded so far, shown after the title
     paused: bool = False  # recording, but capturing nothing until it is resumed
     pausable: bool = False  # it can be paused, or gone on with
+    recording_id: str = ""  # which recording, for the requests that end or pause it
 
     @property
     def icon(self) -> str:
@@ -223,20 +236,29 @@ def menu_state(
     status: dict[str, Any] | None,
     *,
     pending: str | None = None,
+    pending_for: str = "",
     starting: bool = False,
     microphone: str = "unknown",
     now: datetime | None = None,
 ) -> MenuState:
     """What the menu bar shows for the latest daemon status.
 
-    ``pending`` is a request the app itself has in flight; ``starting`` means the app has a daemon
-    child that has not answered yet.
+    ``pending`` is a request the app itself has in flight, and ``pending_for`` the recording it
+    ends ("" when that isn't known); ``starting`` means the app has a daemon child that has not
+    answered yet.
     """
 
     status = status or {}
     key = key_label(status.get("hold_key"))
-    busy = (
-        pending in {"stop", "cancel"}
+    recording_id = str(status.get("recording_id") or "")
+    # Its Stop is answered only once its words are there, which may take minutes: a recording
+    # begun meanwhile is another one.
+    ending = pending in ENDS_RECORDING and pending_for in {"", recording_id}
+    # What is recorded now comes before what is still being transcribed from before it: the
+    # microphone is on, and Stop must be there.
+    recording = bool(status.get("ok")) and status.get("state") == "recording" and not ending
+    busy = not recording and (
+        pending in ENDS_RECORDING
         or status.get("state") == "transcribing"
         or bool(status.get("busy"))
         or bool(status.get("timeout"))  # running but not answering: serving a long request
@@ -247,7 +269,7 @@ def menu_state(
         return _state(kind, key=key, busy=True, available=True)
     if not status.get("ok"):
         return _state("starting" if starting else "stopped", key=key)
-    if status.get("state") == "recording":
+    if recording:
         mode = status.get("mode") or "dictation"
         kind = "hands_free" if status.get("hands_free") else "recording"
         text = mode if mode in {"note", "meeting"} else kind
@@ -267,6 +289,7 @@ def menu_state(
             pausable=mode in {"note", "meeting"} or bool(status.get("can_pause")),
             available=True,
             mode=mode,
+            recording_id=recording_id,
         )
     if missing_permissions(status, microphone):
         return _state("permission", key=key, available=True, needs_permission=True)
@@ -348,22 +371,47 @@ def double_click_action(preference: str | None) -> str:
     return "zoom"
 
 
+def about_recording(state: MenuState, command: str) -> dict[str, str]:
+    """``command`` for the recording ``state`` shows, by its name: the service does nothing when
+    that one has ended, whatever is recorded by then."""
+
+    named = {"recording": state.recording_id} if state.recording_id else {}
+    return {"command": command, **named}
+
+
 def primary_request(state: MenuState) -> dict[str, str]:
     """The request behind the menu's first action: stop what is recording, else dictate."""
 
     if state.recording:
-        return {"command": "stop"}
+        return about_recording(state, "stop")
     return {"command": "start", "mode": "dictation"}
 
 
 def mode_request(state: MenuState, mode: str) -> dict[str, str]:
     if state.recording and state.mode == mode:
-        return {"command": "stop"}
+        return about_recording(state, "stop")
     return {"command": "start", "mode": mode}
 
 
 def pause_request(state: MenuState) -> dict[str, str]:
-    return {"command": "resume" if state.paused else "pause"}
+    return about_recording(state, "resume" if state.paused else "pause")
+
+
+def as_drawn(request: dict[str, str]) -> str:
+    """``request`` as a menu item carries it (MenuItem.represented). It is settled when the item
+    is drawn, so that a click does what the item said, whatever has happened since."""
+
+    return json.dumps(request)
+
+
+def drawn_request(represented: object) -> dict[str, str] | None:
+    """The request a clicked item carries; None for one that carries none, which does nothing."""
+
+    try:
+        request = json.loads(str(represented))
+    except ValueError:
+        return None
+    return request if isinstance(request, dict) and request.get("command") else None
 
 
 def is_local_url(url: str | None) -> bool:
@@ -638,6 +686,7 @@ class AppCore:
         self,
         supervisor: DaemonSupervisor,
         request: Callable[..., dict[str, Any]] | None = None,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         if request is None:
             from .cli import send_request
@@ -645,11 +694,16 @@ class AppCore:
             request = send_request
         self.supervisor = supervisor
         self._request = request
+        self._clock = clock
         self._lock = threading.Lock()
         self._status: dict[str, Any] = {}
         self._last_good: dict[str, Any] = {}
-        self.pending: str | None = None
+        self._asked = itertools.count(1)
+        self._good_at = float("-inf")  # when it last said how things are
+        self._answered = 0  # the last question about the status whose answer was taken
+        self._ending: dict[str, Any] = {}  # the Stop or Cancel in flight
         self.last_error: str | None = None
+        self._error_at = 0.0
         self.microphone = "unknown"  # set by the UI, which can ask AVFoundation
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -666,15 +720,79 @@ class AppCore:
         with self._lock:
             return dict(self._last_good)
 
+    @property
+    def pending(self) -> str | None:
+        return self._ending.get("command")
+
     def state(self) -> MenuState:
+        ending = self._ending
         return menu_state(
             self.status,
-            pending=self.pending,
+            pending=ending.get("command"),
+            pending_for=str(ending.get("recording") or ""),
             starting=self.supervisor.alive,
             microphone=self.microphone,
         )
 
+    def _take(self, asked: int, response: dict[str, Any]) -> None:
+        """Keep the answer to question number ``asked``, unless a later one was answered already:
+        the menu asks for itself as it opens, beside the poll."""
+
+        with self._lock:
+            if asked < self._answered:
+                return
+            self._answered = asked
+            begun = response.get("recording_id")
+            another = bool(begun) and begun != self._last_good.get("recording_id")
+            if another or self._clock() - self._error_at >= ERROR_SECONDS:
+                self.last_error = None  # it is about something long done
+            self._status = response
+            if response.get("ok"):
+                self._last_good = response
+                self._good_at = self._clock()
+
+    @property
+    def late(self) -> bool:
+        """Whether the last answer didn't come in time, but one did a moment ago: that says nothing
+        of what goes on, and must not take Stop from a menu that is open."""
+
+        with self._lock:
+            just_now = self._clock() - self._good_at < LATE_SECONDS
+            return bool(self._status.get("timeout")) and just_now
+
+    def look_now(self, limit: float = MENU_STATUS_SECONDS) -> None:
+        """Ask how things are at this moment, for a menu about to open. It waits ``limit`` seconds
+        at most: after that the menu shows what was heard last, and the answer is still taken for
+        the menu's next look."""
+
+        def ask() -> None:
+            asked = next(self._asked)
+            with contextlib.suppress(Exception):
+                response = self._request(
+                    {"command": "status", "menu": True},
+                    autostart=False,
+                    timeout=STATUS_TIMEOUT_SECONDS,
+                )
+                # No answer says nothing new: the poll finds out what is wrong.
+                if response.get("ok"):
+                    self._take(asked, response)
+
+        asking = threading.Thread(target=ask, name="talkies-app-look", daemon=True)
+        asking.start()
+        asking.join(limit)
+
+    def cut_short(self) -> list[str]:
+        """What quitting now would cut short, a sentence for each (window_home.cut_short)."""
+
+        answer = self._request(
+            {"command": "cut_short"}, autostart=False, timeout=STATUS_TIMEOUT_SECONDS
+        )
+        if answer.get("timeout"):
+            return ["Talkies is busy and doesn’t answer. What it is working on may be lost."]
+        return [str(line) for line in answer.get("cut_short") or []]
+
     def poll_once(self) -> dict[str, Any]:
+        asked = next(self._asked)
         response = self._request(
             {"command": "status", "menu": True}, autostart=False, timeout=STATUS_TIMEOUT_SECONDS
         )
@@ -684,10 +802,7 @@ class AppCore:
             self.supervisor.tick(daemon_reachable=reachable)
         except Exception:
             LOG.exception("Could not start the daemon")
-        with self._lock:
-            self._status = response
-            if response.get("ok"):
-                self._last_good = response
+        self._take(asked, response)
         return response
 
     def start_polling(self, interval: float = POLL_SECONDS) -> None:
@@ -713,17 +828,21 @@ class AppCore:
         command = str(request.get("command"))
 
         def work() -> None:
-            self.pending = command
+            if command in ENDS_RECORDING:
+                self._ending = request
             try:
                 response = self._request(request, autostart=False)
             except Exception as exc:  # pragma: no cover - send_request already catches
                 response = {"ok": False, "error": str(exc)}
             finally:
-                self.pending = None
+                if self._ending is request:  # not another's, whose words are still awaited
+                    self._ending = {}
             # A dictation refused for want of the speech model is no error: the pill says so
-            # and the window opens to the download.
-            refused = response.get("ok") or response.get("model_ready") is False
-            self.last_error = None if refused else str(response.get("error"))
+            # and the window opens to the download. Nor is a click that came too late.
+            fine = response.get("ok") or response.get("model_ready") is False
+            fine = fine or response.get("ended")
+            self._error_at = self._clock()
+            self.last_error = None if fine else str(response.get("error"))
             if self.last_error:
                 LOG.warning("%s failed: %s", command, self.last_error)
             with contextlib.suppress(Exception):
@@ -843,15 +962,21 @@ def recording_controls(state: MenuState, status: dict[str, Any]) -> tuple[MenuIt
     pause = MenuItem(
         "Resume Recording" if state.paused else "Pause Recording",
         "togglePause:",
+        represented=as_drawn(pause_request(state)),
         key=str(status.get("pause_key") or ""),
         modifiers="ctrl+cmd",
         enabled=usable,
     )
     return (
-        MenuItem(verb, "primary:", enabled=usable),
+        MenuItem(verb, "primary:", represented=as_drawn(primary_request(state)), enabled=usable),
         *((pause,) if state.pausable else ()),
         MenuItem(
-            "Cancel Recording", "cancelRecording:", key="\x1b", modifiers="none", enabled=usable
+            "Cancel Recording",
+            "cancelRecording:",
+            represented=as_drawn(about_recording(state, "cancel")),
+            key="\x1b",
+            modifiers="none",
+            enabled=usable,
         ),
     )
 
@@ -982,12 +1107,14 @@ def menu_items(
     if controls:
         items.extend(() if named else controls)
     else:
-        add("Start Dictation", "primary:", enabled=usable)
+        begin = as_drawn(primary_request(state))
+        add("Start Dictation", "primary:", represented=begin, enabled=usable)
     note = state.recording and state.mode == "note"
     meeting = state.recording and state.mode == "meeting"
     add(
         "Stop Voice Note" if note else "Record a Voice Note",
         "toggleNote:",
+        represented=as_drawn(mode_request(state, "note")),
         enabled=usable and (note or not state.recording),
     )
     detected = status.get("meeting_detected")
@@ -998,6 +1125,7 @@ def menu_items(
         if detected
         else "Record a Meeting",
         "toggleMeeting:",
+        represented=as_drawn(mode_request(state, "meeting")),
         enabled=usable and (meeting or not state.recording),
     )
     live = state.recording and state.mode in {"meeting", "note"}
@@ -1032,7 +1160,7 @@ def menu_items(
         add("Find What You Said…", "togglePanel:", enabled=usable, **keys)
     if status.get("editing"):
         # A model is rewriting text (a transform, Command Mode, a dictation's rewrite).
-        add("Cancel Editing", "cancelRecording:", enabled=state.available)
+        add("Cancel Editing", "cancelEditing:", enabled=state.available)
     transforms = transform_submenu(status.get("transforms"))
     if transforms:
         items.append(MenuItem("Transform Selection", enabled=idle, submenu=transforms))
@@ -1125,6 +1253,19 @@ def header_title(item: MenuItem) -> Any:
 def render_menu(menu: Any, items: list[MenuItem], target: Any) -> Any:
     """Fill an NSMenu with items, in the Talkies face; returns the header NSMenuItem, if any."""
 
+    menu.setFont_(menu_font())
+    header = None
+    for spec in items:
+        item = render_item(spec, target)
+        menu.addItem_(item)
+        if spec.header:
+            header = item
+    return header
+
+
+def render_item(spec: MenuItem, target: Any) -> Any:
+    """The NSMenuItem for ``spec``, with its submenu."""
+
     from AppKit import (
         NSControlStateValueOff,
         NSControlStateValueOn,
@@ -1134,48 +1275,96 @@ def render_menu(menu: Any, items: list[MenuItem], target: Any) -> Any:
         NSMenuItem,
     )
 
+    if spec.separator:
+        return NSMenuItem.separatorItem()
     masks = {
         "cmd": NSEventModifierFlagCommand,
         "ctrl+cmd": NSEventModifierFlagControl | NSEventModifierFlagCommand,
         "none": 0,
     }
-    menu.setFont_(menu_font())
-    header = None
-    for spec in items:
-        if spec.separator:
-            menu.addItem_(NSMenuItem.separatorItem())
-            continue
-        item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
-            spec.title, spec.action, spec.key
-        )
-        if spec.key:
-            item.setKeyEquivalentModifierMask_(masks[spec.modifiers])
-        if spec.action:
-            item.setTarget_(target)
-        item.setEnabled_(spec.enabled and (spec.action is not None or bool(spec.submenu)))
-        if spec.checked is not None:
-            item.setState_(NSControlStateValueOn if spec.checked else NSControlStateValueOff)
-        if spec.represented is not None:
-            item.setRepresentedObject_(spec.represented)
-        if spec.indent:
-            item.setIndentationLevel_(spec.indent)
-        if spec.tooltip:
-            item.setToolTip_(spec.tooltip)
-        if spec.header:
-            item.setAttributedTitle_(header_title(spec))
-            header = item
-        elif spec.trailing:  # under the title, in the menu's own small type (macOS 14.4)
-            if item.respondsToSelector_("setSubtitle:"):
-                item.setSubtitle_(spec.trailing)
-            else:
-                item.setTitle_(f"{spec.title}  {spec.trailing}")
-        if spec.submenu:
-            submenu = NSMenu.alloc().init()
-            submenu.setAutoenablesItems_(False)
-            render_menu(submenu, list(spec.submenu), target)
-            item.setSubmenu_(submenu)
-        menu.addItem_(item)
-    return header
+    item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(spec.title, spec.action, spec.key)
+    if spec.key:
+        item.setKeyEquivalentModifierMask_(masks[spec.modifiers])
+    if spec.action:
+        item.setTarget_(target)
+    item.setEnabled_(spec.enabled and (spec.action is not None or bool(spec.submenu)))
+    if spec.checked is not None:
+        item.setState_(NSControlStateValueOn if spec.checked else NSControlStateValueOff)
+    if spec.represented is not None:
+        item.setRepresentedObject_(spec.represented)
+    if spec.indent:
+        item.setIndentationLevel_(spec.indent)
+    if spec.tooltip:
+        item.setToolTip_(spec.tooltip)
+    if spec.header:
+        item.setAttributedTitle_(header_title(spec))
+    elif spec.trailing:  # under the title, in the menu's own small type (macOS 14.4)
+        if item.respondsToSelector_("setSubtitle:"):
+            item.setSubtitle_(spec.trailing)
+        else:
+            item.setTitle_(f"{spec.title}  {spec.trailing}")
+    if spec.submenu:
+        submenu = NSMenu.alloc().init()
+        submenu.setAutoenablesItems_(False)
+        render_menu(submenu, list(spec.submenu), target)
+        item.setSubmenu_(submenu)
+    return item
+
+
+def menu_changes(old: list[MenuItem], new: list[MenuItem]) -> list[tuple[int, int, list[MenuItem]]]:
+    """What to replace for a menu that shows ``old`` to show ``new``: from where to where, and with
+    which items. The last comes first, so that the places before it still count. What stays the
+    same is left alone: the pointer may be on it, or its submenu open."""
+
+    def still(items: list[MenuItem]) -> list[MenuItem]:
+        # The elapsed time in the first line counts on by itself.
+        return [replace(item, trailing="") if item.header else item for item in items]
+
+    matcher = SequenceMatcher(None, still(old), still(new), autojunk=False)
+    changed = [
+        (start, end, new[first:last])
+        for tag, start, end, first, last in matcher.get_opcodes()
+        if tag != "equal"
+    ]
+    return changed[::-1]
+
+
+def update_menu(menu: Any, old: list[MenuItem], new: list[MenuItem], target: Any) -> None:
+    """Have an NSMenu that is open, and shows ``old``, show ``new``."""
+
+    for start, end, items in menu_changes(old, new):
+        for index in reversed(range(start, end)):
+            menu.removeItemAtIndex_(index)
+        for index, spec in enumerate(items, start):
+            menu.insertItem_atIndex_(render_item(spec, target), index)
+
+
+# --- quitting ----------------------------------------------------------------------------------
+
+
+def quit_by_user(
+    *,
+    cut_short: Callable[[], list[str]],
+    ask: Callable[[list[str]], bool],
+    close_window: Callable[[], str],
+    stay: Callable[[], bool],
+    leave: Callable[[], None],
+) -> bool:
+    """Quit Talkies as the user picked it, here and in the Linux top bar; whether it does.
+
+    What it would cut short is asked about first, while nothing has been closed yet. Then the
+    window, a program of its own, is asked to go; one that holds typing not saved doesn't, and
+    then Talkies stays too, unless the user, told so (``stay``), quits all the same: a window that
+    hangs must not keep Talkies open for good. An installer's quit, or a logout, never comes this
+    way: nobody may be there to answer."""
+
+    cut = cut_short()
+    if cut and not ask(cut):
+        return False
+    if close_window() == "busy" and not stay():
+        return False
+    leave()
+    return True
 
 
 # --- single instance and cross-process signalling -----------------------------------------------
@@ -1201,6 +1390,33 @@ def acquire_single_instance(path: Path | None = None) -> Any:
     handle.write(f"{os.getpid()}\n")
     handle.flush()
     return handle
+
+
+def mark_quitting(path: Path | None = None) -> None:
+    """Note beside this app's lock that it is on its way out. It holds the lock until its service
+    has ended, which takes seconds."""
+
+    with contextlib.suppress(OSError), (path or app_lock_path()).open("a") as handle:
+        handle.write(f"{QUITTING}\n")
+
+
+def wait_for_quitting(path: Path | None = None, *, seconds: float = QUITTING_SECONDS) -> Any:
+    """The lock of a Talkies that is quitting, once it has gone. None for one that isn't, or that
+    takes too long. Talkies opened again at that moment would otherwise ask the one going away to
+    show its window, and nothing would open."""
+
+    path = path or app_lock_path()
+    until = time.monotonic() + seconds
+    while time.monotonic() < until:
+        try:
+            if QUITTING not in path.read_text(encoding="utf-8").split():
+                return None
+        except OSError:
+            return None
+        if (lock := acquire_single_instance(path)) is not None:
+            return lock
+        time.sleep(0.1)
+    return None
 
 
 def app_running(path: Path | None = None) -> bool:
@@ -1353,6 +1569,8 @@ def _configure_logging() -> None:
 
 def run_app(show_window: bool = False, background: bool = False) -> int:
     lock = acquire_single_instance()
+    if lock is None and (lock := wait_for_quitting()) is not None:
+        show_window = show_window or not background  # as below: opened again to see it
     if lock is None:
         # Already running. Opening Talkies again (Spotlight, Finder, the Dock) means "show me
         # the window", as with any Mac app; only Talkies' own background launches (`talkies
@@ -1446,6 +1664,28 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
 
     def open_url(url: str) -> None:
         NSWorkspace.sharedWorkspace().openURL_(NSURL.URLWithString_(url))
+
+    def on_main(work: Callable[[], Any]) -> Any:
+        """What ``work`` answers on the main thread, waited for on another."""
+
+        answer: Future[Any] = Future()
+
+        def run() -> None:
+            try:
+                answer.set_result(work())
+            except Exception as exc:
+                answer.set_exception(exc)
+
+        AppHelper.callAfter(run)
+        return answer.result()
+
+    def show_alert(alert: Any) -> int:
+        """Show ``alert`` in front of every app, and wait for its button."""
+
+        # An installer's quit, or a logout, goes ahead with the question still up.
+        alert.window().setPreventsApplicationTerminationWhenModal_(False)
+        nsapp().activateIgnoringOtherApps_(True)
+        return int(alert.runModal())
 
     def glyph(name: str) -> Any:
         live = name == "talkies.live"
@@ -1571,7 +1811,10 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
             self.icon_key = None
             self.agents_shown = ""  # the number beside the icon
             self.header_item = None
+            self.drawn = []  # the menu's items while it is open
+            self.quitting = False  # Quit was picked, and may still be asking
             self.mic = "unknown"
+            self.mic_at = 0.0
             self.live_panel = None  # macos_live_panel, made when first shown
             self.panel_meeting = None  # the meeting the last status had (meeting_started)
             self.panel = None  # macos_panel, made ready once Talkies answers
@@ -1631,6 +1874,7 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
                 self.showWindow()
 
         def applicationWillTerminate_(self, _note):  # noqa: N802
+            mark_quitting()
             with contextlib.suppress(Exception):
                 self.saveFrame()
             if self.live_panel is not None:
@@ -1647,8 +1891,16 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
         def tick_(self, _timer):
             # An exception escaping a timer callback would abort the whole app.
             try:
+                if time.monotonic() - self.mic_at >= MICROPHONE_SECONDS:
+                    self.refreshMicrophone()  # allowed or refused with the menu closed
                 state = self.refreshIcon()
-                if self.header_item is not None:
+                late = self.core.late
+                if self.drawn and not late:
+                    # Open: its items go with what Talkies does, not only its first line.
+                    items = self.menuItems()
+                    update_menu(self.menu, self.drawn, items, self)
+                    self.drawn, self.header_item = items, self.menu.itemAtIndex_(0)
+                if self.header_item is not None and not late:
                     # The elapsed time keeps counting while the menu is open.
                     self.header_item.setAttributedTitle_(
                         header_title(
@@ -1692,7 +1944,7 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
 
         @objc.python_method
         def refreshMicrophone(self):
-            self.mic = microphone_status()
+            self.mic, self.mic_at = microphone_status(), time.monotonic()
             self.core.microphone = self.mic
 
         @objc.python_method
@@ -1716,16 +1968,23 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
 
         def menuDidClose_(self, _menu):  # noqa: N802
             self.header_item = None
+            self.drawn = []
 
         def menuNeedsUpdate_(self, menu):  # noqa: N802
             self.refreshMicrophone()
+            self.core.look_now()  # as it is now, not as the last poll left it
             menu.removeAllItems()
+            self.drawn = self.menuItems()
+            self.header_item = render_menu(menu, self.drawn, self)
+
+        @objc.python_method
+        def menuItems(self):
             login = None
             if bundle_path:
                 from .install import login_agent_enabled
 
                 login = login_agent_enabled()
-            items = menu_items(
+            return menu_items(
                 self.core.state(),
                 self.core.last_good_status,
                 microphone=self.mic,
@@ -1733,28 +1992,103 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
                 login_enabled=login,
                 live_panel=self.livePanelOpen(),
             )
-            self.header_item = render_menu(menu, items, self)
 
         def noop_(self, _sender):
             pass
 
-        def quit_(self, sender):
-            nsapp().terminate_(sender)
+        def quit_(self, _sender):
+            # On a thread of its own: the service and the window are waited for.
+            if self.quitting:
+                return
+            self.quitting = True
 
-        def primary_(self, _sender):
-            self.core.dispatch(primary_request(self.core.state()))
+            def work() -> None:
+                try:
+                    quit_by_user(
+                        cut_short=self.core.cut_short,
+                        ask=lambda cut: on_main(lambda: self.askToQuit(cut)),
+                        close_window=self.closeWindow,
+                        stay=lambda: on_main(self.stayOpen),
+                        leave=lambda: AppHelper.callAfter(nsapp().terminate_, None),
+                    )
+                except Exception:
+                    LOG.exception("Quitting failed")
+                finally:
+                    self.quitting = False
 
-        def cancelRecording_(self, _sender):  # noqa: N802
-            self.core.dispatch({"command": "cancel"})
+            threading.Thread(target=work, name="talkies-app-quit", daemon=True).start()
 
-        def togglePause_(self, _sender):  # noqa: N802
-            self.core.dispatch(pause_request(self.core.state()))
+        @objc.python_method
+        def askToQuit(self, cut):
+            alert = NSAlert.alloc().init()
+            alert.setMessageText_("Quit Talkies now?")
+            alert.setInformativeText_("\n\n".join(cut))
+            # Esc presses Cancel, and no key presses Quit Anyway: that takes a click.
+            alert.addButtonWithTitle_("Cancel")
+            alert.addButtonWithTitle_("Quit Anyway")
+            return show_alert(alert) == 1001  # NSAlertSecondButtonReturn
 
-        def toggleNote_(self, _sender):  # noqa: N802
-            self.core.dispatch(mode_request(self.core.state(), "note"))
+        @objc.python_method
+        def closeWindow(self):
+            """Not on the main thread, which the page answers on. A page that doesn't answer may
+            hold typing too."""
 
-        def toggleMeeting_(self, _sender):  # noqa: N802
-            self.core.dispatch(mode_request(self.core.state(), "meeting"))
+            if self.webview is not None:  # the window Talkies shows itself, without Swift's
+                unsaved: Future[bool] = Future()
+                ask = "typeof hasUnsavedWork === 'function' && hasUnsavedWork()"
+                AppHelper.callAfter(
+                    self.webview.evaluateJavaScript_completionHandler_,
+                    ask,
+                    lambda result, _error: unsaved.set_result(result is not None and bool(result)),
+                )
+                try:
+                    if unsaved.result(WINDOW_SECONDS):
+                        return "busy"
+                except TimeoutError:
+                    return "busy"
+            return macos_window.quit_running(timeout=WINDOW_SECONDS)
+
+        @objc.python_method
+        def stayOpen(self):
+            """Say that the window didn't close, and show it. Whether to quit all the same."""
+
+            alert = NSAlert.alloc().init()
+            alert.setMessageText_("Talkies’ window didn’t close")
+            alert.setInformativeText_(
+                "It may have changes that aren’t saved. Save or discard them, then quit again. "
+                "Quit Anyway loses them."
+            )
+            alert.addButtonWithTitle_("OK")
+            alert.addButtonWithTitle_("Quit Anyway")
+            self.showWindow()
+            if show_alert(alert) == 1001:  # NSAlertSecondButtonReturn
+                macos_window.end_running()
+                return True
+            self.showWindow()  # in front again, now that the message has gone
+            return False
+
+        @objc.python_method
+        def sendDrawn(self, sender):
+            if request := drawn_request(sender.representedObject()):
+                self.core.dispatch(request)
+
+        def primary_(self, sender):
+            self.sendDrawn(sender)
+
+        def cancelRecording_(self, sender):  # noqa: N802
+            self.sendDrawn(sender)
+
+        def cancelEditing_(self, _sender):  # noqa: N802
+            self.core.dispatch({"command": "cancel_edit"})
+
+        def togglePause_(self, sender):  # noqa: N802
+            self.sendDrawn(sender)
+
+        def toggleNote_(self, sender):  # noqa: N802
+            self.sendDrawn(sender)
+
+        def toggleMeeting_(self, sender):  # noqa: N802
+            self.sendDrawn(sender)
 
         def pasteLast_(self, _sender):  # noqa: N802
             self.core.dispatch({"command": "paste_last"})
@@ -1910,6 +2244,7 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
                         "openSettings:",
                         "openShortcuts:",
                         "checkUpdates:",
+                        "quit:",
                     }:
                         item.setTarget_(self)
                 holder.setSubmenu_(sub)
@@ -1929,7 +2264,7 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
                     ("Hide Talkies", "hide:", "h"),
                     ("Show All", "unhideAllApplications:", ""),
                     None,
-                    ("Quit Talkies", "terminate:", "q"),
+                    ("Quit Talkies", "quit:", "q"),
                 ],
             )
             # No ⌘F item: the page handles ⌘F itself (it focuses the history search).

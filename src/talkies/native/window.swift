@@ -1325,11 +1325,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminateAfterLastWindowClosed(_ app: NSApplication) -> Bool { true }
 
-    // Asked to quit from outside (the installer, so an update's window replaces this one) while
-    // the window is open: not while the page holds typing it hasn't saved. Once the user has
-    // closed the window, it quits.
+    // Asked to quit from outside (Quit Talkies in the menu bar; the installer, so an update's
+    // window replaces this one) while the window is open: not while the page holds typing it hasn't
+    // saved. In the Dock or hidden it is open too, though not visible. Once the user has closed the
+    // window, it quits.
     func applicationShouldTerminate(_ app: NSApplication) -> NSApplication.TerminateReply {
-        guard let web = bridge?.web, app.windows.contains(where: { $0.isVisible }) else {
+        let open = app.isHidden || app.windows.contains { $0.isVisible || $0.isMiniaturized }
+        guard let web = bridge?.web, open else {
             return .terminateNow
         }
         web.evaluateJavaScript("typeof hasUnsavedWork === 'function' && hasUnsavedWork()") {

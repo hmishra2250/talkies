@@ -1016,6 +1016,17 @@ class _DashboardContext:
                 raise DashboardError(HTTPStatus.BAD_REQUEST, "No dictation is being recorded")
         return self.command({**WINDOW_COMMANDS[path], "source": "dashboard"})
 
+    def meeting_stop(self) -> dict[str, object]:
+        """The Meeting page's Stop: the recording under way by its name, but no dictation or note,
+        which have a Stop of their own. The page may not have heard yet that its meeting has
+        ended, and that one of those is being recorded since."""
+
+        status = self.service_status()
+        if status.get("state") != "recording" or status.get("mode") in {"dictation", "note"}:
+            raise DashboardError(HTTPStatus.BAD_REQUEST, "No meeting is being recorded")
+        name = status.get("recording_id")
+        return {"command": "stop", **({"recording": name} if name else {})}
+
     def find(self, typed: str, ids: list[int]) -> dict[str, object]:
         """What the palette finds among the recordings (finding.py)."""
 
@@ -1503,6 +1514,8 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                 ):
                     if payload.get(key) is not None:
                         request[key] = payload[key]
+                if parsed.path == "/api/meeting/stop":
+                    request = self.server.context.meeting_stop()
                 self._send_json(self.server.context.command(request))
                 return
             for end, command in RETRY_COMMANDS.items():

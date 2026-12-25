@@ -12,7 +12,8 @@ could be missed or cut off. This looks at what else there is to see, best eviden
 
 The first two are certain and count at once; a window or the sound must stay gone for a couple
 of seconds (a headset connecting stops both for a moment); the microphone alone keeps the long
-wait. While the call's sound still plays, the call goes on, muted.
+wait. While the call's sound still plays, or its meeting window is still open, the call goes on,
+muted: everybody can be silent for minutes, and the room is still heard on the microphone.
 
 What the recording hears wins over any title: while its call side carries sound and the app
 plays, the call goes on. A title can go while a screen is shared. Stopping too late costs some
@@ -178,6 +179,9 @@ class CallSigns:
             return False
         if view.page == "active":
             self._title_seen = now
+            return True
+        if view.window:  # open, so the user is in it, whatever it plays or doesn't
+            self._quiet_since = None
             return True
         if not view.playing:
             return False

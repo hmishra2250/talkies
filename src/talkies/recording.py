@@ -47,6 +47,7 @@ class ActiveRecording:
     silent_noticed: bool = False  # the silent-microphone notification was shown
     remote_silent: bool = False  # sustained digital silence after call playback
     call_lost_noticed: bool = False  # the "not hearing the call" notification was shown
+    call_silent_noticed: bool = False  # and the one that no sound comes from it
     endings_noticed: int = 0  # how many of the recorder's ended inputs were told about
     hearing: Any = None  # its wait for the microphone's first sound (hearing.Hearing)
     whereto: Any = None  # a dictation's: where its words will go (whereto.Whereto)

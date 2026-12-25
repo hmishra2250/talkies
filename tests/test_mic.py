@@ -62,6 +62,8 @@ def helper(tmp_path: Path, monkeypatch):
     def use(body: str, **config) -> mic.NativeRecorder:
         path = _program(tmp_path, "talkies-mic", body)
         monkeypatch.setattr(mic, "ready", lambda: path)
+        # It says nothing to --list, and would be waited for.
+        monkeypatch.setattr(systap, "launch_once", lambda *_a: True)
         # A start waits a moment for the helper's first word. This one is Python, and slower.
         monkeypatch.setattr(capture, "OPEN_SECONDS", 30.0)
         # Python and numpy can take longer than the helper's 2 s to start on a busy machine.
@@ -364,6 +366,27 @@ def test_without_a_helper_pyav_records_and_one_is_built(tmp_path, monkeypatch) -
     assert Device.opened == [("Desk Microphone", 16000, 1)] and built == [1]
 
 
+def test_a_helper_built_again_while_talkies_runs_records_the_next_call(tmp_path, monkeypatch):
+    """An update builds it anew under a running Talkies, which must not record the next one through
+    PyAV for that. A helper that doesn't run here still leaves it to PyAV."""
+
+    launched = []
+    helper = tmp_path / "talkies-mic"
+    monkeypatch.setattr(mic, "ready", lambda: helper)
+    monkeypatch.setattr(mic, "available", lambda: None)
+    monkeypatch.setattr(
+        mic.systap, "launch_once", lambda path, arg: launched.append((path, arg)) or runs[0]
+    )
+    monkeypatch.setattr(mic, "start", lambda path, *_a, **_k: ("helper", path))
+    monkeypatch.setattr(capture.PyAVRecorder, "_microphone", lambda *_a: lambda: "pyav")
+    recorder = mic.NativeRecorder(AudioConfig())
+    runs = [True]
+    assert recorder._microphone(16000, 1)() == ("helper", helper)
+    runs = [False]
+    assert recorder._microphone(16000, 1)() == "pyav"
+    assert launched == [(helper, "--list")] * 2
+
+
 def test_only_a_helper_built_from_this_source_is_used(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr(mic, "data_dir", lambda: tmp_path)
     assert mic.ready() is None  # and nothing was built to find out
@@ -373,7 +396,8 @@ def test_only_a_helper_built_from_this_source_is_used(tmp_path: Path, monkeypatc
     path.with_suffix(".sha256").write_text("an older one\n")
     assert mic.ready() is None
     path.with_suffix(".sha256").write_text(hashlib.sha256(mic._source()).hexdigest() + "\n")
-    assert mic.ready() is None  # never launched: its first launch can take seconds
+    # Built again by an update while Talkies runs: used, though this process never launched it.
+    assert mic.ready() == path
     launches = tmp_path / "launches"
     path.write_text(f'#!/bin/sh\necho "$@" >> "{launches}"\n')
     path.chmod(0o755)
@@ -384,9 +408,9 @@ def test_only_a_helper_built_from_this_source_is_used(tmp_path: Path, monkeypatc
     newer.write_text(path.read_text() + "# built again\n")
     newer.chmod(0o755)
     newer.replace(path)
-    assert mic.ready() is None  # another file, so another first launch
+    assert mic.ready() == path  # another file, as current as the last
     path.write_text("#!/bin/sh\nexit 1\n")
-    assert mic.available() is None and mic.ready() is None  # it doesn't run here
+    assert mic.available() is None  # it doesn't run here: a recording falls back to PyAV
 
 
 def test_the_helper_is_not_built_where_it_cannot_run(monkeypatch) -> None:

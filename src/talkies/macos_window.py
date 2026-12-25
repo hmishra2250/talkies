@@ -28,6 +28,7 @@ import subprocess
 import time
 from importlib import resources
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlencode
 
 from .config import data_dir
@@ -262,13 +263,7 @@ def quit_running(*, timeout: float = 5.0) -> str:
     window declined (window.swift's applicationShouldTerminate).
     """
 
-    if not IS_MACOS:
-        return "none"
-    try:
-        from AppKit import NSRunningApplication
-    except ImportError:
-        return "none"
-    running = list(NSRunningApplication.runningApplicationsWithBundleIdentifier_(BUNDLE_ID) or [])
+    running = _running()
     pids = [int(app.processIdentifier()) for app in running]
     if not pids:
         return "none"
@@ -278,6 +273,23 @@ def quit_running(*, timeout: float = 5.0) -> str:
     while any(_alive(pid) for pid in pids) and time.monotonic() < deadline:
         time.sleep(0.2)
     return "busy" if any(_alive(pid) for pid in pids) else "quit"
+
+
+def end_running() -> None:
+    """End an open window that didn't quit when asked, whatever it holds: the user said so."""
+
+    for app in _running():
+        app.forceTerminate()
+
+
+def _running() -> list[Any]:
+    if not IS_MACOS:
+        return []
+    try:
+        from AppKit import NSRunningApplication
+    except ImportError:
+        return []
+    return list(NSRunningApplication.runningApplicationsWithBundleIdentifier_(BUNDLE_ID) or [])
 
 
 def _alive(pid: int) -> bool:
