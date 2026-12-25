@@ -484,7 +484,7 @@ def _keep(
     engine, notice = transcript.engine()
     spoken = transcript.language[0] if transcript.language else None
     heard = [segment.as_dict() for segment in transcript.segments()]
-    segments = service._clean_segments(heard)
+    segments = service._clean_segments(heard, to_keep=True)
     raw_text = " ".join(str(segment["text"]) for segment in heard)
     text = service._clean_retranscription({"mode": "meeting"}, raw_text)
     if not text.strip():

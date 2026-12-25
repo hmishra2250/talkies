@@ -681,6 +681,15 @@ def _model_label(model: object) -> str | None:
     return speech_model.version_label(speech_model.disk_name(str(model))) if model else None
 
 
+def _heard_by(item: dict[str, Any], metadata: dict[str, Any]) -> dict[str, Any]:
+    """``item`` for cleaning what was just heard of it (``metadata``): the model that heard it now
+    may have been asked for the names on the call where the one before was not, or the reverse
+    (TalkiesService._heard_names)."""
+
+    kept = {**earlier_text.metadata_of(item), "backend": metadata.get("backend")}
+    return {**item, "metadata_json": json.dumps(kept)}
+
+
 def _changed_since(item: dict[str, Any], now: dict[str, Any] | None) -> str:
     """Why the new transcription of ``item``, the row as it was when it began, isn't saved over
     the row as it is ``now``: what the user did meanwhile stays. "" when nothing was done."""
@@ -5322,12 +5331,13 @@ class TalkiesService:
                 if same_mode:
                     return self._unchanged(item, again.NO_MORE_WORDS)
                 raw_text, metadata = said, again.heard_before(previous, KEPT_ON_RETRY)
+        heard = _heard_by(source, metadata)
         turned = model_turns.InTurns(engine, self.model_turns.turn)
         cued = None
         if model is None:  # another model's words, compared before they are chosen, have no times
             cued = cues.again(
                 *(raw_text, previous, path, turned),
-                lambda said: self._clean_retranscription(source, said),
+                lambda said: self._clean_retranscription(heard, said),
                 item.get("app_name"),
             )
         if cued is not None:
@@ -5335,7 +5345,7 @@ class TalkiesService:
         else:
             if previous.get("cues"):  # for the next time, should this one be without
                 metadata = {**metadata, "cues": previous["cues"]}
-            text = self._clean_retranscription(source, raw_text)
+            text = self._clean_retranscription(heard, raw_text)
         if not text.strip():
             had = str(item["text"] or "").strip()
             kept = "recording and its text are" if had else "recording is"
@@ -5570,7 +5580,8 @@ class TalkiesService:
         kept |= {key: cleaned_as[key] for key in earlier_text.WITH_THE_MODE if key in cleaned_as}
         before = earlier_text.replaced(current, KEPT_ON_RETRY)
         if metadata.get("segments"):
-            segments = self._kept_segments(mode, raw_text, metadata["segments"], current)
+            heard = _heard_by(current, metadata)
+            segments = self._kept_segments(mode, raw_text, metadata["segments"], heard)
             lines = files.with_side({**previous, "segments": segments})
             lines = _carry_voices(lines, files.with_side(previous))
             metadata = {**metadata, "segments": files.without_side(previous, lines)}
@@ -6566,7 +6577,7 @@ class TalkiesService:
             "ok": True,
             "transcript_id": transcript_id,
             "model": model,
-            "text": self._clean_retranscription(item, raw_text),
+            "text": self._clean_retranscription(_heard_by(item, metadata), raw_text),
             "seconds": round(seconds, 2),
             "loaded": bool(metadata.pop("_loaded_now", False)),
         }
@@ -6705,26 +6716,32 @@ class TalkiesService:
         raise ValueError("No meeting to write up yet: record a meeting or a voice note first")
 
     def _clean_segments(
-        self, segments: list[Any], meeting: ActiveRecording | dict[str, Any] | None = None
+        self,
+        segments: list[Any],
+        meeting: ActiveRecording | dict[str, Any] | None = None,
+        *,
+        to_keep: bool = False,
     ) -> list[dict[str, Any]]:
         """Segments with the user's dictionary applied, and the names of the people on the
-        ``meeting`` they are from (_words_for), as their transcript has it."""
+        ``meeting`` they are from (_words_for), as their transcript has it. ``to_keep``: with a
+        name that goes on in the next line too, which would be slow each time a live one is read."""
 
         items = [asdict(one) if not isinstance(one, dict) else dict(one) for one in segments]
         said = " ".join(str(item.get("text") or "") for item in items) if meeting else ""
         vocabulary = self._vocabulary(meeting, said)
+        clean = functools.partial(
+            normalize_text,
+            replacements=self.config.replacements,
+            spoken_commands=False,
+            fillers=self.config.behavior.remove_fillers,
+            vocabulary=vocabulary,
+        )
         cleaned = []
         for item in items:
-            item["text"] = normalize_text(
-                str(item.get("text") or ""),
-                replacements=self.config.replacements,
-                spoken_commands=False,
-                fillers=self.config.behavior.remove_fillers,
-                vocabulary=vocabulary,
-            )
+            item["text"] = clean(str(item.get("text") or ""))
             if item["text"]:  # a segment that was only "Um." is gone
                 cleaned.append(item)
-        return cleaned
+        return fixed_lines.across(cleaned, clean) if to_keep else cleaned
 
     def _kept_segments(
         self,
@@ -6746,7 +6763,7 @@ class TalkiesService:
             )
             if apply_backtrack(heard) != heard:
                 return []
-        return self._clean_segments(segments, meeting)
+        return self._clean_segments(segments, meeting, to_keep=True)
 
     def _shown_segments(
         self, row: dict[str, Any], metadata: dict[str, Any]
