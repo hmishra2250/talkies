@@ -563,6 +563,7 @@ def normalise(run: Finish, words: Words, profile: CleanupProfile) -> Words:
         context=run.service._context_terms(run.active) if profile.context_awareness else None,
         front=front,
         changed=changed,
+        meeting=run.active,
     )
     if words.cued:
         words = cues.each(words, clean, raw=True)
@@ -639,7 +640,7 @@ def add_details(run: Finish, capture: Capture, words: Words) -> Words:
 
     service, active, metadata = run.service, run.active, words.metadata
     if metadata.get("segments"):
-        segments = service._kept_segments(active.mode, words.raw, metadata["segments"])
+        segments = service._kept_segments(active.mode, words.raw, metadata["segments"], active)
         metadata = {**metadata, "segments": segments}
         if not segments:
             del metadata["segments"]
