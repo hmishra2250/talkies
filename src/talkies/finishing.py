@@ -585,6 +585,10 @@ def edit_by_voice(
     if not (profile.spoken_edits and run.pastes) or run.cancelled or words.named or words.cued:
         return words
     spoken = edits.parse(words.raw)
+    if spoken:
+        own = run.service._words_for(run.active, profile.replacements)
+        own = own if profile.spell_vocabulary else []
+        spoken = edits.spelled(spoken, profile.replacements, own)
     outcome = (
         run.service._spoken_edit(
             run.active, spoken, capture.path, (words.text, words.raw, words.metadata)

@@ -613,3 +613,57 @@ def test_spoken_edits_is_a_switch_off_by_default(tmp_path: Path, monkeypatch) ->
     assert instance.config.behavior.spoken_edits is False
     assert instance.set_option("spoken_edits", True)["value"] is True
     assert instance.config.behavior.spoken_edits is True
+
+
+# ---- with the user's dictionary --------------------------------------------------------------
+
+
+def _with_words(tmp_path: Path, monkeypatch, replacements: dict[str, str]):
+    instance, states = _edit_service(tmp_path, monkeypatch)
+    instance.config.replacements = replacements
+    return instance, states
+
+
+def test_a_change_writes_the_dictionarys_word(tmp_path: Path, monkeypatch) -> None:
+    words = {"Kestrevo": "Kestrevo", "tavern grid": "TavrinGrid"}
+    instance, states = _with_words(tmp_path, monkeypatch, words)
+    _say(instance, "Send it to Tuesday.")
+    assert _say(instance, "Change Tuesday to Kestrevoe.")["status"] == "edited"
+    assert instance.injector.field == "Send it to Kestrevo."
+    assert states[-1]["message"] == "Changed “Tuesday” to “Kestrevo”"
+    assert _say(instance, "Replace Kestrevo with tavern grid.")["status"] == "edited"
+    assert instance.injector.field == "Send it to TavrinGrid."
+
+
+def test_a_change_finds_the_word_as_the_dictionary_wrote_it(tmp_path: Path, monkeypatch) -> None:
+    words = {"Kestrevo": "Kestrevo", "tavern grid": "TavrinGrid"}
+    instance, _states = _with_words(tmp_path, monkeypatch, words)
+    # Both were misheard, and are in the text as the dictionary spells them.
+    _say(instance, "Ask Kestrevoe about the tavern grid today.")
+    assert instance.injector.field == "Ask Kestrevo about the TavrinGrid today."
+    assert _say(instance, "Change Kestrevoe to Sam.")["status"] == "edited"
+    assert _say(instance, "Change tavern grid to budget.")["status"] == "edited"
+    assert instance.injector.field == "Ask Sam about the Budget today."
+
+
+def test_what_was_said_is_looked_for_first(tmp_path: Path, monkeypatch) -> None:
+    instance, _states = _with_words(tmp_path, monkeypatch, {})
+    _say(instance, "The tavern grid is not TavrinGrid.")
+    instance.config.replacements = {"tavern grid": "TavrinGrid"}  # added since
+    assert _say(instance, "Change tavern grid to old map.")["status"] == "edited"
+    assert instance.injector.field == "The old map is not TavrinGrid."
+
+
+def test_a_word_the_dictionary_writes_small_stays_small(tmp_path: Path, monkeypatch) -> None:
+    instance, _states = _with_words(tmp_path, monkeypatch, {"tav control": "tavctl"})
+    _say(instance, "Run Tuesday now.")
+    _say(instance, "Change Tuesday to tav control.")
+    assert instance.injector.field == "Run tavctl now."
+
+
+def test_a_change_leaves_the_dictionary_out_where_it_is_off(tmp_path: Path, monkeypatch) -> None:
+    instance, _states = _with_words(tmp_path, monkeypatch, {"Kestrevo": "Kestrevo"})
+    instance.config.behavior.spell_vocabulary = False
+    _say(instance, "Send it to Tuesday.")
+    _say(instance, "Change Tuesday to Kestrevoe.")
+    assert instance.injector.field == "Send it to Kestrevoe."

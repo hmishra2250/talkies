@@ -16,9 +16,10 @@ the fixed phrases below.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from collections.abc import Iterable
+from dataclasses import dataclass, replace
 
-from .text import remove_fillers
+from .text import _replace_words, apply_vocabulary, remove_fillers
 
 # Two minutes: long enough to read back a few sentences and say what to fix, short enough that
 # the text pasted is still what the user is looking at. Past it a phrase is dictation again.
@@ -88,6 +89,9 @@ class SpokenEdit:
     kind: str
     said: str
     changes: tuple[tuple[str, str], ...] = ()
+    # Words to write that begin with one the dictionary writes small ("kubectl"): never given a
+    # capital for the place they go to.
+    small: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True, slots=True)
@@ -150,6 +154,28 @@ def parse(text: str) -> SpokenEdit | None:
         return None
     changes.sort(key=lambda pair: -len(pair[0]))
     return SpokenEdit(kind="change", said=said, changes=tuple(changes))
+
+
+def spelled(edit: SpokenEdit, replacements: dict[str, str], words: Iterable[str]) -> SpokenEdit:
+    """A change with the user's dictionary: what to write as it writes it, and what to find as
+    said first, then as it writes it, which is how the word is in the text if it was heard the
+    same way there. ``words``: the user's words (text.apply_vocabulary); none leaves that out."""
+
+    if edit.kind != "change":
+        return edit
+    words = list(words)
+
+    def written(said: str) -> str:
+        value = _replace_words(said, replacements)
+        # After a comma: read as in the middle of a sentence, where a name is told by its capital.
+        value = apply_vocabulary(f", {value}", words)[2:].strip()
+        return value if _words(value) else said
+
+    changes = [(old, written(new)) for old, new in edit.changes]
+    changes += [(found, new) for old, new in changes if (found := written(old)) != new]
+    lower = {word for word in (*words, *replacements.values()) if word[:1].islower()}
+    small = {new for _old, new in changes if any(f"{new} ".startswith(f"{w} ") for w in lower)}
+    return replace(edit, changes=tuple(dict.fromkeys(changes)), small=frozenset(small))
 
 
 def _pattern(old: str) -> re.Pattern[str]:
@@ -220,7 +246,10 @@ def apply(edit: SpokenEdit, text: str, previous: str | None = None) -> Result | 
             found = pattern.findall(text)
             if not found:
                 continue
-            value = pattern.sub(lambda m, new=new: _like(m.group(0), new), text)
+            if new in edit.small:
+                value = pattern.sub(lambda _, new=new: new, text)
+            else:
+                value = pattern.sub(lambda m, new=new: _like(m.group(0), new), text)
             where = f"In {len(found)} places" if len(found) > 1 else ""
             return Result(value, f"Changed {_quote(found[0])} to {_quote(new)}", where)
         return None
