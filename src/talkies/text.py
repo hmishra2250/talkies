@@ -1732,9 +1732,12 @@ def _is_english(words: list[str]) -> bool:
     """Whether most of the longer words are English ones. In another language every ordinary
     fix would look like a term; without the system's word list nothing can be said."""
 
-    longer = [word for each in words if len(word := each.strip(_EDGE_PUNCTUATION)) > 3]
-    known = sum(everyday_word(word.casefold()) for word in longer if word.isalpha())
-    return known_word("the") and (not longer or known >= 0.5 * len(longer))
+    # Each looked up once: a long meeting says the same few thousand again and again.
+    longer = Counter(word for each in words if len(word := each.strip(_EDGE_PUNCTUATION)) > 3)
+    known = sum(
+        times for word, times in longer.items() if word.isalpha() and everyday_word(word.casefold())
+    )
+    return known_word("the") and known >= 0.5 * longer.total()
 
 
 def _closest_span(heard: list[str], written: list[str]) -> tuple[str, str]:

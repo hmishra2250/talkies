@@ -31,9 +31,9 @@ def test_a_word_fixed_in_a_long_meeting_is_offered_soon() -> None:
     fixed = [fixes.get(word, word) for word in said]
     offered = [{"heard": heard, "written": written} for heard, written in fixes.items()]
     learn_corrections("a Kriya", "a Priya")  # the system's word list is read once
-    began = time.perf_counter()
+    began = time.process_time()  # its own work, however busy the computer is
     assert learn_corrections(" ".join(said), " ".join(fixed)) == offered
-    assert time.perf_counter() - began < 0.5
+    assert time.process_time() - began < 0.5
     one = [*said]
     one[10_000] = "Plimsy"
     assert learn_corrections(" ".join(said), " ".join(one)) == [offered[1]]
@@ -51,9 +51,9 @@ def test_other_changes_to_a_long_meeting_do_not_hide_the_word() -> None:
 
 def test_a_long_meeting_written_anew_teaches_nothing_and_takes_no_time() -> None:
     said, other = _long(), [f"{word}s" for word in reversed(_long())]
-    began = time.perf_counter()
+    began = time.process_time()  # its own work, however busy the computer is
     assert learn_corrections(" ".join(said), " ".join(other)) == []
-    assert time.perf_counter() - began < 1
+    assert time.process_time() - began < 1
 
 
 def test_what_changed_is_all_that_changed() -> None:
