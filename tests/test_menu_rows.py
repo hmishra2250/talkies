@@ -6,6 +6,7 @@ import json
 import os
 import sqlite3
 import sys
+import time
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 
@@ -294,6 +295,9 @@ def test_join_opens_that_meetings_call_and_records_it(talkies, monkeypatch) -> N
     assert not gone["ok"] and opened == []
     assert talkies.handle(menu_rows.join_request(row["event"]))["joined"]
     assert opened == ["https://meet.google.com/abc-defg-hij"]
+    until = time.monotonic() + 20  # it is named on a thread of its own, once it records
+    while talkies.active.calendar is None and time.monotonic() < until:
+        time.sleep(0.01)
     assert talkies.active.mode == "meeting" and talkies.active.calendar["title"] == TITLE
     assert _rows(talkies)["recording"] == TITLE and _rows(talkies)["next"] is None
     talkies.handle({"command": "cancel"})
