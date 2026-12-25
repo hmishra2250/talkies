@@ -1,0 +1,47 @@
+name: Models
+
+# Each Monday: whether every model Talkies downloads is still published at the commit it is pinned
+# to, and whether Linux gets its speech model and hears with it, from nothing, as on a new
+# computer. A publisher can take a model away, and the tests, which download none, don't notice.
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - src/talkies/parakeet.py
+      - scripts/check-linux-speech.py
+      - scripts/check-models.py
+      - .github/workflows/models.yml
+      - uv.lock
+
+permissions:
+  contents: read
+
+jobs:
+  published:
+    name: Every pinned model is still published
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 scripts/check-models.py
+
+  linux:
+    name: Linux downloads its speech model and hears
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.12"
+      - run: uv sync --locked
+      - run: uv run --no-sync talkies download-model parakeet-tdt-0.6b-v3
+      - name: The processor
+        run: grep -m1 "model name" /proc/cpuinfo; grep -o -m1 -E "avx512_vnni|avx_vnni" /proc/cpuinfo || echo "without VNNI"
+      - run: uv run --no-sync python scripts/check-linux-speech.py

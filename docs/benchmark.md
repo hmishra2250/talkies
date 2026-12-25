@@ -119,3 +119,23 @@ invited one's name was right 19 times of 20 against 16 without.
 What this doesn't show: the sentences with listed words and the pairs of names are spoken by a Mac's
 voices, not by people, who say names less clearly. There were 40 listed words in this half, so another
 40 could give quite another number. Hesitation, long dictations and mixed languages were not tried.
+
+A name heard as two words with a capital each ("Orbit Lane") has been checked too since this was
+measured. That rule changed no listed word in the first half and put none in a wrong place there; it
+hasn't had a test of its own.
+
+## Parakeet v3 on Linux
+
+Outside Apple silicon Parakeet runs with weights rounded to 8 bits. Its publisher made them anew in
+December 2026, and Talkies has moved to those. 419 public clips of people speaking (45 minutes:
+LibriSpeech, Common Voice with Indian and South Asian accents, Tech-Sentences), through Talkies' own
+code on the processor of a Mac, 25 December 2026:
+
+| | Before | Now |
+|---|---|---|
+| Word errors | 6.7% | 4.8% |
+| Clips that came out empty | 2 | 0 |
+
+This isn't an Intel or AMD processor, where the rounding can work out differently. There GitHub has
+eight sentences transcribed each week, from a fresh download (`scripts/check-linux-speech.py`).
+Parakeet v2 on Linux stays with the weights it had.

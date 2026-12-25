@@ -554,6 +554,77 @@ def test_downloads_are_pinned_to_a_commit(monkeypatch, tmp_path: Path) -> None:
         assert len(sha) == 40 and int(sha, 16) >= 0
 
 
+ONNX = f"istupakov/{PARAKEET}-onnx"
+
+
+def _hub(monkeypatch, tmp_path: Path, *, here: tuple[str, ...], published: tuple[str, ...]):
+    """A hub that has the commits ``published`` and a cache with those ``here``; what was asked."""
+
+    import httpx
+    import huggingface_hub
+    from huggingface_hub.errors import RevisionNotFoundError
+
+    asked: list[tuple[str | None, bool]] = []
+
+    def snapshot(repo, *, revision=None, local_files_only=False, allow_patterns=None):
+        assert repo == ONNX and allow_patterns == parakeet.ONNX_FILES
+        asked.append((revision, local_files_only))
+        if revision in here or (not local_files_only and revision in published):
+            return str(tmp_path / str(revision))
+        if local_files_only:
+            raise OSError("not in the cache")
+        answer = httpx.Response(404, request=httpx.Request("GET", "https://huggingface.co"))
+        raise RevisionNotFoundError("Invalid rev id", response=answer)
+
+    monkeypatch.setattr(parakeet, "use_mlx", lambda: False)
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", snapshot)
+    return asked
+
+
+def test_a_pinned_version_that_was_taken_away_gives_way_to_the_one_before(
+    monkeypatch, tmp_path: Path
+) -> None:
+    pinned, before, *_older = parakeet.versions(ONNX)
+    asked = _hub(monkeypatch, tmp_path, here=(), published=(pinned, before))
+    assert parakeet.model_path(PARAKEET, offline=False).name == pinned
+    assert asked == [(pinned, False)]
+    asked = _hub(monkeypatch, tmp_path, here=(), published=(before,))
+    assert parakeet.model_path(PARAKEET, offline=False).name == before
+    assert asked == [(pinned, False), (before, False)]
+    # None is left: an error, never whatever the main branch holds now.
+    asked = _hub(monkeypatch, tmp_path, here=(), published=())
+    with pytest.raises(OSError, match="Invalid rev id"):
+        parakeet.model_path(PARAKEET, offline=False)
+    assert [revision for revision, _ in asked] == list(parakeet.versions(ONNX))
+
+
+def test_an_earlier_version_on_the_disk_still_loads(monkeypatch, tmp_path: Path) -> None:
+    pinned, *earlier = parakeet.versions(ONNX)
+    for commit in earlier:
+        asked = _hub(monkeypatch, tmp_path, here=(commit,), published=())
+        path = parakeet.model_path(PARAKEET, offline=True)
+        assert path.name == commit and parakeet.outdated(PARAKEET, path)
+        assert all(local for _, local in asked)  # the network isn't asked
+    _hub(monkeypatch, tmp_path, here=(pinned, *earlier), published=())
+    path = parakeet.model_path(PARAKEET, offline=True)
+    assert path.name == pinned and not parakeet.outdated(PARAKEET, path)
+
+
+def test_every_pinned_commit_is_in_the_weekly_check() -> None:
+    import re
+    import runpy
+
+    root = Path(__file__).resolve().parent.parent
+    pins = runpy.run_path(str(root / "scripts/check-models.py"))["pins"]()
+    assert pins[ONNX] == list(parakeet.versions(ONNX))
+    assert pins["Systran/faster-whisper-small.en"] == [
+        transcriber.WHISPER_REVISIONS["Systran/faster-whisper-small.en"]
+    ]
+    code = "".join(path.read_text("utf-8") for path in (root / "src/talkies").glob("*.py"))
+    commits = set(re.findall(r"\"([0-9a-f]{40})\"", code))
+    assert commits == {commit for each in pins.values() for commit in each}
+
+
 def test_whisper_is_found_at_its_pinned_commit(monkeypatch) -> None:
     import faster_whisper.utils
 
