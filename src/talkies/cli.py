@@ -711,6 +711,14 @@ def _download_model(model: str) -> int:
         runtime is None or (runtime.runtime_installed() and runtime.weights_here())
     ):
         print(f"Already available offline: {model}")
+        if parakeet.is_parakeet(model) and parakeet.outdated(model, path):
+            print(f"Downloading a better version of {model}…")
+            try:
+                path = speech_model.fetch(model, terminal=True)
+            except outbound.Blocked:
+                raise
+            except Exception as exc:  # noqa: BLE001 - what is here goes on working
+                print(f"talkies: {exc}. The version that is here stays in use", file=sys.stderr)
     else:
         print(f"Downloading {model} for offline use…")
         try:

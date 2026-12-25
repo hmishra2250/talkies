@@ -31,6 +31,8 @@ jobs:
         with:
           persist-credentials: false
       - run: scripts/release-tag.sh "$GITHUB_REF_NAME"
+      - name: Every pinned model is still published
+        run: python3 scripts/check-models.py
 
   test:
     needs: tag

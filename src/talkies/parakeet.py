@@ -64,13 +64,23 @@ LANGUAGES: dict[str, frozenset[str]] = {
 # The files onnx-asr reads for the int8 model; the float32 weights (2.4 GB) are not needed.
 ONNX_FILES = ["config.json", "vocab.txt", "*.int8.onnx"]
 # Each repository pinned to the commit Talkies was tested with, as diarize.py pins its models:
-# a download fetches exactly that, whatever the repository's main branch holds since. Without
-# a pin (the v3 ONNX model, never downloaded where these were taken), main is fetched.
+# a download fetches exactly that, whatever the repository's main branch holds since.
 REVISIONS: dict[str, str] = {
     "mlx-community/parakeet-tdt-0.6b-v2": "8ae155301e23d820d82aa60d24817c900e69e487",
     "mlx-community/parakeet-tdt-0.6b-v3": "ed2b7e8c15f9aaa0b5772e2efb986255eaef7e15",
-    "istupakov/parakeet-tdt-0.6b-v2-onnx": "0bbb45a3365852604aef28b538a8f066f4ccaa85",
-    "istupakov/parakeet-tdt-0.6b-v3-onnx": "8f23f0c03c8761650bdb5b40aaf3e40d2c15f1ce",
+    "istupakov/parakeet-tdt-0.6b-v2-onnx": "adf8a747f5575a5305f17542fba5c695b2adea18",
+    "istupakov/parakeet-tdt-0.6b-v3-onnx": "14bad591109f9512ad41f964d38c55b3c5d4a67e",
+}
+# The versions before, newest first. A copy of one still loads, and it is what a download fetches
+# when the publisher has taken the pinned one away: in December 2026 the history of both ONNX
+# repositories was written anew, and the commits pinned until then were gone for everybody who
+# hadn't downloaded them. scripts/check-models.py looks for that each week.
+EARLIER: dict[str, tuple[str, ...]] = {
+    "istupakov/parakeet-tdt-0.6b-v2-onnx": ("0bbb45a3365852604aef28b538a8f066f4ccaa85",),
+    "istupakov/parakeet-tdt-0.6b-v3-onnx": (
+        "96a516af41686ac16739edcdf3f3292d8cab5789",  # the same files as the next
+        "8f23f0c03c8761650bdb5b40aaf3e40d2c15f1ce",
+    ),
 }
 
 
@@ -99,27 +109,53 @@ def repo(model: str) -> str:
     return mlx_repo if use_mlx() else onnx_repo
 
 
+def versions(name: str) -> tuple[str, ...]:
+    """The commits of a repository that Talkies was tested with, the one to download first."""
+
+    pinned = REVISIONS.get(name)
+    return (pinned, *EARLIER.get(name, ())) if pinned else ()
+
+
+def outdated(model: str, path: Path) -> bool:
+    """Whether ``path``, the model's folder, holds an earlier version than the pinned one."""
+
+    return path.name in EARLIER.get(repo(model), ())
+
+
 def model_path(model: str, *, offline: bool = True) -> Path:
     """The model's local folder, downloading it first unless ``offline``."""
 
     from huggingface_hub import snapshot_download
+    from huggingface_hub.errors import RevisionNotFoundError
 
     name = repo(model)
     patterns = None if use_mlx() else ONNX_FILES
-    revision = REVISIONS.get(name)
-    if offline and revision:
-        try:
-            return Path(
-                snapshot_download(
-                    name, revision=revision, allow_patterns=patterns, local_files_only=True
+    tested = versions(name)
+    if offline:
+        for revision in tested:
+            try:
+                return Path(
+                    snapshot_download(
+                        name, revision=revision, allow_patterns=patterns, local_files_only=True
+                    )
                 )
-            )
-        except Exception:  # noqa: BLE001 - a copy downloaded before the pin: still this model
-            revision = None
+            except Exception:  # noqa: BLE001 - an earlier version, or a copy from before the pin
+                LOG.debug("%s isn't here at %s", name, revision)
     with outbound.download(f"the speech model {model}", offline=offline):
+        for revision in () if offline else tested:
+            try:
+                return Path(
+                    snapshot_download(
+                        name, revision=revision, allow_patterns=patterns, local_files_only=False
+                    )
+                )
+            except RevisionNotFoundError:
+                LOG.warning("%s has taken its version %s away", name, revision[:10])
+                if revision == tested[-1]:
+                    raise
         return Path(
             snapshot_download(
-                name, revision=revision, allow_patterns=patterns, local_files_only=offline
+                name, revision=None, allow_patterns=patterns, local_files_only=offline
             )
         )
 
