@@ -702,7 +702,8 @@ def test_words_found_inside_a_line_go_between_its_words(tmp_path) -> None:
     careful = Careful([(0.0, 8.0, "the middle part", [3.0, 3.5, 4.0])])  # heard from 1.3 s
     _live, segments, _detected = fill_meeting(tmp_path, first, careful)
     assert " ".join(s.text for s in segments) == "We said before the middle part after"
-    assert [s.words for s in segments] == pytest.approx([(0.0, 0.3, 0.6), (4.3, 4.8, 5.3), (9.0,)])
+    times = [(0.0, 0.3, 0.6), (4.3, 4.8, 5.3), (9.0,)]
+    assert [s.words for s in segments] == [pytest.approx(line) for line in times]
     assert segments[0].end <= segments[1].start and segments[-1].end == 12.0
     # Words found before a line's first word go before it, though the line starts earlier.
     first = [(0.0, 12.0, "after", [9.0])]

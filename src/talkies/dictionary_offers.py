@@ -79,9 +79,10 @@ class DictionaryOffers:
             return
         self._start(self._look_and_tell)
 
-    def _start(self, look: Callable[[], None]) -> None:
+    def _start(self, look: Callable[[], None], *, when_stale: bool = False) -> None:
         with self._lock:
-            if self._looking:
+            # Asked together: a look that ends between the two questions would be done again.
+            if self._looking or (when_stale and self._looked_at == self._now()):
                 return
             self._looking = True
 
@@ -165,10 +166,7 @@ class DictionaryOffers:
         """The list, and whether Talkies is still looking. Asked for by the Dictionary page, which
         is what starts a look when there is something new to look at."""
 
-        with self._lock:
-            stale = self._looked_at != self._now()
-        if stale:
-            self._start(self._look)
+        self._start(self._look, when_stale=True)
         with self._lock:
             return {
                 "ok": True,
