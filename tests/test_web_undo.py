@@ -433,3 +433,22 @@ return H.posted.at(-1).toast;
         "keys": "⌘Z",
         "above": 0,
     }
+
+
+def test_after_undo_the_keyboard_is_on_the_row_the_keys_are_for(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        HISTORY
+        + """
+const row = (id) => region("list").querySelector(`[data-action="select"][data-id="${id}"]`);
+const on = () => [Number(document.activeElement.dataset.id), S.sel];
+showItem(1);
+row(1).focus();
+await setStatus(knownItem(1), "cancelled");
+row(2).focus(); // where the list put it, as the first is gone
+const gone = on();
+await undo();
+return { gone, back: on() };
+""",
+    )
+    assert result == {"gone": [2, 2], "back": [1, 1]}
