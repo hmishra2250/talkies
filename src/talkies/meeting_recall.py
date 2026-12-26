@@ -19,7 +19,7 @@ from collections.abc import Iterable
 from datetime import date, datetime, timedelta
 from typing import Any
 
-from . import brief, due, own_todos
+from . import brief, due, notefile, own_todos
 
 # Older than this, a decision is history rather than news, and an item nobody ticked is noise.
 RECENT_DAYS = 30
@@ -212,7 +212,8 @@ def ended(rows: Iterable[dict[str, Any]], *, now: datetime | None = None) -> lis
                 **_source(row, metadata),
                 "ended_at": end.isoformat(timespec="seconds"),
                 "unnamed": sum(isinstance(one, dict) and not one.get("name") for one in voices),
-                "written": bool(metadata.get("summary")),
+                "written": bool(metadata.get("summary"))
+                and not notefile.summary_is_stale(row, metadata),
             }
         )
     return found
@@ -240,7 +241,9 @@ def todos(
     seen: set[str] = set()
     for row, metadata in meetings:
         when = _when(row)
-        summary = str(metadata.get("summary") or "")
+        summary = (
+            "" if notefile.summary_is_stale(row, metadata) else str(metadata.get("summary") or "")
+        )
         if not summary or when is None or when < since or (until and when >= until):
             continue
         others = people(metadata)
@@ -289,7 +292,9 @@ def recall(
     written = 0
     seen: set[str] = set()
     for row, metadata in meetings:
-        summary = str(metadata.get("summary") or "")
+        summary = (
+            "" if notefile.summary_is_stale(row, metadata) else str(metadata.get("summary") or "")
+        )
         when = _when(row)
         if not summary or when is None or when < since:
             continue

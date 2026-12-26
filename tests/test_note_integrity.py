@@ -15,7 +15,7 @@ from pathlib import Path
 
 from test_service import _live_meeting, service
 
-from talkies import destinations
+from talkies import destinations, notefile
 from talkies.dashboard import _DashboardContext
 from talkies.live import format_segments
 from talkies.store import write_note
@@ -138,7 +138,7 @@ def test_a_write_up_never_writes_back_an_older_speaker_label(tmp_path, monkeypat
     renamed["thread"].join(5)
     assert renamed["response"]["ok"]
     final = real_read(note, encoding="utf-8")
-    assert "## Summary\n\n- Transfer approved" in final
+    assert f"## Summary\n\n{notefile.STALE_LINE}\n\n- Transfer approved" in final
     assert "Priya: Yes, approve it." in final and "Them: Yes" not in final
 
 
@@ -281,10 +281,11 @@ def test_correct_add_retry_write_up_rename_then_all_copies_agree(tmp_path, monke
     summary = note.split("## Summary\n\n", 1)[1].split("\n## ", 1)[0].strip()
 
     assert transcript == shown == sent["transcript"]
-    assert summary == metadata["summary"] == sent["notes"] == "- Transfer approved"
+    assert metadata["summary"] == "- Transfer approved"
+    assert summary == sent["notes"] == f"{notefile.STALE_LINE}\n\n- Transfer approved"
     assert FOLLOW_UP in note
     assert note.count("## Transcript") == note.count("## Summary") == 1
-    assert history["summary_stale"] is False
+    assert history["summary_stale"] is True
 
 
 def test_a_correction_that_looks_like_a_heading_stays_in_the_transcript(

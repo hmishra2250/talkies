@@ -386,7 +386,19 @@ class ParakeetTranscriber:
             part = len(audio) < len(samples)  # joined by its word times, wanted or not
             return self._recognise(audio, words=words or part, careful=careful, listed=listed)
 
-        return chunks.hear(samples, recognise, lambda: timed and not self._untimed, careful=careful)
+        heard = chunks.hear(
+            samples, recognise, lambda: timed and not self._untimed, careful=careful
+        )
+        # Join overlapping pieces using the original model times first. The last sentence
+        # can extend into the trailing silence we added, even for a single short recording.
+        duration = len(samples) / SAMPLE_RATE
+        results = []
+        for start, end, text, times in heard:
+            start, end = chunks.within_audio(start, end, duration)
+            if times:
+                times = [min(duration, max(0.0, t)) for t in times]
+            results.append((start, end, text, times))
+        return results
 
     def _decode(self, mel: Any, *, careful: bool, listed: tuple[str, ...]) -> Any:
         """parakeet-mlx's own ``generate``, with the user's words checked before the text is made

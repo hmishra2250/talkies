@@ -1388,3 +1388,15 @@ def test_a_stretch_two_voices_share_is_nobodys_but_a_word_of_it_goes_with_its_li
     line = {**_segment(0, 12), "text": text, "words": [float(i) for i in range(12)]}
     pieces = diarize.assign([line], [[0, 12, 1], [3, 9, 2]])
     assert [part.get("voice") for part in pieces] == ["them-1", None, "them-1"]
+
+
+def test_named_nemotron_inference_error_is_not_reported_as_success(monkeypatch) -> None:
+    _nemotron(monkeypatch)
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("Invalid model output")
+
+    monkeypatch.setattr(diarize, "_separate_nemotron", broken)
+    monkeypatch.setattr(diarize, "_separate_classic", lambda *a, **kw: {})
+    with pytest.raises(RuntimeError, match="Invalid model output"):
+        diarize.separate(np.ones(16000, np.float32), method="nemotron")

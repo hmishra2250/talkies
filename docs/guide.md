@@ -1904,8 +1904,9 @@ every measurement are in [meetings.md](meetings.md).
   one to check, since somebody else may have said it.
 - **How voices are told apart.** `behavior.speaker_separation`: `"auto"` (the default) uses Nemotron
   to find who spoke when, with voiceprints splitting anyone it ran together, once Nemotron is
-  downloaded; `"nemotron"` asks for it; `"classic"` uses pyannote segmentation and clustering. A
-  missing or failing Nemotron falls back to the classic way. Turn speaker separation off with
+  downloaded. `"classic"` uses pyannote segmentation and clustering. Automatic falls back to
+  classic if Nemotron fails. With `"nemotron"`, a missing model still uses classic, but an
+  installed model that fails during processing reports its error. Turn speaker separation off with
   `behavior.separate_speakers = false` or the **Tells the people on a call apart** switch in
   Settings. The voice models (about 30 MB) and Nemotron (about 400 MB, skipped when the setting is
   `"classic"`) come with `talkies download-model voices` during setup; if Nemotron's download fails,
