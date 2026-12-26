@@ -174,7 +174,8 @@ function drawShare() {
     const { share, id } = focus.dataset || {};
     const line = share === "line" ? shareSheet.querySelector(`.sh-l[data-id="${id}"]`) : null;
     const same = line && !focus.matches("button") ? line : sameControl(shareSheet, focus);
-    (same || line || shareSheet).focus({ preventScroll: true });
+    // The button pressed is disabled while it works, and can't have the keys: the sheet has them.
+    ((same?.disabled ? null : same) || line || shareSheet).focus({ preventScroll: true });
   }
 }
 
@@ -245,6 +246,7 @@ async function giveShare(what, done) {
     if (sharing !== mine) return;
     mine.error = error.message;
     drawShare();
+    if (document.activeElement === shareSheet) shareSheet.querySelector(`[data-share="${what}"]`)?.focus();
   }
 }
 
