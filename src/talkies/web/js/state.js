@@ -291,7 +291,7 @@ async function poll() {
     await load(S.page, { fresh: true });
   }
   if (onList() && S.hist.error) await load(S.page);
-  if (S.page === "meetings" && S.mtgError) await loadMeetings().then(updatePage, () => {});
+  if (S.page === "meetings" && (S.mtgError || S.mtgIn.error)) await (S.mtgError ? loadMeetings() : Promise.resolve()).then(() => loadMeetingsIn()).then(updatePage, () => {});
   if (S.page === "left") await pollTrips();
   if (S.page === "home") await pollHome();
   if (S.page === "help") {

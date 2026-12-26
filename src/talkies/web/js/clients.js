@@ -4,7 +4,7 @@
    decided last above it (clients.py). ⌘K goes to one by its name. The folder chosen stays chosen
    while the window is open. */
 
-S.mtgIn = { id: 0, items: null, older: null, page: null, all: false };
+S.mtgIn = { id: 0, items: null, older: null, page: null, all: false, error: "" };
 
 const FOLDER_TODOS = 5; // before "Show all"
 
@@ -17,16 +17,23 @@ async function loadMeetingsIn({ append = false } = {}) {
   const { id, older } = S.mtgIn;
   if (!id) return;
   const after = append ? older : null;
-  const [found, page] = await Promise.all([
-    getJson(`/api/history?${new URLSearchParams({ mode: "meeting", limit: "30", folder: String(id), ...(after || {}) })}`),
-    append ? S.mtgIn.page : getJson(`/api/meetings/folder?id=${id}`),
-  ]);
+  let found, page;
+  try {
+    [found, page] = await Promise.all([
+      getJson(`/api/history?${new URLSearchParams({ mode: "meeting", limit: "30", folder: String(id), ...(after || {}) })}`),
+      append ? S.mtgIn.page : getJson(`/api/meetings/folder?id=${id}`),
+    ]);
+  } catch (error) {
+    if (!append && S.mtgIn.id === id) S.mtgIn.error = error.message; // asked for again: poll
+    throw error;
+  }
   if (S.mtgIn.id !== id) return;
   const { next_before_id: before, next_before_at: at } = found;
   Object.assign(S.mtgIn, {
     items: [...(append ? S.mtgIn.items || [] : []), ...(found.items || [])],
     older: found.has_more && before ? { before_id: String(before), ...(at ? { before_at: at } : {}) } : null,
     page,
+    error: "",
   });
   loadProofs([...page.todos, ...page.decisions].map((item) => item.meeting_id));
 }
@@ -34,7 +41,7 @@ async function loadMeetingsIn({ append = false } = {}) {
 // The answer on the page was about the folder before, or about all of them.
 function chooseMeetingsIn(id) {
   if (id !== S.mtgIn.id) askAnew();
-  S.mtgIn = { id, items: null, older: null, page: null, all: false };
+  S.mtgIn = { id, items: null, older: null, page: null, all: false, error: "" };
 }
 
 async function showMeetingsIn(id) {
@@ -66,12 +73,14 @@ function folderSums() {
   return parts.length ? `<div class="memory mtg-sums${parts.length > 1 ? " cols-2" : ""}">${parts.join("")}</div>` : "";
 }
 
+const notLoaded = (why) => (why ? `Couldn’t load your meetings: ${esc(why)}` : "Loading…");
+
 // Everything under "Past meetings".
 function pastMeetings() {
   const chosen = folderShown();
   const items = (chosen ? S.mtgIn.items : S.meetings) || [];
   const row = clientRow(meetingFolders(), chosen?.id || 0);
-  if (chosen && !S.mtgIn.items) return `${row}<p class="note">Loading…</p>`;
+  if (chosen && !S.mtgIn.items) return `${row}<p class="note">${notLoaded(S.mtgIn.error || S.mtgError)}</p>`;
   if (!items.length) return "";
   const listed = dayGroups(items, (item) => {
     const said = esc(item.status === "failed" ? recoveryTitle(item) : compact(item.text.slice(0, 400)) || "No speech");

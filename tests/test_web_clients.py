@@ -196,3 +196,69 @@ return { all, one, asked, left, changed, home };
         "sent": {"question": "When?"},
         "palette": "Ask your meetings: “When?”",
     }
+
+
+def test_folders_that_could_not_be_read_are_not_said_to_be_gone(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        FOLDERS
+        + ASK_MEETINGS
+        + """
+await click({ action: "mtg-in", id: "1" });
+await H.advance(0);
+H.routes["/api/folders"] = () => { throw new TypeError("Failed to fetch"); };
+go("home");
+await H.advance(0);
+go("meetings");
+await H.advance(0);
+return { row: row().map((r) => r[1]), title: askTitle(), asks: askIn() };
+""",
+    )
+    assert result == {
+        "row": ["false", "true"],
+        "title": "Ask your meetings in Acme",
+        "asks": {"folder": 1},
+    }
+
+
+def test_a_folder_that_could_not_be_loaded_says_so_and_comes_by_itself(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        FOLDERS
+        + """
+const answer = H.routes["/api/history"];
+const locked = () => ({ ok: false, error: "History is busy" });
+const within = (request) => (request.query.get("folder") ? locked() : answer(request));
+H.routes["/api/history"] = within;
+await click({ action: "mtg-in", id: "1" });
+await H.advance(0);
+const failed = { says: past().includes("Couldn’t load your meetings: History is busy"),
+  waits: past().includes("Loading…") };
+await poll();
+await H.advance(0);
+const still = past().includes("History is busy");
+H.routes["/api/history"] = answer;
+await poll();
+await H.advance(0);
+const back = rows();
+// Opened by its name while no meeting can be read, of the folder or of all.
+S.meetings = null;
+go("home");
+await H.advance(0);
+H.routes["/api/history"] = locked;
+await goFolder(folders[0]);
+await H.advance(0);
+const named = past().includes("History is busy");
+H.routes["/api/history"] = answer;
+await poll();
+await H.advance(0);
+return { failed, still, back, named, rows: rows() };
+""",
+    )
+    assert result == {
+        "failed": {"says": True, "waits": False},
+        "still": True,
+        "back": [7, 5],
+        "named": True,
+        "rows": [7, 5],
+    }

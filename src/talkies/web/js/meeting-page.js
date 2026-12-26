@@ -66,7 +66,7 @@ function updateMeetings() {
   const pastRegion = region("mtg-past");
   if (pastRegion) {
     draw(pastRegion, pastMeetings() /* by folder: clients.js */
-      || (S.meetings ? "" : `<p class="note" style="margin:0">${S.mtgError ? `Couldn’t load your meetings: ${esc(S.mtgError)}` : "Loading…"}</p>`)
+      || (S.meetings ? "" : `<p class="note" style="margin:0">${notLoaded(S.mtgError)}</p>`)
       || `<p class="note" style="margin:0">No meetings yet. ${mac() ? "Choose Record a Meeting in the menu bar, or press the button above." : "Run <code>talkies meeting</code>, or press the button above."}</p>`);
   }
   updateAskMeetings();

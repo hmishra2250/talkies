@@ -210,7 +210,7 @@ async function loadFolders() {
     const response = await getJson("/api/folders");
     S.folders = response.folders || [];
   } catch {
-    S.folders = []; /* an older service: no folders */
+    /* as they were: not read isn't gone, and a question asked in one stays in it */
   }
   // A folder chosen as History's filter and deleted since (elsewhere): show everything.
   const { history } = S.lists;
