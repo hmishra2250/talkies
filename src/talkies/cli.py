@@ -18,6 +18,7 @@ from typing import Any
 from . import (
     build,
     client,
+    clips,
     gnome_window,
     one_service,
     outbound,
@@ -813,7 +814,7 @@ def only_reads(args: argparse.Namespace) -> bool:
 
     command, action = args.command, getattr(args, "action", None)
     return (
-        command in {"status", "history"}
+        command in {"status", "history", "clip"}
         or (command == "folders" and action in {None, "list"})
         or (command == "templates" and action in {None, "list", "show"})
         or (command == "mode" and not (args.clear or args.default or " ".join(args.name).strip()))
@@ -1337,6 +1338,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="also copy your past Wispr dictations into Talkies' History and Insights",
     )
     wispr.add_argument("--dry-run", action="store_true", help="show what would change")
+    clips.add_parser(subparsers)
     import_command.add_parsers(subparsers)
     subparsers.add_parser("doctor", help="check local dependencies")
     mcp = subparsers.add_parser(
@@ -1688,6 +1690,8 @@ def main(argv: list[str] | None = None) -> int:
         return import_command.run(
             args, ask=send_request, load_config=load_config, open_store=TranscriptStore
         )
+    if args.command == "clip":
+        return clips.run(args, open_store=TranscriptStore)
     if args.command == "export-benchmark":
         pairs = TranscriptStore().corrected_pairs()
         args.output.parent.mkdir(parents=True, exist_ok=True)
