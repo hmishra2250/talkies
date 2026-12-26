@@ -506,7 +506,11 @@ seen.push([at(), document.title]);
 return seen;
 """,
     )
-    assert result == [["body", "Talkies"], ["page", "Pilot, Talkies"], ["button", "Insights, Talkies"]]
+    assert result == [
+        ["body", "Talkies"],
+        ["page", "Pilot, Talkies"],
+        ["button", "Insights, Talkies"],
+    ]
 
 
 def test_escape_in_find_gives_the_keyboard_back(tmp_path: Path) -> None:
@@ -558,7 +562,8 @@ def test_buttons_that_stand_in_every_row_say_which_row_they_are_for(tmp_path: Pa
         """
 const day = { added: new Set([2]), open: new Set(), items: [] };
 const names = (html) => [...html.matchAll(/aria-label="([^"]*)"/g)].map((found) => found[1]);
-const part = (id, out) => ({ id, out, own: false, marks: ["No source found"], html: `<b>${id}</b> ships` });
+const marks = ["No source found"];
+const part = (id, out) => ({ id, out, own: false, marks, html: `<b>${id}</b> ships` });
 return [
   ...names(dayLine({ id: 1, text: "Ship the release" }, day)),
   ...names(dayLine({ id: 2, title: "Standup", text: "x" }, day)),

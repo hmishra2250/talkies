@@ -160,9 +160,10 @@ def _in(folder: Path) -> list[Path]:
 
 def _is_ours(folder: Path) -> bool:
     """Whether a folder that a link leads to is plainly Talkies' own: called talkies, or in one
-    that is, or holding only what Talkies makes. Never a folder kept in git, by its name alone."""
+    that is, or holding only what Talkies makes. Never one kept in git, by itself or among
+    somebody's dotfiles."""
 
-    if not folder.is_dir() or (folder / ".git").exists():
+    if not folder.is_dir() or any((one / ".git").exists() for one in (folder, *folder.parents)):
         return False
     if folder.name.casefold() == "talkies":
         return True

@@ -177,9 +177,10 @@ def test_settings_kept_among_somebodys_dotfiles_are_left_and_named(
     assert f"was left: {dotfiles}" in said and "are deleted" not in said
 
 
-def test_settings_kept_in_git_are_never_deleted_there(account, tmp_path, capsys) -> None:
-    kept = _moved(config_dir(), tmp_path / "work/talkies")
-    (kept / ".git").mkdir()
+@pytest.mark.parametrize("git", ["dotfiles/talkies/.git", "dotfiles/.git"])
+def test_settings_kept_in_git_are_never_deleted_there(account, tmp_path, capsys, git) -> None:
+    kept = _moved(config_dir(), tmp_path / "dotfiles/talkies")
+    (tmp_path / git).mkdir()
     assert _delete_all() == 1
     assert (kept / "config.toml").exists() and not config_dir().is_symlink()
     assert f"was left: {kept}" in capsys.readouterr().out
