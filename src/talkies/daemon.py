@@ -8763,6 +8763,8 @@ class TalkiesService:
                         "or http://localhost:<port>/v1"
                     )
                 value = value.rstrip("/")
+            if key == "system_audio_app":
+                value = systap.app_bundle(value)
             if key == "always_record":
                 value = ", ".join(callwatch.named(value))
             if key == "default_mode":

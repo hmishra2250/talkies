@@ -276,9 +276,35 @@ def _read_diagnostics(stream: BinaryIO, said: _Began | None = None) -> None:
                 LOG.warning("System audio capture reported an error")
 
 
-def start(path: Path) -> subprocess.Popen[bytes]:
+def app_bundle(value: object) -> str:
+    """An exact Core Audio bundle ID, empty for the full system output."""
+
+    if not isinstance(value, str) or len(value) > 200:
+        raise ValueError("Use an app bundle ID, such as us.zoom.xos")
+    value = value.strip()
+    if value and re.fullmatch(r"[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+", value) is None:
+        raise ValueError("Use an app bundle ID, such as us.zoom.xos")
+    return value
+
+
+def start(path: Path, *, app: str = "") -> subprocess.Popen[bytes]:
+    app = app_bundle(app)
+    if app:
+        try:
+            ready = subprocess.run(
+                [str(path), "--check-app", app], capture_output=True, timeout=5, check=False
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise RuntimeError(
+                "Could not check the chosen audio app; nothing was captured"
+            ) from exc
+        if ready.returncode != 0 or ready.stdout.strip() != b"ready":
+            raise RuntimeError("The chosen audio app is unavailable. Open its call first")
     process = subprocess.Popen(
-        [str(path)], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+        [str(path), *(["--app", app] if app else [])],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
     )
     if process.stderr is not None:
         said = _BEGAN[process] = _Began()

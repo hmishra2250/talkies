@@ -145,6 +145,7 @@ const OPTIONS = {
   notes_provider_model: ["Model for meeting notes", "Leave it empty for your plan’s usual one", "sonnet"],
   clipboard_restore_delay_ms: ["Puts it back after", "Longer, if a slow app pastes what was there before", [[150, "0.15 seconds"], [350, "0.35 seconds"], [750, "0.75 seconds"], [1500, "1.5 seconds"]]],
   model_idle_timeout_seconds: ["Frees the speech model’s memory after", "When you haven’t dictated for this long. The next dictation waits for it to load", [[300, minutes(5)], [1800, minutes(30)], [7200, minutes(120)], [0, "Never"]]],
+  system_audio_app: ["Record audio from one app", "On Mac, enter an exact app bundle ID such as us.zoom.xos. Empty records all system audio. The choice applies to the next meeting. A browser includes all its tabs.", "us.zoom.xos"],
   recorder: ["Records with", "Automatic uses the ffmpeg program", [["auto", "Automatic"], ["ffmpeg", "ffmpeg program"], ["pyav", "Built-in recorder (PyAV)"]]],
   sample_rate: ["Sample rate", "The speech models hear 16 kHz. Other rates turn off live transcription", [[16000, "16 kHz"], [22050, "22.05 kHz"], [32000, "32 kHz"], [44100, "44.1 kHz"], [48000, "48 kHz"]]],
   channels: ["Microphone channels", "Meetings always record two, you and the call", [[1, "Mono"], [2, "Stereo"]]],

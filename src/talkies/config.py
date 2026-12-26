@@ -59,6 +59,8 @@ class AudioConfig:
     # "ffmpeg" or "pyav" picks one (on a Mac, ffmpeg loses about a tenth of the sound); the
     # TALKIES_RECORDER environment variable overrides this.
     recorder: str = "auto"
+    # Exact macOS app bundle ID, or empty for all system audio.
+    system_audio_app: str = ""
 
 
 @dataclass(slots=True)
@@ -455,6 +457,7 @@ NUMBERS: dict[str, tuple[str, type, float, float]] = {
 }
 # A line of text, at most this long.
 TEXTS: dict[str, int] = {
+    "system_audio_app": 200,
     "app_aliases": 500,
     "always_record": 200,
     "your_name": 60,
@@ -508,6 +511,7 @@ MODE_CUES = "cues"
 # between recordings (daemon.TalkiesService._speech_changed).
 SECTIONS: dict[str, str] = {
     "recorder": "audio",
+    "system_audio_app": "audio",
     "sample_rate": "audio",
     "channels": "audio",
     "device": "transcription",
