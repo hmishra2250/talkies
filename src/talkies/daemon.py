@@ -2323,7 +2323,7 @@ class TalkiesService:
         words = getattr(engine, "transcribe_words", None)
         meeting = mode == "meeting" and words is not None
         if mode == "dictation":
-            live = self._live_dictation(path, engine, timed=timed)
+            live = self._live_dictation(path, engine, timed=timed, recording=recording)
         else:
             listed = functools.partial(self._words_to_hear, recording)
             transcribe_samples = own_words.checked(transcribe_samples, listed)
@@ -2546,11 +2546,18 @@ class TalkiesService:
 
         return bool(self.config.behavior.separate_channels)
 
-    def _live_dictation(self, path: Path, engine: Any, *, timed: bool = False) -> LiveTranscript:
+    def _live_dictation(
+        self,
+        path: Path,
+        engine: Any,
+        *,
+        timed: bool = False,
+        recording: ActiveRecording | None = None,
+    ) -> LiveTranscript:
         """What transcribes a dictation as it is spoken, and how its text is made up at the end."""
 
         hear, tries = self._pace.timed(engine, words=timed), Tries(engine)
-        hear = own_words.checked(hear, self._words_to_hear)
+        hear = own_words.checked(hear, functools.partial(self._words_to_hear, recording))
         if self.config.behavior.dictation_text == "pieces" or not whole.suits(engine):
             return LiveTranscript(path, hear, tries=tries)
         expected = functools.partial(self._pace.expected, engine)
@@ -2594,7 +2601,7 @@ class TalkiesService:
         }
         # A meeting is read line by line; a dictation or note is one text.
         texts = [segment.text for segment in segments]
-        names = self._words_for(active if active.mode == "meeting" else None)
+        names = self._words_for(active)
         if active.mode == "dictation":  # one text, however often it was paused
             texts = after_pauses(segments, active.pauses.gaps, names)
         return joined(texts, live.seams if active.mode != "meeting" else (), names), metadata
@@ -5317,13 +5324,13 @@ class TalkiesService:
         if compared is not None:
             raw_text, metadata = compared
         elif model and model != self._name_of(engine):
-            raw_text, metadata = self._transcribe_with(model, path, item)
+            raw_text, metadata = self._transcribe_with(model, path, source)
         else:
             if notice:
                 LOG.warning("Meeting model: %s", notice)
                 notify("Transcribing with dictation’s model", notice, urgency="normal")
             try:
-                with own_words.listening_for(self._words_to_hear(item)):
+                with own_words.listening_for(self._words_to_hear(source)):
                     raw_text, metadata = _transcribe_again(
                         model_turns.InTurns(engine, self.model_turns.turn),
                         path,
@@ -8551,7 +8558,18 @@ class TalkiesService:
         """The words to listen for as something is transcribed (own_words.py): those spelled the
         user's way afterwards, none where Settings has that off."""
 
-        return self._words_for(meeting) if self.config.behavior.spell_vocabulary else []
+        chosen = (
+            meeting.chosen
+            if isinstance(meeting, ActiveRecording)
+            else (modes.of_row(earlier_text.metadata_of(meeting), self.config) if meeting else None)
+        )
+        kind = (
+            meeting.mode
+            if isinstance(meeting, ActiveRecording)
+            else (meeting.get("mode", "dictation") if meeting else "dictation")
+        )
+        profile = modes.of_recording(chosen, self.config, kind)
+        return self._words_for(meeting, profile.replacements) if profile.spell_vocabulary else []
 
     def _words_for(
         self,
@@ -8569,7 +8587,12 @@ class TalkiesService:
         there are any yet; in German only full names count, or "Dauer" would become Bauer."""
 
         if replacements is None:
-            replacements = self.config.replacements
+            if isinstance(meeting, ActiveRecording) and meeting.mode == "dictation":
+                replacements = modes.of_recording(
+                    meeting.chosen, self.config, "dictation"
+                ).replacements
+            else:
+                replacements = self.config.replacements
         own = vocabulary_terms(self.config.transcription.initial_prompt, replacements)
         if isinstance(meeting, ActiveRecording):
             calendar = meeting.calendar
@@ -9777,6 +9800,8 @@ class TalkiesService:
                     previous=str(request.get("previous") or "") or None,
                     adding=bool(request.get("adding")),
                 )
+            if command == "set_dictionary":
+                return self.modes.dictionary(request.get("name"), request.get("entries"))
             if command == "set_mode":
                 fields = request.get("fields")
                 return self.modes.update(

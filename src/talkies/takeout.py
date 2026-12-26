@@ -638,6 +638,7 @@ def settings(config: Any) -> dict[str, Any]:
         **words,
         "styles": dict(config.styles),
         "modes": {name: dict(table) for name, table in config.modes.items()},
+        "dictionaries": {name: dict(entries) for name, entries in config.dictionaries.items()},
         "rewrites_by_app": dict(config.transforms),
         "transforms": dict(config.named_transforms),
         "settings": dict(sorted(values.items())),
@@ -681,6 +682,11 @@ def pages(kept: dict[str, Any]) -> dict[str, str]:
     ]
     snippets = [f"## {one['heard']}\n\n{_block(one['write'])}" for one in kept["snippets"]]
     modes = [_table(name, table) for name, table in kept["modes"].items()]
+    words += [
+        f"\n## {name}\n\n"
+        + "\n".join(f"- {heard} → {written}" for heard, written in entries.items())
+        for name, entries in kept["dictionaries"].items()
+    ]
     parts = [
         ("Settings", [f"- {_plain(key)}: {_value(v)}" for key, v in kept["settings"].items()]),
         ("Style by app", [f"- {app}: {_value(style)}" for app, style in kept["styles"].items()]),

@@ -211,8 +211,8 @@ function didSnippets(before, { said, undone }, options) {
 /* Modes: what one change did to all of them, as an app given to one mode leaves the mode that had
    it, and another level starts from its own switches. */
 
-const MODE_KEPT = ["level", "instruction", "language", "writes", "cues", "key", "kinds", "apps"];
-const MODE_WHERE = ["key", "kinds", "apps"]; // all that can change in one that comes with Talkies
+const MODE_KEPT = ["level", "instruction", "language", "writes", "cues", "key", "kinds", "apps", "dictionaries", "personal_dictionary"];
+const MODE_WHERE = ["key", "kinds", "apps", "dictionaries", "personal_dictionary"]; // all that can change in one that comes with Talkies
 
 function modeChange(now, then) {
   const same = (key) => JSON.stringify(now[key] ?? "") === JSON.stringify(then[key] ?? "");

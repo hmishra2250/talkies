@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any
 
 from . import languages, modes, sites, speech_model
 from .cleanup import CleanupProfile
-from .config import MODE_TEXTS, save_modes
+from .config import MODE_TEXTS, save_dictionaries, save_modes
 from .modes import Chosen, Mode
 from .transforms import guess
 
@@ -76,7 +76,7 @@ class ServiceModes:
             and any(mode.sites for mode in everything.values())
         ):
             host = sites.front_host(target)
-        return modes.choose(
+        chosen = modes.choose(
             everything,
             held=held or "",
             picked=picked,
@@ -84,6 +84,11 @@ class ServiceModes:
             app=app,
             default=self._service.config.behavior.default_mode,
         )
+        if chosen.mode.dictionaries or not chosen.mode.personal_dictionary:
+            return replace(
+                chosen, words=dict(chosen.mode.profile(self._service.config).replacements)
+            )
+        return chosen
 
     def used(self, chosen: Chosen | None) -> None:
         """A dictation in this mode is being recorded: a pick was for this one."""
@@ -153,6 +158,35 @@ class ServiceModes:
         self._service._apply_transform_keys()
         return {"ok": True, "name": new}
 
+    def dictionary(self, name: object, entries: object) -> dict[str, Any]:
+        """Replace one explicitly named dictionary without changing other sets."""
+        name = " ".join(str(name or "").split())
+        if not name or len(name) > modes.MAX_NAME_CHARS:
+            raise ValueError("A dictionary name must be 1–40 characters")
+        config = self._service.config
+        if any(k != name and k.casefold() == name.casefold() for k in config.dictionaries):
+            raise ValueError("A dictionary with that name already exists")
+        if name not in config.dictionaries and len(config.dictionaries) >= 50:
+            raise ValueError("Talkies keeps up to 50 named dictionaries")
+        if not isinstance(entries, dict) or len(entries) > 1000:
+            raise ValueError("A dictionary has up to 1,000 entries")
+        clean: dict[str, str] = {}
+        for heard, written in entries.items():
+            if not isinstance(heard, str) or not isinstance(written, str):
+                raise ValueError("Dictionary entries are text")
+            heard, written = heard.strip(), written.strip()
+            if not heard or len(heard) > 200 or len(written) > 500:
+                raise ValueError(
+                    "An entry needs words to find, up to 200 characters, and up to 500 to write"
+                )
+            if any(k.casefold() == heard.casefold() for k in clean):
+                raise ValueError("A dictionary has the same spoken words twice")
+            clean[heard] = written
+        values = {**config.dictionaries, name: clean}
+        save_dictionaries(values)
+        config.dictionaries = values
+        return {"ok": True}
+
     # ---- shortcuts ---------------------------------------------------------------------------
 
     def keys(self, transforms: dict[str, str], *, but: str = "") -> dict[str, str]:
@@ -206,6 +240,7 @@ class ServiceModes:
             "language_note": heard,
             "example": EXAMPLE,
             # Lists of cue words to begin from (cues.py).
+            "dictionaries": dict(config.dictionaries),
             "cue_lists": [{"name": k, "cues": list(v)} for k, v in modes.CUE_LISTS.items()],
             "modes": [self._shown(mode, config) for mode in self.all().values()],
         }
@@ -233,6 +268,8 @@ class ServiceModes:
             "sites": list(mode.sites),
             "key": mode.key,
             "cues": list(mode.cues),
+            "dictionaries": list(mode.dictionaries),
+            "personal_dictionary": mode.personal_dictionary,
             "trouble": modes.trouble(mode.name, config.modes.get(mode.name, {})),
             # What the cleanup makes of the example, before any model has it.
             "after": self._service._cleaned(EXAMPLE, profile, app_name=None),

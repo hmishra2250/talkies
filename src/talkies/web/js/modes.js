@@ -47,6 +47,7 @@ function modesPage() {
     <div class="grp" style="margin-top:16px">
       <div class="fr"><span><b>${esc(label)}</b><span class="s">${esc(detail)}</span></span><select class="pop" data-input="mode-default" aria-label="${esc(label)}">${defaults}</select></div>
     </div>
+    ${modeDictionaryEditor(view)}
     <div class="sh"><h2>Your modes</h2></div>
     <div class="cols-2 mode-cards">${view.modes.map((mode) => modeCard(mode, view)).join("")}</div>
     <details class="more-on"><summary>Which mode is used, and other ways to choose one</summary>
@@ -170,6 +171,7 @@ function modeRows(mode, view) {
     `<div class="fr"><span><b>Websites</b><span class="s">Exact hostnames, separated by commas. Adding one lets Talkies read the browser’s address locally at the start of a dictation. Mac browsers that expose their document address are supported; otherwise the app’s mode applies. Addresses aren’t saved.</span></span><input class="field" data-input="mode-text" data-key="sites" value="${esc(modeTyped(mode, "sites"))}" placeholder="mail.google.com, github.com" aria-label="Websites" autocomplete="off" spellcheck="false"></div>`,
     `<div class="fr"><span><b>Shortcut</b><span class="s">Hold to dictate in this mode; tap to use it next</span></span><span class="keyrow"><input class="field" data-input="mode-text" data-key="key" value="${esc(modeTyped(mode, "key"))}" placeholder="Control+Alt+E" aria-label="Shortcut" autocomplete="off" spellcheck="false"><button type="button" class="btn" data-action="mode-capture">Detect keys…</button></span></div>`,
   ];
+  rows.push(modeDictionaryRows(mode, view));
   if (!mode.built_in) rows.push(...modeOwnRows(mode, view));
   rows.push(
     `<div class="fr"><span><span class="s">${mode.built_in ? "Copy it to change how it cleans, give it a rewrite of its own or a language." : ""}</span></span><span class="acts"><button type="button" class="btn" data-action="mode-copy" data-name="${name}">Copy</button>${mode.built_in ? "" : `<button type="button" class="btn del" data-action="mode-remove" data-name="${name}">Remove</button>`}</span></div>`,
@@ -331,7 +333,7 @@ async function copyMode(name) {
   let copy = `${base} copy`;
   for (let n = 2; taken.has(copy.toLowerCase()); n += 1) copy = `${base} copy ${n}`;
   // How it cleans, not where it applies: an app and a shortcut belong to one mode.
-  const fields = { level: mode.level, instruction: mode.instruction, language: mode.language, writes: mode.writes || null, cues: mode.cues || [], ...mode.own };
+  const fields = { dictionaries: mode.dictionaries || [], personal_dictionary: mode.personal_dictionary !== false, level: mode.level, instruction: mode.instruction, language: mode.language, writes: mode.writes || null, cues: mode.cues || [], ...mode.own };
   if (mode.local_model) fields.local_model = mode.local_model;
   if (mode.speech_source) fields.speech_source = mode.speech_source;
   if (await changeMode({ name: copy, fields, adding: true }, `Made ${copy}`)) nameMode(copy);
@@ -411,4 +413,46 @@ function uncheckedNote(rewrite) {
   if (rewrite.kind === "mode") return unchecked("mode", `data-action="mode-show" data-name="${esc(rewrite.name)}">Change that`);
   const group = rewrite.name ? "Transforms" : "Rewrite by app";
   return unchecked("rewrite", `data-page-link="settings" data-group="${group}">See its instruction in ${esc(pageLabel("settings"))} › ${group}`);
+}
+
+
+function modeDictionaryEditor(view) {
+  const name = S.wordSet || "";
+  const entries = view.dictionaries?.[name] || {};
+  const options = Object.keys(view.dictionaries || {}).map(n => `<option value="${esc(n)}"${n === name ? " selected" : ""}>${esc(n)}</option>`).join("");
+  return `<details class="more-on"${name ? " open" : ""}><summary>Client and project dictionaries</summary>
+    <p class="note">Keep words for each client or project in a named list, then choose lists on a mode. Your personal dictionary stays on the Dictionary page. Later lists override earlier lists and personal spellings for the same spoken words.</p>
+    <div class="fr"><span><b>Dictionary</b></span><select class="pop" data-input="dictionary-choose" aria-label="Edit dictionary"><option value="">New dictionary…</option>${options}</select></div>
+    <div class="fr"><span><b>Name</b></span><input class="field" data-region="dictionary-name" value="${esc(name)}" maxlength="40" aria-label="Dictionary name" autocomplete="off"></div>
+    <div class="fr wide"><span><b>Words</b><span class="s">One per line. Write a word alone to teach its spelling, or “heard = written” to replace a mishearing. Emptying a list clears its words.</span></span><textarea class="field" data-region="dictionary-entries" rows="6" aria-label="Dictionary words" spellcheck="false">${esc(Object.entries(entries).map(([a,b]) => a === b ? a : `${a} = ${b}`).join("\n"))}</textarea></div>
+    <button type="button" class="btn" data-action="dictionary-save">Save dictionary</button><p class="form-state" data-region="dictionary-state" role="status"></p></details>`;
+}
+
+function modeDictionaryRows(mode, view) {
+  const selected = mode.dictionaries || [];
+  const names = [...new Set([...Object.keys(view.dictionaries || {}), ...selected])];
+  return `<div class="fr"><span><b>Personal dictionary</b><span class="s">The spellings on the Dictionary page</span></span><button type="button" class="sw" role="switch" aria-checked="${mode.personal_dictionary !== false}" data-action="mode-personal-dictionary" data-name="${esc(mode.name)}" aria-label="Personal dictionary"><span></span></button></div>
+    <div class="fr wide"><span><b>Client and project dictionaries</b><span class="s">Used only in this mode. Select several to combine them.</span></span><select class="field" multiple data-input="mode-dictionaries" data-name="${esc(mode.name)}" aria-label="Client and project dictionaries">${names.map(n => `<option value="${esc(n)}"${selected.includes(n) ? " selected" : ""}>${esc(n)}${view.dictionaries?.[n] ? "" : " (missing)"}</option>`).join("")}</select></div>`;
+}
+
+async function saveWordSet() {
+  const state = region("dictionary-state");
+  try {
+    const name = region("dictionary-name").value.trim();
+    const entries = {}, seen = new Set();
+    for (const line of region("dictionary-entries").value.split("\n").filter(l => l.trim())) {
+      const at = line.indexOf("=");
+      const heard = (at < 0 ? line : line.slice(0, at)).trim();
+      const written = (at < 0 ? line : line.slice(at + 1)).trim();
+      if (seen.has(heard.toLowerCase())) throw new Error("The same spoken words appear twice");
+      seen.add(heard.toLowerCase());
+      Object.defineProperty(entries, heard, {value: written, enumerable:true});
+    }
+    S.modes = await sendJson("/api/modes", "POST", {dictionary:name, entries});
+    S.wordSet = name;
+    updatePage();
+    showToast("Saved dictionary");
+  } catch (error) {
+    if (state) state.textContent = error.message;
+  }
 }

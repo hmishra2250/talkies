@@ -487,6 +487,14 @@ async function onClick(event) {
     case "mode-app-remove":
       await moveModeApp(target.dataset.field, target.dataset.value, false);
       break;
+    case "dictionary-save":
+      await saveWordSet();
+      break;
+    case "mode-personal-dictionary": {
+      const mode = findMode(target.dataset.name);
+      if (mode) await changeMode({name:mode.name,fields:{personal_dictionary:mode.personal_dictionary === false}});
+      break;
+    }
     case "mode-switches":
       S.modeSwitches = !S.modeSwitches; // the summary opens itself; a redraw keeps it open
       break;
@@ -820,6 +828,15 @@ function onChange(event) {
   if (event.target.dataset.input === "mode-app") {
     const [field, ...name] = event.target.value.split(":");
     moveModeApp(field, name.join(":"), true);
+    return;
+  }
+  if (event.target.dataset.input === "dictionary-choose") {
+    S.wordSet = event.target.value;
+    updatePage();
+    return;
+  }
+  if (event.target.dataset.input === "mode-dictionaries") {
+    changeMode({name:event.target.dataset.name,fields:{dictionaries:[...event.target.selectedOptions].map(o => o.value)}});
     return;
   }
   if (event.target.dataset.input === "mode-field" && S.modeOpen) {

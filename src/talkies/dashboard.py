@@ -1208,6 +1208,15 @@ class _DashboardContext:
     def change_mode(self, payload: dict[str, object]) -> dict[str, object]:
         """Add, change, rename or (no fields) remove a mode; the modes as they then are."""
 
+        if "dictionary" in payload:
+            self.service_call(
+                {
+                    "command": "set_dictionary",
+                    "name": payload.get("dictionary"),
+                    "entries": payload.get("entries"),
+                }
+            )
+            return self.command({"command": "modes"})
         fields = payload.get("fields")
         request: dict[str, object] = {
             "command": "remove_mode" if fields is None else "set_mode",

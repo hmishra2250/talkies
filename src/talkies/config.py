@@ -569,6 +569,8 @@ class Config:
     transcription: TranscriptionConfig = field(default_factory=TranscriptionConfig)
     behavior: BehaviorConfig = field(default_factory=BehaviorConfig)
     replacements: dict[str, str] = field(default_factory=dict)
+    # Named vocabulary sets selected explicitly by a dictation mode.
+    dictionaries: dict[str, dict[str, str]] = field(default_factory=dict)
     # Spoken trigger -> saved text, pasted in its place ("my calendar link" -> a URL).
     snippets: dict[str, str] = field(default_factory=dict)
     # How dictations read per kind of app (messages, email, code, other) or per app by name:
@@ -958,6 +960,11 @@ def load_config(path: Path | None = None) -> Config:
         ),
         behavior=behavior_config,
         replacements={str(k): str(v) for k, v in replacements.items()},
+        dictionaries={
+            str(name): {str(k): str(v) for k, v in entries.items()}
+            for name, entries in _section(raw, "dictionaries").items()
+            if isinstance(entries, dict)
+        },
         snippets={str(k): str(v) for k, v in snippets.items()},
         project_folders={str(k): str(v) for k, v in _section(raw, "project_folders").items()},
         project_words_off={str(k): str(v) for k, v in _section(raw, "project_words_off").items()},
@@ -1180,6 +1187,19 @@ def save_modes(modes: dict[str, dict[str, Any]], path: Path | None = None) -> No
         about_next = original[end - len(comments.group(0)) : end] if comments else ""
         original = original[: own.start()] + about_next + original[end:]
     _atomic_write_toml(path, _with_table(original, "modes", modes, in_order=True))
+
+
+@_one_at_a_time
+def save_dictionaries(values: dict[str, dict[str, str]], path: Path | None = None) -> None:
+    """Save named sets in one table, preserving all other settings."""
+    path = path or config_dir() / "config.toml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    original = path.read_text(encoding="utf-8") if path.exists() else DEFAULT_CONFIG
+    while own := re.search(_header(r"dictionaries[ \t]*\.[^\n\]]+"), plain := _plain(original)):
+        after = re.search(_ANY_SECTION, plain[own.end() :])
+        end = own.end() + after.start() if after else len(original)
+        original = original[: own.start()] + original[end:]
+    _atomic_write_toml(path, _with_table(original, "dictionaries", values))
 
 
 def _header(name: str) -> str:

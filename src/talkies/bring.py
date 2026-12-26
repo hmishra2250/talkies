@@ -41,6 +41,7 @@ PARTS = (
     "transforms",
     "settings",
     "write_up_templates",
+    "dictionaries",
 )
 SETTINGS = (
     "fit_cursor",
@@ -114,7 +115,13 @@ class _Bring:
         self.same = 0
         self.left = base.Left()
         self.added: dict[str, str] = {}  # dictionary entries, saved together
-        self.ones = [*self._words(), *self._snippets(), *self._modes(), *self._rewrites()]
+        self.ones = [
+            *self._words(),
+            *self._snippets(),
+            *self._dictionaries(),
+            *self._modes(),
+            *self._rewrites(),
+        ]
         self.ones += [*self._transforms(), *self._templates(), *self._styles(), *self._settings()]
         del self.ones[MOST:]
 
@@ -155,6 +162,26 @@ class _Bring:
 
             yield _One("snippets", said, text, now, add)
 
+    def _dictionaries(self) -> Iterator[_One]:
+        for name, entries in self._table("dictionaries").items():
+            if not isinstance(entries, dict):
+                self.left.count("dictionary Talkies can’t read", "dictionaries Talkies can’t read")
+                continue
+            now = self._config.dictionaries.get(name)
+            if entries == now:
+                self.same += 1
+                continue
+
+            def add(name: str = name, entries: Any = entries) -> None:
+                self._service.modes.dictionary(name, entries)
+
+            def said(value: Any) -> str:
+                return "\n".join(f"{heard} → {written}" for heard, written in value.items())
+
+            yield _One(
+                "dictionaries", name, said(entries), said(now) if now is not None else None, add
+            )
+
     # ---- modes ----
 
     def _modes(self) -> Iterator[_One]:
@@ -185,10 +212,16 @@ class _Bring:
         table = mode.table()
         built_in = modes.find(name, modes.BUILT_IN) is not None
         own = (*MODE_SWITCHES, *MODE_CHOICES, *MODE_TEXTS, MODE_CUES)
-        keys = MODE_LISTS if built_in else (*MODE_LISTS, *own)
+        keys = (
+            (*MODE_LISTS, "dictionaries", "personal_dictionary")
+            if built_in
+            else (*MODE_LISTS, *own, "dictionaries", "personal_dictionary")
+        )
         # What the file doesn't say is as in a mode that says nothing, not as it is here.
         plain = {"level": "settings", "writes": "", "instruction": "", "language": "", "key": ""}
         plain[MODE_CUES] = ""
+        plain["dictionaries"] = []
+        plain["personal_dictionary"] = True
         fields = {key: table.get(key, [] if key in MODE_LISTS else plain.get(key)) for key in keys}
         others = [
             other
@@ -390,6 +423,10 @@ def _mode_line(mode: Any) -> str:
         parts.append("meeting speech model")
     if mode.local_model:
         parts.append(f"local writing model {mode.local_model}")
+    if lists := table.get("dictionaries"):
+        parts.append("dictionaries: " + ", ".join(lists))
+    if table.get("personal_dictionary") is False:
+        parts.append("without personal dictionary")
     where = [*table.get("apps", []), *table.get("kinds", [])]
     if where:
         parts.append(f"in {', '.join(map(str, where))}")
