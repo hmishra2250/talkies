@@ -19,7 +19,7 @@ from typing import Any, BinaryIO
 
 from . import meetings, systap, wavparts
 from .config import AudioConfig
-from .platform import IS_MACOS, disk_full
+from .platform import IS_MACOS, disk_full, settings_page
 
 LOG = logging.getLogger(__name__)
 
@@ -636,8 +636,8 @@ class AudioRecorder:
                 if self._system_audio_app:
                     # Never every app's sound instead: the user chose one.
                     raise NoCallSound(
-                        "Empty “Record audio from one app” in Settings › Meetings, or use macOS "
-                        "14.2 or later with Talkies’ helper for the call’s sound."
+                        f"Empty “Record audio from one app” in {settings_page()}, Meetings, or use "
+                        "macOS 14.2 or later with Talkies’ helper for the call’s sound."
                         if IS_MACOS
                         else f"Take system_audio_app out of config.toml. {ONE_APP_ON_A_MAC}"
                     )

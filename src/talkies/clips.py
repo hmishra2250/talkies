@@ -169,6 +169,8 @@ def _kept(store: Any, item: int) -> tuple[dict[str, Any], dict[str, Any], Path]:
 def _room(into: Path, needed: int) -> None:
     from .takeout import SPARE, size_label
 
+    if not into.is_dir():
+        raise ClipError(f"There is no folder at {into}")
     free = shutil.disk_usage(into).free
     if free < needed + SPARE:
         raise ClipError(

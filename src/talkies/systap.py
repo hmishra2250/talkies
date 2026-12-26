@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any, BinaryIO
 
 from .config import data_dir, locked_file
-from .platform import IS_MACOS
+from .platform import IS_MACOS, settings_page
 
 LOG = logging.getLogger(__name__)
 
@@ -313,8 +313,8 @@ def start(path: Path, *, app: str = "") -> subprocess.Popen[bytes]:
         if ready.returncode != 0 or ready.stdout.strip() != b"ready":
             # What to do comes first: the menu shows 80 characters.
             raise RuntimeError(
-                f"Open {app}, or change “Record audio from one app” in Settings › Meetings. Only "
-                "that app’s sound is to be recorded, and it isn’t open"
+                f"Open {app}, or change “Record audio from one app” in {settings_page()}, Meetings."
+                " Only that app’s sound is to be recorded, and it isn’t open"
             )
     process = subprocess.Popen(
         [str(path), *(["--app", app] if app else [])],

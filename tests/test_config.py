@@ -2,7 +2,6 @@ import sys
 import threading
 from pathlib import Path
 
-import pytest
 from test_service import service
 
 from talkies import config as settings
@@ -419,9 +418,10 @@ def test_what_the_window_changes_too_is_as_the_window_has_it(tmp_path: Path) -> 
     was = {"both": "Before", "Both": "Before"}
     save_replacements({"Both": "Window", "New": "Window"}, path, was=was)
     assert load_config(path).replacements == {"Both": "Window", "New": "Window"}
-    # A slip in it is said, and the file left as it was: never written over.
-    slip = "[replacements]\nBoth = Window\n"
+    # One with a slip in it is kept beside the new one, which has what could be read of it.
+    slip = '[replacements]\nBoth = Window\n"typed" = "By hand"\n'
     path.write_text(slip)
-    with pytest.raises(ValueError, match="config.toml has a line Talkies can’t read"):
-        save_replacements({"one": "One"}, path, was={})
-    assert path.read_text() == slip
+    save_replacements({"one": "One"}, path, was={})
+    assert load_config(path).replacements == {"one": "One", "typed": "By hand"}
+    (kept,) = tmp_path.glob("config.damaged-*.toml")
+    assert kept.read_text() == slip

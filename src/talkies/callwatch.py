@@ -318,7 +318,7 @@ class CallWatch:
             self.notify(
                 f"The others on the {call.app} call aren’t being recorded",
                 f"“Record audio from one app” is set to {meetings.app_called(only)}. Stop, change "
-                "that in Settings › Meetings, then record again.",
+                f"that in {settings_page()}, under Meetings, then record again.",
                 urgency="critical",
             )
         at = _wav_seconds(active.path) or 0.0

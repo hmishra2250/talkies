@@ -12,6 +12,7 @@ from test_service import _live_meeting, service
 
 from talkies import audio, meetings, pauses, systap
 from talkies.config import AudioConfig, Config, load_config
+from talkies.platform import settings_page
 
 
 @pytest.mark.parametrize("value", [None, 3, "Zoom", "us.zoom.*", "us.zoom.xos --test", "a\nb.c"])
@@ -37,7 +38,7 @@ def test_unavailable_scoped_capture_never_uses_loopback(monkeypatch):
     monkeypatch.setattr(audio, "default_monitor_source", lambda: pytest.fail("broadened capture"))
     recorder = audio.AudioRecorder(AudioConfig(system_audio_app="us.zoom.xos"))
     recorder._system_audio_app = "us.zoom.xos"
-    with pytest.raises(audio.NoCallSound, match="Record audio from one app.* Settings › Meetings"):
+    with pytest.raises(audio.NoCallSound, match="Record audio from one app.*, Meetings"):
         recorder._speaker_side(True)
 
 
@@ -64,10 +65,11 @@ def test_an_app_that_is_not_open_is_named_with_the_setting(monkeypatch):
         "run",
         lambda command, **_: subprocess.CompletedProcess(command, *answers[command[1]], b""),
     )
+    monkeypatch.setattr(systap, "settings_page", lambda: "Settings")  # it is on a Mac alone
     with pytest.raises(RuntimeError) as refused:
         systap.start(Path("helper"), app="us.zoom.xos")
     # What to do fits the menu's 80 characters.
-    way = "Open us.zoom.xos, or change “Record audio from one app” in Settings › Meetings."
+    way = "Open us.zoom.xos, or change “Record audio from one app” in Settings, Meetings."
     assert str(refused.value).startswith(way) and len(way) <= 80
 
 
@@ -106,12 +108,12 @@ def test_a_call_in_another_app_says_so_before_and_as_it_is_recorded(tmp_path, mo
     assert title == "Microsoft Teams call"
     assert offer == (
         "Only your side would be recorded: “Record audio from one app” is set to Zoom. Change "
-        "that in Settings › Meetings first."
+        f"that in {settings_page()}, under Meetings, first."
     )
     assert desk.shown[-1]["detail"] == "Would record only you"
     assert desk.service.handle({"command": "record_meeting"})["ok"]
     (begun,) = [words for title, words in desk.words if title.startswith("The others on the")]
-    assert "set to Zoom" in begun and "Settings › Meetings" in begun
+    assert "set to Zoom" in begun and "under Meetings" in begun
 
 
 def test_a_call_recorded_by_itself_says_so_once(tmp_path, monkeypatch):
@@ -144,7 +146,7 @@ def test_a_silent_call_names_the_setting(tmp_path, monkeypatch):
     (title, words) = said[-1]
     assert title == "No sound from the call"
     assert "“Record audio from one app” is set to Zoom" in words
-    assert "Settings › Meetings" in words and "speaker volume" in words
+    assert "under Meetings" in words and "speaker volume" in words
 
 
 def test_unavailable_app_never_starts_the_recording(monkeypatch):

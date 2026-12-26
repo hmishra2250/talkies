@@ -2962,7 +2962,7 @@ class TalkiesService:
         unheard = call is not None and left_out(call, only)
         how = (
             f"Only your side would be recorded: “Record audio from one app” is set to "
-            f"{app_called(only)}. Change that in Settings › Meetings first."
+            f"{app_called(only)}. Change that in {settings_page()}, under Meetings, first."
             if unheard
             else "Record it from the pill or the menu bar."
         )
@@ -3690,8 +3690,8 @@ class TalkiesService:
                     only = getattr(self.recorder, "_system_audio_app", "")
                     elsewhere = (
                         f"“Record audio from one app” is set to {app_called(only)}. If the call "
-                        "is in another app, stop, change that in Settings › Meetings and record "
-                        "again. "
+                        f"is in another app, stop, change that in {settings_page()}, under "
+                        "Meetings, and record again. "
                         if only
                         else ""
                     )

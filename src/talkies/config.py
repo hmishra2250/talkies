@@ -1415,11 +1415,7 @@ def _with_typed(values: dict[str, Any], was: Was, original: str, name: str) -> d
 
     if was is None or original == DEFAULT_CONFIG:  # as Talkies writes it: nobody's hand
         return values
-    try:
-        typed = tomllib.loads(original).get(name)
-    except tomllib.TOMLDecodeError as exc:
-        said = f"config.toml has a line Talkies can’t read, so nothing is saved: {exc}"
-        raise ValueError(said) from exc
+    typed = tomllib.loads(original).get(name)  # (_to_change: it can be read)
     return _merged(values, was, typed) if isinstance(typed, dict) else values
 
 
