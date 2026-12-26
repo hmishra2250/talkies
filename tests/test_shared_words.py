@@ -356,6 +356,188 @@ def test_a_published_dictionary_stays_that_clients_when_it_is_renamed(tmp_path, 
     assert said["dictionary"] == "Atlas Ltd" and "paused" not in said
 
 
+@pytest.mark.parametrize("restart", [False, True])
+def test_removing_a_dictionary_retires_its_publisher_before_its_name_is_reused(
+    tmp_path, monkeypatch, restart
+):
+    t = service(tmp_path, monkeypatch)
+    change = {"command": "set_dictionary", "name": "Atlas", "adding": True}
+    original = {"plim see": "Plimsy"}
+    assert t.handle({**change, "entries": original})["ok"]
+    client = tmp_path / "atlas.json"
+    assert t.shared_words.command(
+        {"action": "publish", "path": str(client), "dictionary": "Atlas"}
+    )["ok"]
+    state = t.shared_words._connection()
+    generation = t.shared_words.generation
+    assert t.handle({"command": "remove_dictionary", "name": "Atlas", "was": original})["ok"]
+    assert not t.shared_words.path.exists()
+    # Undo is another creation of the list. Neither it nor a new client can reconnect the file.
+    for entries in (original, {"plim see": "SECRET"}):
+        assert t.handle({**change, "entries": entries})["ok"]
+        if restart:
+            t.shared_words = shared_words.SharedWords(t)
+        t.shared_words.poll()
+        assert t.shared_words.command({}) == {"ok": True, "connected": False}
+        assert json.loads(client.read_text())["words"] == original
+        assert t.handle({"command": "remove_dictionary", "name": "Atlas"})["ok"]
+    if not restart:
+        with pytest.raises(ValueError, match="disconnected"):
+            t.shared_words._save(state, generation)
+
+
+@pytest.mark.parametrize("rename", [False, True])
+def test_a_dictionary_is_kept_when_its_publisher_cannot_be_retired(tmp_path, monkeypatch, rename):
+    t = service(tmp_path, monkeypatch)
+    original = {"plim see": "Plimsy"}
+    assert t.handle(
+        {"command": "set_dictionary", "name": "Atlas", "entries": original, "adding": True}
+    )["ok"]
+    client = tmp_path / "atlas.json"
+    t.shared_words.command({"action": "publish", "path": str(client), "dictionary": "Atlas"})
+    unlink = type(client).unlink
+
+    def refuse(path, *args, **kwargs):
+        if path == t.shared_words.path:
+            raise PermissionError("Cannot disconnect publisher")
+        return unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(type(client), "unlink", refuse)
+    request = (
+        {"command": "set_dictionary", "name": "Atlas Ltd", "previous": "Atlas", "entries": original}
+        if rename
+        else {"command": "remove_dictionary", "name": "Atlas"}
+    )
+    response = t.handle(request)
+    assert not response["ok"] and "Cannot disconnect publisher" in response["error"]
+    assert t.config.dictionaries["Atlas"] == original
+    assert load_config().dictionaries["Atlas"] == original
+    assert json.loads(client.read_text())["words"] == original
+
+
+@pytest.mark.parametrize("stage", ["path", "snapshot"])
+@pytest.mark.parametrize("rename", [False, True])
+def test_a_first_publication_cannot_follow_a_reused_dictionary_name(
+    tmp_path, monkeypatch, stage, rename
+):
+    import threading
+
+    t = service(tmp_path, monkeypatch)
+    original = {"plim see": "Plimsy"}
+    add = {"command": "set_dictionary", "name": "Atlas", "adding": True}
+    assert t.handle({**add, "entries": original})["ok"]
+    client = tmp_path / "atlas.json"
+    started, resume = threading.Event(), threading.Event()
+    resolve, write = type(client).resolve, shared_words._write
+
+    def pause():
+        started.set()
+        assert resume.wait(5)
+
+    def resolve_path(path, *args, **kwargs):
+        if stage == "path" and path == client:
+            pause()
+        return resolve(path, *args, **kwargs)
+
+    def write_file(path, value, **kwargs):
+        if stage == "snapshot" and path == client:
+            pause()
+        return write(path, value, **kwargs)
+
+    monkeypatch.setattr(type(client), "resolve", resolve_path)
+    monkeypatch.setattr(shared_words, "_write", write_file)
+    answers = []
+    worker = threading.Thread(
+        target=lambda: answers.append(
+            t.handle(
+                {
+                    "command": "shared_words",
+                    "action": "publish",
+                    "dictionary": "Atlas",
+                    "path": str(client),
+                }
+            )
+        )
+    )
+    worker.start()
+    try:
+        assert started.wait(3)
+        request = (
+            {
+                "command": "set_dictionary",
+                "name": "Atlas Ltd",
+                "previous": "Atlas",
+                "entries": original,
+            }
+            if rename
+            else {"command": "remove_dictionary", "name": "Atlas"}
+        )
+        assert t.handle(request)["ok"]
+        assert t.handle({**add, "entries": {"plim see": "SECRET"}})["ok"]
+    finally:
+        resume.set()
+        worker.join(5)
+    assert not worker.is_alive()
+    assert not answers[0]["ok"] and "disconnected" in answers[0]["error"]
+    assert not t.shared_words.path.exists()
+    if client.exists():
+        assert json.loads(client.read_text())["words"] == original
+    t.shared_words = shared_words.SharedWords(t)
+    t.shared_words.poll()
+    assert t.shared_words.command({}) == {"ok": True, "connected": False}
+
+
+@pytest.mark.parametrize("failure", ["settings", "connection"])
+def test_an_interrupted_rename_cannot_leave_a_publisher_on_a_reusable_name(
+    tmp_path, monkeypatch, failure
+):
+    from talkies import service_modes
+
+    t = service(tmp_path, monkeypatch)
+    original = {"plim see": "Plimsy"}
+    assert t.handle({"command": "set_dictionary", "name": "Atlas", "entries": original})["ok"]
+    client = tmp_path / "atlas.json"
+    t.shared_words.command({"action": "publish", "path": str(client), "dictionary": "Atlas"})
+    write = shared_words._write
+
+    def refuse_settings(*_args, **_kwargs):
+        raise OSError("Settings write failed")
+
+    def refuse_connection(path, value, **kwargs):
+        if path == t.shared_words.path:
+            raise OSError("Connection write failed")
+        return write(path, value, **kwargs)
+
+    with monkeypatch.context() as patch:
+        if failure == "settings":
+            patch.setattr(service_modes, "save_dictionaries", refuse_settings)
+        else:
+            patch.setattr(shared_words, "_write", refuse_connection)
+        response = t.handle(
+            {
+                "command": "set_dictionary",
+                "name": "Atlas Ltd",
+                "previous": "Atlas",
+                "entries": original,
+            }
+        )
+        assert not response["ok"]
+    assert not t.shared_words.path.exists()
+    reused = "Atlas Ltd" if failure == "settings" else "Atlas"
+    assert t.handle(
+        {
+            "command": "set_dictionary",
+            "name": reused,
+            "entries": {"plim see": "SECRET"},
+            "adding": True,
+        }
+    )["ok"]
+    t.shared_words = shared_words.SharedWords(t)
+    t.shared_words.poll()
+    assert t.shared_words.command({}) == {"ok": True, "connected": False}
+    assert json.loads(client.read_text())["words"] == original
+
+
 def test_chosen_words_are_published_alone_and_all_of_them_is_said(tmp_path, monkeypatch):
     t, path = publisher(tmp_path, monkeypatch)
     t.shared_words.command({"action": "disconnect"})

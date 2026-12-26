@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import errno
 import hashlib
 import json
@@ -10,6 +11,7 @@ import os
 import re
 import stat
 import threading
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -131,19 +133,25 @@ class SharedWords:
                 # For status to say, not for a log. Last known words remain available offline.
                 self.error = published.problem(exc) if isinstance(exc, OSError) else str(exc)
 
-    def renamed(self, old: str, name: str) -> None:
-        """The dictionary ``old`` is called ``name`` now: the one published stays that client's,
-        also when another list gets the old name. An update under way ends first or is done again
-        by the next poll, so this never waits for the shared file."""
+    @contextlib.contextmanager
+    def dictionary_change(self, old: str, name: str) -> Iterator[None]:
+        """Keep the publisher tied to this dictionary while its local settings change.
+        Removal retires it permanently. A failed or interrupted rename leaves it disconnected.
+        Shared-volume I/O never holds this lock."""
 
         with self.local:
-            try:
+            state = {}
+            if old != name:
                 state = self._connection()
+                # Also cancel a first publication that has no saved connection yet.
+                self.generation += 1
                 if state.get("dictionary") == old:
-                    self.generation += 1
-                    _write(self.path, {**state, "dictionary": name})
-            except (OSError, ValueError) as exc:
-                self.error = published.problem(exc) if isinstance(exc, OSError) else str(exc)
+                    self.path.unlink()
+                else:
+                    state = {}
+            yield
+            if state and name:
+                _write(self.path, {**state, "dictionary": name})
 
     def _check(self, generation: int) -> None:
         if self.generation != generation:
@@ -162,16 +170,19 @@ class SharedWords:
             raise ValueError("Shared file changed elsewhere; publishing paused")
         if outbound.never():
             return f"Paused: {outbound.switch()}"
-        name = state.get("dictionary", "")
-        if name and name not in self.service.config.dictionaries:
-            return f"Paused: there is no dictionary called {name} any more"
+        with self.local:
+            self._check(generation)
+            name = state.get("dictionary", "")
+            if name and name not in self.service.config.dictionaries:
+                return f"Paused: there is no dictionary called {name} any more"
+            current = {kind: dict(entries) for kind, entries in self._current(name).items()}
         changed = []
-        for kind, current in self._current(name).items():
+        for kind, entries in current.items():
             # Publish only keys the owner originally chose. Deletions do not propagate.
             for key in state["keys"][kind]:
-                if key in current and payload[kind].get(key) != current[key]:
-                    payload[kind][key] = current[key]
-                    changed.append(f"{key} {current[key]}")
+                if key in entries and payload[kind].get(key) != entries[key]:
+                    payload[kind][key] = entries[key]
+                    changed.append(f"{key} {entries[key]}")
         _entries(payload)
         if not changed:
             if revision != state["revision"]:
@@ -205,17 +216,26 @@ class SharedWords:
         words = config.dictionaries.get(name, {}) if name else config.replacements
         return {"words": words, "snippets": config.snippets}
 
-    def _publish(self, path: Path, request: dict[str, Any]) -> tuple[dict[str, Any], str]:
+    def _publish(
+        self, path: Path, request: dict[str, Any], generation: int
+    ) -> tuple[dict[str, Any], str]:
         """A new file with the words chosen: what to remember of it, and what is in it."""
 
-        asked = " ".join(str(request.get("dictionary") or "").split())
-        named = {name.casefold(): name for name in self.service.config.dictionaries}
-        if asked and asked.casefold() not in named:
-            there = f"There are: {', '.join(named.values())}" if named else "There are none yet"
-            raise ValueError(f"There is no client dictionary called {asked}. {there}")
-        name = named[asked.casefold()] if asked else ""
+        with self.local:
+            self._check(generation)
+            asked = " ".join(str(request.get("dictionary") or "").split())
+            named = {name.casefold(): name for name in self.service.config.dictionaries}
+            if asked and asked.casefold() not in named:
+                there = f"There are: {', '.join(named.values())}" if named else "There are none yet"
+                raise ValueError(f"There is no client dictionary called {asked}. {there}")
+            name = named[asked.casefold()] if asked else ""
+            words = dict(self._current(name)["words"])
+            snippets = (
+                dict(self.service.config.snippets)
+                if request.get("include_snippets") is True
+                else {}
+            )
         source = f"the dictionary {name}" if name else "your personal dictionary"
-        words = dict(self._current(name)["words"])
         chosen = request.get("words")
         if chosen is not None:
             if not isinstance(chosen, list) or any(not isinstance(k, str) for k in chosen):
@@ -224,7 +244,6 @@ class SharedWords:
             if missing := [k for k in chosen if k.casefold() not in keys]:
                 raise ValueError(f"Not in {source}: {', '.join(missing)}")
             words = {keys[k.casefold()]: words[keys[k.casefold()]] for k in chosen}
-        snippets = self.service.config.snippets if request.get("include_snippets") is True else {}
         payload = {"format": FORMAT, "words": words, "snippets": dict(snippets)}
         _entries(payload)
         entries = [f"{k} {v}" for kind in ("words", "snippets") for k, v in payload[kind].items()]
@@ -285,7 +304,7 @@ class SharedWords:
                 ):
                     raise ValueError("Choose a file in an existing folder")
                 if action == "publish":
-                    state, said = self._publish(path, request)
+                    state, said = self._publish(path, request, generation)
                 else:
                     payload, _ = _read(path)
                     _entries(payload)

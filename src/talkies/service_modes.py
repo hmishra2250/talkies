@@ -197,15 +197,14 @@ class ServiceModes:
         tables = config.modes
         if entries is None or name != old:
             tables = _with_dictionary(tables, old, name if entries is not None else "")
-        save_dictionaries(
-            values,
-            was=config.dictionaries,
-            modes=tables if tables != config.modes else None,
-            modes_were=config.modes,
-        )
-        config.dictionaries, config.modes = values, tables
-        if entries is not None and name != old and old not in values:
-            self._service.shared_words.renamed(old, name)
+        with self._service.shared_words.dictionary_change(old, name if entries is not None else ""):
+            save_dictionaries(
+                values,
+                was=config.dictionaries,
+                modes=tables if tables != config.modes else None,
+                modes_were=config.modes,
+            )
+            config.dictionaries, config.modes = values, tables
         return {"ok": True}
 
     # ---- shortcuts ---------------------------------------------------------------------------

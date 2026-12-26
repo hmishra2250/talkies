@@ -38,6 +38,10 @@ anything** is on, and `publish` is refused then. What it writes is listed under
 atomic revision check across devices. Keep one writer and use a folder with version history
 in case another writer changes the file at the same instant.
 
+Renaming a client dictionary keeps publishing that dictionary. Removing it disconnects its
+publisher and leaves the shared file as it was. Recreating the dictionary, including Undo, does
+not reconnect it. Publish again explicitly to share its words.
+
 ## Follow the list
 
 On another computer, after your file service has copied the file there, run
