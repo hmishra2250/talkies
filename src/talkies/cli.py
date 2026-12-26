@@ -27,6 +27,7 @@ from . import (
     one_service,
     outbound,
     own_words,
+    published,
     recording_inbox,
     shared_words,
     support,
@@ -440,6 +441,9 @@ def doctor(report: Path | None = None) -> int:
     """What Talkies runs on, what it needs and what went wrong: on the screen, and in ``report``
     too, a file for whoever helps (support.py says what is never in it)."""
 
+    if report is not None and not report.parent.is_dir():  # said now, not after all the checks
+        print(f"talkies: There is no folder at {report.parent}", file=sys.stderr)
+        return 1
     said = io.StringIO()
     code = 1
     try:
@@ -464,7 +468,7 @@ def doctor(report: Path | None = None) -> int:
         print(f"talkies: {report} is there already; choose another name", file=sys.stderr)
         return 2
     except OSError as exc:
-        print(f"talkies: {in_words(exc)}", file=sys.stderr)
+        print(f"talkies: {published.problem(exc)}", file=sys.stderr)
         return 1
     print(f"\nWritten to {report}. Read it before you send it to anybody.", file=sys.stderr)
     return code
@@ -699,7 +703,10 @@ def _transcribe_files(args: argparse.Namespace) -> int:
                     output = render(segments, fmt)
                     seconds = segments[-1][1] if segments else 0.0
         except Exception as exc:  # a file ffmpeg can't read, a model that can't load
-            print(f"talkies: {path}: {exc}", file=sys.stderr)
+            # ffmpeg's errors name the file as the system's do, but aren't all an OSError.
+            named = getattr(exc, "filename", None)
+            why = published.problem(exc) if named else f"{path}: {exc}"
+            print(f"talkies: {why}", file=sys.stderr)
             failed += 1
             continue
         took = time.perf_counter() - started
@@ -1963,7 +1970,8 @@ def _run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 options,
             )
         except (OSError, ValueError, RuntimeError) as exc:
-            print(f"talkies: benchmark failed: {exc}", file=sys.stderr)
+            why = published.problem(exc) if isinstance(exc, OSError) else exc
+            print(f"talkies: benchmark failed: {why}", file=sys.stderr)
             return 1
         if args.output:
             write_report(report, args.output)

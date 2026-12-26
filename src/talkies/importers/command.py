@@ -13,6 +13,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from .. import published
 from . import dictionary_file, move
 from .base import ImportProblem
 
@@ -97,7 +98,8 @@ def run(
             request["folder"] = str(folder)
         return _applied(_ask(request, ask, load_config, open_store), args)
     except (ImportProblem, OSError) as exc:
-        print(f"talkies: {exc}", file=sys.stderr)
+        why = published.problem(exc) if isinstance(exc, OSError) else exc
+        print(f"talkies: {why}", file=sys.stderr)
         return 1
 
 
