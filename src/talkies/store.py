@@ -2908,15 +2908,16 @@ def write_note(
     return notefile.create(
         directory,
         f"{stamp}-{mode}",
-        f"# {title}\n\n"
+        f"# {notefile.as_words(title)}\n\n"
         f"- {'Recorded' if recorded else 'Added'}: "
         f"{started_at.astimezone().isoformat(timespec='seconds')}\n"
-        + (f"- File: {file}\n" if file else "")
-        + f"{invited_line}{audio_line}"
+        + (f"- File: {notefile.as_words(file)}\n" if file else "")
+        + f"{notefile.as_words(invited_line)}{audio_line}"
         f"{model_line}\n"
         # Typed notes are escaped like the transcript: a "## " line in them is not a section.
         + (f"## My notes\n\n{notefile.transcript_body(notes.strip())}\n\n" if notes.strip() else "")
-        + f"{notefile.TRANSCRIPT_MARKER}{notefile.transcript_body(text)}\n",
+        + f"{notefile.TRANSCRIPT_MARKER}"
+        f"{notefile.transcript_body(notefile.as_words(text))}\n",
     )
 
 

@@ -8,17 +8,19 @@ note survive all of them.
 from __future__ import annotations
 
 import json
+import re
 import threading
 import time
 from datetime import datetime
 from pathlib import Path
 
+import pytest
 from test_service import _live_meeting, service
 
 from talkies import destinations, notefile
 from talkies.dashboard import _DashboardContext
 from talkies.live import format_segments
-from talkies.store import write_note
+from talkies.store import replace_note_transcript, write_note
 
 FOLLOW_UP = "## Follow-up\n\n- Call the vendor back on Friday\n"
 
@@ -365,3 +367,55 @@ def test_a_write_up_from_before_tracking_is_marked_after_a_new_transcription(
     instance.store.update_text(meeting, "Something else was said.", by_user=False)
     instance.handle({"command": "retry_transcript", "transcript_id": meeting})
     assert _DashboardContext.from_target(instance).get(meeting)["summary_stale"] is True
+
+
+SEEN = "![](https://example.com/seen.png)"
+
+
+def test_an_invitation_puts_no_picture_or_link_in_the_note(tmp_path, monkeypatch) -> None:
+    """The editor would fetch it as the note is opened, and so tell the sender when that was."""
+
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    invited = [
+        {"name": f"Mallory {SEEN}"},
+        {"name": "<img src=https://example.com/seen.png>"},
+        {"name": "Ines <ines@example.com>"},
+    ]
+    title = f"[Team] Budget {SEEN} [Join](https://example.com/in) \\](https://example.com/in)"
+    calendar = {"title": title, "attendees": invited}
+    said = f"[00:00] Mallory {SEEN}: a < b"
+    path = write_note("meeting", said, None, datetime.now(), notes="Mine", calendar=calendar)
+    replace_note_transcript(path, f"{said}, and c")
+    top, _, transcript = path.read_text().partition("## Transcript")
+    assert top.startswith(
+        r"# [Team] Budget !\[\](https://example.com/seen.png) [Join\](https://example.com/in) \]("
+    )
+    assert r"- Invited: Mallory !\[\](https" in top and r", \<img src=" in top
+    assert transcript.endswith(
+        "[00:00] Mallory !\\[\\](https://example.com/seen.png): a < b, and c\n"
+    )
+    assert not re.search(r"(?<!\\)\]\(|!\[|(?<!\\)<img", path.read_text())
+
+
+@pytest.mark.parametrize(
+    ("written", "kept"),
+    [
+        (f"- Ship it{SEEN} now", "- Ship it now"),
+        ('![the plan](https://example.com/a.png?d=said "x")', "the plan"),
+        ("![a [b] c](https://example.com/a.png)", "[a [b] c](https://example.com/a.png)"),
+        ("!![](x)[plan](https://example.com/a.png)", "[plan](https://example.com/a.png)"),
+        (
+            "![plan][1]\n\n[1]: https://example.com/a.png",
+            "[plan][1]\n\n[1]: https://example.com/a.png",
+        ),
+        ('<img src="https://example.com/a.png">', '\\<img src="https://example.com/a.png">'),
+        (
+            "<p style='background:url(//example.com/a)'>",
+            "\\<p style='background:url(//example.com/a)'>",
+        ),
+        ("[the plan](https://example.com/plan)", "[the plan](https://example.com/plan)"),
+        ("a <br> b, 1 < 2, `x[0]!`", "a <br> b, 1 < 2, `x[0]!`"),
+    ],
+)
+def test_a_write_up_has_links_but_no_pictures(written: str, kept: str) -> None:
+    assert notefile.with_summary("# Call\n", written) == f"# Call\n\n## Summary\n\n{kept}\n\n"
