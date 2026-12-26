@@ -119,18 +119,41 @@ def test_json_gains_one_entry_and_nothing_else_moves(
     assert str(backup) in said
 
 
-@pytest.mark.parametrize("before", [before for before, _after in JSON_FILES if before.strip("{}")])
-def test_json_installed_then_removed_holds_what_it_did(nowhere_real: Path, before: str) -> None:
-    path = write(nowhere_real / ".cursor" / "mcp.json", before)
+@pytest.mark.parametrize(
+    "before",
+    [
+        *(before for before, _after in JSON_FILES if before),
+        "{}\n",
+        '{"a": 1}',
+        '{\r\n\t"a": [1, 2],\r\n\t"b": {}\r\n}\r\n\r\n',
+    ],
+)
+def test_json_installed_then_removed_is_what_it_was(nowhere_real: Path, before: str) -> None:
+    path = nowhere_real / ".cursor" / "mcp.json"
+    path.parent.mkdir()
+    path.write_bytes(before.encode())
     install("cursor")
     remove("cursor")
-    left = json.loads(path.read_text())
-    expected = json.loads(before)
-    if "mcpServers" not in expected:
-        assert left.pop("mcpServers") == {}
-    assert left == expected
-    if "mcpServers" in expected:
-        assert path.read_text() == before
+    assert path.read_bytes().decode() == before
+
+
+def test_an_earlier_list_of_servers_isnt_brought_back(nowhere_real: Path) -> None:
+    """The last of two is the one that is read: without it the other would be."""
+
+    twice = '{"mcpServers": {"old": {"command": "o"}}, "mcpServers": {"talkies": {"command": "t"}}}'
+    path = write(nowhere_real / ".cursor" / "mcp.json", twice)
+    remove("cursor")
+    assert json.loads(path.read_text()) == {"mcpServers": {}}
+
+
+def test_the_same_file_is_copied_once(nowhere_real: Path) -> None:
+    path = write(nowhere_real / ".cursor" / "mcp.json", '{"a": 1}')
+    for _press in range(3):
+        install("cursor")
+        connected = path.read_text()
+        said = remove("cursor")
+    assert {copy.read_text() for copy in backups(path)} == {'{"a": 1}', connected}
+    assert len(backups(path)) == 2 and str(backups(path)[-1]) in said
 
 
 def test_installing_twice_changes_nothing_the_second_time(nowhere_real: Path) -> None:

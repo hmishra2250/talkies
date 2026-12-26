@@ -245,18 +245,30 @@ def _add_json(text: str, command: list[str]) -> str:
 
 
 def _remove_json(text: str) -> str:
-    servers = _find(_members(text, _skip(text, 0))[0], "mcpServers")
+    top = _skip(text, 0)
+    outer = _members(text, top)[0]
+    servers = _find(outer, "mcpServers")
     if servers is None:
         return text
-    members, _end = _members(text, servers[2])
+    members = _members(text, servers[2])[0]
     index = next((i for i, member in enumerate(members) if member[0] == NAME), None)
     if index is None:
         return text
+    if len(members) == 1 and [member[0] for member in outer].count("mcpServers") == 1:
+        # Talkies alone: the list goes too, which is there for it.
+        return _without(text, top, outer.index(servers))
+    return _without(text, servers[2], index)
+
+
+def _without(text: str, start: int, index: int) -> str:
+    """``text`` without one member of the object at ``start``, by its place in it."""
+
+    members, end = _members(text, start)
     if index + 1 < len(members):  # with the comma after it
         return text[: members[index][1]] + text[members[index + 1][1] :]
     if index:  # the last one: with the comma before it
         return text[: members[index - 1][3]] + text[members[index][3] :]
-    return text[: servers[2]] + "{}" + text[servers[3] :]
+    return text[: start + 1] + text[end:]
 
 
 # Codex's TOML file ----------------------------------------------------------------------------
@@ -424,6 +436,13 @@ def _write(path: Path, before: str, after: str) -> Path | None:
 
 
 def _back_up(path: Path) -> Path:
+    """A dated copy beside it, or the one there is already of the file as it is now."""
+
+    now = path.read_bytes()
+    for copy in sorted(path.parent.glob(f"{path.name}.before-talkies-*"), reverse=True):
+        with contextlib.suppress(OSError):
+            if copy.read_bytes() == now:
+                return copy
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     backup = path.with_name(f"{path.name}.before-talkies-{stamp}")
     number = 1
