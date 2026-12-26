@@ -76,7 +76,7 @@ function shareMarks(block) {
   const seen = new Set();
   return block.parts
     .filter((part) => (part.out || part.own || part.marks.length) && !seen.has(part.id) && seen.add(part.id))
-    .map((part) => part.own && !part.out ? `<p>In your words <button type="button" class="link" data-share="as-it-was" data-id="${esc(part.id)}" data-focus="was-${esc(part.id)}">As it was</button></p>` : `<p>${part.out ? "Left out" : part.marks.map(esc).join("<br>")} <button type="button" class="link" data-share="line" data-id="${esc(part.id)}" data-focus="mark-${esc(part.id)}">${part.out ? "Put back" : "Leave out"}</button></p>`)
+    .map((part) => part.own && !part.out ? `<p>In your words <button type="button" class="link" data-share="as-it-was" data-id="${esc(part.id)}" data-focus="was-${esc(part.id)}">As it was</button></p>` : `<p>${part.out ? "Left out" : part.marks.map(esc).join("<br>")} <button type="button" class="link" data-share="line" data-id="${esc(part.id)}" data-focus="mark-${esc(part.id)}" aria-label="${part.out ? "Put back" : "Leave out"}: ${esc(plainText(part.html).slice(0, 80))}">${part.out ? "Put back" : "Leave out"}</button></p>`)
     .join("");
 }
 
