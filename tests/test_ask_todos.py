@@ -163,3 +163,17 @@ def test_without_a_to_do_of_theirs_what_was_said_is_searched(tmp_path: Path, mon
     question = "What did I promise Northwind?"
     found = instance.handle({"command": "ask_meetings", "question": question})
     assert found["answer"] == "The draft [L1]." and "todos" not in found
+
+
+def test_a_to_do_from_notes_out_of_date_says_so(tmp_path: Path, monkeypatch) -> None:
+    instance = _asking(tmp_path, monkeypatch, FakeProvider())
+    old = _meeting(instance, "I will send the audit.")
+    new = _meeting(instance, "I will call the bank.")
+    for meeting, summary, more in (
+        (old, todos("- [ ] You: send the audit"), {"summary_basis": "an older text"}),
+        (new, todos("- [ ] You: call the bank"), {}),
+    ):
+        instance.store.update_metadata(meeting, {"summary": summary, **more})
+    said = instance.ask_meetings("What do I have to do?")["answer"].splitlines()
+    marked = {line.split(" (")[0]: "notes out of date)" in line for line in said if "- " in line}
+    assert marked == {"- Send the audit": True, "- Call the bank": False}
