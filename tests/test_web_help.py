@@ -3,10 +3,17 @@ the one button that mends it, and is found in the words of somebody who doesn't 
 
 from __future__ import annotations
 
+import re
+import shlex
 from pathlib import Path
 
 import pytest
 from test_web_app import NODE, run_page
+
+from talkies import cli
+
+DOCS = Path(__file__).parents[1] / "docs"
+GUIDE = "https://github.com/hmishra2250/talkies/blob/main/docs/"
 
 pytestmark = pytest.mark.skipif(NODE is None, reason="node runs the window's script")
 
@@ -172,3 +179,52 @@ return out;
         "shut": False,
         "back": "history",
     }
+
+
+TEN = {
+    "captions",
+    "clip",
+    "collection",
+    "crm",
+    "draft",
+    "format",
+    "inbox",
+    "reply",
+    "shared-words",
+    "visual",
+}
+
+
+def test_help_leads_to_what_has_a_command_and_no_page_of_its_own(tmp_path: Path) -> None:
+    """Nothing in the window led to these ten, nor to the guide: the README alone had them."""
+
+    result = run_page(
+        tmp_path,
+        READY
+        + """
+await look();
+const more = () => region("help-more").innerHTML;
+const ids = [...more().matchAll(/data-id="(more-[a-z-]+)"/g)].map((one) => one[1]);
+const out = { ids, shut: more(), open: {} };
+for (const id of ids) {
+  openQuestion(id);
+  const html = more();
+  out.open[id] = {
+    command: html.match(/data-text="([^"]*)"/)?.[1].replaceAll("&quot;", '"').replaceAll("&#39;", "'"),
+    page: html.match(/class="qa-a"[\\s\\S]*?href="([^"]*)"/)?.[1],
+  };
+}
+return out;
+""",
+    )
+    assert {name.removeprefix("more-") for name in result["ids"]} == TEN
+    parser = cli.build_parser()
+    for name, shown in result["open"].items():
+        words = shlex.split(shown["command"].split(" | ")[0])
+        assert words[:2] == ["talkies", name.removeprefix("more-")]
+        parser.parse_args(words[1:])  # it can be typed as it stands
+        assert shown["page"].startswith(GUIDE)
+        assert (DOCS / shown["page"].removeprefix(GUIDE)).is_file()
+    links = re.findall(r'<a [^>]*href="([^"]*)" target="_blank" rel="noopener', result["shut"])
+    assert links == [f"{GUIDE}guide.md", f"{GUIDE}workflows.md"]
+    assert 'data-setting="talkies_command"' in result["shut"]

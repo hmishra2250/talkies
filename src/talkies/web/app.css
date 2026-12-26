@@ -2656,6 +2656,7 @@ html[data-skin] .nsh .seg button.cant { font-weight: 400; color: var(--ink3); }
 /* ---------- Help (help.js) ---------- */
 
 .help-top { margin-bottom: 28px; }
+[data-region="help-more"] > .sh:first-child { margin-top: 28px; }
 .checks { margin: 0 0 28px; padding: 0; list-style: none; }
 .help-top .acts { margin-top: 18px; }
 .hc > span:first-child > b { display: grid; grid-template-columns: 20px minmax(0, 1fr); align-items: center; column-gap: 10px; }
@@ -2676,6 +2677,9 @@ html[data-skin] .nsh .seg button.cant { font-weight: 400; color: var(--ink3); }
 .qa-a { padding: 4px 16px 16px; max-width: 68ch; }
 .qa-a p { margin: 0 0 10px; line-height: 1.55; color: var(--ink2); }
 .qa-a .acts { margin-top: 12px; }
+.qa-a > :last-child { margin-bottom: 0; }
+.qa-a .to-run { flex-wrap: nowrap; }
+.qa-a .to-run .btn { flex: none; }
 @media (prefers-reduced-motion: reduce) { .qa-q svg { transition: none; } }
 
 /* What few people need to know, under what everybody does. */
