@@ -17,7 +17,7 @@ until you put it in place: **Settings → Connections → Terminal command**.
 3. Dictate “Open the atlas kit issue”. Check the spelling in History and try a different
    mode. These lists control vocabulary. They do not partition History or grant access.
 4. In a test call, verify the live transcript has both voices. With a retained recording,
-   find its ID in `talkies history` and export the part you need. For example,
+   find its ID with `talkies history --mode meeting` and export the part you need. For example,
    `talkies clip 42 ~/Desktop/decision --start 90 --end 135` creates a new folder.
    Listen to the cut and check its accompanying text before sharing.
 

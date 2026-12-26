@@ -68,7 +68,7 @@ from .macos_bundle import default_app_path, running_bundle
 from .mcp_install import CLIENTS as MCP_CLIENTS
 from .overlay import clock_text
 from .platform import IS_MACOS, in_words, python_command
-from .store import TranscriptStore
+from .store import TranscriptStore, is_private, meeting_title
 from .text import for_terminal
 from .writeup import DEFAULT_TEMPLATE
 
@@ -1337,13 +1337,21 @@ def build_parser() -> argparse.ArgumentParser:
     formatter.add_argument(
         "--follow", action="store_true", help="watch new final dictations as JSON lines"
     )
-    history = subparsers.add_parser("history", help="show recent local transcripts")
-    history.add_argument("--limit", type=int, default=10)
+    history = subparsers.add_parser(
+        "history",
+        help="list recent dictations, voice notes and meetings, with their numbers",
+        description="The newest first, each with the number that clip, chat, speakers and the "
+        "other commands ask for. To find a meeting among the dictations: "
+        "talkies history --mode meeting",
+    )
+    history.add_argument("--limit", type=int, default=10, help="how many (10, at most 100)")
     history.add_argument("--search", metavar="TEXT", help="only those containing TEXT")
     history.add_argument(
         "--folder", metavar="NAME", help="only those in this folder (none: in no folder)"
     )
-    history.add_argument("--mode", choices=["dictation", "note", "meeting"])
+    history.add_argument(
+        "--mode", choices=["dictation", "note", "meeting"], help="only this kind of recording"
+    )
     folders = subparsers.add_parser(
         "folders", help="list, make, rename or delete folders, and file items in them"
     )
@@ -2305,6 +2313,9 @@ def _speakers(args: argparse.Namespace) -> int:
     return 0
 
 
+UNTITLED = {"Meeting", "Voice note"}  # what one without a title is called: the row says so already
+
+
 def _history(args: argparse.Namespace) -> int:
     store = TranscriptStore()
     folder: int | str | None = None
@@ -2330,9 +2341,16 @@ def _history(args: argparse.Namespace) -> int:
         else []
     )
     for item in rows:
-        preview = str(item["text"]).replace("\n", " ")[:100]
-        where = f"  [{item['folder_name']}]" if item.get("folder_name") else ""
-        _say(f"{item['id']:>4}  {item['created_at']}  {item['mode']:<9}  {preview}{where}")
+        said = " ".join(str(item["text"]).split())
+        title = meeting_title(item) if item["mode"] in ("meeting", "note") else ""
+        if title and title not in UNTITLED:
+            said = f"{title[:60]}: {said}"
+        where = "  (private)" if is_private(item) else ""
+        where += f"  [{item['folder_name']}]" if item.get("folder_name") else ""
+        _say(f"{item['id']:>4}  {item['created_at']}  {item['mode']:<9}  {said[:100]}{where}")
+    if not rows:
+        looked_for = f"Nothing found for {args.search!r}." if looked is not None else "Nothing yet."
+        _say(looked_for, file=sys.stderr)
     return 0
 
 

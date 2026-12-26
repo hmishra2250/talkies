@@ -234,3 +234,33 @@ def test_a_formatter_is_given_a_dictation_as_it_is(capsys) -> None:
     made = save("a\x1b[0m b")
     assert cli.main(["format", str(made)]) == 0
     assert capsys.readouterr().out == "a\x1b[0m b\n"
+
+
+# --- history --------------------------------------------------------------------------------------
+
+
+def test_history_shows_titles_and_what_is_private(capsys) -> None:
+    called = save("Shall we start?", mode="meeting", title="Pilot review with Priya")
+    kept = save("My price is ten.", mode="note", title="Prices", private=True)
+    plain = save("Hello there.", mode="meeting")
+    spoken = save("Just a dictation.")
+    assert cli.main(["history"]) == 0
+    rows = {int(row.split()[0]): row for row in capsys.readouterr().out.splitlines()}
+    assert rows[called].endswith("Pilot review with Priya: Shall we start?")
+    assert rows[kept].endswith("Prices: My price is ten.  (private)")
+    assert rows[plain].endswith("meeting    Hello there.")
+    assert rows[spoken].endswith("dictation  Just a dictation.")
+
+
+def test_history_says_so_when_nothing_matches(capsys) -> None:
+    assert cli.main(["history"]) == 0
+    assert capsys.readouterr() == ("", "Nothing yet.\n")
+    save("hello")
+    assert cli.main(["history", "--search", "zzz"]) == 0
+    assert capsys.readouterr() == ("", "Nothing found for 'zzz'.\n")
+
+
+def test_the_help_of_history_says_how_to_find_a_meeting(capsys) -> None:
+    with pytest.raises(SystemExit):
+        cli.main(["history", "--help"])
+    assert "talkies history --mode meeting" in " ".join(capsys.readouterr().out.split())
