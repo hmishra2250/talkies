@@ -34,5 +34,6 @@ line, for example `{"id": 124, "text": "Finished text."}`. Newlines inside dicta
 are JSON-escaped. It does not replay records that existed when the watcher started. New
 records that finish later are included once they become eligible, and each id emits once
 per watcher session. Edits to an already emitted dictation do not emit again. The same
-privacy, source and completion checks apply on every poll. Stop with Ctrl-C; closing the
+privacy, source and completion checks apply on every poll. While History is busy, new ones wait
+for the next poll. Stop with Ctrl-C; closing the
 receiving pipe also ends the watcher cleanly. No recording daemon is started.

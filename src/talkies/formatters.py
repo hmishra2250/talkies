@@ -85,8 +85,16 @@ class Following:
 
 
 def follow(store: TranscriptStore) -> None:
-    session = Following(store)
+    session = None
     while True:
-        for record in session.poll():
+        try:
+            session = session or Following(store)
+            found = session.poll()
+        except sqlite3.OperationalError as exc:
+            # Talkies compacting a long History, or a backup: they are all there the next time.
+            if exc.sqlite_errorcode & 0xFF not in {sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED}:
+                raise
+            found = []
+        for record in found:
             print(json.dumps(record, ensure_ascii=False), flush=True)
         time.sleep(0.5)

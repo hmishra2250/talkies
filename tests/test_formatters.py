@@ -1,4 +1,5 @@
 import json
+import sqlite3
 
 import pytest
 
@@ -168,3 +169,30 @@ def test_follow_advances_past_completed_rows_and_drops_deleted_retries(store):
     store.update_text(last, "Revised in History")
     assert session.poll() == []
     assert not session.pending
+
+
+def test_follow_goes_on_when_history_is_locked_for_a_while(store, monkeypatch, capsys):
+    connect = sqlite3.connect
+    monkeypatch.setattr(
+        formatters.sqlite3, "connect", lambda *a, **k: connect(*a, **{**k, "timeout": 0.01})
+    )
+    writer = connect(store.database, isolation_level=None)
+    ticks = 0
+
+    def sleep(_seconds):
+        nonlocal ticks
+        ticks += 1
+        if ticks == 1:  # following has begun
+            save(store, text="Said while it was locked")
+            writer.execute("BEGIN EXCLUSIVE")
+        elif ticks == 3:
+            assert capsys.readouterr().out == ""
+            writer.execute("COMMIT")
+        elif ticks == 4:
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(formatters.time, "sleep", sleep)
+    with pytest.raises(KeyboardInterrupt):
+        formatters.follow(store)
+    writer.close()
+    assert json.loads(capsys.readouterr().out)["text"] == "Said while it was locked"
