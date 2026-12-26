@@ -182,6 +182,7 @@ async function loadHistory({ reset = false, append = false } = {}) {
   } catch (error) {
     if (S.hist !== list) return void (list.stale = true);
     S.hist.error = error.message;
+    S.hist.stale = true; // asked for again when it is next shown, or Talkies answers again
     if (reset) S.hist.items = [];
   }
   S.hist.loaded = true;
