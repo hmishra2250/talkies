@@ -24,6 +24,7 @@ import os
 import re
 import secrets
 import shutil
+import sqlite3
 import threading
 import time
 from collections.abc import Callable
@@ -87,6 +88,7 @@ class Job:
     eta: float | None = None  # seconds left to transcribe
     transcript_id: int | None = None
     error: str = ""
+    inbox_sha256: str | None = None  # explicit recording inbox import, private by default
     sending: bool = False  # the window's request for it is open
     touched: float = field(default_factory=time.monotonic)
     cancelled: threading.Event = field(default_factory=threading.Event)
@@ -154,7 +156,7 @@ class FileJobs:
             jobs = [job.public() for job in self._jobs.values()]
         return {"ok": True, "files": jobs, "max_bytes": MAX_BYTES}
 
-    def add(self, name: Any, size: Any) -> dict[str, Any]:
+    def add(self, name: Any, size: Any, *, inbox_sha256: str | None = None) -> dict[str, Any]:
         """Make room for a file the window is about to send, or say why it can't come."""
 
         if not isinstance(size, int) or isinstance(size, bool) or size <= 0:
@@ -175,7 +177,9 @@ class FileJobs:
         suffix = Path(label).suffix.lower()
         key = secrets.token_hex(8)
         path = self.folder / f"{key}{suffix if re.fullmatch(r'[.][a-z0-9]{1,5}', suffix) else ''}"
-        job = Job(id=key, name=label or "Recording", bytes=size, path=path)
+        job = Job(
+            id=key, name=label or "Recording", bytes=size, path=path, inbox_sha256=inbox_sha256
+        )
         with self._lock:
             if self._closed:
                 raise FileError("Talkies is stopping")
@@ -499,6 +503,7 @@ def _keep(
     )  # fmt: skip
     metadata = {
         "file": file,
+        **({"inbox_sha256": job.inbox_sha256, "private": True} if job.inbox_sha256 else {}),
         "title": job.title,
         "segments": segments,
         "model": model,
@@ -519,6 +524,14 @@ def _keep(
         duration_seconds=job.seconds,
         created_at=now,
     )
+    if job.inbox_sha256:
+        from .recording_inbox import remember
+
+        try:
+            remember(service.store, job.inbox_sha256)
+        except (OSError, sqlite3.Error):
+            # Its hash is in the saved row too; the next scan repairs this receipt.
+            LOG.exception("Recording inbox receipt could not be saved")
     service._file_meeting(job.transcript_id)
     if voices:
         return sound

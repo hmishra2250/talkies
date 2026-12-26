@@ -996,6 +996,9 @@ class TalkiesService:
     def __init__(self, config: Config | None = None) -> None:
         ensure_user_dirs()
         self.config = config or load_config()
+        from .recording_inbox import RecordingInbox
+
+        self.recording_inbox = RecordingInbox(self)
         self.recorder = make_recorder(self.config.audio)
         self._recorder_for = self.config.audio.recorder  # Settings' choice it was made for
         self.shortfall_told = False  # said once until Talkies restarts (finishing.stop_capture)
@@ -9536,6 +9539,11 @@ class TalkiesService:
                 return {"ok": False, "error": str(exc)}
         # What a page shows as it opens, each list under a lock of its own: a page asks for
         # several at once, and may be opened while a dictation is being written.
+        if command == "recording_inbox":
+            try:
+                return self.recording_inbox.command(request)
+            except (OSError, ValueError) as exc:
+                return {"ok": False, "error": str(exc)}
         if command == "learned":
             return self.learned()
         if command in {"project_names", "misspelled"} and request.get("do") is None:
