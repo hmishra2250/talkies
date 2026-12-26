@@ -249,12 +249,12 @@ class RecordingInbox:
 def add_parser(subparsers: Any) -> None:
     parser = subparsers.add_parser("inbox", help="bring recordings from a chosen phone-sync folder")
     actions = parser.add_subparsers(dest="inbox_action")
-    scan = actions.add_parser("scan")
-    scan.add_argument("folder", type=Path)
+    scan = actions.add_parser("scan", help="look for recordings to bring in")
+    scan.add_argument("folder", type=Path, help="where your recordings arrive")
     scan.add_argument("--apply", action="store_true", help="import completed recordings privately")
     scan.add_argument("--watch", action="store_true", help="keep checking until Ctrl-C")
     scan.add_argument("--settle", type=int, default=30, help="seconds without changes (at least 5)")
-    actions.add_parser("status")
+    actions.add_parser("status", help="what came of the latest scan")
 
 
 def run(args: argparse.Namespace, ask: Any, ask_again: Any = None) -> int:

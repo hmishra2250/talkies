@@ -194,18 +194,18 @@ def add_parser(subparsers: Any) -> None:
         "collection", help="publish selected write-ups to a local reading page"
     )
     actions = parser.add_subparsers(dest="collection_action", required=True)
-    preview = actions.add_parser("preview")
+    preview = actions.add_parser("preview", help="read what would be on the page")
     preview.add_argument("--path", type=Path, help="preview a previously published collection")
-    preview.add_argument("--ids", nargs="+", type=int)
+    preview.add_argument("--ids", nargs="+", type=int, help="meeting IDs from talkies history")
     preview.add_argument("--title", default="Meeting updates")
-    create = actions.add_parser("create")
-    create.add_argument("path", type=Path)
+    create = actions.add_parser("create", help="write a new page")
+    create.add_argument("path", type=Path, help="a new .html file")
     create.add_argument("--ids", nargs="+", type=int, required=True)
     create.add_argument("--title", default="Meeting updates")
-    create.add_argument("--revision", required=True)
-    refresh = actions.add_parser("refresh")
+    create.add_argument("--revision", required=True, help="the revision preview gave you")
+    refresh = actions.add_parser("refresh", help="write a page again, with the same meetings")
     refresh.add_argument("path", type=Path)
-    refresh.add_argument("--revision", required=True)
+    refresh.add_argument("--revision", required=True, help="the revision preview gave you")
 
 
 def run(args: argparse.Namespace, ask: Any) -> int:

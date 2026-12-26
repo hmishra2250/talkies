@@ -381,20 +381,29 @@ class SharedWords:
 def add_parser(subparsers: Any) -> None:
     parser = subparsers.add_parser("shared-words", help="share words through a file you choose")
     actions = parser.add_subparsers(dest="shared_action")
-    for action in ("publish", "follow"):
-        sub = actions.add_parser(action)
-        sub.add_argument("path", type=Path)
+    for action, does, path in (
+        ("publish", "write your words to a new file, and keep them current there", "a new file"),
+        ("follow", "read a list somebody publishes", "their file"),
+    ):
+        sub = actions.add_parser(action, help=does)
+        sub.add_argument("path", type=Path, help=path)
         if action == "publish":
             sub.add_argument("--dictionary", metavar="NAME", help="publish this client dictionary")
             sub.add_argument(
                 "--words", nargs="+", metavar="KEY", help="publish only these entries of it"
             )
-            sub.add_argument("--include-snippets", action="store_true")
-    actions.add_parser("status")
-    actions.add_parser("disconnect")
+            sub.add_argument("--include-snippets", action="store_true", help="your snippets too")
+    actions.add_parser("status", help="what is shared, or what has changed for you to approve")
+    actions.add_parser("disconnect", help="stop publishing or following; the file and words stay")
     apply = actions.add_parser("apply", help="approve the revision you reviewed in status")
-    apply.add_argument("revision")
-    apply.add_argument("--use-shared", action="append", default=[], metavar="KIND:KEY")
+    apply.add_argument("revision", help="the revision status gave you")
+    apply.add_argument(
+        "--use-shared",
+        action="append",
+        default=[],
+        metavar="KIND:KEY",
+        help="take the shared one where yours differs, as words:KEY or snippets:KEY",
+    )
 
 
 def run(args: argparse.Namespace, ask: Any) -> int:
