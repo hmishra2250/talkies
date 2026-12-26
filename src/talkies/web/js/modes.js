@@ -435,7 +435,7 @@ function modeDictionaryEditor(view) {
     <p class="note">Keep words for each client or project in a named list, then choose lists on a mode. Your personal dictionary stays on the Dictionary page. Later lists override earlier lists and personal spellings for the same spoken words.</p>
     <div class="fr"><span><b>Dictionary</b>${use}</span><select class="pop" data-input="dictionary-choose" aria-label="Edit dictionary"><option value="">New dictionary…</option>${options}</select></div>
     <div class="fr"><span><b>Name</b>${users.length ? '<span class="s">Another name here renames it, in its modes too</span>' : ""}</span><input class="field" data-input="word-set" data-region="dictionary-name" value="${esc(draft ? draft.name : name)}" maxlength="40" aria-label="Dictionary name" autocomplete="off"></div>
-    <div class="fr wide"><span><b>Words</b><span class="s">One per line. Write a word alone to teach its spelling, or “heard = written” to replace a mishearing. Emptying a list clears its words.</span></span><textarea class="field" data-input="word-set" data-region="dictionary-entries" data-was="${esc(JSON.stringify(entries))}" rows="6" aria-label="Dictionary words" spellcheck="false">${esc(draft ? draft.text : wordLines(entries))}</textarea></div>
+    <div class="fr wide"><span><b>Words</b><span class="s">One per line. Write a word alone to teach its spelling, or “heard = written” or “heard -> written” to replace a mishearing. Emptying a list clears its words.</span></span><textarea class="field" data-input="word-set" data-region="dictionary-entries" data-was="${esc(JSON.stringify(entries))}" rows="6" aria-label="Dictionary words" spellcheck="false">${esc(draft ? draft.text : wordLines(entries))}</textarea></div>
     <span class="acts"><button type="button" class="btn" data-action="dictionary-save">Save dictionary</button><button type="button" class="btn" data-action="dictionary-discard" data-region="dictionary-discard"${draft ? "" : " hidden"}>Discard changes</button>${names.includes(name) ? '<button type="button" class="btn" data-action="dictionary-remove">Remove dictionary</button>' : ""}</span><p class="form-state" data-region="dictionary-state" role="status">${esc(S.wordState)}</p></details>`;
 }
 
@@ -478,9 +478,9 @@ function modeDictionaryRows(mode, view) {
 function wordEntries(text) {
   const entries = {}, seen = new Set();
   for (const line of text.split("\n").filter((one) => one.trim())) {
-    const at = line.indexOf("=");
-    const heard = (at < 0 ? line : line.slice(0, at)).trim();
-    const written = (at < 0 ? line : line.slice(at + 1)).trim();
+    // The first sign parts them: what is written may be an arrow or an equals sign itself.
+    const [, before, after] = line.match(/^(.*?)(?:->|→|=)(.*)$/) || [, line, line];
+    const [heard, written] = [before.trim(), after.trim()];
     if (seen.has(heard.toLowerCase())) throw new Error("The same spoken words appear twice");
     seen.add(heard.toLowerCase());
     Object.defineProperty(entries, heard, { value: written, enumerable: true });

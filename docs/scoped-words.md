@@ -1,7 +1,7 @@
 # Client and project dictionaries
 
 On Modes, open **Client and project dictionaries** to create a named list. Enter one spelling
-per line, or `heard = written` for a replacement. Save it, then change a mode and select the
+per line, or `heard = written` (or `heard -> written`) for a replacement. Save it, then change a mode and select the
 lists it should use. The normal Dictionary page remains your personal list. Its switch on each
 mode controls whether those personal replacements are included.
 
