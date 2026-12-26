@@ -779,6 +779,7 @@ def _download_nemotron() -> None:
 # MCP pipe (stdout is its protocol), a coding agent's hook, checks, and the macOS app.
 NO_SETUP = {
     "agent-waiting",
+    "reply",
     "daemon",
     "install",
     "setup",
@@ -1054,6 +1055,16 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers.add_parser(
         "command",
         help="toggle Command Mode: say what to do with the selected text (needs a local model)",
+    )
+    reply = subparsers.add_parser(
+        "reply", help="draft a reply from explicit reference text using a local model"
+    )
+    reply.add_argument("instruction", nargs="+", help="what you want the reply to say")
+    reply.add_argument(
+        "--reference",
+        required=True,
+        metavar="FILE",
+        help="UTF-8 conversation or reference file; - reads piped input",
     )
     subparsers.add_parser("meeting", help="toggle a microphone + speaker meeting recording")
     from . import visual
@@ -1538,6 +1549,10 @@ def main(argv: list[str] | None = None) -> int:
     stop = None if ending or pausing or only_reads(args) else _first_run(args.command)
     if stop is not None:
         return stop
+    if args.command == "reply":
+        from .replies import command as reply_command
+
+        return reply_command(args)
     if args.command == "setup":
         if IS_MACOS:
             print("talkies: on macOS, run `talkies install`", file=sys.stderr)
