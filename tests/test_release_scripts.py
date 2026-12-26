@@ -7,6 +7,7 @@ import importlib.util
 import os
 import shutil
 import subprocess
+import sys
 import tomllib
 from pathlib import Path
 
@@ -16,6 +17,7 @@ from talkies import __version__
 
 ROOT = Path(__file__).parents[1]
 pytestmark = pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
+CHECK_DEB = "Install it over the older one, have it hear, and remove it, in a clean Ubuntu"
 SECRETS = ("CERTIFICATE", "CERTIFICATE_PASSWORD", "APPLE_ID", "APPLE_TEAM_ID", "APPLE_APP_PASSWORD")
 
 
@@ -104,6 +106,145 @@ def test_a_draft_gets_the_new_files_and_keeps_its_notes(github, files) -> None:
 
 def test_a_published_release_is_never_touched(github, files) -> None:
     assert github("false", "v0.1.0", files) == (1, "")
+
+
+def _step(name: str) -> str:
+    """The script of one step of release.yml, which can only be run on GitHub as a whole."""
+
+    lines = (ROOT / ".github/workflows/release.yml").read_text().splitlines()
+    at = lines.index(f"      - name: {name}")
+    at = lines.index("        run: |", at) + 1
+    script = []
+    for line in lines[at:]:
+        if not line.startswith(" " * 10):
+            break
+        script.append(line[10:])
+    return "\n".join(script)
+
+
+def test_nothing_is_drafted_before_the_mac_app_was_opened() -> None:
+    draft = (ROOT / ".github/workflows/release.yml").read_text().split("\n  draft:\n")[1]
+    assert "    needs: [macos, opens, linux]\n" in draft
+    for job in ("macos", "opens", "linux"):
+        assert f"needs.{job}.result == 'success'" in draft
+
+
+@pytest.fixture
+def published(tmp_path):
+    """``published(releases, tag)`` runs release-older-deb.sh with a gh that knows these published
+    releases, newest first, and their files. Gives the exit code and what was fetched."""
+
+    bin_, answers, folder = tmp_path / "bin", tmp_path / "answers", tmp_path / "older"
+    bin_.mkdir()
+    answers.mkdir()
+    gh = bin_ / "gh"
+    gh.write_text(
+        f"""#!/bin/bash
+case "$2" in
+  list) [[ "$*" == *--exclude-drafts* ]] && cat "{answers}/list" ;;
+  view) cat "{answers}/$3" ;;
+  download) grep amd64.deb "{answers}/$3" | while read -r name; do touch "${{@: -1}}/$name"; done ;;
+esac
+"""
+    )
+    gh.chmod(0o755)
+
+    def run(releases: dict[str, list[str]] | None, tag: str) -> tuple[int, list[str]]:
+        shutil.rmtree(folder, ignore_errors=True)
+        (answers / "list").unlink(missing_ok=True)
+        for name, files in (releases or {}).items():
+            (answers / name).write_text("".join(f"{file}\n" for file in files))
+        if releases is not None:
+            (answers / "list").write_text("".join(f"{name}\n" for name in releases))
+        path = f"{bin_}:{os.environ['PATH']}"
+        done = _script("release-older-deb.sh", tag, folder, PATH=path)
+        return done.returncode, sorted(file.name for file in folder.iterdir())
+
+    return run
+
+
+def test_the_package_released_before_is_fetched_to_be_brought_up_to_date(published) -> None:
+    new, old = "talkies_0.3.0+20.gabc_amd64.deb", "talkies_0.2.1+9.gabc_amd64.deb"
+    releases = {
+        "v0.3.0": [new],  # its own, when the workflow is run again
+        "v0.2.2": ["Talkies-0.2.2-arm64.dmg"],
+        "v0.2.1": ["SHA256SUMS.txt", old],
+        "v0.1.0": ["talkies_0.1.0+1.gabc_amd64.deb"],
+    }
+    assert published(releases, "v0.3.0") == (0, [old])
+    assert published({"v0.2.2": ["SHA256SUMS.txt"]}, "v0.3.0") == (0, [])  # none has one
+    assert published({}, "v0.3.0") == (0, [])
+    assert published(None, "v0.3.0")[0] != 0  # GitHub didn't answer: not the same as none
+
+
+@pytest.mark.parametrize("older", ["", "talkies_0.2.1+9.gabc_amd64.deb"])
+def test_the_new_package_is_installed_over_the_older_one(tmp_path, older) -> None:
+    dist, bin_ = tmp_path / "dist", tmp_path / "bin"
+    (dist / "older").mkdir(parents=True)
+    bin_.mkdir()
+    new = "talkies_0.3.0+20.gabc_amd64.deb"
+    (dist / new).touch()
+    if older:
+        (dist / "older" / older).touch()
+    docker = bin_ / "docker"
+    docker.write_text('#!/bin/bash\nprintf "%s\\n" "$@"\n')
+    docker.chmod(0o755)
+    done = subprocess.run(
+        ["bash", "-eo", "pipefail", "-c", _step(CHECK_DEB)],
+        cwd=tmp_path,
+        env={**os.environ, "PATH": f"{bin_}:{os.environ['PATH']}", "PWD": str(tmp_path)},
+        capture_output=True,
+        text=True,
+    )
+    assert done.returncode == 0, done.stderr
+    given = done.stdout.splitlines()
+    packages = given[given.index("/check-deb.sh") + 1 :]
+    assert packages == [f"/debs/{new}", *([f"/debs/older/{older}"] if older else [])]
+    for mounted in ("scripts/check-deb.sh", "scripts/hears.py", "tests/data/speech"):
+        assert (ROOT / mounted).exists()
+        assert any(one.startswith(f"{tmp_path}/{mounted}:/") for one in given)
+
+
+SAID = "A man wishing to go to a certain place comes to where the road divides."
+
+
+@pytest.mark.parametrize(
+    ("heard", "fails", "passes"),
+    [
+        (SAID, "", True),
+        (SAID.replace("man", "men").replace("divides", "divide"), "", True),
+        ("A man wishing to go to a certain", "", False),
+        ("", "", False),
+        (SAID, "download-model", False),
+        (SAID, "transcribe", False),
+    ],
+)
+def test_a_package_has_to_write_down_a_known_sentence(tmp_path, heard, fails, passes) -> None:
+    talkies, asked = tmp_path / "talkies", tmp_path / "asked"
+    talkies.write_text(
+        f"""#!/bin/bash
+echo "${{HF_HUB_OFFLINE:-0}} $*" >> "{asked}"
+[[ "$1" != "{fails}" ]] || exit 1
+[[ "$1" != transcribe ]] || echo "{heard}"
+"""
+    )
+    talkies.chmod(0o755)
+    speech = ROOT / "tests/data/speech"
+    done = subprocess.run(
+        [sys.executable, "-I", ROOT / "scripts/hears.py", speech, "a-model", talkies],
+        env={k: v for k, v in os.environ.items() if k != "HF_HUB_OFFLINE"},
+        capture_output=True,
+        text=True,
+    )
+    assert (done.returncode == 0) is passes, done.stderr
+    calls = asked.read_text().splitlines()
+    assert calls[0] == "0 download-model a-model"
+    # Offline, so that another model isn't fetched for one that doesn't load.
+    assert calls[1:] == (
+        []
+        if fails == "download-model"
+        else [f"1 transcribe --model a-model {speech}/5764-299665-0027.flac"]
+    )
 
 
 def test_a_release_without_checksums_is_not_drafted(github, files) -> None:

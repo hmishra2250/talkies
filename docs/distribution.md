@@ -85,11 +85,13 @@ For each release:
    git tag -a v0.2.1 -m "Talkies 0.2.1" && git push origin v0.2.1      # or v0.2.1-preview.1
    ```
 
-4. Wait for the Release workflow. It runs the tests, builds every file, installs and removes the
-   Ubuntu package in a clean container, checks the Mac app inside the disk image and opens it on
-   another machine, and makes a **draft** release with checksums, the licences in each file and a
-   parts list (SBOM). It never publishes, and never changes a release that is published. The
-   draft doesn't wait for "Open the Mac app": if that job is red, find out why before publishing.
+4. Wait for the Release workflow. It runs the tests, builds every file, installs the Ubuntu package
+   in a clean container over the one released before, removes it, checks the Mac app inside the disk
+   image and opens it on another machine, and makes a **draft** release with checksums, the licences
+   in each file and a parts list (SBOM). Both apps also write down a known sentence: the Ubuntu
+   package with Parakeet v3, the Mac app with Whisper small.en, so Parakeet on a Mac is still yours
+   to try. When any of it fails there is no draft. It never publishes, and never changes a release
+   that is published.
 5. Open the draft on GitHub, read the notes through, and download and try the disk image and the
    Ubuntu package: on a Mac without ffmpeg, go through setup to the first dictation.
 6. Click **Publish release**. From then on Talkies offers it to people who check for updates.
@@ -392,8 +394,9 @@ The speech models aren't in the package. Each user downloads them on first run.
 
 `scripts/check-deb.sh` checks a package in a clean container, never on a machine that has Talkies:
 it installs it with its dependencies, runs it as a user, upgrades an older package if given one,
-and removes and purges it, and fails if anything but the user's own files is left. The command is at
-the top of the script.
+and removes and purges it, and fails if anything but the user's own files is left. Given the
+recordings in `tests/data/speech`, it also has the package fetch its speech model and write one
+down. The command is at the top of the script.
 
 ### Installing it (for a teammate)
 

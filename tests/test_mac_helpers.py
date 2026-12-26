@@ -238,6 +238,20 @@ def test_a_release_that_never_answers_or_stops_again_fails(opening, tmp_path) ->
     assert stopped.returncode == 1 and "it started, then stopped" in stopped.stderr
 
 
+def test_a_release_has_to_write_down_what_is_said(opening, tmp_path) -> None:
+    # The pretend app gives the same answer to everything it is asked.
+    said = "A man wishing to go to a certain place comes to where the road divides."
+    speech = str(ROOT / "tests/data/speech")
+    heard = opening([said], SPEECH=speech)
+    assert heard.returncode == 0, heard.stderr
+    calls = opening.calls.read_text().splitlines()
+    assert calls[-2] == "-I -B -m talkies download-model whisper:small.en"
+    assert calls[-1].startswith("-I -B -m talkies transcribe --model whisper:small.en ")
+    shutil.rmtree(tmp_path / "Installed.app")
+    deaf = opening(["idle"], SPEECH=speech)
+    assert deaf.returncode == 1 and "it doesn't write down what is said" in deaf.stderr
+
+
 @pytest.mark.parametrize("runner", ["", "self-hosted"])
 def test_nothing_is_opened_on_anyones_own_computer(opening, tmp_path, runner) -> None:
     result = opening(["idle"], RUNNER_ENVIRONMENT=runner)
