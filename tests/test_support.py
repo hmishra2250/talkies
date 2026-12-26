@@ -181,3 +181,30 @@ def test_looking_changes_nothing(monkeypatch) -> None:
     assert os.listdir(config_dir()) == ["config.toml"]
     with pytest.raises(sqlite3.DatabaseError):
         TranscriptStore()
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        f'[modes]\n"{MODE}" = 5\n',
+        f'[modes."{MODE}"]\napps = 5\nformatter = "{CLIENT}"\n',
+        f'[dictionaries]\n"{CLIENT}" = 5\n',
+        f'[dictionaries."{CLIENT}"]\n"{WORD}" = 5\n',
+        f'[replacements]\n"{WORD}" = 5\n',
+        f'[snippets]\n"{WORD}" = [1]\n',
+        f'"{PERSON}" = 5\n["{CLIENT}"]\na = 1\n',
+        f'[behavior]\nyour_name = ["{MINE}"]\nnotes_provider = "{CLIENT}"\nformatter = "{MODE}"\n',
+        f'[transcription]\nmodel = "/srv/{CLIENT}/{FILE}"\nlanguage = "{PERSON}"\n',
+        f'[behavior]\nnotes_provider = "local"\nnotes_model = "{CLIENT}"\n',
+        f'[behavior]\nnotes_provider = "local"\nnotes_model_url = "http://{CLIENT}.example/"\n',
+        f'[modes."{MODE}"]\nx = "{SAID}\n',
+        f'[modes."{MODE}"]\n[modes."{MODE}"]\n',
+    ],
+)
+def test_no_name_from_a_settings_file_with_mistakes_in_it(capsys, lines) -> None:
+    (config_dir() / "config.toml").write_text(lines, encoding="utf-8")
+    cli.main(["doctor"])
+    said = capsys.readouterr().out
+    assert "Settings file:" in said and "Daemon: not running" in said
+    told = [line for line in said.splitlines() if "zebrafinch" in line.casefold()]
+    assert told == []

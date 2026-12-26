@@ -538,6 +538,8 @@ def _doctor_report(config: Any, checks: dict[str, bool]) -> int:
 
     resolved = resolve_model(config.transcription)
     chosen = config.transcription.model
+    if "/" in resolved:  # a folder or a repository, whose name may be a client's
+        resolved = chosen = "one of your own"
     print(f"Model: {resolved}" + (f" ({chosen})" if chosen != resolved else ""))
     print(f"Offline inference: {'on' if config.transcription.offline else 'off'}")
     if not IS_MACOS:
