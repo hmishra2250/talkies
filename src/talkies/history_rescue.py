@@ -27,7 +27,7 @@ from typing import Any
 
 from .config import state_dir
 from .platform import disk_full, tilde
-from .store import BEGUN_ANEW, RECORDING_MODES, TranscriptStore, keep_in_memory
+from .store import BEGUN_ANEW, RECORDING_MODES, TranscriptStore, as_text, keep_in_memory
 
 LOG = logging.getLogger(__name__)
 SET_ASIDE = "set_aside"  # meta: the old file, when, and how many recordings came over
@@ -177,7 +177,7 @@ def _bring_over(database: Path, fresh: TranscriptStore) -> int:
         contextlib.closing(sqlite3.connect(database, timeout=5)) as old,
         contextlib.closing(fresh._connect()) as new,
     ):
-        old.text_factory = lambda data: data.decode("utf-8", "replace")
+        old.text_factory = as_text
         try:
             keep_in_memory(old)
             old.execute("PRAGMA query_only = ON")

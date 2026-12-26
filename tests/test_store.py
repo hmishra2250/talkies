@@ -3,6 +3,8 @@ import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import pytest
+
 from talkies.store import (
     TranscriptStore,
     is_private,
@@ -10,6 +12,7 @@ from talkies.store import (
     write_note,
     write_sidecar,
 )
+from talkies.wall import ReadOnlyStore
 
 
 def test_store_round_trip(tmp_path: Path) -> None:
@@ -267,6 +270,26 @@ def test_a_history_moved_to_another_home_finds_its_files(tmp_path: Path) -> None
         f"# Standup\n\n- Audio: `{data / audio}`\n\nSee `{old / audio}`\n"
     )
     assert store.find_moved(data) == 0
+
+
+@pytest.mark.parametrize("seen_before", [True, False])
+def test_a_byte_that_isnt_text_is_shown_as_such_and_left_as_it_is(tmp_path, seen_before) -> None:
+    database = tmp_path / "history.sqlite3"
+    store = TranscriptStore(database)
+    for text in ("Tea at four.", "Bring the spare key.", "Call Ana."):
+        store.save(mode="dictation", text=text, audio_path=None, note_path=None, metadata={})
+    if seen_before:
+        TranscriptStore(database)
+    data = database.read_bytes()
+    data = data.replace(b"Bring the spare", b"Bring \xffhe spare")
+    database.write_bytes(data)
+
+    for opened in (ReadOnlyStore(database), TranscriptStore(database)):
+        texts = [row["text"] for row in opened.recent(limit=10)]
+        assert texts == ["Call Ana.", "Bring �he spare key.", "Tea at four."]
+        assert [row["id"] for row in opened.search(query="spare")] == [2]
+        assert opened.stats()["words_today"] == 9
+    assert b"Bring \xffhe spare" in database.read_bytes()
 
 
 def test_a_file_still_in_its_place_or_another_rows_is_left_alone(tmp_path: Path) -> None:

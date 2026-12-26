@@ -375,6 +375,7 @@ class TranscriptStore:
         # needed the room. It holds for one connection, so each has to ask. (The journal holds
         # them during a change and is deleted as it ends.)
         connection.execute("PRAGMA secure_delete = ON")
+        connection.text_factory = as_text
         keep_in_memory(connection)
         return connection
 
@@ -492,10 +493,10 @@ class TranscriptStore:
     def _words_sql(self, connection: sqlite3.Connection) -> str:
         """A row's words in a query: as counted, else counted as read (talkies_words)."""
 
-        connection.create_function("talkies_words", 1, _word_count, deterministic=True)
+        connection.create_function("talkies_words", 1, _of_bytes(_word_count), deterministic=True)
         if self._has_column(connection, "word_count"):
-            return "coalesce(word_count, talkies_words(text))"
-        return "talkies_words(text)"  # a history not brought up to date (read-only)
+            return "coalesce(word_count, talkies_words(CAST(text AS BLOB)))"
+        return "talkies_words(CAST(text AS BLOB))"  # a history not brought up to date (read-only)
 
     def _words(self, connection: sqlite3.Connection, *, batches: int | None = None) -> None:
         """Count the words of the dictations and notes saved or changed since last counted."""
@@ -845,7 +846,9 @@ class TranscriptStore:
                 connection.create_function("talkies_audio_exists", 1, has_recording)
             if words:
                 self._fold_unfolded(connection)
-                connection.create_function("talkies_fold", 2, _folded, deterministic=True)
+                connection.create_function(
+                    "talkies_fold", 2, _of_bytes(_folded), deterministic=True
+                )
                 connection.create_function("talkies_people", 6, _people, deterministic=True)
                 if about and self.read_only:
                     connection.create_function("talkies_about", 6, _about, deterministic=True)
@@ -856,9 +859,9 @@ class TranscriptStore:
                     self._fill_about(connection)
                 # A row not folded yet (read-only, or changed a moment ago) is folded as read.
                 folded = (
-                    "coalesce(search_text, talkies_fold(text, raw_text))"
+                    f"coalesce(search_text, {_FOLDED_NOW})"
                     if self._has_column(connection, "search_text")
-                    else "talkies_fold(text, raw_text)"
+                    else _FOLDED_NOW
                 )
                 clauses = [clause.replace("{folded}", folded) for clause in clauses]
                 where = " WHERE " + " AND ".join(clauses)
@@ -967,11 +970,11 @@ class TranscriptStore:
         with self._connect() as connection:
             self._fold_unfolded(connection)
             connection.text_factory = _readable
-            connection.create_function("talkies_fold", 2, _folded, deterministic=True)
+            connection.create_function("talkies_fold", 2, _of_bytes(_folded), deterministic=True)
             folded = (
-                "coalesce(search_text, talkies_fold(text, raw_text))"
+                f"coalesce(search_text, {_FOLDED_NOW})"
                 if self._has_column(connection, "search_text")
-                else "talkies_fold(text, raw_text)"
+                else _FOLDED_NOW
             )
             newest_first = [
                 meeting_id
@@ -2702,6 +2705,25 @@ def _said(text: object, metadata: object) -> object:
 
 def _word_count(text: object) -> int:
     return len(str(text or "").split())
+
+
+def as_text(data: bytes) -> str:
+    """Text from the history: a byte that isn't UTF-8, as a disk may leave one, reads as "�". Python
+    would refuse it, and with it the start of Talkies or every list that the recording is in. In
+    the file it stays as it is until the user changes that text."""
+
+    return data.decode("utf-8", "replace")
+
+
+# A row's folded text where it isn't kept yet. As bytes: SQLite's functions are given none but
+# sound text.
+_FOLDED_NOW = "talkies_fold(CAST(text AS BLOB), CAST(raw_text AS BLOB))"
+
+
+def _of_bytes(function: Callable[..., Any]) -> Callable[..., Any]:
+    return lambda *given: function(
+        *(as_text(one) if isinstance(one, bytes) else one for one in given)
+    )
 
 
 def _readable(data: bytes) -> str:

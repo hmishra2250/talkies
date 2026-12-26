@@ -16,7 +16,7 @@ import sqlite3
 from collections.abc import Iterable
 from pathlib import Path
 
-from .store import TranscriptStore, keep_in_memory
+from .store import TranscriptStore, as_text, keep_in_memory
 
 
 class ReadOnlyStore(TranscriptStore):
@@ -32,6 +32,7 @@ class ReadOnlyStore(TranscriptStore):
 
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(f"{self.database.resolve().as_uri()}?mode=ro", uri=True)
+        connection.text_factory = as_text
         keep_in_memory(connection)
         return connection
 
