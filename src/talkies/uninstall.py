@@ -5,6 +5,9 @@ grid entry, the app a source install built, and the helpers and runtimes Talkies
 Then it names the one step it can't do from inside the program (dragging the app to the Bin, or
 ``apt remove``).
 
+The assistants that were connected to Talkies are named, and it offers to take Talkies out of their
+files too: left there, each of their sessions tries to start a Talkies that is gone.
+
 Recordings, history, notes and settings are never part of that. They stay where they are, and are
 listed with their sizes. ``--delete-data`` deletes them, and the speech models, only after a phrase
 is typed at a terminal: there is no flag that skips the question, so a script can't.
@@ -15,6 +18,7 @@ from __future__ import annotations
 import argparse
 import ast
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -23,7 +27,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import install, macos_bundle, macos_window, package
+from . import install, macos_bundle, macos_window, mcp_install, package, shell_command
 from .config import config_dir, data_dir, runtime_dir, state_dir
 from .install import NotNow
 from .platform import IS_MACOS
@@ -39,6 +43,7 @@ class Plan:
     program: list[Path] = field(default_factory=list)
     data: list[tuple[str, Path]] = field(default_factory=list)
     models: list[Path] = field(default_factory=list)
+    assistants: list[tuple[mcp_install.Client, Path]] = field(default_factory=list)
     last_step: str = ""
 
 
@@ -97,6 +102,8 @@ def plan(home: Path | None = None) -> Plan:
         made.program.append(install.setup_mark())
     # What Talkies built or downloaded to run, which sits beside the recordings.
     made.program += [data_dir() / "bin", data_dir() / "runtimes", state_dir() / "updates"]
+    if command := shell_command.placed():
+        made.program.append(command)
     made.program = [path for path in made.program if path.exists() or path.is_symlink()]
     made.data = [
         (label, path)
@@ -109,6 +116,7 @@ def plan(home: Path | None = None) -> Plan:
         if path is not None and path.is_dir()
     ]
     made.models = model_folders()
+    made.assistants = mcp_install.connected()
     return made
 
 
@@ -227,6 +235,31 @@ def _confirmed(answer: Callable[[str], str]) -> bool:
         return False
 
 
+def _disconnected(made: Plan, answer: Callable[[str], str] | None) -> bool:
+    """Whether to take Talkies out of the assistants' files, asked where somebody can answer."""
+
+    if not made.assistants or (answer is None and not sys.stdin.isatty()):
+        return False
+    try:
+        said = (answer or input)("Take Talkies out of these assistants' files too? [y/N] ")
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return False
+    return said.strip().lower() in {"y", "yes"}
+
+
+def _disconnect(made: Plan) -> list[str]:
+    """Take it out of each; returns what couldn't be."""
+
+    failed = []
+    for client, _path in made.assistants:
+        try:
+            print(mcp_install.disconnect(client.key))
+        except (mcp_install.InstallError, OSError) as exc:
+            failed.append(f"{client.name}'s entry: {str(exc).rstrip(':')}")
+    return failed
+
+
 def command(
     args: argparse.Namespace,
     *,
@@ -244,6 +277,10 @@ def command(
         print("\nAnd leaves, unless you delete it yourself:")
         for label, path in kept:
             print(f"  {label}: {path} ({_label(size_of(path))})")
+    if made.assistants:
+        print("\nThese assistants are connected to Talkies, in files of their own:")
+        for client, path in made.assistants:
+            print(f"  {client.name}: {path}")
     if args.dry_run:
         print(f"\nLast, by you: {made.last_step}")
         return 0
@@ -256,6 +293,7 @@ def command(
         delete = _confirmed(answer or input)
         if not delete:
             print("Your files stay.")
+    disconnect = _disconnected(made, answer)
     print()
     try:
         stop(run, quit_app)
@@ -263,6 +301,15 @@ def command(
         print(f"talkies: {exc}", file=sys.stderr)
         return 1
     failed = remove(made, run)
+    if disconnect:
+        failed += _disconnect(made)
+    elif made.assistants:
+        print("The assistants stay connected, to a Talkies that is gone. Before the last step,")
+        print("this disconnects one:")
+        # In full: a `talkies` that Settings put in place has just gone.
+        talkies = shlex.join(install.talkies_command())
+        for client, _path in made.assistants:
+            print(f"  {talkies} mcp install {client.key} --remove")
     if delete:
         for path in [*(path for _label_, path in made.data), *made.models, runtime_dir()]:
             try:

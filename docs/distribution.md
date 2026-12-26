@@ -175,10 +175,10 @@ macOS or later.
    before then says "Download the speech model first" and opens the window at that step. It is
    cached in `~/.cache/huggingface`. An install from before v3 keeps dictating with Parakeet v2;
    Home and the menu offer **Download the better speech model** (v3), and Talkies moves to it
-   once it is in, between dictations. Terminal users can still run:
+   once it is in, between dictations. Terminal users can still run (see 7 for the command):
 
    ```sh
-   /Applications/Talkies.app/Contents/Resources/python/bin/python3.12 -I -m talkies download-model auto
+   talkies download-model auto
    ```
 
    For telling speakers apart in meetings, run the same command with `voices` instead of `auto`.
@@ -186,6 +186,11 @@ macOS or later.
    or llama.cpp) when one runs. A teammate who uses Claude Code or Codex can pick it instead
    in Settings > Meetings > Write meeting notes with; Talkies says that transcripts then go to Anthropic or
    OpenAI and saves nothing until they confirm. Private meetings never leave the Mac.
+7. **The `talkies` command.** The disk image puts none in place. **Settings › Connections ›
+   Terminal command** does, with one press: a small script at `~/.local/bin/talkies` that runs the
+   app's own Python (`Contents/Resources/python/bin/python3.12 -I -m talkies`). It is never put over
+   another program's file, still works after an update or once a moved app was opened again, and is
+   taken away in the same place. If your shell doesn't look in that folder, the line to add is shown.
 
 ### ffmpeg
 
@@ -275,8 +280,9 @@ signed copy in `Contents/Helpers`.
 ### Uninstalling the Mac app
 
 Quit Talkies and drag it from Applications to the Bin. If **Open at Login** was on, that leaves its
-login item behind. To take that and the helpers Talkies made for itself out as well, run this
-first:
+login item behind, the `talkies` command if you had it put in place, and Talkies in the files of
+the AI assistants you connected. To take those and the helpers Talkies made for itself out as well,
+run this first:
 
 ```sh
 /Applications/Talkies.app/Contents/Resources/python/bin/python3.12 -I -m talkies uninstall
