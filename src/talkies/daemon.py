@@ -106,6 +106,7 @@ from . import ocr as screen_ocr
 from .audio import (
     AUTOMATIC_MICROPHONE,
     DEFAULT_MICROPHONE,
+    ONE_APP_ON_A_MAC,
     AudioError,
     NothingRecorded,
     automatic_microphone,
@@ -196,7 +197,15 @@ from .llm import (
 from .llm.cli import find_cli
 from .look_over import LookOver, used
 from .media import Speakers
-from .meetings import ASK_FIRST, NAMED, MeetingEvent, MeetingSignal, MeetingWatcher
+from .meetings import (
+    ASK_FIRST,
+    NAMED,
+    MeetingEvent,
+    MeetingSignal,
+    MeetingWatcher,
+    app_called,
+    left_out,
+)
 from .misspelled import Dictated
 from .notes_here import NotesHere
 from .overlay import (
@@ -2942,18 +2951,26 @@ class TalkiesService:
         else:
             self.calls.offered(app, match)
 
+        call, only = self.meeting_watcher.current, self.config.audio.system_audio_app
+        unheard = call is not None and left_out(call, only)
+        how = (
+            f"Only your side would be recorded: “Record audio from one app” is set to "
+            f"{app_called(only)}. Change that in Settings › Meetings first."
+            if unheard
+            else "Record it from the pill or the menu bar."
+        )
         title = match.event.title.strip() if match else ""
         if title:
             notify(
                 f"Record “{title}”?",
-                f"The {app} call in your calendar. Record it from the pill or the menu bar.",
+                f"The {app} call in your calendar. {how}",
             )
             # The name beside Record says it all: "Record “Weekly sync”?" left the pill no room.
             message, detail = title, f"{app} call"
         else:
             notify(
                 f"{app} call isn’t being recorded" if again else f"{app} call",
-                "Record it from the pill or the menu bar.",
+                how,
             )
             message, detail = (
                 f"{app} call",
@@ -2963,7 +2980,7 @@ class TalkiesService:
             {
                 "kind": "info",
                 "message": message,
-                "detail": detail,
+                "detail": "Would record only you" if unheard else detail,
                 "action": "record_meeting",
                 "auto_hide_ms": OFFER_HIDE_MS,
             }
@@ -3663,11 +3680,19 @@ class TalkiesService:
                 if quiet >= CALL_SILENT_SECONDS and not active.call_silent_noticed:
                     active.call_silent_noticed = True
                     app = active.app_name or "the call app"
+                    only = getattr(self.recorder, "_system_audio_app", "")
+                    elsewhere = (
+                        f"“Record audio from one app” is set to {app_called(only)}. If the call "
+                        "is in another app, stop, change that in Settings › Meetings and record "
+                        "again. "
+                        if only
+                        else ""
+                    )
                     notify(
                         "No sound from the call",
-                        f"Talkies hears only your microphone. If others are talking, check the "
-                        f"speaker volume in {app} itself: at zero there, nothing reaches Talkies. "
-                        "Your Mac’s own volume doesn’t matter.",
+                        f"Talkies hears only your microphone. {elsewhere}If others are talking, "
+                        f"check the speaker volume in {app} itself: at zero there, nothing reaches "
+                        "Talkies. Your Mac’s own volume doesn’t matter.",
                         urgency="critical",
                     )
         if active.mode == "dictation" and limit > 0 and elapsed >= limit - LIMIT_WARNING_SECONDS:
@@ -8946,6 +8971,8 @@ class TalkiesService:
                 value = value.rstrip("/")
             if key == "system_audio_app":
                 value = systap.app_bundle(value)
+                if value and not IS_MACOS:  # else every meeting after it would be refused
+                    raise ValueError(ONE_APP_ON_A_MAC)
             if key == "always_record":
                 value = ", ".join(callwatch.named(value))
             if key == "default_mode":

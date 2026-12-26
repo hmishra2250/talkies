@@ -2,6 +2,8 @@
 
 On macOS 14.2 or newer, **Settings → Meetings → Call audio** can limit the call's sound to one application. Enter its exact bundle ID, for example `us.zoom.xos` for Zoom. Leave the field empty to record the Mac's full system output. The microphone is a separate track and is recorded in both cases.
 
+One app's sound can be recorded only on a Mac: on Linux the setting is refused.
+
 You can also set the next meeting's source in `~/.config/talkies/config.toml` and restart Talkies.
 
 ```toml
@@ -9,7 +11,7 @@ You can also set the next meeting's source in `~/.config/talkies/config.toml` an
 system_audio_app = "us.zoom.xos"
 ```
 
-Open the app's call before starting the recording. Talkies uses Core Audio's exact process identity. An unavailable app or system-audio helper prevents the meeting from starting. It does not fall back to recording all applications or a loopback device. Recovery uses the same selected app. Changes to this option apply to a new meeting. Pausing and resuming keeps the current meeting’s original choice.
+Open the app's call before starting the recording. When Talkies sees a call in another app, it says that only your side would be recorded as it offers to record, and again as the recording begins. Talkies uses Core Audio's exact process identity. An unavailable app or system-audio helper prevents the meeting from starting, and the message names this setting. It does not fall back to recording all applications or a loopback device. Recovery uses the same selected app. Changes to this option apply to a new meeting. Pausing and resuming keeps the current meeting’s original choice.
 
 An older bundled system-audio helper must be updated before app-only recording can start. Talkies checks its capability through a command that exits without capturing audio, including on older helpers.
 

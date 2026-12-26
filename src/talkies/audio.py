@@ -43,6 +43,9 @@ class NothingRecorded(AudioError):
     or let go while a headset was still being switched on. The pill says so, and nothing else."""
 
 
+ONE_APP_ON_A_MAC = "Recording the sound of one app works only on a Mac."
+
+
 class NoCallSound(AudioError):
     """There is nothing to record the other side of a call from."""
 
@@ -631,9 +634,12 @@ class AudioRecorder:
                 monitor, self.system_source = SYSTEM_AUDIO_PIPE, "tap"
             else:
                 if self._system_audio_app:
+                    # Never every app's sound instead: the user chose one.
                     raise NoCallSound(
-                        "App-only audio needs the macOS 14.2+ system audio helper. "
-                        "No system audio was captured."
+                        "Empty “Record audio from one app” in Settings › Meetings, or use macOS "
+                        "14.2 or later with Talkies’ helper for the call’s sound."
+                        if IS_MACOS
+                        else f"Take system_audio_app out of config.toml. {ONE_APP_ON_A_MAC}"
                     )
                 monitor = default_monitor_source()
                 self.system_source = "loopback" if IS_MACOS else "monitor"

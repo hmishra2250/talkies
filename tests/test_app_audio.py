@@ -7,9 +7,10 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from test_service import service
+from test_callwatch import ZOOM, Desk
+from test_service import _live_meeting, service
 
-from talkies import audio, pauses, systap
+from talkies import audio, meetings, pauses, systap
 from talkies.config import AudioConfig, Config, load_config
 
 
@@ -21,6 +22,7 @@ def test_app_scope_is_an_exact_identity(value):
 
 def test_source_option_is_saved_in_audio_and_can_be_cleared(tmp_path, monkeypatch):
     instance = service(tmp_path, monkeypatch)
+    monkeypatch.setattr("talkies.daemon.IS_MACOS", True)
     assert instance.set_option("system_audio_app", "us.zoom.xos")["ok"]
     assert load_config().audio.system_audio_app == "us.zoom.xos"
     assert instance.set_option("system_audio_app", "")["ok"]
@@ -35,8 +37,114 @@ def test_unavailable_scoped_capture_never_uses_loopback(monkeypatch):
     monkeypatch.setattr(audio, "default_monitor_source", lambda: pytest.fail("broadened capture"))
     recorder = audio.AudioRecorder(AudioConfig(system_audio_app="us.zoom.xos"))
     recorder._system_audio_app = "us.zoom.xos"
-    with pytest.raises(audio.NoCallSound, match="App-only audio"):
+    with pytest.raises(audio.NoCallSound, match="Record audio from one app.* Settings › Meetings"):
         recorder._speaker_side(True)
+
+
+def test_one_apps_sound_is_refused_where_it_can_not_be_recorded(tmp_path, monkeypatch):
+    instance = service(tmp_path, monkeypatch)
+    monkeypatch.setattr("talkies.daemon.IS_MACOS", False)
+    with pytest.raises(ValueError, match="only on a Mac"):
+        instance.set_option("system_audio_app", "us.zoom.xos")
+    assert load_config().audio.system_audio_app == ""
+    assert instance.set_option("system_audio_app", "")["ok"]
+    # Written into config.toml by hand: the way out is said, and no other sound is recorded.
+    monkeypatch.setattr(audio, "IS_MACOS", False)
+    monkeypatch.setattr(audio, "default_monitor_source", lambda: pytest.fail("broadened capture"))
+    recorder = audio.AudioRecorder(AudioConfig(system_audio_app="us.zoom.xos"))
+    recorder._system_audio_app = "us.zoom.xos"
+    with pytest.raises(audio.NoCallSound, match="Take system_audio_app out of config.toml"):
+        recorder._speaker_side(True)
+
+
+def test_an_app_that_is_not_open_is_named_with_the_setting(monkeypatch):
+    answers = {"--preflight": (0, b"app-scope-v1\n"), "--check-app": (3, b"")}
+    monkeypatch.setattr(
+        systap.subprocess,
+        "run",
+        lambda command, **_: subprocess.CompletedProcess(command, *answers[command[1]], b""),
+    )
+    with pytest.raises(RuntimeError) as refused:
+        systap.start(Path("helper"), app="us.zoom.xos")
+    # What to do fits the menu's 80 characters.
+    way = "Open us.zoom.xos, or change “Record audio from one app” in Settings › Meetings."
+    assert str(refused.value).startswith(way) and len(way) <= 80
+
+
+@pytest.mark.parametrize(
+    "call,only,unheard",
+    [
+        ("com.microsoft.teams2", "us.zoom.xos", True),
+        ("us.zoom.xos", "us.zoom.xos", False),
+        ("us.zoom.ZoomPhone", "us.zoom.xos", True),
+        ("com.google.Chrome", "com.google.Chrome.helper", False),
+        ("com.google.Chrome", "com.google.ChromeRemoteDesktop", True),
+        ("com.microsoft.teams2", "", False),
+    ],
+)
+def test_a_call_in_another_app_goes_unheard(call, only, unheard):
+    assert meetings.left_out(meetings.MeetingSignal("A call", call, 1), only) is unheard
+
+
+TEAMS = meetings.MicUser(3, "com.microsoft.teams2")
+
+
+def _desk(tmp_path, monkeypatch, mode):
+    desk = Desk(tmp_path, monkeypatch, mode)
+    desk.service.config.audio.system_audio_app = "us.zoom.xos"
+    desk.service.recorder._system_audio_app = "us.zoom.xos"
+    desk.words = []
+    monkeypatch.setattr("talkies.daemon.notify", lambda *said, **_how: desk.words.append(said))
+    return desk
+
+
+def test_a_call_in_another_app_says_so_before_and_as_it_is_recorded(tmp_path, monkeypatch):
+    desk = _desk(tmp_path, monkeypatch, "notify")
+    desk.users = [TEAMS]
+    desk.run(12)
+    (title, offer) = desk.words[-1]
+    assert title == "Microsoft Teams call"
+    assert offer == (
+        "Only your side would be recorded: “Record audio from one app” is set to Zoom. Change "
+        "that in Settings › Meetings first."
+    )
+    assert desk.shown[-1]["detail"] == "Would record only you"
+    assert desk.service.handle({"command": "record_meeting"})["ok"]
+    (begun,) = [words for title, words in desk.words if title.startswith("The others on the")]
+    assert "set to Zoom" in begun and "Settings › Meetings" in begun
+
+
+def test_a_call_recorded_by_itself_says_so_once(tmp_path, monkeypatch):
+    desk = _desk(tmp_path, monkeypatch, "auto")
+    desk.users = [TEAMS]
+    desk.run(30)
+    assert desk.service.active is not None
+    assert len([words for words in desk.words if "aren’t being recorded" in words[0]]) == 1
+
+
+def test_the_app_that_is_recorded_says_nothing(tmp_path, monkeypatch):
+    desk = _desk(tmp_path, monkeypatch, "notify")
+    desk.users = [ZOOM]
+    desk.run(12)
+    assert desk.words[-1] == ("Zoom call", "Record it from the pill or the menu bar.")
+    assert desk.service.handle({"command": "record_meeting"})["ok"]
+    assert not [words for words in desk.words if "one app" in " ".join(words)]
+
+
+def test_a_silent_call_names_the_setting(tmp_path, monkeypatch):
+    instance = _live_meeting(tmp_path, monkeypatch)
+    said = []
+    monkeypatch.setattr("talkies.daemon.notify", lambda *words, **_: said.append(words))
+    active = instance.active
+    active.silent_noticed = True
+    instance.recorder._system_audio_app = "us.zoom.xos"
+    monkeypatch.setattr(active.live, "remote_silent", lambda: True)
+    monkeypatch.setattr(active.live, "remote_silent_seconds", lambda: 31.0)
+    instance.check_recording(now=active.started_at.timestamp() + 60)
+    (title, words) = said[-1]
+    assert title == "No sound from the call"
+    assert "“Record audio from one app” is set to Zoom" in words
+    assert "Settings › Meetings" in words and "speaker volume" in words
 
 
 def test_unavailable_app_never_starts_the_recording(monkeypatch):
@@ -47,7 +155,7 @@ def test_unavailable_app_never_starts_the_recording(monkeypatch):
 
     monkeypatch.setattr(systap.subprocess, "run", unavailable)
     monkeypatch.setattr(systap.subprocess, "Popen", lambda *a, **kw: pytest.fail("started"))
-    with pytest.raises(RuntimeError, match="Open its call first"):
+    with pytest.raises(RuntimeError, match="Open [a-z.]+, or change"):
         systap.start(Path("helper"), app="us.zoom.xos")
 
 

@@ -311,7 +311,11 @@ def start(path: Path, *, app: str = "") -> subprocess.Popen[bytes]:
                 "Could not check the chosen audio app; nothing was captured"
             ) from exc
         if ready.returncode != 0 or ready.stdout.strip() != b"ready":
-            raise RuntimeError("The chosen audio app is unavailable. Open its call first")
+            # What to do comes first: the menu shows 80 characters.
+            raise RuntimeError(
+                f"Open {app}, or change “Record audio from one app” in Settings › Meetings. Only "
+                "that app’s sound is to be recorded, and it isn’t open"
+            )
     process = subprocess.Popen(
         [str(path), *(["--app", app] if app else [])],
         stdin=subprocess.DEVNULL,
