@@ -1102,7 +1102,8 @@ class Server:
         rows = store.search(
             limit=limit, mode="meeting", include_private=False, folder=folder
         ) + store.search(limit=limit, mode="note", include_private=False, folder=folder)
-        rows = sorted(rows, key=lambda row: int(row["id"]), reverse=True)[:limit]
+        # By when they were: one brought in from another app is newer in number than in time.
+        rows = sorted(rows, key=lambda row: (_when(row), int(row["id"])), reverse=True)[:limit]
         if not rows:
             return "No meetings or voice notes yet.", {"items": []}
         items = []
