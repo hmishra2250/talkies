@@ -40,7 +40,8 @@ in case another writer changes the file at the same instant.
 
 Renaming a client dictionary keeps publishing that dictionary. Removing it disconnects its
 publisher and leaves the shared file as it was. Recreating the dictionary, including Undo, does
-not reconnect it. Publish again explicitly to share its words.
+not reconnect it. Publish again explicitly to share its words. To go on in the same file, so that
+nobody has to follow another one, delete that file first.
 
 ## Follow the list
 

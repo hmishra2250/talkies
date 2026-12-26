@@ -522,7 +522,8 @@ def test_an_interrupted_rename_cannot_leave_a_publisher_on_a_reusable_name(
             }
         )
         assert not response["ok"]
-    assert not t.shared_words.path.exists()
+    # Settings that weren't written changed nothing: still published, as Atlas.
+    assert t.shared_words.path.exists() is (failure == "settings")
     reused = "Atlas Ltd" if failure == "settings" else "Atlas"
     assert t.handle(
         {
@@ -534,7 +535,7 @@ def test_an_interrupted_rename_cannot_leave_a_publisher_on_a_reusable_name(
     )["ok"]
     t.shared_words = shared_words.SharedWords(t)
     t.shared_words.poll()
-    assert t.shared_words.command({}) == {"ok": True, "connected": False}
+    assert t.shared_words.command({})["connected"] is (failure == "settings")
     assert json.loads(client.read_text())["words"] == original
 
 

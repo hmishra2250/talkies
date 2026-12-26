@@ -1233,9 +1233,15 @@ def _to_change(path: Path) -> str:
     be, on the safe side in writing too: the person's own is kept beside it first."""
 
     path.parent.mkdir(parents=True, exist_ok=True)
-    if not path.exists():
+    if not path.exists() and not path.is_symlink():
         return DEFAULT_CONFIG
-    found = settings_file.read(path)
+    try:
+        found = settings_file.read(path)
+    except FileNotFoundError:  # a link to nothing: what the file asked for can't be told
+        text = DEFAULT_CONFIG
+        for key, value in _safe_side(settings_file.Read({}, "")).items():
+            text = _with_setting(text, "behavior", key, value)
+        return text
     if found.whole:
         return found.text
     text = found.text or DEFAULT_CONFIG
@@ -1353,14 +1359,16 @@ def save_dictionaries(
     was: Was = None,
     modes: dict[str, dict[str, Any]] | None = None,
     modes_were: Was = None,
+    renamed: tuple[str, str] | None = None,
 ) -> None:
     """Save named sets in one table, preserving all other settings; with ``modes``, those that
-    use them too, in the same write: a rename never lands without its modes."""
+    use them too, in the same write: a rename never lands without its modes. ``renamed``: the old
+    name of one and its new one, so that words typed under the old one go with it."""
     path = path or config_dir() / "config.toml"
     original = _to_change(path)
     if modes is not None:
         original = _with_modes(original, modes, modes_were)
-    values = _with_typed(values, was, original, "dictionaries")
+    values = _with_typed(values, was, original, "dictionaries", renamed)
     while own := re.search(_header(r"dictionaries[ \t]*\.[^\n\]]+"), plain := _plain(original)):
         after = re.search(_ANY_SECTION, plain[own.end() :])
         end = own.end() + after.start() if after else len(original)
@@ -1409,14 +1417,25 @@ def _with_values(original: str, name: str, values: dict[str, Any], was: Was) -> 
     return _with_table(original, name, _with_typed(values, was, original, name))
 
 
-def _with_typed(values: dict[str, Any], was: Was, original: str, name: str) -> dict[str, Any]:
+def _with_typed(
+    values: dict[str, Any],
+    was: Was,
+    original: str,
+    name: str,
+    renamed: tuple[str, str] | None = None,
+) -> dict[str, Any]:
     """``values``, and what the file's [name] table says that Talkies never read: lines written
     by hand while it runs, which it uses once it is started again."""
 
     if was is None or original == DEFAULT_CONFIG:  # as Talkies writes it: nobody's hand
         return values
     typed = tomllib.loads(original).get(name)  # (_to_change: it can be read)
-    return _merged(values, was, typed) if isinstance(typed, dict) else values
+    if not isinstance(typed, dict):
+        return values
+    if renamed:
+        old, new = renamed
+        was, typed = ({new if k == old else k: v for k, v in one.items()} for one in (was, typed))
+    return _merged(values, was, typed)
 
 
 def _merged(
@@ -1451,10 +1470,41 @@ def _toml_key(key: str) -> str:
     return key if re.fullmatch(r"[A-Za-z0-9_-]+", key) else json.dumps(key, ensure_ascii=False)
 
 
+def _as_section(original: str, name: str) -> str:
+    """The file's text with a table written in another of TOML's ways, "behavior.paste = false" or
+    "behavior = { paste = false }", under a [behavior] heading, where changes are written. One that
+    isn't a table ("behavior = 5") stays as a comment, with the safe side, as it is read
+    (load_config)."""
+
+    if re.search(_header(re.escape(name)), _plain(original)):
+        return original
+    try:
+        there = tomllib.loads(original).get(name)
+    except tomllib.TOMLDecodeError:
+        return original
+    if there is None:
+        return original
+    first = re.search(_ANY_SECTION, _plain(original))
+    top = original[: first.start()] if first else original
+    line = rf"(?m)^[ \t]*{re.escape(name)}[ \t]*[.=][^\n]*(?:\n|\Z)"
+    if not isinstance(there, dict):
+        kept = re.sub(line, lambda found: f"{settings_file.UNREAD}{found[0].strip()}\n", top)
+        made = kept + original[len(top) :]
+        return _with_table(made, name, _SAFE) if name == "behavior" else made
+    values = "".join(f"{_toml_key(key)} = {_toml(value)}\n" for key, value in there.items())
+    made = f"{re.sub(line, '', top)}{original[len(top) :].rstrip()}\n\n[{name}]\n{values}"
+    try:  # a value over several lines, or [behavior.more] further down: left as it was
+        same = tomllib.loads(made) == tomllib.loads(original)
+    except tomllib.TOMLDecodeError:
+        same = False
+    return made if same else original
+
+
 def _with_table(original: str, name: str, values: dict[str, Any], *, in_order: bool = False) -> str:
     """The file's text with its [name] table of strings (or inline tables) replaced or added: by
     name, or ``in_order`` as ``values`` has them."""
 
+    original = _as_section(original, name)
     plain = _plain(original)
     section = re.search(_header(re.escape(name)), plain)
     lines = "".join(
@@ -1491,6 +1541,7 @@ def save_setting(
 def _with_setting(original: str, section_name: str, key: str, value: object) -> str:
     """The file's text with one setting replaced or added."""
 
+    original = _as_section(original, section_name)
     section = re.search(_header(re.escape(section_name)), original)
     setting = f"{key} = {json.dumps(value, ensure_ascii=False)}\n"
     if section:

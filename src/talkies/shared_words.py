@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import errno
 import hashlib
 import json
 import os
@@ -136,7 +135,8 @@ class SharedWords:
     @contextlib.contextmanager
     def dictionary_change(self, old: str, name: str) -> Iterator[None]:
         """Keep the publisher tied to this dictionary while its local settings change.
-        Removal retires it permanently. A failed or interrupted rename leaves it disconnected.
+        Removal retires it permanently. An interrupted rename leaves it disconnected; one whose
+        settings couldn't be written changed nothing, and leaves it as it was.
         Shared-volume I/O never holds this lock."""
 
         with self.local:
@@ -149,7 +149,13 @@ class SharedWords:
                     self.path.unlink()
                 else:
                     state = {}
-            yield
+            try:
+                yield
+            except Exception:
+                if state:
+                    with contextlib.suppress(OSError):
+                        _write(self.path, state)
+                raise
             if state and name:
                 _write(self.path, {**state, "dictionary": name})
 
@@ -255,7 +261,9 @@ class SharedWords:
             except (OSError, ValueError):
                 same = False
             if not same:
-                raise FileExistsError(errno.EEXIST, "", str(path))
+                raise ValueError(
+                    f"There is already something at {path}. Delete it first, or choose a new name"
+                )
         with outbound.leave(self._trip(path, name, entries), left=False) as going:
             if not there:
                 _write(path, payload, new=True)
