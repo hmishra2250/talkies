@@ -1392,8 +1392,10 @@ For an app's folder copied from another computer, add `--from FOLDER`.
 
 A dictionary in a file works the same way: `talkies import words.csv` shows it and `--apply` adds
 it. It can be CSV (what is heard, what to write), one word on each line, or JSON.
-`talkies export-dictionary words.csv` (or `.json`) writes yours, and reads back the same. What came
-from files is taken out with `talkies import file --undo`.
+`talkies export-dictionary words.csv` (or `.json`) writes yours, and reads back the same. In a CSV
+an entry that begins with `=`, `+`, `-` or `@` has an apostrophe before it, so that a spreadsheet
+doesn't work it out as a formula. What came from files is taken out with
+`talkies import file --undo`.
 
 ### Coming from Wispr Flow
 
