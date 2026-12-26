@@ -223,3 +223,23 @@ return { compare, undo, banner: nodes.banner.innerHTML, move: moveGroup()[2] };
     assert ("talkies undo" in result["undo"]) is there
     for place in ("compare", "move"):
         assert (link in result[place]) is not there, place
+
+
+def test_assistants_that_could_not_be_looked_for_are_not_left_out_in_silence(
+    tmp_path: Path,
+) -> None:
+    result = run_page(
+        tmp_path,
+        HERE
+        + """
+H.routes["/api/connections"] = () => ({ ok: false, error: "Talkies is busy" });
+await settings();
+const seen = [row("assistants-unseen"), row("assistant-codex")];
+H.routes["/api/connections"] = all3;
+await connectAction("connect-look", { dataset: {} });
+return { seen, now: [row("assistants-unseen"), row("assistant-codex")] };
+""",
+    )
+    assert "couldn’t look for them: Talkies is busy" in result["seen"][0]
+    assert 'data-action="connect-look"' in result["seen"][0] and result["seen"][1] == ""
+    assert result["now"][0] == "" and "Codex" in result["now"][1]

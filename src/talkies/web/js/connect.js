@@ -4,20 +4,20 @@
    that can read Talkies. Setup shows the assistants too, in a step near its end. Each row says what
    is written where, and nothing is written until its button is pressed. */
 
-S.connect = { terminal: null, assistants: null, busy: "", said: {}, failed: "" };
+S.connect = { terminal: null, assistants: null, busy: "", said: {}, failed: "", unseen: "" };
 
 const WHAT_THEY_READ = "A connected assistant can read your dictations, voice notes and meetings, with your notes and their write-ups, but never private ones. What it reads goes to the company that runs its model.";
 
 async function loadConnections() {
   try {
     takeConnections(await getJson("/api/connections"));
-  } catch {
-    /* an older service: the rows aren't there */
+  } catch (error) {
+    S.connect.unseen = error.message; // what was known before stays as it is
   }
 }
 
 function takeConnections({ terminal = null, assistants = null }) {
-  Object.assign(S.connect, { terminal, assistants });
+  Object.assign(S.connect, { terminal, assistants, unseen: "" });
   if (S.service && terminal) S.service.command = terminal.state === "ready";
 }
 
@@ -74,8 +74,11 @@ function assistantRow(one) {
   return settingRow(`assistant-${one.id}`, one.name, detail, control, { tone, more: one.change || "", html: connectSaid(one.id) });
 }
 
+// They couldn't be looked for, which is not to say that there are none.
+const lookAgain = () => settingRow("assistants-unseen", "Assistants and the terminal command", `Talkies couldn’t look for them: ${S.connect.unseen}`, '<button type="button" class="btn" data-action="connect-look" data-focus="connect-look">Look again</button>', { tone: " err" });
+
 function assistantGroup(switches) {
-  const rows = (S.connect.assistants || []).map(assistantRow);
+  const rows = S.connect.assistants ? S.connect.assistants.map(assistantRow) : S.connect.unseen ? [lookAgain()] : [];
   return ["AI assistants", [...rows, ...switches], rows.length ? `${WHAT_THEY_READ} Your two switches above decide whether it may do more. A file that is changed is first copied beside itself, with the date.` : ""];
 }
 
@@ -93,7 +96,7 @@ function assistantsStatus() {
 function viewAssistants() {
   const settings = (label, id) => `<button type="button" class="link" data-page-link="settings" data-setting="${id}">${label}</button>`;
   let html;
-  if (!S.connect.assistants) html = '<p class="p">Looking for them…</p>';
+  if (!S.connect.assistants) html = S.connect.unseen ? `<div class="plain">${lookAgain()}</div>` : '<p class="p">Looking for them…</p>';
   else if (noAssistants()) html = `<p class="p">Claude Code, Claude Desktop, Codex and Cursor can answer from your meetings. None of them is on ${where()}. When one is, connect it in ${settings(`${pageLabel("settings")}, Connections`, "AI assistants")}.</p>`;
   else html = `<p class="p">Ask them “what did we decide about the launch?” and they look it up in Talkies. ${WHAT_THEY_READ} ${settings("What else they may do", "mcp_allow_changes")}</p><div class="plain">${assistantsHere().map(assistantRow).join("")}</div>`;
   // The disk image comes without the command, and here is where to say so.
@@ -106,6 +109,11 @@ function viewAssistants() {
 async function connectAction(action, target) {
   const c = S.connect;
   if (c.busy) return;
+  if (action === "connect-look") {
+    await loadConnections();
+    updatePage();
+    return;
+  }
   const on = target.dataset.on === "true";
   const id = action === "connect-terminal" ? "terminal" : target.dataset.id;
   Object.assign(c, { busy: id, said: {}, failed: "" });
