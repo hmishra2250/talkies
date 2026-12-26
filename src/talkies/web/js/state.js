@@ -146,6 +146,7 @@ const S = {
   wordsOpen: false,
   wordDrafts: new Map(),
   wordState: "",
+  wordSaving: false,
   // What left this computer (ledger.js): the counts Home and Settings show, and the page's list.
   left: null,
   trips: { who: "", items: [], more: false, loaded: false },
