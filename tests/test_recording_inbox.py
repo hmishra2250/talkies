@@ -1,7 +1,10 @@
 import hashlib
 import json
+import os
 import time
 import types
+from datetime import datetime
+from pathlib import Path
 
 import pytest
 from test_files import Engine, wait, write_wav
@@ -167,6 +170,23 @@ def test_cli_and_invalid_options(inbox):
     ]:
         answer = t.handle({"command": "recording_inbox", "action": "scan", "folder": str(place)})
         assert not answer["ok"] and said in answer["error"]
+
+
+def test_an_import_keeps_the_date_of_its_recording(inbox):
+    t, folder = inbox
+    recorded = datetime(2026, 3, 5, 16, 40).astimezone()
+    for name, when in [("old.wav", recorded.timestamp()), ("dateless.wav", 0)]:
+        path = folder / name
+        path.write_bytes(b"sound of " + name.encode())
+        os.utime(path, (when, when))
+    items = {row["name"]: row for row in scan(t, folder, True)["items"]}
+    old = t.store.get(items["old.wav"]["transcript_id"])
+    assert datetime.fromisoformat(old["created_at"]) == recorded
+    assert "2026-03-05" in str(old["note_path"])
+    assert "- Recorded: 2026-03-05T16:40:00" in Path(old["note_path"]).read_text()
+    dateless = t.store.get(items["dateless.wav"]["transcript_id"])
+    assert datetime.fromisoformat(dateless["created_at"]).year >= 2026
+    assert "- Added: " in Path(dateless["note_path"]).read_text()
 
 
 def watch(t, folder, *, passes, between=lambda n: None, ask_again=None):

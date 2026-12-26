@@ -41,7 +41,8 @@ not to clear the folder.
 
 Imports are private by default and no summary or integration is sent automatically. Review an
 import in History, give it a title and change its privacy there when you choose to share it.
-Talkies' normal meeting-audio retention preference applies to its copy. Your source remains in
+It has the date of the recording's file, so History lists it on the day it was made.
+Talkies' normal meeting-audio retention preference applies to its copy, counted from that day. Your source remains in
 the inbox regardless of that preference.
 
 ## Keep checking while you work

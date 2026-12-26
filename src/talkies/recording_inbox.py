@@ -12,6 +12,7 @@ import sys
 import threading
 import time
 from dataclasses import dataclass, replace
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +25,14 @@ MAX_FILES = 500
 
 def _identity(info: os.stat_result) -> tuple[int, ...]:
     return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def _made(info: os.stat_result) -> datetime | None:
+    """When it was recorded: a recorder closes its file at the end, and copying keeps that time.
+    None for a file that was given none on its way here."""
+
+    made = datetime.fromtimestamp(info.st_mtime).astimezone()
+    return made if made.year >= 2000 and made <= datetime.now().astimezone() else None
 
 
 def _receipts(store: Any) -> None:
@@ -206,7 +215,9 @@ class RecordingInbox:
                 self._report({"name": path.name, "state": "ready", "bytes": info.st_size})
                 return
             source.seek(0)
-            added = self.service.files.add(path.name, info.st_size, inbox_sha256=digest)
+            added = self.service.files.add(
+                path.name, info.st_size, inbox_sha256=digest, made=_made(info)
+            )
             key = added["file"]["id"]
             try:
                 self.service.files.receive(

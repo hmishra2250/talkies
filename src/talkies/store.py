@@ -2748,8 +2748,10 @@ def write_note(
     model: str | None = None,
     title: str = "",
     file: str = "",
+    recorded: bool = True,
 ) -> Path:
-    """``title`` and ``file``: those of a file added in the window, which wasn't recorded now."""
+    """``title`` and ``file``: those of a file added in the window. ``recorded``: whether
+    ``started_at`` is when it was recorded, rather than when it was added."""
 
     directory = data_dir() / ("meetings" if mode == "meeting" else "notes")
     stamp = started_at.astimezone().strftime("%Y-%m-%d_%H-%M-%S")
@@ -2772,7 +2774,7 @@ def write_note(
         directory,
         f"{stamp}-{mode}",
         f"# {title}\n\n"
-        f"- {'Added' if file else 'Recorded'}: "
+        f"- {'Recorded' if recorded else 'Added'}: "
         f"{started_at.astimezone().isoformat(timespec='seconds')}\n"
         + (f"- File: {file}\n" if file else "")
         + f"{invited_line}{audio_line}"
