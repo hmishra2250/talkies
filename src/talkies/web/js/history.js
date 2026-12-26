@@ -145,6 +145,22 @@ function fillPane(item, chatting = null) {
   if (canShape(item)) loadShaper();
   if (item?.metadata?.voices_status === "working") watchVoices(item.id);
   if (item && !longOne(item)) loadPeaks(item);
+  if (item?.mode === "note") loadPages(item);
+}
+
+// A note kept from everybody or thrown away: the published pages that show it all the same, which a
+// list doesn't say. A meeting has a page of its own, which asks.
+async function loadPages(item) {
+  if (item.pages !== undefined || !(item.metadata?.private || item.status === "cancelled")) return;
+  item.pages = null; // asked once
+  try {
+    const { item: now } = await getJson(`/api/transcripts/${item.id}`);
+    if (!now.pages) return;
+    item.pages = now.pages;
+    if (onList() && S.sel === item.id) updatePane();
+  } catch {
+    delete item.pages; // when it is next shown
+  }
 }
 
 const ROW_NAME = 140; // characters of a dictation that a screen reader says for its row

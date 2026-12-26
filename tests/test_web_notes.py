@@ -272,3 +272,37 @@ return seen;
 """,
     )
     assert result == [[True, 0, 0], [False, 1, 1], [False, 1, 1]]
+
+
+def test_a_note_kept_back_names_the_pages_that_still_show_it_when_opened_again(
+    tmp_path: Path,
+) -> None:
+    result = run_page(
+        tmp_path,
+        NOTES
+        + """
+const pages = { said: "~/a.html still shows it.", do: "Delete the file." };
+const priv = { metadata: { private: true } };
+items = [item(5), item(4, { status: "cancelled" }), item(3, priv), item(2, priv)];
+for (const id of [2, 3, 4, 5]) {
+  H.routes[`/api/transcripts/${id}`] = () => {
+    const one = items.find((each) => each.id === id);
+    return { ok: true, item: { ...one, ...(id === 2 ? {} : { pages }) } };
+  };
+}
+const says = () => pane().innerHTML.includes("~/a.html still shows it. Delete the file.");
+const seen = {};
+await open("notes");
+S.thrownOpen = true;
+for (const id of [5, 4, 3, 2]) {
+  showItem(id);
+  await H.advance(300);
+  updateHistory();
+  await H.advance(300);
+  seen[id] = [says(), H.requests.filter((r) => r.path === `/api/transcripts/${id}`).length];
+}
+return seen;
+""",
+    )
+    # One that may be read by assistants isn't asked about, the others once.
+    assert result == {"5": [False, 0], "4": [True, 1], "3": [True, 1], "2": [False, 1]}
