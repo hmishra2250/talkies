@@ -12,7 +12,7 @@ talkies clip 42 ~/Desktop/client-decision --start 90 --end 135
 ```
 
 The destination must be a new folder whose parent exists. Talkies never replaces an existing
-folder or file. The folder contains three files.
+folder or file. The folder contains three files, which only you can read until you allow others.
 
 - `clip.wav` has only the selected recording samples.
 - `transcript.md` identifies the original meeting and selected range. Its timestamps refer to

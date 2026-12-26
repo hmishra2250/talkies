@@ -59,6 +59,8 @@ def problem(exc: OSError) -> str:
     name = exc.filename
     if not name or exc.errno is None:
         return str(exc)
+    if exc.errno == errno.ENOENT and not Path(name).parent.is_dir():
+        return f"There is no folder at {Path(name).parent}"
     said = {
         errno.EEXIST: f"There is already something at {name}. Choose a new name",
         errno.ENOENT: f"{name} isn’t there",

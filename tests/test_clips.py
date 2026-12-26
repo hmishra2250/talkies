@@ -58,6 +58,9 @@ def test_exports_exact_audio_and_matching_words(meeting):
         "1\n00:00:00,500 --> 00:00:02,500\nAgreed Friday.\n\n"
     )
     assert output.stat().st_mode & 0o077 == 0
+    assert {file.name: file.stat().st_mode & 0o777 for file in output.iterdir()} == dict.fromkeys(
+        ("clip.wav", "transcript.md", "clip.srt"), 0o600
+    )
     assert store.get(item)["text"] == "Secret before. Agreed Friday. Secret after."
 
 
@@ -153,15 +156,29 @@ def test_partial_line_never_adds_words_outside_the_audio(meeting):
 
 def test_write_failure_removes_only_the_new_folder(meeting, monkeypatch):
     store, item, output = meeting
-    original = Path.write_text
+    original = clips._new
 
-    def fail(path, *args, **kwargs):
+    def fail(path):
         if path.name == "clip.srt":
             raise OSError("disk full")
-        return original(path, *args, **kwargs)
+        return original(path)
 
-    monkeypatch.setattr(Path, "write_text", fail)
+    monkeypatch.setattr(clips, "_new", fail)
     with pytest.raises(OSError, match="disk full"):
         clips.export(store, item, 3, 5, output)
     assert not output.exists()
     assert Path(store.get(item)["audio_path"]).is_file()
+
+
+def test_a_folder_that_is_there_or_a_parent_that_is_not_is_said_in_words(meeting, capsys):
+    store, item, output = meeting
+    output.mkdir()
+    for place in (output, output.parent / "nowhere" / "clip"):
+        args = cli.build_parser().parse_args(
+            ["clip", str(item), str(place), "--start", "3", "--end", "5"]
+        )
+        assert clips.run(args, open_store=lambda: store) == 1
+    assert capsys.readouterr().err.splitlines() == [
+        f"talkies: There is already something at {output}. Choose a new name",
+        f"talkies: There is no folder at {output.parent / 'nowhere'}",
+    ]

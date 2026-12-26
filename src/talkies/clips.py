@@ -5,14 +5,15 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import shutil
 import sys
 import wave
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
-from . import exports, fixed_lines
+from . import exports, fixed_lines, published
 from .live import format_segments
 from .store import TranscriptStore, is_private, meeting_title
 
@@ -43,7 +44,13 @@ def run(args: argparse.Namespace, *, open_store: Callable[[], Any] = TranscriptS
             include_private=args.include_private,
         )
     except (ClipError, OSError, wave.Error, EOFError) as exc:
-        print(f"talkies: {exc}", file=sys.stderr)
+        if isinstance(exc, OSError):
+            said = published.problem(exc)
+        elif isinstance(exc, ClipError):
+            said = str(exc)
+        else:
+            said = "This meeting’s recording isn’t WAV sound that can be cut"
+        print(f"talkies: {said}", file=sys.stderr)
         return 1
     print(args.output)
     return 0
@@ -122,7 +129,7 @@ def export(
         try:
             recording.setpos(first)
             remaining = last - first
-            with wave.open(str(output / "clip.wav"), "wb") as target:
+            with _new(output / "clip.wav") as file, wave.open(file, "wb") as target:
                 target.setparams(recording.getparams())
                 while remaining:
                     count = min(remaining, rate)
@@ -132,13 +139,20 @@ def export(
                         raise ClipError("The recording ended before the selected range")
                     target.writeframesraw(chunk)
                     remaining -= frames
-            (output / "transcript.md").write_text(markdown, encoding="utf-8")
-            (output / "clip.srt").write_text(subtitles, encoding="utf-8")
+            for name, text in (("transcript.md", markdown), ("clip.srt", subtitles)):
+                with _new(output / name) as file:
+                    file.write(text.encode())
             if store.get(item) != row or not path.is_file():
                 raise ClipError("This meeting changed during export. Choose the passage again")
         except BaseException:
             shutil.rmtree(output)
             raise
+
+
+def _new(path: Path) -> BinaryIO:
+    """For its owner alone, also once it has been taken out of the folder."""
+
+    return os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb")
 
 
 def _lines(value: Any, start: float, end: float) -> list[dict[str, Any]]:
