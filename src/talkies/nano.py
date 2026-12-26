@@ -315,7 +315,8 @@ def _run(command: list[str], *, terminal: bool) -> None:
 
 def model_path(*, offline: bool = True) -> Path:
     """The model's folder at the pinned commit, downloading it first unless ``offline``.
-    ``TALKIES_NANO_MODEL`` names another folder of the same weights (development)."""
+    ``TALKIES_NANO_MODEL`` names local weights. A compatible 4-bit Nano config also opts
+    into the experimental fast reader (docs/nano-local-fast.md)."""
 
     override = os.environ.get("TALKIES_NANO_MODEL")
     if override:
@@ -328,6 +329,23 @@ def model_path(*, offline: bool = True) -> Path:
                 REPO, revision=REVISION, allow_patterns=FILES, local_files_only=offline
             )
         )
+
+
+def local_fast(folder: Path) -> bool:
+    """Only an explicit local 4-bit Nano override selects the experimental fast reader."""
+
+    if not os.environ.get("TALKIES_NANO_MODEL"):
+        return False
+    try:
+        config = json.loads((folder / "config.json").read_text("utf-8"))
+        return (
+            config.get("model_type") == "cohere_asr_v2"
+            and config.get("quantization", {}).get("bits") == 4
+            and config.get("encoder_config", {}).get("num_hidden_layers") == 24
+            and config.get("decoder_config", {}).get("num_hidden_layers") == 4
+        )
+    except (OSError, ValueError, AttributeError):
+        return False
 
 
 def weights_here() -> bool:
@@ -478,10 +496,10 @@ class NanoTranscriber:
         return {
             "runtime": f"mlx-audio {self._ready.get('mlx_audio')} (mlx {self._ready.get('mlx')})",
             "device": "gpu",
-            "precision": "bfloat16",
-            "repository": REPO,
+            "precision": "4bit" if self._ready.get("fast") else "bfloat16",
+            "repository": "local" if self._ready.get("fast") else REPO,
             "revision": snapshot_revision(self._path),
-            "policy": CANDIDATE,
+            "policy": "local-fast-4bit" if self._ready.get("fast") else CANDIDATE,
         }
 
     # -- what it cost --
@@ -498,7 +516,12 @@ class NanoTranscriber:
 
         with self._stats_lock:
             stats, self._stats = self._stats, Stats(cold=not self.loaded)
-        return stats.as_dict() if stats.calls else None
+        if not stats.calls:
+            return None
+        counted = stats.as_dict()
+        if self._ready.get("fast"):
+            counted["candidate"] = "local-fast-4bit"
+        return counted
 
     def _count(self, **values: Any) -> None:
         with self._stats_lock:
@@ -535,6 +558,8 @@ class NanoTranscriber:
             lambda offline: model_path(offline=offline), self.config.offline
         )
         command = [str(runtime_python()), "-I", str(worker_script()), "--model", str(self._path)]
+        if local_fast(self._path):
+            command.append("--fast")
         environment = {
             **os.environ,
             "HF_HUB_OFFLINE": "1",
@@ -637,7 +662,12 @@ class NanoTranscriber:
                 self._start()
                 process = self._process
             assert process is not None
-            header = json.dumps({"op": "transcribe", "samples": len(data) // 4}) + "\n"
+            request = {"op": "transcribe", "samples": len(data) // 4}
+            if self._ready.get("fast"):
+                from . import own_words
+
+                request["words"] = list(own_words.wanted())
+            header = json.dumps(request) + "\n"
             started = time.perf_counter()
             message = self._reply(
                 process,
