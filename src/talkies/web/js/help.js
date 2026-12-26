@@ -128,6 +128,12 @@ const QUESTIONS = [
     () => `<p>Choose how much Talkies tidies: from only the words, to leaving out “um” and what you took back. History always has what you really said.</p><div class="acts">${settingButton("cleanup_level", "How much to clean up")}</div>`],
   ["call", "How do I record a call?", ["meeting", "zoom", "teams", "record", "call", "notes of a meeting"],
     () => `<p>Press Record a meeting when it begins. Nobody joins the call, and both sides are written down on ${where()}. Tell the others that you are recording.</p><div class="acts">${pageButton("meetings", "Open Meetings")}</div>`],
+  ["website", "Can it write differently for one client or website?", ["website", "site", "web page", "browser", "url", "domain", "per app", "for each client", "gmail"],
+    () => `<p>Yes, with a mode of its own. Make one under Modes and say there how it writes and which words it knows. Then give it a shortcut${mac() ? ", or name the apps and the websites it is for" : ", or name the apps it is for"}.</p><p>The words of each client go into a list of their own, under Client and project dictionaries.</p><div class="acts">${pageButton("modes", "Open Modes")}</div>`],
+  ["subtitles", "How do I get subtitles for a video?", ["subtitles", "srt", "vtt", "webvtt", "subtitle file", "closed captions", "caption file"],
+    () => `<p>Drop the video on this window, or press Transcribe a file. When it is in History, open it, press More and choose Save as Subtitles, SRT. Meetings and voice notes have the same.</p><div class="acts">${pageButton("history", "Open History")}</div>`],
+  ["login", "Does it start by itself when I log in?", ["start at login", "open at login", "launch at startup", "start at startup", "autostart", "automatically start", "login item", "boot", "startup"],
+    () => (mac() ? "<p>Yes, once Open at Login is ticked in Talkies’ menu, under its icon in the menu bar. Choose it there to turn it on or off.</p>" : "<p>Yes. The installer sets that up, and Talkies then waits in the background for your key.</p>")],
   ["bigger", "Can I make the text bigger?", ["bigger", "larger", "small letters", "zoom", "read", "eyes", "font"],
     () => `<p>Press ${keysHtml(mac() ? "⌘" : "Ctrl", "+")} for bigger and ${keysHtml(mac() ? "⌘" : "Ctrl", "−")} for smaller, on any page.</p><div class="acts">${settingButton("text_size", "Text size")}</div>`],
 ];

@@ -3,6 +3,8 @@ the one button that mends it, and is found in the words of somebody who doesn't 
 
 from __future__ import annotations
 
+import html
+import json
 import re
 import shlex
 from pathlib import Path
@@ -210,7 +212,7 @@ for (const id of ids) {
   openQuestion(id);
   const html = more();
   out.open[id] = {
-    command: html.match(/data-text="([^"]*)"/)?.[1].replaceAll("&quot;", '"').replaceAll("&#39;", "'"),
+    command: html.match(/data-text="([^"]*)"/)?.[1],
     page: html.match(/class="qa-a"[\\s\\S]*?href="([^"]*)"/)?.[1],
   };
 }
@@ -220,7 +222,7 @@ return out;
     assert {name.removeprefix("more-") for name in result["ids"]} == TEN
     parser = cli.build_parser()
     for name, shown in result["open"].items():
-        words = shlex.split(shown["command"].split(" | ")[0])
+        words = shlex.split(html.unescape(shown["command"]).split(" | ")[0])
         assert words[:2] == ["talkies", name.removeprefix("more-")]
         parser.parse_args(words[1:])  # it can be typed as it stands
         assert shown["page"].startswith(GUIDE)
@@ -228,3 +230,81 @@ return out;
     links = re.findall(r'<a [^>]*href="([^"]*)" target="_blank" rel="noopener', result["shut"])
     assert links == [f"{GUIDE}guide.md", f"{GUIDE}workflows.md"]
     assert 'data-setting="talkies_command"' in result["shut"]
+
+
+# What is typed, and what has to be found by it: a command, a page, a question or a setting (its
+# row). In the palette it is the first that Return would take; in Settings' search it is shown.
+FINDS = {
+    "client dictionary": "word-lists",
+    "project dictionary": "word-lists",
+    "website": "help website",
+    "default mode": "page modes",
+    "bundle id": "setting system_audio_app",
+    "call audio": "setting system_audio_app",
+    "start at login": "help login",
+    "subtitles": "help subtitles",
+    "srt": "help subtitles",
+    "phone": "help more-inbox",
+    "team dictionary": "help more-shared-words",
+    "screenshot": "help more-visual",
+    "translate": "help more-captions",
+    "captions": "help more-captions",
+    "hubspot": "help more-crm",
+    "crm": "help more-crm",
+    "publish": "help more-collection",
+    "clip": "help more-clip",
+    "draft a reply": "help more-reply",
+    "live typing": "help more-draft",
+    "formatter": "help more-format",
+}
+# These have a command that does it at once, or a page, which comes before Help.
+PALETTE_FIRST = {"default mode": "mode-default", "captions": "live-panel"}
+
+
+@pytest.mark.parametrize("where", ["palette", "settings"])
+def test_words_people_type_find_what_has_a_command_only(tmp_path: Path, where: str) -> None:
+    result = run_page(
+        tmp_path,
+        READY
+        + f"""
+H.routes["/api/settings"] = () => ({{ ok: true, settings: {{ switches: {{ paste }},
+  options: {{ system_audio_app: "", default_mode: "Everyday" }} }} }});
+H.routes["/api/modes"] = () => ({{ ok: true, default: "Everyday", next: null, order: "",
+  modes: [{{ name: "Everyday" }}], limits: {{}}, dictionaries: {{}} }});
+await look();
+S.modes = await getJson("/api/modes");
+const palette = (typed) => rowsNow(typed).map((row) => row.id);
+const settings = (typed) => [...findSettings(typed).map((row) => `setting ${{row.id}}`),
+  ...findElsewhere(typed).map((one) => one.id)];
+return Object.fromEntries({json.dumps(list(FINDS))}.map((typed) => [typed, {where}(typed)]));
+""",
+        search="?shell=native",
+    )
+    for typed, wanted in FINDS.items():
+        found = result[typed]
+        assert wanted in found or PALETTE_FIRST.get(typed) == found[0], (typed, found)
+        if where == "palette":
+            assert found[0] in {wanted, PALETTE_FIRST.get(typed)}, (typed, found)
+
+
+def test_a_search_in_settings_opens_what_is_elsewhere(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        READY
+        + """
+await look();
+go("settings");
+await H.advance(0);
+await H.settle();
+searchSettings("hubspot");
+const html = region("set-body").innerHTML;
+settingsAction("set-elsewhere", { dataset: { id: "help more-crm" } });
+await H.advance(0);
+await H.settle();
+return { html, page: S.page, open: S.help.open };
+""",
+    )
+    assert "Not in Settings, but in Talkies" in result["html"]
+    assert 'data-action="set-elsewhere" data-id="help more-crm"' in result["html"]
+    assert "No setting has" not in result["html"]
+    assert (result["page"], result["open"]) == ("help", "more-crm")
