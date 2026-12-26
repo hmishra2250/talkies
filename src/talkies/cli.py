@@ -39,6 +39,7 @@ from .config import (
     read_dashboard_token,
     runtime_dir,
     state_dir,
+    write_private_file,
 )
 from .daemon import Daemon, socket_path
 from .dashboard import write_launch_page
@@ -698,6 +699,30 @@ def _clock(seconds: float) -> str:
         if minutes >= 60
         else f"{minutes}:{secs:02d}"
     )
+
+
+def _export_benchmark(output: Path) -> int:
+    """talkies export-benchmark: corrected words beside their sound, in a file only the owner can
+    read. A file that is there is replaced only after a yes."""
+
+    if output.is_dir():
+        print(f"talkies: {output} is a folder: name a file in it", file=sys.stderr)
+        return 1
+    if output.exists():
+        answer = ""
+        if sys.stdin.isatty():
+            with contextlib.suppress(EOFError):
+                answer = input(f"{output} is there already. Replace it? [y/N] ")
+        if answer.strip().lower() not in {"y", "yes"}:
+            print(f"talkies: {output} is there already, and was left alone", file=sys.stderr)
+            return 1
+    store = TranscriptStore()
+    pairs = store.corrected_pairs()
+    write_private_file(output, json.dumps(pairs, indent=2) + "\n")
+    print(f"Wrote {len(pairs)} corrected pair{'' if len(pairs) == 1 else 's'} to {output}")
+    if kept_back := store.corrected_kept_back():
+        print(f"Left out {kept_back} that {'is' if kept_back == 1 else 'are'} private or discarded")
+    return 0
 
 
 def _fetch_model(model: str) -> int:
@@ -1839,11 +1864,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "collection":
         return collections.run(args, ask_running)
     if args.command == "export-benchmark":
-        pairs = TranscriptStore().corrected_pairs()
-        args.output.parent.mkdir(parents=True, exist_ok=True)
-        args.output.write_text(json.dumps(pairs, indent=2) + "\n", encoding="utf-8")
-        print(f"Wrote {len(pairs)} corrected pairs to {args.output}")
-        return 0
+        return _export_benchmark(args.output)
     if args.command == "captions":
         from . import captions
 

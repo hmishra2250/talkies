@@ -1777,6 +1777,8 @@ talkies export-benchmark ~/.local/share/talkies/benchmark/manifest.json
 talkies benchmark ~/.local/share/talkies/benchmark/manifest.json --model small.en --output ~/.local/share/talkies/benchmark/report.json
 ```
 
+Private and discarded recordings are left out, and it says how many. The file can be read by your
+account alone, and one that is there already is replaced only after you say yes.
 `talkies benchmark` uses already-downloaded models by default. Add `--online` only when you want
 it to download a missing model. More in [benchmark.md](benchmark.md).
 

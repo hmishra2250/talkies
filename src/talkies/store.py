@@ -2503,11 +2503,22 @@ class TranscriptStore:
         return [dict(row) for row in rows]
 
     def corrected_pairs(self) -> list[dict[str, str]]:
+        """What the user corrected and still has the sound of, to measure a speech model on; never
+        a private or discarded recording's (``corrected_kept_back`` counts those)."""
+
+        return self._corrected(f"{self._NOT_PRIVATE} AND {self._NOT_DISCARDED}")
+
+    def corrected_kept_back(self) -> int:
+        """How many corrected recordings ``corrected_pairs`` leaves out, as private or discarded."""
+
+        return len(self._corrected(f"NOT ({self._NOT_PRIVATE} AND {self._NOT_DISCARDED})"))
+
+    def _corrected(self, which: str) -> list[dict[str, str]]:
         with self._connect() as connection:
             rows = connection.execute(
-                """SELECT audio_path, text FROM transcripts
+                f"""SELECT audio_path, text FROM transcripts
                    WHERE edited_at IS NOT NULL AND audio_path IS NOT NULL
-                     AND status != 'failed' ORDER BY id"""
+                     AND status != 'failed' AND {which} ORDER BY id"""
             ).fetchall()
         return [
             {"audio": audio_path, "reference": text}
