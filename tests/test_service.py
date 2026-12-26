@@ -3,6 +3,7 @@ import os
 import sys
 import threading
 import time
+from datetime import datetime, timedelta
 from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
@@ -970,6 +971,32 @@ def test_no_meeting_means_no_context(tmp_path: Path, monkeypatch) -> None:
     instance = service(tmp_path, monkeypatch)
     response = instance.handle({"command": "paste_context"})
     assert response["ok"] is False and "No meeting" in response["error"]
+
+
+def test_a_call_is_found_behind_the_dictations_since_and_an_old_one_is_said_to_be_old(
+    tmp_path: Path, monkeypatch
+) -> None:
+    instance = service(tmp_path, monkeypatch)
+
+    def save(mode: str, text: str, ago: timedelta) -> None:
+        instance.store.save(
+            mode=mode,
+            text=text,
+            audio_path=None,
+            note_path=None,
+            metadata={},
+            created_at=datetime.now().astimezone() - ago,
+        )
+
+    save("meeting", "held in the morning", timedelta(hours=5))
+    refused = instance.handle({"command": "meeting_context"})
+    assert refused["error"].startswith("No meeting or voice note from the last 3 hours")
+    save("meeting", "the call just now", timedelta(hours=1))
+    for number in range(60):
+        save("dictation", f"dictation {number}", timedelta(minutes=1))
+    assert "the call just now" in instance.handle({"command": "meeting_context"})["text"]
+    save("note", "a note since", timedelta(minutes=30))
+    assert "a note since" in instance.handle({"command": "meeting_context"})["text"]
 
 
 def test_ask_opens_the_assistant_with_the_context(tmp_path: Path, monkeypatch) -> None:

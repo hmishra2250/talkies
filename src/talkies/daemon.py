@@ -7046,17 +7046,31 @@ class TalkiesService:
             )
             return replace(context, item=_left_item(recording))
         horizon = datetime.now().astimezone() - RECENT_MEETING
-        for row in self.store.search(limit=50, include_discarded=False):
-            if row["mode"] not in {"meeting", "note"} or not str(row["text"] or "").strip():
+
+        def when(row: dict[str, Any]) -> datetime:
+            return datetime.fromisoformat(str(row["created_at"])).astimezone()
+
+        # Each kind by itself: many dictations since the call would hide it.
+        rows = [
+            row
+            for mode in ("meeting", "note")
+            for row in self.store.search(limit=10, mode=mode, include_discarded=False)
+        ]
+        for row in sorted(rows, key=when, reverse=True):
+            if not str(row["text"] or "").strip():
                 continue
-            if datetime.fromisoformat(str(row["created_at"])).astimezone() < horizon:
+            if when(row) < horizon:
                 break
             if is_private(row):
                 raise ValueError(PRIVATE_REFUSAL)
             return self._row_context(
                 row, minutes=minutes, preset=preset, question=question, **sizing
             )
-        raise ValueError("No meeting to share yet: record a meeting or a voice note first")
+        hours = round(RECENT_MEETING.total_seconds() / 3600)
+        raise ValueError(
+            f"No meeting or voice note from the last {hours} hours to share. An earlier one can be "
+            "shared from its own page in Talkies"
+        )
 
     def meeting_context(
         self,
