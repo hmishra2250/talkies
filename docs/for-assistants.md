@@ -41,6 +41,8 @@ Run by you, the first only shows the exact change and stops, as there is no term
 user in. Show the user that change, and add `--yes` when they agree. It adds one entry to that
 client's own configuration, keeps a dated copy of a file it edits, and does nothing if Talkies is
 already there. The user can do the same with a button in Settings › Connections.
+For work under a client's confidentiality, run `talkies mcp install claude-code --folder Atlas` in
+that project instead: you then get only what the user filed in that folder.
 If it can't read the file, it stops and prints what to add. Don't edit the file
 yourself then: show the user. The tools appear in the next session.
 
@@ -74,7 +76,9 @@ user asks for it, and read `talkies <command> --help` first.
 | To follow a call in two languages, or a voice note as they speak | `talkies captions --to French` and `talkies draft`, in a terminal of their own |
 
 Read meetings with the tools, not with `talkies history` or `talkies format`. The tools leave private
-meetings out, and the user's record of what left this computer names what they gave you.
+meetings out, and the user's record of what left this computer names what they gave you. If yours
+say they have only some folders, the user wants it so: don't look for the rest with a command or in
+Talkies' files.
 
 When you need a decision from the user in the middle of a task, and `ask_user_by_voice` is among
 your tools, ask one short question with a clear choice in it. Never use it to get approval for a
