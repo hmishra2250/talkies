@@ -1936,8 +1936,9 @@ class TranscriptStore:
 
         A crash or restart during transcription leaves the WAV on disk with no row,
         which hides it from the dashboard. Recovered rows are marked failed so they
-        can be retried. What the user set while recording (Private, typed notes) comes from
-        the recording's sidecar; a meeting or note without a readable one is kept private.
+        can be retried. What the user set while recording (Private, typed notes), and the mode
+        of a dictation, come from the recording's sidecar; a meeting or note without a readable
+        one is kept private.
         One that can't be saved, on a full disk say, stays as it is for the next start, and
         its sidecar with it. In a history begun anew every one is private: what said so is gone.
         """
@@ -2008,8 +2009,12 @@ class TranscriptStore:
                 metadata["chat_thread"] = chat  # its chat, to read on or clear
             if kept and isinstance(kept.get("pauses"), list) and kept["pauses"]:
                 metadata["pauses"] = kept["pauses"]
-        elif self.begun_anew:
-            metadata["private"] = True
+        else:
+            if self.begun_anew:
+                metadata["private"] = True
+            made_in = (read_sidecar(path) or {}).get("dictation_mode")
+            if isinstance(made_in, dict):
+                metadata["dictation_mode"] = made_in  # cleaned in it when transcribed (modes.of_row)
         return self.save(
             mode=mode,
             text="",
@@ -2802,6 +2807,7 @@ def write_sidecar(
     chat_thread: str | None = None,
     pauses: list[dict[str, Any]] | None = None,
     note_times: list[Any] | None = None,
+    dictation_mode: dict[str, Any] | None = None,
 ) -> None:
     path = recording_sidecar(audio)
     temporary = path.with_suffix(".json.tmp")
@@ -2812,6 +2818,8 @@ def write_sidecar(
         kept["pauses"] = pauses
     if note_times:
         kept["note_times"] = note_times
+    if dictation_mode:
+        kept["dictation_mode"] = dictation_mode
     temporary.write_text(json.dumps(kept), encoding="utf-8")
     temporary.replace(path)  # whole or not at all: a half-written one would read as unknown
 

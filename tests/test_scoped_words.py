@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import wave
 from pathlib import Path
 
 import pytest
@@ -12,6 +13,7 @@ from test_web_app import NODE, run_page
 
 from talkies import modes, own_words
 from talkies.config import Config, load_config, save_dictionaries, save_modes
+from talkies.store import recording_sidecar
 
 
 @pytest.fixture
@@ -125,6 +127,35 @@ def test_a_list_put_on_everyday_counts_for_what_was_dictated_before_it(talkies, 
         assert done["text"] == "the Plimsy build" and heard[-1] == ("Plimsy",)
     done = talkies.handle({"command": "retry_transcript", "transcript_id": note})
     assert done["text"] == "the Personal build"  # a voice note has no mode
+
+
+def test_a_dictation_recovered_after_a_crash_knows_its_mode(talkies):
+    talkies.config.dictionaries = {"Client": {"plim see": "Plimsy"}}
+    _set(talkies, "Client work", dictionaries=["Client"], personal_dictionary=False)
+    assert _start(talkies, dictation_mode="Client work")["ok"]
+    path = talkies.active.path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with wave.open(str(path), "wb") as out:
+        out.setparams((1, 2, 16_000, 0, "NONE", ""))
+        out.writeframes(b"\x10\x20" * 32_000)
+    talkies.active = None  # Talkies is gone, and starts again
+    (row,) = talkies.store.recover_orphaned_audio(path.parent)
+    metadata = json.loads(talkies.store.get(row)["metadata_json"])
+    assert metadata["dictation_mode"]["name"] == "Client work"
+    assert not list(path.parent.glob("*.json"))
+    talkies.transcriber.transcribe = lambda _path: ("the plim see build", {"model": "new"})
+    done = talkies.handle({"command": "retry_transcript", "transcript_id": row})
+    assert done["text"] == "the Plimsy build"
+
+
+def test_only_a_dictation_with_a_mode_has_a_file_beside_it(talkies):
+    _set(talkies, "Exact", kinds=["code"])
+    for mode, files in ((None, False), ("Exact", True)):
+        assert _start(talkies, **({"dictation_mode": mode} if mode else {}))["ok"]
+        sidecar = recording_sidecar(talkies.active.path)
+        assert sidecar.exists() is files
+        talkies.handle({"command": "stop"})
+        assert not sidecar.exists()
 
 
 @pytest.mark.parametrize(

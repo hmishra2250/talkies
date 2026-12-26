@@ -5833,11 +5833,13 @@ class TalkiesService:
         return round(max(0.0, at - (0.0 if recording.pauses.since else since)), 1)
 
     def _write_sidecar(self, recording: ActiveRecording) -> None:
-        """Private and the typed notes beside a meeting or note being recorded, so a quit or a
-        crash before it is saved doesn't recover it without them. One at a time, each reading what
-        the recording is set to as its turn comes: the last to write has all of it."""
+        """Private and the typed notes beside a meeting or note being recorded, and the mode of a
+        dictation that has one, so a quit or a crash before it is saved doesn't recover it without
+        them. One at a time, each reading what the recording is set to as its turn comes: the last
+        to write has all of it."""
 
-        if recording.mode not in {"note", "meeting"}:
+        made_in = modes.kept(recording.chosen).get("dictation_mode")
+        if recording.mode not in {"note", "meeting"} and not made_in:
             return
         try:
             with self._sidecar_lock:
@@ -5848,6 +5850,7 @@ class TalkiesService:
                     chat_thread=recording.chat_thread,
                     pauses=recording.pauses.gaps,
                     note_times=recording.note_times if typed.known(recording.note_times) else None,
+                    dictation_mode=made_in,
                 )
         except OSError as exc:  # recovered without one, it is kept private
             LOG.warning("Couldn't note what the recording was set to: %s", exc)
