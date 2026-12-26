@@ -550,3 +550,25 @@ return [nodes.toast.hidden, document.activeElement === row];
 """,
     )
     assert result == [True, True]
+
+
+def test_buttons_that_stand_in_every_row_say_which_row_they_are_for(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        """
+const day = { added: new Set([2]), open: new Set(), items: [] };
+const names = (html) => [...html.matchAll(/aria-label="([^"]*)"/g)].map((found) => found[1]);
+const part = (id, out) => ({ id, out, own: false, marks: ["No source found"], html: `<b>${id}</b> ships` });
+return [
+  ...names(dayLine({ id: 1, text: "Ship the release" }, day)),
+  ...names(dayLine({ id: 2, title: "Standup", text: "x" }, day)),
+  ...names(shareMarks({ parts: [part("One", false), part("Two", true)] })),
+];
+""",
+    )
+    assert result == [
+        "Add to the update: Ship the release",
+        "Leave out of the update: Standup",
+        "Leave out: One ships",
+        "Put back: Two ships",
+    ]

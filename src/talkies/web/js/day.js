@@ -113,7 +113,7 @@ function dayItem(item, day) {
 function dayLine(line, day) {
   const added = day.added.has(line.id);
   const label = added ? "Leave out of the update" : "Add to the update";
-  return `<div class="day-line"><button type="button" class="day-open" data-action="open-item" data-id="${line.id}">${line.title ? `<b>${esc(line.title)}</b>` : ""}<span class="say">${esc(line.text)}</span></button><button type="button" class="icon-btn day-add" data-action="day-add" data-id="${line.id}" data-focus="day-add-${line.id}" aria-pressed="${added}" aria-label="${label}" title="${label}">${svg(added ? "check" : "plus")}</button></div>`;
+  return `<div class="day-line"><button type="button" class="day-open" data-action="open-item" data-id="${line.id}">${line.title ? `<b>${esc(line.title)}</b>` : ""}<span class="say">${esc(line.text)}</span></button><button type="button" class="icon-btn day-add" data-action="day-add" data-id="${line.id}" data-focus="day-add-${line.id}" aria-pressed="${added}" aria-label="${label}: ${esc(compact(line.title || line.text).slice(0, 80))}" title="${label}">${svg(added ? "check" : "plus")}</button></div>`;
 }
 
 const dayKey = (line) => `${line.id} ${line.text}`;

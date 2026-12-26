@@ -135,10 +135,10 @@ function templateGroup() {
     .filter((tpl) => tpl.id !== t.editing)
     .map((tpl) => {
       const what = tpl.builtin && TEMPLATE_SAYS[tpl.id] ? TEMPLATE_SAYS[tpl.id] : tpl.sections?.length ? `Sections: ${tpl.sections.join(", ")}` : templateSummary(tpl.instructions);
-      const dup = `<button type="button" class="btn" data-action="tpl-duplicate" data-id="${esc(tpl.id)}">Duplicate</button>`;
+      const dup = `<button type="button" class="btn" data-action="tpl-duplicate" data-id="${esc(tpl.id)}" aria-label="Duplicate ${esc(tpl.label)}">Duplicate</button>`;
       const own = tpl.builtin
         ? ""
-        : `<button type="button" class="btn" data-action="tpl-edit" data-id="${esc(tpl.id)}">Edit</button>`;
+        : `<button type="button" class="btn" data-action="tpl-edit" data-id="${esc(tpl.id)}" aria-label="Edit ${esc(tpl.label)}">Edit</button>`;
       const remove = tpl.builtin
         ? ""
         : `<button type="button" class="icon-btn" data-action="tpl-delete" data-id="${esc(tpl.id)}" aria-label="Delete ${esc(tpl.label)}" title="Delete">${svg("x")}</button>`;
