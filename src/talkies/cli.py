@@ -815,7 +815,8 @@ def only_reads(args: argparse.Namespace) -> bool:
 
     command, action = args.command, getattr(args, "action", None)
     return (
-        command in {"status", "history", "clip"}
+        command in {"status", "history"}
+        or (command == "shared-words" and args.shared_action in {None, "status"})
         or (command == "folders" and action in {None, "list"})
         or (command == "templates" and action in {None, "list", "show"})
         or (command == "mode" and not (args.clear or args.default or " ".join(args.name).strip()))
@@ -1521,6 +1522,8 @@ def _show_app_window() -> bool:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     outbound.guard()  # nothing connects off this computer unrecorded, from here on
+    if args.command == "clip":
+        return clips.run(args, open_store=TranscriptStore)
     if args.command == "visual":
         from . import visual
 
@@ -1701,10 +1704,8 @@ def main(argv: list[str] | None = None) -> int:
         return import_command.run(
             args, ask=send_request, load_config=load_config, open_store=TranscriptStore
         )
-    if args.command == "clip":
-        return clips.run(args, open_store=TranscriptStore)
     if args.command == "shared-words":
-        return shared_words.run(args, send_request)
+        return shared_words.run(args, ask_running if only_reads(args) else send_request)
     if args.command == "export-benchmark":
         pairs = TranscriptStore().corrected_pairs()
         args.output.parent.mkdir(parents=True, exist_ok=True)

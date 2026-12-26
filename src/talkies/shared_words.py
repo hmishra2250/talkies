@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import stat
+import sys
 import tempfile
 import threading
 from pathlib import Path
@@ -249,7 +250,10 @@ def run(args: argparse.Namespace, ask: Any) -> int:
     for key in ("path", "include_snippets", "revision", "use_shared"):
         if hasattr(args, key):
             value = getattr(args, key)
-            request[key] = str(value) if isinstance(value, Path) else value
+            request[key] = str(value.expanduser().absolute()) if isinstance(value, Path) else value
     result = ask(request)
+    if result.get("not_running"):
+        print(result["error"], file=sys.stderr)
+        return 1
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0 if result.get("ok") else 1

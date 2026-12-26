@@ -30,6 +30,8 @@ READS = {
     "context --print --minutes 5": "meeting_context",
     "calendar": "calendar_status",
     "calendar --next": "calendar_next",
+    "shared-words": "shared_words",
+    "shared-words status": "shared_words",
     "history": None,
     "history --search importer": None,
     "folders": None,
@@ -76,6 +78,7 @@ ACTS = {
     *("private", "write-up", "dashboard", "shadow", "import-wispr", "export-benchmark"),
     *("benchmark", "transcribe", "download-model", "install", "setup", "restart", "doctor"),
     *(
+        "clip",
         "visual",
         "mcp",
         "agent-waiting",
