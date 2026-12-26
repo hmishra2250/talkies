@@ -59,6 +59,22 @@ above, not both: `/plugin marketplace add hmishra2250/talkies`, then
 | What was decided about one subject | `get_decisions` with `about`, one to three telling words ("launch date"); add `days` for a period |
 | What they promised or have to do | `get_action_items` with `mine: true` and `days`; for one person or client, `about` |
 
+If you can run commands on the user's computer, these do what the tools don't. Run one only when the
+user asks for it, and read `talkies <command> --help` first.
+
+| The user wants | Command |
+| --- | --- |
+| The sound and words of a passage you cited | `talkies clip 42 ~/Desktop/decision --start 90 --end 135` (seconds into the meeting) |
+| Notes written up for a meeting | `talkies write-up 42` |
+| A recording or video as text or subtitles | `talkies transcribe talk.mp4 -f srt` |
+| Recordings from their phone brought in | `talkies inbox scan FOLDER` lists them; add `--apply` once they agree |
+| A meeting tied to a deal in their CRM | `talkies crm 42 --deal DEAL-42`, with the ID they give you |
+| A page of write-ups for a client | `talkies collection preview --ids 12 19 --title "Project updates"`; they read it before you create it |
+| To follow a call in two languages, or a voice note as they speak | `talkies captions --to French` and `talkies draft`, in a terminal of their own |
+
+Read meetings with the tools, not with `talkies history` or `talkies format`. The tools leave private
+meetings out, and the user's record of what left this computer names what they gave you.
+
 When you need a decision from the user in the middle of a task, and `ask_user_by_voice` is among
 your tools, ask one short question with a clear choice in it. Never use it to get approval for a
 command, a deletion or anything your client would ask about: a word can be misheard. After "No

@@ -1138,15 +1138,17 @@ def build_parser() -> argparse.ArgumentParser:
         description="Private, local-first dictation and meeting transcription",
     )
     parser.add_argument("--version", action="version", version=build())
-    subparsers = parser.add_subparsers(dest="command")
-    subparsers.add_parser("toggle", help="toggle dictation and paste into the active window")
-    subparsers.add_parser("note", help="toggle a recorded voice note")
+    subparsers = parser.add_subparsers(
+        dest="command", metavar="COMMAND", title="commands", help="talkies COMMAND --help says more"
+    )
+    subparsers.add_parser("toggle", help="start a dictation; again to finish and paste it")
+    subparsers.add_parser("note", help="start a voice note; again to save it")
     subparsers.add_parser(
         "command",
-        help="toggle Command Mode: say what to do with the selected text (needs a local model)",
+        help="Command Mode: say what to do with the selected text; again to do it",
     )
     reply = subparsers.add_parser(
-        "reply", help="draft a reply from explicit reference text using a local model"
+        "reply", help="draft a reply to a text you give it, with a model on this computer"
     )
     reply.add_argument("instruction", nargs="+", help="what you want the reply to say")
     reply.add_argument(
@@ -1155,7 +1157,9 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="FILE",
         help="UTF-8 conversation or reference file; - reads piped input",
     )
-    subparsers.add_parser("meeting", help="toggle a microphone + speaker meeting recording")
+    subparsers.add_parser(
+        "meeting", help="start recording a meeting, you and the call; again to save it"
+    )
     crm = subparsers.add_parser(
         "crm", help="see or attach a meeting's CRM IDs, or preview its webhook"
     )
@@ -1171,10 +1175,12 @@ def build_parser() -> argparse.ArgumentParser:
     from . import visual
 
     visual.arguments(
-        subparsers.add_parser("visual", help="make a local picture and instruction packet")
+        subparsers.add_parser(
+            "visual", help="put a picture and what to do about it on one page, for a coding agent"
+        )
     )
     captions = subparsers.add_parser(
-        "captions", help="live bilingual meeting captions using a local writing model"
+        "captions", help="follow a meeting in two languages, with a model on this computer"
     )
     captions.add_argument("--to", required=True, help="translation language, such as French")
     captions.add_argument("--server", default="", help="local OpenAI-compatible model URL")
@@ -1190,7 +1196,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--once", action="store_true", help="translate the current snapshot and end"
     )
 
-    draft = subparsers.add_parser("draft", help="stream a voice note as local draft snapshots")
+    draft = subparsers.add_parser("draft", help="follow the words of a voice note as you speak")
     draft.add_argument("--once", action="store_true", help="print one snapshot and close the view")
     mode = subparsers.add_parser(
         "mode",
@@ -1210,7 +1216,7 @@ def build_parser() -> argparse.ArgumentParser:
     start.add_argument(
         "--mode", choices=["dictation", "note", "meeting", "command"], default="dictation"
     )
-    subparsers.add_parser("stop", help="stop, transcribe, and deliver the active recording")
+    subparsers.add_parser("stop", help="finish what is being recorded, and paste or save it")
     subparsers.add_parser(
         "pause",
         help="pause the meeting, voice note or hands-free dictation being recorded: nothing is "
@@ -1315,11 +1321,11 @@ def build_parser() -> argparse.ArgumentParser:
     delivery = context.add_mutually_exclusive_group()
     delivery.add_argument("--copy", action="store_true", help="copy instead of pasting")
     delivery.add_argument("--print", action="store_true", help="print instead of pasting")
-    subparsers.add_parser("cancel", help="save the active recording without pasting")
+    subparsers.add_parser("cancel", help="stop recording without pasting; History keeps it")
     undo = subparsers.add_parser("undo", help="paste the last cancelled dictation")
     undo.add_argument("transcript_id", nargs="?", type=int)
-    dashboard = subparsers.add_parser("dashboard", help="open the local dashboard")
-    dashboard.add_argument("--no-open", action="store_true", help="print the local URL only")
+    dashboard = subparsers.add_parser("dashboard", help="open the Talkies window")
+    dashboard.add_argument("--no-open", action="store_true", help="only print its address")
     dashboard.add_argument("--page", help="the window's page to open, such as shortcuts")
     dashboard.add_argument(
         "--live-panel",
@@ -1328,9 +1334,9 @@ def build_parser() -> argparse.ArgumentParser:
         choices=("toggle", "show"),
         help="show the live panel (the live transcript and the meeting's chat), or hide it",
     )
-    subparsers.add_parser("status", help="show daemon and recording state")
+    subparsers.add_parser("status", help="whether Talkies is running, and recording")
     formatter = subparsers.add_parser(
-        "format", help="print final dictation text for piping to your own formatter"
+        "format", help="print a dictation's final text, for a formatter of your own"
     )
     formatter.add_argument("transcript_id", nargs="?", type=int, help="a saved dictation's id")
     formatter.add_argument("--latest", action="store_true", help="the latest eligible dictation")
@@ -1427,7 +1433,7 @@ def build_parser() -> argparse.ArgumentParser:
     setup_parser.add_argument("--hotkey", default=HOTKEY)
     setup_parser.add_argument("--open", action="store_true", help=argparse.SUPPRESS)
     download = subparsers.add_parser(
-        "download-model", help="explicitly download a speech model for offline use"
+        "download-model", help="download a speech model, to use without a network"
     )
     download.add_argument(
         "model",
@@ -1436,8 +1442,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="auto (the default for your language), voices, parakeet-tdt-0.6b-v3, "
         "qwen3-asr-0.6b, whisper:small.en, ...; cohere-transcribe-2.0-nano is experimental",
     )
-    benchmark = subparsers.add_parser("benchmark", help="compare local models on corrected audio")
-    benchmark.add_argument("manifest", type=Path)
+    benchmark = subparsers.add_parser(
+        "benchmark", help="compare speech models on dictations you corrected"
+    )
+    benchmark.add_argument("manifest", type=Path, help="the file export-benchmark wrote")
     benchmark.add_argument("--model", action="append", dest="models")
     benchmark.add_argument("--output", type=Path)
     benchmark.add_argument("--device")
@@ -1464,9 +1472,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     transcribe.add_argument("--model", help="a speech model other than the configured one")
     export = subparsers.add_parser(
-        "export-benchmark", help="write a manifest of corrected transcripts with retained audio"
+        "export-benchmark", help="list the dictations you corrected and their sound, for benchmark"
     )
-    export.add_argument("output", type=Path)
+    export.add_argument("output", type=Path, help="the file to write, such as manifest.json")
     wispr = subparsers.add_parser(
         "import-wispr",
         help="import your Wispr Flow dictionary (read-only, local) into Talkies",
@@ -1544,7 +1552,7 @@ def build_parser() -> argparse.ArgumentParser:
         "which folder. Claude Code, Codex or Cursor runs it, once you add it as a hook.",
     )
     waiting.add_argument("event", nargs="?", help="the hook's JSON (default: read from stdin)")
-    restart = subparsers.add_parser("restart", help="restart the background daemon")
+    restart = subparsers.add_parser("restart", help="restart Talkies in the background")
     if not IS_MACOS:  # there, quitting the app does it
         restart.add_argument(
             "--force",
@@ -1553,7 +1561,7 @@ def build_parser() -> argparse.ArgumentParser:
         )
     update_flow.add_parser(subparsers)
     uninstall.add_parser(subparsers)
-    subparsers.add_parser("daemon", help=argparse.SUPPRESS)
+    subparsers.add_parser("daemon")  # the service itself: without a help text it isn't listed
     subparsers.add_parser("tray", help="show Talkies' icon and menu in the top bar (Linux)")
     app = subparsers.add_parser("app", help="run the Talkies menu bar app (macOS)")
     app.add_argument("--show-window", action="store_true", help="open the Talkies window")

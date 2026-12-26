@@ -2781,6 +2781,8 @@ talkies cancel          # stop without pasting; keep the transcript in history
 talkies undo            # paste the most recent cancelled dictation
 talkies note            # start/stop a voice note; save Markdown + audio (Ctrl+Super+N on GNOME)
 talkies meeting         # start/stop mic + default speaker capture
+talkies captions        # follow the meeting in two languages (--to French; see docs/captions.md)
+talkies draft           # follow a voice note's words as you speak (--once; see docs/live-typing.md)
 talkies pause           # pause a meeting, voice note or hands-free dictation: nothing is captured
 talkies resume          # go on recording it
 talkies cue             # hands-free in a mode with cue words: the next one (talkies cue back: the one before)
@@ -2791,12 +2793,21 @@ talkies write-up        # write up the latest meeting (--template ID|NAME, --wit
 talkies templates       # write-up templates: list, show, add, edit, duplicate, delete
 talkies folders         # list, create (--rule), rename, rule, delete; move IDs --to FOLDER | --out
 talkies private on      # keep the meeting being recorded (or one by id) away from assistants
+talkies clip ID FOLDER  # keep a passage's sound and words (--start S --end S; see docs/meeting-clips.md)
+talkies visual          # a picture and what to do about it on one page (see docs/visual-context.md)
+talkies collection      # write-ups you choose on one page: preview, create, refresh (see docs/collections.md)
+talkies crm ID          # a meeting's CRM links (--deal, --contact, --company; see docs/crm.md)
 talkies speakers        # the latest meeting's speakers (--name them-2=Priya, --again, --people)
 talkies calendar        # whether the calendar can be read (--next: the next meeting's brief; --allow)
 talkies command         # Command Mode: run, say what to do, run again
 talkies mode NAME       # dictate next in a mode, such as Exact; no name lists them (--clear, --default)
 talkies transform NAME  # rewrite the selected text with a transform; no name lists them
+talkies reply "say yes"  # draft a reply to the text in --reference FILE (see docs/context-replies.md)
+talkies format --latest # a dictation's final text, for a formatter of your own (see docs/formatters.md)
+talkies read            # read the selected text aloud, or the last dictation; again stops it
 talkies transcribe      # audio or video files to text, SRT, VTT or JSON
+talkies inbox           # bring in recordings from a folder your phone syncs (see docs/recording-inbox.md)
+talkies shared-words    # share words through a file: publish, follow, apply (see docs/shared-words.md)
 talkies import          # another dictation app's words and transcripts (--apply, --undo)
 talkies export-dictionary   # your dictionary and snippets as CSV or JSON
 talkies import-wispr    # Wispr Flow's dictionary, and --history
@@ -2807,15 +2818,19 @@ talkies next-agent      # go to the coding agent that has waited longest, or the
 talkies agent-waiting   # for a coding agent's hook: notify that it needs you (see docs/agent-loop.md)
 talkies dashboard       # open the window (--no-open prints the URL)
 talkies download-model  # download a speech model: auto, voices, or a model name
-talkies export-benchmark / benchmark   # see Compare models and benchmark your voice
+talkies export-benchmark   # list the dictations you corrected, with their sound
+talkies benchmark       # compare speech models on them (see Compare models and benchmark your voice)
+talkies shadow export   # the shadow cleanup's versions of your dictations, as a file
 talkies setup           # Linux: speech models, service and shortcuts for this user (the .deb runs it)
 talkies install         # macOS: Talkies.app and its login item; Linux: the service and GNOME shortcut
 talkies build-app       # macOS: build Talkies.app only
+talkies app             # macOS: the menu bar app (opening Talkies does this)
+talkies tray            # Linux: the icon in the top bar (its service does this)
 talkies status          # whether Talkies is running, and recording
 talkies history         # --search TEXT, --folder NAME|none, --mode dictation|note|meeting
 talkies doctor          # what Talkies needs and what went wrong lately; --report FILE writes it to a
                         # file for support, without a word you said or a name: read it, then send it
-talkies restart
+talkies restart         # start Talkies again (Linux: --force, even while it is busy)
 talkies update          # ask GitHub for a newer Talkies, and get it (--check, --yes, --previews)
 talkies uninstall       # take Talkies out of this account; recordings stay (--dry-run, --delete-data)
 ```
