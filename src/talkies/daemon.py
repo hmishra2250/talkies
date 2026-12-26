@@ -363,6 +363,10 @@ KEPT_ON_RETRY = (
     "source_id",
     "imported",
     "imported_as",
+    "inbox_sha256",  # and the recording's checksum, by which the inbox knows it (recording_inbox)
+    # The records of the CRM it belongs to, and the key its receiver knows it by (crm_link).
+    "crm",
+    "crm_sync_key",
     # What was done with a dictation when it was made.
     "answered_question",
     "submitted",

@@ -5,8 +5,10 @@ from dataclasses import replace
 
 import pytest
 from test_destinations import ITEM, _saved_meeting
+from test_retry_turns import again, saved
+from test_service import service
 
-from talkies import cli, crm, destinations
+from talkies import cli, crm, destinations, recording_inbox
 
 
 @pytest.mark.parametrize(
@@ -68,6 +70,34 @@ def test_service_preserves_key_previews_links_and_invalidates_stale_preview(tmp_
     instance.store.update_metadata(meeting, {"private": True})
     assert not instance.handle(link)["ok"]
     assert not instance.handle({"command": "send_preview", **request})["ok"]
+
+
+def test_a_meeting_transcribed_again_keeps_its_links_key_and_checksum(tmp_path, monkeypatch):
+    instance = service(tmp_path, monkeypatch)
+    instance.transcriber.transcribe = lambda _path: ("Heard anew.", {"model": "new"})
+    meeting = saved(instance, tmp_path, seconds=2, mode="meeting", metadata={"inbox_sha256": "ab"})
+    link = {"command": "crm_link", "transcript_id": meeting, "crm": {"deal_id": "D1"}}
+    key = instance.handle(link)["sync_key"]
+    assert again(instance, meeting)["ok"]
+    row = instance.store.get(meeting)
+    kept = json.loads(row["metadata_json"])
+    assert row["text"] == "Heard anew." and kept["crm"] == {"deal_id": "D1"}
+    assert (kept["crm_sync_key"], kept["inbox_sha256"]) == (key, "ab")
+    assert instance.handle(link)["sync_key"] == key  # else the receiver makes a second activity
+
+
+def test_a_note_from_the_inbox_is_known_by_its_checksum_whichever_text_it_has(
+    tmp_path, monkeypatch
+):
+    instance = service(tmp_path, monkeypatch)
+    instance.transcriber.transcribe = lambda _path: ("Heard anew.", {"model": "new"})
+    note = saved(instance, tmp_path, seconds=2, mode="note", metadata={"inbox_sha256": "ab"})
+    assert again(instance, note)["ok"]
+    assert recording_inbox.known(instance.store, "ab")
+    assert instance.handle({"command": "put_back_transcript", "transcript_id": note})["ok"]
+    row = instance.store.get(note)
+    assert row["text"] == "As it was."
+    assert json.loads(row["metadata_json"])["inbox_sha256"] == "ab"
 
 
 def test_cli_only_asks_for_metadata_and_preview_never_send(monkeypatch, capsys):
