@@ -10,7 +10,7 @@ The full reference behind the [README](../README.md). Each section stands on its
 
 **To have it your way:** [Cleanup levels](#cleanup-levels) · [Modes](#modes) ·
 [Who edits text](#who-edits-text) · [Command Mode](#command-mode) · [Transforms](#transforms) ·
-[Folders](#folders) · [Transcribe files](#transcribe-files) ·
+[Folders](#folders) · [Two clients](#two-clients) · [Transcribe files](#transcribe-files) ·
 [Send to other tools](#send-to-other-tools) · [Screen context](#screen-context) ·
 [Hindi and Hinglish](#hindi-and-hinglish) · [Transcribe again](#transcribe-again)
 
@@ -1981,6 +1981,8 @@ every measurement are in [meetings.md](meetings.md).
   shows its answer with the lines it rests on: **12:43 Priya**. Point at one, or reach it with
   Tab, to read what was said; select it to open the meeting at that line, and hear it if the audio
   is kept.
+  - With a folder chosen under past meetings, only that folder is asked, and the box says so: "Ask
+    your meetings in Hiring".
   - "What did I promise Northwind?", "What do I owe finance?" and "What do I have to do?" are
     answered from the to-dos your write-ups say are yours (see [Home](#home)), each with its line
     there and the line it came from in the transcript. No model is asked and nothing is sent. It
@@ -2115,6 +2117,50 @@ Dictations, voice notes and meetings can each be in one folder.
 
 Folders are kept in the history database. Opening an older database adds the folder column and
 table to it and changes nothing else; older versions of Talkies can still read it.
+
+## Two clients
+
+Say you work for Atlas and do the interviews for Hiring, and neither may see the other's words.
+Give each a folder, and let the folder be what is asked and what an assistant is given.
+
+1. **A folder with a rule for each.** Settings › Meetings › Folders, or:
+
+   ```bash
+   talkies folders create Atlas --rule Atlas
+   talkies folders create Hiring --rule Interview
+   ```
+
+   A meeting whose title contains the rule goes in by itself when it is saved. Dictations and voice
+   notes are filed by you, in History.
+2. **A mode with the client's words.** Under **Modes → Client and project dictionaries** make a
+   list for each, and a mode that uses it. Turn off the personal dictionary there if only the
+   client's words belong ([more on these lists](scoped-words.md)).
+3. **The assistant, project by project.** In the directory of the project, on that client's folder:
+
+   ```bash
+   cd ~/Dev/atlas-app
+   talkies mcp install claude-code --folder Atlas
+   ```
+
+   In that project Claude Code gets what is in Atlas and nothing else, by search, by number, as
+   to-dos or decisions. The rest is answered as if it didn't exist. If you rename or delete the
+   folder it gets nothing, and says why. [What it does for other assistants](mcp.md#one-clients-project).
+4. **Ask within a folder.** On the Meetings page choose the folder, then ask. Only its meetings are
+   searched, and only their lines go to the model.
+
+What still reaches across:
+
+- **An assistant connected without `--folder`**, or by the Claude Code plugin, reads every folder.
+  `talkies mcp install claude-code --remove` ends the first, `/plugin` in Claude Code the second.
+- **An assistant that may run commands** can run `talkies history`, or open Talkies' files, as you
+  can. The folder limits what Talkies gives it, not what it may do on your computer: keep its
+  permission prompts on.
+- **Your personal dictionary** is used in every meeting, voice note and file, and in every mode that
+  includes it. Leave out a client's secret names.
+- **You.** Search in the window, Home, To-dos, and a question asked from Home or the panel look
+  through everything.
+- **What is in no folder** is no client's: neither assistant gets it. A meeting being recorded is
+  given to one only if its calendar title fits that folder's rule.
 
 ## Send to other tools
 
@@ -2847,6 +2893,7 @@ talkies import          # another dictation app's words and transcripts (--apply
 talkies export-dictionary   # your dictionary and snippets as CSV or JSON
 talkies import-wispr    # Wispr Flow's dictionary, and --history
 talkies mcp             # MCP server for Claude Code, Codex, Claude Desktop (see docs/mcp.md)
+talkies mcp --folder Atlas        # the same, with only what is in that folder
 talkies mcp install claude-code   # connect it, after a yes (or claude-desktop, codex, cursor;
                         # --print, --remove, --yes)
 talkies next-agent      # go to the coding agent that has waited longest, or the next one

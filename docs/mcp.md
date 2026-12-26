@@ -26,7 +26,7 @@ prompts that put the meeting into the chat with a request such as "catch me up" 
 | `get_decisions` `{about?, days?, id?, folder?, limit?}` | What was decided, across the meetings of the last `days` (7 by default) or in one meeting, each with its time and quote (see [Decisions and action items](#decisions-and-action-items)). `about` gives only those about a subject, from all your meetings unless `days` says otherwise. |
 | `get_action_items` `{mine?, about?, days?, id?, folder?, limit?}` | The same for what people have to do, with the owner a write-up names. `mine: true` gives only your own, told as on [Home](guide.md#home). Items ticked off in the write-up are left out. |
 | `search_transcripts` `{query, mode?, folder?, limit?}` | Saved recordings that hold a phrase or a few words, with the lines that match (see [Searching](#searching)). `mode` is `dictation`, `note` or `meeting`; `folder` as for `list_meetings`. The default limit is 20. |
-| `list_folders` | Your folders, with how many items are in each and any title rule. |
+| `list_folders` | Your folders, with how many items are in each and any title rule. With `--folder`, only those named. |
 | `rename_speaker` `{speaker, name, id?}` | Only when changes are on. Names a speaker, given as the transcript labels them ("Speaker 2", "Them", a name) or by voice id (`them-2`). |
 | `add_note` `{text, id?}` | Only when changes are on. Adds text at the end of a meeting's typed notes. |
 | `add_words` `{words}` | Only when changes are on. Adds names and terms to your dictionary, each with how it is `written` and, if known, how it is `heard` ("cube control" for kubectl). |
@@ -260,6 +260,8 @@ restart Claude Desktop or Cursor.
 
 - `--print` shows the entry and where it goes, and changes nothing.
 - `--remove` takes the entry out again, and asks first too.
+- `--folder NAME` connects one project, with one client's folder (see
+  [One client's project](#one-clients-project)).
 - `--yes` makes the change without asking. Without a terminal to ask in, as when an assistant runs
   it, nothing is changed unless `--yes` is given.
 
@@ -269,6 +271,36 @@ restart Claude Desktop or Cursor.
 | Claude Desktop | `claude_desktop_config.json` in `~/Library/Application Support/Claude/` (macOS) or `~/.config/Claude/` (Linux) | the tools menu |
 | Codex | `~/.codex/config.toml` | `codex mcp list`, or `/mcp` in a session |
 | Cursor | `~/.cursor/mcp.json` | Settings › MCP |
+
+### One client's project
+
+`talkies mcp --folder Atlas` gives only what you filed in the folder Atlas; give `--folder` again for
+one more. It holds for every tool and prompt: a meeting, voice note or dictation outside is answered
+as one that doesn't exist, and so is another folder's name. In the project's directory:
+
+```sh
+talkies mcp install claude-code --folder Atlas
+```
+
+This has Claude Code write the project's own `.mcp.json` (`claude mcp add --scope project`), and
+Claude Code asks you to allow the server when you next start it there. The file names the folder, so
+keep it out of a repository that others read. To take it out:
+`claude mcp remove --scope project talkies`. For Codex and Cursor the command prints the lines for
+the project's `.codex/config.toml` or `.cursor/mcp.json`, and writes nothing. Claude Desktop has no
+settings for one project: with the lines it prints, all of Claude Desktop is limited to the folder.
+
+- **Take out the connection for all projects** (`talkies mcp install claude-code --remove`), and the
+  plugin if you have it. They read every folder. The command says so if it finds one.
+- **A folder renamed or deleted** gives nothing, and the assistant is told which name is missing.
+- **The meeting being recorded** is in no folder yet. It is given if its calendar title fits the
+  folder's rule, and no other folder's rule takes it first. Otherwise it is refused, whatever it is.
+- **`add_words` isn't offered**: your dictionary is for everything you say. Write-up templates of
+  your own aren't named either.
+- **It isn't a sandbox.** An assistant that may run commands on your computer can run
+  `talkies history` as well as you can.
+
+[Two clients](guide.md#two-clients) has the rest: the folders' rules, a dictionary for each, and
+asking within a folder.
 
 ### The Claude Code plugin
 
@@ -336,6 +368,7 @@ argument `mcp`. The server speaks newline-delimited JSON-RPC 2.0. It accepts pro
   conversation with the assistant. With Claude Desktop or Claude Code, that means it is sent to the
   model provider like anything else you type. Leave the server out of a client's config if you
   don't want that client to read your meetings. Most clients also ask before running a tool.
+- **A client's folder can be all it has.** See [One client's project](#one-clients-project).
 - **Private meetings stay out.** A meeting marked private is never returned by a tool or a
   prompt.
 - **It never listens by itself.** `ask_user_by_voice` shows a question. The microphone opens only

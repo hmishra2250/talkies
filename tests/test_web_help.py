@@ -238,6 +238,7 @@ FINDS = {
     "client dictionary": "word-lists",
     "project dictionary": "word-lists",
     "website": "help website",
+    "two clients": "help website",
     "default mode": "page modes",
     "bundle id": "setting system_audio_app",
     "call audio": "setting system_audio_app",

@@ -15,7 +15,9 @@ until you put it in place: **Settings → Connections → Terminal command**.
 2. Give the mode a shortcut or, on a Mac, add the exact website where you use it. A held
    shortcut or a manual pick wins over a website, which wins over the app and default.
 3. Dictate “Open the atlas kit issue”. Check the spelling in History and try a different
-   mode. These lists control vocabulary. They do not partition History or grant access.
+   mode. These lists control vocabulary. They do not partition History or grant access:
+   [Two clients](guide.md#two-clients) says how to keep one client's recordings from an assistant
+   that works for another.
 4. In a test call, verify the live transcript has both voices. With a retained recording,
    find its ID with `talkies history --mode meeting` and export the part you need. For example,
    `talkies clip 42 ~/Desktop/decision --start 90 --end 135` creates a new folder.
