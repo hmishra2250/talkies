@@ -183,7 +183,7 @@ return out;
     }
 
 
-TEN = {
+LED_TO = {
     "captions",
     "clip",
     "collection",
@@ -193,12 +193,13 @@ TEN = {
     "inbox",
     "reply",
     "shared-words",
+    "transcribe",
     "visual",
 }
 
 
 def test_help_leads_to_what_has_a_command_and_no_page_of_its_own(tmp_path: Path) -> None:
-    """Nothing in the window led to these ten, nor to the guide: the README alone had them."""
+    """Nothing else in the window leads to these, nor to the guide: the README alone had them."""
 
     result = run_page(
         tmp_path,
@@ -219,7 +220,7 @@ for (const id of ids) {
 return out;
 """,
     )
-    assert {name.removeprefix("more-") for name in result["ids"]} == TEN
+    assert {name.removeprefix("more-") for name in result["ids"]} == LED_TO
     parser = cli.build_parser()
     for name, shown in result["open"].items():
         words = shlex.split(html.unescape(shown["command"]).split(" | ")[0])
