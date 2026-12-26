@@ -223,6 +223,7 @@ async function fetch(url, options = {}) {
 
 const sandbox = {
   console,
+  URL,
   URLSearchParams,
   JSON,
   Promise,

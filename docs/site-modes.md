@@ -21,8 +21,10 @@ uses the app's mode or the default. A held shortcut and a mode picked by hand sk
 The automatic website choice is also skipped when answering a coding agent's question.
 
 Rules match exactly. `github.com` does not match `gist.github.com` or `github.com.example.org`.
-Add a separate rule for a subdomain. Use hostnames without protocols, paths, ports, wildcards or
-credentials. International hostnames are normalized to their ASCII form.
+Add a separate rule for a subdomain. An address pasted
+on the Modes page is saved as its hostname, for the whole website whatever comes after it. Wildcards
+and addresses with a name or password in them are refused, and so is anything but a hostname in
+config.toml. International hostnames are normalized to their ASCII form.
 
 For example, in config.toml:
 
