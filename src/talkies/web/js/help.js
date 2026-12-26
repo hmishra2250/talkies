@@ -175,7 +175,7 @@ const MORE = [
     ["more-collection", "Give a client one page with every update", ["collection", "client updates", "publish", "web page", "status page", "client page", "portal", "report"],
       "Puts the write-ups you choose on one page, which you can bring up to date later. You see it before it is saved.", "talkies collection preview --ids 42 57 --title \"Project updates\"", "collections.md"],
     ["more-crm", "Put a meeting with its deal in your CRM", ["crm", "hubspot", "salesforce", "pipedrive", "deal", "contact", "customer", "account"],
-      "Keeps the IDs of the deal, the contact and the company with a meeting, and sends them along when you send it to a webhook. You can add them in the window too: open the meeting, and type CRM into the search of ⌘K.", "talkies crm 42 --deal DEAL-42 --contact CONTACT-9", "crm.md"],
+      "Keeps the IDs of the deal, the contact and the company with a meeting, and sends them along when you send it to a webhook. You can add them in the window too: open the meeting, press “Find or do” at the top left, and type CRM.", "talkies crm 42 --deal DEAL-42 --contact CONTACT-9", "crm.md"],
   ]],
   ["Writing", [
     ["more-reply", "Answer a long thread by saying what you want", ["reply", "draft a reply", "answer an email", "respond", "thread", "conversation", "write back"],
@@ -234,6 +234,9 @@ async function goHelp(id = "") {
   at?.focus({ preventScroll: true });
   at?.scrollIntoView?.({ block: "center" });
 }
+
+// From the page somebody is on to the entry about it.
+const helpLink = (id, label) => `<button type="button" class="link" data-action="help-open" data-id="${id}">${esc(label)}</button>`;
 
 // What ⌘K finds of it: the page itself under what somebody types when nothing works, each question,
 // and each thing Talkies can also do.

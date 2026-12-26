@@ -893,6 +893,7 @@ html[data-skin="gnome"] .day ~ .day, html[data-skin="gnome"] .head + .day { marg
 
 /* Files being transcribed, above the days: a name, where it has got to, and Cancel or Open. */
 .files { margin-bottom: 24px; }
+.files + .note { margin: -14px 0 24px; }
 .row.file { align-items: center; }
 .row.file .say { -webkit-line-clamp: 1; }
 .row.file .app-n { font-variant-numeric: tabular-nums; }

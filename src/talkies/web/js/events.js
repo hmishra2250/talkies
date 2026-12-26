@@ -227,6 +227,9 @@ async function onClick(event) {
       }
       chooseRow(Number(target.dataset.id));
       break;
+    case "help-open":
+      await goHelp(target.dataset.id);
+      break;
     case "help-ask":
       openQuestion(target.dataset.id);
       break;

@@ -308,3 +308,37 @@ return { html, page: S.page, open: S.help.open };
     assert 'data-action="set-elsewhere" data-id="help more-crm"' in result["html"]
     assert "No setting has" not in result["html"]
     assert (result["page"], result["open"]) == ("help", "more-crm")
+
+
+def test_the_dictionary_a_file_and_a_live_meeting_lead_to_their_entry(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        READY
+        + """
+await look();
+const links = (html) => [...html.matchAll(/data-action="help-open" data-id="([^"]+)"/g)]
+  .map((one) => one[1]);
+go("dictionary");
+await H.advance(0);
+const words = links(nodes.page.innerHTML);
+const none = filesList();
+S.files = [{ id: "f1", name: "a.m4a", state: "waiting" }];
+const file = links(filesList());
+const live = links(liveCaptions());
+const target = { dataset: { action: "help-open", id: "more-inbox" } };
+onClick({ target: { closest: (sel) => (sel === "[data-action]" ? target : null) } });
+await H.advance(0);
+return { words, none, file, live, page: S.page, open: S.help.open,
+  known: moreRows().map((row) => row[0]) };
+""",
+    )
+    assert result["words"] == ["more-shared-words"]
+    assert result["none"] == "" and result["file"] == ["more-inbox"]
+    assert result["live"] == ["more-captions"]
+    assert {*result["words"], *result["file"], *result["live"]} <= set(result["known"])
+    assert (result["page"], result["open"]) == ("help", "more-inbox")
+
+
+def test_the_small_live_window_names_help_and_does_not_open_it(tmp_path: Path) -> None:
+    result = run_page(tmp_path, "return liveCaptions();", search="?compact=1")
+    assert "see Help in Talkies’ window" in result and "help-open" not in result

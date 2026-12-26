@@ -35,6 +35,7 @@ function mountDictionary() {
     <div data-region="misspelled"></div>
     <div data-region="dict"></div>
     <p class="note">Fixing a dictation in History, or where you dictated it, suggests words to add here. Coming from another dictation app? <button type="button" class="link" data-action="move-open">Bring its words over</button></p>
+    <p class="note">Working with others? ${helpLink("more-shared-words", "Spell names the same way as your team")}</p>
     <div class="sh"><h2>Snippets</h2><span class="aside" data-region="snip-cap"></span></div>
     <div data-region="snip-add"></div>
     <div data-region="snip-state" role="status"></div>

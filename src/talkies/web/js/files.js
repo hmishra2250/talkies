@@ -54,7 +54,7 @@ function fileRow(job) {
 }
 
 function filesList() {
-  return S.files.length ? `<div class="grp files" aria-label="Files being transcribed">${S.files.map(fileRow).join("")}</div>` : "";
+  return S.files.length ? `<div class="grp files" aria-label="Files being transcribed">${S.files.map(fileRow).join("")}</div><p class="note">Recordings on your phone? ${helpLink("more-inbox", "Bring in a whole folder of them")}</p>` : "";
 }
 
 // In the page only where its tools don't have it (toolSpec in frame.js).
