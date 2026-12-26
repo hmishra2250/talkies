@@ -83,9 +83,37 @@ def transcript_body(text: str) -> str:
     return re.sub(r"^(?=## )", "\\\\", text, flags=re.MULTILINE)
 
 
+# What Markdown takes for a link, a picture or a tag that may load one (it says where something is,
+# as "<img src=...", or how it looks). A backslash before it makes it text.
+_LINK = re.compile(r"(\\*)(\]\()")
+_TAG = re.compile(r"(\\*)(<(?:(?=[a-z][\w:-]*[\s/][^<>]*=)|(?=style|script)))", re.IGNORECASE)
+_PICTURE = re.compile(r"!\[([^\[\]]*)\]\([^()\s]*(?:\s+\"[^\"]*\")?\)")
+
+
+def _escaped(found: re.Match[str]) -> str:
+    return found[0] if len(found[1]) % 2 else f"{found[1]}\\{found[2]}"
+
+
+def as_words(text: str) -> str:
+    """A title, a name or what was said, for a Markdown file: other people's words, shown as they
+    are. A picture in an invitation's title would be fetched as the note is opened, and tell its
+    sender so."""
+
+    return _TAG.sub(_escaped, _LINK.sub(_escaped, text.replace("![", "!\\[")))
+
+
+def without_pictures(text: str) -> str:
+    """A write-up without its pictures, each its description instead: a model may have been talked
+    into one, whose address says something of the meeting to whoever has the website. Links stay:
+    nothing is fetched until one is clicked."""
+
+    text = re.sub(r"!+\[", "[", _PICTURE.sub(r"\1", text))
+    return _TAG.sub(_escaped, text)
+
+
 def summary_section(summary: str, *, stale: bool = False) -> str:
     # Headings in the write-up go below ## Summary (# -> ###), so a later write-up replaces it all.
-    body = re.sub(r"^(#{1,4}) ", r"##\1 ", summary.strip(), flags=re.MULTILINE)
+    body = re.sub(r"^(#{1,4}) ", r"##\1 ", without_pictures(summary.strip()), flags=re.MULTILINE)
     return SUMMARY_HEADING + "\n" + (f"{STALE_LINE}\n\n" if stale else "") + f"{body}\n\n"
 
 
@@ -130,7 +158,7 @@ def with_transcript(note: str, text: str) -> str:
     # The section ends at the next "## " line (one the user added: a transcript never has one).
     following = _SECTION.search(note, start)
     after = note[following.start() :] if following else ""
-    return note[:start] + transcript_body(text) + "\n" + ("\n" + after if after else "")
+    return note[:start] + transcript_body(as_words(text)) + "\n" + ("\n" + after if after else "")
 
 
 def with_notes_added(note: str, text: str) -> str:

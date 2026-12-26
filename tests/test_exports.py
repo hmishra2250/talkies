@@ -67,6 +67,14 @@ def test_markdown_has_the_write_up_the_notes_and_the_transcript() -> None:
     )
 
 
+def test_markdown_fetches_no_picture() -> None:
+    seen = "![](https://example.com/seen.png)"
+    lines = [{**LINES[0], "text": f"Hi {seen}"}]
+    text = exports.export(row(), "md", lines=lines, notes=f"Go{seen}", title=f"Call {seen}")
+    assert text.startswith(r"# Call !\[\](https://example.com/seen.png)")
+    assert "## Notes\n\nGo\n\n" in text and "![" not in text
+
+
 def test_markdown_without_notes_is_the_transcript() -> None:
     text = exports.export(row(), "md", lines=LINES)
     assert "## " not in text

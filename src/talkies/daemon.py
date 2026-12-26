@@ -6095,7 +6095,7 @@ class TalkiesService:
         """Add to a saved meeting's or voice note's typed notes: in History and at the end of
         "## My notes" in its Markdown note (notefile), whatever else the user wrote there."""
 
-        added = str(text or "").strip()
+        added = notefile.without_pictures(str(text or "").strip())  # it is an assistant's
         if not added:
             raise ValueError("There is no note to add")
         row = self.store.get(transcript_id) if transcript_id > 0 else None
@@ -9776,7 +9776,7 @@ class TalkiesService:
             with self._notes_lock:
                 if appending:
                     # Added to what is there (an assistant's note), not in place of it.
-                    added, there = text.strip(), target.notes
+                    added, there = notefile.without_pictures(text.strip()), target.notes
                     if not added:
                         return {"ok": False, "error": "There is no note to add"}
                     text = there.rstrip() + ("\n\n" if there.strip() else "") + added
