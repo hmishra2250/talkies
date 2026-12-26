@@ -116,6 +116,8 @@ const QUESTIONS = [
     () => `<p>Let go of ${talkKeys()} to finish. Press ${keysHtml("esc")} to throw it away: nothing is written. If that was a slip, the words are in History under Discarded.</p>`],
   ["wrong", "A word came out wrong", ["mistake", "wrong word", "misheard", "correct", "fix", "error", "spelling mistake"],
     () => `<p>Straight away: hold ${keysHtml(mac() ? "⇧" : "Shift")} and ${talkKeys()} and say the right word. Only that word is changed.</p><p>Later: open it in History and press Fix a word. Talkies then offers to remember a name it got wrong.</p><div class="acts">${pageButton("history", "Open History")}</div>`],
+  ["slow", "Why is it slow?", ["too slow", "slow", "takes long", "speed", "faster", "lag", "delay", "wait", "stuck", "memory"],
+    () => `<p>The first dictation after a start${freedAfter()} can wait a few seconds, until the speech model is loaded. The next ones don’t.</p><p>A mode or an app whose text a model rewrites waits for that model too.</p><p>What it runs on, how text is made and how long the model stays loaded are under Speech model in ${esc(pageLabel("settings"))}, Advanced. <code>talkies doctor</code> in a terminal says which model you have and what is missing.</p><div class="acts">${settingButton("model_idle_timeout_seconds", "How long it stays loaded")}${settingButton("dictation_text", "How text is made")}${settingButton("model", "Speech model")}</div>`],
   ["names", "How do I teach it a name?", ["teach", "names", "learn a word", "how to spell", "pronounce", "add a name", "vocabulary"],
     () => `<p>Type the name into the Dictionary the way it is written. From then on it is spelled so whenever you say it, with its accents and capitals.</p><div class="acts">${pageButton("dictionary", "Open the Dictionary")}</div>`],
   ["find", "Where did my words go?", ["lost", "disappeared", "find my text", "where is my text", "gone", "paste again", "get it back"],
@@ -137,6 +139,14 @@ const QUESTIONS = [
   ["bigger", "Can I make the text bigger?", ["bigger", "larger", "small letters", "zoom", "read", "eyes", "font"],
     () => `<p>Press ${keysHtml(mac() ? "⌘" : "Ctrl", "+")} for bigger and ${keysHtml(mac() ? "⌘" : "Ctrl", "−")} for smaller, on any page.</p><div class="acts">${settingButton("text_size", "Text size")}</div>`],
 ];
+
+// The speech model is let go when it hasn't been used for a while, unless that is off.
+function freedAfter() {
+  const seconds = S.settings?.options?.model_idle_timeout_seconds;
+  if (seconds === 0) return "";
+  const minutes = Math.max(1, Math.round(seconds / 60));
+  return seconds ? ` or after ${fmt(minutes)} ${plural(minutes, "minute")} without one` : " or after a long pause";
+}
 
 function keepSentence() {
   const now = S.settings?.retention;
@@ -241,7 +251,7 @@ const helpLink = (id, label) => `<button type="button" class="link" data-action=
 // What ⌘K finds of it: the page itself under what somebody types when nothing works, each question,
 // and each thing Talkies can also do.
 const helpCommands = () => [
-  { id: "help", group: ABOUT_APP, name: "Nothing appears when I talk", also: ["help", "not working", "doesn't work", "nothing happens", "no text", "no words", "broken", "problem", "it didn't write anything", "support", "troubleshoot", "trouble", "wrong", "not listening", "can't hear me"], icon: "ask", rare: true, detail: () => "Help looks for what is wrong", run: () => goHelp() },
+  { id: "help", group: ABOUT_APP, name: "Nothing appears when I talk", also: ["help", "why nothing appeared", "not working", "doesn't work", "nothing happens", "no text", "no words", "broken", "problem", "it didn't write anything", "support", "troubleshoot", "trouble", "wrong", "not listening", "can't hear me"], icon: "ask", rare: true, detail: () => "Help looks for what is wrong", run: () => goHelp() },
   ...QUESTIONS.map(([id, name, also]) => ({ id: `help ${id}`, group: ABOUT_APP, name, also, icon: "ask", rare: true, detail: () => "Help", run: () => goHelp(id) })),
   ...moreRows().map(([id, name, also]) => ({ id: `help ${id}`, group: ABOUT_APP, name, also, icon: "next", rare: true, detail: () => "Help", run: () => goHelp(id) })),
 ];

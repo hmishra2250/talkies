@@ -125,8 +125,7 @@ def test_heard_and_meant_with_an_arrow_teach_a_word_at_once(tmp_path: Path) -> N
 const sent = [];
 H.routes["/api/replacements"] = ({ body }) => {
   sent.push(body);
-  const settings = { ...S.settings, replacements: [{ phrase: body.phrase, replacement: body.replacement }] };
-  return { ok: true, settings };
+  return { ok: true, settings: { ...S.settings, replacements: [body] } };
 };
 S.settings = { replacements: [], snippets: [], switches: {} };
 S.notesModel = { model: "llama3.2" };
