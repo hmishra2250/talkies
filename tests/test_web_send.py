@@ -277,7 +277,7 @@ return out;
     }
 
 
-def test_a_private_meeting_shows_its_crm_ids_but_takes_no_new_ones(tmp_path: Path) -> None:
+def test_a_private_meeting_shows_its_crm_ids_and_changes_none(tmp_path: Path) -> None:
     result = run_page(
         tmp_path,
         PAGE
@@ -291,5 +291,5 @@ return { with: shown({ private: true, crm: { company_id: "<ACME>" } }),
 """,
     )
     assert "company <b>&lt;ACME&gt;</b>" in result["with"]
-    assert "crm-remove" in result["with"] and "crm-open" not in result["with"]
+    assert "<button" not in result["with"]  # the service would refuse both
     assert result["without"] == "" and result["can"] is False

@@ -54,7 +54,7 @@ function crmShown(item) {
   if (S.crm?.id === item.id && canCrm(item)) return crmForm();
   const has = CRM_FIELDS.filter(([key]) => crmOf(item)[key]).map(([key, name]) => `${name.toLowerCase()} <b>${esc(crmOf(item)[key])}</b>`);
   const button = (action, label) => `<button type="button" class="link" data-action="${action}" data-focus="${action}">${label}</button>`;
-  if (has.length) return `<p class="why">In your CRM: ${has.join(", ")}. ${canCrm(item) ? `${button("crm-open", "Change")} ` : ""}${button("crm-remove", "Remove")}</p>`;
+  if (has.length) return `<p class="why">In your CRM: ${has.join(", ")}. ${canCrm(item) ? `${button("crm-open", "Change")} ${button("crm-remove", "Remove")}` : ""}</p>`;
   // Only a webhook takes them.
   const to = S.send?.id === item.id && (S.destinations.find((one) => one.id === S.send.destination) || S.destinations[0]);
   return to?.kind === "webhook" && canCrm(item) ? `<p class="why">${button("crm-open", "Add its CRM IDs")}, and they go with it.</p>` : "";
