@@ -34,7 +34,7 @@ MOST_BY_ASSISTANT, NAME_CHARS, HEARD_CHARS, MOST_HEARD = 200, 60, 100, 10
 # How much like the name a way it is heard must sound (respeak.alike). "cube control" is 0.65 of
 # kubectl, "engine x" 0.74 of nginx; "list the files" is 0.29 of "rm -rf". Nearly the same where
 # little else tells a name from other words: "dis approve" is 0.69 of Approve, "can't" 0.78 of Can.
-SOUNDS_LIKE, SOUNDS_THE_SAME = 0.6, 0.88
+SOUNDS_LIKE, SOUNDS_THE_SAME = 0.6, 0.86
 
 
 def _path() -> Path:
@@ -169,10 +169,7 @@ def _by_assistant(one: object) -> tuple[str, list[str]]:
         if not text or len(text) > most or not text.isprintable() or not _WORD.search(text):
             raise ValueError(f"A word must be 1–{most} characters on one line, with a letter in it")
     if not _like_a_name(written):
-        raise ValueError(
-            f"“{written}” isn’t written like a name, which has letters, digits and . - _ / + # & "
-            f"in it: {BY_HAND}"
-        )
+        raise ValueError(f"“{written}” has marks in it that a name doesn’t: {BY_HAND}")
     others = [phrase for phrase in heard if phrase.casefold() != written.casefold()]
     if others and all(word.islower() and common_word(word) for word in _WORD.findall(written)):
         raise ValueError(f"“{written}” is everyday words: only names and terms can be added")
@@ -188,14 +185,22 @@ def _by_assistant(one: object) -> tuple[str, list[str]]:
     return written, others
 
 
-BY_HAND = "if the user wants it, they can add it themselves on Talkies’ Dictionary page"
+BY_HAND = "leave it out, and the user can add it on Talkies’ Dictionary page if they want it"
 _WORD = re.compile(r"[^\W\d_]+")
 # Marks a name has, and where: "O'Brien", ".NET", "C++", "C#", "src/app.ts", "AT&T", "Reed & Moss".
 # Elsewhere they are a command's or a link's: "/clear", "-rf", "~/", "a && b", "../x", "https://".
 _NOT_A_NAMES = re.compile(r"(?:^|\s)(?!\.?\w|& )|\.\.|//|/(?:\s|$)|#\w|&(?!\s?[A-Z])|&.*&")
-# Said in words: "c sharp", "node dot js".
+# Said in words: "see sharp", "node dot js".
 _SAID = {"#": " sharp ", "+": " plus ", "&": " and ", ".": " dot ", "/": " slash "}
-_NO = {"no", "not", "never", "none", "nor", "without", "cannot", "dont", "cant", "wont"}
+_LETTERS = {
+    found[0]: found[1:]
+    for found in re.findall(
+        r"\w+",
+        "aay bbee csee ddee eee feff ggee haitch ieye jjay kkay lell mem nen ooh ppee qcue rare "
+        "sess ttee uyou vvee wdoubleyou xex ywhy zzee",
+    )
+}
+_NO = {"no", "not", "never", "none", "without", "cannot", "dont", "cant", "wont"}
 
 
 def _like_a_name(written: str) -> bool:
@@ -212,8 +217,11 @@ def _sounds_like(heard: str, written: str) -> bool:
 
     if roman.has_devanagari(heard):
         heard = roman.romanized(heard)
+    if "".join(heard.split()).casefold() == "".join(written.split()).casefold():
+        return True  # "g rpc" for gRPC
     said = re.sub(r"[#+&./]", lambda mark: _SAID[mark[0]], written)
-    return any(_same_words(heard.split(), one.split()) for one in (written, said))
+    spelt = " ".join(_LETTERS.get(word.casefold(), word) for word in said.split())
+    return any(_same_words(heard.split(), one.split()) for one in (written, said, spelt))
 
 
 def _same_words(heard: list[str], written: list[str]) -> bool:
