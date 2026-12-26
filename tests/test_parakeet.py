@@ -423,3 +423,28 @@ def test_a_gpu_that_fails_hands_dictation_to_the_cpu_choice(monkeypatch) -> None
     dictation = make_transcriber(TranscriptionConfig(), fallback=True)
     assert dictation.transcribe(Path("one.wav"))[0] == "whisper on the cpu"
     assert dictation.config.model == "small.en" and dictation.config.device == "cpu"
+
+
+def test_padded_decoder_times_end_at_actual_audio(monkeypatch) -> None:
+    engine = parakeet.ParakeetTranscriber(TranscriptionConfig(model=parakeet.DEFAULT))
+    engine._model = object()
+    audio = np.full(16000, 0.1, dtype=np.float32)
+    decoded = [(0.25, 1.31, "Ship Monday.", [0.25, 0.6])]
+    monkeypatch.setattr(engine, "_recognise", lambda *_args, **_kwargs: decoded)
+    try:
+        assert engine.transcribe_samples(audio) == [(0.25, 1.0, "Ship Monday.")]
+        assert engine.transcribe_words(audio) == [(0.25, 1.0, "Ship Monday.", [0.25, 0.6])]
+    finally:
+        engine.close()
+
+
+def test_whisper_times_cannot_run_past_the_recording(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from talkies.transcriber import Transcriber
+
+    engine = Transcriber(TranscriptionConfig(model="small.en"))
+    heard = SimpleNamespace(start=0.25, end=1.374, text="Ship Monday.")
+    engine._model = SimpleNamespace(transcribe=lambda *_a, **_kw: ([heard], None))
+    monkeypatch.setattr(engine, "load", lambda: None)
+    assert engine.transcribe_samples(np.ones(16000, np.float32)) == [(0.25, 1.0, "Ship Monday.")]

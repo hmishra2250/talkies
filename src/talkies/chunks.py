@@ -74,6 +74,14 @@ class Piece:
         )
 
 
+def within_audio(start: float, end: float, duration: float) -> tuple[float, float]:
+    """Keep decoder padding out of a saved timeline, without throwing away final words."""
+
+    # The shortest representable subtitle interval is one millisecond.
+    start = max(0.0, min(start, duration - 0.001))
+    return start, min(duration, max(start + 0.001, end))
+
+
 def hear(
     samples: Any,
     recognise: Callable[[Any, bool], list[Result]],
