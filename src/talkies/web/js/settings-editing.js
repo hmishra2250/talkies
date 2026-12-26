@@ -7,6 +7,12 @@ function savedInstruction(app) {
   return (S.settings?.transforms || []).find((t) => t.app.toLowerCase() === key)?.instruction || "";
 }
 
+// In place of what a service would be sent, while the switch in Privacy keeps everything here.
+function sendingOff(settings, name) {
+  if (!settings.switches?.never_send) return "";
+  return `<button type="button" class="link" data-page-link="settings" data-setting="never_send">Never send anything</button> is on: nothing leaves ${where()}, and ${esc(name)} isn’t used.`;
+}
+
 function rewriteGroup(settings) {
   if (!Array.isArray(settings.transforms)) return null; // an older service
   const saved = settings.transforms;
@@ -38,7 +44,8 @@ function rewriteGroup(settings) {
   const timeout = cloud ? settings.options?.cloud_edit_timeout_seconds ?? settings.cloud_edit_timeout : settings.options?.transform_timeout_seconds ?? settings.transform_timeout;
   const seconds = Number(timeout) || (cloud ? 30 : 4);
   const who = cloud ? `${cloud.name} (${cloud.company})` : `A model on ${where()} (Ollama or LM Studio)`;
-  const note = `${who} rewrites what you dictate into these apps before it’s pasted. If ${cloud ? "it doesn’t answer" : "none is running, or it takes over"}${cloud ? ` within ${fmt(seconds)} seconds` : ` ${fmt(seconds)} ${plural(seconds, "second")}`}, or you press Cancel, your words go in as you said them.`;
+  const off = cloud && sendingOff(settings, cloud.name);
+  const note = off ? `${off} Your words go in as you said them.` : `${who} rewrites what you dictate into these apps before it’s pasted. If ${cloud ? "it doesn’t answer" : "none is running, or it takes over"}${cloud ? ` within ${fmt(seconds)} seconds` : ` ${fmt(seconds)} ${plural(seconds, "second")}`}, or you press Cancel, your words go in as you said them.`;
   return ["Rewrite by app", rows, note, true];
 }
 
@@ -227,13 +234,15 @@ function editGroup(settings) {
     );
   } else {
     const chosen = choices.find((choice) => choice.id === settings.edit_provider && choice.consent);
-    if (chosen) rows.push(`<div class="fr"><span><span class="s">${esc(chosen.consent)}</span></span></div>`, ...optionRows(settings.options || {}, ["edit_provider_model"]));
+    if (chosen) rows.push(`<div class="fr"><span><span class="s">${sendingOff(settings, chosen.name) || esc(chosen.consent)}</span></span></div>`, ...optionRows(settings.options || {}, ["edit_provider_model"]));
     rows.push(...switchRows(settings.switches || {}, "editing"));
   }
   const note =
     (settings.edit_provider || "local") === "local"
       ? `The text never leaves ${where()}. ${choices.length > 1 ? "Claude Code or Codex can edit instead, on the plan you already pay for: they send the text to Anthropic or OpenAI, and take a few seconds each time." : "Claude Code or Codex, once installed, can edit instead."}`
-      : "Each edit takes a few seconds. The pill shows it working; press Cancel on it to stop.";
+      : settings.switches?.never_send
+        ? `For edits, choose a model on ${where()}, or turn that switch off.`
+        : "Each edit takes a few seconds. The pill shows it working; press Cancel on it to stop.";
   return ["", rows, note];
 }
 
