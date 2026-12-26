@@ -140,6 +140,7 @@ const S = {
   modeDraft: {},
   modeSwitches: false,
   modeState: "",
+  modeWrong: "", // the field it is about, when the service refused what is in it
   // Its lists of a client's words: the one chosen to change ("" for a new one), whether they show,
   // and by list what is typed and not saved: { name, text, was: its words when it was opened }.
   wordSet: "",

@@ -225,6 +225,7 @@ async function fetch(url, options = {}) {
 
 const sandbox = {
   console,
+  URL,
   URLSearchParams,
   AbortController,
   JSON,

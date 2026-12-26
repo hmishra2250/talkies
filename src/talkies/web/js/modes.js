@@ -66,7 +66,7 @@ function modeCard(mode, view) {
   const next = view.next === mode.name;
   const badges = [mode.name === view.default ? "Default" : "", next ? "Next dictation" : ""].filter(Boolean);
   const said = open && !mode.built_in
-    ? `<input class="field" data-input="mode-text" data-key="name" maxlength="${view.limits.name}" value="${esc(modeTyped(mode, "name"))}" aria-label="Name" autocomplete="off" spellcheck="false">`
+    ? `<input class="field" data-input="mode-text" data-key="name" maxlength="${view.limits.name}" value="${esc(modeTyped(mode, "name"))}" aria-label="Name" autocomplete="off" spellcheck="false">${modeSaid("name")}`
     : `<b class="mode-n">${esc(mode.name)}</b>`;
   return `<section class="grp mode${open ? " open" : ""}" aria-label="${esc(mode.name)}">
     <div class="fr mode-h"><span>${said}${badges.map((b) => `<span class="mode-b">${b}</span>`).join("")}</span>
@@ -103,7 +103,7 @@ function modeRewriteRow(mode) {
   // Said for every model: the check on an edit takes what is in the instruction for the user's own.
   const examples = " Leave out examples with real names or numbers, which can end up in your text.";
   // No maxlength: the browser would cut a pasted instruction without a word.
-  return `<div class="fr wide"><span><b>Rewrite</b><span class="s">What a model should do with the words. Empty for none.${long}${examples}</span></span><textarea class="field" data-input="mode-text" data-key="instruction" rows="${rows}" placeholder="Turn this into a short, friendly email" aria-label="Rewrite" spellcheck="true">${esc(typed)}</textarea></div>`;
+  return `<div class="fr wide"><span><b>Rewrite</b><span class="s">What a model should do with the words. Empty for none.${long}${examples}</span>${modeSaid("instruction")}</span><textarea class="field" data-input="mode-text" data-key="instruction" rows="${rows}" placeholder="Turn this into a short, friendly email" aria-label="Rewrite" spellcheck="true">${esc(typed)}</textarea></div>`;
 }
 
 // An edit is checked against what was said; an answer or a reply has nothing to be checked
@@ -168,16 +168,19 @@ function modeRows(mode, view) {
   const apps = (S.settings?.apps || []).filter((app) => !has.has(app.toLowerCase())).map((app) => `<option value="apps:${esc(app)}">${esc(app)}</option>`);
   const rows = [
     `<div class="fr"><span><b>Used in</b><span class="s">${esc(modeTaken(mode))}</span>${chips.length ? `<span class="mode-cs">${chips.join("")}</span>` : ""}</span><select class="pop" data-input="mode-app" aria-label="Use ${name} in an app"><option value="">Add an app…</option>${kinds.length ? `<optgroup label="Kinds of app">${kinds.join("")}</optgroup>` : ""}${apps.length ? `<optgroup label="Apps you dictate into">${apps.join("")}</optgroup>` : ""}</select></div>`,
-    `<div class="fr"><span><b>Websites</b><span class="s">Exact hostnames, separated by commas. Adding one lets Talkies read the browser’s address locally at the start of a dictation. Mac browsers that expose their document address are supported; otherwise the app’s mode applies. Addresses aren’t saved.</span></span><input class="field" data-input="mode-text" data-key="sites" value="${esc(modeTyped(mode, "sites"))}" placeholder="mail.google.com, github.com" aria-label="Websites" autocomplete="off" spellcheck="false"></div>`,
-    `<div class="fr"><span><b>Shortcut</b><span class="s">Hold to dictate in this mode; tap to use it next</span></span><span class="keyrow"><input class="field" data-input="mode-text" data-key="key" value="${esc(modeTyped(mode, "key"))}" placeholder="Control+Alt+E" aria-label="Shortcut" autocomplete="off" spellcheck="false"><button type="button" class="btn" data-action="mode-capture">Detect keys…</button></span></div>`,
+    `<div class="fr"><span><b>Websites</b><span class="s">Exact hostnames, separated by commas. Adding one lets Talkies read the browser’s address locally at the start of a dictation. Mac browsers that expose their document address are supported; otherwise the app’s mode applies. Addresses aren’t saved.</span>${modeSaid("sites")}</span><input class="field" data-input="mode-text" data-key="sites" value="${esc(modeTyped(mode, "sites"))}" placeholder="mail.google.com, github.com" aria-label="Websites" autocomplete="off" spellcheck="false"></div>`,
+    `<div class="fr"><span><b>Shortcut</b><span class="s">Hold to dictate in this mode; tap to use it next</span>${modeSaid("key")}</span><span class="keyrow"><input class="field" data-input="mode-text" data-key="key" value="${esc(modeTyped(mode, "key"))}" placeholder="Control+Alt+E" aria-label="Shortcut" autocomplete="off" spellcheck="false"><button type="button" class="btn" data-action="mode-capture">Detect keys…</button></span></div>`,
   ];
   rows.push(modeDictionaryRows(mode, view));
   if (!mode.built_in) rows.push(...modeOwnRows(mode, view));
   rows.push(
     `<div class="fr"><span><span class="s">${mode.built_in ? "Copy it to change how it cleans, give it a rewrite of its own or a language." : ""}</span></span><span class="acts"><button type="button" class="btn" data-action="mode-copy" data-name="${name}">Copy</button>${mode.built_in ? "" : `<button type="button" class="btn del" data-action="mode-remove" data-name="${name}">Remove</button>`}</span></div>`,
   );
-  return `${rows.join("")}<p class="form-state" data-region="mode-state" role="status">${esc(S.modeState)}</p>`;
+  return `${rows.join("")}<p class="form-state" data-region="mode-state" role="status">${S.modeWrong ? "" : esc(S.modeState)}</p>`;
 }
+
+// Under a field that is typed in: why the service refused what is in it.
+const modeSaid = (key) => `<span class="s err" data-region="mode-said-${key}" role="alert">${S.modeWrong === key ? esc(S.modeState) : ""}</span>`;
 
 // An app belongs to one mode, and a mode with no use for an app's own rewrite says so.
 function modeTaken(mode) {
@@ -209,7 +212,7 @@ function modeOwnRows(mode, view) {
     modeRewriteRow(mode),
     modeWritesRow(mode),
     `<div class="fr"><span><b>Speech model</b><span class="s">Use either model chosen in ${pageLabel("settings")}. If the meeting model is unavailable, dictation’s model takes over.</span></span><select class="pop" data-input="mode-field" data-key="speech_source" aria-label="Speech model"><option value="">Dictation</option><option value="meeting"${mode.speech_source === "meeting" ? " selected" : ""}>Meetings</option></select></div>`,
-    `<div class="fr"><span><b>Local writing model</b><span class="s">Optional model name for local rewrites only. Your choice of where to send text stays the same.</span></span><input class="field" data-input="mode-text" data-key="local_model" value="${esc(modeTyped(mode, "local_model"))}" aria-label="Local writing model" maxlength="160" placeholder="As in ${pageLabel("settings")}" autocomplete="off" spellcheck="false"></div>`,
+    `<div class="fr"><span><b>Local writing model</b><span class="s">Optional model name for local rewrites only. Your choice of where to send text stays the same.</span>${modeSaid("local_model")}</span><input class="field" data-input="mode-text" data-key="local_model" value="${esc(modeTyped(mode, "local_model"))}" aria-label="Local writing model" maxlength="160" placeholder="As in ${pageLabel("settings")}" autocomplete="off" spellcheck="false"></div>`,
     modeCuesRow(mode, view),
     modeLookRow(mode),
   ];
@@ -241,7 +244,7 @@ function modeCuesRow(mode, view) {
   });
   const own = now && !view.cue_lists.some((list) => list.cues.join(", ") === now);
   const how = mac() ? "⇥ goes on, as does “next” said after a pause, and ⇧⇥ goes back" : "Say “next” after a pause to go on";
-  return `<div class="fr wide"><span><b>Cue words</b><span class="s">Hands-free, the pill shows them one at a time, and what you say is pasted under each. ${how}. Any you skip are left out.</span></span>
+  return `<div class="fr wide"><span><b>Cue words</b><span class="s">Hands-free, the pill shows them one at a time, and what you say is pasted under each. ${how}. Any you skip are left out.</span>${modeSaid("cues")}</span>
     <span class="mode-cues"><input class="field" data-input="mode-text" data-key="cues" value="${esc(modeTyped(mode, "cues"))}" placeholder="Goal, What I see, Done when" aria-label="Cue words, between commas" autocomplete="off" spellcheck="true"><select class="pop" data-input="mode-field" data-key="cues" aria-label="A list of cue words"><option value=""${now ? "" : " selected"}>None</option>${own ? `<option value="${esc(now)}" selected>Your own</option>` : ""}${lists.join("")}</select></span></div>`;
 }
 
@@ -262,20 +265,21 @@ function showMode(name) {
   go("modes");
 }
 
-// One change to one mode, saved at once; the page shows what the service then says.
-async function changeMode(body, done = "") {
+// One change to one mode, saved at once; the page shows what the service then says, a refusal
+// under the field it is about (``field``).
+async function changeMode(body, done = "", field = "") {
   const before = S.modes;
   try {
     S.modes = await sendJson("/api/modes", "POST", body);
     const made = !before?.modes?.some((mode) => mode.name === (body.previous || body.name));
     const undone = body.fields === null ? `${body.name} is back` : made ? `Removed ${body.name}` : `${body.previous || body.name} is as it was`;
     didModes(before, { said: done || `Changed ${body.name}`, undone, was: body.previous, name: body.name });
-    S.modeState = "";
+    sayInMode("");
     if (body.fields) for (const key of Object.keys(body.fields)) delete S.modeDraft[key];
     updatePage();
     return true;
   } catch (error) {
-    if (S.modeOpen && S.page === "modes") S.modeState = error.message;
+    if (S.modeOpen && S.page === "modes") sayInMode(error.message, field);
     else showToast(error.message, "error");
     updatePage();
     return false;
@@ -286,15 +290,23 @@ async function setModeText(key, value) {
   const mode = findMode(S.modeOpen);
   if (!mode || value === modeSaved(mode, key)) {
     delete S.modeDraft[key];
+    if (S.modeWrong === key) sayInMode("");
+    return;
+  }
+  if (key === "sites") {
+    const typed = value.split(",").map((site) => site.trim()).filter(Boolean);
+    const hosts = typed.map(siteTyped);
+    const cut = hosts.some((host, i) => host !== typed[i]);
+    await changeMode({ name: mode.name, fields: { sites: hosts } }, cut ? "Saved for the whole website, whatever comes after its name" : "", key);
     return;
   }
   if (key !== "name") {
-    await changeMode({ name: mode.name, fields: { [key]: key === "sites" ? value.split(",").map((s) => s.trim()).filter(Boolean) : value } }, key === "instruction" ? "Saved" : "");
+    await changeMode({ name: mode.name, fields: { [key]: value } }, key === "instruction" ? "Saved" : "", key);
     return;
   }
   const wanted = compact(value);
   S.modeOpen = wanted;
-  if (await changeMode({ name: wanted, previous: mode.name, fields: {} })) {
+  if (await changeMode({ name: wanted, previous: mode.name, fields: {} }, "", key)) {
     delete S.modeDraft.name;
   } else {
     S.modeOpen = mode.name;
@@ -381,11 +393,10 @@ async function setDefaultMode(name) {
 async function captureModeKey(button) {
   const mode = S.modeOpen;
   button.disabled = true;
-  S.modeState = "Press the shortcut you want to use";
-  paintModeState();
+  sayInMode("Press the shortcut you want to use");
   const { binding, error } = await capturedKeys();
   if (S.modeOpen !== mode) return;
-  S.modeState = error;
+  sayInMode(error);
   if (binding) await changeMode({ name: mode, fields: { key: binding } }, `${mode}: ${describeBinding(binding)}`);
   button.disabled = false;
   paintModeState();
@@ -394,7 +405,28 @@ async function captureModeKey(button) {
 
 function paintModeState() {
   const state = region("mode-state");
-  if (state) state.textContent = S.modeState;
+  if (state) state.textContent = S.modeWrong ? "" : S.modeState;
+  for (const key of ["name", "key", "sites", "instruction", "local_model", "cues"]) {
+    const said = region(`mode-said-${key}`);
+    if (said) said.textContent = S.modeWrong === key ? S.modeState : "";
+  }
+}
+
+// Said at once, also while the cursor is in a field and the page waits to be drawn again.
+function sayInMode(text, field = "") {
+  Object.assign(S, { modeState: text, modeWrong: text ? field : "" });
+  paintModeState();
+}
+
+// An address pasted whole stands for its website. What isn't one is left for the service to refuse.
+function siteTyped(typed) {
+  if (!/[/:?#]/.test(typed)) return typed;
+  try {
+    const at = new URL(typed.includes("://") ? typed : `https://${typed}`);
+    return /^https?:$/.test(at.protocol) && !at.username && !at.password ? at.hostname : typed;
+  } catch {
+    return typed;
+  }
 }
 
 // History: the mode a dictation was made in, when it wasn't Everyday, and what chose it.
