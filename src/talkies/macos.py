@@ -14,7 +14,7 @@ import threading
 import time
 from typing import Any
 
-from . import keylayout, mac_keys, macos_pasteboard
+from . import command_key, keylayout, mac_keys, macos_pasteboard
 from .held_keys import HoldWatch
 from .hotkeys import (
     DEFAULT_CAPTURE_MODIFIER_DEBOUNCE_SECONDS,
@@ -532,6 +532,16 @@ class MacHotkeyListener(HotkeyListener):
                     # so it cannot also close a dialog or clear a field in the target app.
                     self._swallowed[keycode] = True
                     self._queue(KEY_PRESS, keycode)
+                    return True
+                if (
+                    not autorepeat
+                    and keycode == self._cancel_keycode
+                    and not flags & _SHORTCUT_FLAGS
+                    and self.commanding()
+                ):
+                    # Command Mode is listening, begun by a press or from the menu: Esc cancels it.
+                    self._swallowed[keycode] = False
+                    self._events.put(command_key.CANCEL)
                     return True
                 if (
                     not autorepeat

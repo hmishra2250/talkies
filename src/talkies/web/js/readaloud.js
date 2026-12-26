@@ -56,7 +56,7 @@ function readAloudGroup(options) {
   return [
     "Read aloud",
     [
-      row("read_key", `${key ? `<span class="keys">${caps(key)}</span>` : ""}<button type="button" class="btn" data-read="key">${key ? "Change…" : "Choose a key…"}</button>${key ? `<button type="button" class="btn" data-read="no-key">Turn off</button>` : ""}`, mac() ? ", or press esc" : ""),
+      row("read_key", ownKeyButtons("read_key", key), mac() ? ", or press esc" : ""),
       row("read_voice", `<button type="button" class="btn" data-read="sample">Play a sample</button><select class="pop" data-input="option" data-key="read_voice" data-number="false" aria-label="Voice">${voiceOptions(options.read_voice)}</select>`),
       ...optionRows(options, ["read_speed"]),
     ],
@@ -79,23 +79,10 @@ async function readAloud(what) {
   }
 }
 
-async function chooseReadKey(button) {
-  button.disabled = true;
-  button.textContent = "Press the keys…";
-  const { binding, error } = await capturedKeys();
-  if (binding) await setValue("read_key", binding);
-  else {
-    showToast(error, "error");
-    updatePage();
-  }
-}
-
 document.addEventListener("click", (event) => {
   const button = event.target.closest?.("[data-read]");
   if (!button) return;
   const what = button.dataset.read;
   if (what === "item") readAloud({ transcript_id: Number(button.dataset.id), ...(button.dataset.text ? { text: button.dataset.text } : {}) });
   else if (what === "sample") readAloud({ sample: S.settings?.options?.read_voice || "" });
-  else if (what === "key") chooseReadKey(button);
-  else if (what === "no-key") setValue("read_key", "");
 });

@@ -167,7 +167,7 @@ once, or from the next recording for the recorder and the speech model.
 
 Also: **Your day**, **Your year** and **Your things** on [Home](docs/guide.md#home),
 [cue words](docs/guide.md#cue-words) (speak through a short list, pasted under its headings),
-[Command Mode](docs/guide.md#command-mode) (select text, say what to do with it),
+[Command Mode](docs/guide.md#command-mode) (select text, press a key you choose, say what to do with it),
 [transforms](docs/guide.md#transforms) (named rewrites on a shortcut, such as "Make it formal"),
 [file transcription to text or subtitles](docs/guide.md#transcribe-files),
 [import from Superwhisper, Wispr Flow and four other apps](docs/guide.md#coming-from-another-app),

@@ -116,6 +116,7 @@ function drawnSettings(html) {
 function settingCaps(key) {
   const letter = { pause_key: S.hotkey?.pause_key, agent_key: S.hotkey?.agent_key, panel_key: S.hotkey?.panel_key }[key];
   if (key === "hold_key") return caps(S.hotkey?.binding || S.service?.hold_key || (mac() ? "Fn" : "Control_R"));
+  if (key === "command_key") return commandModeCaps();
   return mac() && letter ? caps(["⌃", "⌘", letter.toUpperCase()], true) : "";
 }
 
@@ -458,7 +459,7 @@ function sheetGroups() {
       ["Hold and talk, let go to write it", caps(talk)],
       ...anywhere("dictate", "note"),
       ...(mac() ? [["Cancel a dictation", caps(["Escape"])], ["Paste the last dictation", caps(["⌃", "⌘", "V"], true)]] : []),
-      ...anywhere("correct", "panel", "copy-last"),
+      ...anywhere("correct", "command-mode", "panel", "copy-last"),
       ...service("Pause what is recording", S.hotkey?.pause_key),
       ...service("Go to a waiting agent", S.hotkey?.agent_key),
       ...anywhere("live-panel"),

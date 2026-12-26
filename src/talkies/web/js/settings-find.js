@@ -44,6 +44,7 @@ const SETTING_WORDS = {
   spoken_numbers: "digits port version developer",
   hide_words_in_menu: "menu bar privacy screen sharing hidden recent",
   pause_key: "hold break stop hotkey",
+  command_key: "hotkey shortcut edit by voice change rewrite selected text selection instruction",
   agent_key: "answer reply question claude code codex cursor terminal tmux waiting hotkey jump",
   latin_hindi: "hinglish roman script devanagari transliterate",
   file_mentions: "at file path claude code cursor",

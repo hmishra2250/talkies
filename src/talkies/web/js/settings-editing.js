@@ -224,7 +224,7 @@ function editGroup(settings) {
     .join("");
   const rows = [
     settingRow("edit_provider", "Edit text with", "The model behind every rewrite on this page, and Polished cleanup", `<select class="pop" data-input="edit-provider" aria-label="Edit text with">${options}</select>`, {
-      more: "It does four things. Command Mode: select text in any app and say what to do with it. Transforms: the same, for an instruction you saved. Rewrite by app: what you dictate into an app is reworded first. Polished: a cleanup level. Ollama and LM Studio are free apps that run a model on your own computer.",
+      more: "It does four things. Command Mode: select text in any app, press its key and say what to do with it; you choose the key under Keys. Transforms: the same, for an instruction you saved. Rewrite by app: what you dictate into an app is reworded first. Polished: a cleanup level. Ollama and LM Studio are free apps that run a model on your own computer.",
     }),
   ];
   const pending = S.editPending && choices.find((choice) => choice.id === S.editPending);
@@ -331,6 +331,41 @@ async function capturedKeys() {
   } catch (error) {
     return { binding: "", error: `Can’t detect keys: ${error.message}` };
   }
+}
+
+/* A shortcut that is a setting with a row of its own: Read aloud's, Command Mode's. */
+function ownKeyButtons(name, key) {
+  const button = (words, more = "") => `<button type="button" class="btn" data-own-key="${name}"${more}>${words}</button>`;
+  return key ? `<span class="keys">${caps(key)}</span>${button("Change…")}${button("Turn off", " data-off")}` : button("Choose a key…");
+}
+
+async function chooseOwnKey(button) {
+  const name = button.dataset.ownKey;
+  button.disabled = true;
+  button.textContent = "Press the keys…";
+  const { binding, error } = await capturedKeys();
+  if (binding) await setValue(name, binding);
+  else {
+    showToast(error, "error");
+    updatePage();
+  }
+}
+
+document.addEventListener("click", (event) => {
+  const button = event.target.closest?.("[data-own-key]");
+  if (!button) return;
+  if (button.dataset.off === undefined) chooseOwnKey(button);
+  else setValue(button.dataset.ownKey, "");
+});
+
+function commandKeyRow(options) {
+  const key = options.command_key;
+  if (key === undefined) return []; // an older service has no key for it
+  const [title, detail, , more] = OPTIONS.command_key;
+  // Free on a Mac and in GNOME; in a terminal on Linux, which gets the keys too, it does no harm.
+  const off = key ? "" : `. Off until you choose one; ${mac() ? "⌃⌘E" : "Ctrl+Super+E"} is free`;
+  const here = mac() ? " Esc cancels while it listens." : " On Wayland, Talkies hears keys only once you are in the input group; until then, give the command talkies command a shortcut in GNOME’s keyboard settings.";
+  return [settingRow("command_key", title, detail + off, `<span class="acts">${ownKeyButtons("command_key", key)}</span>`, { more: more + here })];
 }
 
 async function captureTransformKey(button) {

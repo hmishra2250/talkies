@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from . import macos_window, menu_rows, why_not
+from . import command_key, macos_window, menu_rows, why_not
 from .companion import PRESETS
 from .config import runtime_dir, state_dir
 from .exports import file_bytes
@@ -965,7 +965,9 @@ def recording_controls(state: MenuState, status: dict[str, Any]) -> tuple[MenuIt
     """Stop, pause and cancel the recording under way."""
 
     usable = state.available and not state.busy
-    verb = "Stop and Paste" if state.mode == "dictation" else "Stop and Save"
+    verb = {"dictation": "Stop and Paste", "command": "Stop and Edit"}.get(
+        state.mode, "Stop and Save"
+    )
     pause = MenuItem(
         "Resume Recording" if state.paused else "Pause Recording",
         "togglePause:",
@@ -1183,6 +1185,8 @@ def menu_items(
     transforms = transform_submenu(status.get("transforms"))
     if transforms:
         items.append(MenuItem("Transform Selection", enabled=idle, submenu=transforms))
+    if "transforms" in status:
+        add(command_key.NAME, "commandMode:", enabled=idle)
     items.append(SEPARATOR)
     add("Open Talkies…", "openWindow:", key=",")
     # The live transcript and the meeting's chat, floating over the call. Control+Command+L
@@ -2126,6 +2130,9 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
 
         def pasteContext_(self, _sender):  # noqa: N802
             self.core.dispatch({"command": "paste_context"})
+
+        def commandMode_(self, _sender):  # noqa: N802
+            self.core.dispatch(dict(command_key.START))
 
         def runTransform_(self, sender):  # noqa: N802
             name = str(sender.representedObject())

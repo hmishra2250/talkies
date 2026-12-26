@@ -1000,14 +1000,25 @@ events, so they work as toggles, not as hold shortcuts.
 
 ## Command Mode
 
-Select some text, run `talkies command` (bind it to a shortcut), say what to do with it ("make
-this more formal", "turn this into bullet points", "translate to Spanish") and run it again: the
-selection is replaced by the result. With nothing selected, the answer is typed where the cursor
-is ("write a polite no to this invitation"). The model under [Edit text with](#who-edits-text)
-does the edit: by default a local model server, [Ollama](https://ollama.com) or LM Studio with
-any chat model (set `behavior.notes_model` to pick one), so the text never leaves the computer;
-or Claude Code or Codex. While it works the pill says so, counting the seconds, with a Cancel
-button (Esc does not cancel it: the key goes to the app). The recording is not kept; History
+Select some text, press the Command Mode key, say what to do with it ("make this more formal",
+"turn this into bullet points", "translate to Spanish") and press the key again: the selection is
+replaced by the result. With nothing selected, the answer is typed where the cursor is ("write a
+polite no to this invitation"). On a Mac, **Esc** cancels while it listens; on Linux, **Cancel** on
+the pill does.
+
+It has no key until you choose one: **Settings → Keys → Command Mode key → Choose a key…**, then
+press the keys you want. Control+Command+E (Control+Super+E on Linux) is free on both systems; in
+Xcode it is Edit All in Scope, so choose another if you use that. A shortcut that something else in
+Talkies has is refused, and the message names what has it. **Command Mode** in the Mac menu bar or
+the Linux top-bar menu and `talkies command` start it too. On Wayland, Talkies hears the key only
+once you are in the `input` group ([Wayland](#wayland)); until then, give the command
+`talkies command` a custom shortcut in GNOME's keyboard settings.
+
+The model under [Edit text with](#who-edits-text) does the edit: by default a local model server,
+[Ollama](https://ollama.com) or LM Studio with any chat model (set `behavior.notes_model` to pick
+one), so the text never leaves the computer; or Claude Code or Codex. While it works the pill says so, counting the seconds, with a Cancel
+button (Esc does not cancel it: the key goes to the app). With no local model running, the pill
+says to start Ollama or LM Studio, and nothing is changed. The recording is not kept; History
 keeps the instruction, the result, and who edited it. As with transforms, the result goes in
 only [where you selected the text](#only-where-you-selected-it).
 
@@ -2363,6 +2374,7 @@ The defaults match Wispr Flow, and Talkies adds two of its own (Shift+fn and Con
 | **Control+Command+V**, then **V** again with Control and Command still down | Step back through the last nine dictations of the day; **Shift+V** comes forward, letting go pastes the one shown, **Esc** leaves |
 | **Control+Command+C** | Copy the last transcript |
 | **Control+Command+M** | Paste the meeting so far |
+| The Command Mode key, once you choose one | With text selected: say what to do with it, then press it again; **Esc** cancels ([Command Mode](#command-mode)) |
 | A transform's shortcut | Tap with text selected: rewrite it. Hold: dictate, then rewrite (see [Transforms](#transforms)) |
 
 Pasting, copying and undoing press the key that types V, C or Z in the keyboard layout in use, so
@@ -2409,7 +2421,7 @@ Hides my words in the menu**: it then says how many words each has.
 Below them are **Start Dictation**, **Record a Voice Note**, **Record a Meeting** (named after a call
 Talkies noticed, such as **Record Zoom Meeting**), **Paste Meeting So Far** (⌃⌘M), **Ask About This Meeting** (Claude or
 ChatGPT, with a request), **Copy Last Transcript** (⌃⌘C),
-**Transform Selection** (each transform; **Cancel Editing** while one works), **Open Talkies…** (the window: history, meetings, corrections, dictionary, hotkey settings), **Find What You Said…** (⌃⌘K), **Show Live Panel** (⌃⌘L, from any app: the live transcript and the meeting's chat in a small
+**Transform Selection** (each transform; **Cancel Editing** while one works), **Command Mode** (say what to do with the selected text), **Open Talkies…** (the window: history, meetings, corrections, dictionary, hotkey settings), **Find What You Said…** (⌃⌘K), **Show Live Panel** (⌃⌘L, from any app: the live transcript and the meeting's chat in a small
 window that floats over the call, where macOS allows it over a full-screen Zoom; its Copy takes
 the meeting so far or its last 5 minutes, and each line and answer has its own; checked while
 it is open, and opened by itself as a meeting starts when Settings, Meetings says so), the
@@ -2585,6 +2597,7 @@ Useful defaults:
 | `behavior.hold_hotkey` | `true` | Listens for the talk key (`xinput` on Xorg, the keyboards' device files on Wayland, the event tap on a Mac, which also hears the Control+Command shortcuts: off turns those off too) |
 | `behavior.talk_button` | `"off"` | A mouse's side button that talks as the hold key does, beside it: `"back"`, `"forward"` or `"off"` (Settings, Keys) |
 | `behavior.correct_key` | `"shift"` | Held with the talk key, corrects the last dictation: `"shift"`, `"control"`, `"alt"`, `"super"` or `"off"` (Settings, Keys; [Say the right word](#say-the-right-word)) |
+| `behavior.command_key` | `""` | Starts [Command Mode](#command-mode), and again does what you said, such as `"Control+Super+e"`; `""` for none (Settings, Keys) |
 | `behavior.read_key` | `"Control+Super+r"` | Reads the selected text aloud, or the last dictation; `""` for none ([Read aloud](#read-aloud)) |
 | `behavior.read_voice` | `""` | The voice it reads in, by this computer's name for it; empty for the system's own |
 | `behavior.read_speed` | `1.0` | How fast it reads, from 0.5 to 3; 1 is a normal pace |
