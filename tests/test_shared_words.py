@@ -145,6 +145,9 @@ def test_existing_path_symlink_and_fifo_are_not_overwritten_or_read(tmp_path, mo
     with pytest.raises(ValueError, match="There is already something at .*shared.json"):
         t.shared_words.command({"action": "publish", "path": str(path)})
     assert path.read_bytes() == original
+    path.write_text("not JSON")
+    with pytest.raises(ValueError, match="There is already something at"):
+        t.shared_words.command({"action": "publish", "path": str(path)})
     link = tmp_path / "link.json"
     link.symlink_to(path)
     with pytest.raises(ValueError, match="is a link"):

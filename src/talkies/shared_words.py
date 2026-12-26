@@ -219,7 +219,11 @@ class SharedWords:
             except FileExistsError:
                 # Cut off before it was connected, it is the same file already.
                 revision = _digest(payload)
-                if os.path.islink(path) or _read(path)[1] != revision:
+                try:
+                    same = _read(path)[1] == revision
+                except (OSError, ValueError):
+                    same = False
+                if not same:
                     raise
             going.left = True
         state = {
