@@ -1033,6 +1033,7 @@ class TalkiesService:
         self._seen: set[str] = set()  # of the settings file's troubles, until the next start
         self._separating: set[int] = set()  # meetings whose voices are being told apart now
         self._retrying: set[int] = set()  # recordings being transcribed again
+        self._clock = retention.Clock(state_dir() / "last-seen.json")
         self._at_start("Deleting old audio", self._prune_audio)
         self._at_start("Recovering recordings", self._recover_audio)
         self._last_audio_prune = time.monotonic()
@@ -1737,11 +1738,32 @@ class TalkiesService:
             outbound.saved(row["id"], started_at=row["created_at"], get=self.store.get, found=True)
 
     def _prune_audio(self) -> None:
-        """Delete the audio kept longer than Settings says, for each kind of recording."""
+        """Delete the audio kept longer than Settings says, for each kind of recording. One kind
+        that fails doesn't keep the others: the first error is raised once all were tried."""
 
+        if not self._clock_agrees():
+            return
+        failed: Exception | None = None
         for mode, key in retention.DAYS.items():
-            days = getattr(self.config.behavior, key)
-            self.store.prune_audio(days, mode, busy=self._separating | self._retrying)
+            try:
+                days = getattr(self.config.behavior, key)
+                self.store.prune_audio(days, mode, busy=self._separating | self._retrying)
+            except Exception as exc:  # noqa: BLE001 - raised below
+                failed = failed or exc
+        if failed is not None:
+            raise failed
+
+    def _clock_agrees(self) -> bool:
+        """Whether the computer's clock can be gone by to delete what is old (retention.Clock)."""
+
+        try:
+            agrees = self._clock.agrees(self.store.newest)
+        except Exception:  # noqa: BLE001 - nothing is deleted on a guess
+            LOG.exception("Checking the computer's clock failed: nothing old is deleted now")
+            return False
+        if not agrees:
+            LOG.warning("The computer's clock has jumped far ahead: nothing old is deleted today")
+        return agrees
 
     def prune_words_if_due(self, now: float | None = None) -> None:
         """Old dictations go, words and all, if the user chose to keep them for a time only. On a
@@ -1764,6 +1786,8 @@ class TalkiesService:
             return 0
         gone = 0
         try:
+            if not self._clock_agrees():
+                return 0
 
             def chosen() -> int:
                 return self.config.behavior.dictation_text_retention_days
@@ -1823,7 +1847,7 @@ class TalkiesService:
         if current_time - self._last_left_prune < 3600:
             return
         self._last_left_prune = current_time
-        if days := self.config.behavior.left_retention_days:
+        if (days := self.config.behavior.left_retention_days) and self._clock_agrees():
             threading.Thread(
                 target=outbound.prune, args=(days,), name="talkies-left-prune", daemon=True
             ).start()

@@ -2347,6 +2347,17 @@ class TranscriptStore:
     def _prune_cutoff(retention_days: int) -> str:
         return (datetime.now().astimezone() - timedelta(days=retention_days)).isoformat()
 
+    def newest(self) -> datetime | None:
+        """When the last recording was made; None when there is none."""
+
+        with self._connect() as connection:
+            (last,) = connection.execute("SELECT max(created_at) FROM transcripts").fetchone()
+        try:
+            made = datetime.fromisoformat(str(last))
+        except ValueError:
+            return None
+        return made if made.tzinfo else made.astimezone()
+
     def count_prunable(self, retention_days: int, mode: str = "dictation") -> int:
         """How many recordings ``prune_audio`` would delete the audio of now."""
 

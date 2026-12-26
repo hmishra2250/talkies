@@ -250,6 +250,8 @@ The text stays until you delete it, unless you choose otherwise for dictations: 
 for** (below the choice) deletes older ones for good, words and all, after a day, a week, a month, 3
 months or a year. Voice notes, meetings and any dictation you put in a folder stay. It says how many
 it would delete at once and waits for you; after that it looks every hour, by this computer's clock.
+If that clock has moved on by more than a week since Talkies last looked, nothing old is deleted for
+another day, in case it is wrong.
 One you take out of its folder, or whose folder you delete, is kept for that long once more. Insights and Your year
 count only what is there.
 

@@ -292,3 +292,69 @@ def test_a_deleted_dictations_number_is_not_given_again(tmp_path, monkeypatch) -
     assert new == max(old) + 1
     assert TranscriptStore(instance.store.database).delete_discarded(new)
     assert saved(instance.store, tmp_path / "audio", "dictation", 0) == new + 1
+
+
+def test_one_kind_that_cant_be_cleaned_up_doesnt_keep_the_others(tmp_path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    tried: list[str] = []
+
+    def broken(_days, mode, **_kwargs):
+        tried.append(mode)
+        if mode == "dictation":
+            raise TypeError("'<=' not supported between instances of 'str' and 'int'")
+
+    monkeypatch.setattr(instance.store, "prune_audio", broken)
+    with pytest.raises(TypeError):
+        instance._prune_audio()
+    assert tried == list(retention.DAYS)
+
+
+class Now(datetime):
+    """The computer's clock, ``ahead`` of the real one."""
+
+    ahead = timedelta(0)
+
+    @classmethod
+    def now(cls, tz=None):
+        return datetime.now(tz) + cls.ahead
+
+
+def test_a_clock_far_ahead_deletes_nothing_until_it_stays_so(tmp_path, monkeypatch) -> None:
+    first = service(tmp_path, monkeypatch)
+    first.config.behavior.dictation_text_retention_days = 30
+    kept = [saved(first.store, tmp_path / "audio", "dictation", days) for days in (1, 2)]
+    for module in ("retention", "store"):
+        monkeypatch.setattr(f"talkies.{module}.datetime", Now)
+    Now.ahead = timedelta(days=60)
+    instance = service(tmp_path, monkeypatch)
+    instance.config.behavior.dictation_text_retention_days = 30
+    assert all(audio_of(instance.store, one) for one in kept)
+    # A dictation made meanwhile has the wrong date too: that is no second opinion.
+    saved(instance.store, tmp_path / "audio", "dictation", -60)
+    instance._prune_audio()
+    assert instance.prune_words() == 0
+    assert all(audio_of(instance.store, one) for one in kept)
+
+    Now.ahead = timedelta(0)  # put right: gone on as if nothing had been
+    instance._prune_audio()
+    assert instance._clock.agrees(instance.store.newest)
+    assert all(audio_of(instance.store, one) for one in kept)
+
+    Now.ahead = timedelta(days=60)  # two months away, and this time it stays
+    instance._prune_audio()
+    Now.ahead = timedelta(days=60, hours=23)
+    instance._prune_audio()
+    assert all(audio_of(instance.store, one) for one in kept)
+    Now.ahead = timedelta(days=61, minutes=1)
+    service(tmp_path, monkeypatch)  # over a restart too
+    assert not any(audio_of(instance.store, one) for one in kept)
+
+
+def test_without_a_last_look_the_newest_recording_says_how_late_it_is(
+    tmp_path, monkeypatch
+) -> None:
+    store = TranscriptStore(tmp_path / "state" / "talkies" / "history.sqlite3")
+    old = saved(store, tmp_path / "audio", "dictation", 50)
+    instance = service(tmp_path, monkeypatch)  # the first start of a Talkies that looks
+    assert audio_of(instance.store, old)
+    assert (tmp_path / "state" / "talkies" / "last-seen.json").stat().st_mode & 0o777 == 0o600
