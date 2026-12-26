@@ -6,12 +6,14 @@ import json
 import logging
 import math
 import os
+import re
 import shutil
 import sqlite3
 import threading
 import wave
 from bisect import bisect_right
-from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
+from collections import Counter
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -2267,21 +2269,29 @@ class TranscriptStore:
         if not terms:
             return {}
         kept = "FROM transcripts WHERE status NOT IN ('failed', 'cancelled')"
+        mark = f"SELECT count(*), max(id), sum(length(text)), max(edited_at) {kept}"
         with self._connect() as connection:
-            # Settings asks with every change of one: counted again only when a text has changed.
-            now = tuple(
-                connection.execute(
-                    f"SELECT count(*), max(id), sum(length(text)), max(edited_at) {kept}"
-                ).fetchone()
-            )
+
+            def texts(after: int, last: int) -> Iterator[str]:
+                between = f"SELECT text {kept} AND id > ? AND id <= ?"
+                return (text for (text,) in connection.execute(between, (after, last)))
+
+            # Settings asks with every change of one and after every dictation: what was said since
+            # is counted on, and all of it again only when an earlier text has changed.
+            now = tuple(connection.execute(mark).fetchone())
+            last = now[1] or 0
             was, counts = self._counted
-            counts = dict(counts) if was == now else {}
+            if was != now:
+                before = was[1] or 0 if was else 0
+                earlier = connection.execute(f"{mark} AND id <= ?", (before,)).fetchone()
+                if was == tuple(earlier):
+                    more = _count_terms(texts(before, last), list(counts))
+                    counts = {term: count + more[term] for term, count in counts.items()}
+                else:
+                    counts = {}
             missing = [term for term in terms if term not in counts]
-            texts = [row[0] for row in connection.execute(f"SELECT text {kept}")] if missing else []
-        # Found as plain text and only then looked at the ends of: a pattern for each word took
-        # half a second for ten in 8,000 dictations.
-        corpus = "\n".join(texts).lower()
-        counts |= {term: _whole_words(corpus, term.strip().lower()) for term in missing}
+            if missing:
+                counts = counts | _count_terms(texts(0, last), missing)
         self._counted = (now, counts)
         return {term: counts[term] for term in terms}
 
@@ -2576,6 +2586,34 @@ def _whole_words(corpus: str, term: str) -> int:
         count += whole
         at = corpus.find(term, end if whole else at + 1)
     return count
+
+
+_WORDS = re.compile(r"\w+")
+
+
+def _count_terms(texts: Iterable[str], terms: list[str]) -> dict[str, int]:
+    """How often each of ``terms`` stands in ``texts`` as words of its own, in any case.
+
+    Each text is gone through once: two thousand terms searched one after another in all the
+    texts took 20 seconds. Single words are counted, and of the others only those are looked for
+    whose first word is there."""
+
+    wanted = {term: term.strip().lower() for term in terms}
+    phrases: dict[str, list[str]] = {}
+    for one in {one for one in wanted.values() if one and not _WORDS.fullmatch(one)}:
+        # One without a letter ("->") is under "", and looked for in every text.
+        first = _WORDS.search(one)
+        phrases.setdefault(first.group() if first else "", []).append(one)
+    counts: Counter[str] = Counter()
+    for text in texts if any(wanted.values()) else ():
+        folded = text.lower()
+        words = _WORDS.findall(folded)
+        counts.update(words)
+        for word in phrases.keys() & {"", *words}:
+            for phrase in phrases[word]:
+                if phrase in folded:
+                    counts[phrase] += _whole_words(folded, phrase)
+    return {term: counts[one] for term, one in wanted.items()}
 
 
 def _said(text: object, metadata: object) -> object:
