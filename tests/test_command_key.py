@@ -247,3 +247,44 @@ return { off, page, caps: keys.includes("<kbd") };
 """,
     )
     assert result["off"][0] == "command-mode" and result["page"] == "settings" and result["caps"]
+
+
+@pytest.mark.skipif(NODE is None, reason="needs node")
+def test_the_keyboard_stays_on_the_row_whose_key_was_chosen_or_turned_off(tmp_path) -> None:
+    result = run_page(
+        tmp_path,
+        PAGE
+        + """
+Object.assign(settings.options, { command_key: "", read_key: "Control+Super+r" });
+let capture = { state: "captured", binding: "Control+Super+e" };
+H.routes["/api/hotkey/capture"] = () => ({ ok: true, capture });
+await loadSettings();
+S.set.pane = "keys";
+go("settings");
+await H.advance(0);
+const at = () => document.activeElement.dataset?.ownKey || "";
+const pressKey = async (off) => {
+  const button = new H.El("button");
+  Object.assign(button.dataset, { ownKey: "command_key" }, off ? { off: "" } : {});
+  button.focus();
+  const done = ownKeyPressed(button);
+  if (!off) document.activeElement = document.body; // disabled while it listens
+  await done;
+  await H.advance(0);
+  return at();
+};
+const picked = await pressKey(false);
+const off = await pressKey(true);
+capture = { state: "timeout" };
+const none = await pressKey(false);
+// Gone on to something else meanwhile: it stays there.
+const button = new H.El("button");
+button.dataset.ownKey = "command_key";
+const done = ownKeyPressed(button);
+nodes.nav.focus();
+await done;
+return { picked, off, none, left: document.activeElement === nodes.nav };
+""",
+    )
+    own = "command_key"
+    assert result == {"picked": own, "off": own, "none": own, "left": True}

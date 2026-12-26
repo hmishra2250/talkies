@@ -339,6 +339,16 @@ function ownKeyButtons(name, key) {
   return key ? `<span class="keys">${caps(key)}</span>${button("Change…")}${button("Turn off", " data-off")}` : button("Choose a key…");
 }
 
+// Its row has other buttons after it, and the keyboard is on the first of them: not on nothing, as
+// a button is disabled while it listens, nor on the next row's, where the one pressed was the last.
+async function ownKeyPressed(button) {
+  const { ownKey: name, off } = button.dataset;
+  const pressed = document.activeElement === button;
+  if (off === undefined) await chooseOwnKey(button);
+  else await setValue(name, "");
+  if (off === undefined ? document.activeElement === document.body : pressed) nodes.page.querySelector(`[data-own-key="${name}"]`)?.focus({ preventScroll: true });
+}
+
 async function chooseOwnKey(button) {
   const name = button.dataset.ownKey;
   button.disabled = true;
@@ -353,9 +363,7 @@ async function chooseOwnKey(button) {
 
 document.addEventListener("click", (event) => {
   const button = event.target.closest?.("[data-own-key]");
-  if (!button) return;
-  if (button.dataset.off === undefined) chooseOwnKey(button);
-  else setValue(button.dataset.ownKey, "");
+  if (button) ownKeyPressed(button);
 });
 
 function commandKeyRow(options) {
