@@ -246,6 +246,18 @@ def test_a_folder_renamed_or_deleted_gives_nothing_and_says_so(history: History)
     assert "Zephyr offer" in text and "no folder called “Atlas”" in text and not result["isError"]
 
 
+def test_what_it_cant_see_is_not_said_to_be_nowhere(history: History) -> None:
+    server = history.server("Atlas")
+    for name in ("get_decisions", "get_action_items"):
+        nothing = call(server, name, {"about": "leftover"})[0]
+        assert "in the folder “Atlas”: no meeting has these words" in nothing, name
+        partly = call(server, name, {"about": "leftover kit"})[0]
+        assert "In no meeting in the folder “Atlas”: leftover." in partly, name
+    history.store.move_to_folder(list(history.inside.values()), None)
+    prompt = server.dispatch("prompts/get", {"name": "week"})["messages"][0]["content"]["text"]
+    assert "no meetings or voice notes in the folder “Atlas” from" in prompt
+
+
 @pytest.mark.parametrize("name", ["", "  ", "none", "2", "At_as", "Atlas' OR '1'='1", "%"])
 def test_a_name_that_is_no_folders_gives_nothing(history: History, name: str) -> None:
     server = history.server(name)

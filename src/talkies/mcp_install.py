@@ -539,7 +539,11 @@ class Change:
             if self.asks:
                 path = self.path.resolve()
                 backup = _back_up(path) if path.exists() else None
-                _run_claude(self.asks)
+                try:
+                    _run_claude(self.asks)
+                except InstallError as exc:
+                    how, lines = self.by_hand
+                    raise InstallError(f"{str(exc).rstrip('.')}. {how}", lines) from exc
             else:
                 backup = _write(self.path, self.before, self.after)
         except OSError as exc:
@@ -936,6 +940,9 @@ def run_for_project(
     from .config import state_dir
     from .wall import Walled
 
+    if passing():
+        print(f"talkies: {MOVE_FIRST}", file=sys.stderr)
+        return 1
     client, here = CLIENTS[key], Path.cwd()
     folders = [" ".join(name.split()) for name in folders]
     history = state_dir() / "history.sqlite3"

@@ -512,6 +512,33 @@ def test_claude_codes_refusal_is_passed_on(
     assert "managed by your organisation" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("only", [[], ["--folder", "Atlas"]])
+def test_where_claude_code_cant_write_the_lines_to_add_are_given(
+    claude: Path,
+    project: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    only: list[str],
+) -> None:
+    monkeypatch.setenv("FAKE_CLAUDE", "EACCES: permission denied")
+    assert cli.main(["mcp", "install", "claude-code", *only, "--yes"]) == 1
+    error = capsys.readouterr().err
+    assert "EACCES: permission denied. Add this" in error
+    assert '"command": "/opt/bin/talkies"' in error and ("Atlas" in error) == bool(only)
+
+
+def test_a_project_is_not_connected_to_an_app_that_will_be_gone(
+    claude: Path, project: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(mcp_install, "passing", lambda: True)
+    for more in ([], ["--print"]):
+        command = ["mcp", "install", "claude-code", "--folder", "Atlas", *more]
+        assert cli.main(command) == 1
+        shown = capsys.readouterr()
+        assert mcp_install.MOVE_FIRST in shown.err and not shown.out
+    assert not claude.exists()
+
+
 def test_claude_code_without_its_command_has_its_file_changed(nowhere_real: Path) -> None:
     path = write(nowhere_real / ".claude.json", '{\n  "numStartups": 4\n}')
     install("claude-code")

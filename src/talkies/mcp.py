@@ -1536,7 +1536,8 @@ class Server:
             span = f"#{transcript_id}"
         elif subject:
             rows, more = self._holding(store, subject, days)
-            span = f"the last {_plural(days, 'day')}" if days else "all meetings"
+            everything = "all meetings" if self._folders is None else self._called()
+            span = f"the last {_plural(days, 'day')}" if days else everything
         else:
             rows = self._recent(store, days, folder) if store else []
             span = f"the last {_plural(days, 'day')}"
@@ -1586,7 +1587,8 @@ class Server:
             structured |= {"subject": about, "nowhere": subject.nowhere if subject else []}
         beyond = ""
         if subject and subject.nowhere and rows:
-            beyond += f" In no meeting at all: {', '.join(subject.nowhere)}."
+            where = "at all" if self._folders is None else f"in {self._called()}"
+            beyond += f" In no meeting {where}: {', '.join(subject.nowhere)}."
         if more:
             beyond += (
                 f" Only the newest {len(rows)} meetings with these words were looked at: narrow "
@@ -1663,7 +1665,8 @@ class Server:
             blocks.append(text)
             length += len(text) + 2
         if not blocks:
-            text = f"There are no meetings or voice notes in Talkies from {span}."
+            where = "Talkies" if self._folders is None else self._called()
+            text = f"There are no meetings or voice notes in {where} from {span}."
         else:
             request = (
                 f"Catch me up on my calls from {span}, from the notes below. Start with what "
