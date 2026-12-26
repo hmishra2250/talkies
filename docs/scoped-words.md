@@ -12,7 +12,7 @@ words without changing the modes that select it. An unselected list never contri
 
 The selection and words are fixed when dictation starts. Background chunks and the final
 transcription receive that same set for backends that support acoustic vocabulary checking
-(MLX Parakeet), and cleanup applies the same replacements on every backend. Whisper keeps its
+(MLX Parakeet and the [local 4-bit Nano reader](nano-local-fast.md)), and cleanup applies the same replacements on every backend. Whisper keeps its
 configured initial prompt. A change made
 while speaking applies to the next dictation. Disabling dictionary spelling in a mode also
 turns off its acoustic vocabulary hints. Names collected from the permitted project remain

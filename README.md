@@ -174,6 +174,11 @@ Also: **Your day**, **Your year** and **Your things** on [Home](docs/guide.md#ho
 [model comparison on your own recordings](docs/guide.md#compare-models-and-benchmark-your-voice),
 and an [MCP server](docs/mcp.md) for Claude Desktop, Claude Code and other assistants.
 
+For a client project, [choose its dictionary and websites in Modes](docs/workflows.md),
+limit a Mac recording to the call app and export a short passage after the meeting.
+The [workflow guide](docs/workflows.md) also covers bilingual captions, a phone recording
+inbox, local 4-bit Nano and which tools currently need a terminal.
+
 ## Install
 
 Talkies is free and open source (MIT). Install it from a clone of this repository, with the one

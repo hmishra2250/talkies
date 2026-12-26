@@ -1035,10 +1035,19 @@ A mode is a way to dictate, with a name. Three come ready, and there is nothing 
 | **Polished** | The Polished [cleanup level](#cleanup-levels), whatever level Settings has. It needs a model under [Edit text with](#who-edits-text), and sends the dictation away if that is Claude Code or Codex |
 
 Talkies uses the mode whose shortcut you hold, then the one you picked for the next dictation,
-then the one for the app in front, then your default. It is settled as you press the key, so
+then a matching [website on a Mac](site-modes.md), then the app in front, then your default.
+It is settled as you press the key, so
 changing apps while you speak doesn't change it. The pill shows the mode's name when it isn't
 your default.
 
+- **By client or project** — Attach [named dictionaries](scoped-words.md) and choose whether
+  to include the personal list. Lists affect the dictated words, not access to History.
+- **By website** — Adding exact hostnames on the **Modes** page allows Talkies to read the
+  foreground browser's document address on a Mac to choose a mode. Review imported site rules.
+- **By model** — Custom modes can select the speech engine set for dictation or meetings.
+  If the meeting engine is unavailable, the dictation engine takes over. Enter a local writing
+  model name to override the model for local rewrites. This keeps the existing provider and
+  server settings. See [workflows and limitations](workflows.md).
 - **By app:** on the **Modes** page, choose apps, or a kind of app: messages, email, or
   terminals, code editors and coding agents. An app has one mode, and its own comes before its
   kind's. No app has one to begin with: Everyday is used everywhere, terminals included, since what
