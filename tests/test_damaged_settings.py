@@ -216,6 +216,21 @@ def test_a_table_written_in_another_of_tomls_ways_can_be_changed(path, written) 
     assert config.troubles == []
 
 
+@pytest.mark.parametrize(
+    "written",
+    [
+        "# mine\nbehavior.never_send = true  # as agreed\nbehavior.paste = false # so\n",
+        "# mine\nbehavior = { never_send = true, paste = false } # as agreed, so\n",
+    ],
+)
+def test_what_the_person_noted_beside_such_settings_stays(path, written) -> None:
+    path.write_text(f'{written}[audio]\nmicrophone = "default"\n', encoding="utf-8")
+    save_setting("behavior", "restore_clipboard", False, path)
+    text = path.read_text(encoding="utf-8")
+    assert "# mine\n" in text and "# as agreed" in text and "so\n" in text
+    assert load_config(path).behavior.never_send is True
+
+
 def test_a_heading_that_is_a_value_is_kept_as_a_comment_when_something_is_changed(path) -> None:
     path.write_text('behavior = 5\ndictionaries = 3\n[audio]\nmicrophone = "default"\n')
     save_setting("behavior", "restore_clipboard", False, path)

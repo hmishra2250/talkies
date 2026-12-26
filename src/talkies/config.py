@@ -1498,13 +1498,22 @@ def _as_section(original: str, name: str) -> str:
         kept = re.sub(line, lambda found: f"{settings_file.UNREAD}{found[0].strip()}\n", top)
         made = kept + original[len(top) :]
         return _with_table(made, name, _SAFE) if name == "behavior" else made
+    # Line by line as they are, less "behavior.": with what the person noted beside them. Else (as
+    # for one in braces) written anew, below those notes.
+    lines = [found[0].strip() for found in re.finditer(line, top)]
+    prefix = rf"^{re.escape(name)}[ \t]*\.[ \t]*"
+    as_were = "".join(f"{re.sub(prefix, '', one)}\n" for one in lines)
+    parts = (part for one in lines for part in _STRINGS_AND_COMMENTS.findall(one))
+    notes = "".join(f"{part}\n" for part in parts if part.startswith("#"))
     values = "".join(f"{_toml_key(key)} = {_toml(value)}\n" for key, value in there.items())
-    made = f"{re.sub(line, '', top)}{original[len(top) :].rstrip()}\n\n[{name}]\n{values}"
-    try:  # a value over several lines, or [behavior.more] further down: left as it was
-        same = tomllib.loads(made) == tomllib.loads(original)
-    except tomllib.TOMLDecodeError:
-        same = False
-    return made if same else original
+    rest = f"{re.sub(line, '', top)}{original[len(top) :].rstrip()}"
+    for body in (as_were, notes + values):
+        made = f"{rest}\n\n[{name}]\n{body}"
+        # A value over several lines, or [behavior.more] further down: left as it was.
+        with contextlib.suppress(tomllib.TOMLDecodeError):
+            if tomllib.loads(made) == tomllib.loads(original):
+                return made
+    return original
 
 
 def _with_table(original: str, name: str, values: dict[str, Any], *, in_order: bool = False) -> str:
