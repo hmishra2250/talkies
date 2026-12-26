@@ -80,6 +80,12 @@ def _is_talkies(path: Path) -> bool:
     return any(said in start for said in (MARK, "talkies.cli", "-m talkies"))
 
 
+def _nothing_there(path: Path) -> bool:
+    """No command, or only the link of a Talkies that is gone."""
+
+    return not os.path.lexists(path) or (not path.exists() and _is_talkies(path))
+
+
 def _shell() -> str:
     return Path(os.environ.get("SHELL") or ("/bin/zsh" if IS_MACOS else "/bin/bash")).name
 
@@ -130,7 +136,7 @@ def status() -> dict[str, Any]:
         places.append(str(folder()))
     found = shutil.which(NAME, path=os.pathsep.join(filter(None, places)))
     path = Path(found) if found else mine
-    if not os.path.lexists(path):
+    if _nothing_there(path):
         return {"state": "off", "path": short(mine), "ours": False}
     if not _is_talkies(path):
         return {"state": "taken", "path": short(path), "ours": False}
@@ -204,7 +210,7 @@ def place() -> dict[str, Any]:
         return now
     if now["state"] == "taken":
         raise ValueError(TAKEN.format(now["path"]))
-    if os.path.lexists(path) and not _put_here(path):
+    if not _nothing_there(path) and not _put_here(path):
         if _is_talkies(path):
             return now
         raise ValueError(TAKEN.format(short(path)))
