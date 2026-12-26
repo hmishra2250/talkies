@@ -344,7 +344,8 @@ argument `mcp`. The server speaks newline-delimited JSON-RPC 2.0. It accepts pro
 - **The assistant sees what it reads.** Once a tool returns a transcript, that text is part of your
   conversation with the assistant. With Claude Desktop or Claude Code, that means it is sent to the
   model provider like anything else you type. Leave the server out of a client's config if you
-  don't want that client to read your meetings. Most clients also ask before running a tool.
+  don't want that client to read your dictations, voice notes and meetings. Most clients also ask
+  before running a tool.
 - **Private meetings stay out.** A meeting marked private is never returned by a tool or a
   prompt.
 - **It never listens by itself.** `ask_user_by_voice` shows a question. The microphone opens only
