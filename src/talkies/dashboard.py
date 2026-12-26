@@ -111,7 +111,8 @@ MEETING_COMMANDS = {
     "/api/meeting/ask": "ask",
     "/api/meeting/write-up": "write_up",
     "/api/meeting/private": "set_private",
-    # Ask about your meetings: a question answered from past meetings (preview: which).
+    # Ask about your meetings: a question answered from past meetings (preview: which), all of
+    # them or a folder's.
     "/api/meetings/ask": "ask_meetings",
     # A meeting's chat (a saved one by transcript_id, the one recording by started_at; read
     # with GET /api/meeting/chat): ask it a question ({"question"} or {"preset"}, {"consent":
@@ -1550,6 +1551,7 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                     "end",
                     "ago",
                     "replace",
+                    "folder",
                 ):
                     if payload.get(key) is not None:
                         request[key] = payload[key]

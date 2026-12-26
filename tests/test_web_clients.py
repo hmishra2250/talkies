@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from test_web_app import MEETING, run_page
+from test_web_app import ASK_MEETINGS, MEETING, run_page
 
 FOLDERS = (
     MEETING
@@ -116,3 +116,74 @@ return { names: [acme, drafts].map((r) => [r.name, r.detail]), meetings,
         "meetings": {"page": "meetings", "rows": [7, 5]},
         "history": ["history", "folder:2"],
     }
+
+
+def test_with_a_folder_chosen_the_question_is_asked_in_it(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        FOLDERS
+        + ASK_MEETINGS
+        + """
+const title = () => region("ask-title").innerHTML;
+const sent = () => H.sent("/api/meetings/ask").map((r) => r.body);
+let hold = null; // the answer to a preview, kept back
+H.routes["/api/meetings/ask"] = async ({ body }) => {
+  if (hold) await hold;
+  const within = body.folder ? { folder: "Acme" } : {};
+  return { ok: true, model: { model: "Claude" }, consent: "", searched: 1, cited: [],
+    citations: [], supported: true, invented: [], sources: [source("M1", 7)], ...within,
+    answer: body.preview ? null : "In May.", preview: Boolean(body.preview) };
+};
+await loadNotesModel();
+updateMeetings();
+const all = { title: title(), who: answerText().includes("Only meetings in") };
+await click({ action: "mtg-in", id: "1" });
+await H.advance(0);
+const one = { title: title(), who: answerText().includes("Only meetings in Acme are searched.") };
+await typeQuestion("When do we start?");
+await submitQuestion();
+await H.advance(0);
+const asked = { sent: sent(), says: answerText().includes("from 1 meeting in Acme") };
+// All of them again: that answer was Acme's, and the question is still in the box.
+await click({ action: "mtg-in", id: "0" });
+await H.advance(0);
+const left = { title: title(), answer: answerText().includes("In May."),
+  question: S.askMtg.question };
+// Another folder chosen before the lines are found: nothing goes to the model.
+let found;
+hold = new Promise((resolve) => { found = resolve; });
+const before = sent().length;
+const asking = submitQuestion();
+await H.advance(0);
+await click({ action: "mtg-in", id: "1" });
+found();
+await asking;
+await H.advance(0);
+const changed = { sent: sent().slice(before), phase: S.askMtg.phase };
+// From Home it is all of them, whichever was chosen here.
+hold = null;
+go("home");
+await H.advance(0);
+S.askMtg.question = "When?";
+S.notesModel.cloud = false;
+H.routes["/api/notes-model"] = () => ({ ok: true, templates: [], model: S.notesModel });
+await askFromHome();
+await H.advance(0);
+const home = { folder: S.mtgIn.id, sent: sent().pop() };
+return { all, one, asked, left, changed, home };
+""",
+    )
+    assert result["all"] == {"title": "Ask about your meetings", "who": False}
+    assert result["one"] == {"title": "Ask your meetings in Acme", "who": True}
+    question = {"question": "When do we start?", "folder": 1}
+    assert result["asked"] == {"sent": [{**question, "preview": True}, question], "says": True}
+    assert result["left"] == {
+        "title": "Ask about your meetings",
+        "answer": False,
+        "question": "When do we start?",
+    }
+    assert result["changed"] == {
+        "sent": [{"question": "When do we start?", "preview": True}],
+        "phase": "",
+    }
+    assert result["home"] == {"folder": 0, "sent": {"question": "When?"}}

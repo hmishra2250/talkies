@@ -296,6 +296,7 @@ from .transforms import (
     run_cancellable,
     timeout_seconds,
 )
+from .wall import Walled
 from .writeup import (
     COMMAND_SYSTEM,
     DEFAULT_TEMPLATE,
@@ -7966,19 +7967,30 @@ class TalkiesService:
         segments = self._shown_segments(row, metadata)
         return format_segments(segments, metadata.get("voices")) if segments else str(row["text"])
 
-    def ask_meetings(self, question: str, *, preview: bool = False) -> dict[str, Any]:
+    def ask_meetings(
+        self, question: str, *, preview: bool = False, folder: Any = None
+    ) -> dict[str, Any]:
         """Answer a question from the lines of past meetings that bear on it (see ask.py), with
         the model that writes up notes. Private meetings are never searched. ``preview`` stops
         before the model: which lines were found, and to whom they would be sent. What the user
         promised or has to do is answered from the to-dos of the write-ups first, with no model
-        (ask_todos.py)."""
+        (ask_todos.py). ``folder``: its number, for what is in it and nothing else (wall.py)."""
 
-        if own := ask_todos.answer(self.store, question):
-            return own
+        store, near, where = self.store, self.meaning.near, {}
+        if folder:
+            chosen_folder = self.store.folder(str(folder))
+            if chosen_folder is None:
+                raise ValueError("That folder no longer exists")
+            number = int(str(chosen_folder["id"]))
+            store = Walled(self.store.database, number=number)
+            near = functools.partial(near, among=self.store.in_folder(number))
+            where = {"folder": chosen_folder["name"]}
+        if own := ask_todos.answer(store, question):
+            return {**own, **where}
         chosen = self.config.behavior.notes_provider in CLI_PROVIDERS
         may_leave = self._notes_may_leave()
-        return ask.ask_meetings(
-            self.store,
+        answer = ask.ask_meetings(
+            store,
             question,
             self._notes_provider(),
             preview=preview,
@@ -7991,8 +8003,10 @@ class TalkiesService:
             ),
             timeout=ASK_TIMEOUT,
             gate=lambda ids, refusal: self._ask_gate(ids, may_leave, refusal),
-            meaning=self.meaning.near,
+            meaning=near,
+            within=str(where.get("folder") or ""),
         )
+        return {**answer, **where}
 
     def _ask_gate(
         self, meeting_ids: list[int], may_leave: Callable[[], None], refusal: str
@@ -9552,7 +9566,9 @@ class TalkiesService:
             )
         if command == "ask_meetings":
             answer = self.ask_meetings(
-                str(request.get("question") or ""), preview=bool(request.get("preview"))
+                str(request.get("question") or ""),
+                preview=bool(request.get("preview")),
+                folder=request.get("folder"),
             )
             # Only the panel's own: a question asked in the window doesn't change what it pastes.
             return self.panel.keep_answer(answer) if request.get("panel") else answer

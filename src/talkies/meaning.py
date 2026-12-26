@@ -498,8 +498,9 @@ class Meaning:
             return False
         return True
 
-    def near(self, question: str) -> Near | None:
-        """What is close to ``question``; None when it is to be answered by its words alone."""
+    def near(self, question: str, among: Sequence[int] | None = None) -> Near | None:
+        """What is close to ``question``, of all meetings or ``among`` these; None when it is to
+        be answered by its words alone."""
 
         if not self.wanted() or not self.ready(look=True):
             return None
@@ -512,6 +513,7 @@ class Meaning:
             {
                 meeting: (key, _alike(vectors, asked))
                 for meeting, key, vectors in self.store.line_vectors(MODEL)
+                if among is None or meeting in among
             },
             self.store.forget_vectors,  # it is read again
         )

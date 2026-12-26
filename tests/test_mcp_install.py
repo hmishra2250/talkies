@@ -559,9 +559,9 @@ def test_the_command_is_a_full_path(nowhere_real: Path, monkeypatch: pytest.Monk
 
 def test_mcp_alone_still_serves(monkeypatch: pytest.MonkeyPatch) -> None:
     served = []
-    monkeypatch.setattr("talkies.mcp.serve", lambda: served.append(True) or 0)
+    monkeypatch.setattr("talkies.mcp.serve", lambda folders: served.append(folders) or 0)
     assert cli.main(["mcp"]) == 0
-    assert served == [True]
+    assert served == [None]  # no wall
 
 
 # What to add by hand is right for the file as it is ---------------------------------------------

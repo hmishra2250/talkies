@@ -355,14 +355,15 @@ async function searchInHistory(typed) {
 function askRow(typed) {
   const model = S.notesModel;
   if (!model) return null;
+  const within = S.page === "meetings" ? folderShown() : null;
   return {
     id: "ask",
     icon: "ask",
-    name: `Ask your meetings: “${typed}”`,
+    name: `Ask your meetings${within ? ` in ${within.name}` : ""}: “${typed}”`,
     aside: model.cloud ? `Asks before sending to ${model.destination || model.model}` : `${model.model}, on ${where()}`,
     run: () => {
       S.askMtg.question = typed;
-      return askFromHome();
+      return askFromHome(within?.id);
     },
   };
 }
