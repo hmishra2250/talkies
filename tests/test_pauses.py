@@ -818,3 +818,37 @@ def test_a_meeting_stopped_while_paused_is_saved_whole_after_the_one_before(wait
     assert len(json.loads(meeting["metadata_json"])["pauses"]) == 2
     # Both parts, two seconds each, and the silence after each of them.
     assert _wav_seconds(Path(meeting["audio_path"])) == pytest.approx(4 + 2 * JOIN_SECONDS)
+
+
+@pytest.mark.parametrize("jump", [-86_400, -3600, 7200])
+def test_a_clock_set_during_a_recording_doesnt_change_its_length(monkeypatch, jump) -> None:
+    """Six seconds of sound were 0 s, or 7,206 s, after the clock was set."""
+
+    wall, steady = [1_800_000_000.0], [50.0]
+    monkeypatch.setattr(pauses.time, "time", lambda: wall[0])
+    monkeypatch.setattr(pauses.time, "monotonic", lambda: steady[0])
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime.fromtimestamp(wall[0], tz)
+
+    monkeypatch.setattr(pauses, "datetime", Clock)
+
+    def pass_by(seconds: float) -> None:
+        wall[0] += seconds
+        steady[0] += seconds
+
+    started_at = Clock.now().astimezone()
+    kept = Pauses()
+    pass_by(3)
+    wall[0] += jump
+    assert kept.recorded(started_at) == pytest.approx(3)
+    pass_by(3)
+    kept.begin(kept.recorded(started_at))
+    pass_by(100)
+    assert kept.recorded(started_at) == pytest.approx(6)
+    kept.end()
+    pass_by(4)
+    assert kept.finish(started_at) == pytest.approx(10)
+    assert kept.gaps[0]["at"] == 6.0 and kept.gaps[0]["seconds"] == 100.0

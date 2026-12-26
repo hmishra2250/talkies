@@ -3514,7 +3514,11 @@ class TalkiesService:
         if active.pauses.since is not None:  # nothing is captured, so there is nothing to check
             pauses.remind(active, current, notify, lambda: publish(self._recording_state()))
             return
-        elapsed = current - active.started_at.timestamp() - active.pauses.away()
+        elapsed = (
+            active.pauses.recorded(active.started_at)
+            if now is None
+            else current - active.started_at.timestamp() - active.pauses.away()
+        )
         limit = self.config.behavior.max_dictation_minutes * 60
         if active.mode == "dictation" and limit > 0 and elapsed >= limit:
             if not self._limit_stops.due():

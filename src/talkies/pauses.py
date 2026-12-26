@@ -12,6 +12,7 @@ from __future__ import annotations
 import contextlib
 import logging
 import threading
+import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, replace
 from datetime import datetime
@@ -25,6 +26,9 @@ LOG = logging.getLogger(__name__)
 # letting go of the key ends it.
 PAUSABLE = ("meeting", "note")
 REMIND_SECONDS = 300.0  # paused this long, the user is told once that nothing is recorded
+# The clock is taken to have been set, or the computer to have slept, when it and a clock that only
+# counts on come this far apart during a recording.
+JUMP_SECONDS = 2.0
 STILL_PAUSED = "Still paused. Your words are safe."  # a dictation's reminder, on the pill
 
 
@@ -43,15 +47,24 @@ class Pauses:
     over: bool = False  # the recording is being stopped: there is nothing left to pause
     # Held while a pause or a resume is carried out: two clicks are one after the other.
     changing: Any = field(default_factory=threading.Lock, repr=False, compare=False)
+    # The two clocks as the recording began, and the pauses by the one that only counts on: it
+    # doesn't run while the computer sleeps, when nothing is recorded either.
+    _began: tuple[float, float] = field(
+        default_factory=lambda: (time.time(), time.monotonic()), repr=False, compare=False
+    )
+    _since: float = field(default=0.0, repr=False, compare=False)
+    _away: float = field(default=0.0, repr=False, compare=False)
 
     def begin(self, at: float, now: datetime | None = None) -> None:
         self.since = now or datetime.now().astimezone()
+        self._since = time.monotonic()
         self.at, self.reminded = round(at, 2), False
 
     def end(self, now: datetime | None = None) -> None:
         if self.since is None:
             return
         self.gaps.append(self._gap(now or datetime.now().astimezone()))
+        self._away += time.monotonic() - self._since
         self.since = None
 
     def _gap(self, now: datetime) -> dict[str, Any]:
@@ -71,9 +84,16 @@ class Pauses:
         return sum(float(gap["seconds"]) for gap in self.gaps) + current
 
     def recorded(self, started_at: datetime, now: datetime | None = None) -> float:
-        """Seconds recorded since ``started_at``: the time passed, less the pauses."""
+        """Seconds recorded since ``started_at``: the time passed, less the pauses. A clock that
+        was set meanwhile, by the user or by itself, changes nothing."""
 
-        now = now or datetime.now().astimezone()
+        if now is None:
+            now = datetime.now().astimezone()
+            wall, steady = self._began
+            jumped = (time.time() - wall) - (time.monotonic() - steady)
+            if abs(jumped) >= JUMP_SECONDS:
+                paused = self._away + (time.monotonic() - self._since if self.since else 0.0)
+                return max(0.0, (now - started_at).total_seconds() - jumped - paused)
         return max(0.0, (now - started_at).total_seconds() - self.away(now))
 
     @property
@@ -88,9 +108,8 @@ class Pauses:
 
         with self.changing:
             self.over = True
-            now = datetime.now().astimezone()
-            self.end(now)
-            return self.recorded(started_at, now)
+            self.end()
+            return self.recorded(started_at)
 
 
 def spoken_length(seconds: float) -> str:
