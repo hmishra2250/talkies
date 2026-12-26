@@ -52,6 +52,7 @@ const S = {
   // Settings' destination form: open for a new one, or editing one (its id), with what is typed.
   dest: { open: false, editing: "", kind: "webhook", name: "", url: "", token: "", parent_kind: "page", parent_id: "", title_property: "Name", error: "", fields: {} },
   // The Send to panel of the item shown: where, which parts, what would go, and how it went.
+  crm: null, // the CRM IDs being typed (send.js)
   send: null, // { id, destination, parts: [], preview, loading, busy, error }
   titleEdit: null, // { id, text }: a meeting or note being renamed
   further: null, // the short note whose write-up and chat were asked for (notes.js)

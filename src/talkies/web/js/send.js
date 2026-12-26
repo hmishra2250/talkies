@@ -42,9 +42,79 @@ function sendButton(item) {
   return button + kept;
 }
 
+/* The IDs a meeting has in the user's CRM, which a webhook gets with it (crm.py). Talkies looks
+   nothing up: they are typed here, or given by ``talkies crm``. S.crm: the form while it is open,
+   { id, ids, busy, error }. */
+const CRM_FIELDS = [["deal_id", "Deal"], ["contact_id", "Contact"], ["company_id", "Company"]];
+const crmOf = (item) => item?.metadata?.crm || {};
+const canCrm = (item) => item?.mode === "meeting" && item.status === "saved" && !item.metadata?.private;
+
+function crmShown(item) {
+  if (item.mode !== "meeting") return "";
+  if (S.crm?.id === item.id && canCrm(item)) return crmForm();
+  const has = CRM_FIELDS.filter(([key]) => crmOf(item)[key]).map(([key, name]) => `${name.toLowerCase()} <b>${esc(crmOf(item)[key])}</b>`);
+  const button = (action, label) => `<button type="button" class="link" data-action="${action}" data-focus="${action}">${label}</button>`;
+  if (has.length) return `<p class="why">In your CRM: ${has.join(", ")}. ${canCrm(item) ? `${button("crm-open", "Change")} ` : ""}${button("crm-remove", "Remove")}</p>`;
+  // Only a webhook takes them.
+  const to = S.send?.id === item.id && (S.destinations.find((one) => one.id === S.send.destination) || S.destinations[0]);
+  return to?.kind === "webhook" && canCrm(item) ? `<p class="why">${button("crm-open", "Add its CRM IDs")}, and they go with it.</p>` : "";
+}
+
+function crmForm() {
+  const { ids, busy, error } = S.crm;
+  const fields = CRM_FIELDS.map(([key, name]) => `<label>${name} ID<input class="field" name="${key}" data-input="crm-id" data-key="${key}" data-focus="crm-${key}" maxlength="200" value="${esc(ids[key] || "")}" autocomplete="off" autocapitalize="off" spellcheck="false"></label>`).join("");
+  return `<form class="side-note crm" data-form="crm"><div class="crm-ids">${fields}</div>
+    ${error ? `<p class="why err" role="alert">${esc(error)}</p>` : ""}<p class="note">As your CRM has them. A webhook gets them with the meeting. Nothing is sent now.</p>
+    <div class="acts"><button type="submit" class="btn pri"${busy ? " disabled" : ""}>Save</button><button type="button" class="btn" data-action="crm-close">Cancel</button></div></form>`;
+}
+
+function openCrm(item) {
+  if (!canCrm(item)) return;
+  S.crm = { id: item.id, ids: { ...crmOf(item) }, busy: false, error: "" };
+  updateHistory();
+  nodes.page.querySelector('[data-focus="crm-deal_id"]')?.focus();
+}
+
+function closeCrm() {
+  S.crm = null;
+  updateHistory();
+  nodes.page.querySelector('[data-focus="crm-open"]')?.focus();
+}
+
+async function putCrm(id, crm) {
+  const { item } = await sendJson(`/api/transcripts/${id}/crm`, "POST", { crm });
+  replaceItem(item);
+  if (S.send?.id === id) await sendPreview(); // they are part of what would go
+  else if (showsItem()) updateHistory();
+  return "";
+}
+
+async function saveCrm(id, typed) {
+  const was = crmOf(knownItem(id));
+  const now = Object.fromEntries(Object.entries(typed).map(([key, value]) => [key, String(value).trim()]).filter(([, value]) => value));
+  const form = S.crm?.id === id ? S.crm : null;
+  if (form?.busy) return;
+  if (JSON.stringify(CRM_FIELDS.map(([key]) => was[key] || "")) === JSON.stringify(CRM_FIELDS.map(([key]) => now[key] || ""))) {
+    if (form) closeCrm();
+    return;
+  }
+  if (form) form.busy = true;
+  try {
+    await putCrm(id, now);
+    if (form && S.crm === form) S.crm = null;
+    did({ item: id, said: Object.keys(now).length ? "Saved its CRM IDs" : "Removed its CRM IDs", undone: "Its CRM IDs are as they were", back: () => putCrm(id, was), again: () => putCrm(id, now) });
+  } catch (error) {
+    if (form) Object.assign(form, { busy: false, error: error.message });
+    else showToast(error.message, "error");
+  }
+  if (!showsItem()) return;
+  updateHistory();
+  if (form && !S.crm) nodes.page.querySelector('[data-focus="crm-open"]')?.focus(); // and not on Remove
+}
+
 // What was sent, or couldn't be, and what is about to go.
 function sendShown(item) {
-  return `${sendRecords(item)}${S.send?.id === item.id && !item.metadata?.private ? sendPanel(item) : ""}`;
+  return `${sendRecords(item)}${crmShown(item)}${S.send?.id === item.id && !item.metadata?.private ? sendPanel(item) : ""}`;
 }
 
 function sendPanel(item) {

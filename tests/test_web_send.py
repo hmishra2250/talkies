@@ -200,3 +200,96 @@ return nodes.page.querySelector('[data-region="detail"]').innerHTML
 """,
     )
     assert result is True
+
+
+CRM = """
+const HOOK = { ...SLACK, id: "w1", kind: "webhook", kind_label: "Webhook", name: "CRM" };
+let kept = { summary: "- ship it" };
+H.routes["/api/transcripts/7/crm"] = ({ body }) => {
+  if (Object.values(body.crm).includes("bad"))
+    return { ok: false, error: "CRM IDs cannot contain control characters" };
+  kept = { ...kept, crm: Object.keys(body.crm).length ? body.crm : null };
+  return { ok: true, item: { ...meeting, metadata: kept } };
+};
+const puts = () => H.sent("/api/transcripts/7/crm").map((one) => one.body.crm);
+"""
+
+
+def test_a_meetings_crm_ids_are_added_changed_and_removed_where_it_is_sent(tmp_path: Path) -> None:
+    """Only ``talkies crm`` could, and nothing showed which were attached."""
+
+    result = run_page(
+        tmp_path,
+        PAGE
+        + MEETING
+        + CRM
+        + """
+const out = { slack: null };
+openSend(shownItem());
+await H.advance(0);
+out.slack = detail().includes("CRM IDs"); // only a webhook takes them
+dests = [HOOK];
+await loadDestinations();
+openSend(shownItem());
+await H.advance(0);
+out.offered = detail().includes('data-action="crm-open"');
+await click({ action: "crm-open" });
+const type = (key, value) => onInput({ target: { dataset: { input: "crm-id", key }, value } });
+type("deal_id", " DEAL-42 ");
+type("contact_id", "bad");
+const before = H.sent("/api/transcripts/7/send").length;
+await form("crm", {});
+out.refused = [detail().includes("cannot contain control characters"), S.crm.ids.deal_id];
+type("contact_id", "");
+await form("crm", {});
+out.shown = detail().includes("In your CRM: deal <b>DEAL-42</b>.");
+out.previewed = H.sent("/api/transcripts/7/send").length - before; // it goes with them now
+out.toast = nodes.toast.textContent;
+await takeBack("undo");
+out.undone = detail().includes("In your CRM");
+await takeBack("redo");
+await click({ action: "crm-remove" });
+out.removed = detail().includes("In your CRM");
+await takeBack("undo");
+out.back = detail().includes("DEAL-42");
+out.puts = puts();
+return out;
+""",
+    )
+    assert result == {
+        "slack": False,
+        "offered": True,
+        "refused": [True, " DEAL-42 "],
+        "shown": True,
+        "previewed": 1,
+        "toast": "Saved its CRM IDs",
+        "undone": False,
+        "removed": False,
+        "back": True,
+        "puts": [
+            {"deal_id": "DEAL-42", "contact_id": "bad"},
+            {"deal_id": "DEAL-42"},
+            {},
+            {"deal_id": "DEAL-42"},
+            {},
+            {"deal_id": "DEAL-42"},
+        ],
+    }
+
+
+def test_a_private_meeting_shows_its_crm_ids_but_takes_no_new_ones(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        PAGE
+        + MEETING
+        + CRM
+        + """
+const shown = (metadata) => crmShown({ ...meeting, metadata });
+return { with: shown({ private: true, crm: { company_id: "<ACME>" } }),
+  without: shown({ private: true }),
+  can: canCrm({ ...meeting, metadata: { private: true } }) };
+""",
+    )
+    assert "company <b>&lt;ACME&gt;</b>" in result["with"]
+    assert "crm-remove" in result["with"] and "crm-open" not in result["with"]
+    assert result["without"] == "" and result["can"] is False

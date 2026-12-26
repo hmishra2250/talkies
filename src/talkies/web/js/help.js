@@ -175,7 +175,7 @@ const MORE = [
     ["more-collection", "Give a client one page with every update", ["collection", "client updates", "publish", "web page", "status page", "client page", "portal", "report"],
       "Puts the write-ups you choose on one page, which you can bring up to date later. You see it before it is saved.", "talkies collection preview --ids 42 57 --title \"Project updates\"", "collections.md"],
     ["more-crm", "Put a meeting with its deal in your CRM", ["crm", "hubspot", "salesforce", "pipedrive", "deal", "contact", "customer", "account"],
-      "Keeps the IDs of the deal, the contact and the company with a meeting, and sends them along when you send it to a webhook. A meeting’s page has them too, under Share.", "talkies crm 42 --deal DEAL-42 --contact CONTACT-9", "crm.md"],
+      "Keeps the IDs of the deal, the contact and the company with a meeting, and sends them along when you send it to a webhook. You can add them in the window too: open the meeting, and type CRM into the search of ⌘K.", "talkies crm 42 --deal DEAL-42 --contact CONTACT-9", "crm.md"],
   ]],
   ["Writing", [
     ["more-reply", "Answer a long thread by saying what you want", ["reply", "draft a reply", "answer an email", "respond", "thread", "conversation", "write back"],
@@ -201,7 +201,7 @@ const moreAnswer = (what, command, page) =>
 
 function helpMore() {
   const groups = MORE.map(([title, rows]) => `<p class="set-g">${esc(title)}</p>${askedRows(rows.map(([id, name, also, what, command, page]) => [id, name, also, () => moreAnswer(what, command, page)]))}`).join("");
-  return `<div class="sh tall"><h2>What else Talkies can do</h2></div><p class="note">You run these in a terminal. If yours doesn’t know <code>talkies</code> yet, <button type="button" class="link" data-page-link="settings" data-setting="talkies_command" data-focus="help-command">put the command in place</button> in Settings, Connections.</p>${groups}
+  return `<div class="sh tall"><h2>What else Talkies can do</h2></div><p class="note">You run these in a terminal. If yours doesn’t know <code>talkies</code> yet, <button type="button" class="link" data-page-link="settings" data-setting="talkies_command" data-focus="help-command">put the command in place</button> in ${esc(pageLabel("settings"))}, Connections.</p>${groups}
     <p class="note">${guideLink("guide.md", "Read the whole guide")} or ${guideLink("workflows.md", "see how the parts work together for clients")}. Both open in your browser.</p>`;
 }
 

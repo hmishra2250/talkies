@@ -568,6 +568,15 @@ async function onClick(event) {
     case "share-open":
       if (item) await openShare(item);
       break;
+    case "crm-open":
+      if (item) openCrm(item);
+      break;
+    case "crm-close":
+      closeCrm();
+      break;
+    case "crm-remove":
+      if (item) await saveCrm(item.id, {});
+      break;
     case "send-close":
       S.send = null;
       updateHistory();
@@ -738,6 +747,8 @@ function onInput(event) {
     S.tx.text = event.target.value;
   } else if (kind === "tx-key") {
     S.tx.key = event.target.value;
+  } else if (kind === "crm-id") {
+    if (S.crm) S.crm.ids[event.target.dataset.key] = event.target.value;
   } else if (kind?.startsWith("dest-") && kind !== "dest-auto" && kind !== "dest-kind" && kind !== "dest-parent-kind") {
     const key = { "dest-name": "name", "dest-url": "url", "dest-token": "token", "dest-parent-id": "parent_id", "dest-title-property": "title_property" }[kind];
     if (key) S.dest[key] = event.target.value;
@@ -993,6 +1004,11 @@ async function onSubmit(event) {
     event.preventDefault();
     if (S.page === "meeting" && nextVoice(voiceForm)) return;
     voiceForm.querySelector("input")?.blur(); // the change event saves it
+    return;
+  }
+  if (event.target.closest('[data-form="crm"]')) {
+    event.preventDefault();
+    if (S.crm) await saveCrm(S.crm.id, S.crm.ids);
     return;
   }
   const destForm = event.target.closest('[data-form="dest"]');

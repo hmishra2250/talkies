@@ -1846,6 +1846,13 @@ html[data-skin] .mt-title button { cursor: text; }
 .mt-rename { margin: 0 0 0 -8px; }
 .mt-rename input { width: 100%; height: 32px; padding: 0 8px; border: 0; border-radius: 8px; outline: 2px solid var(--accInk); background: none; font: 600 26px/32px var(--f-disp); letter-spacing: -0.015em; }
 .mt-facts { margin: 6px 0 0; display: flex; flex-wrap: wrap; font-size: 13px; line-height: 20px; color: var(--ink2); font-variant-numeric: tabular-nums; }
+.mt-no { padding: 0; border: 0; background: none; color: inherit; font: inherit; }
+.mt-no:hover { color: var(--ink1); text-decoration: underline; text-underline-offset: 3px; }
+.mt-no:focus-visible { outline: 2px solid var(--accInk); outline-offset: 2px; border-radius: 4px; }
+.crm-ids { display: flex; flex-wrap: wrap; gap: 8px 12px; width: 100%; max-width: 600px; }
+.why .link + .link { margin-left: 8px; }
+.crm-ids label { flex: 1 1 140px; display: grid; gap: 4px; font-size: 12.5px; color: var(--ink2); }
+.crm-ids .field { width: 100%; margin: 0; }
 .mt-facts > span:not(:last-child)::after { content: "·"; margin: 0 8px; }
 .mt-folder { position: relative; display: inline-flex; align-items: center; gap: 3px; border-radius: 5px; }
 .mt-folder svg { width: 11px; height: 11px; }
@@ -1868,6 +1875,7 @@ html[data-skin] .mt-title button { cursor: text; }
 .read li::marker { color: var(--ink3); }
 .mt-by { margin: 20px 0 0; }
 .mt-by + .writeup { margin-top: 8px; }
+.mt-none .lead { font-size: 15px; }
 .mt-chat:not([data-asked]):has([data-nobody="1"]) { display: none; }
 .mt-chat .sect { margin: 28px 0 8px; padding-top: 20px; border-top: 1px solid var(--hair); font-size: 13px; line-height: 16px; font-weight: var(--ui-strong); }
 

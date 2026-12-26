@@ -936,6 +936,13 @@ class _DashboardContext:
             response = {**response, "item": self.get(transcript_id)}
         return response
 
+    def crm_link(self, transcript_id: int, payload: dict[str, object]) -> dict[str, object]:
+        """The IDs a meeting has in the user's CRM, all of them at once; the item with them."""
+
+        crm = payload.get("crm")
+        self.command({"command": "crm_link", "transcript_id": transcript_id, "crm": crm})
+        return {"ok": True, "item": self.get(transcript_id)}
+
     def templates(self) -> dict[str, object]:
         from .templates import all_templates
 
@@ -1460,6 +1467,10 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
             if parsed.path.startswith("/api/transcripts/") and parsed.path.endswith("/send"):
                 transcript_id = self._transcript_id(parsed.path.removesuffix("/send"))
                 self._send_json(self.server.context.send(transcript_id, self._read_json()))
+                return
+            if parsed.path.startswith("/api/transcripts/") and parsed.path.endswith("/crm"):
+                transcript_id = self._transcript_id(parsed.path.removesuffix("/crm"))
+                self._send_json(self.server.context.crm_link(transcript_id, self._read_json()))
                 return
             if parsed.path == "/api/folders/move":
                 self._send_json(self.server.context.move_to_folder(self._read_json()))

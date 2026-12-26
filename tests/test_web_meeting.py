@@ -359,3 +359,23 @@ return html("mtg-past");
     assert "Today" in result and result.count('class="grp') == 2
     assert result.count('data-action="open-item"') == 3
     assert 'data-action="mtg-older"' in result
+
+
+def test_the_meetings_number_stands_under_its_title_and_is_copied(tmp_path: Path) -> None:
+    """Commands ask for it, and it stood nowhere but in the page's address."""
+
+    result = run_page(
+        tmp_path,
+        MEETING
+        + TALK
+        + """
+const copied = [];
+navigator.clipboard = { writeText: async (text) => { copied.push(text); } };
+await open(talk());
+await press({ action: "mt-number" });
+return { facts: html("mt-facts"), copied, toast: nodes.toast.textContent };
+""",
+    )
+    assert 'data-action="mt-number"' in result["facts"] and ">No. 7</button>" in result["facts"]
+    assert result["copied"] == ["7"]
+    assert result["toast"] == "Copied 7, this meeting’s number"

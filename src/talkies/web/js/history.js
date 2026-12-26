@@ -156,6 +156,7 @@ function showItem(id, { flying = false } = {}) {
   S.newFolder = null;
   S.titleEdit = null;
   S.send = null;
+  S.crm = null;
   S.more = false;
   S.sel = id;
   S.at = null;

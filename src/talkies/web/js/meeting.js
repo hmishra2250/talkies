@@ -44,7 +44,7 @@ function openMeeting(item, at = null) {
   if (other) forgetFind();
   if (S.hist.items.some((one) => one.id === item.id)) S.sel = S.anchor = item.id; // chosen in History too
   S.at = at && { ...at, id: item.id, fresh: true };
-  Object.assign(S, { send: null, titleEdit: null, newFolder: null, deleting: null });
+  Object.assign(S, { send: null, crm: null, titleEdit: null, newFolder: null, deleting: null });
   go(`meeting-${item.id}`);
 }
 
@@ -242,6 +242,7 @@ function meetingFacts(item) {
     `<label class="mt-folder" title="Folder">${folder ? esc(folder) : "Add to a folder"}${svg("down")}<select data-input="item-folder" aria-label="Folder">${folderOptions(item.folder_id ?? null)}</select></label>`,
     item.metadata?.private ? '<span title="Kept away from AI assistants">Private</span>' : "",
     item.status === "cancelled" ? "Discarded" : "",
+    `<button type="button" class="mt-no" data-action="mt-number" data-focus="mt-number" aria-label="Copy its number, ${item.id}" title="Its number, which commands in a terminal ask for. Press to copy it">No. ${item.id}</button>`,
   ];
   return `<p class="mt-facts">${facts.filter(Boolean).map((fact) => `<span>${fact}</span>`).join("")}</p>${newFolderForm([item.id])}`;
 }
@@ -250,7 +251,7 @@ function meetingFacts(item) {
 function meetingSaid(item) {
   const discarded = item.status === "cancelled" ? `<p class="why">Discarded: it no longer counts in your stats, and Ask and AI assistants leave it out. Restore brings it back.</p>${deleteCard(item)}` : deleteCard(item);
   const send = S.send?.id === item.id ? sendPanel(item) : "";
-  return `${discarded}${fileNote(item)}${callParts(item)}${sendRecords(item)}${send}`;
+  return `${discarded}${fileNote(item)}${callParts(item)}${sendRecords(item)}${crmShown(item)}${send}`;
 }
 
 /* ---------- Notes ---------- */
@@ -528,6 +529,7 @@ async function meetingAction(action, target, event) {
   } else if (action.startsWith("lane")) laneAction(action, target, event);
   else if (action === "mt-tab") showTab(target.dataset.value);
   else if (action === "mt-hit") stepHit(Number(target.dataset.by));
+  else if (action === "mt-number") await copyNumber(shownItem().id);
   else if (action === "copy-mine") await copyItem(shownItem(), "mine");
   else if (action === "mt-names") {
     S.meeting.naming = "all";
@@ -545,6 +547,15 @@ async function meetingAction(action, target, event) {
   } else if (action === "voice-hear") await hearVoice(target.dataset.voice);
   else return false;
   return true;
+}
+
+async function copyNumber(id) {
+  try {
+    await navigator.clipboard.writeText(String(id));
+    showToast(`Copied ${id}, this meeting’s number`);
+  } catch {
+    showToast(`This meeting’s number is ${id}`);
+  }
 }
 
 const typing = (el) => Boolean(el?.matches?.('input:not([type="checkbox"]):not([type="radio"]), textarea, select'));
@@ -620,6 +631,7 @@ function escapeMeeting(on) {
     nodes.page.querySelector('[data-action="title-edit"]')?.focus();
   } else if (typing(on)) on.blur();
   else if (find.query) closeFind();
+  else if (S.crm) closeCrm();
   else if (S.send) {
     S.send = null;
     updateMeeting();

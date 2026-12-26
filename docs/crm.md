@@ -6,7 +6,9 @@ Talkies can attach exact CRM record IDs to a saved meeting. It does not search y
 talkies crm 123 --deal DEAL-42 --contact CONTACT-9 --company COMPANY-2
 ```
 
-The number is the Talkies meeting ID shown in history. Each call replaces all three associations, so include every ID you want to keep. `talkies crm 123` alone shows what is attached, and `talkies crm 123 --clear` removes it, from a private meeting too. These operations require Talkies to be running and do not send anything.
+The number is the meeting's own. It stands under the meeting's title in the window, where pressing it copies it, and in `talkies history --mode meeting`. Each call replaces all three associations, so include every ID you want to keep. `talkies crm 123` alone shows what is attached, and `talkies crm 123 --clear` removes it, from a private meeting too. These operations require Talkies to be running and do not send anything.
+
+The window does the same. With the meeting open, press ⌘K (Ctrl+K on Linux) and type “CRM”, or choose **Add its CRM IDs** when you are about to send it to a webhook. The IDs then stand on the meeting's page, to change or remove.
 
 Inspect the exact payload for your existing webhook destination before sending, by the name you gave it in Settings:
 
