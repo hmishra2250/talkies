@@ -481,9 +481,12 @@ def _claude_plugin(path: Path) -> bool:
 def _present(client: Client, path: Path) -> bool:
     """Whether ``client`` is on this computer, as far as its own folder says."""
 
-    if client.key == "claude-code":
-        return path.exists() or (path.parent / ".claude").is_dir()
-    return path.exists() or path.parent.is_dir()
+    try:
+        if client.key == "claude-code":
+            return path.exists() or (path.parent / ".claude").is_dir()
+        return path.exists() or path.parent.is_dir()
+    except PermissionError:  # it is, in a folder this account can't enter: reading it says so
+        return True
 
 
 @dataclass(frozen=True, slots=True)
@@ -496,16 +499,24 @@ class Change:
     before: str = ""
     after: str = ""
     asks: tuple[str, ...] = ()  # the assistant's own command, which writes the file instead
+    by_hand: tuple[str, str] = ("", "")  # what to do where the file can't be written, and lines
 
     def make(self) -> str:
         """Make it; what was done, for the user."""
 
-        if self.asks:
-            path = self.path.resolve()
-            backup = _back_up(path) if path.exists() else None
-            _run_claude(self.asks)
-        else:
-            backup = _write(self.path, self.before, self.after)
+        try:
+            if self.asks:
+                path = self.path.resolve()
+                backup = _back_up(path) if path.exists() else None
+                _run_claude(self.asks)
+            else:
+                backup = _write(self.path, self.before, self.after)
+        except OSError as exc:
+            how, lines = self.by_hand
+            raise InstallError(
+                f"Couldn't change {self.path} ({exc.strerror}), so it was left as it is. {how}",
+                lines,
+            ) from exc
         first, *rest = self.done.splitlines()
         return "\n".join([first, *([f"The file as it was: {backup}"] if backup else []), *rest])
 
@@ -531,9 +542,9 @@ def _leads_here(mine: Any, command: list[str]) -> bool:
     return same and bool(found) and os.path.realpath(found) == os.path.realpath(command[0])
 
 
-def _asking(path: Path, asks: tuple[str, ...], done: str) -> Change:
+def _asking(path: Path, asks: tuple[str, ...], done: str, by_hand: tuple[str, str]) -> Change:
     shown = f"This would run:\n\n    {shlex.join(asks)}\n\nwhich changes {path}."
-    return Change(path, shown, done, asks=asks)
+    return Change(path, shown, done, asks=asks, by_hand=by_hand)
 
 
 def _runs(mine: Any) -> str:
@@ -581,12 +592,13 @@ def plan(client: Client, command: list[str], path: Path | None = None) -> Change
             WHAT_IT_READS,
         )
     )
+    how, lines = by_hand = _by_hand(client, text, command)
     if cli and mine is None:
-        return _asking(path, (cli, "mcp", "add", "--scope", "user", NAME, "--", *command), done)
+        asks = (cli, "mcp", "add", "--scope", "user", NAME, "--", *command)
+        return _asking(path, asks, done, by_hand)
     try:
         updated = _changed(client, text, command)
     except InstallError as exc:
-        how, lines = _by_hand(client, text, command)
         raise InstallError(
             f"{path} is laid out in a way this can't change safely, so it was left as it is. {how}",
             lines,
@@ -598,7 +610,7 @@ def plan(client: Client, command: list[str], path: Path | None = None) -> Change
             f"{path} already has a {NAME} server. What it starts would change:\n\n"
             f"    from  {_runs(mine)}\n    to    {_runs(entry(command))}"
         )
-    return Change(path, shown, done, text, updated)
+    return Change(path, shown, done, text, updated, by_hand=by_hand)
 
 
 def plan_removal(client: Client, path: Path | None = None) -> Change | str:
@@ -610,22 +622,25 @@ def plan_removal(client: Client, path: Path | None = None) -> Change | str:
     if NAME not in servers:
         return f"{client.name} isn't connected to Talkies in {path}. Nothing was changed."
     done = f"{client.name} no longer reads Talkies ({path})."
+    how, lines = by_hand = (
+        f"Take the {NAME} server out yourself. It starts:",
+        f"{_runs(servers[NAME])}\n",
+    )
     cli = _claude_cli() if client.key == "claude-code" else None
     if cli:
-        return _asking(path, (cli, "mcp", "remove", "--scope", "user", NAME), done)
+        return _asking(path, (cli, "mcp", "remove", "--scope", "user", NAME), done, by_hand)
     try:
         updated = _changed(client, text, None)
     except InstallError as exc:
         raise InstallError(
-            f"{path} is laid out in a way this can't change safely, so it was left as it "
-            f"is. Take the {NAME} server out yourself. It starts:",
-            f"{_runs(servers[NAME])}\n",
+            f"{path} is laid out in a way this can't change safely, so it was left as it is. {how}",
+            lines,
         ) from exc
     shown = (
         f"The {NAME} server would be taken out of {path}, with everything set for it. It "
         f"starts:\n\n    {_runs(servers[NAME])}"
     )
-    return Change(path, shown, done, text, updated)
+    return Change(path, shown, done, text, updated, by_hand=by_hand)
 
 
 def state(client: Client, command: list[str], path: Path | None = None) -> dict[str, str]:

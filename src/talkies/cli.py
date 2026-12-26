@@ -1746,7 +1746,7 @@ def main(argv: list[str] | None = None) -> int:
             os.dup2(sink.fileno(), sys.stdout.fileno())
         return 0
     except (OSError, sqlite3.Error) as exc:
-        if args.command in SERVICES:
+        if args.command in SERVICES and not getattr(args, "mcp_command", None):
             raise
         print(f"talkies: {_said(exc)}", file=sys.stderr)
         return 1

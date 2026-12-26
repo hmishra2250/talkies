@@ -224,6 +224,75 @@ def test_a_file_it_cant_read_or_change_safely_is_left_alone(
     assert [item.name for item in path.parent.iterdir()] == [path.name]
 
 
+@pytest.fixture
+def closed(nowhere_real: Path):
+    """``closed(mode)``: Codex's own folder, as `sudo codex` can leave it for its user."""
+
+    path = write(nowhere_real / ".codex/config.toml", 'model = "x"\n')
+    (nowhere_real / ".cursor").mkdir()
+
+    def close(mode: int) -> Path:
+        path.parent.chmod(mode)
+        try:
+            os.listdir(path.parent)
+            path.with_name("new").touch()
+        except PermissionError:
+            return path
+        pytest.skip("root may look and write anywhere")
+
+    yield close
+    path.parent.chmod(0o700)
+
+
+def test_a_folder_that_cant_be_entered_hides_nothing_but_itself(closed, capsys) -> None:
+    from talkies import window_home
+
+    closed(0)
+    answer = window_home.run(None, {"command": "connections"})
+    states = {one["id"]: one for one in answer["assistants"]}
+    assert answer["ok"] and answer["terminal"]
+    assert states["cursor"]["state"] == "off" and states["claude-code"]["state"] == "absent"
+    assert states["codex"]["state"] == "unreadable"
+    assert "Permission denied" in states["codex"]["why"]
+    assert "/opt/bin/talkies" in states["codex"]["change"]  # and the lines to add
+    assert cli.main(["mcp", "install"]) == 0
+    assert "talkies mcp install cursor" in capsys.readouterr().out
+    assert cli.main(["mcp", "install", "codex", "--yes"]) == 1
+    assert "Permission denied" in capsys.readouterr().err
+
+
+def test_a_folder_that_cant_be_written_to_is_said_with_the_lines_to_add(closed, capsys) -> None:
+    from talkies import window_home
+
+    path = closed(0o500)
+    assert cli.main(["mcp", "install", "codex", "--yes"]) == 1
+    error = capsys.readouterr().err
+    assert error.startswith(f"talkies: Couldn't change {path} (Permission denied), so it was left")
+    assert "/opt/bin/talkies" in error and "Traceback" not in error
+    refused = window_home.run(None, {"command": "connect_assistant", "id": "codex", "on": True})
+    assert refused["error"] == (
+        "Couldn't change ~/.codex/config.toml (Permission denied), so it was left as it is."
+    )
+    path.parent.chmod(0o700)
+    install("codex")
+    path.parent.chmod(0o500)
+    assert cli.main(["mcp", "install", "codex", "--remove", "--yes"]) == 1
+    assert "Take the talkies server out yourself" in capsys.readouterr().err
+    assert path.read_text().startswith('model = "x"\n')
+
+
+def test_connecting_says_what_went_wrong_and_serving_keeps_it_whole(monkeypatch, capsys) -> None:
+    def broken(*_args, **_options):
+        raise OSError(5, "Input/output error", "/there")
+
+    monkeypatch.setattr(mcp_install, "offer", broken)
+    assert cli.main(["mcp", "install"]) == 1
+    assert capsys.readouterr().err == "talkies: /there: Input/output error\n"
+    monkeypatch.setattr("talkies.mcp.serve", broken)
+    with pytest.raises(OSError):  # an assistant keeps it in a log
+        cli.main(["mcp"])
+
+
 def test_an_assistant_that_isnt_here_gets_no_files(
     nowhere_real: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
