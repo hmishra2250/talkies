@@ -183,6 +183,23 @@ def test_a_package_is_neither_set_up_nor_restarted_by_it(
     assert started[0] == {"first": "setup", "upgraded": "program"}[needed]
 
 
+@pytest.mark.parametrize("needed", ["first", "upgraded"])
+def test_bare_help_leaves_package_setup_for_the_next_command(
+    needed: str,
+    started: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(cli, "IS_MACOS", False)
+    monkeypatch.setattr(cli, "_is_read", lambda: True)
+    monkeypatch.setattr(cli, "user_setup_needed", lambda: needed)
+    monkeypatch.setattr(cli, "busy", lambda: False)
+    monkeypatch.setattr(cli, "_upgraded", lambda: started.append("upgraded"))
+    assert cli.main([]) == 0
+    assert started == []
+    assert "usage: talkies" in capsys.readouterr().out
+
+
 @pytest.mark.parametrize("command", ["stop", "cancel"])
 def test_ending_a_recording_starts_nothing_to_end(
     command: str,

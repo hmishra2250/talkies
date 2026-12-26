@@ -1753,6 +1753,11 @@ def _said(exc: Exception) -> str:
 
 def _run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     outbound.guard()  # nothing connects off this computer unrecorded, from here on
+    if args.command is None and _is_read():
+        # Help must not install shortcuts, download models or restart the service.
+        # A desktop shortcut with no reader still goes on to dictate.
+        parser.print_help()
+        return 0
     if args.command == "clip":
         return clips.run(args, open_store=TranscriptStore)
     if args.command == "visual":
@@ -1769,10 +1774,6 @@ def _run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     stop = None if ending or pausing or only_reads(args) else _first_run(args.command)
     if stop is not None:
         return stop
-    if args.command is None and _is_read():
-        # Run to see what it does. A shortcut that runs it so has nobody to read it, and dictates.
-        parser.print_help()
-        return 0
     if args.command == "reply":
         from .replies import command as reply_command
 
