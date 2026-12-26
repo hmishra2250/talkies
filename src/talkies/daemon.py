@@ -996,6 +996,9 @@ class TalkiesService:
     def __init__(self, config: Config | None = None) -> None:
         ensure_user_dirs()
         self.config = config or load_config()
+        from .shared_words import SharedWords
+
+        self.shared_words = SharedWords(self)
         self.recorder = make_recorder(self.config.audio)
         self._recorder_for = self.config.audio.recorder  # Settings' choice it was made for
         self.shortfall_told = False  # said once until Talkies restarts (finishing.stop_capture)
@@ -9554,6 +9557,12 @@ class TalkiesService:
                 return {"ok": False, "error": str(exc)}
         # What a page shows as it opens, each list under a lock of its own: a page asks for
         # several at once, and may be opened while a dictation is being written.
+        if command == "shared_words":
+            with self._operation_lock:
+                try:
+                    return self.shared_words.command(request)
+                except (OSError, ValueError) as exc:
+                    return {"ok": False, "error": str(exc)}
         if command == "learned":
             return self.learned()
         if command in {"project_names", "misspelled"} and request.get("do") is None:
@@ -10184,6 +10193,11 @@ class Daemon:
                 LOG.exception("Offering a meeting from the calendar failed")
             time.sleep(self.service.meeting_watcher.interval)
 
+    def _watch_shared_words(self) -> None:
+        while self.running:
+            self.service.shared_words.poll()
+            time.sleep(30)
+
     def _watch_calendar(self) -> None:
         """The next meeting and its brief, once a minute while the calendar is on."""
 
@@ -10623,6 +10637,9 @@ class Daemon:
         # behavior.meeting_detection is "off").
         threading.Thread(target=self._watch_meetings, name="talkies-meetings", daemon=True).start()
         threading.Thread(target=self._watch_calendar, name="talkies-calendar", daemon=True).start()
+        threading.Thread(
+            target=self._watch_shared_words, name="talkies-shared-words", daemon=True
+        ).start()
         if IS_MACOS:
             # After an update changes the helper's source, rebuild it now rather than inside the
             # first meeting's start (which holds every other request while swiftc runs).
