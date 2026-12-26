@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import re
 import unicodedata
 from bisect import bisect_left
@@ -50,6 +51,14 @@ def for_terminal(text: object) -> str:
     New lines and tabs stay. Not for what a program reads (``talkies format``, JSON)."""
 
     return _OBEYED.sub("", str(text))
+
+
+def json_for_terminal(value: object) -> str:
+    """``value`` as JSON to print. What a terminal would obey is written as JSON's own ``\\u009b``,
+    so a program that reads it gets back what was there."""
+
+    said = json.dumps(value, ensure_ascii=False, indent=2)
+    return _OBEYED.sub(lambda found: f"\\u{ord(found[0]):04x}", said)
 
 
 def spoken_layout(text: str) -> str:

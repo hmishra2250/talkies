@@ -4,7 +4,7 @@ import json
 import pytest
 from test_service import service
 
-from talkies import collections, ledger, outbound
+from talkies import collections, ledger, outbound, published
 
 
 @pytest.fixture
@@ -160,6 +160,19 @@ def test_cli_request_is_explicit_and_local(capsys):
     assert seen[0]["ids"] == [1, 2]
     assert seen[0]["action"] == "preview"
     assert '"ok": true' in capsys.readouterr().out
+
+
+def test_what_a_command_prints_as_json_is_shown_not_obeyed(capsys):
+    """A meeting's title is whoever sent the invitation's: a terminal takes U+009B for an escape
+    code, U+202E turns the line around, and half a letter can't be printed at all."""
+
+    answer = {"ok": True, "title": "Pri\x1b[2Jya\x9b2J \u202eRaman\x7f \ud83d प्रिया"}
+    assert published.said(answer) == 0
+    out = capsys.readouterr().out
+    assert not set("\x1b\x9b\u202e\x7f\ud83d") & set(out) and "प्रिया" in out
+    assert json.loads(out) == answer
+    assert published.said({"ok": False, "error": "No “Pri\x9b2J”"}) == 1
+    assert capsys.readouterr().err == "talkies: No “Pri2J”\n"
 
 
 def test_collection_cli_does_not_start_audio_daemon(monkeypatch, capsys):
