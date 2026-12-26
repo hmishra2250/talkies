@@ -182,8 +182,16 @@ off, `rename_speaker`, `add_note` and `add_words` are not listed, and a call to 
 - `add_words` only adds, up to 200 words at a time. A word you have already stays as you wrote it,
   and the assistant is told so. A single everyday word ("ten", "linear") can't be made to read as
   something else, not even with a capital. On Linux this needs the system's word list, which the
-  installer adds. The Dictionary page says which assistant added a word, and removes it as any
-  other.
+  installer adds.
+- `add_words` can't turn something you say into a command with options, a link or an account number,
+  whatever somebody on a call talked the assistant into. A name may have letters, digits and
+  `. - _ / + # &` in it, but no option (`-rf`), no `~/` and no `https://`. How it is heard has to
+  sound like it: "cube control" does for kubectl, "list the files" doesn't for `rm`. Without the
+  system's word list it has to sound nearly the same. What one of your words or snippets writes, or
+  is said by, stays as it is. The assistant is told to leave what is refused to you: the Dictionary
+  page takes any of it.
+- The pill says when a word was added, unless something is being recorded. The Dictionary page says
+  which assistant added it, and removes it as any other.
 - Clients read the tool list when a session starts. After you turn the setting on or off, start
   a new session, or reconnect with `/mcp` in Claude Code.
 - During a meeting, a note an assistant adds shows up in the window's notes box. If you are
