@@ -50,6 +50,10 @@ function appKeys(binding) {
     );
   }
   if (options.read_key) after.push(["Read aloud", "The text you selected, or your last dictation; press it again to stop", caps(options.read_key)]);
+  if (options.command_key !== undefined) {
+    const choose = `<button type="button" class="link" data-page-link="settings" data-setting="command_key">Choose a key</button>`;
+    yours.push(["Command Mode", "With text selected: press it, say what to do with the text, and press it again", commandModeCaps() || choose]);
+  }
   for (const t of S.settings?.named_transforms || []) {
     if (t.key) yours.push([t.name, "With text selected: rewrites it. Held: listens, then rewrites what you said", caps(t.key)]);
   }

@@ -38,6 +38,7 @@ from . import (
     chunks,
     cleanup,
     collections,
+    command_key,
     context,
     crm,
     cues,
@@ -5102,23 +5103,31 @@ class TalkiesService:
         self.config.transform_keys = accepted
         setter = getattr(self.hotkeys, "set_shortcuts", None)
         if setter is not None:
-            setter({**self._read_shortcut(accepted), **accepted, **self.modes.shortcuts(accepted)})
+            given = {**accepted, **self.modes.shortcuts(accepted)}
+            behavior = self.config.behavior
+            for name, what, key in (
+                (command_key.KEY_NAME, command_key.NAME, behavior.command_key),
+                (readback.KEY_NAME, "Read aloud", behavior.read_key),
+            ):
+                given |= self._setting_shortcut(name, what, key, given)
+            setter(given)
         for name, letter in (("pause", self.pause_letter()), ("agent", self.agent_letter())):
             if (use := getattr(self.hotkeys, f"set_{name}_key", None)) is not None:
                 use(letter or None)
         self.panel.apply_key()
 
-    def _read_shortcut(self, accepted: dict[str, str]) -> dict[str, str]:
-        """Read aloud's for the listener, unless a transform or a mode had that one before."""
+    def _setting_shortcut(
+        self, name: str, what: str, key: str, others: dict[str, str]
+    ) -> dict[str, str]:
+        """Command Mode's or Read aloud's for the listener, unless a transform, a mode or the one
+        before it has that one already."""
 
-        key = self.config.behavior.read_key
         if not key:
             return {}
-        others = {**accepted, **self.modes.shortcuts(accepted)}
         try:
-            return {readback.KEY_NAME: self._transform_key(key, others=others)}
+            return {name: self._transform_key(key, others=others)}
         except ValueError as exc:
-            LOG.warning("Read aloud: shortcut %s not used: %s", key, exc)
+            LOG.warning("%s: shortcut %s not used: %s", what, key, exc)
             return {}
 
     def selected_text(self) -> str | None:
@@ -6654,9 +6663,15 @@ class TalkiesService:
             if "local model" in message or "cloud model" in message:
                 # None running, or one that would not run on this computer (an Ollama cloud
                 # model, say).
+                pill, detail = "Not a local model", message[:60]
+                if "running" in message:
+                    pill, detail = "No local model", "Start Ollama or LM Studio"
+                    message = (
+                        f"No local model is running. {detail}, or choose another way to edit "
+                        f"text in {settings_page()}"
+                    )
                 notify("Command Mode needs a local model", message, urgency="critical")
-                pill = "No local model" if "running" in message else "Not a local model"
-                self._say({"kind": "error", "message": pill, "detail": message[:60]})
+                self._say({"kind": "error", "message": pill, "detail": detail})
             else:
                 self._say(
                     {"kind": "error", "message": "The model didn’t answer", "detail": message[:60]}
@@ -9080,9 +9095,8 @@ class TalkiesService:
                     setter(value or None)  # raises for a key the Mac's tap can't name
             if key in {"pause_key", "agent_key"}:
                 value = self._new_letter(key, value.lower())
-            if key == "read_key" and value:
-                others = self.modes.keys(self.config.transform_keys)
-                others.pop("Read aloud", None)
+            if key in {"command_key", "read_key"} and value:
+                others = self.modes.keys(self.config.transform_keys, own=key)
                 value = self._transform_key(value, others=others)
             if key == "panel_key":
                 value = self.panel.checked_key(value)
@@ -9099,7 +9113,7 @@ class TalkiesService:
             self.injector.restore_delay_ms = value
         if key == "talk_button" and self.hotkeys:
             self.hotkeys.set_talk_button(value)
-        if key == "read_key":
+        if key in {"command_key", "read_key"}:
             self._apply_transform_keys()
         if key == "correct_key" and self.hotkeys:
             self.hotkeys.set_correct_key(value)
@@ -10631,6 +10645,7 @@ class Daemon:
             self.hotkeys.cued = lambda: cues.takes(self.service)
             self.hotkeys.choice_up = lambda: pill_kind() == "choose"
             self.hotkeys.reading = lambda: self.service.reader.going
+            self.hotkeys.commanding = lambda: command_key.listening(self.service)
             setter = getattr(self.hotkeys, "set_correct_key", None)
             if setter is not None:
                 setter(self.service.config.behavior.correct_key)
@@ -10656,6 +10671,17 @@ class Daemon:
 
             kind, _, name = action.partition(":")
             mode_name = name.removeprefix(KEY_PREFIX) if name.startswith(KEY_PREFIX) else None
+            if name == command_key.KEY_NAME or action == command_key.CANCEL:
+                # When let go of and off this thread, as Read aloud's below: it copies too.
+                if kind != "transform_start":
+                    ends = kind in {command_key.CANCEL, "transform_cancel"}
+                    threading.Thread(
+                        target=command_key.cancel if ends else command_key.press,
+                        args=(self.service,),
+                        name="talkies-command",
+                        daemon=True,
+                    ).start()
+                return None
             if name == readback.KEY_NAME or action == "read_stop":
                 # Let go of, however long it was held: the selection is copied with no key down.
                 # Off this thread, so that the talk key is heard meanwhile.

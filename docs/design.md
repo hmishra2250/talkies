@@ -332,6 +332,7 @@ Ask About Last Meeting                    ›
 Copy Last Transcript               ⌃⌘C
 Recent                                    ›   (nine more, with the app and time under each)
 Transform Selection                       ›
+Command Mode                                  (listens for what to do with the selected text)
 ─────────────
 Open Talkies…                       ⌘,
 Show Live Panel                    ⌃⌘L

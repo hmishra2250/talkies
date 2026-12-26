@@ -9,7 +9,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
-from . import languages, modes, nano, sites, speech_model
+from . import command_key, languages, modes, nano, sites, speech_model
 from .cleanup import CleanupProfile
 from .config import MODE_TEXTS, save_dictionaries, save_modes
 from .modes import Chosen, Mode
@@ -216,15 +216,19 @@ class ServiceModes:
 
     # ---- shortcuts ---------------------------------------------------------------------------
 
-    def keys(self, transforms: dict[str, str], *, but: str = "") -> dict[str, str]:
-        """What has each shortcut besides the mode ``but``: ``transforms`` and the modes."""
+    def keys(self, transforms: dict[str, str], *, but: str = "", own: str = "") -> dict[str, str]:
+        """What has each shortcut besides the mode ``but``, or the setting ``own`` that is one:
+        ``transforms``, the modes, Command Mode and Read aloud."""
 
         taken = dict(transforms)
         for mode in self.all().values():
             if mode.key and mode.name.casefold() != but:
                 taken[mode.name if mode.name not in taken else f"{mode.name} (mode)"] = mode.key
         config = self._service.config
-        reads = config.behavior.read_key
+        if own != "command_key" and (key := config.behavior.command_key):
+            name = command_key.NAME
+            taken[name if name not in taken else f"{name} (Talkies)"] = key
+        reads = "" if own == "read_key" else config.behavior.read_key
         # One that had this key before keeps it: Read aloud then has none.
         if reads and reads not in {*config.transform_keys.values(), *taken.values()}:
             taken["Read aloud"] = reads

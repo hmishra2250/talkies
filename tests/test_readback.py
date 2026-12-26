@@ -335,13 +335,13 @@ await H.advance(0);
 const group = () => page().split("<h2>Read aloud</h2>")[1].split("<h2>")[0];
 const first = { voice: chosen("read_voice"), speed: chosen("read_speed"),
   aman: select("read_voice").includes(">Aman (Premium)<"),
-  off: group().includes('data-read="no-key"') };
+  off: group().includes('data-off') };
 change("read_speed", "1.5", true);
 change("read_voice", "a", false);
 await H.advance(0);
 await setValue("read_key", "");
 return { first, sent: H.sent("/api/options").map((r) => r.body),
-  after: group().includes("Choose a key…") && !group().includes('data-read="no-key"'),
+  after: group().includes("Choose a key…") && !group().includes('data-off'),
   voices: H.sent("/api/read/voices").length };
 """,
     )

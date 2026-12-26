@@ -123,6 +123,8 @@ const OPTIONS = {
   agent_key: ["Key to a waiting agent", "With Control and Command, goes to the coding agent waiting longest, then the next", [["", "None"], ..."abdefghijknopqrstuwxyz".split("").map((k) => [k, `⌃⌘${k.toUpperCase()}`])], "Your agent tells Talkies through a hook you add to it once: “Hear that it waits” in the guide to coding agents (docs/agent-loop.md). While none waits, the key is left to the app you’re in."],
   talk_button: ["Talk with a mouse button", "Held as the talk key is; both work", [["off", "None"], ["back", "Back button"], ["forward", "Forward button"]]],
   correct_key: ["Correct the last dictation", "Held with the talk key: say the right word, and only that is changed", [["shift", "Shift"], ["control", "Control"], ["alt", "Alt"], ["super", "Super"], ["off", "Off"]]],
+  // Drawn by commandKeyRow.
+  command_key: ["Command Mode key", "Select text in any app, press it, say what to do, press it again", "", "“Make this shorter”, “translate to Spanish”. The result replaces the selection; with nothing selected, it is typed at the cursor. The model chosen under Rewriting writes it."],
   read_key: ["Shortcut", "Reads the text you selected, or your last dictation. Press it again to stop", ""],
   read_voice: ["Voice", "One of this computer’s own; nothing is sent anywhere", ""],
   read_speed: ["Speed", "", [0.8, 1, 1.25, 1.5, 2].map((speed) => [speed, `${speed}×`])],

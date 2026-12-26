@@ -294,6 +294,9 @@ class BehaviorConfig:
     # Held with the hold key, what you say corrects the last dictation instead of adding to it:
     # "shift", "control", "alt" (Option), "super" (Command) or "off" (hotkeys.CORRECT_KEYS).
     correct_key: str = "shift"
+    # Command Mode: pressed with text selected, it listens for what to do with it; again does it
+    # (command_key.py). Empty for no key, as it comes.
+    command_key: str = ""
     # Reads the selected text aloud, or the last dictation; again, or Esc, stops it (readback.py).
     # Empty for no key. The voice is the system's own by its name there; empty for its default.
     read_key: str = "Control+Super+r"
@@ -469,6 +472,7 @@ TEXTS: dict[str, int] = {
     "shadow_model": 500,
     "note_key": 1,
     "pause_key": 1,
+    "command_key": 60,
     "read_key": 60,
     "read_voice": 200,
     "panel_key": 1,
@@ -791,6 +795,9 @@ talk_button = "off"
 # With this key held too, the hold key corrects the last dictation: say the right word, and only
 # that is changed. "shift", "control", "alt" (Option), "super" (Command) or "off".
 correct_key = "shift"
+# Command Mode: press this key with text selected, say what to do with it, and press it again
+# ("" for none), such as "Control+Super+e".
+command_key = ""
 # This key reads the selected text aloud, or the last dictation; again, or Esc, stops it ("" for
 # none). read_voice is a voice of this computer ("" for its default); read_speed 1 is a normal pace.
 read_key = "Control+Super+r"
