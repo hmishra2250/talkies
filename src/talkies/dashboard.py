@@ -47,6 +47,7 @@ from .calendars import masked
 from .config import option_values, switch_values
 from .llm import notes_providers
 from .looking import Looking, looking
+from .platform import in_words
 from .store import has_recording, meeting_title
 from .transforms import edit_provider_choices
 
@@ -1312,7 +1313,7 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
             self._send_error(exc)
         except Exception as exc:
             self._send_json(
-                {"ok": False, "error": str(exc)}, status=HTTPStatus.INTERNAL_SERVER_ERROR
+                {"ok": False, "error": in_words(exc)}, status=HTTPStatus.INTERNAL_SERVER_ERROR
             )
 
     def do_PATCH(self) -> None:
@@ -1329,7 +1330,7 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
             self._send_error(exc)
         except Exception as exc:
             self._send_json(
-                {"ok": False, "error": str(exc)}, status=HTTPStatus.INTERNAL_SERVER_ERROR
+                {"ok": False, "error": in_words(exc)}, status=HTTPStatus.INTERNAL_SERVER_ERROR
             )
 
     def do_POST(self) -> None:
@@ -1663,7 +1664,7 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
             self._send_error(exc)
         except Exception as exc:
             self._send_json(
-                {"ok": False, "error": str(exc)}, status=HTTPStatus.INTERNAL_SERVER_ERROR
+                {"ok": False, "error": in_words(exc)}, status=HTTPStatus.INTERNAL_SERVER_ERROR
             )
 
     def do_PUT(self) -> None:
@@ -1684,7 +1685,7 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
             self._send_error(exc)
         except Exception as exc:
             self._send_json(
-                {"ok": False, "error": str(exc)}, status=HTTPStatus.INTERNAL_SERVER_ERROR
+                {"ok": False, "error": in_words(exc)}, status=HTTPStatus.INTERNAL_SERVER_ERROR
             )
 
     def log_message(self, _format: str, *_args: object) -> None:

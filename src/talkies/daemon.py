@@ -9552,7 +9552,7 @@ class TalkiesService:
                 else:
                     return self.stepback.step(1 if command == stepback.BACK else -1)
             except (ValueError, sqlite3.Error) as exc:
-                return {"ok": False, "error": str(exc)}
+                return {"ok": False, "error": in_words(exc)}
         if command == while_talking.DROP:
             # A click on a copy's chip. Outside the lock: refused as busy while the dictation
             # before is transcribed, what the user took out would be pasted all the same.
@@ -9574,7 +9574,7 @@ class TalkiesService:
                         return pauses.toggle(self, publish, notify)
                     return pauses.resume(self, publish, notify)
             except (ValueError, RuntimeError, OSError) as exc:
-                return {"ok": False, "error": str(exc)}
+                return {"ok": False, "error": in_words(exc)}
         if command == "download_model":
             # Outside the operation lock: it only starts the download's thread.
             if request.get("for") == "meaning":
@@ -9647,7 +9647,7 @@ class TalkiesService:
                     named = {key: {"name": name} for key, name in target.speakers.names.items()}
                     _refuse_a_merge(request, named)
                 except ValueError as exc:
-                    return {"ok": False, "error": str(exc)}
+                    return {"ok": False, "error": in_words(exc)}
             if not target.speakers.name(voice, str(request.get("name") or "")):
                 if target.speakers.sealed:
                     return {
@@ -9694,26 +9694,26 @@ class TalkiesService:
             try:
                 return self._handle_unlocked(command, request)
             except (ValueError, RuntimeError, OSError) as exc:
-                return {"ok": False, "error": str(exc)}
+                return {"ok": False, "error": in_words(exc)}
         # What a page shows as it opens, each list under a lock of its own: a page asks for
         # several at once, and may be opened while a dictation is being written.
         if command == "shared_words":
             try:
                 return self.shared_words.command(request)
             except (OSError, ValueError) as exc:
-                return {"ok": False, "error": str(exc)}
+                return {"ok": False, "error": in_words(exc)}
         if command == "recording_inbox":
             try:
                 return self.recording_inbox.command(request)
             except (OSError, ValueError) as exc:
-                return {"ok": False, "error": str(exc)}
+                return {"ok": False, "error": in_words(exc)}
         if command == "collection":
             from . import collections
 
             try:
                 return collections.command(self, request)
             except (OSError, ValueError, sqlite3.Error) as exc:
-                return {"ok": False, "error": str(exc)}
+                return {"ok": False, "error": in_words(exc)}
         if command == "learned":
             return self.learned()
         if command in {"project_names", "misspelled"} and request.get("do") is None:
@@ -9733,26 +9733,26 @@ class TalkiesService:
                     shown=str(request.get("shown") or ""),
                 )
             except Exception as exc:  # noqa: BLE001
-                return {"ok": False, "error": str(exc)}
+                return {"ok": False, "error": in_words(exc)}
         if command == "set_option" and self._only_keeps_here(
             str(request.get("key", "")), request.get("value")
         ):
             try:
                 return self.set_option(str(request["key"]), request.get("value"))
             except (ValueError, RuntimeError, OSError) as exc:
-                return {"ok": False, "error": str(exc)}
+                return {"ok": False, "error": in_words(exc)}
         if command in shapes.COMMANDS:
             # Outside the operation lock: a model may take a minute, and dictation goes on.
             try:
                 return self.shapes.handle(request)
             except (KeyError, TypeError, ValueError, RuntimeError, OSError) as exc:
-                return {"ok": False, "error": str(exc)}
+                return {"ok": False, "error": in_words(exc)}
         if command in readback.COMMANDS:
             # Outside the operation lock: Stop means now, whatever else is under way.
             try:
                 return self.reader.handle(request)
             except (KeyError, TypeError, ValueError, RuntimeError, OSError) as exc:
-                return {"ok": False, "error": str(exc)}
+                return {"ok": False, "error": in_words(exc)}
         if command in agents.COMMANDS:
             return self.agents.handle(command, request)
         if command in questions.COMMANDS:
