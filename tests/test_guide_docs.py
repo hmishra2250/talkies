@@ -176,10 +176,9 @@ def test_the_folders_to_copy_are_those_talkies_uses(monkeypatch: pytest.MonkeyPa
 
 
 def test_a_copied_history_has_its_words_and_nothing_twice(tmp_path: Path) -> None:
-    """What the guide says of moving: as it was at the same path. At another, the recordings are
-    left behind, and the reason it gives for that is still so."""
+    """What the guide says of moving: as it was at the same path, and at another too."""
 
-    recordings = tmp_path / "old" / "recordings"
+    recordings = tmp_path / "old" / "talkies" / "recordings"
     recordings.mkdir(parents=True)
     sound = recordings / "20261221-093000-000001-meeting.wav"
     with wave.open(str(sound), "wb") as file:
@@ -198,10 +197,10 @@ def test_a_copied_history_has_its_words_and_nothing_twice(tmp_path: Path) -> Non
     assert back.recover_orphaned_audio(recordings) == []
     assert Path(str(back.get(1)["audio_path"])).is_file()
 
-    (tmp_path / "new" / "recordings").mkdir(parents=True)
-    shutil.copy(tmp_path / "backup" / "history.sqlite3", tmp_path / "new")
-    new = TranscriptStore(tmp_path / "new" / "history.sqlite3")
-    assert new.recover_orphaned_audio(tmp_path / "new" / "recordings") == []
+    shutil.copytree(tmp_path / "backup", tmp_path / "new")
+    shutil.rmtree(tmp_path / "old")
+    new, data = TranscriptStore(tmp_path / "new" / "history.sqlite3"), tmp_path / "new" / "talkies"
+    assert new.find_moved(data) == 1
+    assert new.recover_orphaned_audio(data / "recordings") == []
     assert [row["text"] for row in new.recent()] == ["We ship on Friday."]
-    shutil.copy(sound, tmp_path / "new" / "recordings")
-    assert len(new.recover_orphaned_audio(tmp_path / "new" / "recordings")) == 1
+    assert new.get(1)["audio_path"] == str(data / "recordings" / sound.name)

@@ -1052,6 +1052,8 @@ class TalkiesService:
         self._separating: set[int] = set()  # meetings whose voices are being told apart now
         self._retrying: set[int] = set()  # recordings being transcribed again
         self._clock = retention.Clock(state_dir() / "last-seen.json")
+        # First: what is too old is deleted where it is now, and what is known isn't recovered.
+        self._at_start("Finding recordings that were moved", self._find_moved)
         self._at_start("Deleting old audio", self._prune_audio)
         self._at_start("Recovering recordings", self._recover_audio)
         self._last_audio_prune = time.monotonic()
@@ -1748,6 +1750,10 @@ class TalkiesService:
             step()
         except Exception:
             LOG.exception("%s failed as Talkies started", what)
+
+    def _find_moved(self) -> None:
+        if moved := self.store.find_moved(data_dir()):
+            LOG.info("Found the files of %d item(s) of a history moved here", moved)
 
     def _recover_audio(self) -> None:
         recovered = self.store.recover_orphaned_audio(data_dir() / "recordings")
@@ -3261,9 +3267,12 @@ class TalkiesService:
                 due = joining and calendars.join_link(event)
                 if due and self._offer_key("join", event) not in self._offered:
                     return "join", event
-            elif calendars.people(event) and event.start <= now < event.start + IN_PERSON_WINDOW:
-                if self._offer_key("record", event) not in self._offered:
-                    return "record", event
+            elif (
+                calendars.people(event)
+                and event.start <= now < event.start + IN_PERSON_WINDOW
+                and self._offer_key("record", event) not in self._offered
+            ):
+                return "record", event
         return None
 
     @staticmethod

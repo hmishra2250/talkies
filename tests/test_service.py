@@ -3869,6 +3869,35 @@ def test_transcribe_again_keeps_which_input_stopped(tmp_path: Path, monkeypatch)
     assert metadata["inputs_ended"] == ended
 
 
+def test_a_history_moved_here_keeps_its_recordings_and_what_is_too_old_goes(
+    tmp_path, monkeypatch
+) -> None:
+    """Found before anything old is deleted, or that recording's sound would stay here, and turn
+    up again as one that was never transcribed."""
+
+    first = service(tmp_path / "ana", monkeypatch)
+    folder, made = tmp_path / "ana/data/talkies/recordings", {}
+    folder.mkdir(parents=True, exist_ok=True)
+    for name, days in (("old", 60), ("new", 1)):
+        path = folder / f"{name}-dictation.wav"
+        _write_wav(path, 2)
+        made[name] = first.store.save(
+            mode="dictation",
+            text=f"The {name} one.",
+            audio_path=path,
+            note_path=None,
+            metadata={},
+            created_at=datetime.now().astimezone() - timedelta(days=days),
+        )
+    (tmp_path / "ana").rename(tmp_path / "ana.lima")
+    moved = service(tmp_path / "ana.lima", monkeypatch)
+    here = tmp_path / "ana.lima/data/talkies/recordings"
+    assert [path.name for path in here.glob("*.wav")] == ["new-dictation.wav"]
+    assert moved.store.get(made["new"])["audio_path"] == str(here / "new-dictation.wav")
+    assert moved.store.get(made["old"])["audio_path"] is None
+    assert [row["status"] for row in moved.store.recent()] == ["saved", "saved"]
+
+
 @pytest.mark.parametrize("mode", ["dictation", "meeting", "note"])
 def test_blank_result_preserves_long_recording_even_with_retention_off(
     tmp_path, monkeypatch, mode, caplog
