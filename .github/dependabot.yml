@@ -1,4 +1,7 @@
-# Proposes newer versions of the actions the workflows pin, together and once a month.
+# Proposes newer versions of the actions the workflows pin, once a month, and of the libraries in
+# uv.lock, each week. Each kind comes together, as one pull request that runs the tests.
+# A known hole is proposed at once and by itself where the repository's settings have Dependabot's
+# security updates turned on (Settings, Advanced Security).
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -7,4 +10,11 @@ updates:
       interval: monthly
     groups:
       actions:
+        patterns: ["*"]
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      libraries:
         patterns: ["*"]
