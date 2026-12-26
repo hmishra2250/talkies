@@ -817,7 +817,7 @@ def only_reads(args: argparse.Namespace) -> bool:
 
     command, action = args.command, getattr(args, "action", None)
     return (
-        command in {"status", "history", "captions", "draft"}
+        command in {"status", "history", "captions", "draft", "format"}
         or (command == "inbox" and (args.inbox_action != "scan" or not args.apply))
         or (command == "shared-words" and args.shared_action in {None, "status"})
         or (command == "folders" and action in {None, "list"})
@@ -1230,6 +1230,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="show the live panel (the live transcript and the meeting's chat), or hide it",
     )
     subparsers.add_parser("status", help="show daemon and recording state")
+    formatter = subparsers.add_parser(
+        "format", help="print final dictation text for piping to your own formatter"
+    )
+    formatter.add_argument("transcript_id", nargs="?", type=int, help="a saved dictation's id")
+    formatter.add_argument("--latest", action="store_true", help="the latest eligible dictation")
     history = subparsers.add_parser("history", help="show recent local transcripts")
     history.add_argument("--limit", type=int, default=10)
     history.add_argument("--search", metavar="TEXT", help="only those containing TEXT")
@@ -1755,6 +1760,18 @@ def main(argv: list[str] | None = None) -> int:
         from . import captions
 
         return captions.run(args, ask=ask_running, config=load_config())
+    if args.command == "format":
+        from . import formatters
+
+        if (args.transcript_id is None) == (not args.latest):
+            print("talkies: use format ID or format --latest", file=sys.stderr)
+            return 2
+        text = formatters.select(TranscriptStore(), args.transcript_id)
+        if text is None:
+            print("talkies: no eligible final dictation", file=sys.stderr)
+            return 1
+        print(text)
+        return 0
     if args.command == "history":
         return _history(args)
     if args.command == "folders":
