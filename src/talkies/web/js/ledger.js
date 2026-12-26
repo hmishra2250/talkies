@@ -90,6 +90,7 @@ function privacyRows(switches) {
 }
 
 const YOURS = ["sent", "handed", "read"];
+const SHARED_FILES = ["collection", "shared_words"]; // written in a folder of yours, for others to read
 const WHY = {
   write_up: "To write up notes",
   ask: "To answer a question about your meetings",
@@ -148,6 +149,8 @@ function tripWhy(trip) {
 function tripEnd(trip) {
   const yours = YOURS.includes(trip.kind);
   if (trip.state === "blocked") return "Stopped by Never send anything";
+  if (trip.state === "unsent" && SHARED_FILES.includes(trip.why)) return "Couldn’t be written, so nothing was shared";
+  if (trip.state === "failed" && SHARED_FILES.includes(trip.why)) return "It was written, but something went wrong right after";
   if (trip.state === "unsent") return yours ? "Couldn’t be reached, so nothing was sent" : "Couldn’t be reached";
   if (trip.state === "failed") return yours ? "It went, but the answer was an error or never came" : "Didn’t finish";
   if (trip.state === "going") return "Under way";

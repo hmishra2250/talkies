@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import errno
 import hashlib
 import json
 import os
@@ -213,18 +214,18 @@ class SharedWords:
         payload = {"format": FORMAT, "words": words, "snippets": dict(snippets)}
         _entries(payload)
         entries = [f"{k} {v}" for kind in ("words", "snippets") for k, v in payload[kind].items()]
-        with outbound.leave(self._trip(path, name, entries), left=False) as going:
+        revision = _digest(payload)
+        there = os.path.lexists(path)
+        if there:  # its own, when publishing was cut off before it was connected
             try:
-                revision = _write(path, payload, new=True)
-            except FileExistsError:
-                # Cut off before it was connected, it is the same file already.
-                revision = _digest(payload)
-                try:
-                    same = _read(path)[1] == revision
-                except (OSError, ValueError):
-                    same = False
-                if not same:
-                    raise
+                same = _read(path)[1] == revision
+            except (OSError, ValueError):
+                same = False
+            if not same:
+                raise FileExistsError(errno.EEXIST, "", str(path))
+        with outbound.leave(self._trip(path, name, entries), left=False) as going:
+            if not there:
+                _write(path, payload, new=True)
             going.left = True
         state = {
             "role": "publisher",
