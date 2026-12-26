@@ -78,6 +78,26 @@ def test_the_benchmark_is_not_written_over_a_file_unasked(home, monkeypatch, cap
     assert "is a folder" in capsys.readouterr().err
 
 
+# --- the command alone ----------------------------------------------------------------------------
+
+
+def test_talkies_alone_at_a_terminal_shows_its_help(monkeypatch, capsys) -> None:
+    at_a_terminal(monkeypatch)
+    monkeypatch.setattr(cli, "send_request", lambda *_a, **_k: pytest.fail("asked the service"))
+    assert cli.main([]) == 0
+    assert "usage: talkies" in capsys.readouterr().out
+
+
+def test_a_shortcut_that_runs_talkies_alone_goes_on_dictating(monkeypatch) -> None:
+    at_a_terminal(monkeypatch, False)
+    sent: list[dict] = []
+    monkeypatch.setattr(cli, "send_request", lambda ask, **_k: sent.append(ask) or {"ok": True})
+    assert cli.main([]) == 0
+    monkeypatch.setattr(cli.sys, "stdin", None)  # as a desktop may start it
+    assert cli.main([]) == 0
+    assert sent == [{"command": "toggle", "mode": "dictation"}] * 2
+
+
 # --- failures are said in a line ------------------------------------------------------------------
 
 

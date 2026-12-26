@@ -704,6 +704,12 @@ def _clock(seconds: float) -> str:
     )
 
 
+def _at_a_terminal() -> bool:
+    """Whether a person typed the command, rather than a shortcut or a program running it."""
+
+    return any(stream is not None and stream.isatty() for stream in (sys.stdin, sys.stdout))
+
+
 def _export_benchmark(output: Path) -> int:
     """talkies export-benchmark: corrected words beside their sound, in a file only the owner can
     read. A file that is there is replaced only after a yes."""
@@ -1718,6 +1724,10 @@ def _run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     stop = None if ending or pausing or only_reads(args) else _first_run(args.command)
     if stop is not None:
         return stop
+    if args.command is None and _at_a_terminal():
+        # Typed to see what it does. A shortcut that runs it so has no terminal, and dictates.
+        parser.print_help()
+        return 0
     if args.command == "reply":
         from .replies import command as reply_command
 
