@@ -2335,7 +2335,7 @@ class TalkiesService:
                 fill_holes=own_words.checked(_careful(engine), listed) if meeting else None,
                 speech=speech_finder(engine),
                 by_channel=mode == "meeting" and self._channels_apart(),
-                preview=transcribe_samples if mode == "meeting" else None,
+                preview=transcribe_samples if mode in {"meeting", "note"} else None,
                 poll_seconds=PREVIEW_POLL_SECONDS if mode == "meeting" else POLL_SECONDS,
             )
         live.start()
@@ -2648,6 +2648,38 @@ class TalkiesService:
         if not voices:
             return metadata
         return {**metadata, "segments": labelled, "voices": voices}
+
+    def draft_snapshot(self, started_at: str | None = None) -> dict[str, Any]:
+        """An explicitly viewed voice note's text, bound to the note first opened.
+
+        Only the display leases speculative work. It never pastes, changes saved words or
+        makes the hypotheses available through an assistant's stable transcript accessors.
+        """
+        active = self.active
+        if (
+            active is None
+            or active.mode != "note"
+            or (started_at and active.started_at.isoformat() != started_at)
+        ):
+            return {"ok": True, "active": False}
+        if active.live is None:
+            return {
+                "ok": False,
+                "error": "This voice note has no live transcription. "
+                "Enable live transcription and start a new voice note.",
+            }
+        final, partial = active.live.display_segments()
+        stable = self._clean_segments(final, active)
+        if self.active is not active:
+            return {"ok": True, "active": False}
+        return {
+            "ok": True,
+            "active": True,
+            "started_at": active.started_at.isoformat(),
+            "committed": " ".join(str(s.get("text") or "") for s in stable),
+            "provisional": " ".join(str(s.text) for s in partial),
+            "paused": bool(active.pauses.since),
+        }
 
     def live_transcript(
         self,
@@ -9473,6 +9505,8 @@ class TalkiesService:
         if command in update_flow.COMMANDS:
             # Outside the operation lock too: each only starts the updater's own thread.
             return self.updates.handle(request)
+        if command == "draft_snapshot":
+            return self.draft_snapshot(request.get("started_at"))
         if command == "live_transcript":
             # Read-only, and wanted most while a long meeting is busy being saved.
             since = request.get("since_seconds")
