@@ -1050,8 +1050,8 @@ your default.
   foreground browser's document address on a Mac to choose a mode. Review imported site rules.
 - **By model** — Custom modes can select the speech engine set for dictation or meetings.
   If the meeting engine is unavailable, the dictation engine takes over. Enter a local writing
-  model name to override the model for local rewrites. This keeps the existing provider and
-  server settings. See [workflows and limitations](workflows.md).
+  model name to override the model for local rewrites. The mode's card says when this computer has
+  no such model. This keeps the existing provider and server settings. See [workflows and limitations](workflows.md).
 - **By app:** on the **Modes** page, choose apps, or a kind of app: messages, email, or
   terminals, code editors and coding agents. An app has one mode, and its own comes before its
   kind's. No app has one to begin with: Everyday is used everywhere, terminals included, since what

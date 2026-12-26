@@ -301,6 +301,7 @@ from .writeup import (
     command_prompt,
     find_model,
     instructions,
+    is_cloud_model,
     is_loopback,
     keep_ticks,
 )
@@ -4755,6 +4756,18 @@ class TalkiesService:
 
         behavior = self.config.behavior
         return model_here(find_model, behavior.notes_model_url, behavior.notes_model)
+
+    def no_such_editor(self, model: str) -> str:
+        """Why ``model`` can't edit text on this computer, for a mode that asks for it by name;
+        "" when it can, or when no server runs that could say."""
+
+        find = functools.partial(find_model, listed=True)
+        url = self.config.behavior.notes_model_url
+        if is_cloud_model(model):
+            return f"{model} is an Ollama cloud model, which doesn’t run on this computer"
+        if model_here(find, url, model) or not model_here(find, url, ""):
+            return ""
+        return f"No model on this computer is called {model}"
 
     def _edit_text(
         self,

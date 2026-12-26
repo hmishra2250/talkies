@@ -274,13 +274,39 @@ class ServiceModes:
             "cues": list(mode.cues),
             "dictionaries": list(mode.dictionaries),
             "personal_dictionary": mode.personal_dictionary,
-            "trouble": modes.trouble(mode.name, config.modes.get(mode.name, {})),
+            "trouble": " ".join(
+                filter(
+                    None,
+                    (
+                        modes.trouble(mode.name, config.modes.get(mode.name, {})),
+                        self._not_here(mode),
+                    ),
+                )
+            ),
             # What the cleanup makes of the example, before any model has it.
             "after": self._service._cleaned(EXAMPLE, profile, app_name=None),
             "model": _model_part(profile),
             # The apps whose own rewrite in Settings (Rewrite by app) applies in this mode.
             "rewrites": sorted(profile.transforms, key=str.casefold),
         }
+
+    def _not_here(self, mode: Mode) -> str:
+        """What the mode asks for that this computer doesn't have, and what happens instead."""
+
+        service, said = self._service, []
+        if mode.speech_source == "meeting":
+            chosen = nano.meetings_model(service.config.transcription)
+            if not chosen:
+                said.append(
+                    "Meetings have no speech model of their own, so this mode uses dictation’s."
+                )
+            elif problem := service._meeting_problem(chosen):
+                said.append(f"{problem}, so this mode uses dictation’s speech model.")
+        # Asked only for a mode that names a model, and where editing stays on this computer.
+        asked = mode.local_model and not service._cloud_choice()[0]
+        if asked and (problem := service.no_such_editor(mode.local_model)):
+            said.append(f"{problem}, so nothing is rewritten in this mode.")
+        return " ".join(said)
 
     def _languages(self, name: str) -> tuple[list[dict[str, str]], str]:
         if not speech_model.takes_language(name):
