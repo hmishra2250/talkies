@@ -17,7 +17,7 @@ talkies collection create "$HOME/Client Updates/acme.html" \
   --ids 12 19 --title "Acme project updates" --revision REVISION_FROM_PREVIEW
 ```
 
-The folder must already exist. Creation refuses an existing destination, including a symbolic link. The page contains only the selected write-ups and their Share headings and facts. Audio, raw transcript, and personal notes are excluded. It is self-contained, escapes text as HTML, and includes no scripts, remote fonts, images, tracking, or clickable outbound links. Files start with owner-only permissions. Set folder and file sharing permissions yourself after reviewing the page.
+The folder must already exist. Creation refuses an existing destination, including a symbolic link. The page contains only the selected write-ups and their Share headings and facts. Audio, raw transcript, and personal notes are excluded. It is self-contained, escapes text as HTML, and includes no scripts, remote fonts, images, tracking, or clickable outbound links. Files start with owner-only permissions. Set folder and file sharing permissions yourself after reviewing the page. A refresh keeps them.
 
 ## Refresh explicitly
 

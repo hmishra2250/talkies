@@ -8,11 +8,11 @@ import json
 import os
 import stat
 import sys
-import tempfile
 import threading
 from pathlib import Path
 from typing import Any
 
+from . import published
 from .config import save_snippets, state_dir
 
 FORMAT = "talkies-shared-words-1"
@@ -70,21 +70,14 @@ def _write(path: Path, value: dict[str, Any], *, new: bool = False, expected: st
     if len(raw) > MAX_BYTES:
         raise ValueError("Shared words file is too large")
     if new:
-        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(descriptor, "wb") as target:
-            target.write(raw)
+        published.create(path, raw)
     else:
-        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as target:
-            part = Path(target.name)
-            try:
-                target.write(raw)
-                target.flush()
-                os.fsync(target.fileno())
-                if expected and _read(path)[1] != expected:
-                    raise ValueError("Shared file changed elsewhere; publishing paused")
-                os.replace(part, path)
-            finally:
-                part.unlink(missing_ok=True)
+
+        def check() -> None:
+            if expected and _read(path)[1] != expected:
+                raise ValueError("Shared file changed elsewhere; publishing paused")
+
+        published.replace(path, raw, check=check)
     return hashlib.sha256(raw).hexdigest()
 
 

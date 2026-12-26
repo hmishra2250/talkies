@@ -9,12 +9,11 @@ import json
 import os
 import sqlite3
 import stat
-import tempfile
 import threading
 from pathlib import Path
 from typing import Any
 
-from . import notefile, share
+from . import notefile, published, share
 from .config import state_dir
 from .store import is_private
 
@@ -42,23 +41,6 @@ def _read(path: Path) -> bytes:
     if len(value) > MAX_PAGE_BYTES:
         raise ValueError("Collection file is too large")
     return value
-
-
-def _write(path: Path, data: bytes, *, new: bool = False) -> None:
-    if new:
-        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(descriptor, "wb") as handle:
-            handle.write(data)
-    else:
-        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as handle:
-            temporary = Path(handle.name)
-            try:
-                handle.write(data)
-                handle.flush()
-                os.fsync(handle.fileno())
-                os.replace(temporary, path)
-            finally:
-                temporary.unlink(missing_ok=True)
 
 
 def _page(connection: Any, ids: Any, title: Any, me: str) -> tuple[bytes, list[dict[str, Any]]]:
@@ -158,11 +140,11 @@ def _command(service: Any, request: dict[str, Any]) -> dict[str, Any]:
         if request.get("revision") != revision:
             raise ValueError("Review the current preview and approve its exact revision")
         assert path is not None
-    _write(path, page, new=action == "create")
+    (published.create if action == "create" else published.replace)(path, page)
     manifest = {"ids": ids, "title": title, "revision": revision}
     destination = _receipt(path)
     destination.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    _write(destination, json.dumps(manifest).encode())
+    published.replace(destination, json.dumps(manifest).encode())
     return {"ok": True, "path": str(path), "revision": revision, "items": len(ids)}
 
 

@@ -173,7 +173,7 @@ def test_collection_cli_does_not_start_audio_daemon(monkeypatch, capsys):
 
 def test_output_io_does_not_lock_history(setup, monkeypatch):
     instance, save, path = setup
-    original = collections._write
+    original = collections.published.create
     saved = []
 
     def write(target, data, **options):
@@ -182,7 +182,7 @@ def test_output_io_does_not_lock_history(setup, monkeypatch):
             saved.append(save(summary="Another meeting"))
         return original(target, data, **options)
 
-    monkeypatch.setattr(collections, "_write", write)
+    monkeypatch.setattr(collections.published, "create", write)
     publish(instance, save(), path)
     assert saved and instance.store.get(saved[0])
     assert "Another meeting" not in path.read_text()
@@ -196,3 +196,16 @@ def test_relative_path_resolved_before_contacting_service(tmp_path, monkeypatch)
     seen = []
     assert collections.run(args, lambda request: seen.append(request) or {"ok": True}) == 0
     assert seen[0]["path"] == str(tmp_path.resolve() / "updates.html")
+
+
+def test_a_refresh_keeps_who_may_read_the_page(setup):
+    instance, save, path = setup
+    ident = save()
+    publish(instance, ident, path)
+    assert path.stat().st_mode & 0o777 == 0o600
+    path.chmod(0o644)
+    instance.store.update_metadata(ident, {"summary": "Updated approved note"})
+    preview = ask(instance, path=str(path))
+    assert ask(instance, "refresh", path=str(path), revision=preview["revision"])["ok"]
+    assert "Updated approved" in path.read_text()
+    assert path.stat().st_mode & 0o777 == 0o644

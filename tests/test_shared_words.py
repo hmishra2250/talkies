@@ -210,3 +210,14 @@ def test_publisher_rechecks_the_revision_just_before_replace(tmp_path, monkeypat
     t.shared_words.poll()
     assert t.shared_words.error
     assert json.loads(path.read_text())["words"] == {"another": "edit"}
+
+
+def test_an_update_keeps_who_may_read_the_file(tmp_path, monkeypatch):
+    t, path = publisher(tmp_path, monkeypatch)
+    assert path.stat().st_mode & 0o777 == 0o600
+    path.chmod(0o644)
+    t.config.replacements["plim see"] = "Plimsee"
+    t.shared_words.poll()
+    assert json.loads(path.read_text())["words"] == {"plim see": "Plimsee"}
+    assert path.stat().st_mode & 0o777 == 0o644
+    assert t.shared_words.path.stat().st_mode & 0o777 == 0o600  # Talkies' own stays its owner's

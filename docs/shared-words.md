@@ -16,7 +16,8 @@ words currently in Talkies. Add `--include-snippets` to include your current sni
 the file before giving anyone access to it, since its words and snippets are readable there.
 Recordings and settings, including saved connector credentials, calendar addresses and model
 instructions, stay out of this file. A word or snippet can itself contain sensitive text or a
-link, so check the exported contents before sharing them.
+link, so check the exported contents before sharing them. Only you can read the file at first. Open it
+to others yourself; later updates keep the permissions you gave it.
 
 While Talkies runs, a background check every 30 seconds publishes edits to the keys chosen at
 connection time. New personal entries stay on your computer. Removing a word locally leaves
