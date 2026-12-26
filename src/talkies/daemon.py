@@ -1225,6 +1225,7 @@ class TalkiesService:
         self.model_turns = model_turns.ModelTurns(self)  # a file's pieces, a retry's
         self.files = files.FileJobs(self, data_dir() / "added-files")
         self.takeout = TakeOut(self)  # everything out as a folder (Your things)
+        self.last_clip: Path | None = None  # what "Show in Finder" shows (clips.py)
         # Dictionary entries suggested by fixes made where a dictation was pasted (field_watch.py),
         # waiting for the user: {"heard", "written", "transcript_id", "app"}. Memory only.
         self.second = second_key.SecondKey(self)  # corrections of the last dictation

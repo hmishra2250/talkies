@@ -19,6 +19,7 @@ from . import (
     brief,
     calendars,
     clients,
+    clips,
     corrections,
     day,
     did,
@@ -483,6 +484,7 @@ for _page in (
     next_call,
     own_todos,
     clients,
+    clips,
 ):
     READS |= _page.READS
     WRITES |= _page.WRITES

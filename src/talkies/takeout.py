@@ -142,7 +142,7 @@ class TakeOut:
         with self._lock:
             if self._work is not None and self._work.state == "working":
                 raise TakeOutError("Talkies is taking everything out already")
-            into = _place(folder)
+            into = place(folder)
             plan = self._plan(private=private)
             if not sound:
                 plan.sound.clear()
@@ -246,7 +246,9 @@ def places() -> list[dict[str, Any]]:
     return out
 
 
-def _place(folder: str) -> Path:
+def place(folder: str) -> Path:
+    """The folder a page names to save in: there, and not one of Talkies' own."""
+
     path = Path(folder.strip()).expanduser()
     if not folder.strip() or not path.is_absolute():
         raise TakeOutError("Say where to save it: a whole path, such as ~/Documents")

@@ -132,6 +132,7 @@ function shareHtml() {
     : S.destinations.length
       ? `<button type="button" class="btn" data-share="send">${S.destinations.length === 1 ? `Send to ${esc(S.destinations[0].name)}…` : "Send to…"}</button>`
       : '<button type="button" class="link" data-share="set-up">Set up Slack, Notion or a webhook</button>';
+  const cut = canClip(knownItem(sharing.id)) ? '<button type="button" class="btn" data-share="clip">Cut a clip…</button>' : "";
   const { mail } = view;
   const says = [
     empty ? "" : `Press a line to leave it out. Press it twice, or ${mac() ? "↩" : "Enter"} on it, to reword it for this time only.`,
@@ -146,7 +147,7 @@ function shareHtml() {
   return `${top}<div class="sh-opts"><div class="acts" role="group" aria-label="What goes in">${chips}</div>${name}</div>
     <div class="sh-desk" data-part="desk">${sharePaper(view)}</div>
     <div class="sh-foot">${error ? `<p class="note err" role="alert">${esc(error)}</p>` : ""}${to}<p class="note">${says.map((one) => `<span>${esc(one)}</span>`).join(" ")}</p>
-    <div class="acts">${button("copy", "Copy", "copy", true)}${button("mail", "Email", "mail", false, mail.no)}${view.pdf ? button("pdf", "Save as PDF", "save") : ""}<span class="sh-more">${more}</span></div></div>`;
+    <div class="acts">${button("copy", "Copy", "copy", true)}${button("mail", "Email", "mail", false, mail.no)}${view.pdf ? button("pdf", "Save as PDF", "save") : ""}<span class="sh-more">${cut}${more}</span></div></div>`;
 }
 
 // Drawn whole, without taking the cursor, the place in the paper or a half-typed name away.
@@ -214,6 +215,12 @@ const SHARE_DOES = {
     closeShare();
     if (item) openSend(item, "", ["notes"], paper);
     region("mt-sheet")?.scrollTo?.({ top: 0 });
+  },
+  // Two minutes of it with their sound, for somebody who doesn't need the rest (clip.js).
+  clip: () => {
+    const item = knownItem(sharing.id);
+    closeShare();
+    return openClip(item);
   },
   "set-up": () => {
     closeShare();

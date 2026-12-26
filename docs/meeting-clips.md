@@ -3,16 +3,24 @@
 `talkies clip` makes a local folder containing the sound of a selected passage, its timed
 transcript and subtitles. Nothing is sent anywhere.
 
-Find the meeting's ID in `talkies history --help` and `talkies history`. The times are seconds
-from the start of its retained recording. For example, to keep 1 minute 30 seconds through
-2 minutes 15 seconds of meeting 42, run the following command.
+In the window, open the meeting, press **Share** and then **Cut a clip…**. Press the first line you
+want and then the last, or type the times. You can hear it before you save it. The folder is named
+after the meeting and the times, and a number is added when there is one by that name already. A
+private meeting asks for a tick first. The rest of this page is about the command, and the same
+rules hold in the window.
+
+The meeting's number stands under its title in the window, and in
+`talkies history --mode meeting`. The times are seconds from the start of its retained recording.
+For example, to keep 1 minute 30 seconds through 2 minutes 15 seconds of meeting 42, run the
+following command.
 
 ```sh
 talkies clip 42 ~/Desktop/client-decision --start 90 --end 135
 ```
 
-The destination must be a new folder whose parent exists. Talkies never replaces an existing
-folder or file. The folder contains three files, which only you can read until you allow others.
+The destination must be a new folder whose parent exists, on a disk with room for it. Talkies never
+replaces an existing folder or file. The folder contains three files, which only you can read until
+you allow others.
 
 - `clip.wav` has only the selected recording samples.
 - `transcript.md` identifies the original meeting and selected range. Its timestamps refer to

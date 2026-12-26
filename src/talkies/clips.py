@@ -17,6 +17,8 @@ from . import exports, fixed_lines, published
 from .live import format_segments
 from .store import TranscriptStore, is_private, meeting_title
 
+ROUNDING = 0.02  # seconds
+
 
 class ClipError(ValueError):
     """Why a selected excerpt cannot be exported."""
@@ -73,29 +75,17 @@ def export(
 
     if not (math.isfinite(start) and math.isfinite(end) and 0 <= start < end):
         raise ClipError("Choose finite times with 0 <= start < end")
-    row = store.get(item)
-    if not row or row.get("mode") != "meeting" or row.get("status") != "saved":
-        raise ClipError("Choose a saved meeting; discarded or failed recordings cannot be clipped")
-    try:
-        metadata = json.loads(str(row.get("metadata_json") or "{}"))
-        if not isinstance(metadata, dict):
-            raise ValueError
-    except ValueError as exc:
-        raise ClipError("This meeting's details cannot be read") from exc
+    row, metadata, path = _kept(store, item)
     if is_private(row) and not include_private:
         raise ClipError("This meeting is private. Use --include-private to export this local copy")
-    if fixed_lines.text_only(row.get("edited_at"), row.get("text"), metadata):
-        raise ClipError("This meeting's corrected text has no matching times")
-    path = Path(str(row.get("audio_path") or ""))
-    if not row.get("audio_path") or not path.is_file():
-        raise ClipError("This meeting has no retained audio")
     with wave.open(str(path), "rb") as recording:
         rate = recording.getframerate()
         first, last = math.ceil(start * rate), math.floor(end * rate)
         if last <= first or last > recording.getnframes():
             raise ClipError("The selected range must fit inside the retained audio")
         actual_start, actual_end = first / rate, last / rate
-        lines = _lines(metadata.get("segments"), actual_start, actual_end)
+        length = recording.getnframes() / rate
+        lines = _lines(metadata.get("segments"), actual_start, actual_end, length)
         if not lines:
             raise ClipError(
                 "No complete timed lines fit this range. Widen it to include a full line"
@@ -107,7 +97,7 @@ def export(
         relative = [
             {
                 **line,
-                "start": float(line["start"]) - actual_start,
+                "start": max(0.0, float(line["start"]) - actual_start),
                 "end": float(line["end"]) - actual_start,
             }
             for line in lines
@@ -125,6 +115,7 @@ def export(
         # Never replace an earlier folder, source file, or a symlink. Create it only once all
         # bounds and transcript checks have succeeded; failures remove only what we created.
         output = output.expanduser()
+        _room(output.parent, (last - first) * recording.getnchannels() * recording.getsampwidth())
         output.mkdir(mode=0o700)
         try:
             recording.setpos(first)
@@ -155,7 +146,41 @@ def _new(path: Path) -> BinaryIO:
     return os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb")
 
 
-def _lines(value: Any, start: float, end: float) -> list[dict[str, Any]]:
+def _kept(store: Any, item: int) -> tuple[dict[str, Any], dict[str, Any], Path]:
+    """The meeting, what is known of it and its sound; ClipError when it has none to cut."""
+
+    row = store.get(item)
+    if not row or row.get("mode") != "meeting" or row.get("status") != "saved":
+        raise ClipError("Choose a saved meeting; discarded or failed recordings cannot be clipped")
+    try:
+        metadata = json.loads(str(row.get("metadata_json") or "{}"))
+        if not isinstance(metadata, dict):
+            raise ValueError
+    except ValueError as exc:
+        raise ClipError("This meeting's details cannot be read") from exc
+    if fixed_lines.text_only(row.get("edited_at"), row.get("text"), metadata):
+        raise ClipError("This meeting's corrected text has no matching times")
+    path = Path(str(row.get("audio_path") or ""))
+    if not row.get("audio_path") or not path.is_file():
+        raise ClipError("This meeting has no retained audio")
+    return row, metadata, path
+
+
+def _room(into: Path, needed: int) -> None:
+    from .takeout import SPARE, size_label
+
+    free = shutil.disk_usage(into).free
+    if free < needed + SPARE:
+        raise ClipError(
+            f"There isn’t room for it there: it takes {size_label(needed)}, and "
+            f"{size_label(free)} is free. Choose another disk"
+        )
+
+
+def _lines(value: Any, start: float, end: float, length: float) -> list[dict[str, Any]]:
+    """The lines said wholly inside, but for the rounding of a time to a sample or a hundredth. The
+    last one can be timed to a moment after the sound ends (``length``): it ends with it."""
+
     selected = []
     if not isinstance(value, list):
         return selected
@@ -166,6 +191,102 @@ def _lines(value: Any, start: float, end: float) -> list[dict[str, Any]]:
             first, last = float(line["start"]), float(line["end"])
         except (KeyError, ValueError, TypeError):
             continue
-        if start <= first < last <= end and str(line.get("text") or "").strip():
+        last = min(last, length)
+        if (
+            start - ROUNDING <= first < last <= end + ROUNDING
+            and str(line.get("text") or "").strip()
+        ):
             selected.append({**line, "start": first, "end": last})
     return selected
+
+
+# ---- on a meeting's page (clip.js) ----
+
+
+def _look(service: Any, request: dict[str, Any]) -> dict[str, Any]:
+    """Where a clip can go and how long the sound is, or why there can be none."""
+
+    from . import takeout
+
+    row, _metadata, path = _kept(service.store, int(request.get("id") or 0))
+    try:
+        with wave.open(str(path), "rb") as recording:
+            seconds = recording.getnframes() / recording.getframerate()
+            size = recording.getnchannels() * recording.getsampwidth() * recording.getframerate()
+    except (wave.Error, EOFError) as exc:
+        raise ClipError(
+            "Only a WAV recording can be cut, and this meeting’s sound is another kind of file"
+        ) from exc
+    return {
+        "ok": True,
+        "seconds": seconds,
+        "bytes_a_second": size,
+        "private": is_private(row),
+        "places": takeout.places(),
+        "spare": takeout.SPARE,
+    }
+
+
+def _save(service: Any, request: dict[str, Any]) -> dict[str, Any]:
+    """Cut one, into a new folder named after the meeting and the times."""
+
+    from . import takeout
+
+    item = int(request.get("id") or 0)
+    start, end = (_seconds(request.get(key)) for key in ("start", "end"))
+    row, _metadata, _path = _kept(service.store, item)
+    if is_private(row) and request.get("private") is not True:
+        raise ClipError("This meeting is private. Tick that you want a copy of it outside Talkies")
+    into = takeout.place(str(request.get("folder") or ""))
+    times = " to ".join(_clock(seconds) for seconds in (start, end))
+    name = exports.safe_name(f"{exports.safe_name(meeting_title(row))[:80]}, {times}")
+    for number in range(1, 100):
+        folder = into / (name if number == 1 else f"{name} ({number})")
+        try:
+            private = request.get("private") is True
+            export(service.store, item, start, end, folder, include_private=private)
+        except FileExistsError:
+            continue  # an earlier one, or something else by that name: left as it is
+        except (wave.Error, EOFError) as exc:
+            raise ClipError("This meeting’s sound can’t be read") from exc
+        service.last_clip = folder
+        return {"ok": True, "folder": str(folder), "name": folder.name}
+    raise ClipError("There are too many clips by that name there. Choose another folder")
+
+
+def _show(service: Any, _request: dict[str, Any]) -> dict[str, Any]:
+    """The clip just saved, in Finder (Files). A page can't name a path of its own."""
+
+    from . import companion
+
+    folder = service.last_clip
+    if folder is None or not folder.exists():
+        raise ClipError("It isn’t there any more")
+    companion.show_file(folder)
+    return {"ok": True}
+
+
+def _seconds(value: Any) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ClipError("Choose where it starts and ends")
+    return float(value)
+
+
+def _clock(seconds: float) -> str:
+    """ "1.30", and "1.02.05" from an hour on: a colon can't be in a file's name everywhere."""
+
+    whole = int(seconds)
+    hours, minutes = whole // 3600, whole % 3600 // 60
+    return f"{hours}.{minutes:02d}.{whole % 60:02d}" if hours else f"{minutes}.{whole % 60:02d}"
+
+
+READS = {"/api/clip": "clip_look"}
+WRITES = {
+    "/api/clip": ("clip_save", ("id", "start", "end", "folder", "private")),
+    "/api/clip/show": ("clip_show", ()),
+}
+COMMANDS: dict[str, Callable[[Any, dict[str, Any]], dict[str, Any]]] = {
+    "clip_look": _look,
+    "clip_save": _save,
+    "clip_show": _show,
+}

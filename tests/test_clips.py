@@ -6,10 +6,11 @@ import json
 import struct
 import wave
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
-from talkies import cli, clips
+from talkies import cli, clips, companion, window_home
 from talkies.store import TranscriptStore
 
 
@@ -182,3 +183,77 @@ def test_a_folder_that_is_there_or_a_parent_that_is_not_is_said_in_words(meeting
         f"talkies: There is already something at {output}. Choose a new name",
         f"talkies: There is no folder at {output.parent / 'nowhere'}",
     ]
+
+
+# ---- from a meeting's page ----
+
+
+@pytest.fixture
+def window(meeting, tmp_path, monkeypatch):
+    """The service's part, with the folder to save in."""
+
+    store, item, _output = meeting
+    for name in ("CONFIG", "STATE", "DATA"):
+        monkeypatch.setenv(f"XDG_{name}_HOME", str(tmp_path / name.lower()))
+    into = tmp_path / "Downloads"
+    into.mkdir()
+    store.update_metadata(item, {"title": "Pilot review: Priya/Leo"})
+    service = SimpleNamespace(store=store, last_clip=None)
+
+    def ask(command, **more):
+        return window_home.run(service, {"command": command, "id": item, **more})
+
+    return ask, into, store, item
+
+
+def test_the_page_cuts_a_clip_into_a_folder_of_its_own(window, monkeypatch):
+    ask, into, _store, _item = window
+    shown = []
+    monkeypatch.setattr(companion, "show_file", shown.append)
+    assert "any more" in ask("clip_show")["error"]
+    about = ask("clip_look")
+    assert (about["seconds"], about["bytes_a_second"], about["private"]) == (10, 200, False)
+    first = ask("clip_save", start=3, end=5, folder=str(into))
+    again = ask("clip_save", start=3, end=5, folder=str(into))
+    assert first["name"] == "Pilot review Priya Leo, 0.03 to 0.05"
+    assert again["name"] == "Pilot review Priya Leo, 0.03 to 0.05 (2)"
+    for made in (first, again):
+        files = {path.name for path in Path(made["folder"]).iterdir()}
+        assert files == {"clip.wav", "transcript.md", "clip.srt"}
+    assert ask("clip_show")["ok"]
+    assert shown == [Path(again["folder"])]
+
+
+def test_the_page_copies_a_private_meeting_only_when_that_is_ticked(window):
+    ask, into, store, item = window
+    store.update_metadata(item, {"private": True})
+    assert ask("clip_look")["private"]
+    refused = ask("clip_save", start=3, end=5, folder=str(into))
+    assert not refused["ok"] and "private" in refused["error"]
+    assert list(into.iterdir()) == []
+    assert ask("clip_save", start=3, end=5, folder=str(into), private=True)["ok"]
+
+
+def test_no_clip_where_there_is_no_room_or_in_talkies_own_folder(window, monkeypatch, tmp_path):
+    ask, into, store, item = window
+    own = tmp_path / "data" / "talkies"
+    own.mkdir(parents=True)
+    assert "own folder" in ask("clip_save", start=3, end=5, folder=str(own))["error"]
+    assert "whole path" in ask("clip_save", start=3, end=5, folder="Downloads")["error"]
+    assert "starts and ends" in ask("clip_save", start="3", end=5, folder=str(into))["error"]
+    monkeypatch.setattr(clips.shutil, "disk_usage", lambda _path: SimpleNamespace(free=1_000_000))
+    assert "isn’t room" in ask("clip_save", start=3, end=5, folder=str(into))["error"]
+    with pytest.raises(clips.ClipError, match="room"):  # the command says so too
+        clips.export(store, item, 3, 5, into / "clip")
+    assert list(into.iterdir()) == []
+
+
+def test_a_line_timed_a_moment_past_the_sound_is_still_in_the_clip(meeting):
+    """Its end is rounded, or a model heard it to a little after the recording stopped."""
+
+    store, item, output = meeting
+    lines = [{"start": 6.004, "end": 10.3, "text": "Until Friday.", "speaker": "you"}]
+    store.update_metadata(item, {"segments": lines})
+    clips.export(store, item, 6.01, 10, output)
+    assert "Until Friday." in (output / "transcript.md").read_text()
+    assert "00:00:00,000 --> 00:00:03,990" in (output / "clip.srt").read_text()
