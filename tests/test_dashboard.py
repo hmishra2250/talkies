@@ -506,8 +506,8 @@ def test_meeting_page_endpoints_reach_the_service(tmp_path: Path) -> None:
         with pytest.raises(HTTPError):
             _send_json(f"{handle.url}api/meeting/stop", "POST", {})
         assert len([r for r in service.requests if r["command"] == "stop"]) == 1
-        # Ask about your meetings: the question, and whether only to find the meetings.
-        asked = {"question": "When do we launch?", "preview": True}
+        # Ask about your meetings: the question, in which folder, and whether only to find them.
+        asked = {"question": "When do we launch?", "preview": True, "folder": 3}
         assert _send_json(f"{handle.url}api/meetings/ask", "POST", asked)["ok"] is True
         assert service.requests[-1] == {"command": "ask_meetings", **asked}
     finally:

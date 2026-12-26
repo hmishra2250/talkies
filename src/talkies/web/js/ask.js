@@ -5,10 +5,21 @@
    transcript, shown with who said it and when, and opens the meeting there, playing from that
    moment if its recording was kept. Private meetings are never searched. */
 
+// With a folder chosen on the page, only what is in it is searched and sent (clients.js).
+const askIn = () => (folderShown() ? { folder: S.mtgIn.id } : {});
+const askTitle = () => (folderShown() ? `Ask your meetings in ${folderShown().name}` : "Ask about your meetings");
+
+let askTurn = 0; // a question whose folder isn't the one chosen any more has no answer here
+
+function askAnew() {
+  askTurn += 1;
+  S.askMtg = { ...S.askMtg, phase: "", result: null, error: "" };
+}
+
 function askMeetingsPanel() {
   // Hidden until there is a past meeting to ask about (updateMeetings).
-  return `<div data-region="ask-panel" hidden><div data-region="ask-need" hidden></div><div data-region="ask-have"><div class="sh"><h2>Ask about your meetings</h2></div><div class="grp pad">
-    <form class="askq" data-form="ask-meetings"><input class="field" name="question" data-input="ask-meetings" maxlength="500" placeholder="What did we decide about the launch date?" aria-label="Ask about your meetings" autocomplete="off" spellcheck="true"><span data-region="ask-go"></span></form>
+  return `<div data-region="ask-panel" hidden><div data-region="ask-need" hidden></div><div data-region="ask-have"><div class="sh"><h2 data-region="ask-title">${esc(askTitle())}</h2></div><div class="grp pad">
+    <form class="askq" data-form="ask-meetings"><input class="field" name="question" data-input="ask-meetings" maxlength="500" placeholder="What did we decide about the launch date?" aria-label="${esc(askTitle())}" autocomplete="off" spellcheck="true"><span data-region="ask-go"></span></form>
     <div data-region="ask-answer" aria-live="polite"></div><div data-region="ask-reach"></div></div></div></div>`;
 }
 
@@ -17,10 +28,11 @@ function askMeetingsPanel() {
 function askWho() {
   const model = S.notesModel;
   if (!model) return "";
+  const never = `${folderShown() ? `Only meetings in ${folderShown().name} are searched. ` : ""}Private meetings are never searched.`;
   if (model.cloud) {
-    return `Answered by ${model.model}. Excerpts from the matching meetings, with their titles and dates, are sent to ${model.destination} (${model.model}) when you ask. Private meetings are never searched.`;
+    return `Answered by ${model.model}. Excerpts from the matching meetings, with their titles and dates, are sent to ${model.destination} (${model.model}) when you ask. ${never}`;
   }
-  return `Answered by ${model.model} on ${where()}. Private meetings are never searched.`;
+  return `Answered by ${model.model} on ${where()}. ${never}`;
 }
 
 // Which meetings finding by meaning hasn't read, and so finds by their words alone (meaning.py).
@@ -126,7 +138,7 @@ function askDone(result, name) {
   if (invented) warn.push(invented === 1 ? "One of its references was to a line it was not given, and is left out." : `${invented} of its references were to lines it was not given, and are left out.`);
   const from = result.todos
     ? `These are the to-dos that your write-ups say are yours. No model was asked, and nothing was sent. Select a time to open the meeting there. <button type="button" class="link" data-page-link="todos">All to-dos</button>`
-    : `Answered by ${esc(name)} from ${count} ${plural(count, "meeting")}. Select a time to open the meeting there.`;
+    : `Answered by ${esc(name)} from ${count} ${plural(count, "meeting")}${result.folder ? ` in ${esc(result.folder)}` : ""}. Select a time to open the meeting there.`;
   return `<div class="summary answer">${askAnswer(result)}</div>${warn.length ? `<p class="note warn">${warn.join(" ")}</p>` : ""}${loose}<p class="note">${from}</p>${cited.length ? askSources(cited, result.citations || []) : askSources(byRank(result.sources))}${cited.length && others.length ? `<details class="more-srcs"><summary>${others.length} more ${plural(others.length, "meeting")} read, not cited</summary>${askSources(byRank(others)).replace('class="srcs"', 'class="srcs in"')}</details>` : ""}`;
 }
 
@@ -158,6 +170,9 @@ function updateAskMeetings() {
     have.hidden = askNeeds();
     draw(need, askNeeds() ? `<div class="grp need-grp">${needModel()}</div>` : "");
   }
+  const title = region("ask-title");
+  if (title) setHtml(title, esc(askTitle()));
+  nodes.page.querySelector('[data-input="ask-meetings"]')?.setAttribute("aria-label", askTitle());
   const out = region("ask-answer");
   const { phase, result, error } = S.askMtg;
   askReady();
@@ -196,7 +211,7 @@ async function askTodos() {
   const question = S.askMtg.question.trim();
   if (!/\b(I|my)\b/i.test(question)) return false;
   try {
-    return Boolean((await sendJson("/api/meetings/ask", "POST", { question, preview: true })).todos);
+    return Boolean((await sendJson("/api/meetings/ask", "POST", { question, ...askIn(), preview: true })).todos);
   } catch {
     return false; /* the page's own button says why */
   }
@@ -205,20 +220,25 @@ async function askTodos() {
 async function askMeetings() {
   const question = S.askMtg.question.trim();
   if (!question || S.askMtg.phase === "searching" || S.askMtg.phase === "asking") return;
+  const asked = { question, ...askIn() };
+  askTurn += 1;
+  const turn = askTurn;
   const set = (state) => {
+    if (turn !== askTurn) return;
     S.askMtg = { ...S.askMtg, ...state };
     if (S.page === "meetings") updateAskMeetings();
   };
   set({ phase: "searching", result: null, error: "" });
   try {
     // First which meetings, and who they go to, shown while the model answers.
-    const found = await sendJson("/api/meetings/ask", "POST", { question, preview: true });
+    const found = await sendJson("/api/meetings/ask", "POST", { ...asked, preview: true });
+    if (turn !== askTurn) return; // nothing is sent for a folder that was left
     if (found.no_match || found.missing || found.todos) {
       set({ phase: "done", result: found });
       return;
     }
     set({ phase: "asking", result: found });
-    set({ phase: "done", result: await sendJson("/api/meetings/ask", "POST", { question }) });
+    set({ phase: "done", result: await sendJson("/api/meetings/ask", "POST", asked) });
   } catch (error) {
     set({ phase: "error", error: error.message });
   }

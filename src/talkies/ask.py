@@ -372,10 +372,11 @@ def evidence(ref: str, line: Line, meeting_ref: str, meeting_id: int) -> dict[st
     }
 
 
-def no_match_message(query: Query) -> str:
+def no_match_message(query: Query, within: str = "") -> str:
     shown = query.written[:4]
     listed = shown[0] if len(shown) == 1 else ", ".join(shown[:-1]) + " or " + shown[-1]
-    return f"No past meeting mentions {listed}. Try words someone would have said in it."
+    where = f"meeting in {within}" if within else "past meeting"
+    return f"No {where} mentions {listed}. Try words someone would have said in it."
 
 
 def consent(provider: Any) -> str:
@@ -405,12 +406,13 @@ def ask_meetings(
     timeout: float,
     gate: Callable[[list[int], str], Any],
     meaning: Callable[[str], Finder | None] | None = None,
+    within: str = "",
 ) -> dict[str, Any]:
     """Answer ``question`` from past meetings, or with ``preview`` stop before the model: the
     lines found, and who would be sent them. Without a ``provider`` a preview still has the
     lines (finding them needs no model) and says what is ``missing``; an answer is refused.
     ``gate(meeting ids, refusal)`` makes the check a cloud provider passes as it is handed the
-    prompt."""
+    prompt. ``within``: the folder that ``store`` has only the meetings of, by name."""
 
     question = " ".join(str(question or "").split())
     if not question:
@@ -437,7 +439,7 @@ def ask_meetings(
             "answer": None,
             "no_match": True,
             "sources": [],
-            "message": no_match_message(found.query),
+            "message": no_match_message(found.query, within),
         }
     # As much as fits the model's window whole, with room for its answer.
     request = fit(question, found, provider.window_chars if provider else SHOWN_WINDOW)

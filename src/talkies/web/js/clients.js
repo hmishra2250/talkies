@@ -13,7 +13,7 @@ const folderShown = () => meetingFolders().find((folder) => folder.id === S.mtgI
 
 // Its meetings, and what they come to. ``append``: the older ones, under those shown.
 async function loadMeetingsIn({ append = false } = {}) {
-  if (!folderShown()) S.mtgIn.id = 0; // deleted since, or its last meeting taken out: all of them
+  if (S.mtgIn.id && !folderShown()) chooseMeetingsIn(0); // deleted since, or its last meeting taken out: all of them
   const { id, older } = S.mtgIn;
   if (!id) return;
   const after = append ? older : null;
@@ -31,8 +31,14 @@ async function loadMeetingsIn({ append = false } = {}) {
   loadProofs([...page.todos, ...page.decisions].map((item) => item.meeting_id));
 }
 
-async function showMeetingsIn(id) {
+// The answer on the page was about the folder before, or about all of them.
+function chooseMeetingsIn(id) {
+  if (id !== S.mtgIn.id) askAnew();
   S.mtgIn = { id, items: null, older: null, page: null, all: false };
+}
+
+async function showMeetingsIn(id) {
+  chooseMeetingsIn(id);
   updateMeetings();
   await loadMeetingsIn().catch((error) => showToast(error.message, "error"));
   if (S.page === "meetings") updateMeetings();
@@ -106,7 +112,7 @@ nodes.page.addEventListener("keydown", (event) => {
 
 async function goFolder(folder) {
   if (folder.meetings) {
-    S.mtgIn = { id: folder.id, items: null, older: null, page: null, all: false };
+    chooseMeetingsIn(folder.id);
     if (S.page === "meetings") await showMeetingsIn(folder.id);
     else go("meetings"); // which loads it
     return;
