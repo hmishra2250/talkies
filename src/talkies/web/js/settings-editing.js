@@ -185,9 +185,11 @@ async function saveShadowProvider(value) {
 
 async function setCleanupLevel(value) {
   const was = optionNow("cleanup_level");
+  // A level turns its own switches: what Custom had is known only here.
+  const also = was === "custom" ? Object.fromEntries((S.settings.cleanup_switches || []).map((key) => [key, optionNow(key)])) : {};
   try {
     await saveOption("cleanup_level", value);
-    didOption("cleanup_level", was, value);
+    didOption("cleanup_level", was, value, { also });
   } catch (error) {
     showToast(error.message, "error");
   }

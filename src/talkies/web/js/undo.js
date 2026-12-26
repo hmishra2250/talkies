@@ -302,16 +302,18 @@ const settingName = (key) => SWITCHES.find((spec) => spec[0] === key)?.[1] || OP
 // Whether words leave this computer, and what an assistant gets or may change.
 const OUTWARD = new Set(["never_send", "mcp_allow_changes", "mcp_ask_by_voice"]);
 
-function didOption(key, was, value, options) {
+// ``also``: the settings that one changed with it, { key: what each was }, put back after it.
+function didOption(key, was, value, { also = {}, ...options } = {}) {
   if (OUTWARD.has(key)) cannot(SENDING);
   if (OUTWARD.has(key) || was === undefined || was === value) return false;
-  const put = (to) => async () => {
+  const put = (to, others = {}) => async () => {
     await saveOption(key, to);
+    for (const [other, had] of Object.entries(others)) if (had !== undefined && optionNow(other) !== had) await saveOption(other, had);
     if (key === "default_mode") await loadModes();
   };
   const name = settingName(key);
   const now = (to) => (typeof to === "boolean" && name ? `“${name}” is ${to ? "on" : "off"}` : name ? `“${name}” is changed` : "Saved");
-  did({ said: now(value), undone: typeof was === "boolean" && name ? now(was) : name ? `“${name}” is as it was` : "As it was", back: put(was), again: put(value) }, options);
+  did({ said: now(value), undone: typeof was === "boolean" && name ? now(was) : name ? `“${name}” is as it was` : "As it was", back: put(was, also), again: put(value) }, options);
   return true;
 }
 
