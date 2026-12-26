@@ -106,6 +106,42 @@ return seen;
     ]
 
 
+def test_what_is_kept_back_or_thrown_away_names_the_pages_that_still_show_it(
+    tmp_path: Path,
+) -> None:
+    result = run_page(
+        tmp_path,
+        HISTORY
+        + """
+const pages = { said: "~/Clients/<acme>.html still shows it.", do: "Delete the file." };
+const row = change(3, { pages });
+H.routes["/api/transcripts/3/status"] = () => ({ ok: true, item: row });
+H.routes["/api/transcripts/3/delete"] = () => ({ ok: true, message: "Deleted", pages });
+H.routes["/api/meeting/private"] = ({ body }) => ({ ok: true, ...(body.private ? { pages } : {}) });
+const seen = [];
+await setPrivate({ dataset: { id: "3", on: "" } });
+seen.push(nodes.toast.textContent, await undo());
+await setStatus(knownItem(3), "cancelled");
+seen.push(nodes.toast.textContent);
+S.wiping = { ids: [3] };
+await wipe();
+seen.push(nodes.toast.textContent);
+return { seen, page: [sendShown(row), meetingSaid(row)], none: pagesShown(item(4)) };
+""",
+    )
+    still = "~/Clients/<acme>.html still shows it."
+    assert result["seen"] == [
+        f"Private: kept away from AI assistants. {still}",
+        "Can be shared with assistants again",
+        f"Discarded. It’s kept under Discarded until you delete it. {still}",
+        f"Deleted 1 permanently. {still}",
+    ]
+    for page in result["page"]:
+        assert "~/Clients/&lt;acme&gt;.html still shows it. Delete the file." in page
+        assert 'data-id="more-collection"' in page
+    assert result["none"] == ""
+
+
 def test_the_keys_are_a_fields_own_while_it_has_the_cursor(tmp_path: Path) -> None:
     result = run_page(
         tmp_path,

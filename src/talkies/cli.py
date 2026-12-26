@@ -2147,6 +2147,8 @@ def _run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
             if response.get("private")
             else f"{which} can be shared with AI assistants again."
         )
+        if pages := response.get("pages"):
+            print(" ".join(part for part in (pages["said"], pages["do"]) if part))
         return 0
     if args.command == "write-up" and response.get("ok") and response.get("writing"):
         model = response["model"]

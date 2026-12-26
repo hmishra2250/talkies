@@ -84,8 +84,9 @@ async function setPrivate(target) {
   // started since. Notes still being typed are saved first, as the page redraws below.
   else if (S.live?.started_at) body.started_at = S.live.started_at;
   await saveMeetingNotes();
+  let pages;
   try {
-    await sendJson("/api/meeting/private", "POST", body);
+    ({ pages } = await sendJson("/api/meeting/private", "POST", body));
   } catch (error) {
     showToast(error.message, "error");
     return;
@@ -96,7 +97,7 @@ async function setPrivate(target) {
     await sawPrivate(body.transcript_id);
   };
   await sawPrivate(body.transcript_id);
-  did({ item: body.transcript_id, said: said(body.private), undone: said(!body.private), back: put(!body.private), again: put(body.private) });
+  did({ item: body.transcript_id, said: `${said(body.private)}${pages ? "." : ""}${pagesSaid(pages)}`, undone: said(!body.private), back: put(!body.private), again: put(body.private) });
 }
 
 async function sawPrivate(id) {

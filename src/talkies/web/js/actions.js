@@ -151,9 +151,9 @@ async function saveEdit(item) {
 async function setStatus(item, status) {
   const was = item.status; // one that failed goes back to being tried again
   await withBusy(item, async () => {
-    await putStatus(item.id, status);
+    const { pages } = await changeStatus(item.id, status);
     const [said, undone] = status === "cancelled" ? [S.page === "history" ? "Discarded. It’s kept under Discarded until you delete it." : "Discarded. It no longer counts in your stats or in Ask.", "Restored"] : ["Restored", "Discarded again"];
-    did({ item: item.id, said, undone, back: () => putStatus(item.id, was), again: () => putStatus(item.id, status) });
+    did({ item: item.id, said: `${said}${pagesSaid(pages)}`, undone, back: () => putStatus(item.id, was), again: () => putStatus(item.id, status) });
     if (status === "cancelled" && S.page === "notes") passOver(item.id);
     // A call thrown away is out of sight: back to the list, which it has left.
     if (status === "cancelled" && S.page === "meeting" && S.meeting?.id === item.id) leaveMeeting();

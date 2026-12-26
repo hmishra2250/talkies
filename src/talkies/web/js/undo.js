@@ -101,11 +101,16 @@ async function showStep(step) {
 /* ---------- the changes, as they are taken back ---------- */
 
 async function putStatus(id, status) {
+  await changeStatus(id, status); // and nothing back: what a step answers is its problem
+}
+
+async function changeStatus(id, status) {
   const { item } = await sendJson(`/api/transcripts/${id}/status`, "POST", { status });
   replaceEverywhere(item);
   await settleList(item);
   S.insights.clear();
   loadStats(); // not waited for: the way back is there at once
+  return item;
 }
 
 function replaceEverywhere(item) {

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import errno
 import hashlib
 import html
@@ -16,12 +17,14 @@ from typing import Any
 
 from . import ledger, notefile, outbound, published, share
 from .config import state_dir
+from .platform import tilde
 from .store import is_private
 
 _LOCK = threading.Lock()
 
 MAX_ITEMS = 50
 MAX_PAGE_BYTES = 2_000_000
+LOOK_SECONDS = 1.0  # for the pages' own folders, which may be on a drive that doesn't answer
 STYLE = """body{max-width:820px;margin:40px auto;padding:0 24px;color:#193731;
 background:#faf9f5;font:17px/1.6 system-ui,sans-serif}h1{line-height:1.15}
 article{border-top:1px solid #b3c5bc;margin-top:32px;padding-top:24px}
@@ -31,6 +34,14 @@ color:#4b645b;border-top:1px solid #b3c5bc;margin-top:32px;padding-top:16px}"""
 
 def _receipt(path: Path) -> Path:
     return state_dir() / "collections" / (hashlib.sha256(str(path).encode()).hexdigest() + ".json")
+
+
+class _LeftOut(ValueError):
+    """An item that may not be on a page, and why."""
+
+    def __init__(self, item: int, why: str) -> None:
+        super().__init__(f"Item {item} {why}, so it can’t be shared")
+        self.item, self.why = item, why
 
 
 def _read(path: Path) -> bytes:
@@ -43,6 +54,79 @@ def _read(path: Path) -> bytes:
     if len(value) > MAX_PAGE_BYTES:
         raise ValueError("Collection file is too large")
     return value
+
+
+def _known(receipt: Path) -> dict[str, Any]:
+    """What a receipt says of its page: "ids", "title" and the "revision" written; the "path"
+    (not in one from before it was kept); and while the page is written again, or cut off in
+    that, the revision being "writing" and the ids it goes "to"."""
+
+    kept = json.loads(_read(receipt))
+    needed = {"ids", "title", "revision"}
+    if not isinstance(kept, dict) or not needed <= set(kept) <= needed | {"writing", "to", "path"}:
+        raise ValueError("Collection receipt cannot be read")
+    return kept
+
+
+def _settled(kept: dict[str, Any], page: bytes) -> dict[str, Any] | None:
+    """The receipt as the page is now, None for one that was changed elsewhere."""
+
+    digest = hashlib.sha256(page).hexdigest()
+    if digest == kept.get("writing"):
+        kept = {**kept, "ids": kept.get("to", kept["ids"]), "revision": digest}
+    if digest != kept["revision"]:
+        return None
+    return {key: value for key, value in kept.items() if key not in {"writing", "to"}}
+
+
+def showing(transcript_id: int) -> dict[str, str]:
+    """Which published pages show this item: "said" in words, and what to "do" about them. Empty
+    if none does. Nothing is written: a page is its owner's to withdraw."""
+
+    on: list[dict[str, Any]] = []
+    for receipt in sorted((state_dir() / "collections").glob("*.json")):
+        with contextlib.suppress(OSError, ValueError):
+            kept = _known(receipt)
+            if transcript_id in {*kept["ids"], *kept.get("to", [])}:
+                on.append(kept)
+    if not on:
+        return {}
+    # As each page is: True or False for whether it is on it, else what became of the file.
+    found: dict[int, bool | str] = {}
+
+    def look() -> None:
+        for at, kept in enumerate(on):
+            if "path" not in kept:
+                continue
+            try:
+                now = _settled(kept, _read(Path(kept["path"])))
+                found[at] = "changed" if now is None else transcript_id in now["ids"]
+            except FileNotFoundError:
+                found[at] = "gone"
+            except (OSError, ValueError):
+                found[at] = "changed"
+
+    looking = threading.Thread(target=look, name="talkies-pages", daemon=True)
+    looking.start()
+    looking.join(LOOK_SECONDS)
+    said, there = [], False
+    for at, kept in enumerate(on):
+        state = found.get(at, "")
+        if state is False:
+            continue
+        name = tilde(kept["path"]) if "path" in kept else f"The page called “{kept['title']}”"
+        there = there or state != "gone"
+        said.append(
+            {
+                True: f"{name} still shows it.",
+                "gone": f"{name} isn’t there any more, but a copy may still show it.",
+                "changed": f"{name} was changed since, and may still show it.",
+            }.get(state, f"{name} may still show it.")
+        )
+    if not said:
+        return {}
+    take_off = "Talkies can’t take it back: write the page again without it, or delete the file."
+    return {"said": " ".join(said), "do": take_off if there else ""}
 
 
 def _page(
@@ -61,12 +145,13 @@ def _page(
     for item in ids:
         found = connection.execute("SELECT * FROM transcripts WHERE id = ?", (item,)).fetchone()
         row = dict(found) if found else None
-        if (
-            not row
-            or row["mode"] not in {"meeting", "note"}
-            or row["status"] not in {"saved", "pasted"}
-        ):
-            raise ValueError(f"Item {item} is unavailable for sharing")
+        if row is None:
+            raise _LeftOut(item, "isn’t in History")
+        if row["mode"] not in {"meeting", "note"}:
+            raise _LeftOut(item, "is a dictation")
+        if row["status"] not in {"saved", "pasted"}:
+            why = "was discarded" if row["status"] == "cancelled" else "wasn’t transcribed"
+            raise _LeftOut(item, why)
         try:
             metadata = json.loads(row["metadata_json"])
         except (ValueError, TypeError) as exc:
@@ -74,7 +159,7 @@ def _page(
         if not isinstance(metadata, dict):
             raise ValueError(f"Item {item} cannot be read")
         if is_private(row):
-            raise ValueError(f"Item {item} is unavailable for sharing")
+            raise _LeftOut(item, "is private")
         if not isinstance(metadata.get("summary"), str) or not metadata["summary"].strip():
             raise ValueError(f"Item {item} needs a write-up before sharing")
         if notefile.summary_is_stale(row):
@@ -126,13 +211,7 @@ def _command(service: Any, request: dict[str, Any]) -> dict[str, Any]:
         if path.suffix.lower() != ".html" or not path.parent.is_dir():
             raise ValueError("Choose an HTML file in an existing folder")
         if _receipt(path).exists():
-            receipt = json.loads(_read(_receipt(path)))
-            if not isinstance(receipt, dict) or set(receipt) - {"writing"} != {
-                "ids",
-                "title",
-                "revision",
-            }:
-                raise ValueError("Collection receipt cannot be read")
+            receipt = _known(_receipt(path))
     there = path is not None and os.path.lexists(path)
     if action == "refresh":
         if receipt is None:
@@ -140,40 +219,50 @@ def _command(service: Any, request: dict[str, Any]) -> dict[str, Any]:
         if not there:
             raise ValueError("This page was removed. Make it again with talkies collection create")
         # Cut off between the page and its receipt, the page is the one that was being written.
-        if hashlib.sha256(_read(path)).hexdigest() not in {
-            receipt["revision"],
-            receipt.get("writing"),
-        }:
+        receipt = _settled(receipt, _read(path))
+        if receipt is None:
             raise ValueError("The published file changed elsewhere; it was left untouched")
+    elif action == "preview" and receipt and there and "writing" in receipt:
+        receipt = _settled(receipt, _read(path)) or receipt
     if action == "create":
         if path is None:
             raise ValueError("Choose a new collection file")
         if there and receipt:
-            raise ValueError("This file is a collection already. Refresh it, or choose a new file")
+            raise ValueError(
+                "This file is a collection already. Refresh it, with --ids for other meetings, or "
+                "choose a new file"
+            )
         if there:
             raise FileExistsError(errno.EEXIST, "", str(path))
         receipt = None  # of a page that was removed: this one says what is on it
-    ids = receipt["ids"] if receipt else request.get("ids")
+    # The same meetings again, unless others are named: how one is added or left out.
+    again = receipt is not None and request.get("ids") is None
+    ids = receipt["ids"] if again else request.get("ids")
     title = receipt["title"] if receipt else request.get("title", "Meeting updates")
     # Snapshot immediately before publication. DELETE journaling means a reader can block
     # History writers, so never keep the connection's transaction across shared-folder I/O.
     with service.store._connect() as connection:
         connection.execute("BEGIN")
-        page, preview, meetings = _page(connection, ids, title, service.config.behavior.your_name)
+        try:
+            page, preview, meetings = _page(
+                connection, ids, title, service.config.behavior.your_name
+            )
+        except _LeftOut as exc:
+            raise (ValueError(_without(exc, ids)) if again else exc) from None
         revision = hashlib.sha256(page).hexdigest()
         if action == "preview":
             return {"ok": True, "revision": revision, "items": preview}
         if request.get("revision") != revision:
             raise ValueError("Review the current preview and approve its exact revision")
         assert path is not None
-    manifest = {"ids": ids, "title": title, "revision": revision}
+    manifest = {"ids": ids, "title": title, "revision": revision, "path": str(path)}
     destination = _receipt(path)
     count = outbound.words(*(item["text"] for item in preview))
     trip = outbound.Trip(outbound.SENT, path.name, "collection", "write-ups", count, items=meetings)
     with outbound.leave(trip, left=False) as going:
         destination.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        before = receipt["revision"] if receipt else ""
-        _keep(destination, {**manifest, "revision": before, "writing": revision})
+        before = {**manifest, **(receipt or {"revision": ""}), "path": str(path)}
+        _keep(destination, {**before, "writing": revision, "to": ids})
         try:
             (published.create if action == "create" else published.replace)(path, page)
         except OSError:
@@ -183,6 +272,18 @@ def _command(service: Any, request: dict[str, Any]) -> dict[str, Any]:
         going.left = True
         _keep(destination, manifest)
     return {"ok": True, "path": str(path), "revision": revision, "items": len(ids)}
+
+
+def _without(problem: _LeftOut, ids: list[int]) -> str:
+    """Why a page can't be written again as it was, and how it can be."""
+
+    others = " ".join(str(one) for one in ids if one != problem.item)
+    why = problem.why if problem.why != "isn’t in History" else "was deleted"  # it was there
+    return f"Item {problem.item} {why}, so the page can’t be written again with it. " + (
+        f"To leave it out, preview and refresh the page with --ids {others}"
+        if others
+        else "Nothing else is on the page: delete the file"
+    )
 
 
 def _keep(destination: Path, manifest: dict[str, Any]) -> None:
@@ -196,15 +297,25 @@ def add_parser(subparsers: Any) -> None:
     actions = parser.add_subparsers(dest="collection_action", required=True)
     preview = actions.add_parser("preview", help="read what would be on the page")
     preview.add_argument("--path", type=Path, help="preview a previously published collection")
-    preview.add_argument("--ids", nargs="+", type=int, help="meeting IDs from talkies history")
+    preview.add_argument(
+        "--ids",
+        nargs="+",
+        type=int,
+        help="meeting IDs from talkies history (with --path: what is to be on it now)",
+    )
     preview.add_argument("--title", default="Meeting updates")
     create = actions.add_parser("create", help="write a new page")
     create.add_argument("path", type=Path, help="a new .html file")
     create.add_argument("--ids", nargs="+", type=int, required=True)
     create.add_argument("--title", default="Meeting updates")
     create.add_argument("--revision", required=True, help="the revision preview gave you")
-    refresh = actions.add_parser("refresh", help="write a page again, with the same meetings")
+    refresh = actions.add_parser(
+        "refresh", help="write a page again, with the same meetings or others"
+    )
     refresh.add_argument("path", type=Path)
+    refresh.add_argument(
+        "--ids", nargs="+", type=int, help="what is to be on it now, instead of the same meetings"
+    )
     refresh.add_argument("--revision", required=True, help="the revision preview gave you")
 
 

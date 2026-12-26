@@ -24,6 +24,7 @@ from urllib.parse import parse_qs, urlparse
 from . import (
     app_icons,
     cleanup,
+    collections,
     earlier_text,
     exports,
     files,
@@ -48,7 +49,7 @@ from .config import option_values, switch_values
 from .llm import notes_providers
 from .looking import Looking, looking
 from .platform import in_words
-from .store import has_recording, meeting_title
+from .store import has_recording, is_private, meeting_title
 from .transforms import edit_provider_choices
 
 LOG = logging.getLogger(__name__)
@@ -455,7 +456,10 @@ class _DashboardContext:
         row = self.store.get(transcript_id)
         if row is None:
             raise DashboardError(HTTPStatus.NOT_FOUND, "Transcript not found")
-        return _normalise_transcript(row)
+        # Kept from everybody, or thrown away: the published pages that show it all the same.
+        out = row.get("status") == "cancelled" or is_private(row)
+        pages = collections.showing(transcript_id) if out else {}
+        return {**_normalise_transcript(row), **({"pages": pages} if pages else {})}
 
     def word_times(self, transcript_id: int) -> list[str | None]:
         """When each word of one recording was said (word_times.py): asked for when it is opened

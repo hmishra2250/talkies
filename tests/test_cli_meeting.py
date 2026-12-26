@@ -89,6 +89,10 @@ def test_private_marks_the_recording_or_a_saved_meeting(monkeypatch, capsys) -> 
     )
     assert sent[-1] == {"command": "set_private", "private": False, "transcript_id": 12}
     assert out.out.startswith("Recording 12 can be shared")
+    pages = {"said": "~/acme.html still shows it.", "do": "Delete the file."}
+    answer = {"ok": True, "private": True, "pages": pages}
+    code, sent, out = run(monkeypatch, capsys, ["private", "on", "12"], answer)
+    assert out.out.splitlines()[1:] == ["~/acme.html still shows it. Delete the file."]
 
 
 SPEAKERS = {

@@ -37,6 +37,7 @@ from . import (
     callwatch,
     chunks,
     cleanup,
+    collections,
     context,
     crm,
     cues,
@@ -7246,7 +7247,13 @@ class TalkiesService:
             # A send already handed to a CLI is stopped before the change is acknowledged.
             for cancel in self._sending.pop(transcript_id, set()) if private else ():
                 cancel()
-        return {"ok": True, "private": private, "transcript_id": transcript_id}
+        pages = collections.showing(transcript_id) if private else {}
+        return {
+            "ok": True,
+            "private": private,
+            "transcript_id": transcript_id,
+            **({"pages": pages} if pages else {}),
+        }
 
     def _mark_chat_private(self, thread_id: object, private: bool) -> None:
         """Under the privacy lock: a meeting's chat follows it to private, and its turn handed
@@ -7299,6 +7306,8 @@ class TalkiesService:
         kept = self._drop_meeting_chat(deleted)
         LOG.info("Deleted #%s permanently", transcript_id)
         chat = f" {' and '.join(kept)} still has a copy of its chat." if kept else ""
+        pages = collections.showing(transcript_id)
+        chat += "".join(f" {part}" for part in pages.values() if part)
         if left:
             names = ", ".join(str(path) for path in left)
             return {
@@ -7306,6 +7315,7 @@ class TalkiesService:
                 "deleted": True,
                 "left": [str(path) for path in left],
                 **({"kept": kept} if kept else {}),
+                **({"pages": pages} if pages else {}),
                 "message": f"Deleted from History, but couldn’t remove {names}: delete it "
                 f"yourself.{chat}",
             }
@@ -7313,7 +7323,8 @@ class TalkiesService:
             "ok": True,
             "deleted": True,
             **({"kept": kept} if kept else {}),
-            "message": f"Deleted permanently.{chat}" if kept else "Deleted permanently",
+            **({"pages": pages} if pages else {}),
+            "message": f"Deleted permanently.{chat}" if chat else "Deleted permanently",
         }
 
     def _remove_imported(self, source: str, worked_on: bool = False) -> int:
@@ -9893,8 +9904,6 @@ class TalkiesService:
             except (OSError, ValueError) as exc:
                 return {"ok": False, "error": in_words(exc)}
         if command == "collection":
-            from . import collections
-
             try:
                 return collections.command(self, request)
             except (OSError, ValueError, sqlite3.Error) as exc:

@@ -149,14 +149,16 @@ async function wipe() {
   updateHistory();
   let gone = 0;
   let trouble = "";
+  const pages = new Set(); // published, which still show some of them
   for (const id of ids) {
     try {
       // Only what is discarded is deleted, by the service's own rule.
       if (S.hist.items.some((item) => item.id === id && !isGone(item))) await sendJson(`/api/transcripts/${id}/status`, "POST", { status: "cancelled" });
-      const { left, message } = await sendJson(`/api/transcripts/${id}/delete`, "POST", {});
+      const { left, message, pages: on } = await sendJson(`/api/transcripts/${id}/delete`, "POST", {});
       gone += 1;
       S.drafts.delete(id);
       if (left?.length) trouble = message;
+      if (on) pages.add(on.said);
     } catch (error) {
       trouble = error.message;
     }
@@ -170,7 +172,7 @@ async function wipe() {
   await loadHistory({ reset: true });
   updateHistory();
   focusRow();
-  showToast(trouble || `Deleted ${fmt(gone)} permanently`, trouble ? "error" : "ok");
+  showToast(trouble || [`Deleted ${fmt(gone)} permanently${pages.size ? "." : ""}`, ...pages].join(" "), trouble ? "error" : "ok");
 }
 
 const DISCARDS = {

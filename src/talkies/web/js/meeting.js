@@ -251,7 +251,7 @@ function meetingFacts(item) {
 function meetingSaid(item) {
   const discarded = item.status === "cancelled" ? `<p class="why">Discarded: it no longer counts in your stats, and Ask and AI assistants leave it out. Restore brings it back.</p>${deleteCard(item)}` : deleteCard(item);
   const send = S.send?.id === item.id ? sendPanel(item) : "";
-  return `${discarded}${fileNote(item)}${callParts(item)}${sendRecords(item)}${crmShown(item)}${send}`;
+  return `${discarded}${fileNote(item)}${callParts(item)}${pagesShown(item)}${sendRecords(item)}${crmShown(item)}${send}`;
 }
 
 /* ---------- Notes ---------- */
