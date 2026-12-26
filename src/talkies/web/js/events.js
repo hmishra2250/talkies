@@ -897,7 +897,15 @@ function onChange(event) {
     setValue(key, number === "true" ? Number(event.target.value) : event.target.value);
     return;
   }
+  if (event.target.dataset.input === "sound-app") {
+    pickSoundApp(event.target.value);
+    return;
+  }
   if (event.target.dataset.input === "option-text") {
+    if (event.target.dataset.key === "system_audio_app" && S.soundApps) {
+      typeSoundApp(event.target.value.trim());
+      return;
+    }
     setValue(event.target.dataset.key, event.target.value.trim());
     return;
   }

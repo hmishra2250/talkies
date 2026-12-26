@@ -1,6 +1,6 @@
 # Choosing what a meeting records
 
-On macOS 14.2 or newer, **Settings → Meetings → Call audio** can limit the call's sound to one application. Enter its exact bundle ID, for example `us.zoom.xos` for Zoom. Leave the field empty to record the Mac's full system output. The microphone is a separate track and is recorded in both cases.
+On macOS 14.2 or newer, **Settings → Meetings → Call audio** can limit the call's sound to one application. Pick the app from the list of those on your Mac, or choose **Another app, by its ID…** and enter its exact bundle ID, for example `us.zoom.xos` for Zoom. Browsers and FaceTime are not in the list, because their sound can come from a helper process with an ID of its own. Choose **All of the Mac's sound** to record the Mac's full system output. The microphone is a separate track and is recorded in both cases.
 
 One app's sound can be recorded only on a Mac: on Linux the setting is refused.
 

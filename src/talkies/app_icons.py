@@ -17,7 +17,9 @@ import time
 from pathlib import Path
 
 from .config import state_dir
+from .meetings import BROWSERS, CALL_APPS
 from .platform import IS_MACOS
+from .systap import app_bundle
 
 LOG = logging.getLogger(__name__)
 
@@ -33,6 +35,7 @@ _MAC_FOLDERS = (
     "/System/Applications/Utilities",
     "/System/Library/CoreServices",
 )
+_APP_FOLDERS = ("/Applications",)  # where apps are put that macOS doesn't come with
 # One at a time: the window asks for all of a page's icons at once, and looking is slow.
 _looking = threading.Lock()
 _missed: dict[str, float] = {}
@@ -91,11 +94,38 @@ def _mac_app(name: str) -> Path | None:
 
 
 def _mac_names(app: Path) -> set[str]:
+    info = _mac_info(app)
+    return {str(info.get(key) or "") for key in ("CFBundleName", "CFBundleDisplayName")}
+
+
+def _mac_info(app: Path) -> dict[str, object]:
     try:
         info = plistlib.loads((app / "Contents" / "Info.plist").read_bytes())
     except (OSError, ValueError, plistlib.InvalidFileException):
-        return set()
-    return {str(info.get(key) or "") for key in ("CFBundleName", "CFBundleDisplayName")}
+        return {}
+    return info if isinstance(info, dict) else {}
+
+
+def with_sound() -> list[dict[str, object]]:
+    """The installed apps a meeting's sound can be taken from alone, by name, with the ID that
+    systap.py asks Core Audio for. Not the browsers: their sound comes from a helper with an ID of
+    its own, so choosing one here could record nothing. FaceTime, whose calls sound in a system
+    process, is a part of macOS and isn't in these folders."""
+
+    if not IS_MACOS:
+        return []
+    found: dict[str, dict[str, object]] = {}
+    for folder in (*map(Path, _APP_FOLDERS), Path.home() / "Applications"):
+        for app in sorted((*folder.glob("*.app"), *folder.glob("*/*.app"))):
+            info = _mac_info(app)
+            try:
+                bundle = app_bundle(info.get("CFBundleIdentifier"))
+            except ValueError:
+                continue
+            if bundle and bundle not in BROWSERS:
+                name = app.name.removesuffix(".app")
+                found.setdefault(bundle, {"id": bundle, "name": name, "calls": bundle in CALL_APPS})
+    return sorted(found.values(), key=lambda one: str(one["name"]).casefold())
 
 
 def _mac_running(name: str) -> Path | None:

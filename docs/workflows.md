@@ -26,7 +26,7 @@ to stop using the feature.
 | [Client spelling](scoped-words.md) | Pick named lists per mode | Meetings and file imports use the personal list. |
 | [Website modes](site-modes.md) | Match exact hostnames at recording start | Requires macOS Accessibility and a browser exposing the document address. |
 | [Explain a screen problem](visual-context.md) | Combine a PNG or Mac crop with a dictation and rectangle marks | Explicit local HTML export. No automatic screen monitoring. |
-| [Record a call app](meeting-inputs.md) | Choose its Mac bundle ID | Application scope, including any sound from that app. Verify audio before relying on it. |
+| [Record a call app](meeting-inputs.md) | Pick it from the list in Settings, Meetings | Application scope, including any sound from that app. Verify audio before relying on it. |
 | [Keep a meeting image](visual-context.md) | Pair a chosen image with a timed meeting passage | Separate HTML file outside History. Private meetings are excluded. |
 | [Change a microphone](meeting-inputs.md#change-microphones-without-ending-the-meeting) | Pause, change input and resume | Output selection stays with the OS. No seamless in-call device picker. |
 | [Share words](shared-words.md) | Publish your own list, some of it or one client's into a synced folder | One publisher. Readers approve a revision. |

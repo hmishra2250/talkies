@@ -1934,6 +1934,9 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
         if path == "/api/shapes":
             self._send_json(context.service_call({"command": "note_shapes"}))
             return
+        if path == "/api/sound-apps":
+            self._send_json({"ok": True, "apps": app_icons.with_sound()})
+            return
         if path == "/api/app-icon":
             picture = app_icons.icon(_first(query, "name") or "")
             if picture is None:  # nothing went wrong: the window draws a letter

@@ -459,3 +459,65 @@ def test_a_switch_that_is_on_is_plain_to_see_in_light_mode() -> None:
     assert _contrast(on, "#ffffff") > 4.5  # its white knob, and GNOME's white rows
     assert _contrast(on, "#f0eee9") > 3  # the plain ground under a Mac's rows
     assert _contrast(on, "#d9d9db") > 3  # beside one that is off
+
+
+def test_the_app_a_meetings_sound_comes_from_is_picked_from_a_list(tmp_path: Path) -> None:
+    """It asked for a bundle ID, which nobody knows by heart."""
+
+    result = run_page(
+        tmp_path,
+        """
+let app = "";
+const refuse = (value) => value && !value.includes(".");
+const now = () => ({ switches: {}, options: { system_audio_app: app } });
+H.routes["/api/settings"] = () => ({ ok: true, settings: now() });
+H.routes["/api/options"] = ({ body }) => {
+  if (refuse(body.value)) return { ok: false, error: "Use an app bundle ID, such as us.zoom.xos" };
+  app = body.value;
+  return { ok: true, settings: now() };
+};
+H.routes["/api/sound-apps"] = () => ({ ok: true, apps: [
+  { id: "com.example.amp", name: "Amp <3", calls: false },
+  { id: "us.zoom.xos", name: "zoom.us", calls: true }] });
+const said = [];
+showToast = (text) => said.push(text);
+await H.advance(0);
+await loadSettings();
+const rows = () => soundAppRows(S.settings.options).join("");
+const old = rows();
+await loadSoundApps();
+const list = rows();
+const change = async (input, value) => {
+  onChange({ target: { dataset: { input, key: "system_audio_app" }, value, closest: () => null } });
+  await H.advance(0);
+};
+await change("sound-app", "us.zoom.xos");
+const zoom = [app, rows()];
+await takeBack("undo");
+const undone = app;
+await change("sound-app", "other");
+const other = [app, rows()];
+S.optDraft.system_audio_app = "zoom";
+await change("option-text", "zoom");
+const refused = [app, said.at(-1), rows()];
+await change("option-text", " org.example.call ");
+return { old, list, zoom, undone, other, refused, typed: [app, rows()] };
+""",
+        search="?shell=native",
+    )
+    field = 'data-input="option-text"'
+    assert field in result["old"] and "<select" not in result["old"]  # an older service
+    assert '<option value="" selected>All of the Mac’s sound</option>' in result["list"]
+    calls, others = result["list"].split('label="Other apps"')
+    assert 'label="Call apps"><option value="us.zoom.xos">zoom.us</option>' in calls
+    assert "Amp &lt;3" in others and field not in result["list"]
+    assert result["zoom"][0] == "us.zoom.xos"
+    assert '<option value="us.zoom.xos" selected>' in result["zoom"][1]
+    assert result["undone"] == ""
+    assert result["other"][0] == "" and field in result["other"][1]
+    assert '<option value="other" selected>' in result["other"][1]
+    assert result["refused"][:2] == ["", "Use an app bundle ID, such as us.zoom.xos"]
+    assert 'value="zoom"' in result["refused"][2]
+    assert result["typed"][0] == "org.example.call"
+    assert '<option value="org.example.call" selected>' in result["typed"][1]
+    assert field not in result["typed"][1]

@@ -155,6 +155,8 @@ const S = {
   again: null, // { id, offered, modes, mode }: Transcribe again for the item shown (again.js)
   spoken: null, // { id, mode, why }: its rewrite didn't come, and the words as spoken are offered
   calAddress: "", // Settings' calendar address as typed, before saving
+  soundApps: null, // the apps a meeting's sound can be taken from: [{ id, name, calls }]
+  soundOther: false, // one of another place is chosen by its ID
   optDraft: {}, // Settings' text fields (the notes model's address, ...) as typed, before saving
 };
 S.hist = S.lists.history;
@@ -316,7 +318,7 @@ async function load(page, { fresh = false } = {}) {
     } else if (page === "settings") {
       // Listed afresh each time Settings opens: a microphone plugged in since shows up, and a
       // setting changed elsewhere (the menu bar, another window, the CLI) shows as it is now.
-      await Promise.all([loadSettings(), loadSpeech(), loadTemplates(), loadFolders(), loadDestinations(), loadLeft(), S.settings?.calendar?.names ? loadCalendar() : null, loadUpdate()]);
+      await Promise.all([loadSettings(), loadSpeech(), loadTemplates(), loadFolders(), loadDestinations(), loadLeft(), loadSoundApps(), S.settings?.calendar?.names ? loadCalendar() : null, loadUpdate()]);
     }
   } catch (error) {
     if (page === "meeting" && S.meeting && !S.meeting.item) S.meeting.error = error.message;

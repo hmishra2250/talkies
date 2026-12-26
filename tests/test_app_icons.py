@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import http.client
+import json
 import os
 import plistlib
 import time
@@ -133,6 +134,37 @@ def test_on_linux_the_desktop_entry_says_which_picture(monkeypatch, tmp_path: Pa
     assert app_icons.icon("Nothing") is None
 
 
+def test_the_apps_a_meetings_sound_can_come_from_are_listed_by_name(
+    monkeypatch, tmp_path: Path
+) -> None:
+    def made(place: str, bundle: object, **more: object) -> None:
+        contents = tmp_path / place / "Contents"
+        contents.mkdir(parents=True)
+        info = {"CFBundleIdentifier": bundle, **more} if bundle else more
+        (contents / "Info.plist").write_bytes(plistlib.dumps(info))
+
+    made("apps/zoom.us.app", "us.zoom.xos")
+    made("apps/Suite/Player.app", "com.example.player")
+    made("apps/Chrome.app", "com.google.Chrome")  # its sound comes from a helper
+    made("apps/Odd.app", "not an id")
+    made("apps/None.app", None, CFBundleName="None")
+    made("home/Applications/amp.app", "com.example.amp")
+    made("home/Applications/zoom.us.app", "us.zoom.xos")  # a second copy
+    (tmp_path / "apps/Broken.app/Contents").mkdir(parents=True)
+    (tmp_path / "apps/Broken.app/Contents/Info.plist").write_bytes(b"no")
+    monkeypatch.setattr(app_icons, "_APP_FOLDERS", (str(tmp_path / "apps"),))
+    monkeypatch.setattr(app_icons.Path, "home", lambda: tmp_path / "home")
+
+    on(monkeypatch, mac=True)
+    assert app_icons.with_sound() == [
+        {"id": "com.example.amp", "name": "amp", "calls": False},
+        {"id": "com.example.player", "name": "Player", "calls": False},
+        {"id": "us.zoom.xos", "name": "zoom.us", "calls": True},
+    ]
+    on(monkeypatch, mac=False)
+    assert app_icons.with_sound() == []
+
+
 @pytest.fixture
 def address(talkies) -> Iterator[str]:  # noqa: F811
     handle = start_dashboard(talkies, port=0, token=TOKEN)
@@ -167,3 +199,15 @@ def test_the_window_asks_for_it_with_its_key(monkeypatch, tmp_path: Path, addres
     status, _type, body = get("Gone")
     assert (status, body) == (204, b"")
     assert asked == ["Slack & co", "Gone"]
+
+
+def test_the_window_asks_for_the_apps_with_sound(monkeypatch, address: str) -> None:
+    apps = [{"id": "us.zoom.xos", "name": "zoom.us", "calls": True}]
+    monkeypatch.setattr(app_icons, "with_sound", lambda: apps)
+    connection = http.client.HTTPConnection(address, timeout=10)
+    try:
+        connection.request("GET", "/api/sound-apps", headers={"X-Talkies-Token": TOKEN})
+        answer = json.loads(connection.getresponse().read())
+    finally:
+        connection.close()
+    assert answer == {"ok": True, "apps": apps}
