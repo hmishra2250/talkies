@@ -162,3 +162,99 @@ def test_interrupting_caption_output_ends_cleanly_without_changing_recording(
         == 0
     )
     assert reads == [{"command": "live_transcript", "include_partial": True}]
+
+
+def apply_events(view, events):
+    for event in events:
+        if event["event"] == "remove":
+            view.pop(event["id"], None)
+        else:
+            view[event["id"]] = event
+
+
+def final_line(start, end, text, voice="them-1"):
+    return {"start": start, "end": end, "text": text, "speaker": "them", "voice": voice}
+
+
+def test_split_and_merge_retract_superseded_finals_and_preserve_later_ids():
+    feed = captions.Captions(lambda s: s)
+    view = {}
+    rows = [final_line(0, 4, "First second"), final_line(5, 6, "Later")]
+    apply_events(view, feed.update(snapshot(segments=rows)))
+    later_id = next(key for key, event in view.items() if event["source"] == "Later")
+    split = [final_line(0, 2, "First"), final_line(2, 4, "second", "them-2"), rows[-1]]
+    apply_events(view, feed.update(snapshot(segments=split)))
+    assert sorted(event["source"] for event in view.values()) == ["First", "Later", "second"]
+    assert view[later_id]["source"] == "Later"
+    apply_events(view, feed.update(snapshot(segments=rows)))
+    assert sorted(event["source"] for event in view.values()) == ["First second", "Later"]
+    assert view[later_id]["source"] == "Later"
+
+
+def test_speaker_split_at_the_window_edge_retracts_hidden_merged_text():
+    feed = captions.Captions(lambda s: s)
+    view = {}
+    rows = [final_line(i * 5, i * 5 + 4, str(i)) for i in range(6)]
+    apply_events(view, feed.update(snapshot(segments=rows)))
+    split = [final_line(0, 2, "First"), final_line(2, 4, "second"), *rows[1:]]
+    events = feed.update(snapshot(segments=split))
+    apply_events(view, events)
+    assert "0" not in [event["source"] for event in view.values()]
+    assert sorted(event["source"] for event in view.values()) == ["1", "2", "3", "4", "5", "second"]
+    assert len(feed.seen) == 6
+
+
+def test_older_final_revisions_are_retracted_without_translating_history():
+    calls = []
+    feed = captions.Captions(lambda s: calls.append(s) or s, lines=2)
+    view = {}
+    rows = [final_line(i * 5, i * 5 + 4, str(i)) for i in range(3)]
+    apply_events(view, feed.update(snapshot(segments=rows[:2])))
+    apply_events(view, feed.update(snapshot(segments=rows)))
+    calls.clear()
+    events = feed.update(snapshot(segments=[final_line(0, 4, "Changed"), *rows[1:]]))
+    apply_events(view, events)
+    assert "0" not in [event["source"] for event in view.values()]
+    assert not calls
+    assert sorted(event["source"] for event in view.values()) == ["1", "2"]
+
+
+def test_time_and_voice_corrections_revise_without_translating_again():
+    feed = captions.Captions(lambda s: s)
+    row = final_line(1, 3, "Hello")
+    old = feed.update(snapshot(segments=[row]))[0]
+    feed.translate = lambda s: pytest.fail("translated same words")
+    changed = {**row, "start": 1.2, "end": 3.2, "voice": "them-2"}
+    event = feed.update(snapshot(segments=[changed]))[0]
+    assert event["id"] == old["id"] and event["revision"] == 2 and event["at"] == 1.2
+
+
+def test_unnamed_speakers_have_distinct_labels_and_voice_changes_revise():
+    feed = captions.Captions(lambda s: s)
+    voices = {"them-1": {}, "them-2": {}}
+    rows = [final_line(1, 2, "Hello"), final_line(3, 4, "Yes", "them-2")]
+    assert [event["speaker"] for event in feed.update(snapshot(segments=rows, voices=voices))] == [
+        "Speaker 1",
+        "Speaker 2",
+    ]
+    rows[0] = {**rows[0], "voice": "them-2"}
+    event = feed.update(snapshot(segments=rows, voices=voices))[0]
+    assert event["speaker"] == "Speaker 2" and event["revision"] == 2
+
+
+def test_repeated_words_at_a_later_time_get_a_new_identity():
+    feed = captions.Captions(lambda s: s, lines=1)
+    first = feed.update(snapshot(segments=[final_line(0, 1, "Yes")]))[0]
+    events = feed.update(snapshot(segments=[final_line(0, 1, "Yes"), final_line(5, 6, "Yes")]))
+    assert len(events) == 1 and events[0]["event"] == "caption"
+    assert events[0]["id"] != first["id"] and events[0]["revision"] == 1
+
+
+def test_changed_end_time_is_a_revision_without_retranslation():
+    feed = captions.Captions(lambda s: s)
+    row = final_line(1, 2, "Hello")
+    first = feed.update(snapshot(segments=[row]))[0]
+    feed.translate = lambda s: pytest.fail("translated same words")
+    events = feed.update(snapshot(segments=[{**row, "end": 2.5}]))
+    assert len(events) == 1
+    assert events[0]["id"] == first["id"] and events[0]["revision"] == 2

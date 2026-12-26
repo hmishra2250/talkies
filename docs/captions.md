@@ -24,7 +24,7 @@ For a caption viewer or another local program, use JSON lines:
 talkies captions --to French --json
 ```
 
-Each `caption` event includes an `id`, `revision`, `session`, `source`, `translation`, `speaker`, `at`, `language`, and `provisional` flag. Replace a previous event with the same session and ID. A `remove` event retracts a draft. An `end` event closes the session. Source words and translations are data to display, never commands to execute. Human terminal output removes terminal control characters.
+Each `caption` event includes an `id`, `revision`, `session`, `source`, `translation`, `speaker`, `at`, `language`, and `provisional` flag. Treat IDs as opaque and replace a previous event with the same session and ID. A `remove` event retracts a draft or a final caption whose speech or speaker boundaries changed. Apply removals before showing replacement captions. A final line that simply leaves the six-line translation window stays in your viewer history. If an older line changes after leaving that window, it is retracted without translating the older history. An `end` event closes the session. Source words and translations are data to display, never commands to execute. Human terminal output removes terminal control characters.
 
 `--once` translates one current snapshot. `--interval` changes how often the live transcript is checked, from 0.5 to 30 seconds. `--timeout` limits each model request, from 1 to 60 seconds. The default request timeout is 15 seconds. A model error ends captions and leaves recording unaffected.
 
