@@ -2287,6 +2287,7 @@ def _mode(name: str, *, clear: bool = False, default: bool = False) -> int:
             "next dictation" if entry["name"] == response.get("next") else "",
             *(f"{kind} apps" for kind in entry.get("kinds") or []),
             *(entry.get("apps") or []),
+            *(entry.get("sites") or []),
             entry.get("key") or "",
         ]
         said = ", ".join(mark for mark in marks if mark)
@@ -2430,7 +2431,8 @@ def _history(args: argparse.Namespace) -> int:
         title = meeting_title(item) if item["mode"] in ("meeting", "note") else ""
         if title and title not in UNTITLED:
             said = f"{title[:60]}: {said}"
-        where = "  (private)" if is_private(item) else ""
+        where = "  (discarded)" if item["status"] == "cancelled" else ""
+        where += "  (private)" if is_private(item) else ""
         where += f"  [{item['folder_name']}]" if item.get("folder_name") else ""
         _say(f"{item['id']:>4}  {item['created_at']}  {item['mode']:<9}  {said[:100]}{where}")
     if not rows:

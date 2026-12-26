@@ -294,6 +294,21 @@ def test_history_shows_titles_and_what_is_private(capsys) -> None:
     assert rows[spoken].endswith("dictation  Just a dictation.")
 
 
+def test_history_marks_what_was_discarded(capsys) -> None:
+    gone = save("My price is ten.", mode="meeting", title="Prices", private=True)
+    TranscriptStore().set_status(gone, "cancelled")
+    assert cli.main(["history"]) == 0
+    assert capsys.readouterr().out.rstrip().endswith("(discarded)  (private)")
+
+
+def test_the_modes_are_listed_with_their_websites(monkeypatch, capsys) -> None:
+    entry = {"name": "Acme", "apps": ["Slack"], "sites": ["acme.example.com"], "key": "ctrl+1"}
+    answer = {"ok": True, "modes": [entry], "default": "Acme"}
+    monkeypatch.setattr(cli, "ask_running", lambda _request: answer)
+    assert cli.main(["mode"]) == 0
+    assert "  Acme  (default, Slack, acme.example.com, ctrl+1)\n" in capsys.readouterr().out
+
+
 def test_history_says_so_when_nothing_matches(capsys) -> None:
     assert cli.main(["history"]) == 0
     assert capsys.readouterr() == ("", "Nothing yet.\n")
