@@ -136,7 +136,7 @@ const SETTING_WITH = {
   calendar_ics: "calendar_source",
   shadow_model: "shadow_provider",
   edit_provider_model: "edit_provider",
-  talkies_command: "mcp_allow_changes",
+  terminal: "mcp_allow_changes",
   ...Object.fromEntries(["remove_fillers", "remove_verbal_tics", "backtrack", "spoken_lists", "spell_vocabulary", "context_awareness"].map((key) => [key, "cleanup_level"])),
 };
 

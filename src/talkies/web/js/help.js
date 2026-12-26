@@ -201,7 +201,7 @@ const moreAnswer = (what, command, page) =>
 
 function helpMore() {
   const groups = MORE.map(([title, rows]) => `<p class="set-g">${esc(title)}</p>${askedRows(rows.map(([id, name, also, what, command, page]) => [id, name, also, () => moreAnswer(what, command, page)]))}`).join("");
-  return `<div class="sh tall"><h2>What else Talkies can do</h2></div><p class="note">You run these in a terminal. If yours doesn’t know <code>talkies</code> yet, <button type="button" class="link" data-page-link="settings" data-setting="talkies_command" data-focus="help-command">put the command in place</button> in ${esc(pageLabel("settings"))}, Connections.</p>${groups}
+  return `<div class="sh tall"><h2>What else Talkies can do</h2></div><p class="note">You run these in a terminal. If yours doesn’t know <code>talkies</code> yet, <button type="button" class="link" data-page-link="settings" data-setting="terminal" data-focus="help-command">put the command in place</button> in ${esc(pageLabel("settings"))}, Connections.</p>${groups}
     <p class="note">${guideLink("guide.md", "Read the whole guide")} or ${guideLink("workflows.md", "see how the parts work together for clients")}. Both open in your browser.</p>`;
 }
 

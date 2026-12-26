@@ -229,7 +229,7 @@ return out;
         assert (DOCS / shown["page"].removeprefix(GUIDE)).is_file()
     links = re.findall(r'<a [^>]*href="([^"]*)" target="_blank" rel="noopener', result["shut"])
     assert links == [f"{GUIDE}guide.md", f"{GUIDE}workflows.md"]
-    assert 'data-setting="talkies_command"' in result["shut"]
+    assert 'data-setting="terminal"' in result["shut"]
 
 
 # What is typed, and what has to be found by it: a command, a page, a question or a setting (its
