@@ -2,6 +2,7 @@
 a plain sentence, never a traceback, and nothing written over or sent out unasked."""
 
 import json
+import os
 import stat
 import struct
 import zlib
@@ -88,7 +89,25 @@ def test_talkies_alone_at_a_terminal_shows_its_help(monkeypatch, capsys) -> None
     assert "usage: talkies" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("kept_in", ["pipe", "file"])
+def test_an_assistant_that_runs_talkies_alone_never_opens_the_microphone(
+    monkeypatch, tmp_path, kept_in
+) -> None:
+    at_a_terminal(monkeypatch, False)
+    monkeypatch.setattr(cli, "send_request", lambda *_a, **_k: pytest.fail("asked the service"))
+    _reads, pipe = os.pipe()
+    with (
+        os.fdopen(_reads, "rb"),
+        os.fdopen(pipe, "w") as piped,
+        (tmp_path / "out.txt").open("w+") as file,
+    ):
+        monkeypatch.setattr(cli.sys, "stdout", piped if kept_in == "pipe" else file)
+        assert cli.main([]) == 0
+
+
 def test_a_shortcut_that_runs_talkies_alone_goes_on_dictating(monkeypatch) -> None:
+    nowhere = open(os.devnull, "w")  # noqa: SIM115 - closed with the test
+    monkeypatch.setattr(cli.sys, "stdout", nowhere)
     at_a_terminal(monkeypatch, False)
     sent: list[dict] = []
     monkeypatch.setattr(cli, "send_request", lambda ask, **_k: sent.append(ask) or {"ok": True})
@@ -140,12 +159,12 @@ def test_a_folder_that_cant_be_made_is_said_in_a_line(home, capsys) -> None:
     assert one_line(capsys).startswith(f"talkies: {home / 'file'}")
 
 
-def test_settings_that_cant_be_read_are_said_in_a_line(home, capsys) -> None:
+def test_settings_that_cant_be_read_dont_keep_a_command_from_running(home, capsys) -> None:
     config = home / "XDG_CONFIG_HOME" / "talkies" / "config.toml"
     config.parent.mkdir(parents=True)
     config.write_text("[behavior\n")
     assert cli.main(["transcribe", str(home / "a.wav")]) == 1
-    assert str(config) in one_line(capsys)
+    assert "a.wav" in one_line(capsys)  # what it was asked for; `talkies status` names the file
 
 
 def test_the_service_keeps_its_errors_whole(monkeypatch) -> None:

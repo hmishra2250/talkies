@@ -9,10 +9,10 @@ import os
 import shutil
 import socket
 import sqlite3
+import stat
 import subprocess
 import sys
 import time
-import tomllib
 import webbrowser
 from datetime import datetime
 from pathlib import Path
@@ -36,7 +36,6 @@ from . import (
 )
 from .companion import ASSISTANTS, PRESETS
 from .config import (
-    config_dir,
     ensure_user_dirs,
     load_config,
     read_dashboard_token,
@@ -715,6 +714,19 @@ def _at_a_terminal() -> bool:
     """Whether a person typed the command, rather than a shortcut or a program running it."""
 
     return any(stream is not None and stream.isatty() for stream in (sys.stdin, sys.stdout))
+
+
+def _is_read() -> bool:
+    """Whether somebody reads what is printed: a person, or a program that keeps it, as an AI
+    assistant finding out what ``talkies`` is does. What a desktop shortcut prints goes nowhere."""
+
+    if _at_a_terminal():
+        return True
+    try:
+        kind = os.fstat(sys.stdout.fileno()).st_mode
+    except (AttributeError, OSError, ValueError):  # none, or closed
+        return False
+    return stat.S_ISFIFO(kind) or stat.S_ISREG(kind)
 
 
 def _export_benchmark(output: Path) -> int:
@@ -1709,7 +1721,7 @@ def main(argv: list[str] | None = None) -> int:
         with contextlib.suppress(OSError, ValueError), open(os.devnull, "w") as sink:
             os.dup2(sink.fileno(), sys.stdout.fileno())
         return 0
-    except (OSError, sqlite3.Error, tomllib.TOMLDecodeError) as exc:
+    except (OSError, sqlite3.Error) as exc:
         if args.command in SERVICES:
             raise
         print(f"talkies: {_said(exc)}", file=sys.stderr)
@@ -1723,8 +1735,6 @@ def _said(exc: Exception) -> str:
         return f"{exc.filename}: {exc.strerror}" if exc.filename else exc.strerror
     if isinstance(exc, sqlite3.Error):
         return f"couldn't read or write History: {exc}"
-    if isinstance(exc, tomllib.TOMLDecodeError):
-        return f"couldn't read the settings in {config_dir() / 'config.toml'}: {exc}"
     lines = str(exc).strip().splitlines()
     return lines[0] if lines else type(exc).__name__
 
@@ -1747,8 +1757,8 @@ def _run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     stop = None if ending or pausing or only_reads(args) else _first_run(args.command)
     if stop is not None:
         return stop
-    if args.command is None and _at_a_terminal():
-        # Typed to see what it does. A shortcut that runs it so has no terminal, and dictates.
+    if args.command is None and _is_read():
+        # Run to see what it does. A shortcut that runs it so has nobody to read it, and dictates.
         parser.print_help()
         return 0
     if args.command == "reply":
