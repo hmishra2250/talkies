@@ -227,8 +227,16 @@ function dictionaryRows(typed) {
     }));
 }
 
+// "heard -> meant" is a word to teach, as on the Dictionary page. Null while half of it is missing.
+function teachRow(typed) {
+  if (S.offline || !ARROW.test(typed) || !readWord(typed)) return null;
+  return { id: "teach", icon: "book", name: wordSaid(typed), detail: "Adds it to your dictionary", run: () => addWord(typed) };
+}
+
 function rowsNow(typed) {
   if (!typed) return [...rowsHere(), ...placeRows(4)];
+  const taught = teachRow(typed);
+  if (taught) return [taught];
   const all = [];
   const add = (row, fit, kind, id) => all.push({ row, fit, kind, used: howUsed(id), order: all.length });
   for (const command of [...COMMANDS, ...helpCommands()]) {
