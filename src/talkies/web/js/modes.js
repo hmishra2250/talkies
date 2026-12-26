@@ -418,16 +418,46 @@ function uncheckedNote(rewrite) {
 }
 
 
+/* The lists of a client's or a project's words. What is typed in one stays in S.wordDrafts until it
+   is saved or thrown away, whatever else is pressed and whichever list is looked at meanwhile. */
+const wordLines = (entries) => Object.entries(entries).map(([heard, written]) => (heard === written ? heard : `${heard} = ${written}`)).join("\n");
+
 function modeDictionaryEditor(view) {
-  const name = S.wordSet || "";
-  const entries = view.dictionaries?.[name] || {};
-  const options = Object.keys(view.dictionaries || {}).map(n => `<option value="${esc(n)}"${n === name ? " selected" : ""}>${esc(n)}</option>`).join("");
-  return `<details class="more-on"${name ? " open" : ""}><summary>Client and project dictionaries</summary>
+  const lists = view.dictionaries || {};
+  const names = Object.keys(lists);
+  const draft = S.wordDrafts.get(S.wordSet);
+  const name = draft || names.includes(S.wordSet) ? S.wordSet : ""; // gone, with nothing typed in it
+  const entries = names.includes(name) ? lists[name] : {};
+  const options = [...names, ...(name && !names.includes(name) ? [name] : [])].map((n) => `<option value="${esc(n)}"${n === name ? " selected" : ""}>${esc(n)}${names.includes(n) ? "" : " (removed)"}</option>`).join("");
+  return `<details class="more-on"${S.wordsOpen ? " open" : ""}><summary data-action="dictionary-open">Client and project dictionaries</summary>
     <p class="note">Keep words for each client or project in a named list, then choose lists on a mode. Your personal dictionary stays on the Dictionary page. Later lists override earlier lists and personal spellings for the same spoken words.</p>
     <div class="fr"><span><b>Dictionary</b></span><select class="pop" data-input="dictionary-choose" aria-label="Edit dictionary"><option value="">New dictionary…</option>${options}</select></div>
-    <div class="fr"><span><b>Name</b></span><input class="field" data-region="dictionary-name" value="${esc(name)}" maxlength="40" aria-label="Dictionary name" autocomplete="off"></div>
-    <div class="fr wide"><span><b>Words</b><span class="s">One per line. Write a word alone to teach its spelling, or “heard = written” to replace a mishearing. Emptying a list clears its words.</span></span><textarea class="field" data-region="dictionary-entries" rows="6" aria-label="Dictionary words" spellcheck="false">${esc(Object.entries(entries).map(([a,b]) => a === b ? a : `${a} = ${b}`).join("\n"))}</textarea></div>
-    <button type="button" class="btn" data-action="dictionary-save">Save dictionary</button><p class="form-state" data-region="dictionary-state" role="status"></p></details>`;
+    <div class="fr"><span><b>Name</b></span><input class="field" data-input="word-set" data-region="dictionary-name" value="${esc(draft ? draft.name : name)}" maxlength="40" aria-label="Dictionary name" autocomplete="off"></div>
+    <div class="fr wide"><span><b>Words</b><span class="s">One per line. Write a word alone to teach its spelling, or “heard = written” to replace a mishearing. Emptying a list clears its words.</span></span><textarea class="field" data-input="word-set" data-region="dictionary-entries" data-was="${esc(JSON.stringify(entries))}" rows="6" aria-label="Dictionary words" spellcheck="false">${esc(draft ? draft.text : wordLines(entries))}</textarea></div>
+    <span class="acts"><button type="button" class="btn" data-action="dictionary-save">Save dictionary</button><button type="button" class="btn" data-action="dictionary-discard" data-region="dictionary-discard"${draft ? "" : " hidden"}>Discard changes</button></span><p class="form-state" data-region="dictionary-state" role="status">${esc(S.wordState)}</p></details>`;
+}
+
+// Typed in a list: kept, with the words it had on the page then, which another window may change.
+function keepWordSet() {
+  const [name, words] = [region("dictionary-name"), region("dictionary-entries")];
+  const before = S.wordDrafts.get(S.wordSet);
+  const was = before ? before.was : JSON.parse(words.dataset.was);
+  if (name.value === S.wordSet && words.value === wordLines(was)) S.wordDrafts.delete(S.wordSet);
+  else S.wordDrafts.set(S.wordSet, { name: name.value, text: words.value, was });
+  region("dictionary-discard").hidden = !S.wordDrafts.has(S.wordSet);
+}
+
+function discardWordSet() {
+  const [set, draft] = [S.wordSet, S.wordDrafts.get(S.wordSet)];
+  if (!draft) return;
+  const turn = (back) => () => {
+    if (back) S.wordDrafts.set(set, draft);
+    else S.wordDrafts.delete(set);
+    Object.assign(S, { wordSet: set, wordsOpen: true, wordState: "" });
+  };
+  turn(false)();
+  updatePage();
+  did({ said: "Discarded what you typed", undone: "What you typed is back", back: turn(true), again: turn(false) });
 }
 
 function modeDictionaryRows(mode, view) {
@@ -437,24 +467,43 @@ function modeDictionaryRows(mode, view) {
     <div class="fr wide"><span><b>Client and project dictionaries</b><span class="s">Used only in this mode. Select several to combine them.</span></span><select class="field" multiple data-input="mode-dictionaries" data-name="${esc(mode.name)}" aria-label="Client and project dictionaries">${names.map(n => `<option value="${esc(n)}"${selected.includes(n) ? " selected" : ""}>${esc(n)}${view.dictionaries?.[n] ? "" : " (missing)"}</option>`).join("")}</select></div>`;
 }
 
+function wordEntries(text) {
+  const entries = {}, seen = new Set();
+  for (const line of text.split("\n").filter((one) => one.trim())) {
+    const at = line.indexOf("=");
+    const heard = (at < 0 ? line : line.slice(0, at)).trim();
+    const written = (at < 0 ? line : line.slice(at + 1)).trim();
+    if (seen.has(heard.toLowerCase())) throw new Error("The same spoken words appear twice");
+    seen.add(heard.toLowerCase());
+    Object.defineProperty(entries, heard, { value: written, enumerable: true });
+  }
+  return entries;
+}
+
 async function saveWordSet() {
-  const state = region("dictionary-state");
+  const set = S.wordSet;
+  const draft = S.wordDrafts.get(set);
+  const listed = Object.keys(S.modes.dictionaries || {}).includes(set);
   try {
     const name = region("dictionary-name").value.trim();
-    const entries = {}, seen = new Set();
-    for (const line of region("dictionary-entries").value.split("\n").filter(l => l.trim())) {
-      const at = line.indexOf("=");
-      const heard = (at < 0 ? line : line.slice(0, at)).trim();
-      const written = (at < 0 ? line : line.slice(at + 1)).trim();
-      if (seen.has(heard.toLowerCase())) throw new Error("The same spoken words appear twice");
-      seen.add(heard.toLowerCase());
-      Object.defineProperty(entries, heard, {value: written, enumerable:true});
-    }
-    S.modes = await sendJson("/api/modes", "POST", {dictionary:name, entries});
-    S.wordSet = name;
-    updatePage();
+    const entries = wordEntries(region("dictionary-entries").value);
+    const was = draft?.was || S.modes.dictionaries?.[set];
+    S.modes = await sendJson("/api/modes", "POST", { dictionary: name, entries, ...(listed ? { was } : { adding: true }) });
+    S.wordDrafts.delete(set);
+    Object.assign(S, { wordSet: name, wordState: "" });
     showToast("Saved dictionary");
   } catch (error) {
-    if (state) state.textContent = error.message;
+    S.wordState = error.message;
+    if (listed && error.body) await wordSetRefused(set, draft);
   }
+  updatePage();
+}
+
+// Refused as another window changed the list: what to do about it is said, with what it is now at hand.
+async function wordSetRefused(set, draft) {
+  await loadModes();
+  const now = S.modes?.dictionaries || {};
+  if (!S.modes || !draft) return;
+  if (!Object.keys(now).includes(set)) S.wordState += ". What you typed is still here: Save dictionary makes it a list again";
+  else if (wordLines(now[set]) !== wordLines(draft.was)) S.wordState += ". What you typed is still here: copy what you need, then Discard changes shows the list as it is now";
 }

@@ -294,3 +294,132 @@ def test_importing_a_mode_resets_unselected_model_overrides(talkies):
     restored = talkies.modes.find("Client")
     assert restored.sites == ("client.example",)
     assert restored.local_model == restored.speech_source == ""
+
+
+def test_a_new_list_never_replaces_one_that_is_there(talkies):
+    talkies.modes.dictionary("Atlas", {"at less": "Atlas", "vantolio": "Vantolio"}, adding=True)
+    request = {"command": "set_dictionary", "entries": {"one": "One"}, "adding": True}
+    for name in ("Atlas", "atlas", " ATLAS "):
+        refused = talkies.handle({**request, "name": name})
+        assert refused["error"] == "There is already a dictionary called Atlas"
+    assert load_config().dictionaries == {"Atlas": {"at less": "Atlas", "vantolio": "Vantolio"}}
+
+
+def test_a_list_changed_since_it_was_opened_is_left_as_it_is(talkies):
+    opened = {"at less": "Atlas"}
+    talkies.modes.dictionary("Atlas", opened, adding=True)
+    talkies.modes.dictionary("Atlas", {**opened, "from": "Window A"}, was=opened)
+    mine = {"command": "set_dictionary", "name": "Atlas", "entries": {"mine": "Mine"}}
+    refused = talkies.handle({**mine, "was": opened})
+    assert refused["error"] == "Atlas has changed since, so it was left as it is"
+    assert load_config().dictionaries == {"Atlas": {"at less": "Atlas", "from": "Window A"}}
+    gone = talkies.handle({**mine, "name": "Borealis", "was": opened})
+    assert gone["error"] == "There is no dictionary called Borealis now"
+    assert set(load_config().dictionaries) == {"Atlas"}
+
+
+# The window's editor of lists: a stand-in for the service that keeps them as service_modes.py does.
+LISTS = """
+let dictionaries = { Atlas: { "at less": "Atlas", vantolio: "Vantolio" } };
+const everyday = { name: "Everyday", built_in: true, level: "settings", switches: {}, base: {},
+  own: {}, kinds: [], apps: [], sites: [], cues: [], dictionaries: [], personal_dictionary: true };
+const work = { ...everyday, name: "Atlas work", built_in: false };
+let modes = [everyday, { ...work, dictionaries: ["Atlas", "Borealis"] }];
+const view = () => JSON.parse(JSON.stringify({ ok: true, default: "Everyday", next: "", kinds: [],
+  languages: [], cue_lists: [], limits: { name: 40 }, dictionaries, modes }));
+const refuse = (error) => ({ ok: false, error });
+const sorted = (entries) => JSON.stringify(Object.entries(entries).sort());
+const same = (a, b) => sorted(a) === sorted(b);
+const sent = [];
+H.routes["/api/modes"] = ({ method, body }) => {
+  if (method === "GET") return view();
+  sent.push(body);
+  if (!("dictionary" in body)) {
+    modes = modes.map((mode) => (mode.name === body.name ? { ...mode, ...body.fields } : mode));
+    return view();
+  }
+  const { dictionary: name, entries, previous, adding, was } = body;
+  const old = adding ? "" : previous || name;
+  if (adding && name in dictionaries)
+    return refuse(`There is already a dictionary called ${name}`);
+  if (was && !dictionaries[old]) return refuse(`There is no dictionary called ${old} now`);
+  if (was && !same(was, dictionaries[old]))
+    return refuse(`${old} has changed since, so it was left as it is`);
+  const { [old]: _gone, ...rest } = dictionaries;
+  dictionaries = entries === null ? rest : { ...rest, [name]: entries };
+  const swap = (one) => (one === old ? (entries === null ? [] : [name]) : [one]);
+  if (old && (entries === null || old !== name))
+    modes = modes.map((mode) => ({ ...mode, dictionaries: mode.dictionaries.flatMap(swap) }));
+  return view();
+};
+const page = () => nodes.page.innerHTML;
+const box = (name) => region(`dictionary-${name}`);
+const state = () => page().match(/data-region="dictionary-state"[^>]*>([^<]*)/)[1];
+const type = (name, value) => {
+  const field = box(name);
+  field.value = value;
+  onInput({ target: field });
+};
+const choose = (value) => onChange({ target: { value, dataset: { input: "dictionary-choose" } } });
+const press = async (action) => {
+  const button = { dataset: { action } };
+  await onClick({ target: { closest: (sel) => (sel === "[data-action]" ? button : null) } });
+  await H.advance(0);
+};
+go("modes");
+await H.advance(0);
+"""
+
+
+@pytest.mark.skipif(NODE is None, reason="node runs the page")
+def test_the_window_keeps_what_is_typed_in_a_list_until_it_is_saved(tmp_path):
+    result = run_page(
+        tmp_path,
+        LISTS
+        + """
+await press("dictionary-open");
+// A new one under a name that is there: refused, and nothing typed is lost.
+type("name", "Atlas"); type("entries", "one = One");
+await press("dictionary-save");
+const open = () => /<details class="more-on" open>/.test(page());
+const typed = () => ({ name: box("name").value, words: box("entries").value, open: open() });
+const taken = { said: state(), kept: { ...dictionaries.Atlas }, ...typed() };
+// Anything else pressed on the page leaves it, and the section stays open.
+openMode("Atlas work");
+const after = { ...typed(), unsaved: hasUnsavedWork() };
+// Another list, and back to the new one.
+choose("Atlas");
+const atlas = box("entries").value;
+choose("");
+const back = typed();
+// Changed in another window since it was opened: refused, said, and still there.
+choose("Atlas");
+type("entries", "at less = Atlas\\nmine");
+dictionaries = { Atlas: { ...dictionaries.Atlas, theirs: "Theirs" } };
+await press("dictionary-save");
+const stale = { said: state(), ...typed(), kept: { ...dictionaries.Atlas } };
+await press("dictionary-discard");
+const fresh = box("entries").value;
+type("name", "New one");
+await press("dictionary-discard");
+choose("");
+await press("dictionary-discard");
+return { taken, after, atlas, back, stale, fresh, unsaved: hasUnsavedWork(), sent };
+""",
+    )
+    both = {"at less": "Atlas", "vantolio": "Vantolio"}
+    typed = {"name": "Atlas", "words": "one = One", "open": True}
+    assert result["taken"] == {
+        "said": "There is already a dictionary called Atlas",
+        "kept": both,
+        **typed,
+    }
+    assert result["after"] == {**typed, "unsaved": True}
+    assert result["atlas"] == "at less = Atlas\nvantolio = Vantolio"
+    assert result["back"] == typed
+    assert result["stale"]["said"].startswith("Atlas has changed since, so it was left as it is.")
+    assert result["stale"]["words"] == "at less = Atlas\nmine"
+    assert result["stale"]["kept"] == {**both, "theirs": "Theirs"}
+    assert result["fresh"] == "at less = Atlas\nvantolio = Vantolio\ntheirs = Theirs"
+    assert result["unsaved"] is False
+    assert [one["was"] for one in result["sent"] if "was" in one] == [both]

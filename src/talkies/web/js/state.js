@@ -138,6 +138,12 @@ const S = {
   modeDraft: {},
   modeSwitches: false,
   modeState: "",
+  // Its lists of a client's words: the one chosen to change ("" for a new one), whether they show,
+  // and by list what is typed and not saved: { name, text, was: its words when it was opened }.
+  wordSet: "",
+  wordsOpen: false,
+  wordDrafts: new Map(),
+  wordState: "",
   // What left this computer (ledger.js): the counts Home and Settings show, and the page's list.
   left: null,
   trips: { who: "", items: [], more: false, loaded: false },

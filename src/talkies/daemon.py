@@ -10014,7 +10014,12 @@ class TalkiesService:
                     adding=bool(request.get("adding")),
                 )
             if command == "set_dictionary":
-                return self.modes.dictionary(request.get("name"), request.get("entries"))
+                return self.modes.dictionary(
+                    request.get("name"),
+                    request.get("entries"),
+                    adding=bool(request.get("adding")),
+                    was=request.get("was"),
+                )
             if command == "set_mode":
                 fields = request.get("fields")
                 return self.modes.update(

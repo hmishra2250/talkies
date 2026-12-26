@@ -501,6 +501,12 @@ async function onClick(event) {
     case "dictionary-save":
       await saveWordSet();
       break;
+    case "dictionary-discard":
+      discardWordSet();
+      break;
+    case "dictionary-open":
+      S.wordsOpen = !S.wordsOpen; // as the mode's switches: a redraw keeps it open
+      break;
     case "mode-personal-dictionary": {
       const mode = findMode(target.dataset.name);
       if (mode) await changeMode({name:mode.name,fields:{personal_dictionary:mode.personal_dictionary === false}});
@@ -742,6 +748,8 @@ function onInput(event) {
     S.tpl[kind.slice(4)] = event.target.value;
   } else if (kind === "mode-text") {
     S.modeDraft[event.target.dataset.key] = event.target.value;
+  } else if (kind === "word-set") {
+    keepWordSet();
   } else if (kind === "calendar-ics") {
     S.calAddress = event.target.value;
   } else if (kind === "option-text") {
@@ -842,7 +850,7 @@ function onChange(event) {
     return;
   }
   if (event.target.dataset.input === "dictionary-choose") {
-    S.wordSet = event.target.value;
+    Object.assign(S, { wordSet: event.target.value, wordState: "", wordsOpen: true });
     updatePage();
     return;
   }

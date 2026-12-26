@@ -158,15 +158,23 @@ class ServiceModes:
         self._service._apply_transform_keys()
         return {"ok": True, "name": new}
 
-    def dictionary(self, name: object, entries: object) -> dict[str, Any]:
-        """Replace one explicitly named dictionary without changing other sets."""
+    def dictionary(
+        self, name: object, entries: object, *, adding: bool = False, was: object = None
+    ) -> dict[str, Any]:
+        """Replace one explicitly named dictionary without changing other sets: never one that is
+        there with a new one (``adding``), nor one that isn't as it ``was`` when it was opened."""
         name = " ".join(str(name or "").split())
         if not name or len(name) > modes.MAX_NAME_CHARS:
             raise ValueError("A dictionary name must be 1–40 characters")
         config = self._service.config
-        if any(k != name and k.casefold() == name.casefold() for k in config.dictionaries):
-            raise ValueError("A dictionary with that name already exists")
-        if name not in config.dictionaries and len(config.dictionaries) >= 50:
+        there = next((k for k in config.dictionaries if k.casefold() == name.casefold()), None)
+        if there is not None and (adding or there != name):
+            raise ValueError(f"There is already a dictionary called {there}")
+        if was is not None and there is None:
+            raise ValueError(f"There is no dictionary called {name} now")
+        if was is not None and config.dictionaries[name] != was:
+            raise ValueError(f"{name} has changed since, so it was left as it is")
+        if there is None and len(config.dictionaries) >= 50:
             raise ValueError("Talkies keeps up to 50 named dictionaries")
         if not isinstance(entries, dict) or len(entries) > 1000:
             raise ValueError("A dictionary has up to 1,000 entries")

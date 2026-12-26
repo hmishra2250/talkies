@@ -1221,6 +1221,8 @@ class _DashboardContext:
                     "command": "set_dictionary",
                     "name": payload.get("dictionary"),
                     "entries": payload.get("entries"),
+                    "adding": bool(payload.get("adding")),
+                    "was": payload.get("was"),
                 }
             )
             return self.command({"command": "modes"})
