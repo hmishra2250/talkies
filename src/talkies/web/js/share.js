@@ -136,7 +136,7 @@ function shareHtml() {
   const { mail } = view;
   const says = [
     empty ? "" : `Press a line to leave it out. Press it twice, or ${mac() ? "↩" : "Enter"} on it, to reword it for this time only.`,
-    stale ? "The write-up is from before the transcript was corrected." : "",
+    stale ? `${OUT_OF_DATE}.` : "",
     nameless ? "Say what others call you, so that “You” isn’t read as them." : "",
     view.name.matters && !nameless && !view.name.kept ? "Your name is kept for the next time." : "",
     view.private ? `${mail.no}. Copy stays on ${where()}.` : mail.no ? `${mail.no}.` : mail.fits ? "Email opens a new message in your mail program, for you to send." : "Too long for a new message: Email copies it and opens an empty one, to paste it into.",

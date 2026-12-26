@@ -156,19 +156,19 @@ def test_a_summary_written_before_a_correction_is_marked(tmp_path, monkeypatch) 
     _wait_for_write_up(instance)
     context = _DashboardContext.from_target(instance)
     assert context.get(meeting)["summary_stale"] is False
-    assert "before the transcript was corrected" not in _note(instance, meeting)
+    assert notefile.STALE_LINE not in _note(instance, meeting)
 
     item = context.update_text(meeting, "Them: Transfer $50 to the vendor today.")
     assert item["summary_stale"] is True
     note = _note(instance, meeting)
-    assert "Summary written before the transcript was corrected" in note
+    assert notefile.STALE_LINE in note
     assert note.index("## Summary") < note.index("before the transcript") < note.index("## Tr")
 
     # Written up again: from the corrected text, so no longer marked.
     assert instance.handle({"command": "write_up", "transcript_id": meeting})["ok"]
     _wait_for_write_up(instance)
     assert context.get(meeting)["summary_stale"] is False
-    assert "before the transcript was corrected" not in _note(instance, meeting)
+    assert notefile.STALE_LINE not in _note(instance, meeting)
 
 
 def test_writing_up_again_keeps_the_ticks_of_what_it_lists_again(tmp_path, monkeypatch) -> None:
@@ -202,7 +202,7 @@ def test_a_correction_made_while_writing_up_marks_the_summary(tmp_path, monkeypa
     gate.set()
     _wait_for_write_up(instance)
     assert context.get(meeting)["summary_stale"] is True
-    assert "Summary written before the transcript was corrected" in _note(instance, meeting)
+    assert notefile.STALE_LINE in _note(instance, meeting)
 
 
 # A failed write leaves the note readable and says so ---------------------------------------

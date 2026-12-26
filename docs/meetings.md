@@ -621,9 +621,9 @@ per note file, the history row and the file read again inside it, only `## Summa
 writer is last writes the newest of everything, so a write-up finishing after a rename keeps the
 name, and sections the user added survive. Titles, names and what was said are other people's words,
 so a picture or a link in them is text in the note; a write-up and an assistant's note keep their
-links and lose their pictures, which an editor would fetch as the note is opened. A write-up keeps a fingerprint of the text it was
-made from (`summary_basis`); once the text differs, History, the note and Send-to say "Summary
-written before the transcript was corrected". A note that can't be written stays as it was and
+links and lose their pictures, which an editor would fetch as the note is opened. A write-up keeps a fingerprint of what it was
+made from (`summary_basis`); once that differs, History, the note and Send-to say "Summary
+written before the transcript, a name or the notes changed". A note that can't be written stays as it was and
 the user is told which file still has the earlier version.
 
 ### 7. Private meetings (done)

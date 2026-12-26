@@ -163,7 +163,9 @@ def _page(
         if not isinstance(metadata.get("summary"), str) or not metadata["summary"].strip():
             raise ValueError(f"Item {item} needs a write-up before sharing")
         if notefile.summary_is_stale(row):
-            raise ValueError(f"Item {item} needs an updated write-up")
+            raise ValueError(
+                f"Item {item}: {notefile.STALE_SUMMARY.lower()}. Write it up again first"
+            )
         made = share.paper(row, parts=("notes",), me=me)
         text = share.as_text(made)
         marks = sorted(

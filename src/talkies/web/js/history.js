@@ -550,7 +550,7 @@ function detailCard(item) {
   const rewrite = S.notesModel && !(S.notesModel.cloud && kept)
     ? ` · <button type="button" class="link" data-action="write-up" data-with="local" data-id="${item.id}"${S.writing.includes(item.id) ? " disabled" : ""}>Rewrite</button>`
     : "";
-  const stale = item.summary_stale ? `<p class="why stale">Summary written before the transcript was corrected${rewrite}</p>` : "";
+  const stale = item.summary_stale ? `<p class="why stale">${OUT_OF_DATE}${rewrite}</p>` : "";
   const summary = long && item.metadata?.summary
     ? `<div class="sect">Notes</div>${stale}${proofSummary(item)}<p class="why">Written up by ${esc(item.metadata.summary_model || "a local model")}${templateLabel(item.metadata.summary_template) ? ` with the ${esc(templateLabel(item.metadata.summary_template))} template` : ""}. <button type="button" class="link" data-action="copy-notes">Copy notes</button></p>`
     : "";

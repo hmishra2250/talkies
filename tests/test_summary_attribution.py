@@ -288,3 +288,34 @@ def test_notes_can_be_taken_back_after_a_new_write_up(tmp_path, monkeypatch, bas
     back = _DashboardContext.from_target(instance).take_back(key)
     assert not back["metadata"].get("notes") and back["metadata"]["summary"] != "- Old"
     assert back["summary_stale"]  # it was made with them
+
+
+def test_one_sentence_says_everywhere_why_a_write_up_is_out_of_date(tmp_path, monkeypatch):
+    """A line added to the notes was called a corrected transcript."""
+
+    instance = service(tmp_path, monkeypatch)
+    meeting = _voiced_meeting(instance)
+    _local_writer(monkeypatch)
+    instance.write_up_meeting(transcript_id=meeting)
+    _wait_for_write_up(instance)
+    page = {"command": "collection", "action": "preview", "ids": [meeting], "title": "Acme"}
+    assert instance.handle(page)["ok"]
+    instance.add_meeting_note(meeting, "Call the bank")
+    why = "written before the transcript, a name or the notes changed"
+    assert why in _note(instance, meeting)
+    assert why in instance._summary_as_kept(instance.store.get(meeting))
+    assert why in instance.handle(page)["error"]
+    scripts = Path(notefile.__file__).parent / "web/js"
+    assert f'OUT_OF_DATE = "{notefile.STALE_SUMMARY}"' in (scripts / "format.js").read_text()
+    for name in ("history.js", "meeting.js", "share.js"):
+        assert "${OUT_OF_DATE}" in (scripts / name).read_text()
+
+
+@pytest.mark.parametrize("stale", [True, False])
+def test_the_line_of_an_earlier_version_makes_way(stale):
+    body = "- Transfer approved\n\n## Transcript\n\nYes\n"
+    before = "> Summary written before the transcript was corrected. "
+    before += "Write it up again in Talkies to bring it up to date."
+    note = notefile.with_stale_line(f"# Meeting\n\n## Summary\n\n{before}\n\n{body}", stale)
+    line = f"{notefile.STALE_LINE}\n\n" if stale else ""
+    assert note == f"# Meeting\n\n## Summary\n\n{line}{body}"

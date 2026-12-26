@@ -1471,9 +1471,9 @@ it. The rest of the file (a `## Follow-up` you added, say) is left as it is. Cha
 note are made one at a time, each reading the file again first, so two of them at once can't
 undo each other. That covers Talkies' own changes: an edit your editor saves in the same instant
 Talkies writes the note can still be lost. A write-up made before the transcript was corrected (or
-transcribed again) is marked "Summary written before the transcript was corrected", in History, in
-the note and in what is sent, with **Rewrite** beside it in History. So is one made before you named
-a speaker or changed your notes. Its to-dos and decisions stay on Home and in To-dos, and say "notes
+transcribed again), a speaker was named or your notes were changed is marked "Summary written before
+the transcript, a name or the notes changed", in History, in the note and in what is sent, with
+**Rewrite** beside it in History. Its to-dos and decisions stay on Home and in To-dos, and say "notes
 out of date". If the note can't be written (a full disk, a read-only folder), the fix is kept in
 History, the note keeps its earlier version whole, and Talkies says which file still has it.
 

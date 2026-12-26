@@ -1390,7 +1390,7 @@ class Server:
         if with_write_up and stale:
             header.append(
                 f"Its write-up may be out of date: {notefile.STALE_SUMMARY.lower()} "
-                "(the transcript is the newer)."
+                "(the transcript and the notes are the newer)."
             )
         body = labelled or text or _empty_note(row, metadata)
         sections = []
@@ -2458,7 +2458,7 @@ def _unconfirmed(found: outcomes.Outcomes) -> str:
     if found.source == outcomes.TRANSCRIPT:
         but = "" if len(guesses) == len(found.items) else "but for what the user added, "
         return f" (unconfirmed: no write-up, {but}these lines only sound like it)"
-    return " (write-up made before the transcript was corrected)" if found.stale else ""
+    return f" ({notefile.STALE_SUMMARY.lower()})" if found.stale else ""
 
 
 def _item_line(item: outcomes.Item) -> str:

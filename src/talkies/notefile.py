@@ -26,12 +26,17 @@ from typing import Any
 SUMMARY_HEADING = "## Summary\n"
 TRANSCRIPT_MARKER = "## Transcript\n\n"
 MY_NOTES_HEADING = "## My notes\n"
-# Said at the top of a write-up made from a transcript that has changed since (corrected in
-# History, or transcribed again): in the note, in History and in what Send-to sends.
-STALE_SUMMARY = "Summary written before the transcript was corrected"
+# Said at the top of a write-up when what it was made from has changed since (summary_is_stale):
+# in the note, in the window (OUT_OF_DATE in web/js/format.js) and in what Send-to sends.
+STALE_SUMMARY = "Summary written before the transcript, a name or the notes changed"
 STALE_LINE = f"> {STALE_SUMMARY}. Write it up again in Talkies to bring it up to date."
 
-_STALE = re.compile(rf"^{re.escape(STALE_LINE)}(?:\n\n?|\Z)", re.MULTILINE)
+# That line, also as Talkies wrote it before 0.3.0.
+_STALE = re.compile(
+    rf"^> (?:{re.escape(STALE_SUMMARY)}|Summary written before the transcript was corrected)\."
+    r" Write it up again in Talkies to bring it up to date\.(?:\n\n?|\Z)",
+    re.MULTILINE,
+)
 
 _SECTION = re.compile(r"^## ", re.MULTILINE)
 _locks: dict[str, threading.RLock] = {}

@@ -41,8 +41,8 @@ Lines carry the names you gave the speakers, during the call (with Settings › 
 the speakers during the call") or afterwards in History. Speakers you haven't named read "You",
 "Them" or "Speaker 2". Your typed notes come with the transcript, and so does a saved meeting's
 write-up. What an assistant added to the notes is given apart from yours, and said to be an
-assistant's (`notes_by_assistant` in a structured result). If you corrected the transcript after the write-up was made, the write-up is marked
-"Summary written before the transcript was corrected", as in the meeting's note in History.
+assistant's (`notes_by_assistant` in a structured result). If the transcript, a speaker's name or your notes changed after the write-up was made, the write-up is marked
+"Summary written before the transcript, a name or the notes changed", as in the meeting's note in History.
 
 To leave any of these out, set `notes`, `write_up` or `speaker_names` to `false`; all three
 default to `true`. With `speaker_names: false`, everyone is "You", "Them" or "Speaker N", and no
