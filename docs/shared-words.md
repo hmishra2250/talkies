@@ -1,0 +1,72 @@
+# Share words between computers
+
+Talkies can exchange words through a JSON file in a folder you choose, including a folder kept
+in sync by an existing file service. One computer publishes the list. Other computers follow it
+and review changes before adding them to their personal dictionaries. Talkies does not need an
+account or a server for this.
+
+## Publish a list
+
+```
+talkies shared-words publish ~/Shared/Talkies-words.json
+```
+
+The file must be new and its folder must already exist. The command publishes the personal
+words currently in Talkies. Add `--include-snippets` to include your current snippets too. Read
+the file before giving anyone access to it, since its words and snippets are readable there.
+No recording, calendar address, API key, model instruction or other setting is exported.
+
+While Talkies runs, a background check every 30 seconds publishes edits to the keys chosen at
+connection time. New personal entries stay on your computer. Removing a word locally leaves
+its shared copy in place. To publish a different selection, disconnect and create another file.
+There is one publisher per file. If someone changes the file elsewhere, publishing pauses
+instead of overwriting their edit. `status` reports the problem.
+
+## Follow the list
+
+On another computer, after your file service has copied the file there, run
+
+```
+talkies shared-words follow ~/Shared/Talkies-words.json
+talkies shared-words status
+```
+
+The status includes each proposed change, its local and shared spellings, whether it conflicts
+with a personal edit, and a `revision`. The background check reads and validates updates without
+changing your dictionary. Approve the revision after reviewing its changes
+
+```
+talkies shared-words apply REVISION
+```
+
+This adds new entries and updates entries whose previous imported spelling you have kept.
+Personal conflicts stay as they are. Approve an individual conflict with its exact kind and key
+
+```
+talkies shared-words apply REVISION --use-shared 'words:plim see'
+```
+
+For a snippet, use `snippets:KEY` instead. Snippets can insert several lines, so review the entire
+text before approving it. Changing the file invalidates an earlier approval. The next `status`
+shows the new revision. Removing entries from the shared file never deletes them from a reader.
+Words applied on a reader are saved in its configuration and remain available offline.
+
+```
+talkies shared-words disconnect
+```
+
+Disconnecting stops updates and keeps your words. It leaves the shared file for its other
+readers. Only one shared file can be connected on each computer at a time. The connection's path
+and role are stored in `shared-words.json` under Talkies' local state folder. Named mode
+vocabulary sets remain independent of this personal dictionary exchange.
+
+## Limits
+
+Talkies supplies the publishing, validation and reviewed import. Your existing file service
+supplies transport and access controls. This is a single-publisher workflow with explicit
+approval on readers. It does not provide simultaneous multi-writer merging, administrator
+accounts, automatic approval, secret storage or revocation of words already imported.
+
+Publisher checks run in their own background thread, so a slow shared volume does not delay
+recording startup. Commands that explicitly read or approve the shared file wait for that file.
+If a sync service creates its own conflict copies, resolve those in the file service first.

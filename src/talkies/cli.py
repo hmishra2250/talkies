@@ -22,6 +22,7 @@ from . import (
     one_service,
     outbound,
     own_words,
+    shared_words,
     uninstall,
     update_flow,
 )
@@ -1338,6 +1339,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     wispr.add_argument("--dry-run", action="store_true", help="show what would change")
     import_command.add_parsers(subparsers)
+    shared_words.add_parser(subparsers)
     subparsers.add_parser("doctor", help="check local dependencies")
     mcp = subparsers.add_parser(
         "mcp",
@@ -1688,6 +1690,8 @@ def main(argv: list[str] | None = None) -> int:
         return import_command.run(
             args, ask=send_request, load_config=load_config, open_store=TranscriptStore
         )
+    if args.command == "shared-words":
+        return shared_words.run(args, send_request)
     if args.command == "export-benchmark":
         pairs = TranscriptStore().corrected_pairs()
         args.output.parent.mkdir(parents=True, exist_ok=True)
