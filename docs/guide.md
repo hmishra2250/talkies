@@ -207,8 +207,8 @@ leaves this computer. ⌘K finds them in your own words, such as "mistake" or "t
 
 ⌘K (Ctrl+K on Ubuntu) opens one field over any page. Type what you want to do, a setting's name, or
 words you said: ↑ and ↓ choose, Return does it, Esc closes it and puts the cursor back. On a
-dictation or voice note it found, Return opens it and ⌘C copies it. With a model
-that writes your notes, its last row asks your meetings. In Talkies' own window ⌘1 to ⌘8 open the
+dictation or voice note it found, Return opens it and ⌘C copies it. Type `heard -> meant` and Return
+teaches that word. With a model that writes your notes, its last row asks your meetings. In Talkies' own window ⌘1 to ⌘8 open the
 pages, ⌘, the settings, ⌘F searches the page and ⌘[ goes back; a browser keeps those keys for
 itself. `?` shows them all.
 
