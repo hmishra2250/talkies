@@ -393,6 +393,8 @@ def _mode_line(mode: Any) -> str:
     where = [*table.get("apps", []), *table.get("kinds", [])]
     if where:
         parts.append(f"in {', '.join(map(str, where))}")
+    if hosts := table.get("sites"):
+        parts.append(f"on {', '.join(hosts)} (allows reading the browser address)")
     if key := table.get("key"):
         parts.append(f"shortcut {key}")
     return " · ".join(part for part in parts if part) or "As it comes"
