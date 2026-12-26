@@ -88,9 +88,9 @@ For each release:
 4. Wait for the Release workflow. It runs the tests, builds every file, installs the Ubuntu package
    in a clean container over the one released before, removes it, checks the Mac app inside the disk
    image and opens it on another machine, and makes a **draft** release with checksums, the licences
-   in each file and a parts list (SBOM). Both apps also write down a known sentence: the Ubuntu
-   package with Parakeet v3, the Mac app with Whisper small.en, so Parakeet on a Mac is still yours
-   to try. When any of it fails there is no draft. It never publishes, and never changes a release
+   in each file and a parts list (SBOM). Both apps also write down two known sentences. The Ubuntu
+   package uses Parakeet v3 and the Mac app uses Whisper small.en. Parakeet on a Mac still needs a
+   separate test. When any check fails there is no draft. It never publishes or changes a release
    that is published.
 5. Open the draft on GitHub, read the notes through, and download and try the disk image and the
    Ubuntu package: on a Mac without ffmpeg, go through setup to the first dictation.

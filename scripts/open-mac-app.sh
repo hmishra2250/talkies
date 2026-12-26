@@ -6,7 +6,7 @@
 #   scripts/open-mac-app.sh dist/Talkies-<build>-arm64.dmg      (on a GitHub runner only)
 #
 # With SPEECH set to tests/data/speech it also has the app fetch Whisper small.en (490 MB) and write
-# down a known sentence. Not Parakeet, which a Mac uses by itself: that needs the Mac's GPU, and
+# down two known sentences. Parakeet, which a Mac uses by itself, needs the Mac's GPU, and
 # whether MLX runs on the one a runner's virtual Mac has was never tried.
 #
 # It copies Talkies.app to /Applications and starts it as whoever runs this, so it refuses to run

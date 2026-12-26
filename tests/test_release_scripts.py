@@ -206,26 +206,36 @@ def test_the_new_package_is_installed_over_the_older_one(tmp_path, older) -> Non
 
 
 SAID = "A man wishing to go to a certain place comes to where the road divides."
+STATION = (
+    "We were more interested in the technical condition of the station than in the commercial part."
+)
+WHISPER = SAID.replace("to where the road", "toward a road")
 
 
 @pytest.mark.parametrize(
-    ("heard", "fails", "passes"),
+    ("heard", "second", "fails", "passes"),
     [
-        (SAID, "", True),
-        (SAID.replace("man", "men").replace("divides", "divide"), "", True),
-        ("A man wishing to go to a certain", "", False),
-        ("", "", False),
-        (SAID, "download-model", False),
-        (SAID, "transcribe", False),
+        (SAID, STATION, "", True),
+        (WHISPER, STATION, "", True),
+        (WHISPER, STATION.replace("station", "nation"), "", False),
+        ("A man wishing to go to a certain", STATION, "", False),
+        ("", STATION, "", False),
+        (SAID, "", "", False),
+        (SAID, SAID, "", False),
+        (SAID, STATION, "download-model", False),
+        (SAID, STATION, "transcribe", False),
     ],
 )
-def test_a_package_has_to_write_down_a_known_sentence(tmp_path, heard, fails, passes) -> None:
+def test_a_package_has_to_write_down_both_sentences(tmp_path, heard, second, fails, passes) -> None:
     talkies, asked = tmp_path / "talkies", tmp_path / "asked"
     talkies.write_text(
         f"""#!/bin/bash
 echo "${{HF_HUB_OFFLINE:-0}} $*" >> "{asked}"
 [[ "$1" != "{fails}" ]] || exit 1
-[[ "$1" != transcribe ]] || echo "{heard}"
+case "$4" in
+    */5764-299665-0027.flac) echo "{heard}" ;;
+    */2300-131720-0040.flac) echo "{second}" ;;
+esac
 """
     )
     talkies.chmod(0o755)
@@ -240,11 +250,11 @@ echo "${{HF_HUB_OFFLINE:-0}} $*" >> "{asked}"
     calls = asked.read_text().splitlines()
     assert calls[0] == "0 download-model a-model"
     # Offline, so that another model isn't fetched for one that doesn't load.
-    assert calls[1:] == (
-        []
-        if fails == "download-model"
-        else [f"1 transcribe --model a-model {speech}/5764-299665-0027.flac"]
-    )
+    clips = ["5764-299665-0027", "2300-131720-0040"]
+    count = {"download-model": 0, "transcribe": 1, "": 2}[fails]
+    assert calls[1:] == [
+        f"1 transcribe --model a-model {speech}/{name}.flac" for name in clips[:count]
+    ]
 
 
 def test_a_release_without_checksums_is_not_drafted(github, files) -> None:

@@ -7,7 +7,7 @@
 #     ubuntu:24.04 bash /check-deb.sh /debs/talkies_<build>_amd64.deb [/debs/OLDER.deb]
 #
 # With tests/data/speech at /speech and scripts/hears.py at /hears.py it also fetches the speech
-# model (about 670 MB) and has the package write down a known sentence.
+# model (about 670 MB) and has the package write down two known sentences.
 set -euo pipefail
 
 NEW="${1:?check-deb.sh needs a package}"
