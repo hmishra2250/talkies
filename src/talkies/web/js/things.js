@@ -9,10 +9,10 @@
 S.things = { all: null, out: null, work: null, problem: "", file: null, came: null };
 
 // The parts of "Words and settings.json", as bring.PARTS has them: nothing else is sent.
-const BRING_PARTS = ["words", "replacements", "snippets", "styles", "modes", "rewrites_by_app", "transforms", "settings", "write_up_templates"];
+const BRING_PARTS = ["words", "replacements", "snippets", "styles", "modes", "rewrites_by_app", "transforms", "settings", "write_up_templates", "dictionaries"];
 const BRING_MOST = 3_500_000;
 const BRING_GROUPS = [
-  ["words", "Dictionary"], ["snippets", "Snippets"], ["modes", "Modes"], ["rewrites", "Rewrites by app"],
+  ["words", "Dictionary"], ["dictionaries", "Client and project dictionaries"], ["snippets", "Snippets"], ["modes", "Modes"], ["rewrites", "Rewrites by app"],
   ["transforms", "Transforms"], ["templates", "Write-up templates"], ["styles", "Style by app"], ["settings", ""],
 ];
 // What was sent, a group at a time, each with its name: [["Dictionary", [one, ...]], ...].
