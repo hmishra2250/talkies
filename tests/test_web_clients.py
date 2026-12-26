@@ -139,7 +139,8 @@ updateMeetings();
 const all = { title: title(), who: answerText().includes("Only meetings in") };
 await click({ action: "mtg-in", id: "1" });
 await H.advance(0);
-const one = { title: title(), who: answerText().includes("Only meetings in Acme are searched.") };
+const one = { title: title(), who: answerText().includes("Only meetings in Acme are searched."),
+  palette: askRow("When?").name };
 await typeQuestion("When do we start?");
 await submitQuestion();
 await H.advance(0);
@@ -169,12 +170,16 @@ S.notesModel.cloud = false;
 H.routes["/api/notes-model"] = () => ({ ok: true, templates: [], model: S.notesModel });
 await askFromHome();
 await H.advance(0);
-const home = { folder: S.mtgIn.id, sent: sent().pop() };
+const home = { folder: S.mtgIn.id, sent: sent().pop(), palette: askRow("When?").name };
 return { all, one, asked, left, changed, home };
 """,
     )
     assert result["all"] == {"title": "Ask about your meetings", "who": False}
-    assert result["one"] == {"title": "Ask your meetings in Acme", "who": True}
+    assert result["one"] == {
+        "title": "Ask your meetings in Acme",
+        "who": True,
+        "palette": "Ask your meetings in Acme: “When?”",
+    }
     question = {"question": "When do we start?", "folder": 1}
     assert result["asked"] == {"sent": [{**question, "preview": True}, question], "says": True}
     assert result["left"] == {
@@ -186,4 +191,8 @@ return { all, one, asked, left, changed, home };
         "sent": [{"question": "When do we start?", "preview": True}],
         "phase": "",
     }
-    assert result["home"] == {"folder": 0, "sent": {"question": "When?"}}
+    assert result["home"] == {
+        "folder": 0,
+        "sent": {"question": "When?"},
+        "palette": "Ask your meetings: “When?”",
+    }

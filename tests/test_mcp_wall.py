@@ -220,6 +220,8 @@ def test_its_own_folder_is_all_there(history: History) -> None:
     todos, _ = call(server, "get_action_items", {})
     assert "Check the atlas kit invoice" in todos and "licence" not in todos
     assert "Atlas: 3 items" in call(server, "list_folders", {})[0]
+    nothing, _ = call(server, "search_transcripts", {"query": "zephyr"})
+    assert nothing == "Nothing in the folder “atlas” mentions 'zephyr'."
     assert "the folder “atlas”" in server.dispatch("initialize", {})["instructions"]
     both = history.server("Atlas", "Hiring")
     assert "zephyr" in call(both, "get_transcript", {"id": history.outside["note"]})[0]
