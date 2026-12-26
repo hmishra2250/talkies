@@ -160,7 +160,8 @@ async function loadChat() {
     }
   } catch (error) {
     if (S.chat.key !== key || chatGen !== gen) return;
-    Object.assign(S.chat, { loaded: true, unavailable: error.message });
+    // Not reached for a moment, a chat that is there stays, with the field and what is typed in it.
+    if (error.body || !S.chat.loaded) Object.assign(S.chat, { loaded: true, unavailable: error.message });
   }
   updateChat();
 }
@@ -175,6 +176,7 @@ async function askChat({ question = "", preset = "", consent = "" } = {}) {
   const current = () => S.chat.key === key && chatGen === gen;
   const typed = question.trim();
   if (!typed && !preset) return;
+  const before = JSON.stringify(c.thread?.messages?.at(-1) || null);
   const shown = preset ? ASK.find(([id]) => id === preset)?.[1] || preset : typed;
   const messages = [...(c.thread?.messages || []), { role: "you", text: shown, pending: true }];
   Object.assign(c, { busy: true, asking: true, since: Date.now(), error: "", pendingConsent: null, confirmClear: false, thread: { ...(c.thread || {}), messages } });
@@ -196,7 +198,9 @@ async function askChat({ question = "", preset = "", consent = "" } = {}) {
     S.chat.asking = false;
     S.chat.busy = false;
     await loadChat(); // the thread says what went wrong, with the question
-    if (!S.chat.thread?.messages?.some((message) => message.error)) {
+    const last = S.chat.thread?.messages?.at(-1);
+    if (!last?.error || JSON.stringify(last) === before) { // or it only says so of an earlier one
+      if (last?.pending) messages.pop(); // nor could the chat be read: it isn't shown as asked
       S.chat.error = error.message;
       S.chat.draft ||= typed; // it was never asked: still in its field, to be sent again
     }

@@ -447,3 +447,44 @@ return { field: chatBox().value, html: chatText() };
     )
     assert result["field"] == "What did Priya promise?"
     assert "Talkies isn’t answering" in result["html"] and "Failed to fetch" not in result["html"]
+
+
+def test_a_failure_from_before_does_not_hide_that_a_question_was_not_sent(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + CHAT
+        + """
+const failed = (at) => [msg("you", "Who owns it?", { failed: true, at }),
+  msg("event", "Couldn't answer: busy", { error: true, at })];
+let kept = thread(...failed("10:00"));
+H.routes["/api/history"] = () => ({ ok: true, items: [meeting(7)] });
+H.routes["/api/meeting/chat"] = () => ({ ok: true, thread: kept, busy: false, model: claude,
+  consent: "", history_note: "" });
+H.routes["/api/meeting/chat/ask"] = () => { throw new TypeError("Failed to fetch"); };
+go("meetings");
+await H.advance(0);
+const ask = async () => {
+  typeChat("What did Priya promise?");
+  await sendChat();
+  await H.advance(0);
+  return { field: chatBox().value, says: S.chat.error };
+};
+const unsent = await ask();
+// Asked and failed the same way again: the chat says so itself, and has the question.
+H.routes["/api/meeting/chat/ask"] = () => {
+  kept = thread(...failed("10:00"), ...failed("10:05"));
+  return { ok: false, error: "busy" };
+};
+const answered = await ask();
+// Talkies is away for a moment: the chat can't be read either, and stays as it was.
+const away = () => { throw new TypeError("Failed to fetch"); };
+H.routes["/api/meeting/chat/ask"] = H.routes["/api/meeting/chat"] = away;
+const gone = { ...(await ask()), log: chatText().split('class="msg you').length - 1 };
+return { unsent, answered, gone };
+""",
+    )
+    typed = "What did Priya promise?"
+    assert result["unsent"] == {"field": typed, "says": "Talkies isn’t answering"}
+    assert result["answered"] == {"field": "", "says": ""}
+    assert result["gone"] == {**result["unsent"], "log": 2}
