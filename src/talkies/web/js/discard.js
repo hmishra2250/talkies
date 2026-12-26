@@ -74,15 +74,23 @@ const countOf = (items) => {
 };
 
 async function putMany(places) {
+  await changeMany(places); // and nothing back, as putStatus
+}
+
+// Answers the published pages that still show one of them, each said once.
+async function changeMany(places) {
+  const pages = new Set();
   for (const [id, status] of places) {
     const { item } = await sendJson(`/api/transcripts/${id}/status`, "POST", { status });
     replaceEverywhere(item);
+    if (item.pages) pages.add(item.pages.said);
   }
   S.multi.clear();
   S.insights.clear();
   staleLists();
   loadStats();
   if (onList()) await loadHistory({ reset: true });
+  return [...pages];
 }
 
 // Those as they were, for the way back.
@@ -92,10 +100,10 @@ async function statusOfMany(items, status) {
   const now = new Map(items.map((item) => [item.id, status || revivedAs(item)]));
   const what = countOf(items);
   try {
-    await putMany(now);
+    const pages = await changeMany(now);
     did({
       items: [...now.keys()],
-      said: status ? `Discarded ${what}. They are under Discarded until you delete them.` : `Restored ${what}`,
+      said: status ? [`Discarded ${what}. They are under Discarded until you delete them.`, ...pages].join(" ") : `Restored ${what}`,
       undone: status ? `Restored ${what}` : `Discarded ${what} again`,
       back: () => putMany(was),
       again: () => putMany(now),
