@@ -19,7 +19,7 @@ The full reference behind the [README](../README.md). Each section stands on its
 
 **To look something up:** [macOS](#macos) · [Linux](#linux) · [Configuration](#configuration) ·
 [Files and folders](#files-and-folders) · [CLI reference](#cli-reference) ·
-[Shadow cleanup](#shadow-cleanup) ·
+[Another cleanup alongside](#another-cleanup-alongside) ·
 [Compare models and benchmark your voice](#compare-models-and-benchmark-your-voice)
 
 ## Setting up
@@ -845,7 +845,7 @@ The folders are in `[project_folders]` and the words left alone in `[project_wor
 
 </details>
 
-### Say the right word
+### Correct the last dictation
 
 One word came out wrong. Hold **Shift** with the talk key and say it again: what you say then is
 never new text, always about the last dictation. While you hold the keys the pill shows a pencil
@@ -982,7 +982,7 @@ spoken and the pill says why; so it is when the rewrite [doesn't hold
 up](#kept-your-words) against what you said. History shows what you said, with **Use what you
 said** and **Rewrite again**.
 
-### Linux hotkey
+### The talk key on Linux
 
 The main dictation flow is press-and-hold with a configurable key:
 
@@ -1050,7 +1050,7 @@ It is settled as you press the key, so
 changing apps while you speak doesn't change it. The pill shows the mode's name when it isn't
 your default.
 
-- **By client or project** — Attach [named dictionaries](scoped-words.md) and choose whether
+- **By client or project** — Attach [client and project dictionaries](scoped-words.md) and choose whether
   to include the personal list. Lists affect the dictated words, not access to History.
 - **By website** — Adding exact hostnames on the **Modes** page allows Talkies to read the
   foreground browser's document address on a Mac to choose a mode. Review imported site rules.
@@ -1254,7 +1254,7 @@ of the 60 harmful ones: mostly who did what, and mistakes in translations and re
 words are new anyway. Read what matters before you send it. Turn it off with **Checks each edit
 before it's pasted** (Settings › Rewriting, `behavior.check_edits`).
 
-## Shadow cleanup
+## Another cleanup alongside
 
 Settings › Cleanup › Try another cleanup alongside compares a second editor with the cleanup you use, on what you really
 dictate, without changing anything you paste. Once a dictation is pasted, the shadow editor
@@ -2194,7 +2194,7 @@ time. The record never holds the words themselves.
 
 | On the list | When |
 | --- | --- |
-| Anthropic or OpenAI, through Claude Code or Codex | A write-up, an answer about your meetings, an edit, a rewrite or the shadow cleanup, if you chose one of them |
+| Anthropic or OpenAI, through Claude Code or Codex | A write-up, an answer about your meetings, an edit, a rewrite or another cleanup alongside, if you chose one of them |
 | Slack, Notion, or a webhook's address | You pressed Send, or turned on auto-send |
 | A file you share: a [collection](collections.md) or a list of [shared words](shared-words.md) | You made or refreshed the page, or a word on the list changed. Talkies writes the file in your folder; whatever syncs that folder carries it off |
 | Claude, ChatGPT or the app in front | You put a meeting into it: **Ask**, or pasting the meeting's context |
@@ -2321,7 +2321,7 @@ macOS asks for three permissions, each naming **Talkies**, and a fourth if you u
 
 | Permission | Why | When it is asked |
 | --- | --- | --- |
-| **Input Monitoring** | hearing the hold key anywhere | when Talkies starts |
+| **Input Monitoring** | hearing the talk key anywhere | when Talkies starts |
 | **Accessibility** | pasting with Command+V, and swallowing Fn, Esc and the shortcuts below | when Talkies starts |
 | **Microphone** | recording | when you press **Allow the microphone** in setup, or on your first recording |
 | **Calendars** (optional) | naming meetings from Calendar | when you turn on Settings › Connections › Calendar with Calendar as the source |
@@ -2356,7 +2356,7 @@ The defaults match Wispr Flow, and Talkies adds two of its own (Shift+fn and Con
 | **fn+Space** | Hands-free: keep talking without holding anything; press **fn** to finish |
 | **Esc** while recording | Cancel: nothing is pasted, the transcript is kept in history |
 | **fn+N** | Record a voice note: it is never pasted, and is saved under Voice notes; press **fn** (or **fn+N**) to save it |
-| Hold **Shift+fn** | Correct the last dictation: say the right word, and only that is changed ([Say the right word](#say-the-right-word)) |
+| Hold **Shift+fn** | Correct the last dictation: say the right word, and only that is changed ([how it works](#correct-the-last-dictation)) |
 | **Control+Command+R** | Read the selected text aloud, or the last dictation; again, or **Esc**, stops it ([Read aloud](#read-aloud)) |
 | **Control+Command+K** | [Find what you said](#find-what-you-said-from-any-app) and paste it here; another letter in Settings |
 | **Control+Command+P** while recording hands-free, a voice note or a meeting | Pause: the microphone is closed; again to go on |
@@ -2410,7 +2410,7 @@ Hides my words in the menu**: it then says how many words each has.
 Below them are **Start Dictation**, **Record a Voice Note**, **Record a Meeting** (named after a call
 Talkies noticed, such as **Record Zoom Meeting**), **Paste Meeting So Far** (⌃⌘M), **Ask About This Meeting** (Claude or
 ChatGPT, with a request), **Copy Last Transcript** (⌃⌘C),
-**Transform Selection** (each transform; **Cancel Editing** while one works), **Open Talkies…** (the window: history, meetings, corrections, dictionary, hotkey settings), **Find What You Said…** (⌃⌘K), **Show Live Panel** (⌃⌘L, from any app: the live transcript and the meeting's chat in a small
+**Transform Selection** (each transform; **Cancel Editing** while one works), **Open Talkies…** (the window: history, meetings, corrections, dictionary, shortcuts), **Find What You Said…** (⌃⌘K), **Show Live Panel** (⌃⌘L, from any app: the live transcript and the meeting's chat in a small
 window that floats over the call, where macOS allows it over a full-screen Zoom; its Copy takes
 the meeting so far or its last 5 minutes, and each line and answer has its own; checked while
 it is open, and opened by itself as a meeting starts when Settings, Meetings says so), the
@@ -2444,9 +2444,9 @@ errors in them.
 
 ### Requirements
 
-- **GNOME, on Xorg or Wayland.** On Xorg ("Ubuntu on Xorg"), Talkies listens for the hold key
+- **GNOME, on Xorg or Wayland.** On Xorg ("Ubuntu on Xorg"), Talkies listens for the talk key
   with `xinput test-xi2 --root` and `xmodmap`, and pastes with `xclip` and `xdotool`. On Wayland
-  ("Ubuntu", the default), it reads the hold key from the keyboards' device files and pastes
+  ("Ubuntu", the default), it reads the talk key from the keyboards' device files and pastes
   through GNOME's remote desktop portal ([Wayland](#wayland) below). `talkies doctor` says which
   session it found and what is missing.
 - **Ubuntu 24.04 or Debian 13, or newer, with GNOME**, and PulseAudio or PipeWire for audio. The installer adds the
@@ -2500,7 +2500,7 @@ Two things need you once:
   the clipboard, presses Ctrl+V (Ctrl+Shift+V in terminals) and puts the previous clipboard back
   with each format it held, as on Xorg. If you choose Cancel, each dictation is only copied, with a
   message saying so, until you choose **Ask now** in [setup](#setting-up) or run `talkies restart`.
-- **The hold key.** Wayland keeps apps from seeing each other's keys, so Talkies reads the
+- **The talk key.** Wayland keeps apps from seeing each other's keys, so Talkies reads the
   keyboards' device files, which needs the `input` group:
 
   ```bash
@@ -2584,8 +2584,8 @@ Useful defaults:
 | `behavior.hold_key` | `"Control_R"` (Linux), `"Fn"` (macOS) | X11 key name, captured keycode, or key combination for press-and-hold dictation (the same names on Wayland) |
 | `audio.microphone` | `"auto"` | `"auto"` (Automatic, see [Which microphone](#which-microphone)), `"default"` (the system's), or a device as Settings lists it |
 | `behavior.hold_hotkey` | `true` | Listens for the talk key (`xinput` on Xorg, the keyboards' device files on Wayland, the event tap on a Mac, which also hears the Control+Command shortcuts: off turns those off too) |
-| `behavior.talk_button` | `"off"` | A mouse's side button that talks as the hold key does, beside it: `"back"`, `"forward"` or `"off"` (Settings, Keys) |
-| `behavior.correct_key` | `"shift"` | Held with the talk key, corrects the last dictation: `"shift"`, `"control"`, `"alt"`, `"super"` or `"off"` (Settings, Keys; [Say the right word](#say-the-right-word)) |
+| `behavior.talk_button` | `"off"` | A mouse's side button that talks as the talk key does, beside it: `"back"`, `"forward"` or `"off"` (Settings, Keys) |
+| `behavior.correct_key` | `"shift"` | Held with the talk key, corrects the last dictation: `"shift"`, `"control"`, `"alt"`, `"super"` or `"off"` (Settings, Keys; [Correct the last dictation](#correct-the-last-dictation)) |
 | `behavior.read_key` | `"Control+Super+r"` | Reads the selected text aloud, or the last dictation; `""` for none ([Read aloud](#read-aloud)) |
 | `behavior.read_voice` | `""` | The voice it reads in, by this computer's name for it; empty for the system's own |
 | `behavior.read_speed` | `1.0` | How fast it reads, from 0.5 to 3; 1 is a normal pace |
@@ -2656,7 +2656,7 @@ Useful defaults:
 | `behavior.hide_words_in_menu` | `false` | The menu bar's menu says how many words each of your last dictations has, not how it begins |
 | `behavior.never_send` | `false` | Nothing leaves this computer, whatever else is chosen: see [What left this computer](#what-left-this-computer) |
 | `behavior.left_retention_days` | `0` | Days a line stays in the record of what left, from when it was last added to; `0` keeps them all |
-| `behavior.shadow_provider` | `""` | Shadow cleanup: off (`""`), `"editor"`, `"local"`, `"claude"` or `"codex"`. See [Shadow cleanup](#shadow-cleanup) |
+| `behavior.shadow_provider` | `""` | Another cleanup alongside: off (`""`), `"editor"`, `"local"`, `"claude"` or `"codex"`. See [Another cleanup alongside](#another-cleanup-alongside) |
 | `behavior.shadow_model` | `""` | The editor's `.gguf` file, or the local server's or CLI's model; empty uses the provider's default |
 | `behavior.shadow_llama_server` | `""` | Where `llama-server` is, when it isn't on PATH or in Homebrew's folder (config.toml only) |
 | `behavior.cleanup_level` | `""` | `"none"`, `"light"`, `"standard"` or `"polished"` set the six cleanup switches; `"custom"` or empty follows them. See [Cleanup levels](#cleanup-levels) |
@@ -2856,7 +2856,7 @@ talkies dashboard       # open the window (--no-open prints the URL)
 talkies download-model  # download a speech model: auto, voices, or a model name
 talkies export-benchmark   # list the dictations you corrected, with their sound
 talkies benchmark       # compare speech models on them (see Compare models and benchmark your voice)
-talkies shadow export   # the shadow cleanup's versions of your dictations, as a file
+talkies shadow export   # the other cleanup's versions of your dictations, as a file
 talkies setup           # Linux: speech models, service and shortcuts for this user (the .deb runs it)
 talkies install         # macOS: Talkies.app and its login item; Linux: the service and GNOME shortcut
 talkies build-app       # macOS: build Talkies.app only

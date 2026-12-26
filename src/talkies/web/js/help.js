@@ -178,7 +178,7 @@ const guideLink = (page, label, look = "link") => `<a class="${look}" href="${GU
    the command to copy, and its page of the guide. */
 const MORE = [
   ["Meetings", [
-    ["more-clip", "Send a client only the two minutes that matter", ["clip", "cut", "excerpt", "extract", "highlight", "part of a recording", "send a part", "trim"],
+    ["more-clip", "Send a client only the two minutes that matter", ["clip", "cut", "excerpt", "extract", "highlight", "export a passage", "part of a recording", "send a part", "trim"],
       "Saves the sound, the text and the subtitles of one part of a meeting in a new folder. A meeting’s page does it too: press Share there, then Cut a clip.", "talkies clip 42 ~/Desktop/decision --start 90 --end 135", "meeting-clips.md"],
     ["more-captions", "Read a call in two languages while people talk", ["captions", "translate", "translation", "live translation", "bilingual", "interpreter", "foreign language", "two languages", "live subtitles"],
       "Shows what is said and its translation side by side, from a writing model on this computer. Check names and numbers before you quote them.", "talkies captions --to French", "captions.md"],

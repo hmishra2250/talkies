@@ -1,13 +1,13 @@
 # Client and project dictionaries
 
-On Modes, open **Client and project dictionaries** to create a named list. Enter one spelling
-per line, or `heard = written` (or `heard -> written`) for a replacement. Save it, then change a mode and select the
-lists it should use. The normal Dictionary page remains your personal list. Its switch on each
+On Modes, open **Client and project dictionaries** to create one. Enter one spelling
+per line, or `heard = written` (or `heard -> written`) for a replacement. Save it, then change a
+mode and select the lists it should use. The normal Dictionary page remains your personal list. Its switch on each
 mode controls whether those personal replacements are included.
 
 Selected lists are applied in their displayed order after the personal list. If two lists have
 the same spoken words, ignoring capitalization, the later list supplies the spelling. Lists
-are shared definitions and can be selected in several modes. Clearing a named list removes its
+are shared definitions and can be selected in several modes. Clearing a list removes its
 words without changing the modes that select it. Saving a list under another name renames it, and
 the modes that select it follow. Remove dictionary takes the list out of them, and Undo puts both
 back. A new list can't take a name that is in use, and a list changed in another window since you
@@ -27,10 +27,10 @@ controlled by the mode's project-name switch.
 
 Notes, meetings and imported audio files use the personal dictionary. They do not inherit the
 mode chosen for a dictation. Transcribing a dictation again uses its recorded mode and the
-current definitions of that mode's named lists. A removed custom mode retains its selected
+current definitions of that mode's dictionaries. A removed custom mode retains its selected
 list names in History.
 
-Take everything out includes named lists in Words and settings.json and the readable
+Take everything out includes these dictionaries in Words and settings.json and the readable
 Dictionary.md. Bring things in previews each list separately. A list differing from one already
 on this computer is not preselected, so you can choose whether to replace it. Modes and their
 list selections are also brought in, and find a list you have under the same name, whatever its
