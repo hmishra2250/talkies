@@ -197,19 +197,29 @@ function updateSetup() {
 // What going on without this step means.
 const WITHOUT = {
   model: "Until it’s here, nothing can be written down.",
-  access: "Until then, Talkies can’t hear your key or write for you.",
   microphone: "You can go on without this test.",
   key: "You can go on without this test.",
   keep: "Until you choose, it stays as it says here.",
   assistants: "You can do it at any time in Connections.",
 };
 
+// What each permission is for, as what doesn't work without it.
+const CANNOT = { input_monitoring: "hear your key", keyboards: "hear your key", accessibility: "write for you", paste: "write for you", microphone: "hear what you say" };
+
+function without() {
+  if (S.step !== "access") return S.step === "key" && keyIsDeaf() ? "" : WITHOUT[S.step] || "";
+  const left = (S.setup?.access || []).filter(lacking).map((item) => CANNOT[item.key]).filter(Boolean);
+  // All allowed, and Talkies has only to start again: it is told of neither yet.
+  const cannot = left.length ? left : ["hear your key", "write for you"];
+  return `Until then, Talkies can’t ${[cannot.slice(0, -1).join(", "), cannot.at(-1)].filter(Boolean).join(" or ")}.`;
+}
+
 function stepOn() {
   // Aqua once the step has what it needs; until then going on is there, but quieter. A model
   // being downloaded needs nothing more from anyone.
   const done = (S.step === "pace" ? S.pace.spoken > 0 : stepDone(S.step)) || (S.step === "assistants" && noAssistants()) || (S.step === "model" && ["downloading", "loading"].includes(modelState(S.service || {}).state));
   const [action, label] = ["try", "pace"].includes(S.step) ? ["setup-done", "Go to Home"] : ["setup-next", done ? "Continue" : "Do this later"];
-  return `<button type="button" class="btn${done ? " pri" : ""}" data-action="${action}" data-focus="on">${label}</button>${!done && WITHOUT[S.step] && !(S.step === "key" && keyIsDeaf()) ? `<span class="dim">${WITHOUT[S.step]}</span>` : ""}${S.step === "try" && done && !stepDone("pace") ? '<button type="button" class="btn" data-action="setup-step" data-step="pace">Compare your typing and talking</button>' : ""}`;
+  return `<button type="button" class="btn${done ? " pri" : ""}" data-action="${action}" data-focus="on">${label}</button>${!done && without() ? `<span class="dim">${without()}</span>` : ""}${S.step === "try" && done && !stepDone("pace") ? '<button type="button" class="btn" data-action="setup-step" data-step="pace">Compare your typing and talking</button>' : ""}`;
 }
 
 function say(text) {
@@ -245,6 +255,8 @@ function modelState(service) {
     error: String(download.error || "Something went wrong").replace(/\.$/, ""),
   };
 }
+
+const fetchingModel = () => ["downloading", "loading"].includes(S.service?.model_download?.state);
 
 // How long is left, from how fast it has come since this page began to watch: said in minutes,
 // and only once there is enough to go on.
@@ -434,7 +446,8 @@ function viewKey() {
   let state = "";
   if (S.keySeen) state = `<p class="state ok">${svg("check")}Talkies hears ${esc(talkKey())}.</p>`;
   else if (talk.on === false) state = `<p class="state">The talk key is turned off. Turn it on under Keys in <button type="button" class="link" data-page-link="settings" data-setting="hold_hotkey">${pageLabel("settings")}</button>.</p>`;
-  else if (talk.needs_restart && S.setup.starting_again) state = "";
+  // Nothing more to do: it starts again by itself, though not during a download (window_home.py).
+  else if (talk.needs_restart && S.setup.starting_again) state = fetchingModel() ? '<p class="state">Talkies starts again when the speech model is here. Then it can hear your key.</p>' : "";
   else if (talk.needs_restart && mac()) state = `<div class="aside-row"><p>macOS won’t let Talkies hear keys until it starts again.</p>${restartButton(true)}</div>`;
   else if (talk.needs_restart) state = '<p class="state">Talkies can read your keyboards but hears no key from them. Run <code>talkies restart</code> in a terminal.</p>';
   else if (deaf && setupSteps().some(([key]) => key === "access") && !stepDone("access")) state = `<p class="state">Talkies can’t hear keys yet. <button type="button" class="link" data-action="setup-step" data-step="access">${mac() ? "Open Permissions" : "See what’s needed"}</button></p>`;

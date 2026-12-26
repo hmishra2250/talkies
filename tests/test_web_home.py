@@ -168,6 +168,30 @@ return { before, after: part("home-fix"), top: part("home-top"),
     assert "Nothing waiting" in result["top"]
 
 
+def test_a_microphone_that_macos_refuses_is_said_on_home(tmp_path: Path) -> None:
+    """The banner above the page knows of the other two permissions only."""
+
+    result = run_page(
+        tmp_path,
+        USED
+        + """
+service = { ...service, permissions: { input_monitoring: true, accessibility: true } };
+setup.access = [{ key: "input_monitoring", state: "allowed" },
+  { key: "accessibility", state: "allowed" }, { key: "microphone", state: "needed" }];
+await open();
+const refused = part("home-fix");
+setup.access[2].state = "unasked";
+await open();
+return { refused, unasked: part("home-fix") };
+""",
+    )
+    assert "Talkies can’t hear you yet" in result["refused"]
+    assert "macOS isn’t letting it use the microphone" in result["refused"]
+    assert 'data-action="setup-open" data-step="access"' in result["refused"]
+    assert "paste" not in result["refused"] and "talk key" not in result["refused"]
+    assert result["unasked"] == ""  # macOS asks for it at the first dictation
+
+
 def test_the_last_dictations_are_copied_by_button_and_by_number(tmp_path: Path) -> None:
     result = run_page(
         tmp_path,
