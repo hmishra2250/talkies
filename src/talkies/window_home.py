@@ -20,6 +20,7 @@ from . import (
     calendars,
     clients,
     clips,
+    connections,
     corrections,
     day,
     did,
@@ -485,6 +486,7 @@ for _page in (
     own_todos,
     clients,
     clips,
+    connections,
 ):
     READS |= _page.READS
     WRITES |= _page.WRITES

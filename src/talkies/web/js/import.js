@@ -36,7 +36,7 @@ function moveGroup() {
   const state = m.error ? `<p class="form-state err" role="alert">${esc(m.error)}</p>` : m.done ? `<p class="form-state" role="status">${esc(m.done)}</p>` : "";
   if (state) rows.push(`<div class="move-state">${state}</div>`);
   rows[0] = named("move-from", rows[0]);
-  return ["Move from another app", rows, "Nothing is changed in the other app, and importing sends nothing anywhere. For a folder from another computer, or a dictionary in a CSV or JSON file, run <code>talkies import --help</code> in a terminal.", true];
+  return ["Move from another app", rows, `Nothing is changed in the other app, and importing sends nothing anywhere. For a folder from another computer, or a dictionary in a CSV or JSON file, run <code>talkies import --help</code> in a terminal${commandFirst()}.`, true];
 }
 
 function moveAppRow(app, m) {

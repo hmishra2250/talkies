@@ -330,4 +330,4 @@ return { idle, live: nodes.page.innerHTML };
         search=PANEL,
     )
     for html in result.values():
-        assert html.count("talkies mcp") == 1 and "Claude Code or Codex" in html
+        assert html.count("once you connect them in Settings") == 1 and "Claude Code" in html

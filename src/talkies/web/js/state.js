@@ -318,7 +318,7 @@ async function load(page, { fresh = false } = {}) {
     } else if (page === "settings") {
       // Listed afresh each time Settings opens: a microphone plugged in since shows up, and a
       // setting changed elsewhere (the menu bar, another window, the CLI) shows as it is now.
-      await Promise.all([loadSettings(), loadSpeech(), loadTemplates(), loadFolders(), loadDestinations(), loadLeft(), loadSoundApps(), S.settings?.calendar?.names ? loadCalendar() : null, loadUpdate()]);
+      await Promise.all([loadSettings(), loadSpeech(), loadTemplates(), loadFolders(), loadDestinations(), loadConnections(), loadLeft(), loadSoundApps(), S.settings?.calendar?.names ? loadCalendar() : null, loadUpdate()]);
     }
   } catch (error) {
     if (page === "meeting" && S.meeting && !S.meeting.item) S.meeting.error = error.message;

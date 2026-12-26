@@ -693,7 +693,7 @@ function spokenEditNote(item, busy) {
   const said = (e.edits || []).map((command) => `“${esc(command)}”`).join(", then ");
   if (e.undone) return `<p class="why">Edited by voice (${said}), then put back as you said it here.</p>`;
   const what = e.deleted
-    ? `Deleted by voice (${said}).${item.status === "cancelled" ? " <code>talkies undo</code> pastes it again." : ""}`
+    ? `Deleted by voice (${said}).${item.status === "cancelled" && hasCommand() ? " <code>talkies undo</code> pastes it again." : ""}`
     : `Edited by voice: ${said}. You said “${esc(e.original)}”.`;
   const undo = !e.deleted && e.original !== item.text ? `<div class="acts" style="margin:0 0 12px"><button type="button" class="btn" data-action="edit-undo"${busy ? " disabled" : ""}>Use what you said</button></div>` : "";
   return `<p class="why">${what}</p>${undo}`;
@@ -767,7 +767,7 @@ function compareCard(item) {
   const options = (S.models?.installed || []).filter((m) => bare(m) !== current);
   if (!S.models) return `<div class="side-note"><p class="note">Finding your models…</p></div>`;
   if (!options.length) {
-    return `<div class="side-note"><p class="note">No other speech model is installed. Add one with <code>talkies download-model small.en</code>.</p><button type="button" class="btn" data-action="compare-close">Close</button></div>`;
+    return `<div class="side-note"><p class="note">No other speech model is installed. Add one with <code>talkies download-model small.en</code>${commandFirst()}.</p><button type="button" class="btn" data-action="compare-close">Close</button></div>`;
   }
   const select = `<select class="field sel" data-input="compare-model" aria-label="Model to compare with">${options
     .map((m) => `<option value="${esc(m)}"${m === c.model ? " selected" : ""}>${esc(m)}</option>`)

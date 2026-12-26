@@ -17,6 +17,7 @@ its file while it runs.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -34,13 +35,22 @@ from pathlib import Path
 from typing import Any
 
 from .platform import IS_MACOS
+from .shell_command import placed
 
 NAME = "talkies"
 CLI_TIMEOUT = 60
+WHAT_IT_READS = (
+    "What it reads from your meetings becomes part of your chat with it, so it goes to the "
+    "company that runs its model. Meetings marked private are never read."
+)
 
 
 class InstallError(Exception):
-    """Why nothing was changed, in words for the user."""
+    """Why nothing was changed, in words for the user; ``lines`` is what to put in by hand."""
+
+    def __init__(self, why: str, lines: str = "") -> None:
+        super().__init__(why)
+        self.lines = lines
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,7 +122,7 @@ def entry(command: list[str]) -> dict[str, Any]:
 
 
 def snippet(client: Client, command: list[str]) -> str:
-    """What to add by hand."""
+    """What to add by hand, to a file laid out as usual."""
 
     if client.kind == "toml":
         return _toml_table(command)
@@ -245,6 +255,7 @@ _KEY = r"""(?:"{0}"|'{0}'|{0})"""
 _MINE = r"\s*\.\s*".join((_KEY.format("mcp_servers"), _KEY.format(NAME)))
 _MY_TABLE = re.compile(rf"(?m)^[ \t]*\[\s*{_MINE}\s*(?:\.[^\]\n]*)?\][ \t]*(?:#[^\n]*)?(?:\n|$)")
 _ANY_TABLE = re.compile(r"(?m)^[ \t]*\[")
+_IN_BRACES = re.compile(rf"(?m)^[ \t]*{_KEY.format('mcp_servers')}[ \t]*=[ \t]*\{{")
 
 
 def _toml_table(command: list[str]) -> str:
@@ -254,6 +265,22 @@ def _toml_table(command: list[str]) -> str:
 
     args = ", ".join(quoted(arg) for arg in command[1:])
     return f"[mcp_servers.{NAME}]\ncommand = {quoted(command[0])}\nargs = [{args}]\n"
+
+
+def _by_hand(client: Client, text: str, command: list[str]) -> tuple[str, str]:
+    """What to do to this very file, and the lines for it. Codex reads its servers written as
+    tables or inside braces, and a table added to a file with braces makes all of it unreadable."""
+
+    servers = _FORMATS[client.kind].parse(text).get(_FORMATS[client.kind].servers, {})
+    if client.kind != "toml" or not (servers and NAME in servers or _IN_BRACES.search(text)):
+        return "Add this yourself:", snippet(client, command)
+    _header, *lines = _toml_table(command).splitlines()
+    if _MY_TABLE.search(text):
+        return f"In [mcp_servers.{NAME}], make command and args these:", "\n".join(lines) + "\n"
+    inline = f"{NAME} = {{ {', '.join(lines)} }}\n"
+    if NAME in servers:
+        return f"Make the {NAME} server in it this:", inline
+    return "Add this yourself, inside the braces of mcp_servers with a comma between:", inline
 
 
 def _parse_toml(text: str) -> dict[str, Any]:
@@ -401,7 +428,11 @@ def _back_up(path: Path) -> Path:
 
 
 def _claude_cli() -> str | None:
-    return shutil.which("claude")
+    """Its command, also when an app opened from the Dock asks, whose PATH is short."""
+
+    from .llm.cli import find_cli
+
+    return find_cli("claude")
 
 
 def _run_claude(asks: tuple[str, ...]) -> None:
@@ -415,7 +446,11 @@ def _run_claude(asks: tuple[str, ...]) -> None:
             check=False,
             # It only changes a file: without this it would also look for an update and report on
             # itself (as in llm.cli.child_env).
-            env={**os.environ, "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"},
+            env={
+                **os.environ,
+                "PATH": os.pathsep.join((os.path.dirname(asks[0]), os.environ.get("PATH", ""))),
+                "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+            },
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise InstallError(f"Claude Code didn't answer ({exc}).") from exc
@@ -473,6 +508,27 @@ class Change:
         return "\n".join([first, *([f"The file as it was: {backup}"] if backup else []), *rest])
 
 
+def _leads_here(mine: Any, command: list[str]) -> bool:
+    """Whether an entry starts this Talkies, by whichever of its names: ~/.local/bin/talkies and
+    what that links to are one program."""
+
+    if not isinstance(mine, dict):
+        return False
+    if {**mine, **entry(command)} == mine:
+        return True
+    program, args = mine.get("command"), mine.get("args")
+    if not isinstance(program, str) or not isinstance(args, list):
+        return False
+    found = shutil.which(os.path.expanduser(program))
+    if found and args == ["mcp"] and Path(found) == placed():
+        return True  # the script Settings puts in ~/.local/bin, which runs this Talkies
+    # Without -B or with it (platform.python_command) is no other place.
+    same = ["-I" if arg == "-IB" else arg for arg in args] == [
+        "-I" if arg == "-IB" else arg for arg in command[1:]
+    ]
+    return same and bool(found) and os.path.realpath(found) == os.path.realpath(command[0])
+
+
 def _asking(path: Path, asks: tuple[str, ...], done: str) -> Change:
     shown = f"This would run:\n\n    {shlex.join(asks)}\n\nwhich changes {path}."
     return Change(path, shown, done, asks=asks)
@@ -507,11 +563,12 @@ def plan(client: Client, command: list[str], path: Path | None = None) -> Change
     if not cli and not _present(client, path):
         raise InstallError(
             f"{client.name} doesn't seem to be on this computer (there is no {path.parent}), so "
-            "nothing was changed. Once it is, run this again, or add this yourself:"
+            "nothing was changed. Once it is, run this again, or add this yourself:",
+            snippet(client, command),
         )
     text, data = _read(client, path)
     mine = data.get(_FORMATS[client.kind].servers, {}).get(NAME)
-    if isinstance(mine, dict) and {**mine, **entry(command)} == mine:
+    if _leads_here(mine, command):
         return f"{client.name} is already connected to Talkies ({path}). Nothing was changed."
     if client.key == "claude-code" and mine is None and _claude_plugin(path):
         return "Claude Code already has the Talkies plugin, which connects it. Nothing was changed."
@@ -519,8 +576,7 @@ def plan(client: Client, command: list[str], path: Path | None = None) -> Change
         (
             f"{client.name} can now read Talkies ({path}).",
             client.restart,
-            "What it reads from your meetings becomes part of your chat with it, so it goes to "
-            "the company that runs its model. Meetings marked private are never read.",
+            WHAT_IT_READS,
         )
     )
     if cli and mine is None:
@@ -528,9 +584,10 @@ def plan(client: Client, command: list[str], path: Path | None = None) -> Change
     try:
         updated = _changed(client, text, command)
     except InstallError as exc:
+        how, lines = _by_hand(client, text, command)
         raise InstallError(
-            f"{path} is laid out in a way this can't change safely, so it was left as it "
-            "is. Add this yourself:"
+            f"{path} is laid out in a way this can't change safely, so it was left as it is. {how}",
+            lines,
         ) from exc
     if mine is None:
         shown = f"This would be added to {path}:\n\n{_added(text, updated)}"
@@ -559,13 +616,66 @@ def plan_removal(client: Client, path: Path | None = None) -> Change | str:
     except InstallError as exc:
         raise InstallError(
             f"{path} is laid out in a way this can't change safely, so it was left as it "
-            f"is. Take the {NAME} server out yourself. It was added as:"
+            f"is. Take the {NAME} server out yourself. It starts:",
+            f"{_runs(servers[NAME])}\n",
         ) from exc
     shown = (
         f"The {NAME} server would be taken out of {path}, with everything set for it. It "
         f"starts:\n\n    {_runs(servers[NAME])}"
     )
     return Change(path, shown, done, text, updated)
+
+
+def state(client: Client, command: list[str], path: Path | None = None) -> dict[str, str]:
+    """How ``client`` stands, for a list of them: {"id", "name", "state", "path"}, where state is
+
+    "absent"      not on this computer
+    "off"         here, and not connected; "change" is what connecting would do, word for word
+    "on"          connected to this Talkies
+    "plugin"      connected by the Claude Code plugin, which is taken out in Claude Code
+    "older"       connected to a Talkies in another place: "starts" is what it runs
+    "unreadable"  its file can't be read or safely changed: "why", and "change" the lines to add
+
+    Only its file is read. No program is run to find out.
+    """
+
+    path = path or config_path(client)
+    said = {"id": client.key, "name": client.name, "path": str(path)}
+    if not _present(client, path) and not (client.key == "claude-code" and _claude_cli()):
+        return {**said, "state": "absent"}
+    try:
+        servers = _read(client, path)[1].get(_FORMATS[client.kind].servers, {})
+        change = plan(client, command, path)
+    except InstallError as exc:
+        return {
+            **said,
+            "state": "unreadable",
+            "why": str(exc),
+            "change": exc.lines or snippet(client, command),
+        }
+    if isinstance(change, str):
+        return {**said, "state": "on" if NAME in servers else "plugin"}
+    if NAME in servers:
+        return {**said, "state": "older", "starts": _runs(servers[NAME]), "change": change.shown}
+    return {**said, "state": "off", "change": change.shown}
+
+
+def states(command: list[str] | None = None) -> list[dict[str, str]]:
+    command = command or server_command()
+    return [state(client, command) for client in CLIENTS.values()]
+
+
+def connect(key: str) -> str:
+    """Connect one now, the user having been shown where it is written; what was done."""
+
+    client = CLIENTS[key]
+    change = plan(client, server_command())
+    return change if isinstance(change, str) else change.make()
+
+
+def disconnect(key: str) -> str:
+    change = plan_removal(CLIENTS[key])
+    return change if isinstance(change, str) else change.make()
 
 
 def _at_a_terminal() -> bool:
@@ -587,8 +697,13 @@ def run(key: str, *, printing: bool = False, removing: bool = False, yes: bool =
     client = CLIENTS[key]
     command = server_command()
     if printing:
-        print(f"Add to {config_path(client)}:", file=sys.stderr)
-        print(snippet(client, command), end="")
+        path = config_path(client)
+        how, lines = f"Add to {path}:", snippet(client, command)
+        with contextlib.suppress(InstallError):  # a file it can't read: the usual lines
+            if lines != (right := _by_hand(client, _read(client, path)[0], command))[1]:
+                how, lines = f"{path}: {right[0]}", right[1]
+        print(how, file=sys.stderr)
+        print(lines, end="")
         return 0
     try:
         change = plan_removal(client) if removing else plan(client, command)
@@ -611,6 +726,6 @@ def run(key: str, *, printing: bool = False, removing: bool = False, yes: bool =
         print(f"talkies: {exc}", file=sys.stderr)
         if str(exc).endswith(":"):
             print(file=sys.stderr)
-            print(snippet(client, command), end="", file=sys.stderr)
+            print(exc.lines or snippet(client, command), end="", file=sys.stderr)
         return 1
     return 0

@@ -17,6 +17,10 @@ async function onClick(event) {
     await moveAction(action, target);
     return;
   }
+  if (action.startsWith("connect-")) {
+    await connectAction(action, target);
+    return;
+  }
   if (PROOF_ACTIONS[action]) {
     await PROOF_ACTIONS[action](target);
     return;

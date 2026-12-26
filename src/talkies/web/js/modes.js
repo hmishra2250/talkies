@@ -53,7 +53,7 @@ function modesPage() {
     <details class="more-on"><summary>Which mode is used, and other ways to choose one</summary>
     <p class="note">${esc(view.order)} ${modeKeysNote()}</p>
     <p class="note">A mode can have cue words too: a short list to speak through. ${esc(view.with_a_transform)}</p>
-    <p class="note">In a terminal, <code>talkies mode</code> lists these and <code>talkies mode Exact</code> picks one for the next dictation.</p></details></div>`;
+    <p class="note">In a terminal, <code>talkies mode</code> lists these and <code>talkies mode Exact</code> picks one for the next dictation${commandFirst()}.</p></details></div>`;
 }
 
 function modeKeysNote() {

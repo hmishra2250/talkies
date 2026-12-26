@@ -82,10 +82,15 @@ H.routes["/api/people"] = () => ({ ok: true, people: [{ name: "Ana", meetings: 2
 H.routes["/api/stats"] = () => ({ ok: true, stats: { count: 5, by_status: { pasted: 5 } } });
 H.routes["/api/left"] = () => ({ ok: true, left: 0, since: "2026-12-01T00:00:00Z" });
 H.routes["/api/update"] = () => ({ ok: true, update: { state: "idle", build: "0.2.1" } });
+H.routes["/api/connections"] = () => ({ ok: true,
+  terminal: { state: "ready", path: "~/.local/bin/talkies", ours: false },
+  assistants: ["claude-code", "claude-desktop", "codex", "cursor"]
+    .map((id) => ({ id, name: id, state: "absent", path: "~/x" })) });
 await loadHealth();
 await loadPeople();
 await loadStats();
 await loadSettings();
+await loadConnections();
 """
 )
 

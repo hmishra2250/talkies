@@ -353,8 +353,8 @@ function renderBanner() {
   } else if (S.offline) {
     tone = "error";
     html = `<span>Talkies isn’t responding. ${
-      mac() ? "Open Talkies from Applications, or run" : "Run"
-    } <code>talkies restart</code>.</span><button type="button" class="btn pri" data-action="reconnect">Try again</button>`;
+      mac() ? `Open Talkies from Applications${hasCommand() ? ", or run <code>talkies restart</code>" : ""}` : "Run <code>talkies restart</code>"
+    }.</span><button type="button" class="btn pri" data-action="reconnect">Try again</button>`;
   } else if (service.needs_restart && !region("setup")) {
     html = `<span>Accessibility is on, but Talkies has to start again to use it.</span>${restartButton(true)}`;
   } else if (missing.length && !region("setup")) {

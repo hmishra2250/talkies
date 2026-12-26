@@ -468,3 +468,119 @@ def test_mcp_alone_still_serves(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("talkies.mcp.serve", lambda: served.append(True) or 0)
     assert cli.main(["mcp"]) == 0
     assert served == [True]
+
+
+# What to add by hand is right for the file as it is ---------------------------------------------
+
+BY_HAND = [
+    # What Codex was asked to hold already; how the lines said are put into it.
+    (
+        'mcp_servers = { a = { command = "x" } }\n',
+        lambda text, said: text.replace(" }\n", ", " + said.strip() + " }\n"),
+    ),
+    (
+        '[mcp_servers]\ntalkies = { command = "old" }\n',
+        lambda text, said: text.replace('talkies = { command = "old" }\n', said),
+    ),
+    (
+        '[mcp_servers.talkies]\ncommand = "old"\nargs = [\n  "mcp",\n]\n',
+        lambda text, said: text.splitlines()[0] + "\n" + said,
+    ),
+]
+
+
+@pytest.mark.parametrize(("text", "follow"), BY_HAND)
+def test_the_lines_for_a_codex_file_make_it_work(
+    nowhere_real: Path, capsys: pytest.CaptureFixture[str], text: str, follow
+) -> None:
+    path = write(nowhere_real / ".codex/config.toml", text)
+    before = tomllib.loads(text)["mcp_servers"]
+    for asked in (["codex"], ["codex", "--print"]):
+        cli.main(["mcp", "install", *asked])
+        said = capsys.readouterr()
+        lines = said.out or said.err.partition(":\n\n")[2]
+        after = tomllib.loads(follow(text, lines))["mcp_servers"]
+        assert after == {**before, "talkies": ENTRY}, lines
+    assert path.read_text() == text
+
+
+# How each stands, for the window ----------------------------------------------------------------
+
+
+def standing() -> dict[str, str]:
+    return {said["id"]: said["state"] for said in mcp_install.states()}
+
+
+def test_each_assistant_says_how_it_stands(nowhere_real: Path) -> None:
+    assert set(standing().values()) == {"absent"} and list(nowhere_real.iterdir()) == []
+    write(nowhere_real / ".claude.json", "{}")
+    write(nowhere_real / ".codex/config.toml", '[mcp_servers.talkies]\ncommand = "/old/talkies"\n')
+    write(nowhere_real / ".cursor/mcp.json", "{ not json")
+    assert standing() == {
+        "claude-code": "off",
+        "claude-desktop": "absent",
+        "codex": "older",
+        "cursor": "unreadable",
+    }
+    code, _desktop, codex, cursor = mcp_install.states()
+    assert code["change"].startswith(f"This would be added to {nowhere_real}/.claude.json")
+    assert codex["starts"] == "/old/talkies"
+    assert "left as it is" in cursor["why"] and '"/opt/bin/talkies"' in cursor["change"]
+    said = mcp_install.connect("claude-code")
+    assert "can now read Talkies" in said and "The file as it was:" in said
+    mcp_install.connect("codex")
+    assert standing()["claude-code"] == standing()["codex"] == "on"
+    mcp_install.disconnect("claude-code")
+    assert standing()["claude-code"] == "off"
+    assert (nowhere_real / ".cursor/mcp.json").read_text() == "{ not json"
+    with pytest.raises(InstallError):
+        mcp_install.connect("cursor")
+
+
+def test_the_plugin_counts_as_connected(nowhere_real: Path) -> None:
+    write(
+        nowhere_real / ".claude" / "settings.json", '{"enabledPlugins": {"talkies@talkies": true}}'
+    )
+    assert standing()["claude-code"] == "plugin"
+
+
+def test_the_same_talkies_by_another_name_is_no_older_place(
+    nowhere_real: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The service and a terminal have other PATHs: one writes a link, one what it leads to."""
+
+    real = write(nowhere_real / "tools/talkies-local/bin/talkies", "#!/bin/sh\n")
+    real.chmod(0o755)
+    link = nowhere_real / ".local/bin/talkies"
+    link.parent.mkdir(parents=True)
+    link.symlink_to(real)
+    monkeypatch.setattr(mcp_install, "server_command", lambda: [str(real), "mcp"])
+    write(
+        nowhere_real / ".cursor/mcp.json",
+        json.dumps({"mcpServers": {"talkies": {"command": str(link), "args": ["mcp"]}}}),
+    )
+    assert standing()["cursor"] == "on"
+    link.unlink()
+    assert standing()["cursor"] == "older"
+
+
+def test_the_window_connects_one_and_says_what_was_written(nowhere_real: Path) -> None:
+    from talkies import window_home
+
+    path = write(nowhere_real / ".codex/config.toml", 'model = "x"\n')
+
+    def ask(command: str, **fields: object) -> dict:
+        return window_home.run(None, {"command": command, **fields})
+
+    done = ask("connect_assistant", id="codex", on=True)
+    assert "can now read Talkies (~/.codex/config.toml)" in done["said"]
+    assert "The file as it was: ~/.codex/config.toml.before-talkies-" in done["said"]
+    assert {one["id"]: one["state"] for one in done["assistants"]}["codex"] == "on"
+    done = ask("connect_assistant", id="codex", on=False)
+    assert "no longer reads Talkies" in done["said"]
+    assert tomllib.loads(path.read_text()) == {"model": "x"}
+    assert ask("connect_assistant", id="another", on=True)["ok"] is False
+    path.write_text("not toml")
+    refused = ask("connect_assistant", id="codex", on=True)
+    assert refused["ok"] is False and "left as it is" in refused["error"]
+    assert not refused["error"].endswith(":")  # the row shows the lines

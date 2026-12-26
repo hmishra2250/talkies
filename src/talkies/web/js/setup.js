@@ -57,7 +57,7 @@ function setupSteps() {
   const access = S.setup?.access || [];
   const steps = [["model", "Speech model"]];
   if (access.length) steps.push(["access", mac() ? "Permissions" : "Keyboard and pasting"]);
-  steps.push(["microphone", "Microphone"], ["key", "Talk key"], ["keep", "What to keep"], ["try", "Try it"], ["pace", "Typing and talking"]);
+  steps.push(["microphone", "Microphone"], ["key", "Talk key"], ["keep", "What to keep"], ["assistants", "Connect your assistants"], ["try", "Try it"], ["pace", "Typing and talking"]);
   return steps;
 }
 
@@ -65,14 +65,19 @@ function stepDone(key) {
   const service = S.service || {};
   if (key === "model") return service.model_ready !== false && Boolean(S.service);
   if (key === "access") return !S.setup?.talk_key?.needs_restart && !(S.setup?.access || []).some(lacking);
+  if (key === "assistants") return assistantsHere().some(isConnected);
   return Boolean(S.setup?.steps.includes(key));
 }
+
+// Left undone, these leave nothing of Talkies' own unready.
+const OPTIONAL = new Set(["assistants", "pace"]);
 
 // Not allowed, or allowed for some apps only (macOS 27.3's Choose Apps).
 const lacking = (item) => ["needed", "limited"].includes(item.state);
 
 function nextStep(after = "") {
-  const keys = setupSteps().map(([key]) => key).filter((key) => key !== "pace"); // optional: only when opened
+  // The last is only for who opens it; the assistants are passed by when none is known to be here.
+  const keys = setupSteps().map(([key]) => key).filter((key) => key !== "pace" && (key !== "assistants" || assistantsHere().length));
   const from = keys.indexOf(after) + 1;
   return [...keys.slice(from), ...keys.slice(0, from)].find((key) => key !== after && !stepDone(key)) || "try";
 }
@@ -107,6 +112,7 @@ function stepStatus(key) {
     if (!now || now.preset === "custom") return [stepDone("keep") ? "Your own choice" : "Not chosen yet"];
     return [now.preset === "everything" ? "Everything" : now.preset === "text_only" ? "Only the text" : `Text, and audio for ${keepSpan(now.days)}`];
   }
+  if (key === "assistants") return [assistantsStatus()];
   if (key === "pace") return [stepDone("pace") ? `You type ${typingNow()} words a minute` : "Optional, 40 seconds"];
   return [stepDone("elsewhere") ? "Working in your apps" : stepDone("try") ? "Now try another app" : "Your first dictation"];
 }
@@ -125,6 +131,7 @@ function mountSetup() {
   updateSetup();
   watchSetup();
   if (!S.speech) loadSpeech().then(() => region("setup") && updateSetup());
+  loadConnections().then(() => region("setup") && updateSetup());
 }
 
 const setupShape = () => JSON.stringify([setupSteps(), S.step, Boolean(S.setupOpen)]);
@@ -150,6 +157,7 @@ const STEP_TITLES = {
   microphone: "Say something",
   key: "Press your talk key",
   keep: "What should Talkies keep?",
+  assistants: "Connect your assistants",
   try: "Read this out loud",
   pace: "Type this line",
 };
@@ -162,6 +170,7 @@ function stepFrame(key) {
     microphone: `<div data-region="step-lead"></div><div class="wave" data-region="wave" aria-hidden="true">${"<i></i>".repeat(WAVE_BARS)}</div><div data-region="step-state"></div><div data-region="step-main"></div>`,
     key: '<div data-region="step-lead"></div><div class="press"><span class="press-k" data-region="press"></span><div data-region="step-state"></div></div><div data-region="step-main"></div>',
     keep: '<div data-region="step-main"></div>',
+    assistants: '<div data-region="step-main"></div>',
     try: `<div data-region="step-lead"></div><textarea class="rehearse" data-input="setup-try" rows="2" aria-label="Your first dictation lands here" aria-describedby="try-line" spellcheck="false"></textarea><div data-region="step-state"></div><div data-region="step-main"></div>`,
     pace: paceFrame(),
   };
@@ -192,12 +201,13 @@ const WITHOUT = {
   microphone: "You can go on without this test.",
   key: "You can go on without this test.",
   keep: "Until you choose, it stays as it says here.",
+  assistants: "You can do it at any time in Connections.",
 };
 
 function stepOn() {
   // Aqua once the step has what it needs; until then going on is there, but quieter. A model
   // being downloaded needs nothing more from anyone.
-  const done = (S.step === "pace" ? S.pace.spoken > 0 : stepDone(S.step)) || (S.step === "model" && ["downloading", "loading"].includes(modelState(S.service || {}).state));
+  const done = (S.step === "pace" ? S.pace.spoken > 0 : stepDone(S.step)) || (S.step === "assistants" && noAssistants()) || (S.step === "model" && ["downloading", "loading"].includes(modelState(S.service || {}).state));
   const [action, label] = ["try", "pace"].includes(S.step) ? ["setup-done", "Go to Home"] : ["setup-next", done ? "Continue" : "Do this later"];
   return `<button type="button" class="btn${done ? " pri" : ""}" data-action="${action}" data-focus="on">${label}</button>${!done && WITHOUT[S.step] && !(S.step === "key" && keyIsDeaf()) ? `<span class="dim">${WITHOUT[S.step]}</span>` : ""}${S.step === "try" && done && !stepDone("pace") ? '<button type="button" class="btn" data-action="setup-step" data-step="pace">Compare your typing and talking</button>' : ""}`;
 }
@@ -213,6 +223,7 @@ const STEP_VIEWS = {
   microphone: viewMicrophone,
   key: viewKey,
   keep: viewKeep,
+  assistants: viewAssistants,
   try: viewTry,
   pace: viewPace,
 };
@@ -846,7 +857,7 @@ async function setupAction(action, target) {
       openStep(nextStep(S.step));
       break;
     case "setup-leave": {
-      const undone = !S.setupOpen && setupSteps().some(([key]) => key !== "pace" && !stepDone(key));
+      const undone = !S.setupOpen && setupSteps().some(([key]) => !OPTIONAL.has(key) && !stepDone(key));
       await endSetup();
       if (undone) showToast(`Setup is in ${pageLabel("settings")} when you want it`);
       break;

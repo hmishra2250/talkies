@@ -97,7 +97,8 @@ const PANE_GROUPS = {
   connections: (c) => [
     calendarGroup(c.settings),
     destinationGroup(),
-    ["AI assistants", c.sw("assistants")],
+    assistantGroup(c.sw("assistants")),
+    terminalGroup(),
     moveGroup(),
   ],
   privacy: (c) => [

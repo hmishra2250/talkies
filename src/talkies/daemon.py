@@ -84,6 +84,7 @@ from . import (
     shadow,
     shapes,
     share,
+    shell_command,
     shortfall,
     speech_model,
     stepback,
@@ -1974,6 +1975,8 @@ class TalkiesService:
             "update": self.updates.summary(),
             # A settings file or a history that couldn't be read, in sentences.
             "troubles": self.troubles(),
+            # Whether `talkies` can be typed in a terminal: the window names it only then.
+            "command": shell_command.here(),
             **({"permissions": self._permissions()} if IS_MACOS else {}),
             # A restart for a permission macOS tells only a new process: about to come by itself, or
             # left to the user (window_home.start_again).
@@ -10973,6 +10976,7 @@ class Daemon:
             LOG.exception("Checking for interrupted voice separation failed")
         if self.service.config.behavior.sound_cues:
             self.service.speakers.prepare()
+        shell_command.refresh()  # the app may have been moved since the command was put there
         LOG.info("Talkies listening at %s", path)
         if self.dashboard:
             LOG.info("Talkies dashboard listening at %s", self.dashboard.url)
