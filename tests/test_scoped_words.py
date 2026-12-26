@@ -548,3 +548,36 @@ return { did, renamed, used, draft, theirs, apps: modes[0].apps };
     assert result["theirs"]["lists"] == {"Atlas": {"theirs": "Theirs"}}
     assert result["theirs"]["said"] == "Atlas has changed since, so it was left as it is"
     assert result["apps"] == ["Slack"]
+
+
+@pytest.mark.skipif(NODE is None, reason="node runs the page")
+def test_a_list_saved_twice_is_sent_once_and_what_is_typed_meanwhile_stays(tmp_path):
+    result = run_page(
+        tmp_path,
+        LISTS
+        + """
+await press("dictionary-open");
+const answer = H.routes["/api/modes"];
+let go_on;
+const held = new Promise((done) => { go_on = done; });
+H.routes["/api/modes"] = async (asked) => {
+  if (asked.method !== "GET") await held;
+  return answer(asked);
+};
+type("name", "Borealis"); type("entries", "Plimsy");
+const saving = [press("dictionary-save"), press("dictionary-save")];
+await H.settle();
+type("entries", "Plimsy\\nQuux");
+go_on();
+await Promise.all(saving);
+return { sent: sent.length, said: state(), saved: dictionaries.Borealis,
+  shown: [S.wordSet, box("entries").value], unsaved: hasUnsavedWork() };
+""",
+    )
+    assert result == {
+        "sent": 1,
+        "said": "",
+        "saved": {"Plimsy": "Plimsy"},
+        "shown": ["Borealis", "Plimsy\nQuux"],
+        "unsaved": True,
+    }

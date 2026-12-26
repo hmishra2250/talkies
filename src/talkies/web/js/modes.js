@@ -489,6 +489,8 @@ function wordEntries(text) {
 }
 
 async function saveWordSet() {
+  if (S.wordSaving) return; // pressed twice
+  S.wordSaving = true;
   const set = S.wordSet;
   const draft = S.wordDrafts.get(set);
   const listed = Object.keys(S.modes.dictionaries || {}).includes(set);
@@ -497,8 +499,10 @@ async function saveWordSet() {
     const entries = wordEntries(region("dictionary-entries").value);
     const before = listed ? { name: set, entries: draft?.was || S.modes.dictionaries[set] } : null;
     await turnWords(before, { name, entries });
+    const since = S.wordDrafts.get(set);
     S.wordDrafts.delete(set);
     const after = { name: S.wordSet, entries: S.modes.dictionaries?.[S.wordSet] || entries };
+    if (since && since !== draft) S.wordDrafts.set(S.wordSet, { ...since, was: after.entries }); // typed while it was saved
     if (!before) didWordSet(before, after, { said: `Added ${name}`, undone: `Removed ${name}` });
     else if (name !== set) didWordSet(before, after, { said: `Renamed ${set} to ${name}`, undone: `${set} has its name back` });
     else if (wordLines(before.entries) === wordLines(after.entries)) showToast(`Saved ${name}`);
@@ -507,6 +511,7 @@ async function saveWordSet() {
     S.wordState = error.message;
     if (listed && error.body) await wordSetRefused(set, draft);
   }
+  S.wordSaving = false;
   updatePage();
 }
 
