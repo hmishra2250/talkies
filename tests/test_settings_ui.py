@@ -94,7 +94,7 @@ def test_every_setting_in_every_section_is_in_the_window() -> None:
     # The tables of entries, each with a page or group of its own: the Dictionary, Snippets,
     # Style by app, Rewrite by app, Transforms (their shortcuts with them) and Modes.
     tables = {"replacements", "snippets", "styles", "transforms", "named_transforms", "modes"}
-    tables |= {"transform_keys"}
+    tables |= {"transform_keys", "dictionaries"}  # Named dictionaries use the Modes editor.
     # On the Dictionary page, both through one route (tests/test_web_project_names.py).
     tables |= {"project_folders", "project_words_off"}
     assert set(Config.__annotations__) - set(sections) == tables
