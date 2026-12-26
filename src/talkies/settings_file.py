@@ -31,6 +31,7 @@ UNREAD = "# Talkies couldn't read this line: "
 KEPT: dict[str, Path] = {}
 
 _HEADER = re.compile(r"[ \t]*\[")
+_QUOTED = re.compile(r'"(?:[^"\\]|\\.)*"')
 # "[behavior", "[behavior}": a table's name with its brackets wrong.
 _NEARLY_A_HEADER = re.compile(r"[ \t]*\[[ \t]*([A-Za-z_]+)[^A-Za-z0-9_\"'.]*(?:#.*)?")
 
@@ -132,9 +133,12 @@ def _what_can_be_read(text: str) -> tuple[dict[str, Any], str, tuple[int, ...]]:
 
 
 def _begins_more(line: str) -> bool:
-    """Whether a value begun on this line may go on below it."""
+    """Whether a value begun on this line may go on below it, or a slip on it be noticed only
+    there: a ' that isn't closed is, at the end of the file. (One within "..." is a letter.)"""
 
-    return "=" in line and any(mark in line for mark in ('"""', "'''", "[", "{"))
+    if "=" in line and any(mark in line for mark in ('"""', "[", "{")):
+        return True
+    return "'" in _QUOTED.sub("", line)
 
 
 def _line_of(error: tomllib.TOMLDecodeError, last: int) -> int:

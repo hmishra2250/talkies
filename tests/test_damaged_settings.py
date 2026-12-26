@@ -110,11 +110,21 @@ def test_a_list_or_a_text_that_isnt_closed_is_named_where_it_begins(path) -> Non
     assert "lines 4" in config.troubles[0]["text"]
 
 
+@pytest.mark.parametrize("slip", ['"client" = \'Client', "['snippets]", '"client" = "Client'])
+def test_a_quote_that_isnt_closed_leaves_out_its_own_line(path, slip) -> None:
+    path.write_text(f'{GOOD}{slip}\n[styles]\nMail = "formal"\n', encoding="utf-8")
+    config = load_config(path)
+    (trouble,) = config.troubles
+    assert trouble["line"] == GOOD.count("\n") + 1 and "The rest is used" in trouble["text"]
+    assert config.replacements == {"acme": "ACME"} and config.behavior.hold_key == "Alt_R"
+    assert config.styles["Mail"] == "formal"
+
+
 def test_a_text_that_isnt_closed_is_found_without_reading_the_file_for_every_word(
     path, monkeypatch
 ) -> None:
     before = GOOD.split("[replacements]")[0]
-    words = "".join(f'"heard {i}" = "written {i}"\n' for i in range(400))
+    words = "".join(f'"don\'t {i}" = "written {i}"\n' for i in range(400))
     path.write_text(
         f'{before}[snippets]\nsig = """Kind regards\nSam\n[replacements]\n{words}',
         encoding="utf-8",
