@@ -155,3 +155,16 @@ def test_follow_is_exclusive_and_json_lines_escape_newlines(store, monkeypatch, 
     lines = capsys.readouterr().out.splitlines()
     assert len(lines) == 1
     assert json.loads(lines[0])["text"] == "first\nsecond"
+
+
+def test_follow_advances_past_completed_rows_and_drops_deleted_retries(store):
+    session = formatters.Following(store)
+    retry = save(store, text="", status="failed")
+    last = save(store)
+    assert session.poll() == [{"id": last, "text": "Final cleaned text"}]
+    assert session.after == last and session.pending == [retry]
+    with store._connect() as connection:
+        connection.execute("DELETE FROM transcripts WHERE id = ?", (retry,))
+    store.update_text(last, "Revised in History")
+    assert session.poll() == []
+    assert not session.pending

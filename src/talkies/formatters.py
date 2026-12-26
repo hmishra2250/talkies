@@ -48,27 +48,39 @@ class Following:
 
     def __init__(self, store: TranscriptStore):
         self.database = store.database.as_uri() + "?mode=ro"
-        self.emitted: set[int] = set()
+        self.pending: list[int] = []
         with closing(sqlite3.connect(self.database, uri=True)) as connection:
             self.after = connection.execute(
                 "SELECT coalesce(max(id), 0) FROM transcripts"
             ).fetchone()[0]
 
     def poll(self) -> list[dict[str, object]]:
-        # Revisit newly created rows: a retry or an initially empty row can finish later.
+        # Only retries and unfinished rows need a second look. Never reread completed text
+        # on every tick or hold History open while the consumer reads the pipe.
+        query = (
+            "SELECT id, mode, status, text, metadata_json FROM transcripts "
+            "WHERE mode = 'dictation' AND "
+        )
         with closing(sqlite3.connect(self.database, uri=True)) as connection:
             connection.row_factory = sqlite3.Row
-            rows = connection.execute(
-                "SELECT * FROM transcripts WHERE id > ? AND mode = 'dictation' "
-                "AND status IN ('saved', 'pasted') ORDER BY id",
-                (self.after,),
-            ).fetchall()
+            connection.execute("BEGIN")
+            rows = []
+            for index in range(0, len(self.pending), 400):
+                retry = self.pending[index : index + 400]
+                slots = ",".join("?" for _ in retry)
+                rows.extend(connection.execute(query + f"id IN ({slots}) ORDER BY id", retry))
+            rows.extend(connection.execute(query + "id > ? ORDER BY id", (self.after,)))
         result = []
+        self.pending = []
         for row in rows:
             identity = int(row["id"])
-            if identity not in self.emitted and (text := final_text(dict(row))) is not None:
+            self.after = max(self.after, identity)
+            if row["status"] == "failed" or (
+                row["status"] in {"saved", "pasted"} and not str(row["text"] or "").strip()
+            ):
+                self.pending.append(identity)
+            elif (text := final_text(dict(row))) is not None:
                 result.append({"id": identity, "text": text})
-                self.emitted.add(identity)
         return result
 
 
