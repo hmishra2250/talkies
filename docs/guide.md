@@ -200,16 +200,17 @@ key, pasting, the microphone, and what became of your last dictation. The first 
 missing is its headline, with the one button that mends it. If nothing is missing it says so.
 
 Below are the questions people ask first, each with a short answer and the button that takes you
-there: how to dictate, stop, put a word right, teach it a name, find words that went astray, what
-leaves this computer. ⌘K finds them in your own words, such as "mistake" or "teach".
+there: how to dictate, stop, put a word right, teach it a name, why it can be slow, find words that
+went astray, what leaves this computer. ⌘K finds them in your own words, such as "mistake" or
+"too slow".
 
 ### By keyboard, and with bigger text
 
 ⌘K (Ctrl+K on Ubuntu) opens one field over any page. Type what you want to do, a setting's name, or
 words you said: ↑ and ↓ choose, Return does it, Esc closes it and puts the cursor back. On a
 dictation or voice note it found, Return opens it and ⌘C copies it. Type `heard -> meant` and Return
-teaches that word. With a model that writes your notes, its last row asks your meetings. In Talkies' own window ⌘1 to ⌘8 open the
-pages, ⌘, the settings, ⌘F searches the page and ⌘[ goes back; a browser keeps those keys for
+teaches that word. With a model that writes your notes, its last row asks your meetings.
+In Talkies' own window ⌘1 to ⌘8 open the pages, ⌘, the settings, ⌘F searches the page and ⌘[ goes back; a browser keeps those keys for
 itself. `?` shows them all.
 
 A page can be drawn again while you use it, as a dictation arrives or a recording begins. The field

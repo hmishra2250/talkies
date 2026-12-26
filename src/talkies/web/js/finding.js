@@ -123,8 +123,8 @@ function settingCommands() {
   // Settings in panes has all its rows by name, drawn or not, and lands on one by itself.
   if (typeof showSetting === "function") {
     return settingRows().filter((row) => row.id && row.title).map((row) => ({
-      id: `setting ${row.id}`, name: row.title, group: row.paneName, about: row.detail,
-      also: [SETTING_WORDS[row.id] || ""], setting: true, caps: settingCaps(row.id), run: () => goSetting(row),
+      id: `setting ${row.id}`, name: row.title, group: row.paneName, about: row.detail, heading: row.group,
+      also: [SETTING_WORDS[row.id] || "", row.group || ""], setting: true, caps: settingCaps(row.id), run: () => goSetting(row),
     }));
   }
   let html = "";
@@ -135,6 +135,12 @@ function settingCommands() {
   }
   return drawnSettings(html).map((row) => ({ ...row, id: `setting ${row.key || row.name}`, also: SETTING_ALSO[row.key] || [], setting: true, run: () => goSetting(row) }));
 }
+
+// The panes themselves, as the guide and Help name them.
+const paneCommands = () => PANES.map(([id, name, icon]) => ({
+  id: `pane ${id}`, name, icon, also: [pageLabel("settings"), "settings"], detail: () => pageLabel("settings"),
+  run: () => { openPane(id); go("settings"); },
+}));
 
 /* Settings, at this very row, tinted for a moment with its control in focus. What Settings still
    loads above it moves it: it is looked for again until that has settled, unless the reader has
@@ -262,10 +268,16 @@ function rowsNow(typed) {
   }
   for (const [i, entry] of dictionaryRows(typed).entries()) add(entry, { tier: OTHER_NAME, at: i }, 1.8, entry.id);
   const commands = new Set(all.map((one) => one.row.name));
+  for (const pane of paneCommands()) {
+    const fit = fitsName(typed, pane);
+    if (fit) add(commandRow(pane), fit, 1.9, pane.id);
+  }
   for (const setting of settingCommands()) {
     if (commands.has(setting.name)) continue; // the command by that name does it from here
     const fit = fitsName(typed, setting);
-    if (fit) add(commandRow(setting), fit, 2, setting.id);
+    // "Voice" and "Speed" say little by themselves: found by the heading over them, they name it.
+    const under = fit?.by && fit.by === setting.heading ? { ...setting, group: `${setting.group}, ${fit.by}` } : setting;
+    if (fit) add(commandRow(under), fit, 2, setting.id);
   }
   // Return takes the first: it is no place for what throws things away, unless it is asked for by
   // how it begins ("dictate" is not "Discard everything I dictated today").

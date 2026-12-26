@@ -230,7 +230,7 @@ const enter = async (value) => {
 await enter("*.github.com");
 const refused = { said: said(), kept: field().value };
 await enter("https://github.com/acme?tab=1, gitlab.com/acme");
-const taken = { said: said(), field: field().value, sites: modes[0].sites, toast: S.toast?.text ?? toast() };
+const taken = { said: said(), field: field().value, sites: modes[0].sites, toast: toast() };
 await enter("https://me:secret@evil.example/x");
 const secret = said();
 await enter("github.com, gitlab.com"); // as it is saved: nothing to say any more

@@ -165,7 +165,7 @@ const COMMANDS = [
   { id: "file", group: RECORDING, name: "Transcribe a file", also: ["audio", "video", "import", "upload", "open", "video to text"], icon: "file", when: () => !S.offline, here: () => S.page === "home", keys: ["mod+o"], run: () => nodes.filePick.click() },
   { id: "copy-last", group: RECORDING, name: "Copy the last dictation", also: ["clipboard", "paste"], icon: "copy", anywhere: () => (mac() ? caps(["⌃", "⌘", "C"], true) : ""), when: () => !S.offline && Boolean(S.count), run: () => tell("/api/last/copy", {}, `Copied. Paste anywhere with ${mac() ? "⌘V" : "Ctrl+V"}.`) },
   { id: "panel", group: RECORDING, name: "Find what you said, from any app", also: ["panel", "search", "history", "overlay", "spotlight"], icon: "search", anywhere: panelCaps, when: () => mac() && !S.offline && S.service?.panel_key != null, rare: true, run: () => tell("/api/panel", {}) },
-  { id: "correct", group: RECORDING, name: "Correct the last dictation by voice", also: ["change one word", "wrong word", "fix a word", "say it again", "misheard", "typo"], icon: "pen", anywhere: correctCaps, when: () => Boolean(correctCaps()), run: () => go("shortcuts") },
+  { id: "correct", group: RECORDING, name: "Correct the last dictation by voice", also: ["say the right word", "change one word", "wrong word", "fix a word", "say it again", "misheard", "typo"], icon: "pen", anywhere: correctCaps, when: () => Boolean(correctCaps()), run: () => go("shortcuts") },
   { id: "live-panel", group: RECORDING, name: "Show or hide the live panel", also: ["transcript", "overlay", "captions"], icon: "lines", anywhere: () => (mac() ? caps(["⌃", "⌘", "L"], true) : ""), when: () => !S.offline, here: () => isLive("meeting"), rare: true, run: () => tell("/api/live-panel", {}) },
 
   // The dictation, note or meeting that is open.
@@ -230,8 +230,8 @@ const COMMANDS = [
   { id: "save-year", group: "This year", name: "Save picture", also: ["png", "share"], icon: "save", here: () => S.page === "year", when: () => S.page === "year" && Boolean(S.year.data?.words), run: () => saveYear() },
 
   // Talkies itself.
-  { id: "updates", group: ABOUT_APP, name: "Check for updates", also: ["new version", "upgrade", "release"], icon: "again", rare: true, when: () => !S.offline, here: () => S.page === "settings", run: () => { goSetting({ id: "check_for_updates", key: "check_for_updates", group: "Updates" }); return updateStep("check"); } },
-  { id: "setup", group: ABOUT_APP, name: "Go through setup again", also: ["permissions", "first run", "welcome", "onboarding"], icon: "check", rare: true, when: () => !S.offline, run: () => press("setup-open") },
+  { id: "updates", group: ABOUT_APP, name: "Check for updates", also: ["new version", "upgrade", "release", "what’s new"], icon: "again", rare: true, when: () => !S.offline, here: () => S.page === "settings", run: () => { goSetting({ id: "check_for_updates", key: "check_for_updates", group: "Updates" }); return updateStep("check"); } },
+  { id: "setup", group: ABOUT_APP, name: "Go through setup again", also: ["permissions", "missing permission", "first run", "welcome", "onboarding"], icon: "check", rare: true, when: () => !S.offline, run: () => press("setup-open") },
   { id: "import", group: ABOUT_APP, name: "Move from another app", also: ["import", "wispr flow", "superwhisper", "macwhisper"], icon: "save", rare: true, when: () => !S.offline, run: () => press("move-open") },
   { id: "bigger", group: ABOUT_APP, name: "Bigger text", also: ["text size", "font", "zoom in", "larger letters"], icon: "lines", rare: true, when: () => nativeShell, run: () => nativePost({ size: 1 }) },
   { id: "smaller", group: ABOUT_APP, name: "Smaller text", also: ["text size", "font", "zoom out"], icon: "lines", rare: true, when: () => nativeShell, run: () => nativePost({ size: -1 }) },
@@ -240,11 +240,14 @@ const COMMANDS = [
 
 // Each page is a command too: the sidebar's, in its order, with ⌘1 to ⌘8, then the others.
 const PAGE_ALSO = {
-  home: ["start", "today"], history: ["dictations", "transcripts", "past"], insights: ["stats", "statistics", "numbers", "words per minute"],
-  dictionary: ["vocabulary", "words", "names", "spelling", "snippets", "replacements"], notes: ["memos"], meetings: ["calls", "ask"], modes: ["exact", "polished", "default mode"],
-  shortcuts: ["talk key", "hotkeys"], settings: ["preferences", "options"], todos: ["tasks", "action items"], left: ["sent", "cloud", "privacy", "network"],
+  home: ["start", "today", "what needs you"], history: ["dictations", "transcripts", "past", "search what I said", "search history", "needs a look"], insights: ["stats", "statistics", "numbers", "words per minute"],
+  dictionary: ["vocabulary", "words", "names", "spelling", "snippets", "replacements", "custom words", "names from your projects"], notes: ["memos", "shapes of a note"],
+  meetings: ["calls", "ask", "chat about a meeting", "hear the proof", "correct a line", "type my own notes", "by client", "share", "save as PDF"],
+  modes: ["exact", "polished", "default mode", "new mode", "custom mode", "custom prompt", "cue words", "cues", "modes per app", "app rules", "websites"],
+  shortcuts: ["talk key", "change hotkeys"], settings: ["preferences", "options"], todos: ["tasks", "action items", "due", "promises"], left: ["sent", "cloud", "privacy", "network", "what left this computer"],
   day: ["yesterday", "stand-up", "standup", "what did I do", "week"], year: ["2026", "wrapped", "review", "picture"],
   things: ["export", "backup", "back up", "import", "disk space", "storage", "move to another computer"],
+  help: ["what else Talkies can do", "commands", "doctor", "report a problem"],
 };
 function pageCommands() {
   const beside = NAV.filter(([key]) => key !== "settings");
