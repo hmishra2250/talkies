@@ -1479,6 +1479,8 @@ class Server:
                 lines.append("\n    ".join([_found_line(item), *shown]))
             structured["nowhere"] = others.nowhere
             found = _apart_note(query, len(rows), others)
+            if self._folders is not None:  # there may be some, which it isn't to deny
+                found = found.replace("in Talkies history", f"in {self._called()}", 1)
         if not items:
             return found, structured
         after = ""
