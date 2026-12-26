@@ -1144,6 +1144,9 @@ def import_wispr(args: argparse.Namespace) -> int:
     return 0
 
 
+HOTKEY_HELP = f"Linux: the keys that start a dictation ({HOTKEY.replace('%', '%%')} unless you say)"
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="talkies",
@@ -1335,7 +1338,9 @@ def build_parser() -> argparse.ArgumentParser:
     delivery.add_argument("--print", action="store_true", help="print instead of pasting")
     subparsers.add_parser("cancel", help="stop recording without pasting; History keeps it")
     undo = subparsers.add_parser("undo", help="paste the last cancelled dictation")
-    undo.add_argument("transcript_id", nargs="?", type=int)
+    undo.add_argument(
+        "transcript_id", nargs="?", type=int, help="its number in talkies history (or the last one)"
+    )
     dashboard = subparsers.add_parser("dashboard", help="open the Talkies window")
     dashboard.add_argument("--no-open", action="store_true", help="only print its address")
     dashboard.add_argument("--page", help="the window's page to open, such as shortcuts")
@@ -1376,11 +1381,11 @@ def build_parser() -> argparse.ArgumentParser:
     folders_do = folders.add_subparsers(dest="action")
     folders_do.add_parser("list", help="every folder, with how many items (the default)")
     made = folders_do.add_parser("create", help="make a folder")
-    made.add_argument("name")
+    made.add_argument("name", help="what to call it")
     made.add_argument("--rule", default="", metavar="TEXT", help="meetings whose title has TEXT")
     renamed = folders_do.add_parser("rename", help="rename a folder")
     renamed.add_argument("folder", help="name or id")
-    renamed.add_argument("name")
+    renamed.add_argument("name", help="what to call it from now on")
     ruled = folders_do.add_parser(
         "rule", help="file meetings whose title contains TEXT here as they are saved"
     )
@@ -1389,7 +1394,7 @@ def build_parser() -> argparse.ArgumentParser:
     deleted = folders_do.add_parser("delete", help="delete a folder; what is in it stays")
     deleted.add_argument("folder", help="name or id")
     moved = folders_do.add_parser("move", help="file items in a folder (see talkies history)")
-    moved.add_argument("ids", type=int, nargs="+", metavar="ID")
+    moved.add_argument("ids", type=int, nargs="+", metavar="ID", help="their numbers there")
     where = moved.add_mutually_exclusive_group(required=True)
     where.add_argument("--to", metavar="FOLDER", help="name or id")
     where.add_argument("--out", action="store_true", help="take them out of their folder")
@@ -1417,7 +1422,7 @@ def build_parser() -> argparse.ArgumentParser:
         made = templates_do.add_parser(verb, help=about)
         if verb == "edit":
             made.add_argument("template", help="id or name")
-        made.add_argument("--name", required=verb == "add")
+        made.add_argument("--name", required=verb == "add", help="what to call it")
         made.add_argument(
             "--instructions", help="what the notes should cover, and how (or - to read stdin)"
         )
@@ -1437,12 +1442,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="install Talkies.app and open it at login (macOS), or the user service and "
         "GNOME hotkey (Linux)",
     )
-    install_parser.add_argument("--hotkey", default=HOTKEY)
+    install_parser.add_argument("--hotkey", default=HOTKEY, metavar="KEYS", help=HOTKEY_HELP)
     setup_parser = subparsers.add_parser(
         "setup",
         help="set Talkies up for this user: speech models, service and shortcuts (Linux)",
     )
-    setup_parser.add_argument("--hotkey", default=HOTKEY)
+    setup_parser.add_argument("--hotkey", default=HOTKEY, metavar="KEYS", help=HOTKEY_HELP)
     setup_parser.add_argument("--open", action="store_true", help=argparse.SUPPRESS)
     download = subparsers.add_parser(
         "download-model", help="download a speech model, to use without a network"
@@ -1458,17 +1463,24 @@ def build_parser() -> argparse.ArgumentParser:
         "benchmark", help="compare speech models on dictations you corrected"
     )
     benchmark.add_argument("manifest", type=Path, help="the file export-benchmark wrote")
-    benchmark.add_argument("--model", action="append", dest="models")
-    benchmark.add_argument("--output", type=Path)
-    benchmark.add_argument("--device")
-    benchmark.add_argument("--compute-type")
-    benchmark.add_argument("--language")
-    benchmark.add_argument("--beam-size", type=int)
+    benchmark.add_argument(
+        "--model",
+        action="append",
+        dest="models",
+        help="a model to try, as in Settings; again for each more (your own, unless you name some)",
+    )
+    benchmark.add_argument("--output", type=Path, help="write the results to this file")
+    benchmark.add_argument("--device", help="cpu or cuda (the one in Settings)")
+    benchmark.add_argument("--compute-type", help="such as int8 (the one in Settings)")
+    benchmark.add_argument("--language", help="such as en, or auto (the one in Settings)")
+    benchmark.add_argument(
+        "--beam-size", type=int, help="higher is slower and may be more accurate"
+    )
     benchmark.add_argument("--online", action="store_true", help="allow model download")
     transcribe = subparsers.add_parser(
         "transcribe", help="transcribe audio or video files, as text or SRT/VTT subtitles"
     )
-    transcribe.add_argument("files", type=Path, nargs="+")
+    transcribe.add_argument("files", type=Path, nargs="+", help="the audio or video files")
     transcribe.add_argument(
         "-f",
         "--format",
@@ -2292,7 +2304,7 @@ def _speakers(args: argparse.Namespace) -> int:
     for pair in args.name:
         voice, _, name = pair.partition("=")
         if not voice or not _:
-            _say(f"Give --name as VOICE=NAME, e.g. them-2=Priya (got {pair!r})")
+            _say(f"Give --name as VOICE=NAME, e.g. them-2=Priya (got {pair!r})", file=sys.stderr)
             return 2
         response = send_request(
             {"command": "name_voice", "voice": voice.strip(), "name": name, **meeting}

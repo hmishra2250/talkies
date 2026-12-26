@@ -1,6 +1,7 @@
 """What the terminal command does when it is typed wrong, refused, interrupted or read by a person:
 a plain sentence, never a traceback, and nothing written over or sent out unasked."""
 
+import argparse
 import json
 import os
 import stat
@@ -283,3 +284,24 @@ def test_the_help_of_history_says_how_to_find_a_meeting(capsys) -> None:
     with pytest.raises(SystemExit):
         cli.main(["history", "--help"])
     assert "talkies history --mode meeting" in " ".join(capsys.readouterr().out.split())
+
+
+def test_every_option_says_what_it_is() -> None:
+    def bare(parser: argparse.ArgumentParser) -> list[str]:
+        found = []
+        for one in parser._actions:
+            if isinstance(one, argparse._SubParsersAction):
+                found += [name for below in one.choices.values() for name in bare(below)]
+            elif not one.help and not one.choices:
+                found.append(f"{parser.prog} {'/'.join(one.option_strings) or one.dest}")
+        return found
+
+    # Said in their own modules.
+    others = ("talkies collection", "talkies shared-words", "talkies inbox")
+    assert not [name for name in bare(cli.build_parser()) if not name.startswith(others)]
+
+
+def test_a_voice_named_the_wrong_way_is_an_error(home, capsys) -> None:
+    assert cli.main(["speakers", "--name", "garbage"]) == 2
+    said = capsys.readouterr()
+    assert said.out == "" and "VOICE=NAME" in said.err

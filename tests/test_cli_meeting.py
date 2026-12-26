@@ -125,7 +125,7 @@ def test_speakers_names_and_asks_again(monkeypatch, capsys) -> None:
     )
     assert sent == [{"command": "separate_voices"}] and "apart again" in out.out
     code, _sent, out = run(monkeypatch, capsys, ["speakers", "--name", "Priya"], SPEAKERS)
-    assert code == 2 and "VOICE=NAME" in out.out
+    assert code == 2 and "VOICE=NAME" in out.err
 
 
 def test_speakers_shows_who_was_recognised_and_the_people_known(monkeypatch, capsys) -> None:
