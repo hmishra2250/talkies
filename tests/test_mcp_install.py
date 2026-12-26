@@ -10,6 +10,7 @@ import pytest
 
 from talkies import cli, mcp_install
 from talkies.mcp_install import CLIENTS, InstallError
+from talkies.store import TranscriptStore
 
 COMMAND = ["/opt/bin/talkies", "mcp"]
 ENTRY = {"command": "/opt/bin/talkies", "args": ["mcp"]}
@@ -628,3 +629,118 @@ def test_the_window_connects_one_and_says_what_was_written(nowhere_real: Path) -
     refused = ask("connect_assistant", id="codex", on=True)
     assert refused["ok"] is False and "left as it is" in refused["error"]
     assert not refused["error"].endswith(":")  # the row shows the lines
+
+
+@pytest.fixture
+def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A client's project, the current directory, and a history with that client's folder."""
+
+    here = tmp_path / "atlas-app"
+    here.mkdir()
+    monkeypatch.chdir(here)
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    store = TranscriptStore(tmp_path / "state" / "talkies" / "history.sqlite3")
+    store.create_folder("Atlas")
+    store.create_folder("Hiring")
+    return here
+
+
+ATLAS = {"command": "/opt/bin/talkies", "args": ["mcp", "--folder", "Atlas"]}
+
+
+def test_claude_code_is_connected_for_one_project_and_one_folder(
+    nowhere_real: Path, claude: Path, project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    command = ["mcp", "install", "claude-code", "--folder", "Atlas"]
+    assert cli.main(command) == 1  # shown, and nobody has agreed
+    shown = capsys.readouterr()
+    assert "--scope project talkies -- /opt/bin/talkies mcp --folder Atlas" in shown.out
+    assert str(project / ".mcp.json") in shown.out and "--yes" in shown.err
+    assert not claude.exists()
+    assert cli.main([*command, "--folder", "hiring", "--yes"]) == 0
+    assert claude.read_text() == (
+        "mcp add --scope project talkies -- /opt/bin/talkies mcp --folder Atlas --folder hiring\n"
+    )
+    said = capsys.readouterr().out
+    assert "“Atlas” and “hiring”" in said and "keep it out of a repository" in said
+    assert "every folder" not in said  # nothing else connects it
+
+    # As Claude Code writes it. Then there is nothing to do, and another isn't written over.
+    ours = {"mcpServers": {"talkies": {"type": "stdio", **ATLAS, "env": {}}}}
+    write(project / ".mcp.json", json.dumps(ours))
+    assert cli.main([*command, "--yes"]) == 0
+    assert "already connected" in capsys.readouterr().out
+    assert cli.main(["mcp", "install", "claude-code", "--folder", "Hiring", "--yes"]) == 1
+    refused = capsys.readouterr().err
+    assert "mcp --folder Atlas" in refused and '"Hiring"' in refused
+    assert claude.read_text().count("\n") == 1
+
+
+def test_a_folder_before_install_counts_too(claude: Path, project: Path) -> None:
+    assert cli.main(["mcp", "--folder", "Atlas", "install", "claude-code", "--yes"]) == 0
+    assert claude.read_text().endswith("-- /opt/bin/talkies mcp --folder Atlas\n")
+
+
+def test_a_folder_that_isnt_there_connects_nothing(
+    claude: Path, project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    for name in ("Atlsa", "", "1"):
+        assert cli.main(["mcp", "install", "claude-code", "--folder", name, "--yes"]) == 1
+        said = capsys.readouterr()
+        assert f"no folder called “{name}”" in said.err and "Hiring" not in said.err
+    assert not claude.exists()
+
+
+@pytest.mark.parametrize(
+    ("also", "says"),
+    [
+        ({"mcpServers": {"talkies": ENTRY}}, "talkies mcp install claude-code --remove"),
+        ({"projects": {"HERE": {"mcpServers": {"talkies": ENTRY}}}}, "remove --scope local"),
+        ({"mcpServers": {"talkies": ATLAS}}, ""),
+    ],
+)
+def test_it_says_when_everything_is_read_all_the_same(
+    nowhere_real: Path,
+    claude: Path,
+    project: Path,
+    capsys: pytest.CaptureFixture[str],
+    also: dict[str, object],
+    says: str,
+) -> None:
+    text = json.dumps(also).replace("HERE", str(Path.cwd()))
+    write(nowhere_real / ".claude.json", text)
+    assert cli.main(["mcp", "install", "claude-code", "--folder", "Atlas", "--yes"]) == 0
+    said = capsys.readouterr().out
+    assert says in said if says else "every folder" not in said
+
+
+@pytest.mark.parametrize(
+    ("key", "where"),
+    [
+        ("codex", ".codex/config.toml"),
+        ("cursor", ".cursor/mcp.json"),
+        ("claude-desktop", "no settings for one project"),
+    ],
+)
+def test_the_others_are_given_the_lines(
+    project: Path, capsys: pytest.CaptureFixture[str], key: str, where: str
+) -> None:
+    assert cli.main(["mcp", "install", key, "--folder", "Atlas", "--yes"]) == 0
+    said = capsys.readouterr()
+    assert where in said.err and list(project.iterdir()) == []
+    parse = tomllib.loads if key == "codex" else json.loads
+    ((_servers, given),) = parse(said.out).items()
+    assert given == {"talkies": ATLAS}
+
+
+def test_connecting_again_doesnt_open_a_limited_one(nowhere_real: Path) -> None:
+    path = write(
+        nowhere_real / ".cursor" / "mcp.json", json.dumps({"mcpServers": {"talkies": ATLAS}})
+    )
+    assert "for some folders only" in install("cursor")
+    assert mcp_install.state(CLIENTS["cursor"], COMMAND)["state"] == "on"
+    # From a Talkies that is somewhere else now: this one, and still those folders only.
+    old = {**ATLAS, "command": "/old/talkies"}
+    path.write_text(json.dumps({"mcpServers": {"talkies": old}}))
+    install("cursor")
+    assert json.loads(path.read_text())["mcpServers"]["talkies"] == ATLAS

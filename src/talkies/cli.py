@@ -1546,6 +1546,13 @@ def build_parser() -> argparse.ArgumentParser:
         description="On its own, serves Talkies to an AI assistant over MCP (stdio): the "
         "assistant starts it. `install` connects an assistant on this computer.",
     )
+    mcp.add_argument(
+        "--folder",
+        action="append",
+        dest="served",
+        metavar="NAME",
+        help="give only what is in this folder, for one client's project (more than once for more)",
+    )
     mcp_do = mcp.add_subparsers(dest="mcp_command", metavar="install")
     connect = mcp_do.add_parser(
         "install",
@@ -1559,6 +1566,13 @@ def build_parser() -> argparse.ArgumentParser:
         nargs="?",
         choices=list(MCP_CLIENTS),
         help="which assistant (without it, asks about each that is on this computer)",
+    )
+    connect.add_argument(
+        "--folder",
+        action="append",
+        dest="filed",  # not as above: this one would take the place of that, with nothing in it
+        metavar="NAME",
+        help="only for the project in the current directory, and only what is in this folder",
     )
     connect_how = connect.add_mutually_exclusive_group()
     connect_how.add_argument(
@@ -1935,19 +1949,27 @@ def _run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
             print(benchmark_to_json(report), end="")
         return 0 if all(item["status"] == "ok" for item in report["models"]) else 1
     if args.command == "mcp":
+        folders = args.served
         if args.mcp_command == "install":
             from . import mcp_install
 
+            folders = [*(folders or []), *(args.filed or [])]
             if args.client is None:
-                if args.print or args.remove or args.yes:
+                if args.print or args.remove or args.yes or folders:
                     build_parser().error(f"say which assistant: {', '.join(MCP_CLIENTS)}")
                 return mcp_install.offer()
+            if folders:
+                if args.remove:
+                    build_parser().error("--remove goes without --folder (see docs/mcp.md)")
+                return mcp_install.run_for_project(
+                    args.client, folders, printing=args.print, yes=args.yes
+                )
             return mcp_install.run(
                 args.client, printing=args.print, removing=args.remove, yes=args.yes
             )
         from .mcp import serve
 
-        return serve()
+        return serve(folders=folders)
     if args.command == "agent-waiting":
         from . import agent_waiting
 

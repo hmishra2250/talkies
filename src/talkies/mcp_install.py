@@ -14,6 +14,10 @@ terminal to answer in, so it is shown the change and told to ask; ``--yes`` is f
 
 Claude Code is asked to do it itself (``claude mcp add``) when its command is here, as it writes
 its file while it runs.
+
+With ``--folder`` it is for one project, the current directory, and gives only what is in that
+folder (wall.py). Claude Code is asked to write the project's own file; for the others the lines are
+shown, and nothing is written.
 """
 
 from __future__ import annotations
@@ -510,12 +514,23 @@ class Change:
         return "\n".join([first, *([f"The file as it was: {backup}"] if backup else []), *rest])
 
 
+def _limited(mine: Any) -> int | None:
+    """Where an entry's arguments limit it to some folders; None when it reads everything."""
+
+    args = mine.get("args") if isinstance(mine, dict) else None
+    found = enumerate(args if isinstance(args, list) else [])
+    return next((at for at, arg in found if str(arg).startswith("--folder")), None)
+
+
 def _leads_here(mine: Any, command: list[str]) -> bool:
     """Whether an entry starts this Talkies, by whichever of its names: ~/.local/bin/talkies and
-    what that links to are one program."""
+    what that links to are one program. One limited to some folders does: connecting must not open
+    it to everything."""
 
     if not isinstance(mine, dict):
         return False
+    if (limit := _limited(mine)) is not None:
+        mine = {**mine, "args": mine["args"][:limit]}
     if {**mine, **entry(command)} == mine:
         return True
     program, args = mine.get("command"), mine.get("args")
@@ -571,7 +586,10 @@ def plan(client: Client, command: list[str], path: Path | None = None) -> Change
     text, data = _read(client, path)
     mine = data.get(_FORMATS[client.kind].servers, {}).get(NAME)
     if _leads_here(mine, command):
-        return f"{client.name} is already connected to Talkies ({path}). Nothing was changed."
+        only = "" if _limited(mine) is None else ", for some folders only"
+        return f"{client.name} is already connected to Talkies{only} ({path}). Nothing was changed."
+    if (limit := _limited(mine)) is not None:  # another Talkies, for the same folders only
+        command = [*command, *mine["args"][limit:]]
     if client.key == "claude-code" and mine is None and _claude_plugin(path):
         return "Claude Code already has the Talkies plugin, which connects it. Nothing was changed."
     done = "\n".join(
@@ -756,26 +774,150 @@ def run(key: str, *, printing: bool = False, removing: bool = False, yes: bool =
         print(lines, end="")
         return 0
     try:
-        change = plan_removal(client) if removing else plan(client, command)
-        if isinstance(change, str):
-            print(change)
-            return 0
-        print(change.shown, end="\n\n", flush=True)
-        if not yes:
-            if not _at_a_terminal():
-                print(
-                    "Nothing was changed. If the user agrees to this, run it again with --yes.",
-                    file=sys.stderr,
-                )
-                return 1
-            if not _agreed():
-                print("Nothing was changed.")
-                return 1
-        print(change.make())
+        return _made(plan_removal(client) if removing else plan(client, command), yes=yes)
     except InstallError as exc:
-        print(f"talkies: {exc}", file=sys.stderr)
-        if str(exc).endswith(":"):
-            print(file=sys.stderr)
-            print(exc.lines or snippet(client, command), end="", file=sys.stderr)
-        return 1
+        return _refused(exc, snippet(client, command))
+
+
+def _made(change: Change | str, *, yes: bool) -> int:
+    """Show the change, ask, and make it."""
+
+    if isinstance(change, str):
+        print(change)
+        return 0
+    print(change.shown, end="\n\n", flush=True)
+    if not yes:
+        if not _at_a_terminal():
+            print(
+                "Nothing was changed. If the user agrees to this, run it again with --yes.",
+                file=sys.stderr,
+            )
+            return 1
+        if not _agreed():
+            print("Nothing was changed.")
+            return 1
+    print(change.make())
     return 0
+
+
+def _refused(exc: InstallError, lines: str) -> int:
+    print(f"talkies: {exc}", file=sys.stderr)
+    if str(exc).endswith(":"):
+        print(file=sys.stderr)
+        print(exc.lines or lines, end="", file=sys.stderr)
+    return 1
+
+
+# For one project, and only what is in some folders -------------------------------------------
+
+# Where each looks for the servers of the project it is opened in. Claude Desktop has no projects
+# with servers of their own.
+PROJECT_FILES = {
+    "claude-code": ".mcp.json",
+    "codex": ".codex/config.toml",
+    "cursor": ".cursor/mcp.json",
+}
+
+
+def _reads_all(client: Client, here: Path) -> str:
+    """That ``client`` is also connected in a way that nothing limits; or ""."""
+
+    path = config_path(client)
+    with contextlib.suppress(InstallError, AttributeError):  # one not laid out as it is by now
+        data = _read(client, path)[1]
+        # What `claude mcp add` alone makes: for this project too, and it comes before .mcp.json.
+        own = data.get("projects", {}).get(str(here), {}).get("mcpServers", {}).get(NAME)
+        if own is not None and _limited(own) is None:
+            return (
+                f"{client.name} has a {NAME} server of your own for this project, which it uses "
+                f"instead and which reads every folder. To end that: "
+                f"claude mcp remove --scope local {NAME}"
+            )
+        mine = data.get(_FORMATS[client.kind].servers, {}).get(NAME)
+        if mine is not None and _limited(mine) is None:
+            return (
+                f"{client.name} is also connected for all your projects, and reads every folder "
+                f"there. To end that: talkies mcp install {client.key} --remove"
+            )
+    if client.key == "claude-code" and _claude_plugin(path):
+        return (
+            "Claude Code also has the Talkies plugin, which reads every folder in every project, "
+            "this one too. Turn the plugin off with /plugin."
+        )
+    return ""
+
+
+def plan_for_project(folders: list[str], command: list[str], here: Path) -> Change | str:
+    """How to connect Claude Code in the project at ``here``, through its own command."""
+
+    client = CLIENTS["claude-code"]
+    path = here / PROJECT_FILES[client.key]
+    mine = _read(client, path)[1].get("mcpServers", {}).get(NAME)
+    only = _together([f"“{name}”" for name in folders])
+    if mine is not None:
+        if {**mine, **entry(command)} == mine:
+            return f"{client.name} is already connected to {only} here ({path})."
+        raise InstallError(
+            f"{path} already has a {NAME} server, so it was left as it is. It starts:\n\n"
+            f"    {_runs(mine)}\n\nMake its command and args these yourself:",
+            snippet(client, command),
+        )
+    cli = _claude_cli()
+    if not cli:
+        raise InstallError(
+            f"The claude command isn't here, so nothing was changed. Add this to {path} yourself:",
+            snippet(client, command),
+        )
+    done = "\n".join(
+        (
+            f"In this project, {client.name} can now read what is in {only} ({path}).",
+            "Start a new session here, and allow the server when it asks.",
+            "The file names the folder: keep it out of a repository that others read.",
+            WHAT_IT_READS,
+        )
+    )
+    return _asking(path, (cli, "mcp", "add", "--scope", "project", NAME, "--", *command), done)
+
+
+def run_for_project(
+    key: str, folders: list[str], *, printing: bool = False, yes: bool = False
+) -> int:
+    """``talkies mcp install ASSISTANT --folder NAME``."""
+
+    from .config import state_dir
+    from .wall import Walled
+
+    client, here = CLIENTS[key], Path.cwd()
+    folders = [" ".join(name.split()) for name in folders]
+    history = state_dir() / "history.sqlite3"
+    missing = Walled(history, folders).missing() if history.exists() else folders
+    if missing:
+        names = " or ".join(f"“{name}”" for name in missing)
+        print(
+            f"talkies: There is no folder called {names}, so nothing was changed. "
+            "talkies folders lists them.",
+            file=sys.stderr,
+        )
+        return 1
+    command = [*server_command(), *(part for name in folders for part in ("--folder", name))]
+    if printing or key != "claude-code":
+        if where := PROJECT_FILES.get(key):
+            how = f"Add this to {here / where}, for this project only:"
+        else:
+            how = (
+                f"{client.name} has no settings for one project: with this in {config_path(client)}"
+                ", everything you ask it is limited to that:"
+            )
+        print(how, file=sys.stderr)
+        print(snippet(client, command), end="")
+        if where and (also := _reads_all(client, here)):
+            print(f"\n{also}", file=sys.stderr)
+        return 0
+    try:
+        change = plan_for_project(folders, command, here)
+        status = _made(change, yes=yes)
+    except InstallError as exc:
+        status = _refused(exc, snippet(client, command))
+    if also := _reads_all(client, here):
+        print(f"\n{also}")
+    return status
