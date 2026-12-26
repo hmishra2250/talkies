@@ -237,3 +237,54 @@ def test_a_note_leaves_the_summary_as_the_user_changed_it(tmp_path, monkeypatch,
     path.write_text(mine.replace("## Summary", "## What we said"))
     instance.add_meeting_note(meeting, "Call them")
     assert "## Summary" not in path.read_text()  # taken out in the editor, it stays out
+
+
+@pytest.mark.parametrize("basis", ["untracked", "text-only", "new"])
+@pytest.mark.parametrize("change", ["notes", "correction", "write-up"])
+def test_undo_leaves_a_write_up_out_of_date_when_a_speaker_was_named_since(
+    tmp_path, monkeypatch, change, basis
+):
+    """By an assistant or in the terminal, or the voices were told apart meanwhile: naming one in
+    the window is a step of Undo's own."""
+
+    instance = service(tmp_path, monkeypatch)
+    context = _DashboardContext.from_target(instance)
+    meeting = _voiced_meeting(instance)
+    instance.store.update_metadata(meeting, {"summary": "- Them: approve the transfer"})
+    row = instance.store.get(meeting)
+    if basis != "untracked":
+        made = notefile.fingerprint(row["text"])
+        made = notefile.summary_fingerprint(row) if basis == "new" else made
+        instance.store.update_metadata(meeting, {"summary_basis": made})
+    if change == "notes":
+        write = {"command": "write_my_notes", "id": meeting, "text": "Call the bank", "was": ""}
+        key = instance.handle(write)["undo"]
+    elif change == "correction":
+        key = context.update_text(meeting, "Shall we approve this? Yes, approve it.")["undo"]
+    else:
+        _local_writer(monkeypatch)
+        instance.write_up_meeting(transcript_id=meeting)
+        _wait_for_write_up(instance)
+        key = instance.rewritten.pop(meeting)
+    instance._name_voice("them", "Priya", meeting)
+    back = context.take_back(key)
+    assert back["metadata"]["summary"] == "- Them: approve the transfer"
+    assert back["summary_stale"] and notefile.STALE_LINE in _note(instance, meeting)
+    instance._name_voice("them-1", "", meeting)
+    assert not context.get(meeting)["summary_stale"]  # as it was when the notes were written
+
+
+@pytest.mark.parametrize("basis", [None, "text-only"])
+def test_notes_can_be_taken_back_after_a_new_write_up(tmp_path, monkeypatch, basis):
+    instance = service(tmp_path, monkeypatch)
+    meeting = _voiced_meeting(instance)
+    kept = basis and notefile.fingerprint(instance.store.get(meeting)["text"])
+    instance.store.update_metadata(meeting, {"summary": "- Old", "summary_basis": kept})
+    write = {"command": "write_my_notes", "id": meeting, "text": "Call the bank", "was": ""}
+    key = instance.handle(write)["undo"]
+    _local_writer(monkeypatch)
+    instance.write_up_meeting(transcript_id=meeting)
+    _wait_for_write_up(instance)
+    back = _DashboardContext.from_target(instance).take_back(key)
+    assert not back["metadata"].get("notes") and back["metadata"]["summary"] != "- Old"
+    assert back["summary_stale"]  # it was made with them

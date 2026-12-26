@@ -7620,7 +7620,9 @@ class TalkiesService:
                     if partial:
                         summary = PARTIAL_WRITE_UP + summary
                 # Read now: a tick can come between ``row`` and the lock above, not since.
-                earlier = earlier_text.metadata_of(self.store.get(meeting_id) or {})
+                replaced = self.store.get(meeting_id) or {}
+                earlier = earlier_text.metadata_of(replaced)
+                earlier |= notefile.summary_before_change(replaced, earlier)  # put back, it knows
                 summary = keep_ticks(summary, str(earlier.get("summary") or ""))
                 self.store.update_metadata(
                     meeting_id,
@@ -7961,11 +7963,9 @@ class TalkiesService:
         if row is None:
             return None
         metadata = json.loads(str(row.get("metadata_json") or "{}"))
-        if metadata.get("summary") and not metadata.get("summary_basis"):
-            # A write-up from before Talkies kept track: made from the text being corrected.
-            self.store.update_metadata(
-                transcript_id, {"summary_basis": notefile.fingerprint(row.get("text"))}
-            )
+        # A write-up from before Talkies kept track of all it was made from: of what is here now.
+        if basis := notefile.summary_before_change(row, metadata):
+            self.store.update_metadata(transcript_id, basis)
         with self._voices_lock:  # which may be putting other voices on the lines just now
             updated = self.store.update_text(transcript_id, text)
         if updated is None:
