@@ -10,14 +10,18 @@ files too: left there, each of their sessions tries to start a Talkies that is g
 
 Recordings, history, notes and settings are never part of that. They stay where they are, and are
 listed with their sizes. ``--delete-data`` deletes them, and the speech models, only after a phrase
-is typed at a terminal: there is no flag that skips the question, so a script can't.
+is typed at a terminal: there is no flag that skips the question, so a script can't. What a link
+leads to (recordings moved to a larger disk, settings kept among somebody's dotfiles) is deleted
+only when it is plainly Talkies' own; else it is left, and named.
 """
 
 from __future__ import annotations
 
 import argparse
 import ast
+import contextlib
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -34,6 +38,9 @@ from .platform import IS_MACOS
 
 PHRASE = "delete my recordings"
 MEDIA_KEYS = "org.gnome.settings-daemon.plugins.media-keys"
+# What Talkies' data folder holds, and how it names a recording: to know its own by.
+KEPT = {"recordings", "meetings", "notes", "sounds", "added-files", "bin", "runtimes"}
+RECORDING = re.compile(r"\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d-\d+-[a-z]+\.\w+")
 
 
 @dataclass(slots=True)
@@ -51,11 +58,11 @@ def model_folders() -> list[Path]:
     """The speech and speaker models in the Hugging Face cache that Talkies downloads. Other
     programs may use the same ones, which is why they are listed by name."""
 
-    from . import diarize, nano, nemotron, parakeet, qwen
+    from . import diarize, nemotron, speech_model, transcriber
 
-    repos = {repo for pair in parakeet.MODELS.values() for repo in pair}
-    repos |= {qwen.REPO, nano.REPO, nemotron.MODEL[0], diarize.SEGMENTATION[0]}
-    repos |= {diarize.EMBEDDING[0], "Systran/faster-whisper-small.en"}
+    repos = {*speech_model.SIZES, *transcriber.WHISPER_REVISIONS, nemotron.MODEL[0]}
+    # Whisper small stands in for Parakeet in every language but English.
+    repos |= {diarize.SEGMENTATION[0], diarize.EMBEDDING[0], "Systran/faster-whisper-small"}
     try:
         from huggingface_hub import constants
 
@@ -140,6 +147,64 @@ def _delete(path: Path) -> None:
         shutil.rmtree(path)
     else:
         path.unlink(missing_ok=True)
+
+
+def _in(folder: Path) -> list[Path]:
+    """What a folder holds; nothing where that can't be seen."""
+
+    try:
+        return sorted(folder.iterdir())
+    except OSError:
+        return []
+
+
+def _is_ours(folder: Path) -> bool:
+    """Whether a folder that a link leads to is plainly Talkies' own: called talkies, or in one
+    that is, or holding only what Talkies makes. Never a folder kept in git, by its name alone."""
+
+    if not folder.is_dir() or (folder / ".git").exists():
+        return False
+    if folder.name.casefold() == "talkies":
+        return True
+    if folder.name in KEPT and folder.parent.name.casefold() == "talkies":
+        return True
+    held = {item.name for item in _in(folder)} - {".DS_Store"}
+    return bool(held) and (
+        ("recordings" in held and held <= KEPT) or all(map(RECORDING.fullmatch, held))
+    )
+
+
+def _led_to(path: Path) -> list[tuple[Path, Path, bool]]:
+    """The links that a folder of Talkies' is or holds: each, where it leads, and whether that is
+    Talkies' own. Not those that lead nowhere, or back into the folder."""
+
+    found = []
+    for link in [path] if path.is_symlink() else _in(path):
+        if link.is_symlink() and link.exists():
+            there = link.resolve()
+            if link == path or not path.resolve().is_relative_to(there):
+                found.append((link, there, _is_ours(there)))
+    return found
+
+
+def _erase(path: Path, seen: tuple[Path, ...] = ()) -> list[Path]:
+    """Delete one of the user's folders of Talkies', and what its links lead to where that is
+    Talkies' own; returns what was left."""
+
+    left = []
+    for _link, there, ours in _led_to(path):
+        if not ours:
+            left.append(there)
+        elif there not in seen:
+            left += _erase(there, (*seen, there))
+    if path.is_symlink() or not path.is_dir():
+        _delete(path)
+        return left
+    for item in list(path.iterdir()):
+        _delete(item)
+    with contextlib.suppress(OSError):  # the top of a disk stays, empty
+        path.rmdir()
+    return left
 
 
 def _run(command: list[str], **_options: Any) -> subprocess.CompletedProcess[str]:
@@ -277,6 +342,9 @@ def command(
         print("\nAnd leaves, unless you delete it yourself:")
         for label, path in kept:
             print(f"  {label}: {path} ({_label(size_of(path))})")
+            for link, there, ours in _led_to(path):
+                what = "It" if link == path else f"{link.name} in it"
+                print(f"    {what} is a link to {there}{'' if ours else ', which would stay'}")
     if made.assistants:
         print("\nThese assistants are connected to Talkies, in files of their own:")
         for client, path in made.assistants:
@@ -310,15 +378,22 @@ def command(
         talkies = shlex.join(install.talkies_command())
         for client, _path in made.assistants:
             print(f"  {talkies} mcp install {client.key} --remove")
+    left: list[Path] = []
     if delete:
+        before = len(failed)
         for path in [*(path for _label_, path in made.data), *made.models, runtime_dir()]:
             try:
                 if path.exists():
-                    _delete(path)
+                    left += _erase(path)
             except OSError as exc:
                 failed.append(f"{path}: {exc.strerror or exc}")
-        print("Your recordings, history, settings and Talkies' models are deleted.")
+        if left:
+            print("Not everything is deleted. Talkies only had a link to this, so it was left:")
+            for path in left:
+                print(f"  was left: {path}")
+        elif len(failed) == before:
+            print("Your recordings, history, settings and Talkies' models are deleted.")
     for line in failed:
         print(f"talkies: couldn't delete {line}", file=sys.stderr)
     print(f"Talkies is out of your account. Last step: {made.last_step}")
-    return 1 if failed else 0
+    return 1 if failed or left else 0

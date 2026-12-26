@@ -122,6 +122,109 @@ def test_typing_the_phrase_deletes_talkies_files_and_no_one_elses(account) -> No
     assert _files(account) == {"other.service", "other.desktop", "y"}
 
 
+def _moved(folder: Path, to: Path) -> Path:
+    """``folder`` moved to another disk, with a link where it was."""
+
+    to.parent.mkdir(parents=True, exist_ok=True)
+    folder.rename(to)
+    folder.symlink_to(to)
+    return to
+
+
+def _delete_all() -> int:
+    return _go(Desk(), delete_data=True, answer=lambda _question: uninstall.PHRASE)
+
+
+@pytest.mark.parametrize("name", ["talkies", "Big recordings"])
+def test_recordings_on_another_disk_are_deleted_there_too(account, tmp_path, name, capsys) -> None:
+    disk = _moved(data_dir(), tmp_path / "disk" / name)
+    assert _go(Desk(), dry_run=True) == 0
+    assert f"It is a link to {disk}\n" in capsys.readouterr().out
+    assert _delete_all() == 0
+    assert not data_dir().is_symlink() and _files(tmp_path / "disk") == set()
+    said = capsys.readouterr().out
+    assert "Talkies' models are deleted." in said
+
+
+@pytest.mark.parametrize("ours", [True, False])
+def test_a_folder_inside_that_is_a_link_goes_only_if_it_is_plainly_talkies(
+    account, tmp_path, ours, capsys
+) -> None:
+    (data_dir() / "recordings/a.wav").rename(
+        data_dir() / "recordings/2026-12-20_10-00-00-000001-meeting.wav"
+    )
+    disk = _moved(data_dir() / "recordings", tmp_path / "disk/sound")
+    if not ours:
+        (disk / "holiday.wav").write_text("x")
+    assert _delete_all() == (0 if ours else 1)
+    said = capsys.readouterr().out
+    assert not data_dir().exists()
+    assert len(_files(tmp_path / "disk")) == (0 if ours else 2)
+    assert ("models are deleted." in said) is ours
+    assert (f"was left: {disk}" in said) is not ours
+
+
+def test_settings_kept_among_somebodys_dotfiles_are_left_and_named(
+    account, tmp_path, capsys
+) -> None:
+    dotfiles = _moved(config_dir() / "config.toml", tmp_path / "dotfiles/talkies.toml")
+    assert _go(Desk(), dry_run=True) == 0
+    said = capsys.readouterr().out
+    assert f"config.toml in it is a link to {dotfiles}, which would stay\n" in said
+    assert _delete_all() == 1
+    said = capsys.readouterr().out
+    assert dotfiles.exists() and not config_dir().exists() and not data_dir().exists()
+    assert f"was left: {dotfiles}" in said and "are deleted" not in said
+
+
+def test_settings_kept_in_git_are_never_deleted_there(account, tmp_path, capsys) -> None:
+    kept = _moved(config_dir(), tmp_path / "work/talkies")
+    (kept / ".git").mkdir()
+    assert _delete_all() == 1
+    assert (kept / "config.toml").exists() and not config_dir().is_symlink()
+    assert f"was left: {kept}" in capsys.readouterr().out
+
+
+def test_folders_that_link_to_each_other_or_to_nothing_end(account, tmp_path) -> None:
+    disk = tmp_path / "disk/talkies"
+    disk.mkdir(parents=True)
+    (data_dir() / "loop").symlink_to(data_dir())
+    (data_dir() / "there").symlink_to(disk)
+    (disk / "back").symlink_to(data_dir())
+    (state_dir() / "gone").symlink_to(tmp_path / "gone")
+    assert _delete_all() == 0
+    assert not data_dir().exists() and not state_dir().exists() and not disk.exists()
+
+
+def test_what_couldnt_be_deleted_is_never_said_to_be(account, monkeypatch, capsys) -> None:
+    delete = uninstall._delete
+
+    def refuses(path: Path) -> None:
+        if path == state_dir() / "history.sqlite3":
+            raise PermissionError(13, "Permission denied")
+        delete(path)
+
+    monkeypatch.setattr(uninstall, "_delete", refuses)
+    assert _delete_all() == 1
+    said = capsys.readouterr()
+    assert "are deleted" not in said.out
+    assert f"couldn't delete {state_dir()}: Permission denied" in said.err
+
+
+def test_every_model_talkies_downloads_is_known(account) -> None:
+    from huggingface_hub import constants
+
+    from talkies import diarize, nemotron, speech_model, transcriber
+
+    repos = {*speech_model.SIZES, *map(transcriber.whisper_repo, ("small", "large-v3-turbo"))}
+    repos |= {diarize.SEGMENTATION[0], diarize.EMBEDDING[0], nemotron.MODEL[0]}
+    for repo in repos:
+        folder = Path(constants.HF_HUB_CACHE) / f"models--{repo.replace('/', '--')}"
+        folder.mkdir(parents=True, exist_ok=True)
+    found = {folder.name for folder in uninstall.model_folders()}
+    assert found == {f"models--{repo.replace('/', '--')}" for repo in repos}
+
+
 def test_deleting_recordings_needs_a_terminal(account, monkeypatch, capsys) -> None:
     monkeypatch.setattr(uninstall.sys.stdin, "isatty", lambda: False, raising=False)
     desk = Desk()
