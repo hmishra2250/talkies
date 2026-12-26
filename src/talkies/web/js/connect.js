@@ -59,14 +59,15 @@ function connectSaid(id) {
 
 function assistantRow(one) {
   const { busy } = S.connect;
-  const button = (on, label, name = `${label} ${one.name}`) =>
-    `<button type="button" class="btn" data-action="connect-assistant" data-id="${esc(one.id)}" data-on="${on}" data-focus="${esc(one.id)}-${on}" aria-label="${esc(name)}"${busy ? " disabled" : ""}>${busy === one.id ? "Working…" : label}</button>`;
+  // One name for the row's button whichever it is, so that the keyboard stays on it.
+  const button = (on, label, name = `${label} ${one.name}`, place = "") =>
+    `<button type="button" class="btn" data-action="connect-assistant" data-id="${esc(one.id)}" data-on="${on}" data-focus="${esc(one.id)}${place}" aria-label="${esc(name)}"${busy ? " disabled" : ""}>${busy === one.id ? "Working…" : label}</button>`;
   const [detail, control, tone = ""] = {
     absent: ["Not on this computer", "<span></span>"],
     off: [`Not connected. Connect adds Talkies to ${one.path}`, button(true, "Connect")],
     on: [`Connected, in ${one.path}`, button(false, "Disconnect")],
     plugin: ["Connected by its Talkies plugin, which you turn off in Claude Code with /plugin", '<span class="v ok">Connected</span>'],
-    older: [`Connected to a Talkies in another place: ${one.starts}`, `<span class="acts">${button(true, "Connect again", `Connect again: ${one.name}`)}${button(false, "Disconnect")}</span>`],
+    older: [`Connected to a Talkies in another place: ${one.starts}`, `<span class="acts">${button(true, "Connect again", `Connect again: ${one.name}`)}${button(false, "Disconnect", `Disconnect ${one.name}`, "-off")}</span>`],
     unreadable: [String(one.why).replace(/:$/, "."), `<button type="button" class="btn" data-action="setup-copy" data-text="${esc(one.change)}" aria-label="Copy the lines for ${esc(one.name)}">Copy the lines</button>`, " err"],
   }[one.state] || ["", "<span></span>"];
   // Word for word: what Connect would write, or what to add by hand.

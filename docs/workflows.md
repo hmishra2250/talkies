@@ -4,6 +4,9 @@ These instructions apply to a checkout that includes these changes. Start with a
 a recording you have permission to use. Each linked guide covers setup, the data involved and how
 to stop using the feature.
 
+The commands here are typed in a terminal. The Mac app from the disk image has no `talkies` command
+until you put it in place: **Settings → Connections → Terminal command**.
+
 ## Try one project
 
 1. Open **Modes → Client and project dictionaries**. Create a list named “Atlas” with

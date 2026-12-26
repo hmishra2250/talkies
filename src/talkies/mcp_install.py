@@ -638,7 +638,7 @@ def state(client: Client, command: list[str], path: Path | None = None) -> dict[
     "older"       connected to a Talkies in another place: "starts" is what it runs
     "unreadable"  its file can't be read or safely changed: "why", and "change" the lines to add
 
-    Only its file is read. No program is run to find out.
+    Its files are read to find out, and the assistant itself isn't asked.
     """
 
     path = path or config_path(client)
@@ -732,12 +732,11 @@ def offer() -> int:
         for one in waiting:
             print(f"\n{one['name']}")
             run(one["id"])
-        print()
+        print(f"\n{LATER}")
     else:
         print("To connect one, which shows the change and asks first:")
         for one in waiting:
             print(f"  talkies mcp install {one['id']}")
-    print(LATER)
     return 0
 
 

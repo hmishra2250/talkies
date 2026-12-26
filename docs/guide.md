@@ -2067,7 +2067,8 @@ every measurement are in [meetings.md](meetings.md).
   with speaker names, your notes and write-ups, and offers prompts such as "Catch me up" and "This
   week's calls". `talkies mcp install claude-code` (or `claude-desktop`, `codex`, `cursor`)
   connects one, after showing the exact change and asking, and so does a button in **Settings ›
-  Connections**. It can list the decisions and action items of many meetings, each with its time
+  Connections**.
+  It can list the decisions and action items of many meetings, each with its time
   and quote, and a Claude Code plugin turns a call into a brief to build from. Meeting
   text reaches the assistant marked as data, not instructions. With Settings › Connections › "Lets
   AI assistants rename speakers and add notes" on (off by default), an assistant can also
