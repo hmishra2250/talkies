@@ -231,7 +231,14 @@ function loadLive() {
 
 async function loadMeetings({ append = false } = {}) {
   const after = append ? S.olderMeetings : null;
-  const response = await getJson(`/api/history?${new URLSearchParams({ mode: "meeting", limit: "30", ...(after || {}) })}`);
+  let response;
+  try {
+    response = await getJson(`/api/history?${new URLSearchParams({ mode: "meeting", limit: "30", ...(after || {}) })}`);
+  } catch (error) {
+    if (!append) S.mtgError = error.message; // not the same as having none
+    throw error;
+  }
+  S.mtgError = "";
   S.meetings = [...(after ? S.meetings || [] : []), ...(response.items || [])];
   S.olderMeetings = response.has_more && response.next_before_id
     ? { before_id: String(response.next_before_id), ...(response.next_before_at ? { before_at: response.next_before_at } : {}) }
