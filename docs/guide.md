@@ -2725,6 +2725,40 @@ Talkies' folders are private to your account (0700, files 0600). The window's da
 `127.0.0.1` only, and each request needs a key made at each launch (see
 [architecture.md](architecture.md)).
 
+## Back up and move to another computer
+
+Three folders hold all that is yours, on a Mac and on Linux:
+
+| Folder | What is in it |
+| --- | --- |
+| `~/.config/talkies` | Settings, dictionary, snippets, modes, write-up templates, send-to destinations |
+| `~/.local/state/talkies` | History: every word, write-up, folder and to-do, and the meetings' chats |
+| `~/.local/share/talkies` | Recordings, and the Markdown files of notes and meetings |
+
+**To back up**, quit Talkies first, so that nothing is written meanwhile: **Quit Talkies** in the
+menu bar on a Mac, `systemctl --user stop talkies.service` on Linux. Copy the three folders together,
+as history says which recording belongs to which words. Then open Talkies again. In the third folder
+`bin` and `runtimes` can be left out: Talkies makes the first itself, and offers the second as a
+download again. Keep the copy somewhere safe: anybody who has it can read and hear
+everything, and it holds the keys to your calendar and send-to destinations.
+
+**To put it back**, or to move to a computer of the same kind where your home folder has the same
+path (`/Users/ana` on both, say): install Talkies there, quit it, and put the three folders in place
+of those it made. The speech model downloads again when you ask, or copy `~/.cache/huggingface` too.
+A Mac asks for its permissions again.
+
+**Where the home folder has another path**, or from a Mac to Linux or back, don't copy the
+recordings: history knows them by their full path, so each would turn up a second time, as a
+recording that was never transcribed. Do this instead:
+
+1. On the old computer, choose **Settings › Privacy › Your things** and **Take everything out…**.
+   The folder it writes has the sound beside the words, to keep and to listen to.
+2. Quit Talkies on both, and copy `~/.local/state/talkies/history.sqlite3` to the same place on the
+   new one. All the words are in History there, without their sound.
+3. Open Talkies on the new computer, and take in `Words and settings.json` from that folder with
+   **Bring things in from another computer** ([Your things](#your-things)). The talk key, the
+   microphone and the permissions are chosen anew.
+
 ## Updates
 
 **Settings → General → Updates** (also **Check for Updates…** in the menu, and

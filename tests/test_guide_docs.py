@@ -5,15 +5,20 @@ assistants)."""
 from __future__ import annotations
 
 import argparse
+import math
 import re
+import shutil
+import struct
 import sys
 import tomllib
+import wave
 from pathlib import Path
 
 import pytest
 
-from talkies import cli, speech_model
+from talkies import cli, config, speech_model
 from talkies.config import Config, load_config
+from talkies.store import TranscriptStore
 
 ROOT = Path(__file__).resolve().parent.parent
 PAGES = ["README.md", "docs/guide.md"]
@@ -90,11 +95,11 @@ def test_the_commands_exist(page: str) -> None:
 
 @pytest.mark.parametrize("page", PAGES)
 def test_the_settings_exist(page: str) -> None:
-    config = Config()
+    settings = Config()
     named = re.findall(rf"`({'|'.join(SECTIONS)})\.(\w+)", _prose(read(page)))
     assert named
     for section, key in named:
-        assert hasattr(getattr(config, section), key), f"{section}.{key}"
+        assert hasattr(getattr(settings, section), key), f"{section}.{key}"
 
 
 def test_the_defaults_are_those_in_the_table() -> None:
@@ -154,3 +159,47 @@ def test_the_room_the_models_take_on_a_mac() -> None:
     room = f"{size / 1e9:.1f} GB of disk for the"
     assert room in _prose(read("README.md")) and room in _prose(read("docs/guide.md"))
     assert f"about {size / 1e9:.1f} GB on Apple Silicon" in _prose(read("docs/for-assistants.md"))
+
+
+def _section(heading: str) -> str:
+    return read("docs/guide.md").split(f"\n## {heading}\n", 1)[1].split("\n## ", 1)[0]
+
+
+def test_the_folders_to_copy_are_those_talkies_uses(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME"):
+        monkeypatch.delenv(name, raising=False)
+    rows = re.findall(r"^\| `~/([^`]+)` \|", _section("Back up and move to another computer"), re.M)
+    folders = [config.config_dir(), config.state_dir(), config.data_dir()]
+    assert [Path.home() / row for row in rows] == folders
+
+
+def test_a_copied_history_has_its_words_and_nothing_twice(tmp_path: Path) -> None:
+    """What the guide says of moving: as it was at the same path. At another, the recordings are
+    left behind, and the reason it gives for that is still so."""
+
+    recordings = tmp_path / "old" / "recordings"
+    recordings.mkdir(parents=True)
+    sound = recordings / "20261221-093000-000001-meeting.wav"
+    with wave.open(str(sound), "wb") as file:
+        file.setparams((1, 2, 16000, 0, "NONE", ""))
+        file.writeframes(
+            b"".join(struct.pack("<h", int(9000 * math.sin(at / 9))) for at in range(16000))
+        )
+    old = TranscriptStore(tmp_path / "old" / "history.sqlite3")
+    old.save(
+        mode="meeting", text="We ship on Friday.", audio_path=sound, note_path=None, metadata={}
+    )
+    shutil.copytree(tmp_path / "old", tmp_path / "backup")
+    shutil.rmtree(tmp_path / "old")
+    shutil.copytree(tmp_path / "backup", tmp_path / "old")
+    back = TranscriptStore(tmp_path / "old" / "history.sqlite3")
+    assert back.recover_orphaned_audio(recordings) == []
+    assert Path(str(back.get(1)["audio_path"])).is_file()
+
+    (tmp_path / "new" / "recordings").mkdir(parents=True)
+    shutil.copy(tmp_path / "backup" / "history.sqlite3", tmp_path / "new")
+    new = TranscriptStore(tmp_path / "new" / "history.sqlite3")
+    assert new.recover_orphaned_audio(tmp_path / "new" / "recordings") == []
+    assert [row["text"] for row in new.recent()] == ["We ship on Friday."]
+    shutil.copy(sound, tmp_path / "new" / "recordings")
+    assert len(new.recover_orphaned_audio(tmp_path / "new" / "recordings")) == 1
