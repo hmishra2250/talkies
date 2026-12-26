@@ -130,14 +130,22 @@ def test_only_changes_to_the_writer_inputs_invalidate_a_new_summary():
 
 
 @pytest.mark.parametrize("change", ["append", "replace"])
+@pytest.mark.parametrize("basis", ["new", "untracked", "text-only", "stale"])
 def test_notes_changes_refresh_the_summary_warning_without_losing_personal_sections(
-    tmp_path, monkeypatch, change
+    tmp_path, monkeypatch, change, basis
 ):
     instance = service(tmp_path, monkeypatch)
     meeting = _voiced_meeting(instance)
     _local_writer(monkeypatch)
     instance.write_up_meeting(transcript_id=meeting)
     _wait_for_write_up(instance)
+    if basis != "new":
+        old = {
+            "untracked": None,
+            "text-only": notefile.fingerprint(instance.store.get(meeting)["text"]),
+            "stale": notefile.fingerprint("An older transcript"),
+        }[basis]
+        instance.store.update_metadata(meeting, {"summary_basis": old})
     path = Path(instance.store.get(meeting)["note_path"])
     personal = "Keep this paragraph from my editor."
     follow_up = "## Follow-up\n\nKeep this section too.\n"
@@ -160,7 +168,9 @@ def test_notes_changes_refresh_the_summary_warning_without_losing_personal_secti
     assert instance.handle({"command": "write_my_notes", "id": meeting, "text": "", "was": added})[
         "ok"
     ]
-    assert not notefile.summary_is_stale(instance.store.get(meeting))
+    assert notefile.summary_is_stale(instance.store.get(meeting)) == (basis == "stale")
     note = path.read_text()
-    assert notefile.STALE_LINE not in note
+    assert (notefile.STALE_LINE in note) == (basis == "stale")
+    if basis == "stale":
+        assert json.loads(instance.store.get(meeting)["metadata_json"])["summary_basis"] == old
     assert personal in note and follow_up in note

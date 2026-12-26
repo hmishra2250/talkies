@@ -26,7 +26,7 @@ from datetime import datetime
 from difflib import SequenceMatcher
 from typing import Any
 
-from . import brief, due, proof, typed
+from . import brief, due, notefile, proof, typed
 
 WORDS_CHARS = 4_000
 NOTES_CHARS = 100_000  # as for a meeting being recorded (daemon.MEETING_NOTES_CHARS)
@@ -433,7 +433,11 @@ def write_mine(service: Any, request: dict[str, Any]) -> dict[str, Any]:
             return {}
         # When each line was typed is known of those typed during the meeting only.
         times = typed.timed(there, metadata.get(typed.KEPT), text, None)
-        return {"notes": text, typed.KEPT: times if typed.known(times) else None}
+        return {
+            **notefile.summary_before_change(row, metadata),
+            "notes": text,
+            typed.KEPT: times if typed.known(times) else None,
+        }
 
     before = str(json.loads(str(row.get("metadata_json") or "{}")).get("notes") or "")
     _after, key = _change(service, row, change, since=str(request.get("since") or ""))

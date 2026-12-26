@@ -6111,7 +6111,14 @@ class TalkiesService:
                 )
             # Not a line of the user's: the write-up doesn't show it as one.
             times = typed.timed(notes, metadata.get(typed.KEPT), combined, typed.ASSISTANT)
-            self.store.update_metadata(transcript_id, {"notes": combined, typed.KEPT: times})
+            self.store.update_metadata(
+                transcript_id,
+                {
+                    **notefile.summary_before_change(row, metadata),
+                    "notes": combined,
+                    typed.KEPT: times,
+                },
+            )
             note_error = ""
             if path is not None:
                 row = self.store.get(transcript_id) or {}
@@ -6182,11 +6189,7 @@ class TalkiesService:
         hints = self._voice_hints(
             {**metadata, "voices": voices, "segments": segments}, exclude=transcript_id
         )
-        basis = (
-            {"summary_basis": notefile.summary_fingerprint(row)}
-            if metadata.get("summary") and not notefile.summary_is_stale(row)
-            else {}
-        )
+        basis = notefile.summary_before_change(row, metadata)
         self.store.update_metadata(
             transcript_id, {**basis, "voices": voices, "segments": segments, "voice_hints": hints}
         )
@@ -6492,11 +6495,7 @@ class TalkiesService:
         segments = files.without_side(metadata, segments)
         hints = self._voice_hints({**metadata, "segments": segments, "voices": voices}, known=known)
         seconds = round(time.perf_counter() - clock, 2)
-        basis = (
-            {"summary_basis": notefile.summary_fingerprint(row)}
-            if metadata.get("summary") and not notefile.summary_is_stale(row)
-            else {}
-        )
+        basis = notefile.summary_before_change(row, metadata)
         self.store.update_metadata(
             transcript_id,
             {

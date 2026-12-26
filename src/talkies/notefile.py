@@ -103,6 +103,24 @@ def summary_is_stale(row: dict[str, Any] | None, metadata: dict[str, Any] | None
     return bool(basis) and basis != now
 
 
+def summary_before_change(
+    row: dict[str, Any], metadata: dict[str, Any] | None = None
+) -> dict[str, str]:
+    """Capture the original inputs of a fresh older write-up before a note or speaker changes.
+    An already stale write-up keeps the basis it was actually made from."""
+
+    if metadata is None:
+        metadata = json.loads(str(row.get("metadata_json") or "{}"))
+    basis = metadata.get("summary_basis")
+    if (
+        not metadata.get("summary")
+        or (isinstance(basis, str) and basis.startswith("v2:"))
+        or summary_is_stale(row, metadata)
+    ):
+        return {}
+    return {"summary_basis": summary_fingerprint(row, metadata)}
+
+
 def transcript_body(text: str) -> str:
     """A transcript as the note holds it: a line of it that would read as a section heading
     ("## ...", typed in a correction) is escaped, so the section always ends where it should.
