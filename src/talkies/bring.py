@@ -219,6 +219,7 @@ class _Bring:
         )
         # What the file doesn't say is as in a mode that says nothing, not as it is here.
         plain = {"level": "settings", "writes": "", "instruction": "", "language": "", "key": ""}
+        plain.update(speech_source="", local_model="")
         plain[MODE_CUES] = ""
         plain["dictionaries"] = []
         plain["personal_dictionary"] = True

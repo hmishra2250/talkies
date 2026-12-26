@@ -227,3 +227,17 @@ def test_dictionary_endpoint_and_imported_names_are_previewed(talkies):
         handle.shutdown()
     assert not talkies.handle({"command": "set_dictionary", "name": "client", "entries": {}})["ok"]
     assert load_config().dictionaries == {"Client": {"plim see": "Plimsy"}}
+
+
+def test_importing_a_mode_resets_unselected_model_overrides(talkies):
+    from talkies import bring, takeout
+
+    assert _set(talkies, "Client", sites=["client.example"])["ok"]
+    incoming = takeout.settings(talkies.config)
+    assert _set(talkies, "Client", speech_source="meeting", local_model="writer:1")["ok"]
+    preview = bring.look(talkies, incoming)
+    ids = [x["id"] for x in preview["items"] if x["group"] == "modes"]
+    assert ids and not bring.bring(talkies, incoming, ids)["refused"]
+    restored = talkies.modes.find("Client")
+    assert restored.sites == ("client.example",)
+    assert restored.local_model == restored.speech_source == ""

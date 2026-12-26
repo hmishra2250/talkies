@@ -21,8 +21,10 @@ link, so check the exported contents before sharing them.
 While Talkies runs, a background check every 30 seconds publishes edits to the keys chosen at
 connection time. New personal entries stay on your computer. Removing a word locally leaves
 its shared copy in place. To publish a different selection, disconnect and create another file.
-There is one publisher per file. If someone changes the file elsewhere, publishing pauses
-instead of overwriting their edit. `status` reports the problem.
+There is one publisher per file. Talkies checks the revision on reading and again just before replacement. If it detects an
+external edit, publishing pauses and `status` reports it. A file service cannot guarantee an
+atomic revision check across devices. Keep one writer and use a folder with version history
+in case another writer changes the file at the same instant.
 
 ## Follow the list
 
@@ -57,7 +59,7 @@ Words applied on a reader are saved in its configuration and remain available of
 talkies shared-words disconnect
 ```
 
-Disconnecting stops updates and keeps your words. It leaves the shared file for its other
+Disconnecting stops future updates and keeps your words. A write already in progress may finish. It leaves the shared file for its other
 readers. Only one shared file can be connected on each computer at a time. The connection's path
 and role are stored in `shared-words.json` under Talkies' local state folder. Named mode
 vocabulary sets remain independent of this personal dictionary exchange.

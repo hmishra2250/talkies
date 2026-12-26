@@ -9646,11 +9646,10 @@ class TalkiesService:
         # What a page shows as it opens, each list under a lock of its own: a page asks for
         # several at once, and may be opened while a dictation is being written.
         if command == "shared_words":
-            with self._operation_lock:
-                try:
-                    return self.shared_words.command(request)
-                except (OSError, ValueError) as exc:
-                    return {"ok": False, "error": str(exc)}
+            try:
+                return self.shared_words.command(request)
+            except (OSError, ValueError) as exc:
+                return {"ok": False, "error": str(exc)}
         if command == "recording_inbox":
             try:
                 return self.recording_inbox.command(request)

@@ -164,3 +164,49 @@ def test_size_limit_and_cli(tmp_path):
     assert calls == [
         {"command": "shared_words", "action": "apply", "revision": "abc", "use_shared": ["words:x"]}
     ]
+
+
+def test_remote_stall_leaves_finalization_and_disconnect_free(tmp_path, monkeypatch):
+    import threading
+
+    t, path = publisher(tmp_path, monkeypatch)
+    t.config.replacements["plim see"] = "Updated"
+    started, resume = threading.Event(), threading.Event()
+    original = shared_words._read
+
+    def read(source):
+        if source == path:
+            started.set()
+            assert resume.wait(4)
+        return original(source)
+
+    monkeypatch.setattr(shared_words, "_read", read)
+    worker = threading.Thread(target=t.handle, args=({"command": "shared_words"},))
+    worker.start()
+    try:
+        assert started.wait(2)
+        assert t._operation_lock.acquire(blocking=False)
+        t._operation_lock.release()
+        assert t.handle({"command": "shared_words", "action": "disconnect"})["ok"]
+    finally:
+        resume.set()
+        worker.join(3)
+    assert not worker.is_alive()
+    assert not t.shared_words.path.exists()
+    assert json.loads(path.read_text())["words"]["plim see"] == "Plimsy"
+
+
+def test_publisher_rechecks_the_revision_just_before_replace(tmp_path, monkeypatch):
+    t, path = publisher(tmp_path, monkeypatch)
+    t.config.replacements["plim see"] = "Updated"
+    original = shared_words._write
+
+    def race(target, value, **options):
+        if target == path:
+            changed(path, words={"another": "edit"})
+        return original(target, value, **options)
+
+    monkeypatch.setattr(shared_words, "_write", race)
+    t.shared_words.poll()
+    assert t.shared_words.error
+    assert json.loads(path.read_text())["words"] == {"another": "edit"}
