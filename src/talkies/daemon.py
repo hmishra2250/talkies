@@ -4977,7 +4977,7 @@ class TalkiesService:
         }
         if instruction is not None:
             values[app] = instruction
-        save_transforms(values)
+        save_transforms(values, was=self.config.transforms)
         self.config.transforms = values
         return {"ok": True, "transforms": values}
 
@@ -5015,7 +5015,8 @@ class TalkiesService:
                 keys[name] = self._transform_key(key, others=self.modes.keys(keys))
         elif len(values) == len(self.config.named_transforms):
             raise ValueError(f"No transform called {name}")
-        save_named_transforms(values, keys)
+        were = self.config.named_transforms, self.config.transform_keys
+        save_named_transforms(values, keys, was=were)
         self.config.named_transforms, self.config.transform_keys = values, keys
         self._apply_transform_keys()
         return {"ok": True, "named_transforms": values, "transform_keys": keys}
@@ -8684,7 +8685,7 @@ class TalkiesService:
                 values.pop(existing)
         if replacement is not None:
             values[phrase] = replacement.strip()
-        save_replacements(values)
+        save_replacements(values, was=self.config.replacements)
         self.config.replacements = values
         if replacement is not None:
             self._now_known([phrase])
@@ -8709,7 +8710,7 @@ class TalkiesService:
             for existing in [kept for kept in values if kept.casefold() == phrase.casefold()]:
                 values.pop(existing)
             values[phrase] = replacement
-        save_replacements(values)
+        save_replacements(values, was=self.config.replacements)
         self.config.replacements = values
         self._now_known(entries)
 
@@ -8832,7 +8833,7 @@ class TalkiesService:
         if style is not None:
             # Some Linux apps are called what a kind is: VS Code's window is "code".
             values[app.capitalize() if app in CATEGORIES else app] = style
-        save_styles(values)
+        save_styles(values, was=self.config.styles)
         self.config.styles = values
         return {"ok": True, "styles": values}
 
@@ -9318,7 +9319,7 @@ class TalkiesService:
         }
         if expansion is not None:
             values[trigger] = expansion.strip("\n")
-        save_snippets(values)
+        save_snippets(values, was=self.config.snippets)
         self.config.snippets = values
         return {"ok": True, "snippets": values}
 

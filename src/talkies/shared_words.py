@@ -247,7 +247,7 @@ class SharedWords:
                 for key, text in updates["snippets"].items():
                     snippets = {k: v for k, v in snippets.items() if k.casefold() != key.casefold()}
                     snippets[key] = text
-                save_snippets(snippets)
+                save_snippets(snippets, was=self.service.config.snippets)
                 self.service.config.snippets = snippets
             for kind, entries in updates.items():
                 accepted = state["accepted"][kind]

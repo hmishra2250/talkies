@@ -2561,7 +2561,8 @@ read and says which they are, in the window, in the menu and in `talkies status`
 corrected them, **Never send anything** is on and nothing old is deleted. If you change a setting in
 the window before that, Talkies writes the file anew and keeps yours beside it as
 `config.damaged-` and the date. A value Talkies doesn't know counts as the default, and is named in
-the same places; one about privacy or about how long things are kept counts as the careful choice.
+the same places; one about privacy or about how long things are kept counts as the careful choice. Words, snippets, modes and
+rewrites you add there meanwhile stay when the window saves others.
 
 Useful defaults:
 

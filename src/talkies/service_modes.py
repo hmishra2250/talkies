@@ -148,7 +148,7 @@ class ServiceModes:
             taken = self.keys(config.transform_keys, but=old)
             key = self._service._transform_key(mode.key, others=taken)
             tables[mode.name]["key"] = key
-        save_modes(tables)
+        save_modes(tables, was=config.modes)
         config.modes = tables
         new = mode.name if mode else ""
         if self.picked.casefold() == old:
@@ -197,7 +197,12 @@ class ServiceModes:
         tables = config.modes
         if entries is None or name != old:
             tables = _with_dictionary(tables, old, name if entries is not None else "")
-        save_dictionaries(values, modes=tables if tables != config.modes else None)
+        save_dictionaries(
+            values,
+            was=config.dictionaries,
+            modes=tables if tables != config.modes else None,
+            modes_were=config.modes,
+        )
         config.dictionaries, config.modes = values, tables
         return {"ok": True}
 

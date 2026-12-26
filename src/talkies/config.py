@@ -9,7 +9,7 @@ import stat
 import tempfile
 import threading
 import tomllib
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -1263,60 +1263,79 @@ def _atomic_write_toml(path: Path, content: str) -> None:
         temporary.unlink(missing_ok=True)
 
 
-def save_replacements(replacements: dict[str, str], path: Path | None = None) -> None:
-    _save_table("replacements", replacements, path)
+# What Talkies had of a table before a change: whatever else its text says by now was written in the
+# file by hand, and stays (_with_values). None: the values given are all there is.
+Was = Mapping[str, Any] | None
 
 
-def save_snippets(snippets: dict[str, str], path: Path | None = None) -> None:
-    _save_table("snippets", snippets, path)
+def save_replacements(
+    replacements: dict[str, str], path: Path | None = None, *, was: Was = None
+) -> None:
+    _save_table("replacements", replacements, path, was=was)
 
 
-def save_project_folders(folders: dict[str, str], path: Path | None = None) -> None:
+def save_snippets(snippets: dict[str, str], path: Path | None = None, *, was: Was = None) -> None:
+    _save_table("snippets", snippets, path, was=was)
+
+
+def save_project_folders(
+    folders: dict[str, str], path: Path | None = None, *, was: Was = None
+) -> None:
     """The folders whose projects' names may be read, or never."""
 
-    _save_table("project_folders", folders, path)
+    _save_table("project_folders", folders, path, was=was)
 
 
-def save_project_words_off(words: dict[str, str], path: Path | None = None) -> None:
-    _save_table("project_words_off", words, path)
+def save_project_words_off(
+    words: dict[str, str], path: Path | None = None, *, was: Was = None
+) -> None:
+    _save_table("project_words_off", words, path, was=was)
 
 
-def save_styles(styles: dict[str, str], path: Path | None = None) -> None:
+def save_styles(styles: dict[str, str], path: Path | None = None, *, was: Was = None) -> None:
     """How dictations read in each kind of app, and in apps by name."""
 
-    _save_table("styles", styles, path)
+    _save_table("styles", styles, path, was=was)
 
 
-def save_transforms(transforms: dict[str, str], path: Path | None = None) -> None:
-    _save_table("transforms", transforms, path)
+def save_transforms(
+    transforms: dict[str, str], path: Path | None = None, *, was: Was = None
+) -> None:
+    _save_table("transforms", transforms, path, was=was)
 
 
 @_one_at_a_time
 def save_named_transforms(
-    transforms: dict[str, str], keys: dict[str, str], path: Path | None = None
+    transforms: dict[str, str],
+    keys: dict[str, str],
+    path: Path | None = None,
+    *,
+    was: tuple[Was, Was] = (None, None),
 ) -> None:
     """The transforms and their shortcuts, each its own table (an empty one: none at all)."""
 
     path = path or config_dir() / "config.toml"
     original = _to_change(path)
     # Both in one write: a rename never lands without its shortcut.
-    updated = _with_table(
-        _with_table(original, "named_transforms", transforms), "transform_keys", keys
-    )
+    updated = _with_values(original, "named_transforms", transforms, was[0])
+    updated = _with_values(updated, "transform_keys", keys, was[1])
     _atomic_write_toml(path, updated)
 
 
 @_one_at_a_time
-def save_modes(modes: dict[str, dict[str, Any]], path: Path | None = None) -> None:
+def save_modes(
+    modes: dict[str, dict[str, Any]], path: Path | None = None, *, was: Was = None
+) -> None:
     """The [modes] table, one line per mode, in the order the window lists them. A mode written by
     hand as a table of its own ([modes."Client email"]) becomes a line like the others."""
 
     path = path or config_dir() / "config.toml"
     original = _to_change(path)
-    _atomic_write_toml(path, _with_modes(original, modes))
+    _atomic_write_toml(path, _with_modes(original, modes, was))
 
 
-def _with_modes(original: str, modes: dict[str, dict[str, Any]]) -> str:
+def _with_modes(original: str, modes: dict[str, dict[str, Any]], was: Was) -> str:
+    modes = _with_typed(modes, was, original, "modes")
     while own := re.search(_header(r"modes[ \t]*\.[^\n\]]+"), plain := _plain(original)):
         after = re.search(_ANY_SECTION, plain[own.end() :])
         end = own.end() + after.start() if after else len(original)
@@ -1331,14 +1350,17 @@ def save_dictionaries(
     values: dict[str, dict[str, str]],
     path: Path | None = None,
     *,
+    was: Was = None,
     modes: dict[str, dict[str, Any]] | None = None,
+    modes_were: Was = None,
 ) -> None:
     """Save named sets in one table, preserving all other settings; with ``modes``, those that
     use them too, in the same write: a rename never lands without its modes."""
     path = path or config_dir() / "config.toml"
     original = _to_change(path)
     if modes is not None:
-        original = _with_modes(original, modes)
+        original = _with_modes(original, modes, modes_were)
+    values = _with_typed(values, was, original, "dictionaries")
     while own := re.search(_header(r"dictionaries[ \t]*\.[^\n\]]+"), plain := _plain(original)):
         after = re.search(_ANY_SECTION, plain[own.end() :])
         end = own.end() + after.start() if after else len(original)
@@ -1373,12 +1395,50 @@ def _plain(text: str) -> str:
 
 
 @_one_at_a_time
-def _save_table(name: str, values: dict[str, str], path: Path | None = None) -> None:
+def _save_table(
+    name: str, values: dict[str, str], path: Path | None = None, *, was: Was = None
+) -> None:
     """Rewrite one [name] table of string pairs, leaving the rest of the file as it was."""
 
     path = path or config_dir() / "config.toml"
     original = _to_change(path)
-    _atomic_write_toml(path, _with_table(original, name, values))
+    _atomic_write_toml(path, _with_values(original, name, values, was))
+
+
+def _with_values(original: str, name: str, values: dict[str, Any], was: Was) -> str:
+    return _with_table(original, name, _with_typed(values, was, original, name))
+
+
+def _with_typed(values: dict[str, Any], was: Was, original: str, name: str) -> dict[str, Any]:
+    """``values``, and what the file's [name] table says that Talkies never read: lines written
+    by hand while it runs, which it uses once it is started again."""
+
+    if was is None or original == DEFAULT_CONFIG:  # as Talkies writes it: nobody's hand
+        return values
+    try:
+        typed = tomllib.loads(original).get(name)
+    except tomllib.TOMLDecodeError as exc:
+        said = f"config.toml has a line Talkies can’t read, so nothing is saved: {exc}"
+        raise ValueError(said) from exc
+    return _merged(values, was, typed) if isinstance(typed, dict) else values
+
+
+def _merged(
+    values: Mapping[str, Any], was: Mapping[str, Any], typed: Mapping[str, Any]
+) -> dict[str, Any]:
+    """``values`` with each entry ``typed`` by hand that isn't as it ``was``, unless ``values``
+    has another change to the same one."""
+
+    merged, taken = dict(values), {key.casefold() for key in values}
+    for key, text in typed.items():
+        if key not in was:
+            if key.casefold() not in taken:
+                merged[key] = text
+        elif key in values and all(isinstance(one, dict) for one in (values[key], was[key], text)):
+            merged[key] = _merged(values[key], was[key], text)
+        elif key in values and values[key] == was[key]:
+            merged[key] = text
+    return merged
 
 
 def _toml(value: Any) -> str:
