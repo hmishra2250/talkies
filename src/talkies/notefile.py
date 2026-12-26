@@ -83,10 +83,13 @@ def summary_fingerprint(row: dict[str, Any], metadata: dict[str, Any] | None = N
 
 def summary_is_stale(row: dict[str, Any] | None, metadata: dict[str, Any] | None = None) -> bool:
     """Whether the write-up's text or attribution has changed. Older text-only fingerprints
-    remain readable. A write-up from before tracking began is taken as current."""
+    remain readable. A write-up from before tracking began is taken as current. A row without
+    what was said brings the answer with it (store.written_since)."""
 
     if not row:
         return False
+    if "text" not in row:
+        return bool(row.get("summary_stale"))
     if metadata is None:
         try:
             metadata = json.loads(str(row.get("metadata_json") or "{}"))

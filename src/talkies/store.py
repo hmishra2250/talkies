@@ -1021,25 +1021,33 @@ class TranscriptStore:
     ) -> list[dict[str, object]]:
         """The meetings saved since then (None: any) that aren't private or discarded, newest
         first, as Home reads them: what they are called, who was there and what was written up,
-        without what was said, which is nearly all of an hour's row. ``folder``: only its own."""
+        without what was said, which is nearly all of an hour's row. Whether the write-up is
+        older than that is answered here (``summary_stale``), as it can't be told without it.
+        ``folder``: only its own."""
 
         when = "" if since is None else "AND julianday(created_at) >= julianday(?)"
         when += "" if folder is None else " AND folder_id = ?"
         asked = [value for value in (since and since.isoformat(), folder) if value is not None]
         with self._connect() as connection:
             connection.row_factory = sqlite3.Row
-            rows = connection.execute(
+            found = connection.execute(
                 f"""SELECT id, mode, status, app_name, created_at, duration_seconds,
                     CASE WHEN json_valid(metadata_json)
                     THEN json_remove(metadata_json, '$.segments', '$.before')
-                    ELSE metadata_json END AS metadata_json
+                    ELSE metadata_json END AS metadata_json,
+                    text, edited_at, metadata_json AS whole
                     FROM transcripts
                     WHERE mode = 'meeting' AND {self._NOT_DISCARDED} AND {self._NOT_PRIVATE} {when}
                     ORDER BY julianday(created_at) DESC, id DESC LIMIT ?""",
                 [*asked, -1 if limit is None else limit],
-            ).fetchall()
-        # Again as every other reader asks it: SQLite can't read all the JSON Python can.
-        return [row for row in map(dict, rows) if not is_private(row)]
+            )
+            rows = []
+            for row in map(dict, found):  # one at a time: only what is kept of each adds up
+                said = (row.pop("text"), row.pop("edited_at"), row.pop("whole"))
+                # Again as every other reader asks it: SQLite can't read all the JSON Python can.
+                if not is_private(row):
+                    rows.append({**row, "summary_stale": _summary_stale(*said)})
+        return rows
 
     def said_next_to(self, day: date, *, before: bool = False) -> str | None:
         """When the first thing kept from the start of ``day`` on was said, or the last before."""
@@ -3000,6 +3008,26 @@ def meeting_title(row: dict[str, object]) -> str:
         return "Dictation"  # its app is where the words went, not a call
     app = str(row.get("app_name") or "").strip()
     return f"{app} call" if app else "Meeting"
+
+
+# Whether a write-up is older than its transcript, by what both were when that was worked out.
+# Home asks for a month of meetings every time it is looked at, and an hour's turns take a while to
+# read; as nothing but their text decides it, the answer holds until that changes.
+_STALE: dict[int, bool] = {}
+_STALE_KEPT = 4096
+
+
+def _summary_stale(text: object, edited_at: object, metadata_json: object) -> bool:
+    if '"summary_basis"' not in str(metadata_json):
+        return False
+    key = hash((text, edited_at, metadata_json))
+    if key not in _STALE:
+        if len(_STALE) >= _STALE_KEPT:
+            _STALE.clear()
+        _STALE[key] = notefile.summary_is_stale(
+            {"text": text, "edited_at": edited_at, "metadata_json": metadata_json}
+        )
+    return _STALE[key]
 
 
 def is_private(row: dict[str, object] | None) -> bool:

@@ -174,3 +174,31 @@ def test_notes_changes_refresh_the_summary_warning_without_losing_personal_secti
     if basis == "stale":
         assert json.loads(instance.store.get(meeting)["metadata_json"])["summary_basis"] == old
     assert personal in note and follow_up in note
+
+
+@pytest.mark.parametrize("basis", ["text-only", "new"])
+def test_home_reads_a_current_write_up_and_not_an_old_one(tmp_path, monkeypatch, basis):
+    """Home's rows come without what was said, by which a write-up is told to be current: every
+    one looked old, and Home and To-dos were empty."""
+
+    instance = service(tmp_path, monkeypatch)
+    meeting = _voiced_meeting(instance)
+    written = "## Decisions\n- Launch in March\n\n## Action items\n- [ ] You: send the contract"
+    instance.store.update_metadata(meeting, {"summary": written})
+    row = instance.store.get(meeting)
+    made_from = (
+        notefile.summary_fingerprint(row) if basis == "new" else notefile.fingerprint(row["text"])
+    )
+    instance.store.update_metadata(meeting, {"summary_basis": made_from})
+
+    def shown():
+        todos = instance.handle({"command": "home_todos"})["items"]
+        home = instance.handle({"command": "home_recall"})
+        return [one["say"] for one in todos], [one["text"] for one in home["decisions"]]
+
+    assert shown() == (["Send the contract"], ["Launch in March"])
+    instance._name_voice("them", "Priya", meeting)
+    assert notefile.summary_is_stale(instance.store.get(meeting))
+    assert shown() == ([], [])
+    (listed,) = instance.store.written_since(None)
+    assert listed["summary_stale"] and not {"text", "whole"} & set(listed)
