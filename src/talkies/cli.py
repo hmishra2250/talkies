@@ -819,7 +819,7 @@ def only_reads(args: argparse.Namespace) -> bool:
 
     command, action = args.command, getattr(args, "action", None)
     return (
-        command in {"status", "history", "captions", "draft", "format", "crm"}
+        command in {"status", "history", "captions", "draft", "format", "crm", "collection"}
         or (command == "inbox" and (args.inbox_action != "scan" or not args.apply))
         or (command == "shared-words" and args.shared_action in {None, "status"})
         or (command == "folders" and action in {None, "list"})

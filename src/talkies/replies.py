@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import sys
-from http.client import HTTPException
 from pathlib import Path
 from typing import Any, TextIO
 
@@ -39,7 +38,7 @@ def draft(instruction: str, reference: str, behavior: Any) -> str:
         local = writeup.find_model(
             behavior.notes_model_url, behavior.notes_model, listed=True, timeout=1.5
         )
-    except (OSError, ValueError, HTTPException) as exc:
+    except writeup.LOCAL_MODEL_ERRORS as exc:
         raise DraftError(
             "The local model could not be verified. Check local model settings"
         ) from exc
@@ -57,7 +56,7 @@ def draft(instruction: str, reference: str, behavior: Any) -> str:
             timeout=60,
             finish_reasons=endings,
         )
-    except (OSError, ValueError, HTTPException) as exc:
+    except writeup.LOCAL_MODEL_ERRORS as exc:
         raise DraftError("The local writing model did not return a usable draft") from exc
     if "length" in endings:
         raise DraftError("The model stopped before finishing the draft. Try a shorter reference")
@@ -85,7 +84,7 @@ def command(args: Any) -> int:
     try:
         reference = reference_text(args.reference, sys.stdin)
         result = draft(" ".join(args.instruction), reference, load_config().behavior)
-    except (OSError, ValueError, HTTPException) as exc:
+    except writeup.LOCAL_MODEL_ERRORS as exc:
         # A server's error may contain private text. Only our own bounded messages are shown.
         message = (
             str(exc)

@@ -87,6 +87,7 @@ ACTS = {
         "reply",
         "captions",
         "crm",
+        "collection",
         "format",
         "mcp",
         "agent-waiting",

@@ -124,7 +124,7 @@ class Mode:
             profile = settings
         own: dict[str, Any] = dict(self.switches)
         replacements = (
-            {k.casefold(): (k, v) for k, v in config.replacements.items()}
+            {k.casefold(): (k, v) for k, v in settings.replacements.items()}
             if self.personal_dictionary
             else {}
         )

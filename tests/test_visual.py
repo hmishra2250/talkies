@@ -47,9 +47,10 @@ def test_packet_is_local_escaped_annotated_and_does_not_overwrite(args):
 def test_saved_dictation_and_time_referenced_meeting_leave_history_untouched(args):
     args.dictation, args.meeting, args.at = 1, 2, 15
     rows = {
-        1: {"mode": "dictation", "text": "Make this button red."},
+        1: {"mode": "dictation", "status": "saved", "text": "Make this button red."},
         2: {
             "mode": "meeting",
+            "status": "saved",
             "metadata_json": json.dumps(
                 {
                     "segments": [
@@ -66,7 +67,7 @@ def test_saved_dictation_and_time_referenced_meeting_leave_history_untouched(arg
     assert "Make this button red." in body and "Budget is $42." in body
     assert "Before." not in body and "Unrelated later words." not in body
     assert "Meeting 2, 15 seconds" in body
-    assert rows[1] == {"mode": "dictation", "text": "Make this button red."}
+    assert rows[1] == {"mode": "dictation", "status": "saved", "text": "Make this button red."}
 
 
 @pytest.mark.parametrize("value", ["nan,0,1,1", "0,0,0,1", "0,0,2,2", "1,2", "<script>"])
@@ -134,7 +135,7 @@ def test_ocr_file_uses_explicit_path_without_capture(tmp_path, monkeypatch):
 @pytest.mark.parametrize("at", [float("nan"), float("inf"), -1])
 def test_bad_meeting_times_never_create_packets(args, at):
     args.meeting, args.at = 4, at
-    row = {"mode": "meeting", "metadata_json": "{}"}
+    row = {"mode": "meeting", "status": "saved", "metadata_json": "{}"}
     assert visual.run(args, SimpleNamespace(get=lambda _key: row)) == 1
     assert not args.output.exists()
 
@@ -179,3 +180,21 @@ def test_edited_text_is_never_paired_with_stale_timed_lines():
     }
     with pytest.raises(ValueError, match="matching timed lines"):
         visual.meeting_passage(row, 15)
+
+
+@pytest.mark.parametrize("kind", ["dictation", "meeting"])
+@pytest.mark.parametrize(
+    "status,private", [("failed", False), ("cancelled", False), ("saved", True)]
+)
+def test_visual_does_not_export_unavailable_history(args, kind, status, private):
+    setattr(args, kind, 1)
+    row = {
+        "mode": kind,
+        "status": status,
+        "text": "sensitive",
+        "metadata_json": json.dumps(
+            {"private": private, "segments": [{"start": 0, "end": 10, "text": "sensitive"}]}
+        ),
+    }
+    assert visual.run(args, SimpleNamespace(get=lambda _id: row)) == 1
+    assert not args.output.exists()

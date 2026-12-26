@@ -84,6 +84,8 @@ def meeting_passage(row: dict[str, Any], at: float) -> str:
     metadata = json.loads(str(row.get("metadata_json") or "{}"))
     if not isinstance(metadata, dict):
         raise ValueError("This meeting has no timed lines")
+    if metadata.get("private"):
+        raise ValueError("Private meetings cannot be added to a visual instruction")
     if fixed_lines.text_only(row.get("edited_at"), str(row.get("text") or ""), metadata):
         raise ValueError("The edited meeting has no matching timed lines")
     segments = metadata.get("segments") or []
@@ -138,7 +140,7 @@ h1{{line-height:1.1}}h2{{font-size:19px}}pre{{white-space:pre-wrap;font:inherit;
 svg{{width:100%;height:auto;background:white}}rect{{fill:none;stroke:#e44424;stroke-width:4}}
 small{{color:#536a62}}</style><h1>{escape(source)}</h1>
 <small>This file contains the chosen picture and text. Preview it before sharing.</small>
-{content}<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}"
+{content}<svg viewBox="0 0 {width} {height}"
 role="img" aria-label="Chosen image with rectangle marks">
 <image width="{width}" height="{height}" href="data:image/png;base64,{encoded}"/>
 {rectangles}</svg></html>'''
@@ -157,13 +159,20 @@ def run(args: argparse.Namespace, store: Any = None) -> int:
                 store = TranscriptStore()
             if args.dictation is not None:
                 row = store.get(args.dictation)
-                if not row or row.get("mode") != "dictation" or row.get("status") == "cancelled":
+                if (
+                    not row
+                    or row.get("mode") != "dictation"
+                    or row.get("status") not in {"pasted", "saved"}
+                ):
                     raise ValueError("Choose a saved dictation")
+                meta = json.loads(str(row.get("metadata_json") or "{}"))
+                if not isinstance(meta, dict) or meta.get("private"):
+                    raise ValueError("Choose a non-private dictation")
                 instruction = str(row.get("text") or "")
             if args.meeting is not None:
                 row = store.get(args.meeting)
-                if not row:
-                    raise ValueError("That meeting was not found")
+                if not row or row.get("status") != "saved":
+                    raise ValueError("Choose a saved meeting")
                 passage = meeting_passage(row, args.at)
             else:
                 passage = ""

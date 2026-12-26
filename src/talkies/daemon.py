@@ -8655,7 +8655,7 @@ class TalkiesService:
         if isinstance(meeting, ActiveRecording):
             calendar = meeting.calendar
             named = meeting.speakers.named() if meeting.speakers is not None else []
-        elif meeting is not None:
+        elif isinstance(meeting, Mapping):
             metadata = earlier_text.metadata_of(meeting)
             calendar, voices = metadata.get("calendar"), metadata.get("voices")
             voices = voices.values() if isinstance(voices, dict) else ()

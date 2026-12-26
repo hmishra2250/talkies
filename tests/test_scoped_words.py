@@ -139,7 +139,9 @@ go("modes"); await H.advance(0);
 S.wordSet = "Client <b>"; S.modeOpen="Client work"; updatePage();
 const page=nodes.page.innerHTML;
 const current=findMode("Client work");
-const restored=modeChange({...current,dictionaries:[],personal_dictionary:true,sites:[],local_model:'',speech_source:''},current);
+const edited={...current,dictionaries:[],personal_dictionary:true,
+              sites:[],local_model:'',speech_source:''};
+const restored=modeChange(edited,current);
 await copyMode("Client work");
 return {page,restored,posted:H.sent("/api/modes").map(x=>x.body)};
 """.replace("VIEW", json.dumps(view))

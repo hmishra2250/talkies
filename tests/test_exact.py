@@ -94,6 +94,7 @@ def test_it_decides_every_cleanup_switch_and_names_no_other_field() -> None:
     kept = {"replacements", "press_enter_command", "file_mentions", "language", "latin_hindi"}
     assert names - set(EXACT) == kept | {
         "rewrite",
+        "local_model",
         "writes",
         "look_over",
     }  # a mode's own: Exact has none
