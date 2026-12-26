@@ -651,7 +651,7 @@ Measure speech models on your own voice:
 | | macOS | Linux |
 | --- | --- | --- |
 | System | macOS 14+ on Apple silicon (meetings' built-in system audio needs 14.2+). An Intel Mac can install from source, with libraries Talkies hasn't been tested with | Ubuntu or Debian with GNOME, on Xorg or Wayland (GNOME 46+; Wayland needs the `input` group for the hold key); PulseAudio or PipeWire |
-| Memory and disk | About 2.6 GB free memory; 3 GB of disk for Parakeet v3 (2.5 GB) and Whisper `small.en` | About 1.5 GB free memory; 2 GB of disk (3 GB with an NVIDIA GPU of 6 GB) |
+| Memory and disk | About 2.6 GB free memory; 3.4 GB of disk for the models: Parakeet v3 (2.5 GB), Whisper `small.en` and the voice models | About 1.5 GB free memory; 2 GB of disk (3 GB with an NVIDIA GPU of 6 GB) |
 | Speaker separation | Voice models about 30 MB, plus Nemotron about 400 MB (optional; skipped with `speaker_separation = "classic"`) | Same |
 | GPU | Apple GPU through MLX | Optional NVIDIA GPU with cuBLAS for CUDA 12; falls back to the CPU without it |
 

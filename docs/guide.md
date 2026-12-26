@@ -702,7 +702,7 @@ microphone that was unplugged don't count.
 
 ### Other sound
 
-**Settings → While you dictate → Other sound while you dictate** says what happens to music, videos
+**Settings → Speech → Other sound while you dictate** says what happens to music, videos
 and calls while you dictate or record a voice note. While a voice note is paused, other sound is
 back as it was. It never applies to a meeting recording.
 
@@ -1495,7 +1495,7 @@ before the microphone is on. Links are read by their site and blocks of code are
 
 The voices are this computer's own, and nothing is sent anywhere: on a Mac the system's (more can be
 added in System Settings → Accessibility → Spoken Content), and on Linux those of
-`speech-dispatcher`, if it is installed; there the word being read isn't shown. **Settings → Read
+`speech-dispatcher`, if it is installed; there the word being read isn't shown. **Settings → Keys → Read
 aloud** has the shortcut, the voice with a sample, and the speed. `talkies read` does what the key
 does.
 
@@ -2288,8 +2288,8 @@ app adds a menu bar icon and a window that shows the pages, so nothing opens in 
   libraries still made for it, which Talkies hasn't been tested with.
 - **Xcode Command Line Tools** (`xcode-select --install`): the installer compiles Talkies.app's
   small launcher with `clang`.
-- **About 2.6 GB of free memory** and 3 GB of disk for the speech models (Parakeet v3, 2.5 GB,
-  and Whisper `small.en`, the fallback).
+- **About 2.6 GB of free memory** and 3.4 GB of disk for the models (Parakeet v3, 2.5 GB, Whisper
+  `small.en`, the fallback, and those that tell voices apart).
 
 ### Install from source
 
@@ -2727,7 +2727,7 @@ Talkies' folders are private to your account (0700, files 0600). The window's da
 
 ## Updates
 
-**Settings → Updates → Check for updates** (also **Check for Updates…** in the menu, and
+**Settings → General → Updates** (also **Check for Updates…** in the menu, and
 `talkies update` in a terminal) asks GitHub which releases there are and shows what changed.
 Nothing asks by itself unless you turn on **Checks for updates once a day**, which is off. GitHub
 then sees this computer's network address, as any website does; nothing about you or your
