@@ -40,6 +40,7 @@ SHELL_FILES = {
 }
 KEPT_SECONDS = 30.0
 _here: tuple[float, bool] | None = None  # when it was last looked up, and what was found
+MOVE_FIRST = "Move Talkies to Applications and open it from there first"
 TAKEN = "{} is another program’s, so it was left as it is"
 
 
@@ -174,11 +175,12 @@ def _script() -> str:
     )
 
 
-def _passing() -> bool:
-    """macOS runs an app opened where it was downloaded from a folder that is gone afterwards."""
+def passing() -> bool:
+    """Whether this app is somewhere it won't stay: opened in its disk image, or where it was
+    downloaded, which macOS runs from a folder that is gone afterwards."""
 
     app = running_bundle()
-    return app is not None and "AppTranslocation" in app.parts
+    return app is not None and ("AppTranslocation" in app.parts or app.is_relative_to("/Volumes"))
 
 
 def _write(path: Path) -> None:
@@ -206,8 +208,8 @@ def place() -> dict[str, Any]:
         if _is_talkies(path):
             return now
         raise ValueError(TAKEN.format(short(path)))
-    if _passing():
-        raise ValueError("Move Talkies to Applications and open it from there first")
+    if passing():
+        raise ValueError(MOVE_FIRST)
     _write(path)
     return _changed()
 
@@ -237,7 +239,7 @@ def refresh() -> None:
     """As Talkies starts: a script put there before leads to this Talkies, wherever it is now."""
 
     path = placed()
-    if path is None or _passing():
+    if path is None or passing():
         return
     with contextlib.suppress(OSError):
         if path.read_text(encoding="utf-8") != _script():

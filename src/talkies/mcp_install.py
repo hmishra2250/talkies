@@ -36,7 +36,7 @@ from pathlib import Path
 from typing import Any
 
 from .platform import IS_MACOS
-from .shell_command import placed
+from .shell_command import MOVE_FIRST, passing, placed
 
 NAME = "talkies"
 CLI_TIMEOUT = 60
@@ -102,7 +102,15 @@ def config_path(client: Client, environ: dict[str, str] | None = None) -> Path:
 
 def server_command() -> list[str]:
     """How an assistant starts Talkies: always a full path, as apps opened from the Dock or the
-    app grid don't have the shell's PATH."""
+    app grid don't have the shell's PATH. The script Settings puts in ~/.local/bin, where it is:
+    that goes on leading here when the app is moved."""
+
+    script = placed()
+    return [str(script), "mcp"] if script else _own_command()
+
+
+def _own_command() -> list[str]:
+    """The same, by where this Talkies is now."""
 
     from .install import talkies_command
 
@@ -535,11 +543,14 @@ def _leads_here(mine: Any, command: list[str]) -> bool:
     found = shutil.which(os.path.expanduser(program))
     if found and args == ["mcp"] and Path(found) == placed():
         return True  # the script Settings puts in ~/.local/bin, which runs this Talkies
-    # Without -B or with it (platform.python_command) is no other place.
-    same = ["-I" if arg == "-IB" else arg for arg in args] == [
-        "-I" if arg == "-IB" else arg for arg in command[1:]
-    ]
-    return same and bool(found) and os.path.realpath(found) == os.path.realpath(command[0])
+    for ours in (command, _own_command()):
+        # Without -B or with it (platform.python_command) is no other place.
+        same = ["-I" if arg == "-IB" else arg for arg in args] == [
+            "-I" if arg == "-IB" else arg for arg in ours[1:]
+        ]
+        if same and found and os.path.realpath(found) == os.path.realpath(ours[0]):
+            return True
+    return False
 
 
 def _asking(path: Path, asks: tuple[str, ...], done: str, by_hand: tuple[str, str]) -> Change:
@@ -685,6 +696,8 @@ def states(command: list[str] | None = None) -> list[dict[str, str]]:
 def connect(key: str) -> str:
     """Connect one now, the user having been shown where it is written; what was done."""
 
+    if passing():
+        raise InstallError(MOVE_FIRST)
     client = CLIENTS[key]
     change = plan(client, server_command())
     return change if isinstance(change, str) else change.make()
@@ -759,6 +772,9 @@ def run(key: str, *, printing: bool = False, removing: bool = False, yes: bool =
     """The command itself. The status is 1 when nothing could be done, or nothing was as nobody
     has said yes yet."""
 
+    if passing() and not removing:  # what it wrote would lead nowhere tomorrow
+        print(f"talkies: {MOVE_FIRST}", file=sys.stderr)
+        return 1
     client = CLIENTS[key]
     command = server_command()
     if printing:
