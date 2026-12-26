@@ -8,6 +8,15 @@ from talkies.config import TranscriptionConfig
 from talkies.transcriber import Transcriber, make_transcriber, resolve_model
 
 
+@pytest.fixture
+def cpu_model_selection(monkeypatch) -> None:
+    """These cases assert CPU model priority, independently of the host's NVIDIA hardware."""
+    from talkies import transcriber
+
+    monkeypatch.setattr(transcriber, "nvidia_gpu", lambda _config: False)
+
+
+@pytest.mark.usefixtures("cpu_model_selection")
 def test_auto_picks_parakeet_v3_when_it_can_load(monkeypatch) -> None:
     monkeypatch.setattr(parakeet, "available", lambda _model: True)
     assert parakeet.DEFAULT == "parakeet-tdt-0.6b-v3"
@@ -28,6 +37,7 @@ def test_auto_picks_parakeet_v3_when_it_can_load(monkeypatch) -> None:
     )
 
 
+@pytest.mark.usefixtures("cpu_model_selection")
 def test_v2_from_before_stands_in_for_english_until_v3_is_downloaded(monkeypatch) -> None:
     monkeypatch.setattr(parakeet, "available", lambda model: model == "parakeet-tdt-0.6b-v2")
     assert resolve_model(TranscriptionConfig()) == "parakeet-tdt-0.6b-v2"
@@ -111,6 +121,7 @@ def test_how_much_memory_the_gpu_has(monkeypatch, answer, memory) -> None:
         transcriber._gpu_memory.cache_clear()
 
 
+@pytest.mark.usefixtures("cpu_model_selection")
 def test_whisper_stands_in_when_parakeet_is_missing(monkeypatch) -> None:
     monkeypatch.setattr(parakeet, "available", lambda _model: False)
     assert resolve_model(TranscriptionConfig()) == "small.en"
@@ -145,6 +156,7 @@ class _BrokenParakeet:
         self.closed = True
 
 
+@pytest.mark.usefixtures("cpu_model_selection")
 def test_an_installed_whisper_stands_in_when_parakeet_fails_to_load(monkeypatch) -> None:
     from talkies import transcriber as module
 

@@ -218,10 +218,12 @@ def test_talkies_dashboard_live_panel_asks_the_menu_bar_app_on_a_mac(monkeypatch
 
 
 def test_download_model_auto_fetches_the_default_and_its_stand_in(monkeypatch, tmp_path) -> None:
-    from talkies import cli, diarize, parakeet, speech_model
+    from talkies import cli, diarize, parakeet, speech_model, transcriber
     from talkies.config import Config, TranscriptionConfig
 
     fetched: list[str] = []
+    # This download plan is the CPU default; NVIDIA model priority has separate coverage.
+    monkeypatch.setattr(transcriber, "nvidia_gpu", lambda _config: False)
     monkeypatch.setattr(parakeet, "runtime_installed", lambda: True)
     monkeypatch.setattr(diarize, "runtime_installed", lambda: False)
     monkeypatch.setattr(speech_model, "local_path", lambda name: None)

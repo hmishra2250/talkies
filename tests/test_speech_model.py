@@ -30,6 +30,15 @@ def _have(monkeypatch, *names: str, runtime: bool = True) -> None:
 # --- which model, and whether it is here -------------------------------------------------------
 
 
+@pytest.fixture
+def cpu_model_selection(monkeypatch) -> None:
+    """These cases assert CPU model priority, independently of the host's NVIDIA hardware."""
+    from talkies import transcriber
+
+    monkeypatch.setattr(transcriber, "nvidia_gpu", lambda _config: False)
+
+
+@pytest.mark.usefixtures("cpu_model_selection")
 def test_the_wanted_model_follows_the_setting(monkeypatch) -> None:
     _have(monkeypatch)
     assert PARAKEET == "parakeet-tdt-0.6b-v3"  # the first run downloads v3
@@ -86,6 +95,7 @@ def test_stand_ins_follow_resolve_model(monkeypatch, gpu: bool) -> None:
             assert resolve_model(config) == expected, (config, here)
 
 
+@pytest.mark.usefixtures("cpu_model_selection")
 def test_the_default_is_offered_while_another_model_stands_in(monkeypatch) -> None:
     config = TranscriptionConfig()
     _have(monkeypatch)
@@ -130,6 +140,7 @@ def test_sizes_are_known_before_the_download(monkeypatch) -> None:
     assert speech_model.approximate_size("tiny") is None
 
 
+@pytest.mark.usefixtures("cpu_model_selection")
 def test_the_missing_model_is_named_not_its_stand_in(monkeypatch) -> None:
     _have(monkeypatch)
     message = speech_model.missing_message(TranscriptionConfig())
@@ -303,6 +314,7 @@ def _first_run(tmp_path: Path, monkeypatch, *, published=None, windows=None):
     return instance
 
 
+@pytest.mark.usefixtures("cpu_model_selection")
 def test_status_says_the_model_is_missing_and_its_size(tmp_path: Path, monkeypatch) -> None:
     instance = _first_run(tmp_path, monkeypatch)
     status = instance.handle({"command": "status"})
@@ -338,6 +350,7 @@ def test_a_toggled_dictation_is_refused_the_same_way(tmp_path: Path, monkeypatch
     assert response["error"] == daemon.DOWNLOAD_FIRST and windows == ["home"]
 
 
+@pytest.mark.usefixtures("cpu_model_selection")
 def test_a_voice_note_still_records_and_its_error_names_the_model(
     tmp_path: Path, monkeypatch
 ) -> None:
@@ -406,6 +419,7 @@ def test_a_model_downloaded_in_a_terminal_is_used_without_a_restart(
     assert isinstance(instance.transcriber, NewTranscriber)
 
 
+@pytest.mark.usefixtures("cpu_model_selection")
 def test_the_download_command_when_the_model_is_here_starts_nothing(
     tmp_path: Path, monkeypatch
 ) -> None:
@@ -457,6 +471,7 @@ def _with_v2(tmp_path: Path, monkeypatch):
     return instance, resolved
 
 
+@pytest.mark.usefixtures("cpu_model_selection")
 def test_v2_keeps_dictating_and_v3_is_offered(tmp_path: Path, monkeypatch) -> None:
     instance, _resolved = _with_v2(tmp_path, monkeypatch)
     status = instance.handle({"command": "status"})
@@ -466,6 +481,7 @@ def test_v2_keeps_dictating_and_v3_is_offered(tmp_path: Path, monkeypatch) -> No
     assert instance.handle({"command": "start", "mode": "dictation"})["state"] == "recording"
 
 
+@pytest.mark.usefixtures("cpu_model_selection")
 def test_downloading_v3_from_the_window_replaces_v2(tmp_path: Path, monkeypatch) -> None:
     instance, resolved = _with_v2(tmp_path, monkeypatch)
     old = instance.transcriber
