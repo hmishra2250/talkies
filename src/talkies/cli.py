@@ -1247,6 +1247,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     formatter.add_argument("transcript_id", nargs="?", type=int, help="a saved dictation's id")
     formatter.add_argument("--latest", action="store_true", help="the latest eligible dictation")
+    formatter.add_argument(
+        "--follow", action="store_true", help="watch new final dictations as JSON lines"
+    )
     history = subparsers.add_parser("history", help="show recent local transcripts")
     history.add_argument("--limit", type=int, default=10)
     history.add_argument("--search", metavar="TEXT", help="only those containing TEXT")
@@ -1778,9 +1781,19 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "format":
         from . import formatters
 
-        if (args.transcript_id is None) == (not args.latest):
-            print("talkies: use format ID or format --latest", file=sys.stderr)
+        if sum((args.transcript_id is not None, args.latest, args.follow)) != 1:
+            print("talkies: use format ID, format --latest, or format --follow", file=sys.stderr)
             return 2
+        if args.follow:
+            try:
+                formatters.follow(TranscriptStore())
+            except KeyboardInterrupt:
+                pass
+            except BrokenPipeError:
+                # Avoid another failed stdout flush while Python exits after a closed pipe.
+                with contextlib.suppress(OSError, ValueError), open(os.devnull, "w") as sink:
+                    os.dup2(sink.fileno(), sys.stdout.fileno())
+            return 0
         text = formatters.select(TranscriptStore(), args.transcript_id)
         if text is None:
             print("talkies: no eligible final dictation", file=sys.stderr)

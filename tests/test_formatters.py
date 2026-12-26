@@ -100,3 +100,58 @@ def test_private_selected_id_is_never_printed(store, monkeypatch, capsys):
     assert output.out == ""
     assert "Final cleaned" not in output.err
     assert json.loads(store.get(identity)["metadata_json"])["private"] is True
+
+
+def test_follow_real_database_skips_history_and_emits_new_final_once(store):
+    old = save(store)
+    session = formatters.Following(store)
+    assert session.poll() == []
+    waiting = save(store, text="", status="failed")
+    private = save(store, metadata={"private": True})
+    save(store, metadata={"source": "import"})
+    save(store, status="cancelled")
+    save(store, mode="meeting")
+    first = save(store, text="Final\nline.")
+    assert session.poll() == [{"id": first, "text": "Final\nline."}]
+    assert session.poll() == []
+    store.update_text(waiting, "Completed later")
+    store.set_status(waiting, "saved")
+    assert session.poll() == [{"id": waiting, "text": "Completed later"}]
+    assert session.poll() == []
+    assert old < waiting < private < first
+
+
+@pytest.mark.parametrize("error", [KeyboardInterrupt, BrokenPipeError])
+def test_follow_cli_stops_cleanly(store, monkeypatch, capsys, error):
+    monkeypatch.setattr(cli, "TranscriptStore", lambda: store)
+    monkeypatch.setattr(cli.outbound, "guard", lambda: None)
+
+    def stop(_store):
+        raise error()
+
+    monkeypatch.setattr(formatters, "follow", stop)
+    assert cli.main(["format", "--follow"]) == 0
+    assert capsys.readouterr().out == ""
+
+
+def test_follow_is_exclusive_and_json_lines_escape_newlines(store, monkeypatch, capsys):
+    monkeypatch.setattr(cli, "TranscriptStore", lambda: store)
+    monkeypatch.setattr(cli.outbound, "guard", lambda: None)
+    assert cli.main(["format", "--latest", "--follow"]) == 2
+    capsys.readouterr()
+    original = formatters.Following.poll
+
+    def poll(session):
+        save(store, text="first\nsecond")
+        return original(session)
+
+    monkeypatch.setattr(formatters.Following, "poll", poll)
+
+    def stop(_seconds):
+        raise KeyboardInterrupt()
+
+    monkeypatch.setattr(formatters.time, "sleep", stop)
+    assert cli.main(["format", "--follow"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert len(lines) == 1
+    assert json.loads(lines[0])["text"] == "first\nsecond"
