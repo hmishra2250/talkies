@@ -23,6 +23,7 @@ from . import (
     one_service,
     outbound,
     own_words,
+    recording_inbox,
     shared_words,
     uninstall,
     update_flow,
@@ -1359,6 +1360,7 @@ def build_parser() -> argparse.ArgumentParser:
     clips.add_parser(subparsers)
     import_command.add_parsers(subparsers)
     shared_words.add_parser(subparsers)
+    recording_inbox.add_parser(subparsers)
     subparsers.add_parser("doctor", help="check local dependencies")
     mcp = subparsers.add_parser(
         "mcp",
@@ -1721,6 +1723,8 @@ def main(argv: list[str] | None = None) -> int:
         )
     if args.command == "shared-words":
         return shared_words.run(args, ask_running if only_reads(args) else send_request)
+    if args.command == "inbox":
+        return recording_inbox.run(args, send_request)
     if args.command == "export-benchmark":
         pairs = TranscriptStore().corrected_pairs()
         args.output.parent.mkdir(parents=True, exist_ok=True)

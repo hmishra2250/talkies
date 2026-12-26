@@ -996,9 +996,11 @@ class TalkiesService:
     def __init__(self, config: Config | None = None) -> None:
         ensure_user_dirs()
         self.config = config or load_config()
+        from .recording_inbox import RecordingInbox
         from .shared_words import SharedWords
 
         self.shared_words = SharedWords(self)
+        self.recording_inbox = RecordingInbox(self)
         self.recorder = make_recorder(self.config.audio)
         self._recorder_for = self.config.audio.recorder  # Settings' choice it was made for
         self.shortfall_told = False  # said once until Talkies restarts (finishing.stop_capture)
@@ -9586,6 +9588,11 @@ class TalkiesService:
                     return self.shared_words.command(request)
                 except (OSError, ValueError) as exc:
                     return {"ok": False, "error": str(exc)}
+        if command == "recording_inbox":
+            try:
+                return self.recording_inbox.command(request)
+            except (OSError, ValueError) as exc:
+                return {"ok": False, "error": str(exc)}
         if command == "learned":
             return self.learned()
         if command in {"project_names", "misspelled"} and request.get("do") is None:
