@@ -813,11 +813,12 @@ def _models_size() -> str:
 def only_reads(args: argparse.Namespace) -> bool:
     """Whether a command only reports. Such a command never starts Talkies (``ask_running``).
     It skips ``_first_run`` too: setting Talkies up for this user starts it, and restarting it
-    after an upgrade would end a recording."""
+    after an upgrade would end a recording. CRM metadata edits likewise require an already
+    running service and must not trigger setup or a restart."""
 
     command, action = args.command, getattr(args, "action", None)
     return (
-        command in {"status", "history", "captions", "draft", "format"}
+        command in {"status", "history", "captions", "draft", "format", "crm"}
         or (command == "inbox" and (args.inbox_action != "scan" or not args.apply))
         or (command == "shared-words" and args.shared_action in {None, "status"})
         or (command == "folders" and action in {None, "list"})
@@ -1069,6 +1070,16 @@ def build_parser() -> argparse.ArgumentParser:
         help="UTF-8 conversation or reference file; - reads piped input",
     )
     subparsers.add_parser("meeting", help="toggle a microphone + speaker meeting recording")
+    crm = subparsers.add_parser("crm", help="attach explicit CRM IDs or preview a meeting webhook")
+    crm.add_argument("transcript_id", type=int, help="saved meeting ID")
+    crm.add_argument("--deal", default=None, help="exact deal ID")
+    crm.add_argument("--contact", default=None, help="exact contact ID")
+    crm.add_argument("--company", default=None, help="exact company ID")
+    crm.add_argument("--clear", action="store_true", help="remove all CRM links")
+    crm.add_argument(
+        "--preview", metavar="DESTINATION", help="preview an existing webhook destination"
+    )
+    crm.add_argument("--transcript", action="store_true", help="include transcript in the preview")
     from . import visual
 
     visual.arguments(
@@ -1772,6 +1783,10 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         print(text)
         return 0
+    if args.command == "crm":
+        from . import crm
+
+        return crm.run(args, ask=ask_running)
     if args.command == "history":
         return _history(args)
     if args.command == "folders":

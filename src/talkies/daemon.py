@@ -38,6 +38,7 @@ from . import (
     chunks,
     cleanup,
     context,
+    crm,
     cues,
     destinations,
     diarize,
@@ -7486,6 +7487,27 @@ class TalkiesService:
 
     # Send to other tools ------------------------------------------------------------------------
 
+    def crm_link(self, transcript_id: int, links: Any, request: dict[str, Any]) -> dict[str, Any]:
+        row = self._sendable(transcript_id)
+        if row.get("mode") != "meeting":
+            raise ValueError("CRM links belong to a meeting")
+        if refused := self._assistant_refusal(request, row):
+            raise ValueError(refused)
+        links = crm.clean_ids(links)
+
+        def change(metadata: dict[str, Any]) -> dict[str, Any]:
+            if metadata.get("private"):
+                raise ValueError(PRIVATE_SEND_REFUSAL)
+            return {
+                "crm": links or None,
+                "crm_sync_key": metadata.get("crm_sync_key") or f"talkies-{secrets.token_hex(16)}",
+            }
+
+        result = self.store.rework_metadata(transcript_id, change)
+        if result is None:
+            raise ValueError("That recording no longer exists")
+        return {"ok": True, "crm": links, "sync_key": result[1]["crm_sync_key"]}
+
     def _send_item(
         self, row: dict[str, Any], paper: dict[str, Any] | None = None
     ) -> destinations.Item:
@@ -7503,6 +7525,8 @@ class TalkiesService:
             notes=self._summary_as_kept(row),
             my_notes=str(metadata.get("notes") or ""),
             transcript=self._labelled_transcript(row) if meeting else str(row.get("text") or ""),
+            crm=crm.clean_ids(metadata.get("crm") or {}) if meeting else {},
+            sync_key=str(metadata.get("crm_sync_key") or "") if meeting else "",
         )
         if paper is None:
             return item
@@ -9335,6 +9359,10 @@ class TalkiesService:
             return {"ok": True, "next": self.check_calendar(announce=False)}
         if command == "forget_person":
             return self.forget_person(str(request.get("name") or ""))
+        if command == "crm_link":
+            return self.crm_link(
+                int(request.get("transcript_id") or 0), request.get("crm"), request
+            )
         if command in {"send_preview", "send_to"}:
             transcript_id = int(request.get("transcript_id") or 0)
             destination_id = str(request.get("destination") or "")
@@ -9601,6 +9629,7 @@ class TalkiesService:
             "put_back_transcript",
             "again_choices",
             "send_preview",
+            "crm_link",
             "send_to",
             "delete_permanently",
             "calendar_status",

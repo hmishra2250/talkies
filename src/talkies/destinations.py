@@ -384,6 +384,8 @@ class Item:
     notes: str  # the write-up, Markdown
     my_notes: str  # what the user typed during it
     transcript: str  # one line per turn, with who spoke and when, for a meeting
+    crm: dict[str, str] = field(default_factory=dict)
+    sync_key: str = ""
 
     def has(self, part: str) -> bool:
         if part == "notes":
@@ -558,6 +560,10 @@ def webhook_body(item: Item, parts: list[str]) -> dict[str, Any]:
         body["my_notes"] = item.my_notes.strip() or None
     if "transcript" in parts:
         body["transcript"] = item.transcript.strip()
+    if item.kind == "meeting" and item.crm and item.sync_key:
+        body["crm"] = item.crm
+        encoded = json.dumps(body, sort_keys=True, ensure_ascii=True).encode()
+        body["sync"] = {"key": item.sync_key, "revision": hashlib.sha256(encoded).hexdigest()}
     return body
 
 
