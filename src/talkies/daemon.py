@@ -8512,7 +8512,7 @@ class TalkiesService:
         """Suggestions from a dictation as the user left it in the app; new ones are kept for
         Settings' Dictionary and History, and said in a notification."""
 
-        replacements = dict(self.config.replacements)
+        replacements, lists = self.learns(transcript_id)
         skipped: Counter[str] = Counter()
         pairs = learn_corrections(
             pasted,
@@ -8523,6 +8523,7 @@ class TalkiesService:
         )
         if said is not None:
             pairs = [pair for pair in pairs if pair["heard"] in said]
+        pairs = modes.offered(pairs, lists)
         added = []
         with self._learned_lock:
             # A fix changed again meanwhile: only how it is now is offered.
@@ -8533,13 +8534,11 @@ class TalkiesService:
                 if item["transcript_id"] != transcript_id
                 or (item["heard"], item["written"]) in fixes
             ]
-            known = {(item["heard"], item["written"]) for item in self._learned}
             for pair in pairs:
-                if (pair["heard"], pair["written"]) in known:
-                    continue
-                item = {**pair, "transcript_id": transcript_id, "app": app}
-                self._learned.append(item)
-                added.append(item)
+                if not self._offers(pair):
+                    item = {**pair, "transcript_id": transcript_id, "app": app}
+                    self._learned.append(item)
+                    added.append(item)
             del self._learned[:-LEARNED_KEPT]
             if added:
                 self._learned_revision += 1
@@ -8551,9 +8550,10 @@ class TalkiesService:
         )
         if added:
             # Never the words themselves: a notification can be logged, and is seen by others.
+            # Nor the client's list it is for.
             where = f" in {app}" if app else ""
             notify(
-                "Add a word to your dictionary?",
+                "Add a word to your dictionary?" if lists == ("",) else "Add a word you fixed?",
                 f"You fixed a dictation{where}. Talkies › Dictionary can add it, so it’s right "
                 "next time.",
             )
@@ -8577,21 +8577,53 @@ class TalkiesService:
             "Talkies › Dictionary lists them, to add the right spelling in one go.",
         )
 
+    def learns(self, transcript_id: int) -> tuple[dict[str, str], tuple[str, ...]]:
+        """The replacements an item is cleaned with, and the dictionaries a word corrected in it
+        may be added to (modes.learns)."""
+
+        row = self.store.get(transcript_id) or {}
+        kind = str(row.get("mode") or "dictation")
+        return modes.learns(earlier_text.metadata_of(row), self.config, kind)
+
     def learned(self) -> dict[str, Any]:
         with self._learned_lock:
             return {"ok": True, "suggestions": [dict(item) for item in self._learned]}
 
-    def dismiss_learned(self, heard: str, written: str) -> dict[str, Any]:
-        """A suggestion answered: added to the dictionary, or not wanted."""
+    def dismiss_learned(
+        self, heard: str, written: str, lists: list[str] | None = None
+    ) -> dict[str, Any]:
+        """A suggestion answered: added to a dictionary, or not wanted. ``lists``: those it was
+        offered for; the same word fixed for another client is a suggestion of its own."""
 
         with self._learned_lock:
             self._learned = [
                 item
                 for item in self._learned
                 if (item["heard"].casefold(), item["written"]) != (heard.casefold(), written)
+                or (lists is not None and item.get("lists", [""]) != lists)
             ]
             self._learned_revision += 1
         return self.learned()
+
+    def _offers(self, pair: Mapping[str, Any]) -> bool:
+        """Whether the word is among the suggestions, for the same dictionaries: what is right for
+        one client is no answer for another."""
+
+        wanted = {**pair, "lists": pair.get("lists", [""])}
+        return any(wanted.items() <= {"lists": [""], **item}.items() for item in self._learned)
+
+    def _now_known(self, phrases: Iterable[str], name: str = "") -> None:
+        """Words added to the dictionary ``name`` ("": the personal one): no longer suggested for
+        the modes that use it."""
+
+        added = {phrase.strip().casefold() for phrase in phrases}
+        with self._learned_lock:
+            self._learned = [
+                item
+                for item in self._learned
+                if item["heard"].casefold() not in added or name not in item.get("lists", [""])
+            ]
+            self._learned_revision += 1
 
     def update_replacement(self, phrase: str, replacement: str | None) -> dict[str, Any]:
         phrase = phrase.strip()
@@ -8608,11 +8640,7 @@ class TalkiesService:
         save_replacements(values)
         self.config.replacements = values
         if replacement is not None:
-            with self._learned_lock:  # suggested from an edit, and now added
-                self._learned = [
-                    item for item in self._learned if item["heard"].casefold() != phrase.casefold()
-                ]
-                self._learned_revision += 1
+            self._now_known([phrase])
         return {"ok": True, "replacements": values}
 
     def add_replacements(self, entries: Mapping[str, str], remove: Iterable[str] = ()) -> None:
@@ -8636,12 +8664,22 @@ class TalkiesService:
             values[phrase] = replacement
         save_replacements(values)
         self.config.replacements = values
-        added = {phrase.strip().casefold() for phrase in entries}
-        with self._learned_lock:  # suggested from an edit too, and now added
-            self._learned = [
-                item for item in self._learned if item["heard"].casefold() not in added
-            ]
-            self._learned_revision += 1
+        self._now_known(entries)
+
+    def change_list(
+        self, name: str, entries: Mapping[str, str], remove: Iterable[str] = ()
+    ) -> dict[str, str]:
+        """Words of one client's dictionary added, changed or taken out, the rest of it as it is.
+        What was there for them before, for Undo."""
+
+        words = self.config.dictionaries.get(name)
+        if words is None:
+            raise ValueError(f"There is no dictionary called {name} any more")
+        gone = {phrase.strip().casefold() for phrase in (*entries, *remove)}
+        kept = {phrase: text for phrase, text in words.items() if phrase.casefold() not in gone}
+        self.modes.dictionary(name, {**kept, **entries})
+        self._now_known(entries, name)
+        return {phrase: text for phrase, text in words.items() if phrase.casefold() in gone}
 
     def _vocabulary(
         self, meeting: ActiveRecording | dict[str, Any] | None = None, said: str = ""
@@ -10030,8 +10068,11 @@ class TalkiesService:
             if command == "misspelled":
                 return self.dictionary_offers.command(request)
             if command == "dismiss_learned":
+                lists = request.get("lists")
                 return self.dismiss_learned(
-                    str(request.get("heard", "")), str(request.get("written", ""))
+                    str(request.get("heard", "")),
+                    str(request.get("written", "")),
+                    lists if isinstance(lists, list) else None,
                 )
             if command == "set_replacement":
                 return self.update_replacement(

@@ -823,22 +823,43 @@ function suggestionText(pair) {
     : `When it hears “${esc(pair.heard)}”, write <b>${esc(pair.written)}</b>`;
 }
 
+// Where a corrected word may go: the lists of the mode it was dictated in first, so that a client's
+// name isn't written into everybody else's dictations. Without any, the user's own dictionary.
+const learnLists = (pair) => pair.lists || [""];
+
+function learnAdd(pair, action, index) {
+  const lists = learnLists(pair);
+  const own = lists.length === 1 && !lists[0];
+  return lists
+    .map((name, n) => `<button type="button" class="btn${n ? "" : " pri"}" data-action="${action}" data-index="${index}" data-list="${esc(name)}">${own ? "Add" : name ? `Add to ${esc(name)}` : "Add to your dictionary"}</button>`)
+    .join("");
+}
+
+// The question over the words offered: it names the dictionary when they all go to the same one.
+function learnQuestion(pairs) {
+  const lists = [...new Set(pairs.map((pair) => JSON.stringify(learnLists(pair))))].map((one) => JSON.parse(one));
+  if (lists.length > 1 || lists[0].length > 1) return "Add to a dictionary, so it’s right next time?";
+  return `Add to ${lists[0][0] ? esc(lists[0][0]) : "your dictionary"}, so it’s right next time?`;
+}
+
+const learnRow = (pair) => `learn-row${learnLists(pair).length > 1 ? " many" : ""}`;
+
 // The suggestions from fixes made in apps (all of them, or one dictation's), with Add and Not now.
 function appLearnedCard(transcriptId = null) {
   const shown = S.appLearned.map((pair, i) => [pair, i]).filter(([pair]) => transcriptId === null || pair.transcript_id === transcriptId);
   if (!shown.length) return "";
   const rows = shown
-    .map(([pair, i]) => `<div class="learn-row"><span>${suggestionText(pair)}${pair.app ? `<span class="s">You fixed it in ${esc(pair.app)}</span>` : ""}</span><span class="acts" style="margin:0"><button type="button" class="btn pri" data-action="app-learn-add" data-index="${i}">Add</button><button type="button" class="btn" data-action="app-learn-dismiss" data-index="${i}">Not now</button></span></div>`)
+    .map(([pair, i]) => `<div class="${learnRow(pair)}"><span>${suggestionText(pair)}${pair.app ? `<span class="s">You fixed it in ${esc(pair.app)}</span>` : ""}</span><span class="acts" style="margin:0">${learnAdd(pair, "app-learn-add", i)}<button type="button" class="btn" data-action="app-learn-dismiss" data-index="${i}">Not now</button></span></div>`)
     .join("");
-  return `<div class="side-note"><p class="note">You fixed ${shown.length === 1 ? "a word" : "words"} where you dictated. Add to your dictionary, so it’s right next time?</p>${rows}</div>`;
+  return `<div class="side-note"><p class="note">You fixed ${shown.length === 1 ? "a word" : "words"} where you dictated. ${learnQuestion(shown.map(([pair]) => pair))}</p>${rows}</div>`;
 }
 
-async function answerAppLearned(index, add) {
+async function answerAppLearned(index, add, list = "") {
   const pair = S.appLearned[index];
   if (!pair) return;
-  if (add && !(await updateReplacement(pair.heard, pair.written))) return;
+  if (add && !(await updateReplacement(pair.heard, pair.written, list))) return;
   try {
-    const response = await sendJson("/api/learned/dismiss", "POST", { heard: pair.heard, written: pair.written });
+    const response = await sendJson("/api/learned/dismiss", "POST", { heard: pair.heard, written: pair.written, lists: learnLists(pair) });
     S.appLearned = response.suggestions || [];
   } catch {
     S.appLearned = S.appLearned.filter((p) => p !== pair);
@@ -855,10 +876,10 @@ function learnedCard(item) {
       const what = p.heard === p.written
         ? `Always spell it <b>${esc(p.written)}</b>`
         : `When it hears “${esc(p.heard)}”, write <b>${esc(p.written)}</b>`;
-      return `<div class="learn-row"><span>${what}</span><button type="button" class="btn pri" data-action="learn-add" data-index="${i}">Add</button></div>`;
+      return `<div class="${learnRow(p)}"><span>${what}</span><span class="acts" style="margin:0">${learnAdd(p, "learn-add", i)}</span></div>`;
     })
     .join("");
-  return `<div class="side-note"><p class="note">Add to your dictionary, so it’s right next time?</p>${rows}<button type="button" class="btn" data-action="learn-dismiss">Not now</button></div>${fromApps}`;
+  return `<div class="side-note"><p class="note">${learnQuestion(S.learned.pairs)}</p>${rows}<button type="button" class="btn" data-action="learn-dismiss">Not now</button></div>${fromApps}`;
 }
 
 // Delete permanently, asked once more: Discard can be undone, this can't.

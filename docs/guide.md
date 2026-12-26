@@ -859,7 +859,9 @@ is kept all the same, in case it was meant as a dictation: more than six words i
 under its Discarded filter. Shift counts only when you hold it for this: still down from a capital
 letter you just typed, it is let be.
 
-After a change the pill offers **Undo**, and **Remember**, which adds the word to your dictionary.
+After a change the pill offers **Undo**, and **Remember**, which adds the word to your dictionary, or
+to [a client's](scoped-words.md) when the dictation was made in a mode that uses one. Where the mode
+uses both, it asks which.
 History keeps both versions. The change is made where the dictation was pasted, with the checks
 [spoken edits](#spoken-edits) have, up to 10 minutes after. Where Talkies can't check (a terminal,
 text typed over since), the corrected text is on the clipboard and the pill says so.
@@ -1423,7 +1425,8 @@ Corrections are made in the window: select a history item, choose **Fix a word**
 before you have saved and your changes are kept until Talkies' window closes: the item says so, and
 **Go on** takes you back to them. When you fixed a name or term that sounds like what was heard ("Kriya" to Priya, "use effect" to
 useEffect, "github" to GitHub), Talkies offers to add it to [your dictionary](#your-dictionary), so
-it comes out right next time. A term typed in lowercase counts when it is no English word ("radish"
+it comes out right next time. In a mode with a [client dictionary](scoped-words.md) it offers that
+one first, by name, and your own only if the mode uses it. A term typed in lowercase counts when it is no English word ("radish"
 to redis). Nothing is added without a click. Everyday words ("their" to "they're"), days and dates,
 numbers, case and punctuation, rewrites, and words the dictionary already fixes are not suggested:
 run over 883 of Wispr Flow's own style edits it suggested one entry, and over the benchmark's

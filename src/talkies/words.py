@@ -66,7 +66,9 @@ def origins(now: Mapping[str, str]) -> dict[str, str]:
 
 
 def _change_words(service: Any, request: dict[str, Any]) -> dict[str, Any]:
-    """{"set": {heard: written}, "remove": [heard], "source": ""}: all of it or none, saved once."""
+    """{"set": {heard: written}, "remove": [heard], "source": ""}: all of it or none, saved once.
+    "dictionary": in the client's list of that name, not the user's own; what those words were
+    there comes back as "was"."""
 
     entries = request.get("set") or {}
     remove = request.get("remove") or []
@@ -75,6 +77,8 @@ def _change_words(service: Any, request: dict[str, Any]) -> dict[str, Any]:
     if len(entries) + len(remove) > MOST_AT_ONCE:
         raise ValueError(f"That is more than {MOST_AT_ONCE:,} words at once")
     entries = {_line(heard): str(written).strip() for heard, written in entries.items()}
+    if name := _line(request.get("dictionary") or ""):
+        return {"ok": True, "was": service.change_list(name, entries, _lines(remove))}
     service.add_replacements(entries, _lines(remove))
     source = request.get("source")
     if source in (FIXED, FOUND):
@@ -91,7 +95,7 @@ def _lines(texts: Iterable[object]) -> list[str]:
 
 
 READS: dict[str, str] = {}
-WRITES = {"/api/words": ("change_words", ("set", "remove", "source"))}
+WRITES = {"/api/words": ("change_words", ("set", "remove", "source", "dictionary"))}
 COMMANDS: dict[str, Callable[[Any, dict[str, Any]], dict[str, Any]]] = {
     "change_words": _change_words,
 }

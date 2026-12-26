@@ -10,6 +10,10 @@ the same spoken words, ignoring capitalization, the later list supplies the spel
 are shared definitions and can be selected in several modes. Clearing a named list removes its
 words without changing the modes that select it. An unselected list never contributes words.
 
+When you correct a word in a dictation, Talkies offers to add it to the lists of its mode, by name,
+and to the personal list only if the mode uses that one too. A word from a client's work reaches
+the personal list, and with it every other dictation and meeting, only if you choose that.
+
 The selection and words are fixed when dictation starts. Background chunks and the final
 transcription receive that same set for backends that support acoustic vocabulary checking
 (MLX Parakeet and the [local 4-bit Nano reader](nano-local-fast.md)), and cleanup applies the same replacements on every backend. Whisper keeps its

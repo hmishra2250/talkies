@@ -961,6 +961,8 @@ html[data-skin="gnome"] .player .time { font-size: 13px; }
 [data-region="app-learned"] > .side-note:first-child { border-top: 0; padding-top: 0; } /* the Dictionary's first line */
 .learn-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; }
 .learn-row > .btn, .learn-row > .acts { flex: none; }
+.learn-row.many { flex-wrap: wrap; } /* a button for each of its dictionaries */
+.learn-row.many > .acts { flex: 0 1 auto; }
 .learn-row .s { display: block; font-size: 11.5px; line-height: 16px; color: var(--ink2); }
 html[data-skin="gnome"] .learn-row .s { font-size: 13px; line-height: 18px; }
 .writeup { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 12px; }

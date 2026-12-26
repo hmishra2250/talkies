@@ -17,7 +17,7 @@ import time
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
-from . import finishing, questions, respeak, second_pill
+from . import finishing, modes, questions, respeak, second_pill
 from .edits import SpokenEdit
 from .injector import InjectionError
 from .platform import disk_full
@@ -71,6 +71,8 @@ class Fix:
     label: str  # as History has it: "Kriya → Priya"
     typed: Typed | None  # None: it was copied
     pair: dict[str, str] | None = None  # for the dictionary
+    lists: tuple[str, ...] = ("",)  # those it may be added to, a client's first (modes.learns)
+    asked: bool = False  # which of two, on the pill
     at: float = field(default_factory=time.monotonic)
 
 
@@ -148,7 +150,7 @@ class SecondKey:
         found = respeak.match(
             said,
             last.text,
-            spellings=self._spellings(active),
+            spellings=self._spellings(active, last),
             previous=self._before(last),
             raw=words.raw,
         )
@@ -202,20 +204,21 @@ class SecondKey:
     def _chosen_aloud(self, said: str) -> Response | None:
         """ "The second", said with the same key while the pill asks which."""
 
-        choice, plain = self.choice, said.strip(" .,!?")
-        if choice is None or time.monotonic() - choice.at > ANSWER_SECONDS:
+        asked, plain = self.choice or self._asked(), said.strip(" .,!?")
+        if asked is None or time.monotonic() - asked.at > ANSWER_SECONDS:
             return None
         for number, pattern in enumerate((FIRST, SECOND)):
             if pattern.fullmatch(plain):
                 return self._choose(number)
         return None
 
-    def _spellings(self, active: ActiveRecording) -> list[str]:
-        """How names are written, by who knows best: the dictionary, the project in front, then
-        what its window showed."""
+    def _spellings(self, active: ActiveRecording, last: Last) -> list[str]:
+        """How names are written, by who knows best: the dictionaries the dictation was spelled
+        with, the project in front, then what its window showed."""
 
         config = self._service.config
-        terms = vocabulary_terms(config.transcription.initial_prompt, config.replacements)
+        words, _lists = self._service.learns(last.transcript_id)
+        terms = vocabulary_terms(config.transcription.initial_prompt, words)
         front = ProjectWords.front(active.project)
         if front is not None:
             names = [name.text for name in front.project.names if len(name.text) > 2]
@@ -237,7 +240,15 @@ class SecondKey:
             return self._choose(int(command[-1]) - 1)
         return self._undo() if command == "undo_fix" else self._remember()
 
+    def _asked(self) -> Fix | None:
+        """The correction whose word waits for which of two dictionaries it goes to."""
+
+        fix = self.fix
+        return fix if fix is not None and fix.asked and fix.pair is not None else None
+
     def _choose(self, number: int) -> Response:
+        if self.choice is None and (fix := self._asked()) is not None:
+            return self._add(fix, fix.lists[number])
         choice, self.choice = self.choice, None
         if choice is None or number >= len(choice.changes):
             return {"ok": False, "error": "Nothing to choose between"}
@@ -282,13 +293,44 @@ class SecondKey:
         fix = self.fix
         if fix is None or fix.pair is None:
             return {"ok": False, "error": "Nothing to remember"}
+        if len(fix.lists) == 1:
+            return self._add(fix, fix.lists[0])
+        if len(fix.lists) > 2:  # more than the pill has buttons for: the window has them all
+            message = "Choose its dictionary"
+            self._service._say(
+                {"kind": "quiet", "message": message, "detail": "Talkies › Dictionary asks which"}
+            )
+            return {"ok": True, "status": "choose", "lists": list(fix.lists)}
+        self.choice, self.fix = None, replace(fix, asked=True, at=time.monotonic())
+        places = [name or second_pill.PERSONAL for name in fix.lists]
+        self._service._say(
+            {
+                "kind": second_pill.CHOOSE,
+                "message": "Add it to",
+                "places": places,
+                "adding": True,
+                "action": "choose_1",
+                "second_action": "choose_2",
+            }
+        )
+        return {"ok": True, "status": "choose", "lists": list(fix.lists)}
+
+    def _add(self, fix: Fix, name: str) -> Response:
+        """The corrected word into the client's dictionary ``name``, or the personal one ("")."""
+
+        assert fix.pair is not None
+        heard, written = fix.pair["heard"], fix.pair["written"]
         try:
-            self._service.update_replacement(fix.pair["heard"], fix.pair["written"])
+            if name:
+                self._service.change_list(name, {heard: written})
+            else:
+                self._service.update_replacement(heard, written)
         except (ValueError, OSError) as exc:
             self._service._say({"kind": "error", "message": "Not remembered", "detail": str(exc)})
             return {"ok": False, "error": str(exc)}
         self.fix = replace(fix, pair=None)
-        self._service._say({"kind": "done", "message": "Added to your dictionary"})
+        where = second_pill.short(name) if name else "your dictionary"
+        self._service._say({"kind": "done", "message": f"Added to {where}"})
         return {"ok": True, **fix.pair}
 
     # ---- making it ---------------------------------------------------------------------------
@@ -320,8 +362,9 @@ class SecondKey:
         if not in_app or not text:
             # The app still has the old words, or none: nothing there is Talkies' to edit now.
             service._typed = None
-        pair = self._to_learn(last, text) if learn else None
-        fix = Fix(last.transcript_id, last.text, text, label, last.typed if in_app else None, pair)
+        pair, lists = self._to_learn(last, text) if learn else (None, ("",))
+        in_field = last.typed if in_app else None
+        fix = Fix(last.transcript_id, last.text, text, label, in_field, pair, lists)
         self.fix = fix if text else None  # a deleted one is taken back with "undo" in History
         told = "" if in_app else "On the clipboard"
         try:
@@ -373,27 +416,28 @@ class SecondKey:
             return False, {**self._answer("failed"), "ok": False, "error": str(exc)}
         return False, None
 
-    def _to_learn(self, last: Last, text: str) -> dict[str, str] | None:
-        """The word to offer to the dictionary, if the change is one: kept with those that fixes
-        made in the app suggest, so that the window offers it as well."""
+    def _to_learn(self, last: Last, text: str) -> tuple[dict[str, str] | None, tuple[str, ...]]:
+        """The word to offer to the dictionary, if the change is one, and the dictionaries of the
+        dictation's mode it may go to: kept with those that fixes made in the app suggest, so
+        that the window offers it as well."""
 
         service = self._service
-        replacements = dict(service.config.replacements)
+        replacements, lists = service.learns(last.transcript_id)
         known = vocabulary_terms(service.config.transcription.initial_prompt, replacements)
-        pairs = learn_corrections(last.text, text, replacements, known)
+        pairs = modes.offered(learn_corrections(last.text, text, replacements, known), lists)
         if len(pairs) != 1:
-            return None
+            return None, lists
         pair = {"heard": pairs[0]["heard"], "written": pairs[0]["written"]}
         with service._learned_lock:
-            if not any(pair.items() <= item.items() for item in service._learned):
+            if not service._offers(pairs[0]):
                 item = {**pairs[0], "transcript_id": last.transcript_id, "app": None}
                 service._learned.append(item)
                 service._learned_revision += 1
-        return pair
+        return pair, lists
 
     def _forget(self, fix: Fix) -> None:
         if fix.pair is not None:
-            self._service.dismiss_learned(fix.pair["heard"], fix.pair["written"])
+            self._service.dismiss_learned(fix.pair["heard"], fix.pair["written"], list(fix.lists))
 
     def _record_of(self, transcript_id: int) -> dict[str, Any]:
         row = self._service.store.get(transcript_id) or {}

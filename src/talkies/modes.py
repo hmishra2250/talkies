@@ -332,6 +332,35 @@ def of_row(metadata: Mapping[str, Any], config: Any) -> Chosen | None:
     return Chosen(find(name, of(config)) or from_table(name, record), why)
 
 
+def learns(
+    metadata: Mapping[str, Any], config: Any, kind: str = "dictation"
+) -> tuple[dict[str, str], tuple[str, ...]]:
+    """For a word the user corrects in History: the replacements its text is cleaned with, and the
+    dictionaries the word may be added to, the mode's own lists first; "" is the personal one.
+
+    Only those the mode uses: elsewhere the word would be wrong again there, and a client's name
+    would be written into everybody else's dictations and meetings."""
+
+    chosen = of_row(metadata, config) if kind == "dictation" else None
+    if chosen is None:
+        return dict(config.replacements), ("",)
+    mode = chosen.mode
+    lists = [name for name in mode.dictionaries if name in config.dictionaries]
+    return (
+        dict(mode.profile(config).replacements),
+        (*lists, *([""] if mode.personal_dictionary else [])),
+    )
+
+
+def offered(pairs: list[dict[str, Any]], lists: tuple[str, ...]) -> list[dict[str, Any]]:
+    """Words to learn, each with the dictionaries to choose from ("lists") unless that is the
+    personal one alone. None where the mode uses no dictionary at all."""
+
+    if lists == ("",):
+        return pairs
+    return [{**pair, "lists": list(lists)} for pair in pairs] if lists else []
+
+
 # ---- config.toml -------------------------------------------------------------------------------
 
 

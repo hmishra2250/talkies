@@ -1,6 +1,7 @@
 """The pill's states for correcting the last dictation (second_key.py): held, what is corrected;
-done, the old word struck through and the new one; two places that fit, both of them to choose
-from. Plain Python, as overlay.pill_content: the Mac's pill, GTK's and Tk's all draw it."""
+done, the old word struck through and the new one; two places that fit, or two dictionaries for
+the word, both of them to choose from. Plain Python, as overlay.pill_content: the Mac's pill, GTK's
+and Tk's all draw it."""
 
 from __future__ import annotations
 
@@ -24,6 +25,7 @@ NAMES = {
 WORDS = {"undo_fix": "Undo", "remember_fix": "Remember"}
 MAX_WIDTH = 460  # as a held dictation's: words, and two buttons
 HELD_MAX_WIDTH = 320  # about eight words, as the words so far have
+PERSONAL = "Your dictionary"  # beside a client's, for a corrected word to go to
 WORD_CHARS = 24  # of what was there, and of what is there now
 PLACE_CHARS = 26  # of the words around each of two places
 ARROW = " → "
@@ -46,7 +48,8 @@ def kept(state: dict[str, Any], kind: str) -> dict[str, Any]:
     if kind == FIXED:
         return {"old": str(state.get("old") or "")}
     if kind == CHOOSE:
-        return {"places": [str(place) for place in state.get("places") or []][:2]}
+        places = [str(place) for place in state.get("places") or []][:2]
+        return {"places": places, **({"adding": True} if state.get("adding") else {})}
     return {}
 
 
@@ -75,6 +78,8 @@ def content(state: dict[str, Any]) -> PillContent:
         )
     if kind == CHOOSE:
         first, last = ([short(p, PLACE_CHARS) for p in state["places"]] + ["", ""])[:2]
+        # Two places in the dictation, or two dictionaries for the word that was corrected.
+        name = f"Add it to {first}" if state.get("adding") else f"{NAMES['choose_1']}: {first}"
         return PillContent(
             shape="plain",
             text=message,
@@ -83,7 +88,7 @@ def content(state: dict[str, Any]) -> PillContent:
             action="choose_1",
             control="chip",
             control_text=f"1  {first}",
-            control_name=f"{NAMES['choose_1']}: {first}",
+            control_name=name,
             spoken=f"{message} 1: {first}. 2: {last}.",
             auto_hide_ms=state["auto_hide_ms"],
             second="choose_2",

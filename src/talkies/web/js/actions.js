@@ -249,13 +249,32 @@ async function transformItem(item, action) {
   });
 }
 
-// A word Talkies suggested after a fix, taken: the Dictionary page says where it came from.
-async function updateReplacement(phrase, replacement) {
+// A word Talkies suggested after a fix, taken: the Dictionary page says where it came from. Into
+// the client's dictionary ``list``, or the user's own.
+async function updateReplacement(phrase, replacement, list = "") {
+  if (list) return addToList(list, phrase, replacement);
   const before = wordsNow();
   try {
     await changeWords({ set: { [phrase]: replacement }, source: "fix" });
     didWords(before, { said: `Added ${replacement} to your dictionary`, undone: `${replacement} is out of your dictionary`, write: replacement });
     updateDictionary();
+    return true;
+  } catch (error) {
+    showToast(error.message, "error");
+    return false;
+  }
+}
+
+async function addToList(dictionary, phrase, replacement) {
+  const add = { set: { [phrase]: replacement }, dictionary };
+  try {
+    const { was = {} } = await sendJson("/api/words", "POST", add);
+    did({
+      said: `Added ${replacement} to ${dictionary}`,
+      undone: `${replacement} is out of ${dictionary}`,
+      back: async () => { await sendJson("/api/words", "POST", { set: was, remove: [phrase], dictionary }); },
+      again: async () => { await sendJson("/api/words", "POST", add); },
+    });
     return true;
   } catch (error) {
     showToast(error.message, "error");

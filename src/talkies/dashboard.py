@@ -577,19 +577,25 @@ class _DashboardContext:
             raise DashboardError(HTTPStatus.BAD_REQUEST, str(exc)) from exc
         return {"ok": True, "name": exports.file_name(row, fmt), "text": text}
 
-    def learned(self, before: str, after: str) -> list[dict[str, str]]:
-        """Dictionary entries an edit suggests (see text.learn_corrections)."""
+    def learned(self, transcript_id: int, before: str, after: str) -> list[dict[str, Any]]:
+        """Dictionary entries an edit suggests (see text.learn_corrections), and for which of the
+        mode's dictionaries (modes.learns)."""
 
+        from . import modes
         from .text import learn_corrections, vocabulary_terms
 
         config = getattr(self.target, "config", None)
         if config is None or not before:
             return []
-        replacements = dict(getattr(config, "replacements", {}) or {})
+        if hasattr(self.target, "learns"):
+            replacements, lists = self.target.learns(transcript_id)
+        else:
+            replacements, lists = dict(getattr(config, "replacements", {}) or {}), ("",)
         prompt = getattr(getattr(config, "transcription", None), "initial_prompt", "") or ""
-        return learn_corrections(
+        pairs = learn_corrections(
             before, after, replacements, vocabulary_terms(prompt, replacements)
         )
+        return modes.offered(pairs, lists)
 
     def set_status(self, transcript_id: int, status: str) -> dict[str, object]:
         if status not in VALID_STATUSES:
@@ -1324,7 +1330,7 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
             text = str(payload.get("text", ""))
             before = str(self.server.context.get(transcript_id).get("text") or "")
             item = self.server.context.update_text(transcript_id, text)
-            learned = self.server.context.learned(before, text)
+            learned = self.server.context.learned(transcript_id, before, text)
             self._send_json({"ok": True, "item": item, "learned": learned})
         except DashboardError as exc:
             self._send_error(exc)
@@ -1602,6 +1608,7 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                             "command": "dismiss_learned",
                             "heard": str(payload.get("heard") or ""),
                             "written": str(payload.get("written") or ""),
+                            "lists": payload.get("lists"),
                         }
                     )
                 )

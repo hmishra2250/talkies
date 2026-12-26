@@ -277,7 +277,7 @@ async function onClick(event) {
       break;
     case "learn-add": {
       const pair = S.learned?.pairs[Number(target.dataset.index)];
-      if (pair && (await updateReplacement(pair.heard, pair.written))) {
+      if (pair && (await updateReplacement(pair.heard, pair.written, target.dataset.list))) {
         S.learned.pairs = S.learned.pairs.filter((p) => p !== pair);
       }
       updateHistory();
@@ -339,7 +339,7 @@ async function onClick(event) {
       break;
     case "app-learn-add":
     case "app-learn-dismiss":
-      await answerAppLearned(Number(target.dataset.index), action === "app-learn-add");
+      await answerAppLearned(Number(target.dataset.index), action === "app-learn-add", target.dataset.list);
       break;
     case "learn-dismiss":
       S.learned = null;
