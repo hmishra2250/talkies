@@ -50,7 +50,10 @@ function endToast() {
 // Every request goes by here. Where nobody answers, that is said in the window's own words: the
 // browser's differ from one to the next. Such an error has no ``body``, as nothing was refused, and
 // what was asked can be asked again (undo.js, my-notes.js).
-async function reach(path, options) {
+// ``within``: how long to wait, in milliseconds, where no answer is an answer too.
+async function reach(path, options, within = 0) {
+  const late = within ? new AbortController() : null;
+  const timer = late && window.setTimeout(() => late.abort(), within);
   try {
     return await fetch(path, options);
   } catch {
@@ -58,8 +61,8 @@ async function reach(path, options) {
   }
 }
 
-async function getJson(path) {
-  return readResponse(await reach(path, { headers: keyHeaders({ Accept: "application/json" }) }));
+async function getJson(path, { within = 0 } = {}) {
+  return readResponse(await reach(path, { headers: keyHeaders({ Accept: "application/json" }) }, within));
 }
 
 // A picture the service has, or null: an <img> can't send the page's key.

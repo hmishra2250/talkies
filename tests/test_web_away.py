@@ -282,3 +282,21 @@ return [await why(getJson("/api/anything")), await why(sendJson("/api/anything",
 """,
     )
     assert result == [["Talkies isn’t answering", False]] * 2
+
+
+def test_a_service_that_takes_the_question_and_never_answers_is_away_too(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        WINDOW
+        + """
+H.routes["/api/health"] = () => new Promise(() => {});
+const asked = loadHealth();
+await H.advance(7000);
+const waits = S.offline;
+await H.advance(2000);
+await asked;
+return { waits, offline: S.offline, says: nodes.banner.innerHTML };
+""",
+    )
+    assert result["waits"] is False and result["offline"] is True
+    assert "Talkies isn’t answering" in result["says"]
