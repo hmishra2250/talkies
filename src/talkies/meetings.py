@@ -779,8 +779,8 @@ def _ax_meet_state(pid: int) -> str | None:
         if role in {"AXTextField", "AXTextArea", "AXSecureTextField", "AXMenu", "AXMenuBar"}:
             continue
         if role in {"AXButton", "AXPopUpButton", "AXMenuButton"}:
-            for field in ("AXTitle", "AXDescription"):
-                name = str(attr(element, field) or "").strip().casefold()
+            for named in ("AXTitle", "AXDescription"):
+                name = str(attr(element, named) or "").strip().casefold()
                 if name in {"leave call", "leave meeting", "end call", "end meeting"}:
                     return "active"
                 if name in {"join now", "ask to join"} or name.startswith("join with "):
