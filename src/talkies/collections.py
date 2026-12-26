@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import errno
 import hashlib
 import html
 import json
@@ -13,7 +14,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from . import notefile, published, share
+from . import ledger, notefile, outbound, published, share
 from .config import state_dir
 from .store import is_private
 
@@ -34,16 +35,19 @@ def _receipt(path: Path) -> Path:
 
 def _read(path: Path) -> bytes:
     descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+        os.close(descriptor)
+        raise ValueError("Choose a regular collection file")
     with os.fdopen(descriptor, "rb") as handle:
-        if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
-            raise ValueError("Choose a regular collection file")
         value = handle.read(MAX_PAGE_BYTES + 1)
     if len(value) > MAX_PAGE_BYTES:
         raise ValueError("Collection file is too large")
     return value
 
 
-def _page(connection: Any, ids: Any, title: Any, me: str) -> tuple[bytes, list[dict[str, Any]]]:
+def _page(
+    connection: Any, ids: Any, title: Any, me: str
+) -> tuple[bytes, list[dict[str, Any]], tuple[ledger.Item, ...]]:
     if not isinstance(ids, list) or not ids or len(ids) > MAX_ITEMS:
         raise ValueError("Choose between 1 and 50 meeting IDs")
     if any(not isinstance(i, int) or isinstance(i, bool) or i < 1 for i in ids) or len(
@@ -52,7 +56,7 @@ def _page(connection: Any, ids: Any, title: Any, me: str) -> tuple[bytes, list[d
         raise ValueError("Choose unique positive meeting IDs")
     if not isinstance(title, str) or not title.strip() or len(title) > 200:
         raise ValueError("Choose a title of 1–200 characters")
-    pages, preview = [], []
+    pages, preview, meetings = [], [], []
     connection.row_factory = sqlite3.Row
     for item in ids:
         found = connection.execute("SELECT * FROM transcripts WHERE id = ?", (item,)).fetchone()
@@ -81,6 +85,7 @@ def _page(connection: Any, ids: Any, title: Any, me: str) -> tuple[bytes, list[d
             {mark for block in made.blocks for part in block.parts for mark in part.marks}
         )
         preview.append({"id": item, "text": text, "review": marks})
+        meetings.append(outbound.item(row))
         pages.append("<article><pre>" + html.escape(text) + "</pre></article>")
     page = (
         '<!doctype html><html lang="en"><head><meta charset="utf-8">'
@@ -97,13 +102,16 @@ def _page(connection: Any, ids: Any, title: Any, me: str) -> tuple[bytes, list[d
     ).encode()
     if len(page) > MAX_PAGE_BYTES:
         raise ValueError("Collection is too large; choose fewer meetings")
-    return page, preview
+    return page, preview, tuple(meetings)
 
 
 def command(service: Any, request: dict[str, Any]) -> dict[str, Any]:
     # Serialize only collection publishers, without taking the recording operation lock.
     with _LOCK:
-        return _command(service, request)
+        try:
+            return _command(service, request)
+        except OSError as exc:
+            raise ValueError(published.problem(exc)) from exc
 
 
 def _command(service: Any, request: dict[str, Any]) -> dict[str, Any]:
@@ -119,33 +127,66 @@ def _command(service: Any, request: dict[str, Any]) -> dict[str, Any]:
             raise ValueError("Choose an HTML file in an existing folder")
         if _receipt(path).exists():
             receipt = json.loads(_read(_receipt(path)))
-            if not isinstance(receipt, dict) or set(receipt) != {"ids", "title", "revision"}:
+            if not isinstance(receipt, dict) or set(receipt) - {"writing"} != {
+                "ids",
+                "title",
+                "revision",
+            }:
                 raise ValueError("Collection receipt cannot be read")
-    if action == "refresh" and receipt is None:
-        raise ValueError("This file was not published as a Talkies collection")
-    if action == "create" and (path is None or receipt is not None):
-        raise ValueError("Choose a new collection file")
+    there = path is not None and os.path.lexists(path)
+    if action == "refresh":
+        if receipt is None:
+            raise ValueError("This file was not published as a Talkies collection")
+        if not there:
+            raise ValueError("This page was removed. Make it again with talkies collection create")
+        # Cut off between the page and its receipt, the page is the one that was being written.
+        if hashlib.sha256(_read(path)).hexdigest() not in {
+            receipt["revision"],
+            receipt.get("writing"),
+        }:
+            raise ValueError("The published file changed elsewhere; it was left untouched")
+    if action == "create":
+        if path is None:
+            raise ValueError("Choose a new collection file")
+        if there and receipt:
+            raise ValueError("This file is a collection already. Refresh it, or choose a new file")
+        if there:
+            raise FileExistsError(errno.EEXIST, "", str(path))
+        receipt = None  # of a page that was removed: this one says what is on it
     ids = receipt["ids"] if receipt else request.get("ids")
     title = receipt["title"] if receipt else request.get("title", "Meeting updates")
-    if action == "refresh" and hashlib.sha256(_read(path)).hexdigest() != receipt["revision"]:
-        raise ValueError("The published file changed elsewhere; it was left untouched")
     # Snapshot immediately before publication. DELETE journaling means a reader can block
     # History writers, so never keep the connection's transaction across shared-folder I/O.
     with service.store._connect() as connection:
         connection.execute("BEGIN")
-        page, preview = _page(connection, ids, title, service.config.behavior.your_name)
+        page, preview, meetings = _page(connection, ids, title, service.config.behavior.your_name)
         revision = hashlib.sha256(page).hexdigest()
         if action == "preview":
             return {"ok": True, "revision": revision, "items": preview}
         if request.get("revision") != revision:
             raise ValueError("Review the current preview and approve its exact revision")
         assert path is not None
-    (published.create if action == "create" else published.replace)(path, page)
     manifest = {"ids": ids, "title": title, "revision": revision}
     destination = _receipt(path)
-    destination.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    published.replace(destination, json.dumps(manifest).encode())
+    count = outbound.words(*(item["text"] for item in preview))
+    trip = outbound.Trip(outbound.SENT, path.name, "collection", "write-ups", count, items=meetings)
+    with outbound.leave(trip, left=False) as going:
+        destination.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        before = receipt["revision"] if receipt else ""
+        _keep(destination, {**manifest, "revision": before, "writing": revision})
+        try:
+            (published.create if action == "create" else published.replace)(path, page)
+        except OSError:
+            if action == "create":
+                destination.unlink(missing_ok=True)
+            raise
+        going.left = True
+        _keep(destination, manifest)
     return {"ok": True, "path": str(path), "revision": revision, "items": len(ids)}
+
+
+def _keep(destination: Path, manifest: dict[str, Any]) -> None:
+    published.replace(destination, json.dumps(manifest).encode())
 
 
 def add_parser(subparsers: Any) -> None:
@@ -173,6 +214,4 @@ def run(args: argparse.Namespace, ask: Any) -> int:
         value = getattr(args, key, None)
         if value is not None:
             request[key] = str(value.expanduser().absolute()) if isinstance(value, Path) else value
-    result = ask(request)
-    print(json.dumps(result, ensure_ascii=False, indent=2))
-    return 0 if result.get("ok") else 1
+    return published.said(ask(request))

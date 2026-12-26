@@ -100,6 +100,8 @@ const WHY = {
   shadow: "To clean up a dictation a second time",
   send_to: "Send to",
   share: "To give notes to somebody",
+  collection: "Written on a page you share",
+  shared_words: "Written in a file of words you share",
   model: "A download",
   calendar: "To read your calendar",
   join: "You joined a call",

@@ -6,11 +6,14 @@ from __future__ import annotations
 
 import contextlib
 import errno
+import json
 import os
 import stat
+import sys
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 
 def create(path: Path, data: bytes) -> None:
@@ -28,8 +31,13 @@ def create(path: Path, data: bytes) -> None:
 def replace(path: Path, data: bytes, *, check: Callable[[], None] = lambda: None) -> None:
     """The whole file at once. ``check`` raises when it may not be replaced after all."""
 
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as handle:
-        temporary = Path(handle.name)
+    try:
+        descriptor, name = tempfile.mkstemp(dir=path.parent)
+    except OSError as exc:
+        exc.filename = str(path)  # not the name it would have had meanwhile
+        raise
+    temporary = Path(name)
+    with os.fdopen(descriptor, "wb") as handle:
         try:
             handle.write(data)
             handle.flush()
@@ -45,10 +53,10 @@ def replace(path: Path, data: bytes, *, check: Callable[[], None] = lambda: None
             temporary.unlink(missing_ok=True)
 
 
-def problem(exc: OSError, path: Path | str | None = None) -> str:
+def problem(exc: OSError) -> str:
     """What went wrong with a file, for the person who named it."""
 
-    name = path or exc.filename
+    name = exc.filename
     if not name or exc.errno is None:
         return str(exc)
     said = {
@@ -63,3 +71,14 @@ def problem(exc: OSError, path: Path | str | None = None) -> str:
         errno.ENOSPC: f"The disk is full, so {name} couldn’t be written",
     }
     return said.get(exc.errno, f"{name}: {exc.strerror}")
+
+
+def said(answer: dict[str, Any]) -> int:
+    """A command's end: what the service answered, or why not, in words and on standard error."""
+
+    if answer.get("ok"):
+        print(json.dumps(answer, ensure_ascii=False, indent=2))
+        return 0
+    error = answer.get("error") or "It didn’t work, and Talkies didn’t say why"
+    print(error if answer.get("not_running") else f"talkies: {error}", file=sys.stderr)
+    return 1

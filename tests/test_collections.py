@@ -4,7 +4,7 @@ import json
 import pytest
 from test_service import service
 
-from talkies import collections
+from talkies import collections, ledger, outbound
 
 
 @pytest.fixture
@@ -165,10 +165,15 @@ def test_cli_request_is_explicit_and_local(capsys):
 def test_collection_cli_does_not_start_audio_daemon(monkeypatch, capsys):
     from talkies import cli
 
-    monkeypatch.setattr(cli, "ask_running", lambda request: {"ok": False, "not_running": True})
     monkeypatch.setattr(cli, "_start_daemon", lambda: pytest.fail("started audio daemon"))
+    monkeypatch.setattr(
+        cli, "ask_running", lambda _: {"ok": False, "not_running": True, "error": "Not running"}
+    )
     assert cli.main(["collection", "preview", "--ids", "1"]) == 1
-    assert '"not_running": true' in capsys.readouterr().out
+    assert capsys.readouterr() == ("", "Not running\n")
+    monkeypatch.setattr(cli, "ask_running", lambda _: {"ok": False, "error": "Choose a title"})
+    assert cli.main(["collection", "preview", "--ids", "1"]) == 1
+    assert capsys.readouterr() == ("", "talkies: Choose a title\n")
 
 
 def test_output_io_does_not_lock_history(setup, monkeypatch):
@@ -209,3 +214,91 @@ def test_a_refresh_keeps_who_may_read_the_page(setup):
     assert ask(instance, "refresh", path=str(path), revision=preview["revision"])["ok"]
     assert "Updated approved" in path.read_text()
     assert path.stat().st_mode & 0o777 == 0o644
+
+
+def never_send(monkeypatch, on=True):
+    monkeypatch.setattr(outbound, "never", lambda: on)
+
+
+def test_never_send_anything_refuses_a_page_and_the_record_says_so(setup, monkeypatch):
+    instance, save, path = setup
+    ident = save()
+    never_send(monkeypatch)
+    preview = ask(instance, ids=[ident])
+    assert preview["ok"]  # looking sends nothing
+    asked = {"ids": [ident], "path": str(path), "revision": preview["revision"]}
+    refused = ask(instance, "create", **asked)
+    assert refused == {"ok": False, "error": outbound.refusal(outbound.SENT)}
+    assert not path.exists()
+    never_send(monkeypatch, False)
+    assert ask(instance, "create", **asked)["ok"]
+    never_send(monkeypatch)
+    before = path.read_bytes()
+    instance.store.update_metadata(ident, {"summary": "Updated approved note"})
+    preview = ask(instance, path=str(path))
+    refused = ask(instance, "refresh", path=str(path), revision=preview["revision"])
+    assert refused["error"] == outbound.refusal(outbound.SENT)
+    assert path.read_bytes() == before
+    assert {t["state"] for t in ledger.trips()} == {ledger.BLOCKED, ledger.DONE}
+
+
+def test_the_record_names_the_meetings_on_a_page(setup):
+    instance, save, path = setup
+    ident = save()
+    publish(instance, ident, path)
+    (trip,) = ledger.trips()
+    assert (trip["kind"], trip["who"], trip["why"]) == ("sent", "updates.html", "collection")
+    assert [item["id"] for item in trip["items"]] == [ident]
+    assert trip["words"] > 0 and trip["state"] == ledger.DONE
+
+
+def test_a_page_that_was_removed_is_made_again_at_its_address(setup):
+    instance, save, path = setup
+    publish(instance, save(), path)
+    path.unlink()
+    gone = ask(instance, "refresh", path=str(path), revision="any")
+    assert gone["error"] == "This page was removed. Make it again with talkies collection create"
+    other = save(summary="Another approved note")
+    publish(instance, other, path)
+    assert "Another approved note" in path.read_text()
+    preview = ask(instance, path=str(path))
+    assert [item["id"] for item in preview["items"]] == [other]
+    assert ask(instance, "refresh", path=str(path), revision=preview["revision"])["ok"]
+
+
+@pytest.mark.parametrize("action", ["create", "refresh"])
+def test_a_page_cut_off_before_its_receipt_can_still_be_refreshed(setup, monkeypatch, action):
+    instance, save, path = setup
+    ident = save()
+    if action == "refresh":
+        publish(instance, ident, path)
+        instance.store.update_metadata(ident, {"summary": "Updated approved note"})
+    preview = ask(instance, ids=[ident])
+    name = "create" if action == "create" else "replace"
+    original = getattr(collections.published, name)
+
+    def cut_off(target, data, **options):
+        original(target, data, **options)
+        if target == path:
+            raise KeyboardInterrupt
+
+    asked = {"path": str(path), "revision": preview["revision"]}
+    with monkeypatch.context() as patch, pytest.raises(KeyboardInterrupt):
+        patch.setattr(collections.published, name, cut_off)
+        ask(instance, action, **asked, **({"ids": [ident]} if action == "create" else {}))
+    instance.store.update_metadata(ident, {"summary": "Written after that"})
+    preview = ask(instance, path=str(path))
+    done = ask(instance, "refresh", path=str(path), revision=preview["revision"])
+    assert done["ok"], done
+    assert "Written after that" in path.read_text()
+
+
+def test_a_file_that_was_there_is_named_in_words(setup):
+    instance, save, path = setup
+    ident = save()
+    path.write_text("unrelated")
+    asked = {"ids": [ident], "path": str(path)}
+    result = ask(instance, "create", **asked, revision=ask(instance, ids=[ident])["revision"])
+    assert result["error"] == f"There is already something at {path}. Choose a new name"
+    path.unlink()  # and it left nothing behind that would stop the name being used
+    publish(instance, ident, path)
