@@ -2854,6 +2854,11 @@ class TalkiesService:
             ),
             "error": live.error,
             "notes": active.notes,
+            **(
+                {typed.KEPT: active.note_times}  # which of their lines aren't the user's
+                if typed.ASSISTANT in (active.note_times or [])
+                else {}
+            ),
             "private": active.private,
             "app": active.app_name,
             "detected": detected,
@@ -6973,7 +6978,7 @@ class TalkiesService:
             mode=str(row["mode"]),
             live=False,
             plain_text=str(row["text"]),
-            notes=str(metadata.get("notes") or ""),
+            notes=typed.for_prompt(str(metadata.get("notes") or ""), metadata.get(typed.KEPT)),
             voices=metadata.get("voices"),
             **options,
         )
@@ -7036,7 +7041,7 @@ class TalkiesService:
                 minutes=minutes,
                 preset=preset,
                 question=question,
-                notes=recording.notes,
+                notes=typed.for_prompt(recording.notes, recording.note_times),
                 **sizing,
             )
             return replace(context, item=_left_item(recording))

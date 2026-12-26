@@ -51,10 +51,11 @@ from . import (
     own_todos,
     pauses,
     questions,
+    typed,
 )
 from .companion import MAX_CONTEXT_CHARS, PRESETS
 from .config import load_config, state_dir
-from .fold import fold, fold_find
+from .fold import fold, fold_find, plain_lines
 from .found import found as found_in
 from .found import invited
 from .live import format_segments, speaker_label
@@ -128,6 +129,7 @@ QUOTES = "\"'“”„‘’«»"  # around a search
 AROUND = (60.0, 240.0)
 # Where a search found its words (found.py): by the names get_transcript's fields have, and as the
 # text puts it. What was said needs no such words before it.
+ADDED_NOTES = "Added to the notes by an assistant, not by the user"
 MATCHED_IN = {
     "title": ("title", "Its title"),
     "name": ("name", "Someone in it"),
@@ -979,6 +981,7 @@ class Server:
         labels = {key: _voice_label(key, voices) for key in voices}
         notes = str(response.get("notes") or "").strip()
         notes_print = notefile.fingerprint(notes)
+        own, added = typed.by_whom(notes, response.get(typed.KEPT))
 
         mode = response.get("mode")
         kind = MODE_NAMES.get(str(mode), "Recording")
@@ -1022,7 +1025,8 @@ class Server:
                 if since is not None
                 else "The user's own notes so far:"
             )
-            body = (body + "\n\n" if body else "") + f"{title}\n{notes}"
+            parts = [f"{title}\n{own}" if own else "", f"{ADDED_NOTES}:\n{added}" if added else ""]
+            body = "\n\n".join(filter(None, [body, *parts]))
         last_end = max([_float(s.get("end")) for s in everything] + [since["t"] if since else 0])
         new_cursor = _write_cursor(
             {
@@ -1048,7 +1052,7 @@ class Server:
             "segments": segments,
             "speakers": labels,
             **(
-                {"notes": notes}
+                {"notes": own, **({"notes_by_assistant": added} if added else {})}
                 if with_notes and (show_notes or since is None or notes_changed)
                 else {}
             ),
@@ -1138,7 +1142,9 @@ class Server:
         metadata = _metadata(row.get("metadata_json"))
         # Shown as sections of their own (when asked for), not again in the metadata.
         summary = str(metadata.pop("summary", None) or "").strip()
-        notes = str(metadata.pop("notes", None) or "").strip()
+        notes, added = typed.by_whom(
+            str(metadata.pop("notes", None) or "").strip(), metadata.get(typed.KEPT)
+        )
         metadata.pop("summary_basis", None)
         metadata.pop("before", None)  # the text a new transcription replaced
         metadata.pop("note_times", None)  # for the window to play what was said then
@@ -1188,6 +1194,8 @@ class Server:
             item.update(write_up=summary or None, write_up_stale=stale)
         if with_notes:
             item["notes"] = notes or None
+            if added:
+                item["notes_by_assistant"] = added
         if part is not None:
             item["lines"] = part
         elif with_lines:
@@ -1220,6 +1228,8 @@ class Server:
             sections.append(f"{heading}\n\n{summary}")
         if with_notes and notes:
             sections.append(f"## The user's own notes\n\n{notes}")
+        if with_notes and added:
+            sections.append(f"## {ADDED_NOTES}\n\n{added}")
         if sections:
             body = "\n\n".join([*sections, f"## Transcript\n\n{body}"])
         body = _about(row, metadata) + body
@@ -2391,7 +2401,11 @@ def _apart_item(held: apart.Held) -> tuple[dict[str, Any], list[str]]:
             shown.append(_line_text(_line_dict(one.line)))
         elif one.where in MATCHED_IN:
             note = stale if one.where == "notes" else ""
-            shown.append(f"{MATCHED_IN[one.where][1]}{note}: {one.text}")
+            said = MATCHED_IN[one.where][1]
+            if one.where == "mine" and _by_assistant(_metadata(row.get("metadata_json")), one.text):
+                said = ADDED_NOTES
+                item["match"]["by_assistant"] = True
+            shown.append(f"{said}{note}: {one.text}")
         else:
             shown.append(one.text)
     return item, shown
@@ -2451,7 +2465,20 @@ def _match(
     if where == "write_up" and notefile.summary_is_stale(row):
         match["write_up_stale"] = True
         said += f" ({notefile.STALE_SUMMARY.lower()})"
+    if where == "notes" and _by_assistant(metadata, hit["at"]["quote"]):
+        match["by_assistant"] = True
+        said = ADDED_NOTES
     return match, said and f"{said}: {match['text']}"
+
+
+def _by_assistant(metadata: dict[str, Any], line: str) -> bool:
+    """Whether a line of the notes, perhaps cut short, is one an assistant added."""
+
+    own, added = typed.by_whom(str(metadata.get("notes") or ""), metadata.get(typed.KEPT))
+    line = line.strip("… ")
+    return any(line in one for one in plain_lines(added)) and not any(
+        line in one for one in plain_lines(own)
+    )
 
 
 def _metadata(value: Any) -> dict[str, Any]:

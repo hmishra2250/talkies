@@ -473,6 +473,33 @@ def test_the_daemon_refuses_an_assistant_while_the_setting_is_off(
     assert json.loads(instance.store.get(meeting)["metadata_json"])["notes"] == "- my own line"
 
 
+def test_what_an_assistant_added_is_never_read_back_as_the_users(
+    tmp_path: Path, monkeypatch
+) -> None:
+    instance = service(tmp_path, monkeypatch)
+    kwargs = _changing(instance)
+    meeting = _saved_meeting(instance)
+    call("add_note", {"id": meeting, "text": "- send the deck\n\n- book a room"}, **kwargs)
+    read = call("get_transcript", {"id": meeting}, **kwargs)
+    said = inner(text_of(read))
+    added = "- send the deck\n\n- book a room"
+    assert f"## The user's own notes\n\n- my own line\n\n## {mcp.ADDED_NOTES}\n\n{added}" in said
+    assert read["structuredContent"]["notes"] == "- my own line"
+    assert read["structuredContent"]["notes_by_assistant"] == added
+    # A search says whose line it found: words together, and apart.
+    for query in ("the deck", "deck send"):
+        found = call("search_transcripts", {"query": query}, **kwargs)
+        assert f"{mcp.ADDED_NOTES}: send the deck" in inner(text_of(found)), query
+        (item,) = found["structuredContent"]["items"]
+        assert item["match"]["where"] == "notes" and item["match"]["by_assistant"] is True
+    own = call("search_transcripts", {"query": "own line"}, **kwargs)
+    assert "The user's own notes: my own line" in inner(text_of(own))
+    assert "by_assistant" not in own["structuredContent"]["items"][0]["match"]
+    # And in a prompt, which speaks as the user.
+    prompt = instance.handle({"command": "meeting_context", "transcript_id": meeting})["text"]
+    assert f"- my own line\n\n(An assistant added this, not me:)\n{added}" in prompt
+
+
 def test_add_note_says_when_the_markdown_note_is_gone(tmp_path: Path, monkeypatch) -> None:
     instance = service(tmp_path, monkeypatch)
     meeting = _saved_meeting(instance)
@@ -554,6 +581,13 @@ def test_live_meeting_cursor_and_notes_through_the_daemon(tmp_path: Path, monkey
     assert sent[-1]["command"] == "add_meeting_note" and "transcript_id" not in sent[-1]
     assert added["isError"] is False, text_of(added)
     assert instance.active.notes == "- typed by the user\n\n- Assistant: pricing agreed"
+    live_now = call("live_meeting", **kwargs)
+    assert inner(text_of(live_now)).endswith(
+        "The user's own notes so far:\n- typed by the user\n\n"
+        f"{mcp.ADDED_NOTES}:\n- Assistant: pricing agreed"
+    )
+    assert live_now["structuredContent"]["notes"] == "- typed by the user"
+    assert live_now["structuredContent"]["notes_by_assistant"] == "- Assistant: pricing agreed"
 
     instance.handle({"command": "set_private", "private": True})
     refused = call("add_note", {"text": "x"}, **kwargs)

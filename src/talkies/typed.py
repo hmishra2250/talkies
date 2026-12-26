@@ -95,6 +95,32 @@ def known(times: Any) -> bool:
     return isinstance(times, list) and any(one is not None for one in times)
 
 
+# Read back by an assistant ------------------------------------------------------------------------
+
+
+def by_whom(notes: str, times: Any) -> tuple[str, str]:
+    """The notes the user typed, and those an assistant added to them: read back to an assistant as
+    the user's, its own words would count as theirs."""
+
+    whose: tuple[list[str], list[str]] = ([], [])
+    kept, added = iter(_padded(notes, times)), False
+    for line in notes.split("\n"):
+        if line.strip():
+            added = next(kept) == ASSISTANT
+        whose[added].append(line)  # an empty line stays with the one above it
+    own, others = ("\n".join(lines).strip() for lines in whose)
+    return own, others
+
+
+def for_prompt(notes: str, times: Any) -> str:
+    """The notes for a prompt that calls them the user's own ("My own notes")."""
+
+    own, added = by_whom(notes, times)
+    return "\n\n".join(
+        filter(None, (own, added and f"(An assistant added this, not me:)\n{added}"))
+    )
+
+
 # In the write-up ----------------------------------------------------------------------------------
 
 

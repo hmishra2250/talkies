@@ -39,7 +39,8 @@ a saved one.
 Lines carry the names you gave the speakers, during the call (with Settings › Meetings › "Labels
 the speakers during the call") or afterwards in History. Speakers you haven't named read "You",
 "Them" or "Speaker 2". Your typed notes come with the transcript, and so does a saved meeting's
-write-up. If you corrected the transcript after the write-up was made, the write-up is marked
+write-up. What an assistant added to the notes is given apart from yours, and said to be an
+assistant's (`notes_by_assistant` in a structured result). If you corrected the transcript after the write-up was made, the write-up is marked
 "Summary written before the transcript was corrected", as in the meeting's note in History.
 
 To leave any of these out, set `notes`, `write_up` or `speaker_names` to `false`; all three
@@ -63,8 +64,8 @@ don't matter.
 
 A meeting shows the lines that match, three at most, as `[12:43] Priya: …`, so an assistant can cite
 the moment; the structured result has their exact start and end. Each result says where the match
-was and quotes it: `match.where` is `title`, `name`, `invited`, `write_up`, `notes` (your own) or
-`words`, or `heard` when only the words first heard have it, which are not quoted. `match.apart` is
+was and quotes it: `match.where` is `title`, `name`, `invited`, `write_up`, `notes` (your own, or
+with `match.by_assistant` one that an assistant added) or `words`, or `heard` when only the words first heard have it, which are not quoted. `match.apart` is
 true where the words stand apart, and `match.without` lists those that are missing.
 
 ### Reading on from a line
