@@ -2014,7 +2014,8 @@ class TranscriptStore:
                 metadata["private"] = True
             made_in = (read_sidecar(path) or {}).get("dictation_mode")
             if isinstance(made_in, dict):
-                metadata["dictation_mode"] = made_in  # cleaned in it when transcribed (modes.of_row)
+                # Cleaned in it when it is transcribed (modes.of_row).
+                metadata["dictation_mode"] = made_in
         return self.save(
             mode=mode,
             text="",
