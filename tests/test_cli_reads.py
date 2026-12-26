@@ -19,6 +19,9 @@ from talkies.importers import move
 # What each asks a Talkies that runs; None for those that read History's or a settings file.
 READS = {
     "status": "status",
+    "inbox": "recording_inbox",
+    "inbox status": "recording_inbox",
+    "inbox scan .": "recording_inbox",
     "draft": "draft_snapshot",
     "transform": "status",
     "mode": "modes",
@@ -81,6 +84,8 @@ ACTS = {
     *(
         "clip",
         "visual",
+        "reply",
+        "captions",
         "mcp",
         "agent-waiting",
         "daemon",

@@ -9,6 +9,7 @@ import math
 import os
 import sqlite3
 import stat
+import sys
 import threading
 import time
 from pathlib import Path
@@ -219,6 +220,9 @@ def run(args: argparse.Namespace, ask: Any) -> int:
     try:
         while True:
             result = ask(request)
+            if result.get("not_running"):
+                print(result["error"], file=sys.stderr)
+                return 1
             if not watching:
                 while result.get("ok") and result.get("running"):
                     time.sleep(0.2)

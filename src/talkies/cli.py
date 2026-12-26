@@ -1744,7 +1744,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "shared-words":
         return shared_words.run(args, ask_running if only_reads(args) else send_request)
     if args.command == "inbox":
-        return recording_inbox.run(args, send_request)
+        return recording_inbox.run(args, ask_running if only_reads(args) else send_request)
     if args.command == "export-benchmark":
         pairs = TranscriptStore().corrected_pairs()
         args.output.parent.mkdir(parents=True, exist_ok=True)
