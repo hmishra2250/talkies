@@ -1,5 +1,7 @@
 import hashlib
 import json
+import time
+import types
 
 import pytest
 from test_files import Engine, wait, write_wav
@@ -156,4 +158,104 @@ def test_cli_and_invalid_options(inbox):
         )["ok"]
     link = folder.parent / "folderlink"
     link.symlink_to(folder)
-    assert not t.handle({"command": "recording_inbox", "action": "scan", "folder": str(link)})["ok"]
+    memo = folder / "memo.wav"
+    memo.write_bytes(b"sound")
+    for place, said in [
+        (link, "is a link. Choose the folder itself"),
+        (folder.parent / "nowhere", "There is no folder at"),
+        (memo, "is a file. Choose the folder it is in"),
+    ]:
+        answer = t.handle({"command": "recording_inbox", "action": "scan", "folder": str(place)})
+        assert not answer["ok"] and said in answer["error"]
+
+
+def watch(t, folder, *, passes, between=lambda n: None, ask_again=None):
+    """The command watching ``folder``, stopped after ``passes``: its exit code."""
+
+    args = cli.build_parser().parse_args(["inbox", "scan", str(folder), "--apply", "--watch"])
+    seen = 0
+
+    def sleep(seconds):
+        nonlocal seen
+        if seconds < 5:
+            return time.sleep(0.01)
+        seen += 1
+        if seen == passes:
+            raise KeyboardInterrupt
+        between(seen)
+
+    with pytest.MonkeyPatch.context() as patch:
+        clock = types.SimpleNamespace(sleep=sleep, time=recording_inbox.time.time)
+        patch.setattr(recording_inbox, "time", clock)
+        return recording_inbox.run(args, t.handle, ask_again or t.handle)
+
+
+def test_a_watch_does_not_try_a_failed_recording_again_until_it_changes(inbox, monkeypatch, capsys):
+    t, folder = inbox
+    silent, good = folder / "silent.wav", folder / "good.wav"
+    silent.write_bytes(b"bad audio")
+    good.write_bytes(b"sound from a phone")
+    added, read = [], []
+    add, digest = t.files.add, hashlib.file_digest
+    monkeypatch.setattr(t.files, "add", lambda *a, **k: added.append(a[0]) or add(*a, **k))
+    monkeypatch.setattr(hashlib, "file_digest", lambda *a: read.append(1) or digest(*a))
+    assert watch(t, folder, passes=4) == 1
+    assert sorted(added) == ["good.wav", "silent.wav"] and len(read) == 2
+    out, err = capsys.readouterr()
+    assert out.count("silent.wav") == 1 and out.count("good.wav") == 1  # only what changed
+    assert "Couldn’t be imported: silent.wav" in err
+
+    def repaired(turn):
+        if turn == 1:
+            silent.write_bytes(b"sound repaired")
+
+    added.clear()
+    assert watch(t, folder, passes=3, between=repaired) == 0  # asked again, then changed
+    assert added == ["silent.wav", "silent.wav"]
+
+
+def test_a_recording_cancelled_in_the_window_is_not_brought_back_by_the_watch(inbox, monkeypatch):
+    t, folder = inbox
+    (folder / "memo.wav").write_bytes(b"sound from a phone")
+    asked = []
+
+    def cancelled(*_args):
+        asked.append(1)
+        raise recording_inbox.files.FileError("Cancelled")
+
+    monkeypatch.setattr(t.files, "receive", cancelled)
+    watch(t, folder, passes=3)
+    assert len(asked) == 1
+
+
+def test_one_scan_says_that_an_import_failed(inbox, capsys):
+    t, folder = inbox
+    (folder / "broken.wav").write_bytes(b"bad audio")
+    args = cli.build_parser().parse_args(["inbox", "scan", str(folder), "--apply"])
+    assert recording_inbox.run(args, t.handle) == 1
+    out, err = capsys.readouterr()
+    assert json.loads(out)["items"][0]["state"] == "failed"
+    assert err == "talkies: Couldn’t be imported: broken.wav\n"
+    (folder / "broken.wav").write_bytes(b"sound repaired")
+    assert recording_inbox.run(args, t.handle) == 0
+
+
+def test_a_watch_never_starts_talkies_again(inbox, monkeypatch, capsys):
+    t, folder = inbox
+    started = []
+    monkeypatch.setattr(cli.outbound, "guard", lambda: None)
+    monkeypatch.setattr(cli, "send_request", lambda request: started.append(1) or t.handle(request))
+    gone = {"ok": False, "not_running": True, "error": "Talkies isn't running."}
+    quit_after = iter([False])
+
+    def running(request):
+        if request["action"] == "status":
+            return t.handle(request)
+        return gone if next(quit_after, True) else t.handle(request)
+
+    monkeypatch.setattr(cli, "ask_running", running)
+    clock = types.SimpleNamespace(sleep=lambda s: time.sleep(0.01), time=recording_inbox.time.time)
+    monkeypatch.setattr(recording_inbox, "time", clock)
+    assert cli.main(["inbox", "scan", str(folder), "--apply", "--watch"]) == 1
+    assert len(started) == 1
+    assert capsys.readouterr().err == "Talkies isn't running.\n"

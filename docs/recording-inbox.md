@@ -35,7 +35,9 @@ talkies inbox scan ~/Phone-recordings --apply
 Talkies copies one recording at a time into its existing file transcription queue, which gives
 live dictation priority. The source must retain the same size, timestamps and content throughout
 copying. A file that changes is left for a later scan. The same recording under another filename
-is recognized by its contents and imported once. Failed files can be tried again.
+is recognized by its contents and imported once. A failed file is tried again when you run the
+command again. The command names the ones that failed and ends with exit code 1, so a script knows
+not to clear the folder.
 
 Imports are private by default and no summary or integration is sent automatically. Review an
 import in History, give it a title and change its privacy there when you choose to share it.
@@ -48,8 +50,11 @@ the inbox regardless of that preference.
 talkies inbox scan ~/Phone-recordings --apply --watch
 ```
 
-This foreground command keeps checking until you press Ctrl-C. An import already started can
-finish in Talkies after the command stops. Quit Talkies to stop its remaining queued imports.
+This foreground command keeps checking until you press Ctrl-C, and prints a file only when
+something about it has changed. A recording that failed, or that you cancelled, isn't tried again
+until the file changes or you start the command again. An import already started can
+finish in Talkies after the command stops. Quit Talkies to stop its remaining queued imports. The command then ends too,
+and doesn't start Talkies again.
 Use `talkies inbox status` to see the latest scan's progress and per-file outcomes.
 
 ## Limits
