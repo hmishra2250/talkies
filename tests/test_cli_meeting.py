@@ -88,7 +88,7 @@ def test_private_marks_the_recording_or_a_saved_meeting(monkeypatch, capsys) -> 
         monkeypatch, capsys, ["private", "off", "12"], {"ok": True, "private": False}
     )
     assert sent[-1] == {"command": "set_private", "private": False, "transcript_id": 12}
-    assert out.out.startswith("Meeting 12 can be shared")
+    assert out.out.startswith("Recording 12 can be shared")
 
 
 SPEAKERS = {

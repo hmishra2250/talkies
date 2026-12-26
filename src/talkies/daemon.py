@@ -7237,8 +7237,8 @@ class TalkiesService:
                         cancel()
             return {"ok": True, "private": private}
         row = self.store.get(transcript_id)
-        if not row or row["mode"] not in {"meeting", "note"}:
-            raise ValueError("Only meetings and voice notes can be private")
+        if not row:
+            raise ValueError("That recording no longer exists")
         with self._privacy_lock:
             self.store.update_metadata(transcript_id, {"private": private})
             metadata = json.loads(str(row.get("metadata_json") or "{}"))

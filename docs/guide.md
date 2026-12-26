@@ -2036,7 +2036,8 @@ every measurement are in [meetings.md](meetings.md).
 - **Private meetings.** Mark a meeting private (the switch in the window, or `talkies private`)
   and Talkies never hands it to an assistant: not through Ask, the paste shortcut, a Claude,
   ChatGPT, Claude Code or Codex write-up, Ask about your meetings, its chat, MCP, or Send to. A
-  write-up or a chat on your computer is still allowed.
+  write-up or a chat on your computer is still allowed. A voice note or a dictation can be made
+  private in the same way: open it in History, then **More**.
 - **Calendar (off by default).** Settings › Connections › **Names meetings from your calendar**
   names a meeting after the calendar event under way when it starts, matched by time and by the
   call's link or app, and keeps who was invited. The Speakers list then offers the invitees as

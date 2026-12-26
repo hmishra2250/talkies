@@ -208,7 +208,7 @@ function moreMenu(item) {
     ],
     item.text ? formats.map(([format, label]) => entry("save-as", `Save as ${label}`, ` data-format="${format}"`)) : [],
     [
-      item.status === "failed" ? "" : entry("private", about.private ? "Allow AI assistants" : "Make private", ` data-id="${item.id}" data-on="${about.private ? "1" : ""}" title="Private meetings are never handed to Claude, ChatGPT or other assistants"`),
+      item.status === "failed" ? "" : entry("private", about.private ? "Allow AI assistants" : "Make private", ` data-id="${item.id}" data-on="${about.private ? "1" : ""}" title="What is private is never handed to Claude, ChatGPT or other assistants"`),
       item.status === "cancelled" ? entry("restore", "Restore") + entry("delete-ask", "Delete permanently…", ' class="del"') : entry("discard", "Discard", ' class="del"') + entry("delete-ask", "Delete permanently…", ' class="del"'),
     ],
   ];
