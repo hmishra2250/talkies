@@ -148,7 +148,7 @@ def test_a_switch_that_cannot_be_saved_is_not_called_on(cloud, monkeypatch) -> N
         raise OSError("No space left on device")
 
     monkeypatch.setattr("talkies.daemon.save_setting", full)
-    assert "No space left" in cloud.handle(NEVER)["error"]
+    assert "The disk is full" in cloud.handle(NEVER)["error"]
     assert cloud.config.behavior.never_send is False
 
 

@@ -51,8 +51,11 @@ async function onClick(event) {
       const { troubles } = await sendJson("/api/troubles/seen", "POST", { short: target.dataset.short });
       S.service = { ...S.service, troubles };
       renderBanner();
-      // The next one's OK, or, where there is none, where the keyboard was going.
-      (nodes.banner.hidden ? nodes.nav.querySelector('[aria-current="page"]') : nodes.banner.querySelector("button"))?.focus();
+      // The next one's OK, or, where there is none, the page's own link, or the button for the
+      // sidebar where that is folded (focus() does nothing on what isn't shown).
+      const next = nodes.banner.hidden ? nodes.nav.querySelector('[aria-current="page"]') : nodes.banner.querySelector("button");
+      next?.focus();
+      if (next && document.activeElement !== next) document.querySelector('[data-action="side"]')?.focus();
       break;
     }
     case "model-download":
