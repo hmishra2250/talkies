@@ -169,3 +169,30 @@ def test_collection_cli_does_not_start_audio_daemon(monkeypatch, capsys):
     monkeypatch.setattr(cli, "_start_daemon", lambda: pytest.fail("started audio daemon"))
     assert cli.main(["collection", "preview", "--ids", "1"]) == 1
     assert '"not_running": true' in capsys.readouterr().out
+
+
+def test_output_io_does_not_lock_history(setup, monkeypatch):
+    instance, save, path = setup
+    original = collections._write
+    saved = []
+
+    def write(target, data, **options):
+        if target == path:
+            # A separate store connection must be able to commit during slow file I/O.
+            saved.append(save(summary="Another meeting"))
+        return original(target, data, **options)
+
+    monkeypatch.setattr(collections, "_write", write)
+    publish(instance, save(), path)
+    assert saved and instance.store.get(saved[0])
+    assert "Another meeting" not in path.read_text()
+
+
+def test_relative_path_resolved_before_contacting_service(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    parser = argparse.ArgumentParser()
+    collections.add_parser(parser.add_subparsers(dest="command"))
+    args = parser.parse_args(["collection", "preview", "--path", "updates.html"])
+    seen = []
+    assert collections.run(args, lambda request: seen.append(request) or {"ok": True}) == 0
+    assert seen[0]["path"] == str(tmp_path.resolve() / "updates.html")

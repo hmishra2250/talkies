@@ -145,7 +145,10 @@ def _command(service: Any, request: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("Choose a new collection file")
     ids = receipt["ids"] if receipt else request.get("ids")
     title = receipt["title"] if receipt else request.get("title", "Meeting updates")
-    # The read transaction keeps privacy/source changes from committing mid-publication.
+    if action == "refresh" and hashlib.sha256(_read(path)).hexdigest() != receipt["revision"]:
+        raise ValueError("The published file changed elsewhere; it was left untouched")
+    # Snapshot immediately before publication. DELETE journaling means a reader can block
+    # History writers, so never keep the connection's transaction across shared-folder I/O.
     with service.store._connect() as connection:
         connection.execute("BEGIN")
         page, preview = _page(connection, ids, title, service.config.behavior.your_name)
@@ -155,13 +158,11 @@ def _command(service: Any, request: dict[str, Any]) -> dict[str, Any]:
         if request.get("revision") != revision:
             raise ValueError("Review the current preview and approve its exact revision")
         assert path is not None
-        if action == "refresh" and hashlib.sha256(_read(path)).hexdigest() != receipt["revision"]:
-            raise ValueError("The published file changed elsewhere; it was left untouched")
-        _write(path, page, new=action == "create")
-        manifest = {"ids": ids, "title": title, "revision": revision}
-        destination = _receipt(path)
-        destination.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        _write(destination, json.dumps(manifest).encode())
+    _write(path, page, new=action == "create")
+    manifest = {"ids": ids, "title": title, "revision": revision}
+    destination = _receipt(path)
+    destination.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    _write(destination, json.dumps(manifest).encode())
     return {"ok": True, "path": str(path), "revision": revision, "items": len(ids)}
 
 
@@ -189,7 +190,7 @@ def run(args: argparse.Namespace, ask: Any) -> int:
     for key in ("path", "ids", "title", "revision"):
         value = getattr(args, key, None)
         if value is not None:
-            request[key] = str(value) if isinstance(value, Path) else value
+            request[key] = str(value.expanduser().absolute()) if isinstance(value, Path) else value
     result = ask(request)
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0 if result.get("ok") else 1
