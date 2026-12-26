@@ -2119,7 +2119,11 @@ class TalkiesService:
             )
         recording.chosen = chosen
         # A voice note goes with meetings while dictation is on the experimental Nano.
-        pinned = mode == "meeting" or (mode == "note" and self._nano_dictation())
+        pinned = (
+            mode == "meeting"
+            or (mode == "note" and self._nano_dictation())
+            or (chosen is not None and chosen.mode.speech_source == "meeting")
+        )
         engine, notice = self.transcriber, None
         if pinned:
             engine, notice = _or_without(
@@ -2134,13 +2138,17 @@ class TalkiesService:
                 _or_without("a count of its own", reset)
         if notice:
             LOG.warning("Meeting model: %s", notice)
-            said = "Transcribing this meeting with dictation’s model"
+            said = (
+                "Transcribing this meeting with dictation’s model"
+                if mode == "meeting"
+                else "Transcribing with dictation’s model"
+            )
             _or_without("saying so", lambda: notify(said, notice, urgency="normal"))
         if chosen is not None and chosen.mode.language:
             told = _or_without(
                 "its mode's language", lambda: in_language(engine, chosen.mode.language), engine
             )
-            pinned, engine = told is not engine, told
+            pinned, engine = pinned or told is not engine, told
         _or_without("its cues", lambda: cues.begin(self, recording))
         recording.live = _or_without(
             "transcribing as it records",
@@ -4461,7 +4469,7 @@ class TalkiesService:
                 app,
                 saved,
                 url=behavior.notes_model_url,
-                model=behavior.notes_model,
+                model=profile.local_model or behavior.notes_model,
                 timeout=timeout,
                 find=find_model,
                 ask=chat,
@@ -5292,8 +5300,13 @@ class TalkiesService:
         ready = model or (f"as spoken in {mode}" if as_spoken else "")
         compared = self._compared.pop((transcript_id, ready), None) if ready else None
         # A meeting goes through the model chosen for meetings, as when it was recorded.
-        engine, notice = self._engine_for(item)
-        if chosen := modes.of_row(earlier_text.metadata_of(source), self.config):
+        chosen = modes.of_row(earlier_text.metadata_of(source), self.config)
+        if chosen and chosen.mode.speech_source == "meeting" and item.get("mode") == "dictation":
+            with self._capture_lock:
+                engine, notice = self._meeting_engine()
+        else:
+            engine, notice = self._engine_for(item)
+        if chosen:
             engine = in_language(engine, chosen.mode.language)
         if compared is not None:
             raw_text, metadata = compared

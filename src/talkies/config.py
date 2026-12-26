@@ -494,10 +494,11 @@ MODE_SWITCHES = (
 # goes by the instruction),
 MODE_CHOICES: dict[str, tuple[str, ...]] = {
     "level": ("settings", "exact", *LEVELS),
+    "speech_source": ("", "meeting"),
     "writes": ("edit", "new"),
 }
 # text, at most this long (an instruction may have several lines, the others one),
-MODE_TEXTS: dict[str, int] = {"instruction": 4_000, "language": 10, "key": 60}
+MODE_TEXTS: dict[str, int] = {"instruction": 4_000, "language": 10, "key": 60, "local_model": 160}
 # and lists: the apps it applies in, by name and by kind (text.CATEGORIES, but for "other").
 MODE_LISTS = ("apps", "kinds")
 # Its cue words (cues.py): a list too, or one line of words between commas.

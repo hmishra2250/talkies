@@ -900,3 +900,38 @@ return kept.map((mode) => modeNote(row(mode)));
     assert result[0] == ""
     assert result[1] == '<p class="why">Dictated in A &lt;b&gt;: it is set for this app.</p>'
     assert result[2] == '<p class="why">Dictated in A.</p>'
+
+
+def test_mode_can_use_the_meeting_engine_for_dictation_and_retry(talkies, monkeypatch):
+    alternate = FakeTranscriber()
+    alternate.transcribe = lambda _path: ("Using the second engine.", {"model": "alternate"})
+    monkeypatch.setattr(talkies, "_meeting_engine", lambda: (alternate, None))
+    assert _set(talkies, "Two", speech_source="meeting", language="en")["ok"]
+    done = _dictate(talkies, dictation_mode="Two")
+    assert done["text"] == "Using the second engine."
+    assert _retry(talkies, done) == "Using the second engine."
+    assert _dictate(talkies)["text"] == CLEAN
+    assert not _set(talkies, "Two", speech_source="other")["ok"]
+    assert _set(talkies, "Two", speech_source="")["ok"]
+    assert _dictate(talkies, dictation_mode="Two")["text"] == CLEAN
+
+
+def test_local_model_name_stays_with_one_mode(talkies, monkeypatch):
+    from talkies.writeup import LocalModel
+
+    seen = []
+
+    def find(url, model, **_):
+        seen.append((url, model))
+        return LocalModel("Ollama", url, model)
+
+    _model(monkeypatch, "Hello.")
+    monkeypatch.setattr("talkies.daemon.find_model", find)
+    talkies.config.behavior.notes_model = "default"
+    talkies.config.behavior.notes_model_url = "http://localhost:11434/v1"
+    assert _set(talkies, "Client", local_model="draft:7b", instruction="Write a reply")["ok"]
+    assert _set(talkies, "Office", instruction="Write a reply")["ok"]
+    assert load_config().modes["Client"]["local_model"] == "draft:7b"
+    assert _dictate(talkies, dictation_mode="Client")["ok"]
+    assert _dictate(talkies, dictation_mode="Office")["ok"]
+    assert seen == [(talkies.config.behavior.notes_model_url, m) for m in ["draft:7b", "default"]]

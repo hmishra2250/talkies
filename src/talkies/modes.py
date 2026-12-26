@@ -95,6 +95,8 @@ class Mode:
     # What that writes, where the user chose: "edit" or "new". "": as the instruction reads, which
     # is never saved, so that a better guess reaches everyone who hasn't chosen (transforms.guess).
     writes: str = ""
+    speech_source: str = ""  # "meeting" uses the second engine already managed by the daemon
+    local_model: str = ""  # override only the model name, never where the text is sent
     language: str = ""  # for a speech model that is told one (transcriber.in_language)
     apps: tuple[str, ...] = ()  # where it applies by itself, by name
     kinds: tuple[str, ...] = ()  # and by kind of app (KINDS)
@@ -122,6 +124,8 @@ class Mode:
             own["snippets"] = settings.snippets if own["snippets"] else {}
         if "styles" in own:
             own["styles"] = settings.styles if own["styles"] else None
+        if self.local_model:
+            own["local_model"] = self.local_model
         if self.language:
             own["language"] = self.language
         if self.instruction:
@@ -148,6 +152,8 @@ class Mode:
             said["level"] = self.level
             said.update({key: self.switches[key] for key in MODE_SWITCHES if key in self.switches})
             said.update({key: value for key in MODE_TEXTS if (value := getattr(self, key))})
+            if self.speech_source:
+                said["speech_source"] = self.speech_source
             if self.writes and self.instruction:
                 said["writes"] = self.writes
             if self.cues:
@@ -321,6 +327,8 @@ def from_table(name: str, table: Mapping[str, Any]) -> Mode:
         switches={k: table[k] for k in MODE_SWITCHES if isinstance(table.get(k), bool)},
         instruction=_lines(table.get("instruction")),
         writes=writes if (writes := table.get("writes")) in MODE_CHOICES["writes"] else "",
+        speech_source="meeting" if table.get("speech_source") == "meeting" else "",
+        local_model=_tidy(table.get("local_model")),
         language=_language(table.get("language")) or "",
         cues=_known_cues(table.get(MODE_CUES)),
         **where,
@@ -435,7 +443,7 @@ def _checked(fields: Mapping[str, Any], before: Mode) -> dict[str, Any]:
                 switches[key] = value
             else:
                 raise ValueError("A switch is true or false")
-        elif key == "writes" and not value:
+        elif key in {"writes", "speech_source"} and not value:
             out[key] = ""  # back to the guess
         elif key in MODE_CHOICES:
             if value not in MODE_CHOICES[key]:

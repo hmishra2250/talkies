@@ -386,6 +386,10 @@ def _mode_line(mode: Any) -> str:
     parts = [str(table.get("instruction") or "")]
     if level := table.get("level"):
         parts.append(f"cleanup: {level}")
+    if mode.speech_source:
+        parts.append("meeting speech model")
+    if mode.local_model:
+        parts.append(f"local writing model {mode.local_model}")
     where = [*table.get("apps", []), *table.get("kinds", [])]
     if where:
         parts.append(f"in {', '.join(map(str, where))}")

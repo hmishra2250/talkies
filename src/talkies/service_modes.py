@@ -207,6 +207,8 @@ class ServiceModes:
             "guess": guess(mode.instruction) if mode.instruction else "",
             "language": mode.language,
             "language_name": languages.name(mode.language) if mode.language else "",
+            "speech_source": mode.speech_source,
+            "local_model": mode.local_model,
             "apps": list(mode.apps),
             "kinds": list(mode.kinds),
             "key": mode.key,

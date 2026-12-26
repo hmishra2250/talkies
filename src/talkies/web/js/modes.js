@@ -205,6 +205,8 @@ function modeOwnRows(mode, view) {
     `<details class="mode-sw"${S.modeSwitches ? " open" : ""}><summary data-action="mode-switches">What it cleans up</summary>${switches.join("")}</details>`,
     modeRewriteRow(mode),
     modeWritesRow(mode),
+    `<div class="fr"><span><b>Speech model</b><span class="s">Use either model chosen in ${pageLabel("settings")}. If the meeting model is unavailable, dictation’s model takes over.</span></span><select class="pop" data-input="mode-field" data-key="speech_source" aria-label="Speech model"><option value="">Dictation</option><option value="meeting"${mode.speech_source === "meeting" ? " selected" : ""}>Meetings</option></select></div>`,
+    `<div class="fr"><span><b>Local writing model</b><span class="s">Optional model name for local rewrites only. Your choice of where to send text stays the same.</span></span><input class="field" data-input="mode-text" data-key="local_model" value="${esc(modeTyped(mode, "local_model"))}" aria-label="Local writing model" maxlength="160" placeholder="As in ${pageLabel("settings")}" autocomplete="off" spellcheck="false"></div>`,
     modeCuesRow(mode, view),
     modeLookRow(mode),
   ];
@@ -329,6 +331,8 @@ async function copyMode(name) {
   for (let n = 2; taken.has(copy.toLowerCase()); n += 1) copy = `${base} copy ${n}`;
   // How it cleans, not where it applies: an app and a shortcut belong to one mode.
   const fields = { level: mode.level, instruction: mode.instruction, language: mode.language, writes: mode.writes || null, cues: mode.cues || [], ...mode.own };
+  if (mode.local_model) fields.local_model = mode.local_model;
+  if (mode.speech_source) fields.speech_source = mode.speech_source;
   if (await changeMode({ name: copy, fields, adding: true }, `Made ${copy}`)) nameMode(copy);
 }
 
