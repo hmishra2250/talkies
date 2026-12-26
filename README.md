@@ -229,10 +229,10 @@ downloads the speech models, starts the `talkies.service` user service and the t
 to connect the AI assistants on this computer.
 
 Both GNOME sessions work. On **Ubuntu on Xorg** nothing more is needed. On **Ubuntu** (Wayland,
-the default), GNOME asks once to allow remote interaction so Talkies can paste, and the hold key
+the default), GNOME asks once to allow remote interaction so Talkies can paste, and the talk key
 needs you in the `input` group: `sudo usermod -aG input $USER`, then log out and back in (until
 then, Ctrl+Super+Space starts and stops). Wayland support is new: pasting was tested in a headless
-GNOME 46 session, the hold key and the pill not yet on a real Wayland login. Details:
+GNOME 46 session, the talk key and the pill not yet on a real Wayland login. Details:
 [Linux guide](docs/guide.md#linux) and [docs/wayland.md](docs/wayland.md).
 
 Talkies then lives in the top bar, at the right beside the other status icons, with the same menu
@@ -519,7 +519,7 @@ Every command: [CLI reference](docs/guide.md#cli-reference).
 | Voiceprints of the people you name | **Claude Code or Codex for meeting notes** (Settings): **Write up** sends the meeting's transcript, **Ask about your meetings** sends the matching excerpts, and a meeting's **chat** sends its transcript, your notes and your questions, through that CLI to Anthropic or OpenAI. Talkies asks you to confirm when you choose it, and again before the first chat with each CLI. Claude Code (in `~/.claude/projects`) and Codex (in `~/.codex/sessions` and its session list) keep each chat in their own history on this computer until you clear it |
 | What Talkies reads on screen for spelling names, and the field it re-reads to learn from your fixes (used once, never stored) | **MCP:** what an assistant reads through it becomes part of that conversation, and so does what you say when one asks you a question by voice (off by default) |
 | Command Mode, transforms, a mode's rewrite, Rewrite by app and Polished, with a local model (on `localhost`) | **Claude Code or Codex for editing text** (Settings › Rewriting): the text you ask it to edit (the selection and your spoken instruction in Command Mode, the selection or dictation for a transform, dictations into apps you set a rewrite for, dictations in a mode with a rewrite, and every dictation at the Polished level), with its instruction, goes through that CLI to Anthropic or OpenAI, as does what you said when you press Rewrite again in History. No audio, meetings or other history. Off by default; Talkies asks you to confirm |
-| The record of what left this computer: where to, when and how many words, never the words | **Claude or Codex for the shadow cleanup** (Settings › Cleanup › Try another cleanup alongside, off by default): the text of every dictation that isn't private, after it is pasted, to Anthropic or OpenAI. Talkies asks you to confirm |
+| The record of what left this computer: where to, when and how many words, never the words | **Claude or Codex for another cleanup alongside** (Settings › Cleanup › Try another cleanup alongside, off by default): the text of every dictation that isn't private, after it is pasted, to Anthropic or OpenAI. Talkies asks you to confirm |
 | Your templates and folders | **Send to** a webhook, Slack or Notion: only what you choose, when you press Send, or after each write-up for a destination you set to do that (off by default) |
 | Your calendar's events, read through Calendar (macOS) or GNOME Calendar (Linux) when you turn it on | **Calendar address** (Settings › Connections › Calendar, off by default): Talkies fetches the iCal address you enter; nothing is sent |
 | | **Email** in Share opens a new message in your mail program with the notes in it. Talkies doesn't send it: you do. Never for a private one |
@@ -657,7 +657,7 @@ Measure speech models on your own voice:
 
 Known limits:
 
-- **Mobile is not supported. Wayland is GNOME only, and new:** the hold key reads the keyboards'
+- **Mobile is not supported. Wayland is GNOME only, and new:** the talk key reads the keyboards'
   device files (the `input` group), and pasting goes through GNOME's remote desktop portal,
   which asks once. Other Wayland desktops (KDE, wlroots) are untested. GNOME shortcuts have no
   key-up, so they act as toggles. See [docs/wayland.md](docs/wayland.md).
@@ -688,7 +688,7 @@ Known limits:
 
 Not unless you send it. Transcription is local. The exceptions are the ones you choose, listed in
 [Privacy](#privacy): handing a meeting to Claude or ChatGPT, choosing Claude Code or Codex for
-meeting notes, for editing text or for the shadow cleanup, sending notes to Slack, Notion or a
+meeting notes, for editing text or for another cleanup alongside, sending notes to Slack, Notion or a
 webhook, and MCP. Settings › Privacy shows each time it happened, and has one switch to stop all
 of it.
 

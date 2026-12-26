@@ -26,7 +26,7 @@ until you put it in place: **Settings → Connections → Terminal command**.
 | Task | How it works today | Boundary |
 | --- | --- | --- |
 | [Try a Mac build](distribution.md#trying-a-change-before-release) | Download the checked disk image from an eligible PR run | Apple silicon, ad hoc signature, expires in 14 days. A signed, notarized public release is separate. |
-| [Client spelling](scoped-words.md) | Pick named lists per mode | Meetings and file imports use the personal list. |
+| [Client and project dictionaries](scoped-words.md) | Pick them per mode | Meetings and file imports use the personal list. |
 | [Website modes](site-modes.md) | Match exact hostnames at recording start | Requires macOS Accessibility and a browser exposing the document address. |
 | [Explain a screen problem](visual-context.md) | Combine a PNG or Mac crop with a dictation and rectangle marks | Explicit local HTML export. No automatic screen monitoring. |
 | [Record a call app](meeting-inputs.md) | Pick it from the list in Settings, Meetings | Application scope, including any sound from that app. Verify audio before relying on it. |
@@ -37,7 +37,7 @@ until you put it in place: **Settings → Connections → Terminal command**.
 | [Reply in context](context-replies.md) | Supply a thread and an instruction to a local model | Preview only. No automatic reading of conversations. |
 | [Select models by mode](guide.md#modes) | Choose either configured speech engine and a local rewrite model | Custom modes. Local model names do not change the configured provider. |
 | [Use a personal formatter](formatters.md) | Pipe one result or follow new dictations as JSON lines | Your terminal runs the formatter. No automatic paste or script execution from settings. |
-| [Export a passage](meeting-clips.md) | Save WAV, text and subtitles for a time range | Requires retained audio. The exported files are independent copies. |
+| [Cut a clip](meeting-clips.md) | Save WAV, text and subtitles for a time range | Requires retained audio. The exported files are independent copies. |
 | [Bring in phone audio](recording-inbox.md) | Preview or watch a chosen folder, then import privately | Your phone supplies the recording. No mobile keyboard or native mobile recorder. |
 | [Maintain a team glossary](shared-words.md) | Publish approved words and optionally snippets | File permissions control access. No centralized administration. |
 | [Publish client updates](collections.md) | Preview and refresh a page of selected write-ups | You name every meeting on it and approve it explicitly. Existing copies cannot be revoked. |
