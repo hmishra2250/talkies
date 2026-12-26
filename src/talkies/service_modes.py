@@ -9,7 +9,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
-from . import languages, modes, sites, speech_model
+from . import languages, modes, nano, sites, speech_model
 from .cleanup import CleanupProfile
 from .config import MODE_TEXTS, save_dictionaries, save_modes
 from .modes import Chosen, Mode
@@ -226,7 +226,9 @@ class ServiceModes:
 
         service = self._service
         config = service.config
-        told, heard = self._languages()
+        told, heard = self._languages(service._model_name)
+        alternate = nano.meetings_model(config.transcription)
+        meeting, note = self._languages(alternate) if alternate else (told, heard)
         return {
             "ok": True,
             "order": modes.ORDER,
@@ -238,6 +240,8 @@ class ServiceModes:
             # The languages this speech model can be told, or why it isn't told one.
             "languages": told,
             "language_note": heard,
+            "meeting_languages": meeting,
+            "meeting_language_note": note,
             "example": EXAMPLE,
             # Lists of cue words to begin from (cues.py).
             "dictionaries": dict(config.dictionaries),
@@ -278,8 +282,7 @@ class ServiceModes:
             "rewrites": sorted(profile.transforms, key=str.casefold),
         }
 
-    def _languages(self) -> tuple[list[dict[str, str]], str]:
-        name = self._service._model_name
+    def _languages(self, name: str) -> tuple[list[dict[str, str]], str]:
         if not speech_model.takes_language(name):
             label = speech_model.version_label(name)
             return [], f"{label} isn’t told a language, so modes don’t set one"

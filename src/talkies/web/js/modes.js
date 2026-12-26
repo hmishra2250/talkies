@@ -213,11 +213,13 @@ function modeOwnRows(mode, view) {
     modeCuesRow(mode, view),
     modeLookRow(mode),
   ];
-  if (view.languages.length) {
-    const options = view.languages.map((l) => `<option value="${esc(l.code)}"${l.code === mode.language ? " selected" : ""}>${esc(l.name)}</option>`).join("");
+  const useMeeting = mode.speech_source === "meeting" && view.meeting_languages;
+  const available = useMeeting ? view.meeting_languages : view.languages;
+  if (available.length) {
+    const options = available.map((l) => `<option value="${esc(l.code)}"${l.code === mode.language ? " selected" : ""}>${esc(l.name)}</option>`).join("");
     rows.push(`<div class="fr"><span><b>Language</b></span><select class="pop" data-input="mode-field" data-key="language" aria-label="Language"><option value="">As in ${pageLabel("settings")}</option>${options}</select></div>`);
   } else if (mode.language) {
-    rows.push(`<div class="fr"><span><b>Language</b><span class="s">${esc(view.language_note)}</span></span><span class="v">${esc(mode.language_name)}</span></div>`);
+    rows.push(`<div class="fr"><span><b>Language</b><span class="s">${esc(useMeeting ? view.meeting_language_note : view.language_note)}</span></span><span class="v">${esc(mode.language_name)}</span></div>`);
   }
   return rows;
 }

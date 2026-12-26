@@ -118,9 +118,20 @@ def test_bad_named_lists_leave_existing_words_alone(talkies, entries):
 
 
 @pytest.mark.skipif(NODE is None, reason="node runs the page")
-def test_dictionary_page_escapes_names_and_copies_scope(tmp_path, talkies):
+def test_dictionary_page_escapes_names_and_copies_scope(tmp_path, talkies, monkeypatch):
     talkies.config.dictionaries = {"Client <b>": {"<heard>": "<written>"}}
-    _set(talkies, "Client work", dictionaries=["Client <b>"], personal_dictionary=False)
+    monkeypatch.setattr(type(talkies), "_model_name", "small.en")
+    talkies.config.transcription.meeting_model = "small"
+    assert _set(
+        talkies,
+        "Client work",
+        dictionaries=["Client <b>"],
+        personal_dictionary=False,
+        speech_source="meeting",
+        local_model="writer:1",
+        sites=["client.example"],
+        language="de",
+    )["ok"]
     view = talkies.modes.view()
     script = """
 H.routes["/api/modes"] = () => (VIEW);
@@ -128,7 +139,7 @@ go("modes"); await H.advance(0);
 S.wordSet = "Client <b>"; S.modeOpen="Client work"; updatePage();
 const page=nodes.page.innerHTML;
 const current=findMode("Client work");
-const restored=modeChange({...current,dictionaries:[],personal_dictionary:true},current);
+const restored=modeChange({...current,dictionaries:[],personal_dictionary:true,sites:[],local_model:'',speech_source:''},current);
 await copyMode("Client work");
 return {page,restored,posted:H.sent("/api/modes").map(x=>x.body)};
 """.replace("VIEW", json.dumps(view))
@@ -137,7 +148,17 @@ return {page,restored,posted:H.sent("/api/modes").map(x=>x.body)};
     assert "&lt;written&gt;" in result["page"]
     assert result["posted"][-1]["fields"]["dictionaries"] == ["Client <b>"]
     assert result["posted"][-1]["fields"]["personal_dictionary"] is False
-    assert result["restored"] == {"dictionaries": ["Client <b>"], "personal_dictionary": False}
+    assert '<option value="de" selected>German</option>' in result["page"]
+    copied = result["posted"][-1]["fields"]
+    assert copied["speech_source"] == "meeting" and copied["local_model"] == "writer:1"
+    assert "sites" not in copied
+    assert result["restored"] == {
+        "dictionaries": ["Client <b>"],
+        "personal_dictionary": False,
+        "sites": ["client.example"],
+        "local_model": "writer:1",
+        "speech_source": "meeting",
+    }
 
 
 def test_export_and_selective_import_preserve_lists_and_resolve_conflicts(talkies):
