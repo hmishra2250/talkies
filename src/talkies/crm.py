@@ -7,6 +7,8 @@ import sys
 from collections.abc import Callable
 from typing import Any
 
+from .text import for_terminal, json_for_terminal
+
 FIELDS = ("deal_id", "contact_id", "company_id")
 
 
@@ -60,10 +62,10 @@ def run(args: Any, *, ask: Callable[[dict], dict]) -> int:
             preview = response["preview"]
             if preview["destination"]["kind"] != "webhook":
                 raise ValueError("Choose a generic webhook destination for CRM")
-            print(json.dumps(preview, indent=2, ensure_ascii=False))
+            print(json_for_terminal(preview))
         else:
             print(json.dumps({"crm": response["crm"], "sync_key": response["sync_key"]}))
         return 0
     except (ValueError, OSError, RuntimeError) as exc:
-        print(f"talkies crm: {exc}", file=sys.stderr)
+        print(f"talkies crm: {for_terminal(exc)}", file=sys.stderr)
         return 1

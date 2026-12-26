@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import contextlib
 import errno
-import json
 import os
 import stat
 import sys
@@ -14,6 +13,8 @@ import tempfile
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+
+from .text import for_terminal, json_for_terminal
 
 
 def create(path: Path, data: bytes) -> None:
@@ -79,8 +80,9 @@ def said(answer: dict[str, Any]) -> int:
     """A command's end: what the service answered, or why not, in words and on standard error."""
 
     if answer.get("ok"):
-        print(json.dumps(answer, ensure_ascii=False, indent=2))
+        print(json_for_terminal(answer))
         return 0
     error = answer.get("error") or "It didn’t work, and Talkies didn’t say why"
+    error = for_terminal(error)
     print(error if answer.get("not_running") else f"talkies: {error}", file=sys.stderr)
     return 1
