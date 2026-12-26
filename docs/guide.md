@@ -1325,6 +1325,9 @@ talkies transcribe *.mp3 -f vtt                  # several: writes each FILE.vtt
 talkies transcribe call.wav --model whisper:small.en
 ```
 
+With several files, one whose text or subtitles file is there already is left out, and you are told;
+`--replace` writes over it. A file you name with `-o` is always written over.
+
 Text gets a new paragraph after a pause of two seconds. Subtitle cues are at most 6 seconds and
 84 characters (two lines of 42), split at sentence ends, then commas, then evenly by words.
 Fillers, replacements and dictionary spellings apply as in meetings; nothing else is reformatted.

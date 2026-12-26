@@ -673,6 +673,16 @@ def _transcribe_files(args: argparse.Namespace) -> int:
 
     failed = 0
     for path in args.files:
+        chosen = path.with_suffix(f".{fmt}")
+        if to_files and not args.output and not args.replace and os.path.lexists(chosen):
+            # A name Talkies chose may be the person's own notes on the recording.
+            print(
+                f"talkies: {chosen} is there already, so {path.name} was left out. "
+                "To write over such files, add --replace",
+                file=sys.stderr,
+            )
+            failed += 1
+            continue
         started = time.perf_counter()
         try:
             with own_words.listening_for(vocabulary or ()):
@@ -694,7 +704,7 @@ def _transcribe_files(args: argparse.Namespace) -> int:
             continue
         took = time.perf_counter() - started
         if to_files:
-            target = args.output or path.with_suffix(f".{fmt}")
+            target = args.output or chosen
             target.write_text(output, encoding="utf-8")
             print(f"{target} ({_clock(seconds)} of speech in {took:.1f} s)", file=sys.stderr)
         else:
@@ -1516,6 +1526,9 @@ def build_parser() -> argparse.ArgumentParser:
         "--output",
         type=Path,
         help="file to write (one input); default: print one file, write FILE.<format> for several",
+    )
+    transcribe.add_argument(
+        "--replace", action="store_true", help="with several files, write over a FILE.<format>"
     )
     transcribe.add_argument("--model", help="a speech model other than the configured one")
     transcribe.add_argument(

@@ -103,3 +103,37 @@ def test_cli_never_writes_over_an_input_or_one_output_twice(tmp_path: Path, monk
     assert cli.main(["transcribe", str(notes), str(source), "-f", "txt"]) == 2
     assert notes.read_bytes() == audio
     assert cli.main(["transcribe", str(source), "-o", str(tmp_path / "out.txt")]) == 0
+
+
+def test_a_file_that_is_there_is_left_unless_it_was_named(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    from talkies import cli
+
+    heard: list[str] = []
+
+    def hear(path, *_args):
+        heard.append(path.name)
+        return [(0.0, 1.0, "Hello")]
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setattr("talkies.transcriber.make_transcriber", lambda *_a, **_k: None)
+    monkeypatch.setattr("talkies.subtitles.transcribe_file", hear)
+    monkeypatch.setattr(cli, "_first_run", lambda _command: None)
+    sounds = [tmp_path / name for name in ("interview.wav", "call.wav")]
+    for sound in sounds:
+        sound.write_bytes(b"x")
+    notes = tmp_path / "interview.txt"
+    notes.write_text("typed for an hour")
+    names = [str(sound) for sound in sounds]
+    assert cli.main(["transcribe", *names]) == 1
+    assert notes.read_text() == "typed for an hour" and heard == ["call.wav"]
+    assert (tmp_path / "call.txt").read_text() == "Hello\n"
+    error = capsys.readouterr().err
+    assert f"talkies: {notes} is there already, so interview.wav was left out" in error
+    assert "--replace" in error
+    assert cli.main(["transcribe", *names, "--replace"]) == 0
+    assert notes.read_text() == "Hello\n"
+    notes.write_text("old")
+    assert cli.main(["transcribe", names[0], "-o", str(notes)]) == 0  # a file they named
+    assert notes.read_text() == "Hello\n"
