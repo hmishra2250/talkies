@@ -120,7 +120,12 @@ if [[ ! -x "$TALKIES_BIN" ]]; then
 fi
 
 printf 'Preparing the local speech model (one-time download when missing)…\n'
-"$TALKIES_BIN" download-model auto
+model=here
+if ! "$TALKIES_BIN" download-model auto; then
+  model=missing
+  printf "\nThe speech model couldn't be downloaded. The rest is installed all the same, and Talkies'\n" >&2
+  printf 'setup offers the download again: open Talkies from your apps.\n\n' >&2
+fi
 
 "$TALKIES_BIN" install --hotkey "${TALKIES_HOTKEY:-<Control><Super>space}"
 if [[ "${XDG_SESSION_TYPE:-}" == wayland ]]; then
@@ -131,6 +136,14 @@ if [[ "${XDG_SESSION_TYPE:-}" == wayland ]]; then
     printf 'Until then, Ctrl+Super+Space starts and stops.\n'
   fi
 fi
-"$TALKIES_BIN" doctor
+"$TALKIES_BIN" doctor || [[ "$model" == missing ]]
 
-printf '\nTalkies is ready. Press Ctrl+Super+Space to start, speak, then press it again.\n'
+if [[ "$model" == here ]]; then
+  printf '\nTalkies is ready. Press Ctrl+Super+Space to start, speak, then press it again.\n\n'
+else
+  printf '\nTalkies is installed. Once it has its speech model, press Ctrl+Super+Space to start,\n'
+  printf 'speak, then press it again.\n\n'
+fi
+
+# Claude Code, Codex and others on this computer can read Talkies once connected: asked for each.
+"$TALKIES_BIN" mcp install || true

@@ -1471,7 +1471,12 @@ def build_parser() -> argparse.ArgumentParser:
         "change and asks before making it, and keeps a copy of the file beside it. Nothing else "
         "in the file is touched.",
     )
-    connect.add_argument("client", choices=list(MCP_CLIENTS), help="which assistant")
+    connect.add_argument(
+        "client",
+        nargs="?",
+        choices=list(MCP_CLIENTS),
+        help="which assistant (without it, asks about each that is on this computer)",
+    )
     connect_how = connect.add_mutually_exclusive_group()
     connect_how.add_argument(
         "--print", action="store_true", help="show what to add, and change nothing"
@@ -1806,6 +1811,10 @@ def main(argv: list[str] | None = None) -> int:
         if args.mcp_command == "install":
             from . import mcp_install
 
+            if args.client is None:
+                if args.print or args.remove or args.yes:
+                    build_parser().error(f"say which assistant: {', '.join(MCP_CLIENTS)}")
+                return mcp_install.offer()
             return mcp_install.run(
                 args.client, printing=args.print, removing=args.remove, yes=args.yes
             )

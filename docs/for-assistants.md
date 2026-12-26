@@ -40,7 +40,7 @@ talkies mcp install codex --remove   # disconnect
 Run by you, the first only shows the exact change and stops, as there is no terminal to ask the
 user in. Show the user that change, and add `--yes` when they agree. It adds one entry to that
 client's own configuration, keeps a dated copy of a file it edits, and does nothing if Talkies is
-already there. If it can't read the file, it stops and prints what to add. Don't edit the file
+already there. The user can do the same with a button in Settings › Connections. If it can't read the file, it stops and prints what to add. Don't edit the file
 yourself then: show the user. The tools appear in the next session.
 
 In Claude Code, the plugin brings the same server and three skills. Use it **or** the command

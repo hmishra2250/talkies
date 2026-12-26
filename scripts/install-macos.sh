@@ -27,7 +27,10 @@ if [[ ! -x "$TALKIES_BIN" ]]; then
 fi
 
 printf 'Preparing the local speech model (one-time download when missing)…\n'
-"$TALKIES_BIN" download-model auto
+if ! "$TALKIES_BIN" download-model auto; then
+  printf "\nThe speech model couldn't be downloaded. The rest is installed all the same, and Talkies'\n" >&2
+  printf 'setup, which opens with it, offers the download again.\n\n' >&2
+fi
 
 # Builds ~/Applications/Talkies.app, opens it at login (replacing the older background agent),
 # and opens it now.
@@ -50,4 +53,8 @@ If one is allowed and still shown as missing, macOS has not told Talkies yet: ru
 Hold fn, speak, and let go to paste. Press fn+Space for hands-free and fn to finish; Esc cancels.
 Control+Command+V pastes the last transcript again, Control+Command+C copies it.
 Open Talkies… in the menu bar (or `talkies dashboard`) for history, corrections and settings.
+
 MESSAGE
+
+# Claude Code, Codex and others on this Mac can read Talkies once connected: asked for each.
+"$TALKIES_BIN" mcp install || true

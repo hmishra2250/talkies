@@ -236,7 +236,9 @@ The live transcript comes from the running Talkies daemon. If Talkies isn't runn
 
 ## Setup
 
-With Talkies installed, one command connects an assistant on the same computer:
+In the window, **Settings › Connections › AI assistants** lists Claude Code, Claude Desktop, Codex
+and Cursor with how each stands, and connects or disconnects one with a press; setup has the same
+step. In a terminal, one command does it (without a name, it asks about each one that is here):
 
 ```sh
 talkies mcp install claude-code      # or claude-desktop, codex, cursor

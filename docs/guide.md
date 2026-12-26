@@ -40,6 +40,11 @@ under General, opens it.
   recorded or saved.
 - **Talk key.** Press it and its keycap lights up; nothing is recorded while this step is open.
 - **What to keep.** See [below](#what-talkies-keeps).
+- **Connect your assistants.** Lists which of Claude Code, Claude Desktop, Codex and Cursor are on
+  this computer, with what each would then read, and connects one with a press ([more](mcp.md)).
+  With none here, setup passes it by. If you can't type `talkies` in a terminal yet, as after
+  installing the Mac disk image, one press here puts the command in place. Both are in **Settings ›
+  Connections** too.
 - **Try it.** Read a line aloud into a text field on the page. It shows what Talkies heard and
   what it tidied, lets you try another, and then ticks off your first dictation in another app.
   If nothing arrives it says what failed: the key wasn't seen, the microphone was silent (with its
@@ -2061,7 +2066,8 @@ every measurement are in [meetings.md](meetings.md).
   clients read the live meeting (and only what is new since they last looked) and your history,
   with speaker names, your notes and write-ups, and offers prompts such as "Catch me up" and "This
   week's calls". `talkies mcp install claude-code` (or `claude-desktop`, `codex`, `cursor`)
-  connects one, after showing the exact change and asking. It can list the decisions and action items of many meetings, each with its time
+  connects one, after showing the exact change and asking, and so does a button in **Settings ›
+  Connections**. It can list the decisions and action items of many meetings, each with its time
   and quote, and a Claude Code plugin turns a call into a brief to build from. Meeting
   text reaches the assistant marked as data, not instructions. With Settings › Connections › "Lets
   AI assistants rename speakers and add notes" on (off by default), an assistant can also
@@ -2749,7 +2755,7 @@ preview releases too.
 keyboard shortcuts it added to GNOME, the app a source install built, and the helpers it made for
 itself. `talkies uninstall --dry-run` only lists what would go and stay. It refuses while something
 is being recorded or saved, and ends by naming the last step, which it can't do itself.
-If you connected an AI assistant, disconnect it first (`talkies mcp install claude-code --remove`).
+It names the AI assistants you connected, and offers to take Talkies out of their files too.
 
 | Installed from | Last step |
 | --- | --- |

@@ -208,7 +208,8 @@ git clone https://github.com/hmishra2250/talkies.git && cd talkies && ./scripts/
 The installer installs Talkies as an isolated `uv tool`, downloads the speech models, builds
 `~/Applications/Talkies.app`, adds a login item, and opens it. A microphone icon appears in the
 menu bar and the Talkies window opens. It needs the Xcode Command Line Tools
-(`xcode-select --install`).
+(`xcode-select --install`). At its end it asks, for each of Claude Code, Claude Desktop, Codex and
+Cursor on your Mac, whether to connect it to Talkies.
 
 macOS asks for three permissions, each naming **Talkies**: **Input Monitoring** (hearing the hold
 key), **Accessibility** (pasting, and keeping fn and Esc to Talkies while you dictate) and
@@ -224,7 +225,8 @@ git clone https://github.com/hmishra2250/talkies.git && cd talkies && ./install.
 
 The installer adds missing audio and desktop packages with `apt`, installs `uv` and Talkies,
 downloads the speech models, starts the `talkies.service` user service and the top-bar icon
-(`talkies-tray.service`), registers the GNOME fallback shortcut, and runs `talkies doctor`.
+(`talkies-tray.service`), registers the GNOME fallback shortcut, runs `talkies doctor`, and offers
+to connect the AI assistants on this computer.
 
 Both GNOME sessions work. On **Ubuntu on Xorg** nothing more is needed. On **Ubuntu** (Wayland,
 the default), GNOME asks once to allow remote interaction so Talkies can paste, and the hold key
@@ -465,7 +467,8 @@ assistant last looked), recent meetings, transcripts with speaker names, your no
 write-ups, search, and prompts such as "Catch me up". Meeting text is marked as data, not
 instructions. It only reads, unless you turn on Settings › Connections › "Lets AI assistants rename
 speakers and add notes". Private meetings are left out. What a tool returns becomes part of your
-conversation with that assistant. Setup: [docs/mcp.md](docs/mcp.md).
+conversation with that assistant. Connect one in setup, in Settings › Connections, or with
+`talkies mcp install`. Setup: [docs/mcp.md](docs/mcp.md).
 
 </details>
 

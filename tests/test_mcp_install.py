@@ -504,6 +504,50 @@ def test_the_lines_for_a_codex_file_make_it_work(
     assert path.read_text() == text
 
 
+# Each that is here, one after another ----------------------------------------------------------
+
+
+def three_here(home: Path) -> None:
+    write(home / ".claude.json", "{}")
+    write(home / ".codex/config.toml", "")
+    write(home / ".cursor/mcp.json", json.dumps({"mcpServers": {"talkies": ENTRY}}))
+
+
+def test_alone_it_asks_about_each_assistant_that_is_here(
+    nowhere_real: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    three_here(nowhere_real)
+    monkeypatch.setattr(mcp_install, "_at_a_terminal", lambda: True)
+    answers = iter(["n", "y"])
+    monkeypatch.setattr("builtins.input", lambda _question: next(answers))
+    assert cli.main(["mcp", "install"]) == 0
+    said = capsys.readouterr().out
+    assert "Claude Code and Codex are on this computer" in said
+    assert "goes to the company that runs its model" in said.partition("This would")[0]
+    assert "talkies mcp install" in said.splitlines()[-1]  # for later
+    assert (nowhere_real / ".claude.json").read_text() == "{}"
+    assert "[mcp_servers.talkies]" in (nowhere_real / ".codex/config.toml").read_text()
+
+
+def test_alone_without_a_terminal_it_only_says_which_and_how(
+    nowhere_real: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert cli.main(["mcp", "install"]) == 0
+    assert "None of them is on this computer" in capsys.readouterr().out
+    three_here(nowhere_real)
+    assert cli.main(["mcp", "install"]) == 0
+    said = capsys.readouterr().out
+    assert "talkies mcp install claude-code" in said and "talkies mcp install codex" in said
+    assert "install cursor" not in said and backups(nowhere_real / ".claude.json") == []
+    for key in ("claude-code", "codex"):
+        mcp_install.connect(key)
+    assert cli.main(["mcp", "install"]) == 0
+    assert "Claude Code, Codex and Cursor are connected" in capsys.readouterr().out
+    for flag in ("--yes", "--remove", "--print"):  # never all of them at one word
+        with pytest.raises(SystemExit):
+            cli.main(["mcp", "install", flag])
+
+
 # How each stands, for the window ----------------------------------------------------------------
 
 

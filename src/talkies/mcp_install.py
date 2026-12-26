@@ -1,4 +1,5 @@
-"""``talkies mcp install <client>``: connect Talkies to an AI assistant on this computer.
+"""``talkies mcp install <client>``: connect Talkies to an AI assistant on this computer. Settings
+› Connections does the same with a button (connections.py), as does a step of setup.
 
 Each assistant keeps the MCP servers it starts in a file of its own, and that file is the user's:
 it holds their other servers, sometimes their keys, sometimes comments. So the entry is put in as
@@ -39,6 +40,7 @@ from .shell_command import placed
 
 NAME = "talkies"
 CLI_TIMEOUT = 60
+LATER = "To do it later: talkies mcp install, or Connections in Talkies' settings."
 WHAT_IT_READS = (
     "What it reads from your meetings becomes part of your chat with it, so it goes to the "
     "company that runs its model. Meetings marked private are never read."
@@ -678,6 +680,18 @@ def disconnect(key: str) -> str:
     return change if isinstance(change, str) else change.make()
 
 
+def connected() -> list[tuple[Client, Path]]:
+    """Those with an entry for a Talkies, this one or another, and the file it is in."""
+
+    found = []
+    for client in CLIENTS.values():
+        path = config_path(client)
+        with contextlib.suppress(InstallError):
+            if NAME in _read(client, path)[1].get(_FORMATS[client.kind].servers, {}):
+                found.append((client, path))
+    return found
+
+
 def _at_a_terminal() -> bool:
     return sys.stdin.isatty() and sys.stdout.isatty()
 
@@ -688,6 +702,43 @@ def _agreed() -> bool:
     except (EOFError, KeyboardInterrupt):
         print()
         return False
+
+
+def _together(names: list[str]) -> str:
+    return " and ".join(filter(None, (", ".join(names[:-1]), names[-1])))
+
+
+def offer() -> int:
+    """``talkies mcp install`` alone, which the source installers end with: every assistant here
+    that isn't connected, asked about one after another."""
+
+    now = states()
+    waiting = [one for one in now if one["state"] in {"off", "older"}]
+    done = [one["name"] for one in now if one["state"] in {"on", "plugin"}]
+    if done:
+        print(f"{_together(done)} {'is' if len(done) == 1 else 'are'} connected to Talkies.")
+    if not waiting:
+        if not done:
+            names = _together([client.name for client in CLIENTS.values()])
+            print(f"{names} can read Talkies once connected. None of them is on this computer.")
+            print(LATER)
+        return 0
+    names = _together([one["name"] for one in waiting])
+    print(
+        f"{names} {'is' if len(waiting) == 1 else 'are'} on this computer, and can look things up "
+        f"in Talkies once connected.\n{WHAT_IT_READS}"
+    )
+    if _at_a_terminal():
+        for one in waiting:
+            print(f"\n{one['name']}")
+            run(one["id"])
+        print()
+    else:
+        print("To connect one, which shows the change and asks first:")
+        for one in waiting:
+            print(f"  talkies mcp install {one['id']}")
+    print(LATER)
+    return 0
 
 
 def run(key: str, *, printing: bool = False, removing: bool = False, yes: bool = False) -> int:

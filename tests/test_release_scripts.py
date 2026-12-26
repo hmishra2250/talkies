@@ -234,6 +234,50 @@ def test_an_install_from_source_gets_the_library_versions_in_uv_lock(tmp_path) -
     assert "ffmpeg" not in text  # a Mac records and reads files without the program
 
 
+@pytest.mark.parametrize("script", ["install-macos.sh", "install.sh"])
+@pytest.mark.parametrize("downloads", [True, False])
+def test_a_download_that_fails_does_not_stop_an_install(tmp_path, script, downloads) -> None:
+    """The model is offered again in setup; without the app there is no setup."""
+
+    if script == "install.sh":
+        known = subprocess.run(["bash", "-c", "declare -A x"], capture_output=True, check=False)
+        if known.returncode:
+            pytest.skip("needs a newer bash than macOS has")
+    said = tmp_path / "said"
+    scripts, tools = tmp_path / "repo/scripts", tmp_path / "bin"
+    tool = tmp_path / "tools/talkies-local/bin/talkies"
+    for folder in (scripts, tools, tool.parent):
+        folder.mkdir(parents=True)
+    shutil.copy(ROOT / "scripts" / script, scripts / script)
+    pretend = {
+        scripts / "install-tool.sh": "",
+        tool: f'echo "$*" >> "{said}"\n[ "$1" != download-model ] || exit {int(not downloads)}\n'
+        + f'[ "$1" != doctor ] || exit {int(not downloads)}',  # it misses the model
+        tools / "uv": f'echo "{tmp_path / "tools"}"',
+        tools / "uname": "echo " + ("Darwin" if script == "install-macos.sh" else "Linux"),
+        tools / "dpkg-query": "printf installed",
+    }
+    quiet = "xcode-select sleep curl sudo dpkg apt-get apt-cache ffmpeg pactl xclip xdotool xprop"
+    for name in [*quiet.split(), "xinput", "xmodmap", "systemctl", "gsettings", "notify-send"]:
+        pretend[tools / name] = ""
+    for path, does in pretend.items():
+        path.write_text(f"#!/bin/sh\n{does}\n")
+        path.chmod(0o755)
+    done = subprocess.run(
+        ["bash", str(scripts / script)],
+        env={**os.environ, "PATH": f"{tools}:{os.environ['PATH']}", "HOME": str(tmp_path)},
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    ran = [line.split()[0] for line in said.read_text().splitlines()]
+    assert ran == ["download-model", "install", "doctor", "mcp"]
+    assert said.read_text().splitlines()[-1] == "mcp install"  # which asks for each assistant
+    assert ("setup" in done.stderr) is not downloads
+
+
 @pytest.mark.parametrize(
     ("chip", "macos", "installs", "says"),
     [
