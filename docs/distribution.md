@@ -4,6 +4,19 @@ Talkies is released as two files: a disk image for Macs with Apple silicon and a
 Ubuntu 24.04. `.github/workflows/release.yml` builds both from a tag and leaves them in a draft
 release. The rest of this page is how each is built, checked, installed and removed.
 
+## Trying a change before release
+
+For a pull request from a branch in this repository, include `[mac-preview]` in its description
+when opening the PR. The next CI run builds the proposed merge on Apple silicon, mounts its
+disk image and runs the checks in `scripts/check-dmg.sh`. Editing the description alone doesn't
+start a run.
+
+On the run's **Summary** page, download **Talkies-mac-preview-…** under **Artifacts** within
+14 days. Unzip it and run `shasum -a 256 -c SHA256SUMS.txt` in the extracted folder. The image
+is signed ad hoc. Expect a macOS warning. This build is for testing reviewed changes and has
+no Apple notarization or automatic updates. It uses no release credentials and publishes no
+release. Check the test jobs separately before trying it.
+
 ## Releasing: what only the owner can do
 
 Once, in this order:
