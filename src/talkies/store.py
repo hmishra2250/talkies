@@ -1950,11 +1950,12 @@ class TranscriptStore:
                       OR substr(note_path, 1, :long) != :inside""",
                 {"inside": inside, "long": len(inside)},
             ).fetchall()
+            here = _Moved(data)
             moved = {
-                str(old): new
+                old: new
                 for row in rows
                 for old in (row["audio_path"], row["note_path"])
-                if old and (new := _moved_to(str(old), data)) is not None
+                if old and (new := here.to(old)) is not None
             }
             if not moved:
                 return 0
@@ -1964,7 +1965,7 @@ class TranscriptStore:
                 for row in connection.execute("SELECT audio_path, note_path FROM transcripts")
                 for path in row
             }
-            moved = {old: new for old, new in moved.items() if str(new) not in taken}
+            moved = {old: new for old, new in moved.items() if new not in taken}
             changed = 0
             for row in rows:
                 audio, note = row["audio_path"], row["note_path"]
@@ -1972,18 +1973,14 @@ class TranscriptStore:
                     continue
                 connection.execute(
                     "UPDATE transcripts SET audio_path = ?, note_path = ? WHERE id = ?",
-                    (
-                        str(moved.get(audio, audio)) if audio else None,
-                        str(moved.get(note, note)) if note else None,
-                        row["id"],
-                    ),
+                    (moved.get(audio, audio), moved.get(note, note), row["id"]),
                 )
                 changed += 1
             connection.commit()
         for row in rows:
             audio, note = row["audio_path"], row["note_path"]
             if audio in moved and note:
-                notefile.moved_audio(Path(moved.get(note, note)), audio, str(moved[audio]))
+                notefile.moved_audio(Path(moved.get(note, note)), audio, moved[audio])
         return changed
 
     def recover_orphaned_audio(self, recordings: Path) -> list[int]:
@@ -2747,21 +2744,33 @@ def _streaks(active: set[Any], today: Any) -> dict[str, int]:
     return {"current": current, "longest": longest, "active_days": len(active)}
 
 
-def _moved_to(old: str, data: Path) -> Path | None:
-    """Where a file of Talkies' folder on another computer, or in another home, is in this one;
-    None when it is still where it was, or isn't here."""
+class _Moved:
+    """Where files of Talkies' folder on another computer, or in another home, are in this one.
+    Each folder is listed once: asking for every file of a long history takes many seconds."""
 
-    parts = Path(old).parts
-    if data.name not in parts[:-1] or ".." in parts:
-        return None
-    within = parts[len(parts) - parts[::-1].index(data.name) :]
-    new = data.joinpath(*within)
-    try:
-        if os.path.exists(old) or not new.is_file():  # exists: False where it may not look
+    def __init__(self, data: Path) -> None:
+        self.data = data
+        self._listed: dict[str, frozenset[str]] = {}
+
+    def _names(self, folder: str) -> frozenset[str]:
+        if folder not in self._listed:
+            try:
+                self._listed[folder] = frozenset(os.listdir(folder))
+            except OSError:  # not here, or not to be looked into
+                self._listed[folder] = frozenset()
+        return self._listed[folder]
+
+    def to(self, old: str) -> str | None:
+        """None when it is still where it was, or isn't here."""
+
+        folder, name = os.path.split(old)
+        _, own, within = f"{folder}/".rpartition(f"/{self.data.name}/")
+        if not own or ".." in folder.split("/"):
             return None
-    except OSError:
+        new = os.path.join(self.data, within.rstrip("/"))
+        if name in self._names(new) and name not in self._names(folder):
+            return os.path.join(new, name)
         return None
-    return new
 
 
 def _recording_identity(path: Path) -> tuple[datetime, str]:
