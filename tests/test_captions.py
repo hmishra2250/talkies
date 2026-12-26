@@ -146,7 +146,7 @@ def test_human_caption_output_cannot_run_terminal_controls(capsys):
 
 @pytest.mark.parametrize("interruption", [KeyboardInterrupt, BrokenPipeError])
 def test_interrupting_caption_output_ends_cleanly_without_changing_recording(
-    monkeypatch, interruption
+    monkeypatch, capfd, interruption
 ):
     local = writeup.LocalModel("Custom", "http://localhost:1234/v1", "model")
     monkeypatch.setattr(writeup, "find_model", lambda *a, **kw: local)
@@ -157,11 +157,18 @@ def test_interrupting_caption_output_ends_cleanly_without_changing_recording(
 
     monkeypatch.setattr(captions, "display", interrupt)
     reads = []
-    assert (
-        captions.run(args("--once"), ask=lambda r: reads.append(r) or snapshot(), config=Config())
-        == 0
-    )
+
+    def ask(request):
+        reads.append(request)
+        return snapshot()
+
+    if interruption is BrokenPipeError:  # `talkies captions | head`: the command itself ends it
+        with pytest.raises(BrokenPipeError):
+            captions.run(args("--once"), ask=ask, config=Config())
+    else:
+        assert captions.run(args("--once"), ask=ask, config=Config()) == 0
     assert reads == [{"command": "live_transcript", "include_partial": True}]
+    assert capfd.readouterr().err == ""
 
 
 def apply_events(view, events):
