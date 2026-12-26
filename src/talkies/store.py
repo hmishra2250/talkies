@@ -377,6 +377,8 @@ class TranscriptStore:
 
     # Whether the file still holds what an earlier Talkies deleted.
     has_remains = False
+    # Whether this start put it in the place of a damaged one (history_rescue.py).
+    begun_anew = False
     # Seconds a connection waits for another's change to end; for Talkies' own clearing, which
     # does end, CLEARING_SECONDS.
     _waits = 5.0
@@ -1937,7 +1939,7 @@ class TranscriptStore:
         can be retried. What the user set while recording (Private, typed notes) comes from
         the recording's sidecar; a meeting or note without a readable one is kept private.
         One that can't be saved, on a full disk say, stays as it is for the next start, and
-        its sidecar with it.
+        its sidecar with it. In a history begun anew every one is private: what said so is gone.
         """
         if not recordings.is_dir():
             return []
@@ -1987,7 +1989,9 @@ class TranscriptStore:
         if health["signal"] == "empty":
             return None
         metadata: dict[str, object] = {
-            "error": "Transcription was interrupted. Audio recovered.",
+            "error": "Its words were lost with the damaged history. Audio recovered."
+            if self.begun_anew
+            else "Transcription was interrupted. Audio recovered.",
             "recovery": {**health, "reason": "interrupted", "wall_seconds": None},
         }
         if mode in {"note", "meeting"}:
@@ -2004,6 +2008,8 @@ class TranscriptStore:
                 metadata["chat_thread"] = chat  # its chat, to read on or clear
             if kept and isinstance(kept.get("pauses"), list) and kept["pauses"]:
                 metadata["pauses"] = kept["pauses"]
+        elif self.begun_anew:
+            metadata["private"] = True
         return self.save(
             mode=mode,
             text="",

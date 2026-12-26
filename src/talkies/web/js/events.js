@@ -47,6 +47,14 @@ async function onClick(event) {
     case "reconnect":
       await refreshAll();
       break;
+    case "trouble-seen": {
+      const { troubles } = await sendJson("/api/troubles/seen", "POST", { short: target.dataset.short });
+      S.service = { ...S.service, troubles };
+      renderBanner();
+      // The next one's OK, or, where there is none, where the keyboard was going.
+      (nodes.banner.hidden ? nodes.nav.querySelector('[aria-current="page"]') : nodes.banner.querySelector("button"))?.focus();
+      break;
+    }
     case "model-download":
       await downloadModel();
       break;

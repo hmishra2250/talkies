@@ -50,6 +50,7 @@ from . import (
     fixed_lines,
     heard,
     hearing,
+    history_rescue,
     importers,
     keylayout,
     landing,
@@ -79,6 +80,7 @@ from . import (
     return_key,
     roman,
     second_key,
+    settings_file,
     shadow,
     shapes,
     share,
@@ -211,7 +213,7 @@ from .overlay import (
     stop_overlay,
 )
 from .panel import KEY_NAME, Panel, check_letter
-from .platform import IS_MACOS, disk_full, settings_page
+from .platform import IS_MACOS, disk_full, in_words, settings_page
 from .project_folder import FrontProject
 from .project_terms import WrittenBefore
 from .project_words import ProjectWords
@@ -231,7 +233,6 @@ from .service_modes import KEY_PREFIX, ServiceModes
 from .store import (
     EMPTY_WAV_BYTES,
     TEXT_COLUMNS,
-    TranscriptStore,
     _wav_seconds,
     is_private,
     meeting_title,
@@ -1027,7 +1028,9 @@ class TalkiesService:
             marks_passing=True,
             on_unasked=self._paste_unasked,
         )
-        self.store = TranscriptStore()
+        self.store = history_rescue.opened()
+        self._unread: dict[str, Any] | None = history_rescue.trouble(self.store)
+        self._seen: set[str] = set()  # of the settings file's troubles, until the next start
         self._separating: set[int] = set()  # meetings whose voices are being told apart now
         self._retrying: set[int] = set()  # recordings being transcribed again
         self._at_start("Deleting old audio", self._prune_audio)
@@ -1928,6 +1931,8 @@ class TalkiesService:
             "shadow": self.shadow.snapshot(),
             # Whether there is a newer Talkies, once asked (update_flow.py), for the menu.
             "update": self.updates.summary(),
+            # A settings file or a history that couldn't be read, in sentences.
+            "troubles": self.troubles(),
             **({"permissions": self._permissions()} if IS_MACOS else {}),
             # A restart for a permission macOS tells only a new process: about to come by itself, or
             # left to the user (window_home.start_again).
@@ -1944,6 +1949,25 @@ class TalkiesService:
                 else {}
             ),
         }
+
+    def troubles(self) -> list[dict[str, Any]]:
+        """What of the person's files couldn't be read at the start, for the window, the menu and
+        the terminal to say: settings_file.trouble."""
+
+        settings = settings_file.as_told(self.config.troubles)
+        unseen = [one for one in settings if one["short"] not in self._seen]
+        return [*([self._unread] if self._unread else []), *unseen]
+
+    def trouble_seen(self, short: str) -> dict[str, Any]:
+        """That one was read in the window. The history's is not said again; one of the settings
+        file is at the next start, if it still can't be read then."""
+
+        if self._unread and self._unread["short"] == short:
+            history_rescue.seen(self.store)
+            self._unread = None
+        else:
+            self._seen.add(short)
+        return {"ok": True, "troubles": self.troubles()}
 
     def _menu_rows(self) -> dict[str, Any]:
         """The live rows of the menu bar's menu: only for the menu, as they hold words."""
@@ -9426,7 +9450,7 @@ class TalkiesService:
             try:
                 self._failed(str(request.get("command")), exc, request)
             finally:
-                answer.set_result({"ok": False, "error": str(exc)})
+                answer.set_result({"ok": False, "error": in_words(exc)})
 
         turn.add_done_callback(finished)
         return answer.result
@@ -10075,14 +10099,15 @@ class TalkiesService:
                 return {"ok": False, "error": str(exc)}
         LOG.error("Request failed: %s", command, exc_info=exc)
         title = getattr(exc, "title", "Something went wrong")  # mic.MicrophoneRefused has one
-        text, detail = str(exc), getattr(exc, "pill", "")
+        text, detail = in_words(exc), getattr(exc, "pill", "")
+        said = text
         if disk_full(exc):
             title, text = "The disk is full", "Make room on it, then try again."
             detail = detail or DISK_FULL
         notify(title, text, urgency="critical")
         if starting:
             self._say({"kind": "error", "message": "Can’t record", "detail": detail})
-        return {"ok": False, "error": str(exc)}
+        return {"ok": False, "error": said}
 
 
 def _or_without(what: str, do: Callable[[], Any], instead: Any = None) -> Any:

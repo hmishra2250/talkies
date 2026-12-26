@@ -14,7 +14,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .cleanup import CLEANUP_SWITCHES, LEVEL_SWITCHES, LEVELS
+from . import settings_file
+from .cleanup import CLEANUP_SWITCHES, CUSTOM, LEVEL_SWITCHES, LEVELS
 from .platform import IS_MACOS
 
 # macOS mirrors Wispr Flow: hold Fn (Globe). MacBook keyboards have no Right Control.
@@ -597,6 +598,9 @@ class Config:
     # user made, and where the built-in ones apply once that has been said.
     modes: dict[str, dict[str, Any]] = field(default_factory=dict)
     window: WindowConfig = field(default_factory=WindowConfig)
+    # What of the file couldn't be used, for the window, the menu and `talkies status` to say
+    # (settings_file.py). Not a setting.
+    troubles: list[dict[str, Any]] = field(default_factory=list, compare=False, repr=False)
 
 
 DEFAULT_CONFIG = f"""# Talkies stays offline after its speech model has been downloaded.
@@ -888,15 +892,130 @@ def _upgraded(section: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+# Where a setting that can't be read would let more out, or delete or keep more, than the file asked
+# for: what it is until it can be. The two at the top hold whatever else the file says while some of
+# it can't be read, with everything that deletes (retention.DAYS, retention.WORDS).
+_SAFE_ALWAYS: dict[str, object] = {
+    "never_send": True,
+    "mcp_allow_changes": False,
+    "dictation_audio_retention_days": 0,
+    "dictation_text_retention_days": 0,
+    "note_audio_retention_days": 0,
+    "meeting_audio_retention_days": 0,
+    "left_retention_days": 0,
+}
+_SAFE: dict[str, object] = {
+    **_SAFE_ALWAYS,
+    "hide_words_in_menu": True,
+    "keep_dictation_audio": False,
+    "keep_note_audio": False,
+    "keep_meeting_audio": False,
+    "remember_voices": False,
+    "context_awareness": False,
+    "learn_from_edits": False,
+}
+# Values of settings that aren't in CHOICES, as the window has a way of its own to change them.
+_MORE_CHOICES: dict[str, tuple[str, ...]] = {
+    "shadow_provider": SHADOW_PROVIDERS,
+    "cleanup_level": ("", *LEVELS, CUSTOM),
+    "calendar_source": ("system", "ics"),
+}
+_TABLES = (
+    "audio",
+    "transcription",
+    "behavior",
+    "window",
+    "replacements",
+    "dictionaries",
+    "snippets",
+    "styles",
+    "project_folders",
+    "project_words_off",
+    "transforms",
+    "named_transforms",
+    "transform_keys",
+    "modes",
+)
+
+
+def _safe_side(found: settings_file.Read) -> dict[str, object]:
+    """The settings a file that can't all be read has until it can."""
+
+    behavior = _section(found.values, "behavior")
+    return {
+        key: value
+        for key, value in _SAFE.items()
+        if key in _SAFE_ALWAYS
+        or not found.text
+        or (key not in behavior and settings_file.mentions(found.text, key))
+    }
+
+
+def _fits(key: str, value: object, default: object) -> bool:
+    """Whether a setting may have this value, as set_option would check it."""
+
+    if isinstance(default, bool):
+        return isinstance(value, bool)
+    if isinstance(value, bool):
+        return False
+    if key in CHOICES or key in _MORE_CHOICES:
+        return value in (CHOICES.get(key) or _MORE_CHOICES[key])
+    if key in NUMBERS:
+        _table, kind, low, high = NUMBERS[key]
+        if not isinstance(value, int | float) or not low <= value <= high:
+            return False  # (nan is neither)
+        return kind is float or value == int(value)
+    return isinstance(value, str)  # the rest is text
+
+
+def _checked(
+    table: str, values: dict[str, Any], defaults: Any, found: settings_file.Read, path: Path
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """The settings of one table that Talkies knows, and what is wrong with the others' values:
+    they are as Talkies comes, or on the safe side."""
+
+    good: dict[str, Any] = {}
+    troubles = []
+    for key, value in values.items():
+        if key not in type(defaults).__annotations__:
+            continue
+        default = getattr(defaults, key)
+        if _fits(key, value, default):
+            whole = key in NUMBERS and NUMBERS[key][1] is int
+            good[key] = int(value) if whole or type(default) is int else value
+            continue
+        good[key] = _SAFE.get(key, default)
+        line = settings_file.line_of(found.text, table, key)
+        troubles.append(settings_file.wrong_value(path, line, key, good[key]))
+    return good, troubles
+
+
 def load_config(path: Path | None = None) -> Config:
+    """The settings, whatever became of the file: what can't be read of it is as Talkies comes, or
+    on the safe side (``_safe_side``), and ``troubles`` says so."""
+
     path = path or config_dir() / "config.toml"
-    if not path.exists():
+    if not path.exists() and not path.is_symlink():
         return Config()
-    with path.open("rb") as handle:
-        raw = tomllib.load(handle)
+    try:
+        found = settings_file.read(path)
+        troubles = [] if found.whole else [settings_file.damaged(path, found)]
+    except OSError as exc:
+        found = settings_file.Read({}, "", (1,))
+        troubles = [settings_file.closed(path, exc)]
+    raw = dict(found.values)
+    for name in _TABLES:
+        if not isinstance(raw.get(name, {}), dict):
+            line = settings_file.line_of(found.text, name)
+            troubles.append(settings_file.not_a_table(path, line, name))
+            del raw[name]
+            if name == "behavior":  # it may have asked for any of them
+                raw[name] = dict(_SAFE)
     audio = _section(raw, "audio")
     transcription = _section(raw, "transcription")
     behavior = _section(raw, "behavior")
+    if not found.whole:
+        behavior = {**behavior, **_safe_side(found)}
     replacements = _section(raw, "replacements")
     snippets = _section(raw, "snippets")
     styles = {**_DEFAULT_STYLES, **{str(k): str(v) for k, v in _section(raw, "styles").items()}}
@@ -932,32 +1051,25 @@ def load_config(path: Path | None = None) -> Config:
         behavior = {"learn_from_edits": False, **behavior}
     if "other_sound" not in behavior and behavior.get("mute_while_dictating") is True:
         behavior = {**behavior, "other_sound": "mute"}
-    behavior_config = BehaviorConfig(
-        **{k: v for k, v in behavior.items() if k in BehaviorConfig.__annotations__}
+    audio, wrong = _checked("audio", audio, AudioConfig(), found, path)
+    troubles += wrong
+    transcription, wrong = _checked(
+        "transcription", _upgraded(transcription), TranscriptionConfig(), found, path
     )
+    troubles += wrong
+    behavior, wrong = _checked("behavior", behavior, BehaviorConfig(), found, path)
+    troubles += wrong
+    if background is not None and background not in BACKGROUNDS:
+        line = settings_file.line_of(found.text, "window", "background")
+        troubles.append(settings_file.wrong_value(path, line, "background", "rich"))
+    behavior_config = BehaviorConfig(**behavior)
     # A level (other than custom) is the six cleanup switches: it sets them, whatever the
     # file says for each.
-    for switch, on in LEVEL_SWITCHES.get(str(behavior_config.cleanup_level), {}).items():
+    for switch, on in LEVEL_SWITCHES.get(behavior_config.cleanup_level, {}).items():
         setattr(behavior_config, switch, on)
-    # A shadow provider this Talkies doesn't know (a typo, a newer one) is off, never a guess.
-    if behavior_config.shadow_provider not in SHADOW_PROVIDERS:
-        behavior_config.shadow_provider = ""
-    if behavior_config.other_sound not in OTHER_SOUND:
-        behavior_config.other_sound = "leave"
-    for key in ("shadow_model", "shadow_llama_server"):
-        if not isinstance(getattr(behavior_config, key), str):
-            setattr(behavior_config, key, "")
-    if not isinstance(behavior_config.default_mode, str):
-        behavior_config.default_mode = BehaviorConfig().default_mode
     return Config(
-        audio=AudioConfig(**{k: v for k, v in audio.items() if k in AudioConfig.__annotations__}),
-        transcription=TranscriptionConfig(
-            **{
-                k: v
-                for k, v in _upgraded(transcription).items()
-                if k in TranscriptionConfig.__annotations__
-            }
-        ),
+        audio=AudioConfig(**audio),
+        transcription=TranscriptionConfig(**transcription),
         behavior=behavior_config,
         replacements={str(k): str(v) for k, v in replacements.items()},
         dictionaries={
@@ -974,6 +1086,7 @@ def load_config(path: Path | None = None) -> Config:
         transform_keys={name: key for name, key in keys.items() if name in named},
         modes=modes,
         window=WindowConfig(background=background if background in BACKGROUNDS else "rich"),
+        troubles=troubles,
     )
 
 
@@ -1113,6 +1226,24 @@ def _one_at_a_time(save: Callable[..., None]) -> Callable[..., None]:
     return saved
 
 
+def _to_change(path: Path) -> str:
+    """The file's text, for a change to be written into. Of one that can't all be read, what can
+    be, on the safe side in writing too: the person's own is kept beside it first."""
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if not path.exists():
+        return DEFAULT_CONFIG
+    found = settings_file.read(path)
+    if found.whole:
+        return found.text
+    text = found.text or DEFAULT_CONFIG
+    for key, value in _safe_side(found).items():
+        text = _with_setting(text, "behavior", key, value)
+    tomllib.loads(text)
+    settings_file.keep(path)
+    return text
+
+
 def _atomic_write_toml(path: Path, content: str) -> None:
     """Validate TOML, then replace the file atomically, keeping its permissions."""
     tomllib.loads(content)
@@ -1163,8 +1294,7 @@ def save_named_transforms(
     """The transforms and their shortcuts, each its own table (an empty one: none at all)."""
 
     path = path or config_dir() / "config.toml"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    original = path.read_text(encoding="utf-8") if path.exists() else DEFAULT_CONFIG
+    original = _to_change(path)
     # Both in one write: a rename never lands without its shortcut.
     updated = _with_table(
         _with_table(original, "named_transforms", transforms), "transform_keys", keys
@@ -1178,8 +1308,7 @@ def save_modes(modes: dict[str, dict[str, Any]], path: Path | None = None) -> No
     hand as a table of its own ([modes."Client email"]) becomes a line like the others."""
 
     path = path or config_dir() / "config.toml"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    original = path.read_text(encoding="utf-8") if path.exists() else DEFAULT_CONFIG
+    original = _to_change(path)
     while own := re.search(_header(r"modes[ \t]*\.[^\n\]]+"), plain := _plain(original)):
         after = re.search(_ANY_SECTION, plain[own.end() :])
         end = own.end() + after.start() if after else len(original)
@@ -1193,8 +1322,7 @@ def save_modes(modes: dict[str, dict[str, Any]], path: Path | None = None) -> No
 def save_dictionaries(values: dict[str, dict[str, str]], path: Path | None = None) -> None:
     """Save named sets in one table, preserving all other settings."""
     path = path or config_dir() / "config.toml"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    original = path.read_text(encoding="utf-8") if path.exists() else DEFAULT_CONFIG
+    original = _to_change(path)
     while own := re.search(_header(r"dictionaries[ \t]*\.[^\n\]]+"), plain := _plain(original)):
         after = re.search(_ANY_SECTION, plain[own.end() :])
         end = own.end() + after.start() if after else len(original)
@@ -1233,8 +1361,7 @@ def _save_table(name: str, values: dict[str, str], path: Path | None = None) -> 
     """Rewrite one [name] table of string pairs, leaving the rest of the file as it was."""
 
     path = path or config_dir() / "config.toml"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    original = path.read_text(encoding="utf-8") if path.exists() else DEFAULT_CONFIG
+    original = _to_change(path)
     _atomic_write_toml(path, _with_table(original, name, values))
 
 
@@ -1286,8 +1413,12 @@ def save_setting(
 ) -> None:
     """Persist one string, boolean or number setting without rewriting unrelated TOML settings."""
     path = path or config_dir() / "config.toml"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    original = path.read_text(encoding="utf-8") if path.exists() else DEFAULT_CONFIG
+    _atomic_write_toml(path, _with_setting(_to_change(path), section_name, key, value))
+
+
+def _with_setting(original: str, section_name: str, key: str, value: object) -> str:
+    """The file's text with one setting replaced or added."""
+
     section = re.search(_header(re.escape(section_name)), original)
     setting = f"{key} = {json.dumps(value, ensure_ascii=False)}\n"
     if section:
@@ -1299,10 +1430,8 @@ def save_setting(
             body = body[: match.start()] + setting + body[match.end() :]
         else:
             body = body.rstrip() + "\n" + setting
-        updated = original[: section.end()] + body + original[end:]
-    else:
-        updated = original.rstrip() + f"\n\n[{section_name}]\n" + setting
-    _atomic_write_toml(path, updated)
+        return original[: section.end()] + body + original[end:]
+    return original.rstrip() + f"\n\n[{section_name}]\n" + setting
 
 
 def save_hold_key(binding: str, path: Path | None = None) -> None:

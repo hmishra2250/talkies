@@ -2549,7 +2549,12 @@ setting, and Settings then doesn't offer it. Rates other than 16 kHz turn off li
 transcription and the pill's live words, since the speech models hear 16 kHz.
 
 Changing `config.toml` by hand still works; run `talkies restart` afterwards so the service
-reads it again.
+reads it again. Talkies starts even if there is a mistake in it: it leaves out the lines it can't
+read and says which they are, in the window, in the menu and in `talkies status`. Until you have
+corrected them, **Never send anything** is on and nothing old is deleted. If you change a setting in
+the window before that, Talkies writes the file anew and keeps yours beside it as
+`config.damaged-` and the date. A value Talkies doesn't know counts as the default, and is named in
+the same places; one about privacy or about how long things are kept counts as the careful choice.
 
 Useful defaults:
 
@@ -2683,6 +2688,10 @@ uses the model at once, without a restart.
 | How big the window's text is (Linux) | `~/.local/state/talkies/text-size` |
 | How far setup got | `~/.local/state/talkies/setup.json` |
 | Logs (macOS) | `~/Library/Logs/talkies/` |
+
+If the history database is damaged, Talkies begins a new one with every recording it can still read,
+and says so. The old file stays beside it as `history.damaged-` and the date. Sound whose words were
+lost comes back in History, private, to be transcribed again.
 
 The same paths are used on macOS and Linux. Cancelled dictations are saved in history so they can
 be undone or corrected. Dictation audio is kept for 14 days by default, then pruned from history

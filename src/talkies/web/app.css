@@ -305,6 +305,7 @@ html[data-shell="native"] .sidebar, html[data-shell="native"] .toolbar { display
 }
 .banner[data-tone="error"] { background: color-mix(in srgb, var(--danger) 16%, transparent); }
 .banner .btn { margin-left: auto; }
+.banner .long { flex: 1 1 320px; min-width: 0; overflow-wrap: anywhere; font-weight: 400; }
 
 .scroller { flex: 1; overflow: auto; min-height: 0; }
 /* When content scrolls under the toolbar, it fades out under it rather than being cut. */

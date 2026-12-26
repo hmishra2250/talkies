@@ -250,6 +250,12 @@ login item dev.talkies.login (/usr/bin/open -g -a Talkies.app)
   window's own page and nothing else; `ledger.prune`, after `left_retention_days`), and the date
   the record counts from moves forward in the same transaction, so no sentence built on it covers
   a time whose lines are gone.
+- A damaged file never keeps the service from starting. `settings_file.py` reads what can be read of
+  `config.toml` and `load_config` puts the rest on the safe side (nothing sent, nothing deleted);
+  `history_rescue.py` sets a broken history aside, by SQLite's own codes for damage and no other
+  error, and copies what it can into a new one. Both are in the status as `troubles`. A start that
+  fails for another reason leaves it in `why-not.json` (`why_not.py`) for the menu and `talkies
+  status`.
 - One service at a time (`one_service.py`): `talkies daemon` takes a lock in the state folder before
   it opens anything, and holds it until its process has ended. A second one waits. If the first still
   answers requests after 10 s, it says that Talkies is already running and exits with 0, so that

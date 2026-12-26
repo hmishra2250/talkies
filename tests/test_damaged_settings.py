@@ -1,0 +1,218 @@
+"""A config.toml with a slip in it: Talkies starts with what can be read, on the safe side, says
+which line it is, and never loses the person's file."""
+
+import tomllib
+from pathlib import Path
+
+import pytest
+
+from talkies import config as settings
+from talkies import outbound, retention, settings_file
+from talkies.config import DEFAULT_CONFIG, load_config, save_replacements, save_setting
+
+GOOD = """[transcription]
+language = "de"
+
+[behavior]
+paste = false
+never_send = false
+dictation_audio_retention_days = 14
+hold_key = "Alt_R"
+
+[replacements]
+"acme" = "ACME"
+"""
+
+
+@pytest.fixture
+def path(tmp_path, monkeypatch) -> Path:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setattr(settings_file, "KEPT", {})
+    (tmp_path / "talkies").mkdir()
+    return tmp_path / "talkies" / "config.toml"
+
+
+@pytest.mark.parametrize(
+    ("was", "slip", "line"),
+    [
+        ("paste = false", "paste = False", 5),
+        ('language = "de"', "language = de", 2),
+        ('"acme" = "ACME"', '"acme" = "ACME', 11),
+        ("[replacements]", "[replacements", 10),
+        ('hold_key = "Alt_R"', "hold_key Alt_R", 8),
+    ],
+)
+def test_one_slip_is_named_and_the_rest_is_used(path, was, slip, line) -> None:
+    path.write_text(GOOD.replace(was, slip), encoding="utf-8")
+    config = load_config(path)
+    (trouble,) = config.troubles
+    assert trouble["line"] == line
+    assert f"line {line} of its settings file, config.toml" in trouble["text"]
+    assert str(path) in trouble["text"]
+    kept = [
+        config.transcription.language == "de",
+        config.behavior.paste is False,
+        config.behavior.hold_key == "Alt_R",
+        config.replacements == {"acme": "ACME"},
+    ]
+    assert sum(kept) >= 3  # all but the line with the slip
+    assert path.read_text(encoding="utf-8") == GOOD.replace(was, slip)  # as it was left
+
+
+def test_a_file_that_cant_all_be_read_sends_nothing_and_deletes_nothing(path) -> None:
+    path.write_text(GOOD.replace("paste = false", "paste = no"), encoding="utf-8")
+    behavior = load_config(path).behavior
+    assert behavior.never_send is True and outbound.never() is True
+    for key in (*retention.DAYS.values(), retention.WORDS):
+        assert getattr(behavior, key) == 0
+    assert behavior.mcp_allow_changes is False
+
+
+def test_what_the_file_asked_to_keep_private_stays_so_when_its_line_cant_be_read(path) -> None:
+    path.write_text(
+        "[behavior\nkeep_meeting_audio = no\nhide_words_in_menu true\nremember_voices = off\n"
+        "context_awareness = false\n",
+        encoding="utf-8",
+    )
+    behavior = load_config(path).behavior
+    assert behavior.keep_meeting_audio is False
+    assert behavior.hide_words_in_menu is True
+    assert behavior.remember_voices is False
+    assert behavior.context_awareness is False
+    assert behavior.keep_note_audio is True  # not a word about it
+
+
+def test_settings_below_a_broken_heading_are_never_anothers(path) -> None:
+    text = "[transcription]\nlanguage = 'fr'\n[beh avior]\nmodel = 'wrong'\n[snippets]\na = 'b'\n"
+    path.write_text(text, encoding="utf-8")
+    config = load_config(path)
+    assert config.transcription.model == "auto"
+    assert config.transcription.language == "fr" and config.snippets == {"a": "b"}
+    assert config.troubles[0]["line"] == 3
+
+
+def test_a_list_or_a_text_that_isnt_closed_is_named_where_it_begins(path) -> None:
+    path.write_text(
+        '[behavior]\npaste = false\n[modes]\n"Mail" = { apps = ["Mail", "Post"\n\n'
+        '[snippets]\n"bye" = """See you\nsoon\n',
+        encoding="utf-8",
+    )
+    config = load_config(path)
+    assert config.behavior.paste is False
+    assert config.troubles[0]["line"] == 4
+    assert "lines 4" in config.troubles[0]["text"]
+
+
+@pytest.mark.parametrize("encoding", ["latin-1", "utf-16", "utf-8-sig"])
+def test_another_encoding_is_read_and_said(path, encoding) -> None:
+    path.write_bytes(GOOD.replace("ACME", "Café").encode(encoding))
+    config = load_config(path)
+    assert config.replacements == {"acme": "Café"}
+    assert config.behavior.paste is False
+    assert "isn’t saved as UTF-8" in config.troubles[0]["text"]
+    assert config.behavior.never_send is True
+
+
+def test_noise_is_no_settings_file_and_talkies_starts(path) -> None:
+    path.write_bytes(bytes(range(256)) * 40)
+    config = load_config(path)
+    assert config.behavior.never_send is True and config.behavior.hold_hotkey is True
+    assert len(config.troubles) == 1
+
+
+def test_a_file_talkies_may_not_read_isnt_taken_for_a_damaged_one(path, monkeypatch) -> None:
+    path.write_text(GOOD, encoding="utf-8")
+
+    def refused(_path):
+        raise PermissionError(13, "Permission denied", str(path))
+
+    monkeypatch.setattr(settings_file, "read", refused)
+    config = load_config(path)
+    assert "isn’t allowed to read its settings file" in config.troubles[0]["text"]
+    assert "Errno" not in config.troubles[0]["text"]
+    assert config.behavior.never_send is True
+    with pytest.raises(OSError):
+        save_setting("behavior", "paste", True, path)
+    assert list(path.parent.iterdir()) == [path]
+    assert path.read_text(encoding="utf-8") == GOOD
+
+
+def test_a_link_to_nothing_keeps_to_the_safe_side(path) -> None:
+    path.symlink_to(path.parent / "dotfiles" / "config.toml")
+    config = load_config(path)
+    assert config.behavior.never_send is True and outbound.never() is True
+    assert "a link to a file that isn’t there" in config.troubles[0]["text"]
+
+
+def test_a_change_after_that_keeps_the_old_file_and_writes_one_that_can_be_read(path) -> None:
+    broken = GOOD.replace("paste = false", "paste = no")
+    path.write_text(broken, encoding="utf-8")
+    config = load_config(path)
+    save_replacements({"acme": "Acme"}, path)
+    (kept,) = path.parent.glob("config.damaged-*.toml")
+    assert kept.read_text(encoding="utf-8") == broken
+    after = load_config(path)
+    assert after.troubles == []
+    assert after.replacements == {"acme": "Acme"} and after.behavior.hold_key == "Alt_R"
+    assert "# Talkies couldn't read this line: paste = no" in path.read_text(encoding="utf-8")
+    # Still as Talkies has been since it started: it changes when the person changes it.
+    assert after.behavior.never_send is True
+    assert after.behavior.dictation_audio_retention_days == 0
+    (told,) = settings_file.as_told(config.troubles)
+    assert str(kept) in told["text"]
+    save_setting("behavior", "paste", False, path)
+    assert len(list(path.parent.glob("config.damaged-*.toml"))) == 1  # the once
+
+
+WRONG = [
+    ("paste_where", '"somewhere"', "follow"),
+    ("typing_wpm", '"fast"', 40),
+    ("other_sound", "3", "leave"),
+    ("dictation_audio_retention_days", '"14"', 0),
+    ("dictation_text_retention_days", "-1", 0),
+    ("never_send", '"no"', True),
+    ("keep_note_audio", '"false"', False),
+    ("mcp_allow_changes", '"true"', False),
+    ("shadow_provider", '"someone"', ""),
+    ("cleanup_level", "2", ""),
+    ("default_mode", "true", "Everyday"),
+    ("max_dictation_minutes", "true", 10),
+]
+
+
+@pytest.mark.parametrize(("key", "written", "used"), WRONG)
+def test_a_wrong_value_is_the_default_or_the_safe_one_and_said(path, key, written, used) -> None:
+    path.write_text(f"[behavior]\npaste = false\n{key} = {written}\n", encoding="utf-8")
+    config = load_config(path)
+    assert getattr(config.behavior, key) == used
+    assert config.behavior.paste is False
+    (trouble,) = config.troubles
+    assert trouble["line"] == 3 and key in trouble["text"]
+    assert '"' not in trouble["text"]  # what was typed there isn't repeated
+    assert outbound.never() is config.behavior.never_send
+
+
+def test_every_setting_with_a_value_of_another_kind_leaves_talkies_usable(path) -> None:
+    fresh = settings.Config()
+    for table in ("audio", "transcription", "behavior"):
+        for key in type(getattr(fresh, table)).__annotations__:
+            default = getattr(getattr(fresh, table), key)
+            path.write_text(f"[{table}]\n{key} = [1]\n", encoding="utf-8")
+            config = load_config(path)
+            assert type(getattr(getattr(config, table), key)) is type(default), key
+            assert [one["line"] for one in config.troubles] == [2], key
+
+
+def test_a_heading_that_is_a_value_is_said_and_behavior_is_safe(path) -> None:
+    path.write_text("behavior = 3\nsnippets = 'none'\n", encoding="utf-8")
+    config = load_config(path)
+    assert config.behavior.never_send is True and outbound.never() is True
+    assert config.behavior.dictation_audio_retention_days == 0
+    assert [one["line"] for one in config.troubles] == [1, 2]
+
+
+def test_the_file_talkies_writes_has_nothing_to_say(path) -> None:
+    path.write_text(DEFAULT_CONFIG, encoding="utf-8")
+    config = load_config(path)
+    assert config.troubles == [] and config == settings.Config(replacements=config.replacements)
+    assert tomllib.loads(DEFAULT_CONFIG)

@@ -28,6 +28,7 @@ from . import (
     shared_words,
     uninstall,
     update_flow,
+    why_not,
 )
 from .companion import ASSISTANTS, PRESETS
 from .config import (
@@ -353,6 +354,8 @@ def ask_running(request: dict[str, Any]) -> dict[str, Any]:
     response = send_request(request, autostart=False)
     if response.get("unreachable"):
         message = "Talkies isn't running. `talkies dashboard` opens it."
+        if why := why_not.read():
+            message = f"Talkies isn't running. It couldn't start: {why}"
         response = {**response, "error": message, "not_running": True}
     return response
 
@@ -1620,7 +1623,13 @@ def main(argv: list[str] | None = None) -> int:
             # A failure, so that they do: the user would be left without a Talkies.
             print("Another Talkies hasn’t shut down yet. Try again in a minute.", file=sys.stderr)
             return 1
-        Daemon().serve()
+        try:
+            daemon = Daemon()
+        except Exception as exc:
+            why_not.note(exc)  # for the menu and `talkies status`: nobody is there to ask
+            raise
+        why_not.clear()
+        daemon.serve()
         return 0
     if args.command == "install":
         if IS_MACOS and (bundle := running_bundle()):
@@ -1821,6 +1830,8 @@ def main(argv: list[str] | None = None) -> int:
         if response.get("not_running"):
             print(response["error"])  # on stdout: it is the answer
             return 1
+        for one in response.get("troubles") or []:
+            print(f"{one['text']}\n", file=sys.stderr)  # what reads the state reads that alone
         return print_response(response)
     if ending:
         response = ask_running({"command": args.command})

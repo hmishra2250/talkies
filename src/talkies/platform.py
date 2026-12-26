@@ -3,7 +3,9 @@ from __future__ import annotations
 import contextlib
 import errno
 import os
+import sqlite3
 import sys
+from pathlib import Path
 
 IS_MACOS = sys.platform == "darwin"
 
@@ -16,6 +18,38 @@ def disk_full(exc: BaseException | None) -> bool:
         return True
     said = str(exc).casefold()
     return "disk is full" in said or "no space left" in said
+
+
+def in_words(exc: BaseException) -> str:
+    """An error in a sentence. The system's own say "[Errno 13] Permission denied: '/...'", and
+    SQLite's "unable to open database file"; the others are sentences already."""
+
+    if disk_full(exc):
+        return "The disk is full. Make room on it, then try again."
+    if isinstance(exc, sqlite3.OperationalError):
+        code = (getattr(exc, "sqlite_errorcode", None) or 0) & 0xFF
+        if code in {sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED}:
+            return "Another program is using Talkies’ history. Close it, then try again."
+        if code in {sqlite3.SQLITE_CANTOPEN, sqlite3.SQLITE_READONLY, sqlite3.SQLITE_PERM}:
+            return "Talkies isn’t allowed to change its history. Look at who may write to it."
+    if not isinstance(exc, OSError) or exc.errno is None or not str(exc).startswith("[Errno"):
+        return str(exc)
+    where = tilde(Path(exc.filename).parent) if isinstance(exc.filename, str | os.PathLike) else ""
+    if exc.errno in {errno.EACCES, errno.EPERM}:
+        there = f"the files in {where}" if where else "a file it needs"
+        return f"Talkies isn’t allowed to use {there}. Look at who may read and write there."
+    if exc.errno == errno.EROFS:
+        return f"{where or 'The disk'} can only be read, not written to."
+    if exc.errno == errno.ENOENT and where:
+        return f"Something Talkies needs isn’t in {where} any more."
+    return f"The computer said: {exc.strerror}."
+
+
+def tilde(path: str | Path) -> str:
+    """A path as people write it: "~/.config/talkies"."""
+
+    name, home = str(path), str(Path.home())
+    return "~" + name[len(home) :] if name.startswith(home + os.sep) else name
 
 
 def settings_page() -> str:

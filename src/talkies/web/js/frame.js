@@ -371,6 +371,12 @@ function renderBanner() {
     html = behind
       ? `<span>${esc(app)} call in progress, not recorded: end the paused ${behind === "note" ? "voice note" : "dictation"} first.</span>`
       : `<span>${esc(app)} call in progress, not recorded.</span><button type="button" class="btn pri" data-action="mtg-start">Record</button>`;
+  } else if (service.troubles?.length) {
+    // A settings file or a history that couldn't be read as Talkies started.
+    // One at a time: OK shows the next.
+    const [trouble] = service.troubles;
+    tone = "error";
+    html = `<span class="long">${esc(trouble.text)}</span><button type="button" class="btn" data-action="trouble-seen" data-short="${esc(trouble.short)}">OK</button>`;
   } else if (service.update?.waiting) {
     html = `<span>An update to Talkies is installed. ${UPDATE_WAITS}.</span>`;
   }

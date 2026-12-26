@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from . import macos_window, menu_rows
+from . import macos_window, menu_rows, why_not
 from .companion import PRESETS
 from .config import runtime_dir, state_dir
 from .exports import file_bytes
@@ -202,6 +202,7 @@ class MenuState:
     paused: bool = False  # recording, but capturing nothing until it is resumed
     pausable: bool = False  # it can be paused, or gone on with
     recording_id: str = ""  # which recording, for the requests that end or pause it
+    why: str = ""  # the service didn't start: the reason, in a sentence (why_not.py)
 
     @property
     def icon(self) -> str:
@@ -268,7 +269,11 @@ def menu_state(
         kind = "loading" if loading else "transcribing"
         return _state(kind, key=key, busy=True, available=True)
     if not status.get("ok"):
-        return _state("starting" if starting else "stopped", key=key)
+        return _state(
+            "starting" if starting else "stopped",
+            key=key,
+            why="" if starting else str(status.get("why") or ""),
+        )
     if recording:
         mode = status.get("mode") or "dictation"
         kind = "hands_free" if status.get("hands_free") else "recording"
@@ -798,6 +803,8 @@ class AppCore:
         )
         # Only a daemon that refused the connection is gone; a slow one is busy, not dead.
         reachable = not response.get("unreachable")
+        if not reachable:
+            response = {**response, "why": why_not.read()}
         try:
             self.supervisor.tick(daemon_reachable=reachable)
         except Exception:
@@ -1047,6 +1054,12 @@ def next_item(event: dict[str, Any], state: MenuState) -> MenuItem:
     return MenuItem(title, submenu=(join,))
 
 
+def in_menu(text: str, most: int = 80) -> str:
+    """A sentence as a row of the menu, which has one line."""
+
+    return text if len(text) <= most else text[: most - 1].rstrip() + "…"
+
+
 def menu_items(
     state: MenuState,
     status: dict[str, Any],
@@ -1093,6 +1106,12 @@ def menu_items(
         add(hold_hint(status.get("hold_key")))
     if last_error:
         add(f"Last Error: {last_error[:80]}")
+    if state.why:
+        items.append(MenuItem(in_menu(state.why), enabled=False, tooltip=state.why))
+    for one in (status.get("troubles") or [])[:2] if state.available else ():
+        # A settings file or a history that couldn't be read: the window says it in full.
+        text = str(one.get("text") or "")
+        add(f"{one.get('short')}…", "openWindow:", tooltip=text)
     downloading = (status.get("model_download") or {}).get("state") in {"downloading", "loading"}
     if state.available and (
         status.get("model_ready") is False or status.get("model_upgrade") or downloading

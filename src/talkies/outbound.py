@@ -118,11 +118,14 @@ def never() -> bool:
         with path.open("rb") as handle:
             behavior = tomllib.load(handle).get("behavior")
     except FileNotFoundError:
-        return False
+        return path.is_symlink()  # a link to a file that isn't there says nothing either way
     except (OSError, ValueError) as exc:
         LOG.warning("Couldn't read whether “Never send anything” is on, so nothing leaves: %s", exc)
         return True
-    on = bool(behavior.get("never_send", False)) if isinstance(behavior, dict) else False
+    # As load_config has it: anything but a plain false, or a file without it, is on.
+    on = behavior is not None and (
+        not isinstance(behavior, dict) or behavior.get("never_send", False) is not False
+    )
     _switch_seen = (seen, on)
     return on
 
