@@ -55,9 +55,11 @@ async function reach(path, options, within = 0) {
   const late = within ? new AbortController() : null;
   const timer = late && window.setTimeout(() => late.abort(), within);
   try {
-    return await fetch(path, options);
+    return await fetch(path, late ? { ...options, signal: late.signal } : options);
   } catch {
     throw new Error("Talkies isn’t answering");
+  } finally {
+    window.clearTimeout(timer);
   }
 }
 
