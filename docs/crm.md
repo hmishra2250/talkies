@@ -6,16 +6,16 @@ Talkies can attach exact CRM record IDs to a saved meeting. It does not search y
 talkies crm 123 --deal DEAL-42 --contact CONTACT-9 --company COMPANY-2
 ```
 
-The number is the Talkies meeting ID shown in history. Each call replaces all three associations, so include every ID you want to keep. `talkies crm 123 --clear` removes the associations. These operations require Talkies to be running and do not send anything.
+The number is the Talkies meeting ID shown in history. Each call replaces all three associations, so include every ID you want to keep. `talkies crm 123` alone shows what is attached, and `talkies crm 123 --clear` removes it, from a private meeting too. These operations require Talkies to be running and do not send anything.
 
-Inspect the exact payload for your existing webhook destination before sending:
+Inspect the exact payload for your existing webhook destination before sending, by the name you gave it in Settings:
 
 ```sh
-talkies crm 123 --preview DESTINATION-ID
-talkies crm 123 --preview DESTINATION-ID --transcript
+talkies crm 123 --preview "My CRM"
+talkies crm 123 --preview "My CRM" --transcript
 ```
 
-Destination IDs are present in the existing destination settings API. The preview contains the masked destination address, selected meeting content and the fingerprint checked by the existing Send button. Preview does not send. The default selects notes; `--transcript` adds the transcript. Private meetings remain blocked. Actual delivery uses the existing Share → Send flow and its privacy settings, outbound record and stale-preview protection.
+With a name it doesn't know, the command lists those there are. The preview contains the masked destination address, selected meeting content and the fingerprint checked when you press Send. Preview does not send. It shows what **Share › Send to** sends when you change nothing in Share: the write-up as others read it, without your own notes. `--transcript` adds the transcript, as choosing Transcript in Share does. A destination that sends by itself after each write-up gets the write-up as you see it instead, with your own notes from the meeting as `my_notes`. Private meetings remain blocked. Actual delivery uses the existing Share › Send to flow and its privacy settings, outbound record and stale-preview protection.
 
 Only associated meetings add these fields to generic webhook JSON:
 

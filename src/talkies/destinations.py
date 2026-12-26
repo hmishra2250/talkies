@@ -46,6 +46,7 @@ from urllib.parse import urlsplit
 
 from . import outbound
 from .config import config_dir, locked_file, write_private_file
+from .platform import settings_page
 
 LOG = logging.getLogger(__name__)
 
@@ -202,6 +203,19 @@ def get(destination_id: str, path: Path | None = None) -> Destination:
         if destination.id == destination_id:
             return destination
     raise DestinationError("That destination no longer exists")
+
+
+def named(name: str, path: Path | None = None) -> Destination:
+    """The one the user calls ``name``, as Settings lists it, or that has it as its id."""
+
+    here = load(path)
+    for destination in here:
+        if name == destination.id or name.strip().casefold() == destination.name.casefold():
+            return destination
+    if not here:
+        raise DestinationError(f"Add a destination in {settings_page()}, Connections first")
+    there = ", ".join(destination.name for destination in here)
+    raise DestinationError(f"There is no destination called {name}. There are: {there}")
 
 
 def _write(path: Path, destinations: list[Destination]) -> None:

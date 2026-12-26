@@ -1115,14 +1115,16 @@ def build_parser() -> argparse.ArgumentParser:
         help="UTF-8 conversation or reference file; - reads piped input",
     )
     subparsers.add_parser("meeting", help="toggle a microphone + speaker meeting recording")
-    crm = subparsers.add_parser("crm", help="attach explicit CRM IDs or preview a meeting webhook")
+    crm = subparsers.add_parser(
+        "crm", help="see or attach a meeting's CRM IDs, or preview its webhook"
+    )
     crm.add_argument("transcript_id", type=int, help="saved meeting ID")
     crm.add_argument("--deal", default=None, help="exact deal ID")
     crm.add_argument("--contact", default=None, help="exact contact ID")
     crm.add_argument("--company", default=None, help="exact company ID")
     crm.add_argument("--clear", action="store_true", help="remove all CRM links")
     crm.add_argument(
-        "--preview", metavar="DESTINATION", help="preview an existing webhook destination"
+        "--preview", metavar="DESTINATION", help="what Share would send to this webhook, by name"
     )
     crm.add_argument("--transcript", action="store_true", help="include transcript in the preview")
     from . import visual

@@ -36,20 +36,23 @@ def run(args: Any, *, ask: Callable[[dict], dict]) -> int:
         if args.preview:
             if links or args.clear:
                 raise ValueError("Save CRM links first, then preview them separately")
+            # As Share, Send to asks for it, with nothing in Share left out or said another way.
+            shared = ["notes", "transcript"] if args.transcript else ["notes"]
             request = {
                 "command": "send_preview",
                 "transcript_id": args.transcript_id,
-                "destination": args.preview,
-                "parts": ["notes", "transcript"] if args.transcript else ["notes"],
+                "destination_name": args.preview,
+                "parts": ["notes"],
+                "paper": {"parts": shared},
             }
         else:
             if args.clear and links:
                 raise ValueError("Choose CRM IDs or --clear")
-            if not links and not args.clear:
-                raise ValueError("Choose --deal, --contact, --company, --clear or --preview")
             if args.transcript:
                 raise ValueError("--transcript requires --preview")
-            request = {"command": "crm_link", "transcript_id": args.transcript_id, "crm": links}
+            request = {"command": "crm_link", "transcript_id": args.transcript_id}
+            if links or args.clear:  # with neither, it says what is attached
+                request["crm"] = links
         response = ask(request)
         if not response.get("ok"):
             raise ValueError(response.get("error") or "CRM operation failed")

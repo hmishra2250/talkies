@@ -7588,15 +7588,24 @@ class TalkiesService:
     # Send to other tools ------------------------------------------------------------------------
 
     def crm_link(self, transcript_id: int, links: Any, request: dict[str, Any]) -> dict[str, Any]:
-        row = self._sendable(transcript_id)
+        """Attach these IDs in place of those attached, or with None say which are. None of it
+        sends anything, so a private meeting's can be looked at and taken off."""
+
+        row = self.store.get(transcript_id)
+        if row is None:
+            raise ValueError("That recording no longer exists")
         if row.get("mode") != "meeting":
             raise ValueError("CRM links belong to a meeting")
         if refused := self._assistant_refusal(request, row):
             raise ValueError(refused)
+        if links is None:
+            kept = json.loads(str(row.get("metadata_json") or "{}"))
+            attached = crm.clean_ids(kept.get("crm") or {})
+            return {"ok": True, "crm": attached, "sync_key": kept.get("crm_sync_key")}
         links = crm.clean_ids(links)
 
         def change(metadata: dict[str, Any]) -> dict[str, Any]:
-            if metadata.get("private"):
+            if links and metadata.get("private"):
                 raise ValueError(PRIVATE_SEND_REFUSAL)
             return {
                 "crm": links or None,
@@ -9532,9 +9541,13 @@ class TalkiesService:
         if command in {"send_preview", "send_to"}:
             transcript_id = int(request.get("transcript_id") or 0)
             destination_id = str(request.get("destination") or "")
+            if name := request.get("destination_name"):  # from the terminal
+                destination_id = destinations.named(str(name)).id
             parts = request.get("parts")
             parts = [str(part) for part in parts] if isinstance(parts, list) else []
             paper = share.paper_asked(request.get("paper"))
+            if paper and name:
+                paper["name"] = share.name_for(self, self._sendable(transcript_id))
             if command == "send_preview":
                 return self.send_preview(transcript_id, destination_id, parts, paper=paper)
             fingerprint = str(request.get("fingerprint") or "")
