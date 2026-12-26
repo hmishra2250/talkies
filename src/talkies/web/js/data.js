@@ -2,9 +2,12 @@
 
 /* ---------- data ---------- */
 
+// Longer than a very busy computer needs to say that all is well.
+const HEALTH_MS = 8000;
+
 async function loadHealth() {
   try {
-    const response = await getJson("/api/health");
+    const response = await getJson("/api/health", { within: HEALTH_MS });
     // "busy" is also true for the moment the service answers another request of this page: it is
     // a recording being written after one was made, or when it still is at the next look.
     const before = S.service;
