@@ -886,7 +886,8 @@ def _download_nemotron() -> None:
 # A packaged install (the .deb) sets itself up for each user the first time it runs: the
 # speech models, the background service and the keyboard shortcuts. Not before these: the
 # service itself and the top-bar icon (a service too), the setup and downloads, an assistant's
-# MCP pipe (stdout is its protocol), a coding agent's hook, checks, and the macOS app.
+# MCP pipe (stdout is its protocol), a coding agent's hook, checks, files turned into text (which
+# scripts/hears.py has a package do that nobody has set up), and the macOS app.
 NO_SETUP = {
     "agent-waiting",
     "reply",
@@ -898,6 +899,7 @@ NO_SETUP = {
     "doctor",
     "app",
     "build-app",
+    "transcribe",
     "tray",
     "update",
     "uninstall",
@@ -1023,13 +1025,23 @@ def _first_run(command: str | None) -> int | None:
         return 0 if command is None else None  # a bare `talkies` would start dictating
     # From the app grid (no terminal): the service and shortcuts now, then on to the window,
     # whose Home downloads the speech model with its progress. A terminal only when that fails,
-    # to show why.
-    if setup(models=False) == 0:
+    # to show why. What setup says is never part of what the command prints.
+    with contextlib.redirect_stdout(sys.stderr):
+        status = setup(models=False)
+    if status == 0:
         return 0 if command is None else None
+    # The window opens at the end of a setup that goes on. Any other command was left undone.
+    status = 0 if command in {None, "dashboard"} else 1
+    if status:
+        print(
+            f"talkies: Talkies isn’t set up yet, so `talkies {command}` wasn’t run. "
+            "Run it again after `talkies setup`.",
+            file=sys.stderr,
+        )
     talkies = talkies_command()
     terminal = _terminal([*talkies, "setup", "--open"])
     if terminal and _launch(terminal):
-        return 0
+        return status
     from .daemon import notify
 
     notify(
@@ -1045,7 +1057,7 @@ def _first_run(command: str | None) -> int | None:
             stderr=log,
             start_new_session=True,
         )
-    return 0
+    return status
 
 
 def setup(*, open_window: bool = False, hotkey: str = HOTKEY, models: bool = True) -> int:

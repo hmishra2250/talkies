@@ -111,12 +111,30 @@ def test_first_run_from_the_app_grid_opens_a_terminal_when_setup_fails(monkeypat
     ]
 
 
+def test_a_command_that_setup_kept_from_running_is_never_said_to_have_worked(
+    monkeypatch, capsys
+) -> None:
+    cli, calls = _first_run_fakes(monkeypatch, "first")
+    failed = lambda **kw: print("Setting up Talkies for you.") or 1  # noqa: E731
+    monkeypatch.setattr(cli, "setup", failed)
+    monkeypatch.setattr(cli.sys.stdin, "isatty", lambda: False, raising=False)
+    monkeypatch.setattr(cli.shutil, "which", lambda name: f"/usr/bin/{name}")
+    assert cli._first_run("history") == 1
+    said = capsys.readouterr()
+    # What reads the command's answer gets no setup in it.
+    assert said.out == ""
+    assert "Setting up Talkies" in said.err and "`talkies history` wasn’t run" in said.err
+    # A shortcut's dictation and the window: setup goes on where it can be seen, then opens it.
+    assert cli._first_run(None) == cli._first_run("dashboard") == 0
+
+
 def test_first_run_skips_the_service_setup_and_mcp(monkeypatch) -> None:
     cli, calls = _first_run_fakes(monkeypatch, "first")
     for command in ("daemon", "setup", "install", "mcp", "download-model", "doctor", "tray"):
         assert cli._first_run(command) is None
     for command in ("update", "uninstall"):
         assert cli._first_run(command) is None  # neither starts what the user is leaving
+    assert cli._first_run("transcribe") is None  # files in, text out: it needs no service
     assert calls == []
 
 

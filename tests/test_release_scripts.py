@@ -257,6 +257,52 @@ esac
     ]
 
 
+PACKAGED = """\
+import subprocess
+import sys
+from pathlib import Path
+
+from talkies import cli, install, package
+
+for module in (cli, install):
+    module.IS_MACOS = False
+package.info = lambda: {"version": "0.1.0+9.gabc", "command": "/usr/bin/talkies"}
+
+
+def refused(*_args, **_options):  # as in a container, where nobody is logged in
+    raise subprocess.CalledProcessError(1, ["systemctl", "--user", "daemon-reload"])
+
+
+cli.install = refused
+cli._terminal = lambda _command: ["true"]
+cli._fetch_model = lambda model: print("Ready:", model) or 0
+lines = Path(SPEECH, "said.txt").read_text("utf-8").splitlines()
+said = dict(line.split(" ", 1) for line in lines)
+cli._transcribe_files = lambda args: print(*(said[path.stem] for path in args.files)) or 0
+sys.exit(cli.main(sys.argv[1:]))
+"""
+
+
+def test_a_package_nobody_has_set_up_yet_hears_too(tmp_path) -> None:
+    """As check-deb.sh runs it: the talkies command itself, by a user it has never seen."""
+
+    speech = ROOT / "tests/data/speech"
+    program, talkies = tmp_path / "packaged.py", tmp_path / "talkies"
+    program.write_text(PACKAGED.replace("SPEECH", repr(str(speech))))
+    talkies.write_text(f'#!/bin/bash\nexec "{sys.executable}" "{program}" "$@"\n')
+    talkies.chmod(0o755)
+    kept = {key: value for key, value in os.environ.items() if not key.startswith("XDG_")}
+    done = subprocess.run(
+        [sys.executable, "-I", ROOT / "scripts/hears.py", speech, "a-model", talkies],
+        env={**kept, "HOME": str(tmp_path), "PYTHONPATH": str(ROOT / "src")},
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+    )
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "0 words wrong in total" in done.stdout and "Setting up" not in done.stdout
+
+
 def test_a_release_without_checksums_is_not_drafted(github, files) -> None:
     (files / "SHA256SUMS.txt").unlink()
     assert github(None, "v0.1.0", files) == (1, "")
