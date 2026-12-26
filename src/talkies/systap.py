@@ -291,6 +291,18 @@ def start(path: Path, *, app: str = "") -> subprocess.Popen[bytes]:
     app = app_bundle(app)
     if app:
         try:
+            # --preflight is understood by older helpers and never captures audio.
+            # Unknown flags alone would make those helpers start a global tap.
+            capability = subprocess.run(
+                [str(path), "--preflight", "--app-scope-version"],
+                capture_output=True,
+                timeout=5,
+                check=False,
+            )
+            if capability.returncode != 0 or capability.stdout.strip() != b"app-scope-v1":
+                raise RuntimeError(
+                    "Update the system audio helper to record one app; nothing was captured"
+                )
             ready = subprocess.run(
                 [str(path), "--check-app", app], capture_output=True, timeout=5, check=False
             )

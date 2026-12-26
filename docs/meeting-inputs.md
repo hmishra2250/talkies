@@ -11,6 +11,8 @@ system_audio_app = "us.zoom.xos"
 
 Open the app's call before starting the recording. Talkies uses Core Audio's exact process identity. An unavailable app or system-audio helper prevents the meeting from starting. It does not fall back to recording all applications or a loopback device. Recovery uses the same selected app. Changes to this option apply to a new meeting. Pausing and resuming keeps the current meeting’s original choice.
 
+An older bundled system-audio helper must be updated before app-only recording can start. Talkies checks its capability through a command that exits without capturing audio, including on older helpers.
+
 A browser is one application. This setting cannot isolate a single tab, and some apps play audio through separate helper identities. Confirm that the call is audible in the live transcript before relying on a recording. If it is not, stop recording and check the app's bundle identity. The feature has automated scope and failure tests and has been typechecked for macOS 14.2. Live call capture on hardware remains to be verified.
 
 ## Change microphones without ending the meeting

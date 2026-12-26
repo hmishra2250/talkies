@@ -113,7 +113,13 @@ func permission() -> String {
     }
 }
 if CommandLine.arguments.contains("--preflight") {
-    print(permission())
+    // Older helpers already exit for --preflight. Negotiate without risking their
+    // unknown-argument behavior, which would otherwise start a global capture.
+    if CommandLine.arguments.contains("--app-scope-version") {
+        print("app-scope-v1")
+    } else {
+        print(permission())
+    }
     exit(0)
 }
 

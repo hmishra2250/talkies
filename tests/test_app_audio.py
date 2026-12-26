@@ -40,9 +40,12 @@ def test_unavailable_scoped_capture_never_uses_loopback(monkeypatch):
 
 
 def test_unavailable_app_never_starts_the_recording(monkeypatch):
-    monkeypatch.setattr(
-        systap.subprocess, "run", lambda *a, **kw: subprocess.CompletedProcess(a, 2, b"", b"")
-    )
+    def unavailable(command, **kwargs):
+        if "--preflight" in command:
+            return subprocess.CompletedProcess(command, 0, b"app-scope-v1\n", b"")
+        return subprocess.CompletedProcess(command, 2, b"", b"")
+
+    monkeypatch.setattr(systap.subprocess, "run", unavailable)
     monkeypatch.setattr(systap.subprocess, "Popen", lambda *a, **kw: pytest.fail("started"))
     with pytest.raises(RuntimeError, match="Open its call first"):
         systap.start(Path("helper"), app="us.zoom.xos")
@@ -63,7 +66,8 @@ def test_scoped_preflight_and_stream_receive_the_same_identity(monkeypatch):
 
     def ready(command, **kwargs):
         commands.append(command)
-        return subprocess.CompletedProcess(command, 0, b"ready\n", b"")
+        response = b"app-scope-v1\n" if "--preflight" in command else b"ready\n"
+        return subprocess.CompletedProcess(command, 0, response, b"")
 
     def started(command, **kwargs):
         commands.append(command)
@@ -73,9 +77,28 @@ def test_scoped_preflight_and_stream_receive_the_same_identity(monkeypatch):
     monkeypatch.setattr(systap.subprocess, "Popen", started)
     systap.start(Path("helper"), app="us.zoom.xos")
     assert commands == [
+        ["helper", "--preflight", "--app-scope-version"],
         ["helper", "--check-app", "us.zoom.xos"],
         ["helper", "--app", "us.zoom.xos"],
     ]
+
+
+def test_older_helper_never_receives_a_capturing_command(tmp_path):
+    # Reproduce the old helper's real argument contract without capturing audio.
+    # It exits for --preflight but treats every other unknown flag as global capture.
+    captured = tmp_path / "global-capture-started"
+    helper = tmp_path / "old-helper"
+    helper.write_text(
+        f"#!{sys.executable}\n"
+        "import sys\nfrom pathlib import Path\n"
+        "if '--preflight' in sys.argv:\n"
+        "    print('authorized')\n    sys.exit(0)\n"
+        f"Path({str(captured)!r}).touch()\n"
+    )
+    helper.chmod(0o700)
+    with pytest.raises(RuntimeError, match="Update the system audio helper"):
+        systap.start(helper, app="us.zoom.xos")
+    assert not captured.exists()
 
 
 def test_scoped_helper_uses_the_same_explicit_identity_after_a_config_change(tmp_path, monkeypatch):
@@ -123,6 +146,31 @@ def test_resume_uses_the_new_microphone_and_preserves_the_recorded_rate():
     assert pauses._capture_again(service, active, lambda *a, **kw: None) == "new"
     assert recorder.opened.microphone == "new" and recorder.opened.sample_rate == 16000
     assert recorder.config.microphone == "old"
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="requires Apple's Swift and Core Audio")
+def test_native_scope_capability_exits_before_capture(tmp_path):
+    if not shutil.which("swiftc") or not systap._developer_tools():
+        pytest.skip("no Swift compiler")
+    source = systap._source().decode()
+    preflight = 'if CommandLine.arguments.contains("--preflight") {'
+    block = preflight + source.split(preflight, 1)[1].split("func address(", 1)[0]
+    harness = tmp_path / "preflight.swift"
+    harness.write_text(
+        'import Foundation\nfunc permission() -> String { "authorized" }\n'
+        + block
+        + '\nfatalError("reached capture")\n'
+    )
+    binary = tmp_path / "preflight"
+    subprocess.run(["swiftc", str(harness), "-o", str(binary)], check=True, timeout=60)
+    for arguments, response in [
+        (["--preflight", "--app-scope-version"], b"app-scope-v1\n"),
+        (["--preflight"], b"authorized\n"),
+    ]:
+        result = subprocess.run(
+            [str(binary), *arguments], capture_output=True, check=True, timeout=10
+        )
+        assert result.stdout == response
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="requires Apple's Swift and Core Audio")
