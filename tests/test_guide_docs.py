@@ -146,7 +146,9 @@ def test_settings_are_where_the_page_says(page: str) -> None:
     assert len(paths) > 5
     for path in paths:
         # A name can go on into its sentence: "Settings › Speech › Microphone lists the …".
-        named = re.sub(r" (?:lists|compares|sets|shows|says|changes|has|with|in|or) .*", "", path)
+        named = re.sub(
+            r" (?:lists|compares|sets|shows|says|changes|has|with|in|or|too)\b.*", "", path
+        )
         pane, *rows = [part.strip(' "“') for part in re.split("[→›]", named)[1:]]
         assert pane in names, path
         for row in rows:
