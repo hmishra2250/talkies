@@ -1953,6 +1953,10 @@ class TranscriptStore:
             )
         return self.get(transcript_id) if result.rowcount else None
 
+    # The sound a meeting keeps only until its voices are told apart.
+    _VOICES_AUDIO = """CASE WHEN mode = 'meeting' AND instr(metadata_json, '"voices_audio"') > 0
+        AND json_valid(metadata_json) THEN json_extract(metadata_json, '$.voices_audio') END"""
+
     def find_moved(self, data: Path) -> int:
         """Point the history at its recordings and notes after it was copied together with them to
         another home folder: each row has their full paths. A file that isn't where its row says,
@@ -1963,37 +1967,47 @@ class TranscriptStore:
         with self._connect() as connection:
             connection.row_factory = sqlite3.Row
             rows = connection.execute(
-                """SELECT id, audio_path, note_path FROM transcripts
-                   WHERE substr(audio_path, 1, :long) != :inside
-                      OR substr(note_path, 1, :long) != :inside""",
+                f"""SELECT id, audio_path, note_path, {self._VOICES_AUDIO} AS voices
+                    FROM transcripts
+                    WHERE substr(audio_path, 1, :long) != :inside
+                       OR substr(note_path, 1, :long) != :inside
+                       OR substr(voices, 1, :long) != :inside""",
                 {"inside": inside, "long": len(inside)},
             ).fetchall()
             here = _Moved(data)
             moved = {
                 old: new
                 for row in rows
-                for old in (row["audio_path"], row["note_path"])
-                if old and (new := here.to(old)) is not None
+                for old in (row["audio_path"], row["note_path"], row["voices"])
+                if isinstance(old, str) and old and (new := here.to(old)) is not None
             }
             if not moved:
                 return 0
             connection.execute("BEGIN IMMEDIATE")
             taken = {
                 path
-                for row in connection.execute("SELECT audio_path, note_path FROM transcripts")
+                for row in connection.execute(
+                    f"SELECT audio_path, note_path, {self._VOICES_AUDIO} FROM transcripts"
+                )
                 for path in row
             }
             moved = {old: new for old, new in moved.items() if new not in taken}
             changed = 0
             for row in rows:
-                audio, note = row["audio_path"], row["note_path"]
-                if audio not in moved and note not in moved:
-                    continue
-                connection.execute(
-                    "UPDATE transcripts SET audio_path = ?, note_path = ? WHERE id = ?",
-                    (moved.get(audio, audio), moved.get(note, note), row["id"]),
-                )
-                changed += 1
+                found = False
+                for column, new_value in (
+                    ("audio_path", "?"),
+                    ("note_path", "?"),
+                    ("voices", "json_set(metadata_json, '$.voices_audio', ?)"),
+                ):
+                    if row[column] in moved:
+                        name = "metadata_json" if column == "voices" else column
+                        connection.execute(
+                            f"UPDATE transcripts SET {name} = {new_value} WHERE id = ?",
+                            (moved[row[column]], row["id"]),
+                        )
+                        found = True
+                changed += found
             connection.commit()
         for row in rows:
             audio, note = row["audio_path"], row["note_path"]

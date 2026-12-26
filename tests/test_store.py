@@ -272,6 +272,22 @@ def test_a_history_moved_to_another_home_finds_its_files(tmp_path: Path) -> None
     assert store.find_moved(data) == 0
 
 
+def test_a_moved_meeting_whose_voices_were_being_told_apart_isnt_there_twice(tmp_path) -> None:
+    store, old, data = _moved(tmp_path)
+    name = "2026-12-20_10-00-00-000000-meeting.wav"
+    (data / "recordings").mkdir(parents=True, exist_ok=True)
+    (data / "recordings" / name).write_bytes(b"RIFF" + b"0" * 100)
+    about = {"title": "Standup", "voices_audio": str(old / "recordings" / name)}
+    kept = store.save(
+        mode="meeting", text="Hello.", audio_path=None, note_path=None, metadata=about
+    )
+    assert store.find_moved(data) == 1
+    metadata = json.loads(store.get(kept)["metadata_json"])
+    assert metadata == {**about, "voices_audio": str(data / "recordings" / name)}
+    assert store.recover_orphaned_audio(data / "recordings") == []
+    assert store.find_moved(data) == 0
+
+
 @pytest.mark.parametrize("seen_before", [True, False])
 def test_a_byte_that_isnt_text_is_shown_as_such_and_left_as_it_is(tmp_path, seen_before) -> None:
     database = tmp_path / "history.sqlite3"
