@@ -31,6 +31,17 @@ from .platform import IS_MACOS
 ERRORS = 10  # the last ones, each kind once
 READ_BYTES = 2_000_000  # of the end of each log
 JOURNAL = ("journalctl", "--user", "-u", "talkies.service", "-o", "cat", "--no-pager", "-n")
+OWN_MODEL = "one of your own"
+# The words in the names of writing models anybody may have ("qwen3-vl:30b-a3b-instruct-q4_K_M"),
+# less their numbers. One with any other word may be named after a client.
+_MODEL_NAMES = (
+    "llama gemma qwen mistral ministral mixtral magistral nemo phi gpt oss deepseek r granite "
+    "smollm olmo falcon command aya cohere yi glm gguf mlx community lmstudio google meta "
+    "microsoft mistralai openai ibm small medium large mini nano micro tiny moe vl it instruct "
+    "chat text base latest preview distill thinking dense cloud v e n a b k m s l x q f fp bf bit "
+    "int qat dwq awq gptq"
+)
+_MODEL_WORDS = frozenset(_MODEL_NAMES.split())
 _LEFT_OUT = "…"
 _LINE = re.compile(r"(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d),\d+ ([A-Z]+) (talkies[\w.]*): (.*)")
 _FRAME = re.compile(r' {2}File "([^"]+)", line (\d+), in ([\w<>.]+)')
@@ -41,6 +52,13 @@ _TRACEBACK = "Traceback (most recent call last):"
 
 def without_home(text: str) -> str:
     return text.replace(str(Path.home()), "~")
+
+
+def model_shown(name: str) -> str:
+    """A writing model's name where anybody may have that model, else that it is the user's own."""
+
+    words = re.findall(r"[^\W\d_]+", name.casefold())
+    return name if words and _MODEL_WORDS.issuperset(words) else OWN_MODEL
 
 
 def _part(what: str, lines: Callable[[], Iterable[str]]) -> Iterator[str]:

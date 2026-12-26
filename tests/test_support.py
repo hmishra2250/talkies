@@ -163,6 +163,42 @@ def test_a_part_that_cant_be_looked_at_doesnt_keep_the_others(monkeypatch, capsy
     assert SAID not in said
 
 
+@pytest.mark.parametrize(
+    ("name", "shown"),
+    [
+        ("gemma3:12b", True),
+        ("llama3.2:3b", True),
+        ("qwen/qwen3-vl-30b-a3b-instruct-q4_K_M", True),
+        ("gpt-oss:20b", True),
+        ("mlx-community/Mistral-Small-3.2-24B-Instruct-4bit", True),
+        (f"{CLIENT}-merger:7b", False),
+        (f"gemma3-{CLIENT}:latest", False),
+        (f"/models/{CLIENT}/gemma3.gguf", False),
+    ],
+)
+def test_the_model_that_writes_up_is_named_only_if_anybody_may_have_it(
+    monkeypatch, name, shown
+) -> None:
+    from talkies.config import Config
+    from talkies.writeup import LocalModel
+
+    local = LocalModel("Ollama", "http://127.0.0.1:11434/v1", name)
+    monkeypatch.setattr("talkies.writeup.find_model", lambda *_a, **_k: local)
+    said = name if shown else "one of your own"
+    line = f"Meeting write-ups: on this computer with {said} (Ollama)"
+    assert cli._write_up_line(Config()) == line
+
+
+def test_a_model_that_is_refused_is_named_no_more_than_one_in_use(monkeypatch) -> None:
+    from talkies.config import Config
+
+    monkeypatch.undo()
+    config = Config()
+    config.behavior.notes_model = f"{CLIENT}:7b-cloud"
+    line = cli._write_up_line(config)
+    assert "one of your own" in line and CLIENT not in line
+
+
 def test_a_report_is_never_written_over_a_file(tmp_path, capsys, monkeypatch) -> None:
     monkeypatch.setattr(cli, "_checks", lambda: 0)
     file = tmp_path / "mine.txt"

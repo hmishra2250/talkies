@@ -553,7 +553,7 @@ def _doctor_report(config: Any, checks: dict[str, bool]) -> int:
     resolved = resolve_model(config.transcription)
     chosen = config.transcription.model
     if "/" in resolved:  # a folder or a repository, whose name may be a client's
-        resolved = chosen = "one of your own"
+        resolved = chosen = support.OWN_MODEL
     print(f"Model: {resolved}" + (f" ({chosen})" if chosen != resolved else ""))
     print(f"Offline inference: {'on' if config.transcription.offline else 'off'}")
     if not IS_MACOS:
@@ -605,13 +605,16 @@ def _write_up_line(config: Any) -> str:
     try:
         local = find_model(config.behavior.notes_model_url, config.behavior.notes_model)
     except ValueError as exc:
-        return f"Meeting write-ups: {exc}"
+        chosen = config.behavior.notes_model
+        why = str(exc).replace(chosen, support.model_shown(chosen)) if chosen else exc
+        return f"Meeting write-ups: {why}"
     if local is None:
         return (
             "Meeting write-ups: with Claude or ChatGPT (no local model running; start Ollama "
             "or LM Studio to write them on this computer)"
         )
-    return f"Meeting write-ups: on this computer with {local.model} ({local.server})"
+    named = support.model_shown(local.model)
+    return f"Meeting write-ups: on this computer with {named} ({local.server})"
 
 
 def _transcribe_files(args: argparse.Namespace) -> int:
