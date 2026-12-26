@@ -406,3 +406,24 @@ def test_return_is_not_pressed_when_the_paste_went_to_another_window(monkeypatch
     assert instance.inject("hi", target_window_id="10", submit=True) is False
     assert ["xdotool", "key", "--clearmodifiers", "Return"] not in commands
     assert injector.TextInjector().press_return("10") is False
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "com.mitchellh.ghostty",
+        "org.wezfurlong.wezterm",
+        "Xfce4-terminal",
+        "com.raggesilver.BlackBox",
+        "org.gnome.Ptyxis",
+        "Mate-terminal",
+    ],
+)
+def test_terminals_under_x11_get_the_keys_that_paste_there(monkeypatch, name) -> None:
+    """Ctrl+V is no paste in a terminal: what was said to a coding agent never arrived."""
+
+    monkeypatch.setattr(injector.shutil, "which", lambda _name: "/usr/bin/xprop")
+    monkeypatch.setattr(
+        injector, "_run", lambda _command: result(f'WM_CLASS(STRING) = "{name}", "{name}"\n')
+    )
+    assert injector.active_window_paste_shortcut("10") == "ctrl+shift+v"

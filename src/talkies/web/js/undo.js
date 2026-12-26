@@ -89,7 +89,7 @@ async function showStep(step) {
     updateHistory();
     // Never left on another row than the one the keys are for.
     const at = document.activeElement;
-    if (at === document.body || at.dataset?.action === "select") focusRow();
+    if (at === document.body || at === nodes.page || at.dataset?.action === "select") focusRow();
     return undefined;
   }
   if (step.page === S.page) updatePage();

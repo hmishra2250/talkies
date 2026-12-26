@@ -99,6 +99,7 @@ if [[ ${#missing_packages[@]} -gt 0 ]]; then
   done
 fi
 
+path_before="$PATH"
 if ! command -v uv >/dev/null 2>&1; then
   printf 'Installing uv…\n'
   curl -LsSf https://astral.sh/uv/install.sh | sh
@@ -147,3 +148,9 @@ fi
 
 # Claude Code, Codex and others on this computer can read Talkies once connected: asked for each.
 "$TALKIES_BIN" mcp install || true
+
+# On a new account ~/.local/bin is on nobody's PATH yet: the shell looks for it as it starts.
+if ! (PATH="$path_before"; command -v talkies >/dev/null 2>&1); then
+  printf '\nOpen a new terminal to use the talkies command. If it is not found there either, log\n'
+  printf 'out and back in once.\n'
+fi

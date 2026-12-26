@@ -205,6 +205,23 @@ return { first, second, last: await look(), seen };
     assert result["seen"] == ["Your history was damaged", "config.toml can’t be read at line 12"]
 
 
+def test_ok_on_a_message_says_when_talkies_isnt_answering(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        WINDOW
+        + """
+service.troubles = [{ short: "Your history was damaged", text: "The old file is kept." }];
+await look();
+H.routes["/api/troubles/seen"] = () => { throw new Error("no answer"); };
+const button = { dataset: { action: "trouble-seen", short: "Your history was damaged" } };
+await onClick({ target: { closest: (sel) => (sel === "[data-action]" ? button : null) } });
+return { said: nodes.toast.textContent, still: (await look()).says };
+""",
+    )
+    assert result["said"] == "Talkies isn’t answering"
+    assert "The old file is kept." in result["still"]
+
+
 def test_history_opened_while_talkies_was_away_is_there_once_it_is_back(tmp_path: Path) -> None:
     result = run_page(
         tmp_path,

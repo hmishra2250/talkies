@@ -3717,7 +3717,7 @@ class TalkiesService:
                         "No sound from the call",
                         f"Talkies hears only your microphone. {elsewhere}If others are talking, "
                         f"check the speaker volume in {app} itself: at zero there, nothing reaches "
-                        "Talkies. Your Mac’s own volume doesn’t matter.",
+                        "Talkies." + (" Your Mac’s own volume doesn’t matter." if IS_MACOS else ""),
                         urgency="critical",
                     )
         if active.mode == "dictation" and limit > 0 and elapsed >= limit - LIMIT_WARNING_SECONDS:

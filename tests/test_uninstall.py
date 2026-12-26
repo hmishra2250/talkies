@@ -215,10 +215,10 @@ def test_what_couldnt_be_deleted_is_never_said_to_be(account, monkeypatch, capsy
 def test_every_model_talkies_downloads_is_known(account) -> None:
     from huggingface_hub import constants
 
-    from talkies import diarize, nemotron, speech_model, transcriber
+    from talkies import diarize, meaning, nemotron, speech_model, transcriber
 
     repos = {*speech_model.SIZES, *map(transcriber.whisper_repo, ("small", "large-v3-turbo"))}
-    repos |= {diarize.SEGMENTATION[0], diarize.EMBEDDING[0], nemotron.MODEL[0]}
+    repos |= {diarize.SEGMENTATION[0], diarize.EMBEDDING[0], nemotron.MODEL[0], meaning.REPO}
     for repo in repos:
         folder = Path(constants.HF_HUB_CACHE) / f"models--{repo.replace('/', '--')}"
         folder.mkdir(parents=True, exist_ok=True)
@@ -370,3 +370,57 @@ def test_the_command_that_settings_put_there_goes_too(account, capsys) -> None:
     path.write_text(f"#!/bin/sh\n{shell_command.MARK}\n")
     assert _go(Desk()) == 0
     assert not path.exists() and str(path) in capsys.readouterr().out
+
+
+def _on_linux(monkeypatch, tmp_path, *, holds: str) -> tuple[list, dict[str, int]]:
+    """A Linux desktop with the Talkies window open: what was signalled, and who is on the bus."""
+
+    from talkies import linux_tray
+
+    windows = {"dev.talkies.Window": 4312, "dev.talkies.LivePanel": 4313}
+    signalled = []
+
+    def kill(pid, _signal):
+        signalled.append(pid)
+        if not holds:
+            windows.pop(next(name for name, one in windows.items() if one == pid))
+
+    def bus(command, **_options):
+        assert command[:2] == ["busctl", "--user"]
+        pid = windows.get(command[-1])
+        out = f"u {pid}\n" if pid else ""
+        return subprocess.CompletedProcess(command, 0 if pid else 1, out, "")
+
+    close = linux_tray.close_windows
+    monkeypatch.setattr(
+        linux_tray, "close_windows", lambda owner: close(owner, kill=kill, seconds=0.0)
+    )
+    monkeypatch.setattr(uninstall.install, "busy", lambda: False)
+    monkeypatch.setattr(uninstall.subprocess, "run", bus)
+    return signalled, windows
+
+
+def test_the_window_is_closed_with_the_rest_on_linux(account, monkeypatch, tmp_path) -> None:
+    """It is a program of its own, which stayed open onto a Talkies that was gone."""
+
+    signalled, windows = _on_linux(monkeypatch, tmp_path, holds="")
+    desk = Desk()
+    uninstall.stop(desk)
+    assert signalled == [4312, 4313] and windows == {}
+    assert "disable --now talkies.service" in desk.commands()[0]
+
+
+def test_a_window_with_unsaved_typing_stops_the_uninstall(account, monkeypatch, tmp_path) -> None:
+    _on_linux(monkeypatch, tmp_path, holds="typing")
+    desk = Desk()
+    with pytest.raises(uninstall.NotNow, match="isn't saved"):
+        uninstall.stop(desk)
+    assert desk.ran == []
+
+
+def test_without_systemds_busctl_no_window_is_found(account, monkeypatch) -> None:
+    def missing(*_command, **_options):
+        raise FileNotFoundError("busctl")
+
+    monkeypatch.setattr(uninstall.subprocess, "run", missing)
+    assert uninstall._window_process("dev.talkies.Window") is None

@@ -126,6 +126,8 @@ def test_linux_records_the_output_the_call_plays_through(monkeypatch) -> None:
 
 def test_a_meeting_reports_losing_the_speaker_side(monkeypatch) -> None:
     class Process:
+        pid = 4312
+
         def __init__(self, code):
             self.code = code
 
@@ -148,6 +150,17 @@ def test_a_meeting_reports_losing_the_speaker_side(monkeypatch) -> None:
     output[0] = "headset.monitor"
     assert "another output" in recorder.speaker_problem(every=0)
     assert "another output" in recorder.speaker_problem(every=3600)  # kept between checks
+    # The headset the call began on is unplugged: PipeWire moves the call and this recording to
+    # the speakers, and the warning had people stop a recording that went on well.
+    reads = [{"source": 7, "properties": {"application.process.id": "4312"}}]
+    sources = [{"index": 7, "name": "headset.monitor"}, {"index": 8, "name": "speakers.monitor"}]
+    listings = {"source-outputs": reads, "sources": sources}
+    monkeypatch.setattr(audio, "_pactl_list", lambda kind, _run: listings[kind])
+    assert recorder.speaker_problem(every=0) is None
+    reads[0]["source"] = 8  # it is still at the output that the call left
+    assert "another output" in recorder.speaker_problem(every=0)
+    reads[0] = {"source": 7, "properties": {"application.process.id": "5"}}  # another program
+    assert "another output" in recorder.speaker_problem(every=0)
 
 
 def _stuck_ffmpeg(tmp_path, monkeypatch, *, records: bool) -> Path:

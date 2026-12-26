@@ -58,9 +58,9 @@ def model_folders() -> list[Path]:
     """The speech and speaker models in the Hugging Face cache that Talkies downloads. Other
     programs may use the same ones, which is why they are listed by name."""
 
-    from . import diarize, nemotron, speech_model, transcriber
+    from . import diarize, meaning, nemotron, speech_model, transcriber
 
-    repos = {*speech_model.SIZES, *transcriber.WHISPER_REVISIONS, nemotron.MODEL[0]}
+    repos = {*speech_model.SIZES, *transcriber.WHISPER_REVISIONS, nemotron.MODEL[0], meaning.REPO}
     # Whisper small stands in for Parakeet in every language but English.
     repos |= {diarize.SEGMENTATION[0], diarize.EMBEDDING[0], "Systran/faster-whisper-small"}
     try:
@@ -249,6 +249,8 @@ def stop(run: Callable[..., Any] = _run, quit_app: Callable[[], str] | None = No
         if install.busy_with() == install.NO_ANSWER:  # it may never: say how to end it
             raise NotNow(install.when_it_hangs("run `talkies uninstall` again"))
         raise NotNow("Talkies is recording, or saving something. Stop it first, then try again")
+    if outcome == "unsaved":
+        raise NotNow("The Talkies window has something that isn't saved. Save it, then try again")
     if outcome == "stuck":
         raise NotNow("Talkies didn't quit. Quit it from its menu first, then try again")
     if IS_MACOS:
@@ -258,12 +260,35 @@ def stop(run: Callable[..., Any] = _run, quit_app: Callable[[], str] | None = No
 
 
 def _quit() -> str:
-    if not IS_MACOS:
-        return "busy" if install.busy() else "quit"  # systemctl stops it (stop)
+    if not IS_MACOS:  # systemctl stops the rest (stop); the window is a program of its own
+        if install.busy():
+            return "busy"
+        from . import linux_tray
+
+        return "unsaved" if linux_tray.close_windows(_window_process) == "busy" else "quit"
     outcome = install.quit_running_app()
     if outcome in {"none", "quit"}:
         macos_window.quit_running()  # a program of its own, inside the app
     return outcome
+
+
+def _window_process(name: str) -> int | None:
+    """The process that has this name on the session bus, asked with what systemd brings."""
+
+    bus = "org.freedesktop.DBus"
+    ask = ["busctl", "--user", "call", bus, "/org/freedesktop/DBus", bus]
+    try:
+        reply = subprocess.run(
+            [*ask, "GetConnectionUnixProcessID", "s", name],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    kind, _, number = reply.stdout.strip().partition(" ")  # "u 4312"
+    return int(number) if reply.returncode == 0 and kind == "u" and number.isdigit() else None
 
 
 def remove(made: Plan, run: Callable[..., Any] = _run) -> list[str]:

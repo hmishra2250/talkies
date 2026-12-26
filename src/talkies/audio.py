@@ -391,6 +391,19 @@ def call_monitor_source(run: callable = subprocess.run) -> str | None:
     return by_binary
 
 
+def _sources_read_by(pid: int, run: callable = subprocess.run) -> set[str]:
+    """Linux: the names of the sources a process records from now."""
+
+    names = {source.get("index"): source.get("name") for source in _pactl_list("sources", run)}
+    found = set()
+    for stream in _pactl_list("source-outputs", run):
+        properties = stream.get("properties")
+        properties = properties if isinstance(properties, dict) else {}
+        if str(properties.get("application.process.id") or "") == str(pid):
+            found.add(names.get(stream.get("source")))
+    return {str(name) for name in found if name}
+
+
 # The speaker side of a meeting arriving on ffmpeg's stdin from talkies-systap (macOS).
 SYSTEM_AUDIO_PIPE = "pipe:0"
 # ffmpeg (6.1 and later) on an input that fails while it records, which it then records without.
@@ -668,6 +681,8 @@ class AudioRecorder:
         The tap helper can exit mid-call (ffmpeg then pads its side with silence, and the WAV
         looks fine). On Linux the call can move to another output (a headset plugged in), and
         the monitor recorded since the start no longer carries it; checked every ``every`` s.
+        Where that output is gone (a headset unplugged), PipeWire moves this recording along with
+        the call: so what counts is what is read now, not what was at the start.
         """
 
         tap = self.system_tap
@@ -685,7 +700,9 @@ class AudioRecorder:
         if now - self._checked_at >= every:
             self._checked_at = now
             call = call_monitor_source()
-            self._call_moved = bool(call and call != self.monitor)
+            self._call_moved = bool(
+                call and call != self.monitor and call not in _sources_read_by(self.process.pid)
+            )
         if self._call_moved:
             return "The call plays through another output than the one Talkies records."
         return None

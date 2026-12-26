@@ -133,10 +133,12 @@ def test_the_app_that_is_recorded_says_nothing(tmp_path, monkeypatch):
     assert not [words for words in desk.words if "one app" in " ".join(words)]
 
 
-def test_a_silent_call_names_the_setting(tmp_path, monkeypatch):
+@pytest.mark.parametrize("mac", [True, False])
+def test_a_silent_call_names_the_setting(tmp_path, monkeypatch, mac):
     instance = _live_meeting(tmp_path, monkeypatch)
     said = []
     monkeypatch.setattr("talkies.daemon.notify", lambda *words, **_: said.append(words))
+    monkeypatch.setattr("talkies.daemon.IS_MACOS", mac)
     active = instance.active
     active.silent_noticed = True
     instance.recorder._system_audio_app = "us.zoom.xos"
@@ -147,6 +149,7 @@ def test_a_silent_call_names_the_setting(tmp_path, monkeypatch):
     assert title == "No sound from the call"
     assert "“Record audio from one app” is set to Zoom" in words
     assert "under Meetings" in words and "speaker volume" in words
+    assert ("Your Mac’s own volume" in words) == mac
 
 
 def test_unavailable_app_never_starts_the_recording(monkeypatch):

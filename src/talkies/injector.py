@@ -195,15 +195,26 @@ ONLY_LINE_BREAKS = "A line break alone could be Return in this terminal, so it w
 # Mac terminals: their text is the session, not an editable field; keys there go to the shell.
 TERMINAL_APPS = {"Terminal", "iTerm2", "Ghostty", "Alacritty", "kitty", "WezTerm", "Warp", "Hyper"}
 
+# In what a window says it is under X11 (WM_CLASS). wayland.WAYLAND_TERMINALS is the same by the
+# names of their programs: one that is new belongs in both.
 TERMINAL_WINDOW_CLASSES = {
     "alacritty",
+    "blackbox",
+    "ghostty",
     "gnome-terminal",
     "gnome-terminal-server",
+    "kgx",
     "kitty",
     "konsole",
+    "lxterminal",
+    "mate-terminal",
     "org.gnome.console",
+    "ptyxis",
+    "qterminal",
     "terminator",
     "tilix",
+    "wezterm",
+    "xfce4-terminal",
     "xterm",
 }
 
