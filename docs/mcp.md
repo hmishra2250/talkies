@@ -256,7 +256,8 @@ nothing else in the file. It first shows the exact change (the file and the line
 the `claude mcp add` command it would run) and asks. A file it edits is first copied beside itself
 (`config.toml.before-talkies-20261223-140500`). Run again, it says Talkies is already there. If it
 can't read the file, it leaves it alone and prints what to add. Then start a new session, or
-restart Claude Desktop or Cursor.
+restart Claude Desktop or Cursor. The Mac app has to be in Applications first, not in its disk image
+or where it was downloaded.
 
 - `--print` shows the entry and where it goes, and changes nothing.
 - `--remove` takes the entry out again, and asks first too.
