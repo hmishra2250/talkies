@@ -40,7 +40,7 @@ until you put it in place: **Settings → Connections → Terminal command**.
 | [Export a passage](meeting-clips.md) | Save WAV, text and subtitles for a time range | Requires retained audio. The exported files are independent copies. |
 | [Bring in phone audio](recording-inbox.md) | Preview or watch a chosen folder, then import privately | Your phone supplies the recording. No mobile keyboard or native mobile recorder. |
 | [Maintain a team glossary](shared-words.md) | Publish approved words and optionally snippets | File permissions control access. No centralized administration. |
-| [Publish client updates](collections.md) | Preview and refresh a page of selected write-ups | Fixed membership and explicit approval. Existing copies cannot be revoked. |
+| [Publish client updates](collections.md) | Preview and refresh a page of selected write-ups | You name every meeting on it and approve it explicitly. Existing copies cannot be revoked. |
 | [Connect a CRM](crm.md) | Attach explicit record IDs to a meeting's webhook | The receiver handles updates and duplicates. No managed Salesforce or HubSpot account. |
 | [Read two languages](captions.md) | Display live source and translation side by side in a terminal | Requires a local writing model. Check names and numbers before quoting. |
 | [Use desktop shortcuts](voice-control.md) | Bind existing controls on supported Linux desktops | Platform support is unchanged. No native Windows client or additional compositor support. |
