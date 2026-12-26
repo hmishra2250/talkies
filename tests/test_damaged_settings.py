@@ -110,6 +110,34 @@ def test_a_list_or_a_text_that_isnt_closed_is_named_where_it_begins(path) -> Non
     assert "lines 4" in config.troubles[0]["text"]
 
 
+def test_a_text_that_isnt_closed_is_found_without_reading_the_file_for_every_word(
+    path, monkeypatch
+) -> None:
+    before = GOOD.split("[replacements]")[0]
+    words = "".join(f'"heard {i}" = "written {i}"\n' for i in range(400))
+    path.write_text(
+        f'{before}[snippets]\nsig = """Kind regards\nSam\n[replacements]\n{words}',
+        encoding="utf-8",
+    )
+    reads, loads = [], tomllib.loads
+    monkeypatch.setattr(
+        settings_file.tomllib, "loads", lambda text: (reads.append(1), loads(text))[1]
+    )
+    found = settings_file.read(path)
+    assert len(found.values["replacements"]) == 400
+    assert found.lines[0] == before.count("\n") + 2
+    assert len(reads) < 20  # one for every word took 21 seconds with 1,500 of them
+
+
+def test_the_words_below_a_heading_written_twice_are_counted_as_left_out(path) -> None:
+    below = "".join(f'"heard {i}" = "written {i}"\n' for i in range(40))
+    path.write_text(f"{GOOD}\n[replacements]\n{below}", encoding="utf-8")
+    config = load_config(path)
+    (trouble,) = config.troubles
+    assert "acme" in config.replacements and "heard 3" not in config.replacements
+    assert "can’t read 41 lines, the first of them line 13," in trouble["text"]
+
+
 @pytest.mark.parametrize("encoding", ["latin-1", "utf-16", "utf-8-sig"])
 def test_another_encoding_is_read_and_said(path, encoding) -> None:
     path.write_bytes(GOOD.replace("ACME", "Café").encode(encoding))

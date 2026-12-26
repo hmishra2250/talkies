@@ -254,7 +254,11 @@ def test_cut_off_between_its_last_two_steps_the_next_start_finishes_it(
             history_rescue.opened(database)
     assert not database.exists()
     store = history_rescue.opened(database)
-    assert len(store.recent(limit=1000)) > 300 and history_rescue.trouble(store)
+    said = history_rescue.trouble(store)
+    assert len(store.recent(limit=1000)) > 300 and said
+    # Putting a backup in its place would lose what came since, and nothing said so.
+    assert "move the one that is there to another folder" in said["text"]
+    assert "what you recorded since the backup is only in the one you moved" in said["text"]
 
 
 def test_a_recording_folder_doesnt_bring_in_again_what_was_deleted(tmp_path) -> None:
