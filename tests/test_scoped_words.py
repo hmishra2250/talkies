@@ -493,6 +493,32 @@ return { taken, after, atlas, back, stale, fresh, unsaved: hasUnsavedWork(), sen
 
 
 @pytest.mark.skipif(NODE is None, reason="node runs the page")
+def test_a_list_takes_the_arrow_the_dictionary_page_teaches(tmp_path):
+    """Written "=", "->" or "→", a mishearing is one, not a word spelled with its arrow."""
+
+    result = run_page(
+        tmp_path,
+        LISTS
+        + """
+await press("dictionary-open");
+type("name", "Cedar");
+type("entries", ["atlas kit -> AtlasKit", "plim see → Plimsy", "at less = Atlas", "Vantolio",
+  "thin arrow = ->", "equals sign -> ="].join("\\n"));
+await press("dictionary-save");
+return { cedar: { ...dictionaries.Cedar }, shown: wordLines(dictionaries.Cedar) };
+""",
+    )
+    assert result["cedar"] == {
+        "atlas kit": "AtlasKit",
+        "plim see": "Plimsy",
+        "at less": "Atlas",
+        "Vantolio": "Vantolio",
+        "thin arrow": "->",
+        "equals sign": "=",
+    }
+
+
+@pytest.mark.skipif(NODE is None, reason="node runs the page")
 def test_undo_puts_a_list_back_as_it_was_and_nothing_else(tmp_path):
     result = run_page(
         tmp_path,
