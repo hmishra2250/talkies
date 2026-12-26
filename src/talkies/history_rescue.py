@@ -88,7 +88,7 @@ def opened(database: Path | None = None) -> TranscriptStore:
         anew.chmod(0o600)
         brought = _bring_over(database, fresh)
         with contextlib.closing(fresh._connect()) as connection, connection:
-            about = {"file": str(aside), "brought": brought}
+            about = {"file": str(aside), "brought": brought, "folders": _folders_again(connection)}
             connection.executemany(
                 "INSERT OR REPLACE INTO meta VALUES (?, ?)",
                 [
@@ -221,6 +221,29 @@ def _bring_table(old: sqlite3.Connection, new: sqlite3.Connection, table: str, l
                 new.commit()
     new.commit()
     return brought
+
+
+def _folders_again(new: sqlite3.Connection) -> list[str]:
+    """A folder for the recordings of each one that is lost, with the same number, so that they
+    aren't in the next one that is made: that may be another client's. Their names."""
+
+    made = []
+    lost = new.execute(
+        """SELECT DISTINCT folder_id FROM transcripts WHERE typeof(folder_id) = 'integer'
+           AND folder_id > 0 AND folder_id NOT IN (SELECT id FROM folders) ORDER BY folder_id"""
+    )
+    for (number,) in lost.fetchall():
+        name = f"Recovered folder {number}"
+        while new.execute(
+            "SELECT 1 FROM folders WHERE name = ? COLLATE NOCASE", (name,)
+        ).fetchone():
+            name += " again"
+        when = datetime.now().astimezone().isoformat(timespec="seconds")
+        new.execute(
+            "INSERT INTO folders (id, name, created_at) VALUES (?, ?, ?)", (number, name, when)
+        )
+        made.append(name)
+    return made
 
 
 def _bring_receipts(old: sqlite3.Connection, new: sqlite3.Connection, last: int) -> None:
@@ -357,6 +380,7 @@ def trouble(store: TranscriptStore) -> dict[str, Any] | None:
             found = row.fetchone()
         about = json.loads(found[0]) if found else None
         aside, brought = str(about["file"]), int(about["brought"])  # type: ignore[index]
+        folders = [f"“{name}”" for name in about.get("folders") or []]  # type: ignore[union-attr]
     except (sqlite3.Error, TypeError, KeyError, ValueError):
         return None
     if brought:
@@ -364,6 +388,9 @@ def trouble(store: TranscriptStore) -> dict[str, Any] | None:
         what = f"Talkies began a new one with {came} that could still be read."
     else:
         what = "Talkies began a new one, as nothing in it could be read."
+    if folders:
+        lost = "The names of some folders are" if len(folders) > 1 else "The name of a folder is"
+        what += f" {lost} lost: what was in there is in {', '.join(folders)}, to be renamed."
     return {
         "kind": "history",
         "file": aside,

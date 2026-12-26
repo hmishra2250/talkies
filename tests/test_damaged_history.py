@@ -17,6 +17,7 @@ from talkies import history_rescue, recording_inbox
 from talkies.config import state_dir
 from talkies.platform import in_words
 from talkies.store import TranscriptStore, is_private
+from talkies.wall import Walled
 
 PAGE = 4096
 
@@ -386,6 +387,26 @@ def test_room_that_nothing_uses_is_no_damage(tmp_path) -> None:
     spoiled(database, one_page_more)
     assert checked(database).endswith("never used")
     assert history_rescue.trouble(history_rescue.opened(database)) is None
+
+
+def test_a_folder_whose_name_was_lost_keeps_what_was_in_it_apart(tmp_path) -> None:
+    database = tmp_path / "history.sqlite3"
+    filled(database, 20)
+    with sqlite3.connect(database) as connection:
+        ask = "SELECT rootpage FROM sqlite_master WHERE name = 'folders'"
+        ((page,),) = connection.execute(ask).fetchall()
+
+    def the_folders(data: bytearray) -> None:
+        data[(page - 1) * PAGE : page * PAGE] = bytes(PAGE)
+
+    spoiled(database, the_folders)
+    store = history_rescue.opened(database)
+    (folder,) = store.folders()
+    assert folder["name"] == "Recovered folder 1" and store.in_folder(folder["id"]) == [7]
+    assert "“Recovered folder 1”" in history_rescue.trouble(store)["text"]
+    other = store.create_folder("Another client")
+    assert store.in_folder(other["id"]) == []
+    assert Walled(database, ["Another client"]).recent(limit=10) == []
 
 
 def test_an_empty_file_and_a_sound_one_are_opened_as_ever(tmp_path) -> None:

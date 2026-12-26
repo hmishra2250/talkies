@@ -2782,7 +2782,8 @@ uses the model at once, without a restart.
 If the history database is damaged, Talkies begins a new one with every recording it can still read,
 and says so. The old file stays beside it as `history.damaged-` and the date, with everything that was in it,
 also what you delete from History later: delete it once you don't need it. Sound whose words were
-lost comes back in History, private, to be transcribed again. While the disk has no room for the
+lost comes back in History, private, to be transcribed again. A folder whose name was lost is there as
+"Recovered folder" and a number, with what was in it. While the disk has no room for the
 new one, nothing is changed: Talkies says how much it needs instead of starting.
 
 The same paths are used on macOS and Linux. Cancelled dictations are saved in history so they can
