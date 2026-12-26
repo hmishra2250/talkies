@@ -100,10 +100,9 @@ def test_a_mode_without_any_dictionary_offers_none(talkies) -> None:
 def test_meetings_and_notes_learn_into_the_personal_dictionary(talkies) -> None:
     _set(talkies, "Everyday", dictionaries=["Acme"])
     config = talkies.config
-    made_in = {"dictation_mode": {"name": "Everyday"}}
-    assert modes.learns(made_in, config)[1] == ("Acme", "")
+    assert modes.learns({}, config)[1] == ("Acme", "")
     for kind in ("meeting", "note"):
-        assert modes.learns(made_in, config, kind) == (config.replacements, ("",))
+        assert modes.learns({}, config, kind) == (config.replacements, ("",))
 
 
 def test_a_dictionary_that_is_gone_says_so(talkies) -> None:

@@ -107,6 +107,26 @@ def test_builtin_scopes_remember_their_mode(talkies):
     assert restored.mode.profile(talkies.config).replacements == {"client": "Clientword"}
 
 
+def test_a_list_put_on_everyday_counts_for_what_was_dictated_before_it(talkies, tmp_path):
+    from test_retry_turns import saved
+
+    talkies.config.replacements = {"plim see": "Personal"}
+    before = saved(talkies, tmp_path, seconds=2, text="The plim see build", app_name="Notes")
+    note = saved(talkies, tmp_path, seconds=2, mode="note", text="The plim see build")
+    talkies.config.dictionaries = {"Client": {"plim see": "Plimsy"}}
+    _set(talkies, "Everyday", dictionaries=["Client"])
+    heard = []
+    talkies.transcriber.transcribe = lambda _path: (
+        heard.append(own_words.wanted()) or "the plim see build",
+        {"model": "new"},
+    )
+    for mode in ({"mode": "Everyday"}, {}):
+        done = talkies.handle({"command": "retry_transcript", "transcript_id": before, **mode})
+        assert done["text"] == "the Plimsy build" and heard[-1] == ("Plimsy",)
+    done = talkies.handle({"command": "retry_transcript", "transcript_id": note})
+    assert done["text"] == "the Personal build"  # a voice note has no mode
+
+
 @pytest.mark.parametrize(
     "entries", [{"": "empty"}, {"a": 2}, {"a": "x", "A": "y"}, [], {"x": "z" * 501}]
 )

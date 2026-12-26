@@ -323,11 +323,13 @@ _WHERE = frozenset({*MODE_LISTS, "key", "dictionaries", "personal_dictionary"})
 
 def of_row(metadata: Mapping[str, Any], config: Any) -> Chosen | None:
     """The mode a dictation in History was made in: as it is now, or as it was then if the user
-    has removed it since. None when it kept none: Settings' cleanup."""
+    has removed it since. One that kept none was made in Everyday (``kept``): that, if it has a
+    dictionary of its own now, else None, Settings' cleanup."""
 
     record = metadata.get("dictation_mode")
     if not isinstance(record, dict) or not _tidy(record.get("name")):
-        return None
+        everyday = Chosen(of(config)[EVERYDAY])
+        return everyday if kept(everyday) else None
     name, why = _tidy(record["name"]), str(record.get("why") or "default")
     return Chosen(find(name, of(config)) or from_table(name, record), why)
 
