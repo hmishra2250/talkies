@@ -1206,6 +1206,8 @@ class TranscriptStore:
         return [dict(row) for at, row in enumerate(rows) if not at or then[at] >= since]
 
     def get(self, transcript_id: int) -> dict[str, object] | None:
+        if isinstance(transcript_id, int) and abs(transcript_id) >= 1 << 63:
+            return None  # more than SQLite can be asked for
         with self._connect() as connection:
             connection.row_factory = sqlite3.Row
             row = connection.execute(

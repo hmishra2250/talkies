@@ -8,9 +8,11 @@ import logging
 import os
 import shutil
 import socket
+import sqlite3
 import subprocess
 import sys
 import time
+import tomllib
 import webbrowser
 from datetime import datetime
 from pathlib import Path
@@ -34,6 +36,7 @@ from . import (
 )
 from .companion import ASSISTANTS, PRESETS
 from .config import (
+    config_dir,
     ensure_user_dirs,
     load_config,
     read_dashboard_token,
@@ -727,13 +730,15 @@ def _export_benchmark(output: Path) -> int:
 
 def _fetch_model(model: str) -> int:
     """``_download_model``, saying so when "Never send anything" (or an unwritable record of
-    what left this computer) stops it."""
+    what left this computer) stops it, or anything else: no network, a full disk, a wrong name."""
 
     try:
         return _download_model(model)
     except outbound.Blocked as exc:
         print(f"talkies: {exc}", file=sys.stderr)
-        return 1
+    except Exception as exc:  # noqa: BLE001 - the hub's errors have no kind in common
+        print(f"talkies: couldn't download it: {_said(exc)}", file=sys.stderr)
+    return 1
 
 
 def _download_model(model: str) -> int:
@@ -1068,8 +1073,6 @@ def setup(*, open_window: bool = False, hotkey: str = HOTKEY, models: bool = Tru
 
 
 def import_wispr(args: argparse.Namespace) -> int:
-    import sqlite3
-
     from . import wispr
     from .config import save_initial_prompt, save_replacements
 
@@ -1657,8 +1660,47 @@ def _show_app_window() -> bool:
     return bool(bundle) and _open_app(bundle, show_window=True) == 0
 
 
+# Run by the computer or by another program, which keeps what they say in a log: there an error
+# is wanted whole.
+SERVICES = {"daemon", "app", "tray", "mcp"}
+
+
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    """The terminal command. What ordinarily goes wrong is said in a line, not a traceback: a file
+    or folder that can't be read or written, settings that can't be read, Ctrl-C while waiting."""
+
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    try:
+        return _run(args, parser)
+    except KeyboardInterrupt:
+        print(file=sys.stderr)  # the prompt goes below ^C
+        return 130
+    except BrokenPipeError:  # `talkies history | head`: what read it has had enough
+        with contextlib.suppress(OSError, ValueError), open(os.devnull, "w") as sink:
+            os.dup2(sink.fileno(), sys.stdout.fileno())
+        return 0
+    except (OSError, sqlite3.Error, tomllib.TOMLDecodeError) as exc:
+        if args.command in SERVICES:
+            raise
+        print(f"talkies: {_said(exc)}", file=sys.stderr)
+        return 1
+
+
+def _said(exc: Exception) -> str:
+    """An error in a line of words: "/there/file: Permission denied"."""
+
+    if isinstance(exc, OSError) and exc.strerror:
+        return f"{exc.filename}: {exc.strerror}" if exc.filename else exc.strerror
+    if isinstance(exc, sqlite3.Error):
+        return f"couldn't read or write History: {exc}"
+    if isinstance(exc, tomllib.TOMLDecodeError):
+        return f"couldn't read the settings in {config_dir() / 'config.toml'}: {exc}"
+    lines = str(exc).strip().splitlines()
+    return lines[0] if lines else type(exc).__name__
+
+
+def _run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     outbound.guard()  # nothing connects off this computer unrecorded, from here on
     if args.command == "clip":
         return clips.run(args, open_store=TranscriptStore)

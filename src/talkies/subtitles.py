@@ -152,7 +152,10 @@ def transcribe_file(
 
     from faster_whisper.audio import decode_audio
 
-    samples = decode_audio(str(path), sampling_rate=SAMPLE_RATE)
+    try:
+        samples = decode_audio(str(path), sampling_rate=SAMPLE_RATE)
+    except IndexError as exc:  # it asks for the file's first sound track: a picture has none
+        raise ValueError("there is no sound in this file") from exc
     segments = transcriber.transcribe_samples(samples)
     out = []
     for start, end, text in segments:

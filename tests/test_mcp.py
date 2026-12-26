@@ -303,6 +303,13 @@ def test_list_meetings_goes_by_when_they_were_not_by_number(store: TranscriptSto
     assert [item["id"] for item in listed] == [note, older]
 
 
+def test_a_number_too_large_for_history_is_no_transcript(store: TranscriptStore) -> None:
+    save(store, "meeting", "Hello.")
+    for tool in ("get_transcript", "get_decisions", "get_action_items"):
+        result = call(tool, {"id": int("9" * 23)}, store=store)
+        assert result["isError"] and "No transcript with id" in result["content"][0]["text"]
+
+
 def test_list_meetings_without_history(tmp_path: Path) -> None:
     result = call("list_meetings")
     assert result["isError"] is False
