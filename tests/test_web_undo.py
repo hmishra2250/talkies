@@ -352,6 +352,37 @@ return { tried, back, again: { level, ...switches } };
     }
 
 
+def test_a_language_taken_back_brings_the_models_it_changed_back(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        """
+const choice = (value, label) => ({ value, label, downloaded: true, speaks: true });
+let speech = { language: "en", model: "whisper:small.en", meeting_model: "v2" };
+H.routes["/api/speech"] = () => ({ ok: true, ...speech,
+  languages: ["en", "hi"].map((value) => ({ value, label: value, ready: true })),
+  models: [choice("qwen", "Qwen3-ASR"), choice("whisper:small.en", "Whisper small")],
+  meeting_models: [choice("", "The same as dictation"), choice("v2", "Parakeet v2")] });
+H.routes["/api/options"] = ({ body }) => {
+  speech = { ...speech, [body.key]: body.value };
+  if (body.value === "hi") Object.assign(speech, { model: "qwen", meeting_model: "" });
+  return { ok: true, settings: {} };
+};
+await loadSpeech();
+await saveSpeech("language", "hi");
+const said = nodes.toast.textContent;
+const tried = { ...speech };
+await takeBack("undo");
+return { said, tried, back: speech, now: nodes.toast.textContent };
+""",
+    )
+    assert result["said"] == (
+        "The speech model is now Qwen3-ASR. Meetings now use the same model as dictation"
+    )
+    assert result["tried"] == {"language": "hi", "model": "qwen", "meeting_model": ""}
+    assert result["back"] == {"language": "en", "model": "whisper:small.en", "meeting_model": "v2"}
+    assert result["now"] == "As it was"
+
+
 def test_what_is_gone_for_good_asks_first(tmp_path: Path) -> None:
     result = run_page(
         tmp_path,

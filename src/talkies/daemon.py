@@ -1030,6 +1030,8 @@ class TalkiesService:
         # Settings changed either since: applied between recordings, never during one.
         self._built_for = self._speech_key()
         self._speech_pending = False
+        # The models a language put out of use, each with the one it put there (_set_speech).
+        self._put_aside: dict[str, tuple[str, str]] = {}
         # The model chosen for meetings (transcription.meeting_model) when it isn't dictation's:
         # (what it was built for, the transcriber). Made when a meeting first needs it.
         self._meeting: tuple[tuple[Any, ...], MeetingEngine] | None = None
@@ -9060,22 +9062,46 @@ class TalkiesService:
     def _set_speech(self, key: str, value: object) -> dict[str, Any]:
         """The language or speech model from Settings: checked against what is offered here,
         saved, and in use from the next recording. A language the chosen model doesn't know
-        puts the model back to Automatic, which finds one that does."""
+        puts the model back to Automatic, which finds one that does, until a language it knows
+        is chosen again: then it is back, unless the user chose another meanwhile."""
 
         config = self.config.transcription
         if not isinstance(value, str):
             raise ValueError(f"The {key} is a name")
         changes: dict[str, str] = {key: value}
         if key == "language":
-            offered = {choice["value"]: choice for choice in speech_model.language_choices(config)}
+            now = {name: getattr(config, name) for name in ("model", "meeting_model")}
+            chosen = {
+                name: was
+                for name, (was, put) in self._put_aside.items()
+                if put == now[name]  # else config.toml or a download changed it since
+            }
+            chosen = {**now, **chosen}
+
+            def offers(models: dict[str, str]) -> dict[str, dict[str, Any]]:
+                choices = speech_model.language_choices(replace(config, **models))
+                return {choice["value"]: choice for choice in choices}
+
+            offered = offers(chosen)
             if value not in offered:
                 raise ValueError(f"Not a language Talkies offers here: {value}")
+            used = dict(chosen)
+            if chosen["model"] != now["model"] and not offered[value]["ready"]:
+                here = offers(now)
+                if here.get(value, {}).get("ready"):
+                    offered, used["model"] = here, now["model"]  # rather than a download
             if offered[value].get("model"):
-                changes["model"] = offered[value]["model"]  # a Whisper for it already here
-            elif not speech_model.model_speaks(config.model, value):
-                changes["model"] = "auto"
-            if config.meeting_model and not speech_model.model_speaks(config.meeting_model, value):
-                changes["meeting_model"] = ""  # meetings go back to dictation's, which knows it
+                used["model"] = offered[value]["model"]  # a Whisper for it already here
+            elif not speech_model.model_speaks(used["model"], value):
+                used["model"] = "auto"
+            if used["meeting_model"] and not speech_model.model_speaks(
+                used["meeting_model"], value
+            ):
+                used["meeting_model"] = ""  # meetings go back to dictation's, which knows it
+            changes |= {name: model for name, model in used.items() if model != now[name]}
+            self._put_aside = {
+                name: (was, used[name]) for name, was in chosen.items() if used[name] != was
+            }
         else:
             choices = {choice["value"]: choice for choice in speech_model.model_choices(config)}
             if value not in choices:
@@ -9089,6 +9115,7 @@ class TalkiesService:
                     else f"{choices[value]['label']} doesn’t know {languages.name(spoken)}: "
                     "choose another language first"
                 )
+            self._put_aside.pop("model", None)
         for name, setting in changes.items():
             save_setting("transcription", name, setting)
             setattr(config, name, setting)
@@ -9123,6 +9150,7 @@ class TalkiesService:
             )
         save_setting("transcription", "meeting_model", value)
         config.meeting_model = value
+        self._put_aside.pop("meeting_model", None)
         meeting = self.active is not None and self.active.mode == "meeting"
         with self._capture_lock:  # one may be starting, with the model it is about to use
             if self.active is None:

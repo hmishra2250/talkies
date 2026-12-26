@@ -210,18 +210,29 @@ function chooseSpeech(key, value) {
   saveSpeech(key, value);
 }
 
+// Which models a language changed, in a sentence or two: never one the user chose without a word.
+function modelsChanged(was) {
+  const { model, models = [], meeting_model: meetings, meeting_models: forMeetings = [] } = S.speech || {};
+  const label = (choices, value) => choices.find((choice) => choice.value === value)?.label || value;
+  return [
+    model && model !== was.model ? `The speech model is now ${label(models, model)}` : "",
+    meetings === was.meeting_model || meetings === undefined ? "" : meetings ? `Meetings now use ${label(forMeetings, meetings)}` : "Meetings now use the same model as dictation",
+  ].filter(Boolean).join(". ");
+}
+
 async function saveSpeech(key, value, { download = false } = {}) {
   S.speechPending = null;
   if (key === "microphone") Object.assign(S, { meter: null, micHeard: false }); // setup tests it afresh
-  const before = S.speech?.model;
   const was = optionNow(key);
+  // A language brings its own models where the ones chosen don't know it.
+  const also = key === "language" ? { model: S.speech?.model, meeting_model: S.speech?.meeting_model } : {};
   try {
     const response = { settings: await saveOption(key, value) };
-    didOption(key, was, value, { quiet: true });
+    didOption(key, was, value, { quiet: true, also });
     if (download) await downloadModel(key === "meeting_model" ? { for: "meetings" } : {});
     if (download) await loadSpeech();
-    const now = (S.speech?.models || []).find((choice) => choice.value === S.speech?.model);
-    if (key === "language" && S.speech?.model !== before && now) showToast(`The speech model is now ${now.label}`);
+    const changed = key === "language" ? modelsChanged(also) : "";
+    if (changed) showToast(changed, "ok", "undo");
     else if (key === "meeting_model") showToast(response.settings?.pending ? "Saved. It applies at the next meeting" : "Saved", "ok", "undo");
     else if (!download) showToast(S.service?.state === "recording" ? "Used from the next recording" : "Saved", "ok", "undo");
   } catch (error) {

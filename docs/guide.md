@@ -1674,7 +1674,8 @@ and use** fetches the model (1.9 GB) and the PyTorch runtime it runs on (about 1
 1.4 GB on Linux, more with an NVIDIA GPU) into an environment of its own, made with
 [uv](https://docs.astral.sh/uv/). The Speech model picker marks Qwen3-ASR as suggested for Hindi.
 Nothing switches by itself: a Hindi setup from before keeps Whisper until you choose Qwen3-ASR,
-and English keeps Parakeet. From a terminal:
+and English keeps Parakeet. Go back to another language, by choice or with Undo, and the models you
+had chosen for dictation and meetings are back with it. From a terminal:
 
 ```bash
 talkies download-model qwen3-asr-0.6b
