@@ -507,6 +507,7 @@ def test_the_plugin_already_connects_claude_code(nowhere_real: Path, claude: Pat
 
 def test_the_command_is_a_full_path(nowhere_real: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.undo()
+    monkeypatch.setenv("HOME", str(nowhere_real))
     tools = nowhere_real / "tools"
     tools.mkdir()
     real = tools / "talkies"
@@ -675,6 +676,62 @@ def test_the_same_talkies_by_another_name_is_no_older_place(
     assert standing()["cursor"] == "on"
     link.unlink()
     assert standing()["cursor"] == "older"
+
+
+def runs_from(monkeypatch: pytest.MonkeyPatch, app: Path) -> list[str]:
+    """Talkies from the disk image, in ``app``; how it is started there."""
+
+    python = write(app / "Contents/Resources/python/bin/python3", "#!/bin/sh\n")
+    python.chmod(0o755)
+    command = [str(python), "-IB", "-m", "talkies"]
+    monkeypatch.setattr("talkies.shell_command.running_bundle", lambda: app)
+    monkeypatch.setattr("talkies.shell_command.talkies_command", lambda: command)
+    monkeypatch.setattr("talkies.install.talkies_command", lambda: command)
+    return command
+
+
+def test_an_app_that_is_moved_later_stays_connected(
+    nowhere_real: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from talkies import shell_command
+
+    monkeypatch.undo()
+    monkeypatch.setenv("HOME", str(nowhere_real))
+    monkeypatch.setenv("PATH", "/nowhere")
+    monkeypatch.setattr(shell_command, "USUAL", ())
+    monkeypatch.setattr(mcp_install, "_claude_cli", lambda: None)
+    path = nowhere_real / ".cursor/mcp.json"
+    path.parent.mkdir()
+    direct = runs_from(monkeypatch, nowhere_real / "Desktop/Talkies.app")
+    mcp_install.connect("cursor")
+    assert json.loads(path.read_text())["mcpServers"]["talkies"]["command"] == direct[0]
+    shell_command.place()
+    assert standing()["cursor"] == "on"  # the app itself is no older place than its script
+    mcp_install.disconnect("cursor")
+    mcp_install.connect("cursor")
+    script = str(nowhere_real / ".local/bin/talkies")
+    entry = {"command": script, "args": ["mcp"]}
+    assert json.loads(path.read_text())["mcpServers"]["talkies"] == entry
+    runs_from(monkeypatch, nowhere_real / "Applications/Talkies.app")
+    shell_command.refresh()
+    assert standing()["cursor"] == "on"
+
+
+@pytest.mark.parametrize("place", ["AppTranslocation/1F/d", "/Volumes/Talkies"])
+def test_nothing_is_connected_to_a_place_that_will_be_gone(
+    nowhere_real: Path, monkeypatch: pytest.MonkeyPatch, capsys, place: str
+) -> None:
+    app = nowhere_real / place / "Talkies.app"
+    monkeypatch.setattr("talkies.shell_command.running_bundle", lambda: app)
+    (nowhere_real / ".cursor").mkdir()
+    with pytest.raises(InstallError, match="Move Talkies to Applications"):
+        mcp_install.connect("cursor")
+    assert cli.main(["mcp", "install", "cursor", "--yes"]) == 1
+    assert capsys.readouterr().err == (
+        "talkies: Move Talkies to Applications and open it from there first\n"
+    )
+    assert list((nowhere_real / ".cursor").iterdir()) == []
+    assert cli.main(["mcp", "install", "cursor", "--remove"]) == 0
 
 
 def test_the_window_connects_one_and_says_what_was_written(nowhere_real: Path) -> None:
