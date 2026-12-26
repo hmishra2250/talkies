@@ -1935,6 +1935,57 @@ class TranscriptStore:
             )
         return self.get(transcript_id) if result.rowcount else None
 
+    def find_moved(self, data: Path) -> int:
+        """Point the history at its recordings and notes after it was copied together with them to
+        another home folder: each row has their full paths. A file that isn't where its row says,
+        and is at the same place within ``data``, Talkies' folder here, is that row's, unless
+        another row has it already. Returns how many rows changed."""
+
+        inside = f"{data}{os.sep}"
+        with self._connect() as connection:
+            connection.row_factory = sqlite3.Row
+            rows = connection.execute(
+                """SELECT id, audio_path, note_path FROM transcripts
+                   WHERE substr(audio_path, 1, :long) != :inside
+                      OR substr(note_path, 1, :long) != :inside""",
+                {"inside": inside, "long": len(inside)},
+            ).fetchall()
+            moved = {
+                str(old): new
+                for row in rows
+                for old in (row["audio_path"], row["note_path"])
+                if old and (new := _moved_to(str(old), data)) is not None
+            }
+            if not moved:
+                return 0
+            connection.execute("BEGIN IMMEDIATE")
+            taken = {
+                path
+                for row in connection.execute("SELECT audio_path, note_path FROM transcripts")
+                for path in row
+            }
+            moved = {old: new for old, new in moved.items() if str(new) not in taken}
+            changed = 0
+            for row in rows:
+                audio, note = row["audio_path"], row["note_path"]
+                if audio not in moved and note not in moved:
+                    continue
+                connection.execute(
+                    "UPDATE transcripts SET audio_path = ?, note_path = ? WHERE id = ?",
+                    (
+                        str(moved.get(audio, audio)) if audio else None,
+                        str(moved.get(note, note)) if note else None,
+                        row["id"],
+                    ),
+                )
+                changed += 1
+            connection.commit()
+        for row in rows:
+            audio, note = row["audio_path"], row["note_path"]
+            if audio in moved and note:
+                notefile.moved_audio(Path(moved.get(note, note)), audio, str(moved[audio]))
+        return changed
+
     def recover_orphaned_audio(self, recordings: Path) -> list[int]:
         """Add history rows for recordings whose transcription never finished.
 
@@ -2694,6 +2745,23 @@ def _streaks(active: set[Any], today: Any) -> dict[str, int]:
         longest = max(longest, run)
         previous = day
     return {"current": current, "longest": longest, "active_days": len(active)}
+
+
+def _moved_to(old: str, data: Path) -> Path | None:
+    """Where a file of Talkies' folder on another computer, or in another home, is in this one;
+    None when it is still where it was, or isn't here."""
+
+    parts = Path(old).parts
+    if data.name not in parts[:-1] or ".." in parts:
+        return None
+    within = parts[len(parts) - parts[::-1].index(data.name) :]
+    new = data.joinpath(*within)
+    try:
+        if os.path.exists(old) or not new.is_file():  # exists: False where it may not look
+            return None
+    except OSError:
+        return None
+    return new
 
 
 def _recording_identity(path: Path) -> tuple[datetime, str]:

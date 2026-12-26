@@ -2742,21 +2742,19 @@ as history says which recording belongs to which words. Then open Talkies again.
 download again. Keep the copy somewhere safe: anybody who has it can read and hear
 everything, and it holds the keys to your calendar and send-to destinations.
 
-**To put it back**, or to move to a computer of the same kind where your home folder has the same
-path (`/Users/ana` on both, say): install Talkies there, quit it, and put the three folders in place
-of those it made. The speech model downloads again when you ask, or copy `~/.cache/huggingface` too.
-A Mac asks for its permissions again.
+**To put it back**, or to move to a computer of the same kind: install Talkies there, quit it, and
+put the three folders in place of those it made. Your home folder may have another name there: as it
+starts, Talkies finds the recordings and notes that came with the history. The speech model
+downloads again when you ask, or copy `~/.cache/huggingface` too. A Mac asks for its permissions
+again.
 
-**Where the home folder has another path**, or from a Mac to Linux or back, don't copy the
-recordings: history knows them by their full path, so each would turn up a second time, as a
-recording that was never transcribed. Do this instead:
+**From a Mac to Linux or back**, the settings don't all mean the same:
 
 1. On the old computer, choose **Settings › Privacy › Your things** and **Take everything out…**.
-   The folder it writes has the sound beside the words, to keep and to listen to.
-2. Quit Talkies on both, and copy `~/.local/state/talkies/history.sqlite3` to the same place on the
-   new one. All the words are in History there, without their sound.
-3. Open Talkies on the new computer, and take in `Words and settings.json` from that folder with
-   **Bring things in from another computer** ([Your things](#your-things)). The talk key, the
+2. Quit Talkies on both, and copy the last two folders, history and recordings together, to the same
+   place on the new one. Leave out `bin` and `runtimes`.
+3. Open Talkies on the new computer, and take in `Words and settings.json` from the folder of step 1
+   with **Bring things in from another computer** ([Your things](#your-things)). The talk key, the
    microphone and the permissions are chosen anew.
 
 ## Updates

@@ -222,6 +222,15 @@ def forget_audio(path: Path, audio_path: str) -> None:
             write(path, changed)
 
 
+def moved_audio(path: Path, old: str, new: str) -> None:
+    """Say in a note where its recording is now. Only that line, as in ``without_audio``."""
+
+    with contextlib.suppress(OSError, UnicodeDecodeError), lock(path):
+        note = path.read_text(encoding="utf-8")
+        if without_audio(note, old) != note:
+            write(path, note.replace(f"{AUDIO_FACT}`{old}`\n", f"{AUDIO_FACT}`{new}`\n", 1))
+
+
 def create(directory: Path, stem: str, content: str) -> Path:
     """A new note, ``<stem>.md``, or ``<stem>-2.md``... when that name is taken (two recordings
     saved in the same second): never written over another item's note."""

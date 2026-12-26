@@ -238,6 +238,58 @@ def test_write_note_creates_markdown(tmp_path: Path, monkeypatch) -> None:
     assert "remember this" in path.read_text(encoding="utf-8")
 
 
+def _moved(tmp_path: Path) -> tuple[TranscriptStore, Path, Path]:
+    """A history whose files were at /old/talkies and are in the folder returned last."""
+
+    old, data = tmp_path / "old" / "talkies", tmp_path / "home" / "talkies"
+    for folder in ("recordings", "meetings"):
+        (data / folder).mkdir(parents=True)
+    return TranscriptStore(tmp_path / "history.sqlite3"), old, data
+
+
+def test_a_history_moved_to_another_home_finds_its_files(tmp_path: Path) -> None:
+    store, old, data = _moved(tmp_path)
+    audio, note = Path("recordings/a.wav"), Path("meetings/a.md")
+    (data / audio).write_bytes(b"sound")
+    (data / note).write_text(f"# Standup\n\n- Audio: `{old / audio}`\n\nSee `{old / audio}`\n")
+    first = store.save(
+        mode="meeting", text="Hello.", audio_path=old / audio, note_path=old / note, metadata={}
+    )
+    gone = store.save(
+        mode="note", text="Gone.", audio_path=old / "recordings/b.wav", note_path=None, metadata={}
+    )
+    assert store.find_moved(data) == 1
+    row = store.get(first)
+    assert (row["audio_path"], row["note_path"]) == (str(data / audio), str(data / note))
+    assert store.get(gone)["audio_path"] == str(old / "recordings/b.wav")
+    # Its own line follows, so that it goes when the recording does; what the user wrote stays.
+    assert (data / note).read_text() == (
+        f"# Standup\n\n- Audio: `{data / audio}`\n\nSee `{old / audio}`\n"
+    )
+    assert store.find_moved(data) == 0
+
+
+def test_a_file_still_in_its_place_or_another_rows_is_left_alone(tmp_path: Path) -> None:
+    store, old, data = _moved(tmp_path)
+    for folder in (old, data):
+        (folder / "recordings").mkdir(parents=True, exist_ok=True)
+    for path in (old / "recordings/a.wav", data / "recordings/a.wav", data / "recordings/b.wav"):
+        path.write_bytes(b"sound")
+    paths = [
+        old / "recordings/a.wav",  # still there: this computer's own, elsewhere
+        data / "recordings/b.wav",
+        old / "recordings/b.wav",  # what is here is the one above
+        tmp_path / "elsewhere" / "b.wav",  # never was in Talkies' folder
+        old / "../talkies/../b.wav",
+    ]
+    ids = [
+        store.save(mode="note", text="x", audio_path=path, note_path=None, metadata={})
+        for path in paths
+    ]
+    assert store.find_moved(data) == 0
+    assert [store.get(one)["audio_path"] for one in ids] == [str(path) for path in paths]
+
+
 def test_recover_orphaned_audio_skips_known_and_empty_recordings(tmp_path: Path) -> None:
     store = TranscriptStore(tmp_path / "history.sqlite3")
     recordings = tmp_path / "recordings"
