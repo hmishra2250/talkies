@@ -77,17 +77,31 @@ def test_sites_save_move_and_stay_out_of_history(tmp_path):
         modes.changed(tables, "Two", {"sites": ["https://example.com/private"]})
 
 
+def _in_front(monkeypatch, pid, bundle):
+    """The browser ``pid`` in front, as the window server has it. The workspace still names the
+    app that was in front first, as it does in the service, which has no main run loop."""
+
+    running = SimpleNamespace(
+        processIdentifier=lambda: int(pid), bundleIdentifier=lambda: bundle, isTerminated=bool
+    )
+    first = SimpleNamespace(
+        processIdentifier=lambda: 1, bundleIdentifier=lambda: "com.apple.finder"
+    )
+    workspace = SimpleNamespace(frontmostApplication=lambda: first)
+    kinds = SimpleNamespace(
+        runningApplicationWithProcessIdentifier_=lambda n: running if n == int(pid) else None
+    )
+    appkit = SimpleNamespace(
+        NSWorkspace=SimpleNamespace(sharedWorkspace=lambda: workspace), NSRunningApplication=kinds
+    )
+    monkeypatch.setitem(sys.modules, "AppKit", appkit)
+    monkeypatch.setattr("talkies.macos.frontmost_app", lambda: (pid, "Browser"))
+    return running
+
+
 def test_reads_only_focused_browser_document(monkeypatch):
     calls = []
-    running = SimpleNamespace(
-        processIdentifier=lambda: 123, bundleIdentifier=lambda: "com.apple.Safari"
-    )
-    workspace = SimpleNamespace(frontmostApplication=lambda: running)
-    monkeypatch.setitem(
-        sys.modules,
-        "AppKit",
-        SimpleNamespace(NSWorkspace=SimpleNamespace(sharedWorkspace=lambda: workspace)),
-    )
+    running = _in_front(monkeypatch, "123", "com.apple.Safari")
     values = {
         ("app", "focused"): "window",
         ("window", "role"): "AXWindow",
@@ -115,7 +129,7 @@ def test_reads_only_focused_browser_document(monkeypatch):
     calls.clear()
     assert sites.front_host("123") == "" and not calls
     running.bundleIdentifier = lambda: "com.apple.Safari"
-    workspace.frontmostApplication = lambda: SimpleNamespace(processIdentifier=lambda: 999)
+    monkeypatch.setattr("talkies.macos.frontmost_app", lambda: ("999", "Notes"))
     assert sites.front_host("123") == ""
 
 
@@ -139,15 +153,7 @@ def test_service_only_reads_sites_after_consent_and_without_explicit_pick(tmp_pa
 
 
 def test_changed_window_and_inaccessible_documents_fall_back(monkeypatch):
-    running = SimpleNamespace(
-        processIdentifier=lambda: 123, bundleIdentifier=lambda: "com.google.Chrome"
-    )
-    workspace = SimpleNamespace(frontmostApplication=lambda: running)
-    monkeypatch.setitem(
-        sys.modules,
-        "AppKit",
-        SimpleNamespace(NSWorkspace=SimpleNamespace(sharedWorkspace=lambda: workspace)),
-    )
+    _in_front(monkeypatch, "123", "com.google.Chrome")
     calls = []
 
     def get(element, attribute, _):

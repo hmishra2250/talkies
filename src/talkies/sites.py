@@ -66,16 +66,22 @@ def front_host(target: str | None) -> str:
 
 def _mac_host(target: str) -> str:
     import ApplicationServices as AX
-    from AppKit import NSWorkspace
+    from AppKit import NSRunningApplication
 
-    workspace = NSWorkspace.sharedWorkspace()
+    from . import macos
 
-    def front():
-        app = workspace.frontmostApplication()
-        return app if app is not None and str(app.processIdentifier()) == target else None
+    def in_front() -> bool:
+        # From the window server: NSWorkspace's answer goes stale in the service, which has no
+        # main run loop (macos.frontmost_app).
+        return macos.frontmost_app()[0] == target
 
-    running = front()
-    if running is None or running.bundleIdentifier() not in BROWSERS or not AX.AXIsProcessTrusted():
+    running = NSRunningApplication.runningApplicationWithProcessIdentifier_(int(target))
+    if (
+        running is None
+        or running.bundleIdentifier() not in BROWSERS
+        or not in_front()
+        or not AX.AXIsProcessTrusted()
+    ):
         return ""
     app = AX.AXUIElementCreateApplication(int(target))
     AX.AXUIElementSetMessagingTimeout(app, 0.025)
@@ -89,6 +95,6 @@ def _mac_host(target: str) -> str:
         return ""
     value = get(window, AX.kAXDocumentAttribute)
     # A window or application switched while reading: discard the result.
-    if front() is None or get(app, AX.kAXFocusedWindowAttribute) != window:
+    if not in_front() or get(app, AX.kAXFocusedWindowAttribute) != window:
         return ""
     return from_url(value)
