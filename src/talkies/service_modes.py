@@ -203,6 +203,7 @@ class ServiceModes:
                 was=config.dictionaries,
                 modes=tables if tables != config.modes else None,
                 modes_were=config.modes,
+                renamed=(old, name) if entries is not None and name != old else None,
             )
             config.dictionaries, config.modes = values, tables
         return {"ok": True}

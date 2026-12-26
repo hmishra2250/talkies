@@ -9,7 +9,13 @@ import pytest
 
 from talkies import config as settings
 from talkies import outbound, retention, settings_file
-from talkies.config import DEFAULT_CONFIG, load_config, save_replacements, save_setting
+from talkies.config import (
+    DEFAULT_CONFIG,
+    load_config,
+    save_dictionaries,
+    save_replacements,
+    save_setting,
+)
 
 GOOD = """[transcription]
 language = "de"
@@ -143,6 +149,54 @@ def test_a_link_to_nothing_keeps_to_the_safe_side(path) -> None:
     config = load_config(path)
     assert config.behavior.never_send is True and outbound.never() is True
     assert "a link to a file that isn’t there" in config.troubles[0]["text"]
+
+
+def test_a_change_through_a_link_to_nothing_stays_on_the_safe_side(path) -> None:
+    (path.parent / "dotfiles").mkdir()
+    path.symlink_to(path.parent / "dotfiles" / "config.toml")
+    save_setting("behavior", "restore_clipboard", False, path)
+    config = load_config(path)
+    assert path.is_symlink() and config.troubles == []
+    assert config.behavior.never_send is True and config.behavior.restore_clipboard is False
+    assert config.behavior.dictation_audio_retention_days == 0
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        "behavior.never_send = true\nbehavior.paste = false\n",
+        "behavior = { never_send = true, paste = false }\n",
+        '# mine\nbehavior."never_send" = true\nbehavior.paste = false # so\n',
+    ],
+)
+def test_a_table_written_in_another_of_tomls_ways_can_be_changed(path, written) -> None:
+    path.write_text(f'{written}[audio]\nmicrophone = "default"\n', encoding="utf-8")
+    save_setting("behavior", "restore_clipboard", False, path)
+    config = load_config(path)
+    assert (config.behavior.never_send, config.behavior.paste) == (True, False)
+    assert config.behavior.restore_clipboard is False and config.audio.microphone == "default"
+    assert config.troubles == []
+
+
+def test_a_heading_that_is_a_value_is_kept_as_a_comment_when_something_is_changed(path) -> None:
+    path.write_text('behavior = 5\ndictionaries = 3\n[audio]\nmicrophone = "default"\n')
+    save_setting("behavior", "restore_clipboard", False, path)
+    save_dictionaries({"Acme": {"cube cuddle": "kubectl"}}, path, was={})
+    config = load_config(path)
+    assert config.behavior.restore_clipboard is False and config.troubles == []
+    assert config.behavior.never_send is True  # as it was read before the change
+    assert config.dictionaries == {"Acme": {"cube cuddle": "kubectl"}}
+    assert "couldn't read this line: behavior = 5" in path.read_text()
+
+
+def test_words_typed_by_hand_go_with_a_dictionary_that_is_renamed(path) -> None:
+    path.write_text('[dictionaries]\n"Acme" = { "cube cuddle" = "kubectl" }\n')
+    was = load_config(path).dictionaries
+    path.write_text('[dictionaries]\n"Acme" = { "cube cuddle" = "kubectl", "plim see" = "Plimsy" }')
+    values = {"Acme Ltd": dict(was["Acme"])}
+    save_dictionaries(values, path, was=was, renamed=("Acme", "Acme Ltd"))
+    words = {"cube cuddle": "kubectl", "plim see": "Plimsy"}
+    assert load_config(path).dictionaries == {"Acme Ltd": words}
 
 
 def test_a_change_after_that_keeps_the_old_file_and_writes_one_that_can_be_read(path) -> None:
