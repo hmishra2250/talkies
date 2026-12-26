@@ -119,6 +119,23 @@ def test_a_command_that_is_there_already_is_left_as_it_is(
     assert link.is_symlink()
 
 
+def test_a_link_left_by_a_talkies_that_is_gone_is_replaced(home: Path) -> None:
+    """uv's, whose folder was thrown away by hand: there is no command to type then."""
+
+    link = home / ".local/bin/talkies"
+    link.parent.mkdir(parents=True)
+    link.symlink_to(home / ".local/share/uv/tools/talkies-local/bin/talkies")
+    assert shell_command.status()["state"] == "off"
+    assert shell_command.place()["ours"] is True
+    assert not link.is_symlink() and VERSION.match(typed(link, "--version").stdout)
+    link.unlink()
+    link.symlink_to(home / "work/another/talkies")  # somebody else's, on a disk that is out
+    assert shell_command.status()["state"] == "taken"
+    with pytest.raises(ValueError, match="another program"):
+        shell_command.place()
+    assert link.is_symlink()
+
+
 @pytest.mark.parametrize("content", ["#!/bin/sh\necho mine\n", ""])
 def test_a_file_that_is_not_talkies_is_never_touched(home: Path, content: str) -> None:
     path = home / ".local/bin/talkies"
