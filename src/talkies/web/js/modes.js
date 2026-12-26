@@ -532,6 +532,9 @@ async function removeWordSet() {
   try {
     const file = await turnWords(before, null);
     S.wordDrafts.delete(name);
+    const pressed = document.activeElement?.dataset?.action === "dictionary-remove";
+    updatePage();
+    if (pressed) nodes.page.querySelector('[data-input="dictionary-choose"]')?.focus(); // not a button further down
     didWordSet(before, null, { said: `Removed ${name}${used.length ? `, which ${listed(used.map((one) => one.mode))} used` : ""}`, undone: `${name} is back`, used, draft, file });
   } catch (error) {
     S.wordState = error.message;

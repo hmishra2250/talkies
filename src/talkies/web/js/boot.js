@@ -10,6 +10,13 @@ function keyForSheet(event) {
   if (over && !over.contains(event.target)) event.stopPropagation(); // Escape still closes it: the browser does that
 }
 
+let beforeToast = null; // what had the keyboard before a message's button did
+function closeToast() {
+  const had = nodes.toast.contains(document.activeElement);
+  nodes.toast.hidden = true;
+  if (had) giveBack(beforeToast);
+}
+
 function boot() {
   window.addEventListener("keydown", keyForSheet, true);
   nodes.menuButton.innerHTML = svg("menu");
@@ -50,8 +57,17 @@ function boot() {
   nodes.toast.addEventListener("click", (event) => {
     const button = event.target.closest("button");
     if (!button) return;
-    nodes.toast.hidden = true;
-    if (button.dataset?.action) takeBack(button.dataset.action);
+    if (button.dataset?.action) {
+      nodes.toast.hidden = true;
+      takeBack(button.dataset.action).then(() => document.activeElement === document.body && focusPage());
+    } else closeToast();
+  });
+  nodes.toast.addEventListener("focusin", (event) => {
+    if (!nodes.toast.contains(event.relatedTarget)) beforeToast = event.relatedTarget;
+  });
+  // Escape, once nothing on the page had a use for it, is for the error that stays until it is read.
+  window.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !event.defaultPrevented && !nodes.toast.hidden && nodes.toast.dataset.tone === "error") closeToast();
   });
   listenForFiles();
   listenForItems();
