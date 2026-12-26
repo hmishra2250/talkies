@@ -466,8 +466,8 @@ Code, Codex, Claude Desktop and other clients: the live meeting (or only what is
 assistant last looked), recent meetings, transcripts with speaker names, your notes and
 write-ups, search, and prompts such as "Catch me up". Meeting text is marked as data, not
 instructions. It only reads, unless you turn on Settings › Connections › "Lets AI assistants rename
-speakers and add notes". Private meetings are left out. What a tool returns becomes part of your
-conversation with that assistant. Connect one in setup, in Settings › Connections, or with
+speakers, add notes and add words". Private meetings are left out. What a tool returns becomes part
+of your conversation with that assistant. Connect one in setup, in Settings › Connections, or with
 `talkies mcp install`. Setup: [docs/mcp.md](docs/mcp.md).
 
 </details>

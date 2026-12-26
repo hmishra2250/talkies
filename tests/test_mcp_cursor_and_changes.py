@@ -500,6 +500,30 @@ def test_what_an_assistant_added_is_never_read_back_as_the_users(
     assert f"- my own line\n\n(An assistant added this, not me:)\n{added}" in prompt
 
 
+def test_an_assistant_adds_names_to_the_dictionary(tmp_path: Path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    given = {"words": [{"written": "Kestravo", "heard": ["kes travo"]}, "Plimsy"]}
+    assert "add_words" not in _tool_names()
+    refused = call("add_words", given)
+    assert refused["isError"] and "add words" in text_of(refused)
+    kwargs = _changing(instance)
+    assert "add_words" in _tool_names(allow_changes=lambda: True)
+    added = call("add_words", given, **kwargs)
+    assert text_of(added).startswith("Added to the dictionary: Kestravo, Plimsy.")
+    assert instance.config.replacements == {
+        "Kestravo": "Kestravo",
+        "kes travo": "Kestravo",
+        "Plimsy": "Plimsy",
+    }
+    again = call("add_words", given, **kwargs)
+    assert "has all of this already" in text_of(again) and not again["isError"]
+    other = call("add_words", {"words": [{"written": "Plimsey", "heard": ["plimsy"]}]}, **kwargs)
+    assert "Left as the user has it, written another way: plimsy" in text_of(other)
+    wrong = call("add_words", {"words": [{"heard": ["x"]}]}, **kwargs)
+    assert wrong["isError"] and "didn't make the change" in text_of(wrong)
+    assert call("add_words", {}, **kwargs)["isError"]
+
+
 def test_add_note_says_when_the_markdown_note_is_gone(tmp_path: Path, monkeypatch) -> None:
     instance = service(tmp_path, monkeypatch)
     meeting = _saved_meeting(instance)

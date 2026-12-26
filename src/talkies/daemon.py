@@ -395,10 +395,11 @@ DISCARDED_REFUSAL = (
     "This meeting was discarded: Talkies doesn't hand it to AI assistants. Restore it to share it."
 )
 DISCARDED_SEND_REFUSAL = "It was discarded meanwhile, so Talkies doesn't send it"
-# An AI assistant asked to change a meeting (rename a speaker, add a note) with the setting off.
+# An AI assistant asked to change something (rename a speaker, add a note or a word) with the
+# setting off.
 MCP_CHANGES_OFF = (
     "Assistants can only read Talkies: turn on Settings › Connections › "
-    "“Lets AI assistants rename speakers and add notes” first."
+    "“Lets AI assistants rename speakers, add notes and add words” first."
 )
 WRITE_UP_HANDOFF_CHARS = 120_000
 # The most a meeting's typed notes may hold (the window's notes box stops there too).
@@ -6056,16 +6057,18 @@ class TalkiesService:
             return self._name_voice(voice, name, transcript_id)
 
     def _assistant_refusal(
-        self, request: dict[str, Any], target: ActiveRecording | dict[str, Any]
+        self, request: dict[str, Any], target: ActiveRecording | dict[str, Any] | None = None
     ) -> str | None:
         """Why a change asked for by an AI assistant (through ``talkies mcp``, ``via: mcp``) is
         refused, or None. The user turns such changes on in Settings; a private or discarded
-        meeting is never changed by one, whatever the setting."""
+        meeting (``target``) is never changed by one, whatever the setting."""
 
         if request.get("via") != "mcp":
             return None
         if self.config.behavior.mcp_allow_changes is not True:  # a quoted "false" is not true
             return MCP_CHANGES_OFF
+        if target is None:  # no meeting's: words for the dictionary (words.py)
+            return None
         if isinstance(target, ActiveRecording):
             private = target.private
         else:

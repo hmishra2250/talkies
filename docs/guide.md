@@ -1518,7 +1518,7 @@ on Linux), and the field splits into what is heard and what is written. Paste a 
 line or with commas between, and it shows what would be added before you add it; what you already
 have is pointed out and stays as it is. Press a word to change it or the ways it is heard, and
 Backspace to delete it (⌘Z brings it back). Each word says how often it was written, and whether it
-came from another app or from a fix.
+came from another app, from a fix, or from an AI assistant you let add words.
 
 ### Learns from your fixes
 
@@ -2073,8 +2073,9 @@ every measurement are in [meetings.md](meetings.md).
   It can list the decisions and action items of many meetings, each with its time
   and quote, and a Claude Code plugin turns a call into a brief to build from. Meeting
   text reaches the assistant marked as data, not instructions. With Settings › Connections › "Lets
-  AI assistants rename speakers and add notes" on (off by default), an assistant can also
-  rename a speaker or add to a meeting's notes, never in a private or discarded one. With "Lets
+  AI assistants rename speakers, add notes and add words" on (off by default), an assistant can also
+  rename a speaker or add to a meeting's notes, never in a private or discarded one, and add names
+  to [your dictionary](#your-dictionary) ("add our repo's names to Talkies"). With "Lets
   AI assistants ask you a question by voice" on (off by default), a coding agent can show you a
   question in the pill: hold the talk key to answer, or press Esc (macOS) or **Decline**. Your
   words go back to the agent that asked and are not pasted. Talkies never starts listening by
@@ -2529,7 +2530,7 @@ speech model and microphone, the talk key and voice note key, **Recordings** (wh
 and for how long), **Meetings** (the speech model for meetings, what
 happens when a call starts, and how voices are told apart), **Meeting notes** (the local
 model's server and name, or the subscription's model) and **Advanced**: clipboard restore and
-its delay, whether AI assistants may rename speakers and add notes (MCP) or ask you a question
+its delay, whether AI assistants may rename speakers, add notes and add words (MCP) or ask you a question
 by voice, when the speech model's memory is released, how Talkies records and how the speech
 model runs. **Privacy** has **Never send anything** and
 [the record of what left](#what-left-this-computer). Everything is saved to
