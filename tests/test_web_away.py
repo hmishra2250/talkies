@@ -237,3 +237,48 @@ return { away, back, failed, again: shown() };
 """,
     )
     assert result == {"away": [True, False], "back": True, "failed": False, "again": True}
+
+
+def test_meetings_that_could_not_be_loaded_are_not_said_to_be_none(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        WINDOW
+        + """
+H.routes["/api/history"] = () => ({ ok: false, error: "busy" });
+go("meetings");
+await H.advance(0);
+const failed = region("mtg-past").innerHTML;
+H.routes["/api/history"] = () => ({ ok: true, items: [] });
+await poll();
+return { failed, none: region("mtg-past").innerHTML };
+""",
+    )
+    assert "Couldn’t load your meetings: busy" in result["failed"]
+    assert "No meetings yet" not in result["failed"] and "No meetings yet" in result["none"]
+
+
+def test_a_model_that_could_not_be_asked_about_is_not_said_to_be_missing(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        """
+H.routes["/api/notes-model"] = () => ({ ok: false, error: "busy" });
+await loadNotesModel({ fresh: true });
+const failed = nobodyAnswers();
+H.routes["/api/notes-model"] = () => ({ ok: true, model: null, templates: [] });
+await loadNotesModel({ fresh: true });
+return [failed, nobodyAnswers()];
+""",
+    )
+    assert result == [False, True]
+
+
+def test_what_nobody_answered_is_said_in_the_windows_own_words(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        """
+H.routes["/api/anything"] = () => { throw new TypeError("Failed to fetch"); };
+const why = (asked) => asked.then(() => "", (error) => [error.message, Boolean(error.body)]);
+return [await why(getJson("/api/anything")), await why(sendJson("/api/anything", "POST", {}))];
+""",
+    )
+    assert result == [["Talkies isn’t answering", False]] * 2
