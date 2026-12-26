@@ -6114,8 +6114,15 @@ class TalkiesService:
             self.store.update_metadata(transcript_id, {"notes": combined, typed.KEPT: times})
             note_error = ""
             if path is not None:
+                row = self.store.get(transcript_id) or {}
+                metadata = earlier_text.metadata_of(row)
                 try:
-                    if not notefile.update(path, add_notes=added):
+                    if not notefile.update(
+                        path,
+                        add_notes=added,
+                        summary=str(metadata.get("summary") or "") or None,
+                        stale=notefile.summary_is_stale(row, metadata),
+                    ):
                         note_error = (
                             f"Saved in History; its Markdown note {path.name} wasn’t there "
                             "(moved or deleted), so it doesn’t have it."
@@ -6175,8 +6182,13 @@ class TalkiesService:
         hints = self._voice_hints(
             {**metadata, "voices": voices, "segments": segments}, exclude=transcript_id
         )
+        basis = (
+            {"summary_basis": notefile.summary_fingerprint(row)}
+            if metadata.get("summary") and not notefile.summary_is_stale(row)
+            else {}
+        )
         self.store.update_metadata(
-            transcript_id, {"voices": voices, "segments": segments, "voice_hints": hints}
+            transcript_id, {**basis, "voices": voices, "segments": segments, "voice_hints": hints}
         )
         if self.config.behavior.remember_voices:
             self._learn_voices(transcript_id, voices, named={same or voice})
@@ -6480,9 +6492,15 @@ class TalkiesService:
         segments = files.without_side(metadata, segments)
         hints = self._voice_hints({**metadata, "segments": segments, "voices": voices}, known=known)
         seconds = round(time.perf_counter() - clock, 2)
+        basis = (
+            {"summary_basis": notefile.summary_fingerprint(row)}
+            if metadata.get("summary") and not notefile.summary_is_stale(row)
+            else {}
+        )
         self.store.update_metadata(
             transcript_id,
             {
+                **basis,
                 "segments": segments,
                 "voices": voices,
                 "voices_status": "done",
@@ -7563,7 +7581,7 @@ class TalkiesService:
                         "summary_partial": partial,
                         **({"summary_parts": len(parts)} if parts else {}),
                         # What it was made from: a correction meanwhile marks it (notefile).
-                        "summary_basis": notefile.fingerprint(row.get("text")),
+                        "summary_basis": notefile.summary_fingerprint(row),
                     },
                     drop=("reworded", "corrected"),  # those of the one it replaces
                 )
@@ -7869,9 +7887,15 @@ class TalkiesService:
         path = Path(str(row["note_path"]))
         with notefile.lock(path):
             row = self.store.get(transcript_id) or {}
-            after = str(earlier_text.metadata_of(row).get("notes") or "")
+            metadata = earlier_text.metadata_of(row)
+            after = str(metadata.get("notes") or "")
             try:
-                notefile.update(path, my_notes=(before, after))
+                notefile.update(
+                    path,
+                    my_notes=(before, after),
+                    summary=str(metadata.get("summary") or "") or None,
+                    stale=notefile.summary_is_stale(row, metadata),
+                )
             except notefile.NoteWriteError as exc:
                 LOG.warning("Updating the note of #%s failed: %s", transcript_id, exc.reason)
                 return (

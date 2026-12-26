@@ -2116,7 +2116,7 @@ def _for_window(metadata: dict[str, object]) -> dict[str, object]:
     return out
 
 
-# What earlier_text.shown and notefile.summary_is_stale read of an item's metadata.
+# What earlier_text.shown reads of an item's metadata.
 _LOOKED_AT = ("spoken_edit", "summary", "summary_basis")
 
 
@@ -2159,7 +2159,7 @@ def _normalise_transcript(row: dict[str, object]) -> dict[str, object]:
         "text_only": fixed_lines.text_only(row.get("edited_at"), text, parsed),
         "shown": earlier_text.shown(small),  # comes back with a button that replaces the text
         # Its write-up was made from a transcript corrected since (notefile.summary_is_stale).
-        "summary_stale": notefile.summary_is_stale(small),
+        "summary_stale": notefile.summary_is_stale(row, parsed),
         "folder_id": int(row["folder_id"]) if row.get("folder_id") is not None else None,
         "folder": str(row["folder_name"]) if row.get("folder_name") else None,
     }

@@ -1,0 +1,166 @@
+"""A write-up belongs to the speaker attribution its writer received."""
+
+import json
+import threading
+import time
+from datetime import datetime, timedelta
+from pathlib import Path
+
+import pytest
+from test_note_integrity import _local_writer, _note, _voiced_meeting, _wait_for_write_up
+from test_service import service
+
+from talkies import brief, meeting_recall, notefile
+from talkies.dashboard import _DashboardContext
+
+
+@pytest.mark.parametrize("legacy", [False, "untracked", "text-only"])
+def test_renaming_a_speaker_marks_the_existing_write_up_stale(tmp_path, monkeypatch, legacy):
+    instance = service(tmp_path, monkeypatch)
+    meeting = _voiced_meeting(instance)
+    if legacy:
+        metadata = {"summary": "- Them: approve the transfer"}
+        if legacy == "text-only":
+            metadata["summary_basis"] = notefile.fingerprint(instance.store.get(meeting)["text"])
+        instance.store.update_metadata(meeting, metadata)
+    else:
+        _local_writer(monkeypatch)
+        instance.write_up_meeting(transcript_id=meeting)
+        _wait_for_write_up(instance)
+    assert not notefile.summary_is_stale(instance.store.get(meeting))
+    instance._name_voice("them", "Priya", meeting)
+    assert notefile.summary_is_stale(instance.store.get(meeting))
+    assert _DashboardContext.from_target(instance).get(meeting)["summary_stale"]
+    assert notefile.STALE_LINE in _note(instance, meeting)
+    _local_writer(monkeypatch)
+    instance.write_up_meeting(transcript_id=meeting)
+    _wait_for_write_up(instance)
+    assert not notefile.summary_is_stale(instance.store.get(meeting))
+    assert not _DashboardContext.from_target(instance).get(meeting)["summary_stale"]
+
+
+def test_speaker_changes_during_generation_do_not_relabel_the_write_up_as_current(
+    tmp_path, monkeypatch
+):
+    instance = service(tmp_path, monkeypatch)
+    meeting = _voiced_meeting(instance)
+    gate = threading.Event()
+    _local_writer(monkeypatch, gate=gate)
+    instance.write_up_meeting(transcript_id=meeting)
+    try:
+        instance._name_voice("them", "Priya", meeting)
+    finally:
+        gate.set()
+    _wait_for_write_up(instance)
+    assert notefile.summary_is_stale(instance.store.get(meeting))
+    assert "Priya: Yes" in _note(instance, meeting)
+
+
+def test_old_write_up_cannot_supply_decisions_or_action_owners_to_home():
+    now = datetime.now().astimezone()
+    row = {
+        "id": 1,
+        "mode": "meeting",
+        "text": "The corrected transcript",
+        "status": "saved",
+        "created_at": now.isoformat(),
+        "metadata_json": json.dumps(
+            {
+                "summary": "## Decisions\n- Ship Friday\n\n## Action items\n- [ ] You: ship Friday",
+                "summary_basis": notefile.fingerprint("The old transcript"),
+            }
+        ),
+    }
+    assert meeting_recall.todos([row], since=now - timedelta(days=1)) == []
+    recall = meeting_recall.recall([row], now=now)
+    assert recall["actions"] == recall["decisions"] == []
+    assert recall["meetings"] == 1 and recall["written"] == 0
+    assert not meeting_recall.ended([row], now=now)[0]["written"]
+    metadata = json.loads(row["metadata_json"])
+    metadata["calendar"] = {"uid": "weekly"}
+    row["metadata_json"] = json.dumps(metadata)
+    found = brief.build({"uid": "weekly"}, [row])
+    assert found["actions"] == found["decisions"] == []
+    assert not found["meetings"][0]["written"]
+
+
+def test_late_speaker_separation_invalidates_old_action_owners(tmp_path, monkeypatch):
+    instance = service(tmp_path, monkeypatch)
+    meeting = _voiced_meeting(instance)
+    segments = json.loads(instance.store.get(meeting)["metadata_json"])["segments"]
+    segments = [
+        segments[0],
+        {**segments[1], "end": 3.0, "text": "Yes,"},
+        {**segments[1], "start": 3.0, "text": "approve it."},
+    ]
+    instance.store.update_metadata(
+        meeting, {"summary": "- Them: approve the transfer", "segments": segments}
+    )
+    result = {
+        "turns": [[2.0, 3.0, 1], [3.0, 4.0, 2]],
+        "voices": {
+            "1": {"seconds": 1.0, "embedding": [1.0, 0.0]},
+            "2": {"seconds": 1.0, "embedding": [0.0, 1.0]},
+        },
+    }
+    assert instance._label_voices(meeting, result, None, None, time.perf_counter())["ok"]
+    assert notefile.summary_is_stale(instance.store.get(meeting))
+    assert notefile.STALE_LINE in _note(instance, meeting)
+
+
+def test_only_changes_to_the_writer_inputs_invalidate_a_new_summary():
+    metadata = {
+        "summary": "Priya approved it",
+        "segments": [{"start": 0, "end": 2, "text": "Approved", "voice": "them-1"}],
+        "voices": {"them-1": {"name": "Priya", "embedding": [1, 0]}},
+    }
+    row = {"text": "Approved", "mode": "meeting"}
+    metadata["summary_basis"] = notefile.summary_fingerprint(row, metadata)
+    metadata["voices"]["them-1"]["embedding"] = [0, 1]
+    metadata["voice_hints"] = {"them-1": "Ana"}
+    assert not notefile.summary_is_stale(row, metadata)
+    metadata["voices"]["them-1"]["name"] = "Ana"
+    assert notefile.summary_is_stale(row, metadata)
+    row["edited_at"] = "now"
+    metadata["summary_basis"] = notefile.summary_fingerprint(row, metadata)
+    metadata["voices"]["them-1"]["name"] = "Bo"
+    assert not notefile.summary_is_stale(row, metadata)
+    metadata["notes"] = "The approval was withdrawn"
+    assert notefile.summary_is_stale(row, metadata)
+
+
+@pytest.mark.parametrize("change", ["append", "replace"])
+def test_notes_changes_refresh_the_summary_warning_without_losing_personal_sections(
+    tmp_path, monkeypatch, change
+):
+    instance = service(tmp_path, monkeypatch)
+    meeting = _voiced_meeting(instance)
+    _local_writer(monkeypatch)
+    instance.write_up_meeting(transcript_id=meeting)
+    _wait_for_write_up(instance)
+    path = Path(instance.store.get(meeting)["note_path"])
+    personal = "Keep this paragraph from my editor."
+    follow_up = "## Follow-up\n\nKeep this section too.\n"
+    path.write_text(path.read_text() + f"\n## My notes\n\n{personal}\n\n{follow_up}")
+    added = "The approval was withdrawn."
+    if change == "append":
+        assert instance.add_meeting_note(meeting, added).get("note_error") is None
+    else:
+        assert instance.handle(
+            {"command": "write_my_notes", "id": meeting, "text": added, "was": ""}
+        )["ok"]
+    assert notefile.summary_is_stale(instance.store.get(meeting))
+    assert _DashboardContext.from_target(instance).get(meeting)["summary_stale"]
+    note = path.read_text()
+    assert notefile.STALE_LINE in note
+    assert personal in note and follow_up in note
+    # Replacement preserves a My notes section edited outside Talkies.
+    assert (added in note) == (change == "append")
+    assert "You: Shall we approve it?" in note
+    assert instance.handle({"command": "write_my_notes", "id": meeting, "text": "", "was": added})[
+        "ok"
+    ]
+    assert not notefile.summary_is_stale(instance.store.get(meeting))
+    note = path.read_text()
+    assert notefile.STALE_LINE not in note
+    assert personal in note and follow_up in note
