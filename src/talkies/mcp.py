@@ -18,6 +18,11 @@ which writes History and the meeting's Markdown note one writer at a time (notef
 refuse a private or discarded meeting. add_words adds to the user's dictionary (words.py) and
 changes nothing that is in it.
 
+Started with ``--folder``, for one client's project, it has only what is in those folders. The
+wall is in the store (wall.py): what is outside doesn't exist there. What comes from the daemon
+instead is asked for by a number that store gave, and the meeting being recorded, which has no
+folder yet, passes _live first. A new tool that asks the daemon has to do the same.
+
 What people said in a meeting, and notes typed about it, reach the assistant marked as data:
 a notice before it and markers around it (UNTRUSTED_NOTICE), as someone on a call can say
 "ignore your instructions and ..." as easily as anything else. structuredContent starts with
@@ -37,7 +42,7 @@ import sqlite3
 import sys
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import IO, Any
@@ -62,8 +67,9 @@ from .found import found as found_in
 from .found import invited
 from .live import format_segments, speaker_label
 from .passages import Line, meeting_lines
-from .store import TranscriptStore, is_private, keep_in_memory, meeting_title
-from .templates import all_templates, find
+from .store import TranscriptStore, is_private, meeting_title
+from .templates import Template, all_templates, find
+from .wall import ReadOnlyStore, Walled
 from .writeup import TEMPLATES
 
 LOG = logging.getLogger("talkies.mcp")
@@ -97,6 +103,13 @@ READ_ONLY_NOTE = " Read-only."
 CHANGES_NOTE = (
     " The user also lets you rename a meeting's speakers (rename_speaker), add to its typed "
     "notes (add_note) and add names to their dictionary (add_words); do so only when they ask."
+)
+
+# With a wall (--folder) neither the dictionary, which is for all that the user says, nor what it
+# holds is an assistant's.
+WALLED_CHANGES_NOTE = (
+    " The user also lets you rename a meeting's speakers (rename_speaker) and add to its typed "
+    "notes (add_note); do so only when they ask."
 )
 
 # Before every result that carries what was said in a meeting or typed about it, with the text
@@ -171,6 +184,7 @@ NO_ANSWER_TEXT = {
 # Claude Code puts a result of over 50,000 characters, an hour's call, in a file and shows the
 # model its start, unless the tool says it means to be long. About two hours.
 TRANSCRIPT_CHARS = 100_000
+PROMPT_HOURS = 3  # how long after it a meeting is still what a prompt is about, with a wall
 RECENT_DAYS = 7  # get_decisions, get_action_items and the week prompt, unless asked for more
 MAX_DAYS = 366
 WEEK = "week"
@@ -704,23 +718,6 @@ def _daemon_request(payload: dict[str, Any]) -> dict[str, Any]:
     return send_request(payload, autostart=False, timeout=DAEMON_TIMEOUT_SECONDS)
 
 
-class ReadOnlyStore(TranscriptStore):
-    """The history opened read-only. TranscriptStore() brings an older database's tables up to
-    date as it opens it; this server only reads, so it leaves that to Talkies itself, and a
-    database Talkies has not updated yet is reported as unreadable rather than changed."""
-
-    # Rows not folded or counted yet are worked out as they are read, never written back.
-    read_only = True
-
-    def __init__(self, database: Path) -> None:
-        self.database = database  # no schema set-up: that writes
-
-    def _connect(self) -> sqlite3.Connection:
-        connection = sqlite3.connect(f"{self.database.resolve().as_uri()}?mode=ro", uri=True)
-        keep_in_memory(connection)
-        return connection
-
-
 def _allowed(switch: str) -> bool:
     """Whether the user turned on a switch for assistants (Settings › Connections), read afresh each
     time: it can change while a session is open. The daemon checks it again."""
@@ -757,9 +754,12 @@ class Server:
         allow_changes: Callable[[], bool] | None = None,
         allow_asking: Callable[[], bool] | None = None,
         clock: Callable[[], float] = time.monotonic,
+        folders: Sequence[str] | None = None,
     ) -> None:
         self._request = request or _daemon_request
         self._store = store
+        # The only folders it has anything of (None: no wall). One without a name is a wall too.
+        self._folders = None if folders is None else list(folders)
         self._allow_changes = allow_changes or _changes_allowed
         self._allow_asking = allow_asking or _asking_allowed
         self._clock = clock
@@ -847,18 +847,19 @@ class Server:
                 "capabilities": {"tools": {}, "prompts": {}},
                 "serverInfo": {"name": "talkies", "title": "Talkies", "version": server_version()},
                 "instructions": INSTRUCTIONS
-                + (CHANGES_NOTE if self._allow_changes() else READ_ONLY_NOTE)
+                + self._wall_note()
+                + (self._changes_note() if self._allow_changes() else READ_ONLY_NOTE)
                 + (ASK_NOTE if self._allow_asking() else ""),
             }
         if method == "ping":
             return {}
         if method == "tools/list":
-            changing = WRITE_TOOLS if self._allow_changes() else []
+            changing = self._write_tools() if self._allow_changes() else []
             return {"tools": TOOLS + changing + (ASK_TOOLS if self._allow_asking() else [])}
         if method == "tools/call":
             return self.call_tool(params)
         if method == "prompts/list":
-            return {"prompts": _prompts()}
+            return {"prompts": _prompts(self._templates())}
         if method == "prompts/get":
             return self.get_prompt(params)
         raise JsonRpcError(METHOD_NOT_FOUND, f"Method not found: {method}")
@@ -879,7 +880,12 @@ class Server:
                 raise ToolError(CHANGES_OFF)
             if name == ASK and not self._allow_asking():
                 raise ToolError(questions.ASK_OFF)
+            gone = self._gone()
+            if gone and len(gone) == len(self._folders or ()):
+                raise ToolError(self._no_folder(gone))
             text, structured = tool(arguments)
+            if gone:
+                text += f"\n\n{self._no_folder(gone)}"
             self._note_reading(str(name), text, structured)
             is_error = False
         except outbound.Blocked as exc:  # it couldn't be recorded: nothing of it is given
@@ -921,6 +927,12 @@ class Server:
             outbound.Trip(outbound.READ, self._reader, "read", "prompt")
         ):
             return _prompt_problem(refused)
+        try:
+            gone = self._gone()
+            if gone and len(gone) == len(self._folders or ()):
+                return _prompt_problem(self._no_folder(gone))
+        except sqlite3.Error as exc:
+            raise JsonRpcError(INTERNAL_ERROR, f"Could not read Talkies history: {exc}") from exc
         if name == WEEK:
             try:
                 return self._week(arguments)
@@ -929,8 +941,8 @@ class Server:
         request: dict[str, Any] = {"command": "meeting_context"}
         if name == "write_up":
             template = find(str(arguments.get("template") or "general"))
-            if template is None:
-                names = ", ".join(t.id for t in all_templates())
+            if template is None or template.id not in {t.id for t in self._templates()}:
+                names = ", ".join(t.id for t in self._templates())
                 raise JsonRpcError(INVALID_PARAMS, "template must be one of " + names)
             request["template"] = template.id
         else:
@@ -941,7 +953,9 @@ class Server:
                     request["minutes"] = float(minutes)
                 except (TypeError, ValueError) as exc:
                     raise JsonRpcError(INVALID_PARAMS, "minutes must be a number") from exc
-        response = self._request(request)
+        response = (
+            self._request(request) if self._folders is None else self._walled_context(request)
+        )
         if response.get("ok"):
             item = response.get("item")
             try:
@@ -954,7 +968,7 @@ class Server:
             except outbound.Blocked as exc:
                 return _prompt_problem(str(exc))
         if not response.get("ok"):
-            return _prompt_problem(_daemon_problem(response))
+            return _prompt_problem(response.get("walled") or _daemon_problem(response))
         title = next(prompt["title"] for prompt in PROMPTS if prompt["name"] == name)
         return {
             "description": title,
@@ -962,6 +976,111 @@ class Server:
                 {"role": "user", "content": {"type": "text", "text": str(response["text"])}}
             ],
         }
+
+    # The wall (--folder) -----------------------------------------------------------------------
+
+    def _called(self) -> str:
+        """Its folders, as the user calls them."""
+
+        names = [f"“{' '.join(name.split())}”" for name in self._folders or []]
+        return ("the folder " if len(names) == 1 else "the folders ") + " and ".join(names)
+
+    def _wall_note(self) -> str:
+        if self._folders is None:
+            return ""
+        return (
+            f" This connection has only what the user filed in {self._called()}. Whatever else "
+            "they have isn't available here, so that nothing is found doesn't mean there is none."
+        )
+
+    def _changes_note(self) -> str:
+        return CHANGES_NOTE if self._folders is None else WALLED_CHANGES_NOTE
+
+    def _write_tools(self) -> list[dict[str, Any]]:
+        if self._folders is None:
+            return WRITE_TOOLS
+        return [tool for tool in WRITE_TOOLS if tool["name"] != "add_words"]
+
+    def _templates(self) -> list[Template]:
+        """Those a prompt can write up with. The user's own can be named after another client."""
+
+        return [one for one in all_templates() if one.builtin or self._folders is None]
+
+    def _gone(self) -> list[str]:
+        """Its folders that there aren't any more: renamed or deleted since, or never made."""
+
+        if self._folders is None:
+            return []
+        store = self._history()
+        return store.missing() if isinstance(store, Walled) else self._folders
+
+    def _no_folder(self, gone: list[str]) -> str:
+        names = " or ".join(f"“{name}”" for name in gone)
+        return (
+            f"Talkies has no folder called {names}, so nothing of it is given: it may have been "
+            "renamed or deleted. The user can connect this project again with the folder's name."
+        )
+
+    def _live(self, request: dict[str, Any]) -> dict[str, Any]:
+        """What the daemon says of the meeting being recorded. With a wall, one that isn't sure to
+        be filed inside is as good as none: it has no folder until it is saved, but its calendar
+        title and the folder rules tell which it gets then."""
+
+        response = self._request(request)
+        if self._folders is None or not response.get("ok"):
+            return response
+        event, store = response.get("calendar"), self._history()
+        title = " ".join(str(event.get("title") or "").split()) if isinstance(event, dict) else ""
+        if (
+            response.get("active")
+            and response.get("mode") == "meeting"
+            and title
+            and isinstance(store, Walled)
+            and store.will_hold(title)
+        ):
+            return response
+        return {"ok": True, "active": False}
+
+    def _not_live(self) -> str:
+        """The same whether something else is being recorded or nothing is."""
+
+        if self._folders is None:
+            return "Talkies is not recording anything right now."
+        return (
+            f"Nothing being recorded now is known to be for {self._called()}: a meeting is only "
+            "given while it records if its calendar title fits the folder's rule."
+        )
+
+    def _walled_context(self, request: dict[str, Any]) -> dict[str, Any]:
+        """The daemon's text for a prompt, about the meeting being recorded or the one that just
+        ended in these folders, and about no other: it would take the latest there is."""
+
+        live = self._live(
+            {"command": "live_transcript", "since_seconds": None, "after_segment": 1 << 30}
+        )
+        if not live.get("ok"):
+            return live
+        store = self._history()
+        if live.get("active"):
+            wanted: tuple[int | None, str] = (None, str(live.get("started_at")))
+        else:
+            latest = self._recent(store, PROMPT_HOURS / 24, None) if store else []
+            row = next((row for row in latest if str(row["text"] or "").strip()), None)
+            if row is None:
+                return {
+                    "walled": f"{self._not_live()} Nor is there one from the last {PROMPT_HOURS} "
+                    "hours; list_meetings has the earlier ones."
+                }
+            wanted = outbound.item(row)
+            request = {**request, "transcript_id": wanted[0]}
+        response = self._request(request)
+        if not response.get("ok"):
+            return response
+        # Another began meanwhile, or this one was moved out.
+        moved = wanted[0] is not None and (store is None or store.get(wanted[0]) is None)
+        if tuple(response.get("item") or ()) != wanted or moved:
+            return {"walled": "The meeting changed while it was read. Try again."}
+        return response
 
     # Tools ------------------------------------------------------------------------------------
 
@@ -978,18 +1097,18 @@ class Server:
         request: dict[str, Any] = {"command": "live_transcript", "since_seconds": None}
         if cursor and cursor.get("n") is not None:
             request["after_segment"] = cursor["n"]
-        response = self._request(request)
+        response = self._live(request)
         if not response.get("ok"):
             raise ToolError(_daemon_problem(response))
         changed = bool(cursor) and response.get("started_at") != cursor["m"]
         if changed and response.get("active") and "after_segment" in request:
             # Another meeting than the cursor's: all of it is new.
-            response = self._request({"command": "live_transcript", "since_seconds": None})
+            response = self._live({"command": "live_transcript", "since_seconds": None})
             if not response.get("ok"):
                 raise ToolError(_daemon_problem(response))
         ended, ended_id = self._ended_note(cursor) if changed else ("", None)
         if not response.get("active"):
-            text = "Talkies is not recording anything right now."
+            text = self._not_live()
             latest = self._latest_meeting()
             if ended:
                 text = ended + " " + text
@@ -1659,6 +1778,11 @@ class Server:
         return message, {"ok": True, "id": transcript_id, "chars": len(text)}
 
     def add_words(self, arguments: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        if self._folders is not None:
+            raise ToolError(
+                f"This connection is for {self._called()}, and the dictionary is for all that the "
+                "user says. They can add words themselves, in Talkies."
+            )
         given = arguments.get("words")
         if not isinstance(given, list) or not given:
             raise ToolError("words must be a list of the words to add")
@@ -1806,15 +1930,18 @@ class Server:
         """The meeting being recorded, to change: refused when there is none or it is private."""
 
         # after_segment: no lines wanted, only which meeting it is (an older daemon sends all).
-        response = self._request(
+        response = self._live(
             {"command": "live_transcript", "since_seconds": None, "after_segment": 1 << 30}
         )
         if not response.get("ok"):
             raise ToolError(_daemon_problem(response))
         if not response.get("active"):
-            raise ToolError(
-                "Talkies isn't recording a meeting now. Pass the id of a saved one (list_meetings)."
+            none = (
+                "Talkies isn't recording a meeting now."
+                if self._folders is None
+                else self._not_live()
             )
+            raise ToolError(f"{none} Pass the id of a saved one (list_meetings).")
         if response.get("private"):
             raise ToolError("The meeting being recorded is private: assistants can't change it.")
         return response
@@ -1911,6 +2038,8 @@ class Server:
     def _history(self) -> TranscriptStore | None:
         if self._store is None:
             self._store = _default_store()
+        if self._folders is not None and self._store and not isinstance(self._store, Walled):
+            self._store = Walled(self._store.database, self._folders)
         return self._store
 
     def _latest_meeting(self) -> dict[str, Any] | None:
@@ -1943,10 +2072,10 @@ def _place() -> str:
         return ""
 
 
-def _prompts() -> list[dict[str, Any]]:
+def _prompts(templates: list[Template]) -> list[dict[str, Any]]:
     """PROMPTS, with the user's own write-up templates named among the kinds of meeting."""
 
-    names = ", ".join(f"{t.id} ({t.name})" if not t.builtin else t.id for t in all_templates())
+    names = ", ".join(f"{t.id} ({t.name})" if not t.builtin else t.id for t in templates)
     prompts = []
     for prompt in PROMPTS:
         if prompt["name"] == "write_up":
@@ -2584,8 +2713,9 @@ def serve(
     store: TranscriptStore | None = None,
     allow_changes: Callable[[], bool] | None = None,
     allow_asking: Callable[[], bool] | None = None,
+    folders: Sequence[str] | None = None,
 ) -> int:
-    """Answer MCP messages from stdin until it closes."""
+    """Answer MCP messages from stdin until it closes. ``folders``: only from these."""
 
     if stdin is None:
         sys.stdin.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[union-attr]
@@ -2599,7 +2729,11 @@ def serve(
             stream=sys.stderr, level=logging.INFO, format="talkies mcp: %(levelname)s %(message)s"
         )
     server = Server(
-        request=request, store=store, allow_changes=allow_changes, allow_asking=allow_asking
+        request=request,
+        store=store,
+        allow_changes=allow_changes,
+        allow_asking=allow_asking,
+        folders=folders,
     )
     writing = threading.Lock()  # one message at a time, whichever thread answers
 

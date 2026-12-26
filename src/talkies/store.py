@@ -1424,18 +1424,26 @@ class TranscriptStore:
         row = self.get(transcript_id)
         if row is None or row.get("mode") != "meeting" or row.get("folder_id") is not None:
             return None
-        title = meeting_title(row).casefold()
+        folder = self.folder_by_rule(meeting_title(row))
+        if folder is None:
+            return None
+        with self._connect() as connection:
+            # Only if still in no folder: a move by hand meanwhile wins.
+            moved = connection.execute(
+                "UPDATE transcripts SET folder_id = ? WHERE id = ? AND folder_id IS NULL"
+                " AND EXISTS (SELECT 1 FROM folders WHERE id = ?)",
+                (folder["id"], transcript_id, folder["id"]),
+            ).rowcount
+        return folder if moved else None
+
+    def folder_by_rule(self, title: str) -> dict[str, object] | None:
+        """The folder whose rule a meeting's title fits: the first by name."""
+
+        title = title.casefold()
         for folder in self.folders():
             rule = str(folder["rule"] or "").casefold()
             if rule and rule in title:
-                with self._connect() as connection:
-                    # Only if still in no folder: a move by hand meanwhile wins.
-                    moved = connection.execute(
-                        "UPDATE transcripts SET folder_id = ? WHERE id = ? AND folder_id IS NULL"
-                        " AND EXISTS (SELECT 1 FROM folders WHERE id = ?)",
-                        (folder["id"], transcript_id, folder["id"]),
-                    ).rowcount
-                return folder if moved else None
+                return folder
         return None
 
     def save_many(self, items: list[dict[str, Any]]) -> int:
