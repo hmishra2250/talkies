@@ -191,7 +191,7 @@ def test_a_report_with_no_folder_to_go_in_is_refused_before_the_checks(
 
 
 def test_the_service_keeps_its_errors_whole(monkeypatch) -> None:
-    def broken():
+    def broken(**_folders):
         raise OSError("no room")
 
     monkeypatch.setattr(mcp, "serve", broken)

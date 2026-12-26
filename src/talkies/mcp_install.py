@@ -912,12 +912,10 @@ def plan_for_project(folders: list[str], command: list[str], here: Path) -> Chan
             f"    {_runs(mine)}\n\nMake its command and args these yourself:",
             snippet(client, command),
         )
+    how, lines = by_hand = f"Add this to {path} yourself:", snippet(client, command)
     cli = _claude_cli()
     if not cli:
-        raise InstallError(
-            f"The claude command isn't here, so nothing was changed. Add this to {path} yourself:",
-            snippet(client, command),
-        )
+        raise InstallError(f"The claude command isn't here, so nothing was changed. {how}", lines)
     done = "\n".join(
         (
             f"In this project, {client.name} can now read what is in {only} ({path}).",
@@ -926,7 +924,8 @@ def plan_for_project(folders: list[str], command: list[str], here: Path) -> Chan
             WHAT_IT_READS,
         )
     )
-    return _asking(path, (cli, "mcp", "add", "--scope", "project", NAME, "--", *command), done)
+    asks = (cli, "mcp", "add", "--scope", "project", NAME, "--", *command)
+    return _asking(path, asks, done, by_hand)
 
 
 def run_for_project(
