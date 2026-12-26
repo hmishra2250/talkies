@@ -131,6 +131,20 @@ class SharedWords:
                 # For status to say, not for a log. Last known words remain available offline.
                 self.error = published.problem(exc) if isinstance(exc, OSError) else str(exc)
 
+    def renamed(self, old: str, name: str) -> None:
+        """The dictionary ``old`` is called ``name`` now: the one published stays that client's,
+        also when another list gets the old name. An update under way ends first or is done again
+        by the next poll, so this never waits for the shared file."""
+
+        with self.local:
+            try:
+                state = self._connection()
+                if state.get("dictionary") == old:
+                    self.generation += 1
+                    _write(self.path, {**state, "dictionary": name})
+            except (OSError, ValueError) as exc:
+                self.error = published.problem(exc) if isinstance(exc, OSError) else str(exc)
+
     def _check(self, generation: int) -> None:
         if self.generation != generation:
             raise ValueError("Shared words disconnected")

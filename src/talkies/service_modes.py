@@ -204,6 +204,8 @@ class ServiceModes:
             modes_were=config.modes,
         )
         config.dictionaries, config.modes = values, tables
+        if entries is not None and name != old and old not in values:
+            self._service.shared_words.renamed(old, name)
         return {"ok": True}
 
     # ---- shortcuts ---------------------------------------------------------------------------

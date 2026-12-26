@@ -334,6 +334,28 @@ def test_one_client_dictionary_is_published_without_the_personal_words(tmp_path,
         t.shared_words.command(asked)
 
 
+def test_a_published_dictionary_stays_that_clients_when_it_is_renamed(tmp_path, monkeypatch):
+    t = service(tmp_path, monkeypatch)
+    client = tmp_path / "atlas.json"
+    change = {"command": "set_dictionary"}
+    assert t.handle({**change, "name": "Atlas", "entries": {"plim see": "Plimsy"}, "adding": True})[
+        "ok"
+    ]
+    asked = {"action": "publish", "path": str(client), "dictionary": "Atlas"}
+    assert t.shared_words.command(asked)["ok"]
+    named = {"name": "Atlas Ltd", "previous": "Atlas", "entries": {"plim see": "Plimsee"}}
+    assert t.handle({**change, **named})["ok"]
+    # Another client's list takes the old name, and has the same word.
+    assert t.handle({**change, "name": "Atlas", "entries": {"plim see": "SECRET"}, "adding": True})[
+        "ok"
+    ]
+    t.shared_words.poll()
+    assert not t.shared_words.error
+    assert json.loads(client.read_text())["words"] == {"plim see": "Plimsee"}
+    said = t.shared_words.command({"action": "status"})
+    assert said["dictionary"] == "Atlas Ltd" and "paused" not in said
+
+
 def test_chosen_words_are_published_alone_and_all_of_them_is_said(tmp_path, monkeypatch):
     t, path = publisher(tmp_path, monkeypatch)
     t.shared_words.command({"action": "disconnect"})
