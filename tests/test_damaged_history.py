@@ -317,6 +317,47 @@ def test_a_broken_page_that_opening_doesnt_read_is_found_at_the_start(tmp_path) 
     assert history_rescue.trouble(store) and len(store.recent(limit=1000)) > 350
 
 
+def checked(database: Path) -> str:
+    with sqlite3.connect(database) as connection:
+        ((said,),) = connection.execute("PRAGMA quick_check(20)").fetchall()
+    return said
+
+
+def test_damage_that_leaves_other_pages_unused_is_found_too(tmp_path) -> None:
+    """SQLite says it all in one answer, and ends with the pages that nothing leads to any more."""
+
+    database = tmp_path / "history.sqlite3"
+    filled(database)
+    store = TranscriptStore(database)
+    for number in range(3):
+        text = f"Long {number}. " + "We ship on Friday. " * 2000
+        store.save(mode="note", text=text, audio_path=None, note_path=None, metadata={})
+    TranscriptStore(database)
+
+    def where_the_second_goes_on(data: bytearray) -> None:
+        page = data.index(b"Long 1. ") // PAGE
+        first = data.index(b"We ship on Friday. " * 200, (page + 1) * PAGE) // PAGE
+        data[(first + 2) * PAGE : (first + 3) * PAGE] = bytes(PAGE)
+
+    spoiled(database, where_the_second_goes_on)
+    assert checked(database).endswith("never used")
+    store = history_rescue.opened(database)
+    assert history_rescue.trouble(store) and len(store.recent(limit=1000)) > 350
+
+
+def test_room_that_nothing_uses_is_no_damage(tmp_path) -> None:
+    database = tmp_path / "history.sqlite3"
+    filled(database, 20)
+
+    def one_page_more(data: bytearray) -> None:
+        data[28:32] = (int.from_bytes(data[28:32], "big") + 1).to_bytes(4, "big")
+        data += bytes(PAGE)
+
+    spoiled(database, one_page_more)
+    assert checked(database).endswith("never used")
+    assert history_rescue.trouble(history_rescue.opened(database)) is None
+
+
 def test_an_empty_file_and_a_sound_one_are_opened_as_ever(tmp_path) -> None:
     database = tmp_path / "history.sqlite3"
     database.touch()

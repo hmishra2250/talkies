@@ -151,8 +151,11 @@ def broken(connection: sqlite3.Connection) -> str:
         return ""
     finally:
         connection.set_progress_handler(None, 0)
-    wrong = [one for one in found if one != "ok" and not any(one.endswith(e) for e in HARMLESS)]
-    return wrong[0].splitlines()[0] if wrong else ""
+    # All that is wrong with the pages is one row of many lines, under a heading ("*** in database
+    # main ***"). The pages that a broken one led to are unused now, and come last.
+    lines = (line for one in found for line in one.splitlines())
+    wrong = (line for line in lines if line != "ok" and not line.startswith("***"))
+    return next((line for line in wrong if not line.endswith(HARMLESS)), "")
 
 
 def _free_name(database: Path) -> Path:
