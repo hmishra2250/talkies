@@ -200,6 +200,15 @@ function leaveEditing() {
 const draftNote = (item) =>
   S.drafts.get(item.id)?.from === item.text ? '<p class="why">You began to correct this, and it isn’t saved. <button type="button" class="link" data-action="edit">Go on</button></p>' : "";
 
+/* What was pressed went with the page it was on: the keyboard goes to the new page itself, so that
+   its name is read out and Tab comes to its first control. It can be focused only for that time: a
+   click beside everything on it is no reason to. */
+let pageOpen = "";
+function focusPage() {
+  nodes.page.setAttribute("tabindex", "-1");
+  nodes.page.focus({ preventScroll: true });
+}
+
 function route() {
   const [key, pane] = window.location.hash.slice(1).split("/"); // settings/keys: one of its panes
   if (key === "settings" && pane) openPane(pane);
@@ -227,11 +236,13 @@ function route() {
   // What plays goes on only where its player is.
   if (S.playing !== null && S.playing !== shownItem()?.id) stopAudio();
   renderNav();
-  document.title = S.page === "home" ? "Talkies" : `${pageLabel(litPage())}, Talkies`;
   nodes.scroller.scrollTop = 0;
   mountPage();
   returnToPlace();
   renderHeader();
+  const moved = pageOpen && pageOpen !== window.location.hash;
+  pageOpen = window.location.hash || "#home";
+  if (moved && !S.returning && document.activeElement === document.body) focusPage();
   renderBanner(); // a call being on is said on every page but the Meetings page
   if (S.page === "settings") landOnSetting();
   else S.set.land = "";
@@ -270,6 +281,7 @@ async function poll() {
     S.meetings = null;
     await load(S.page, { fresh: true });
   }
+  if (onList() && S.hist.error) await load(S.page);
   if (S.page === "left") await pollTrips();
   if (S.page === "home") await pollHome();
   if (S.page === "help") {
@@ -281,7 +293,6 @@ async function poll() {
 async function load(page, { fresh = false } = {}) {
   try {
     if (page === "home") {
-  if (onList() && S.hist.error) await load(S.page);
       await Promise.all([loadInsights(7), loadRecent(), loadRecall(), loadSetup(), loadLeft(), S.service?.state === "recording" ? loadLive() : null, loadNotesModel()]);
     } else if (page === "insights") {
       await Promise.all([loadInsights(S.insightDays), loadMisspelled()]);

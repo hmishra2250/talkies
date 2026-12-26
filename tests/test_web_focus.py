@@ -480,3 +480,30 @@ return { short: name(histRow(item(8), { selectable: true })), begins: said.slice
         "whole": True,
         "app": True,
     }
+
+
+def test_a_page_that_opens_has_the_keyboard_and_says_its_name(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        """
+const meeting = { id: 7, mode: "meeting", status: "saved", text: "hello", words: 1,
+  duration_seconds: 60, created_at: new Date().toISOString(), metadata: { title: "Pilot" } };
+H.routes["/api/history"] = () => ({ ok: true, items: [meeting] });
+H.routes["/api/transcripts/7"] = () => ({ ok: true, item: meeting });
+const at = () => (document.activeElement === nodes.page ? "page" : document.activeElement.tag);
+const seen = [[at(), document.title]]; // as the window opens nobody has pressed anything
+go("meetings");
+await H.advance(0);
+document.activeElement = document.body;
+go("meeting-7");
+await H.advance(0);
+seen.push([at(), document.title]);
+const button = new H.El("button"); // somebody who is in the sidebar stays there
+button.focus();
+go("insights");
+await H.advance(0);
+seen.push([at(), document.title]);
+return seen;
+""",
+    )
+    assert result == [["body", "Talkies"], ["page", "Pilot, Talkies"], ["button", "Insights, Talkies"]]
