@@ -65,7 +65,7 @@ function notesGroup(settings) {
     );
   } else {
     const chosen = choices.find((choice) => choice.id === settings.notes_provider && choice.consent);
-    if (chosen) rows.push(`<div class="fr"><span><span class="s">${esc(chosen.consent)}</span></span></div>`);
+    if (chosen) rows.push(`<div class="fr"><span><span class="s">${sendingOff(settings, chosen.name) || esc(chosen.consent)}</span></span></div>`);
   }
   return ["Meeting notes", [...rows, ...models]];
 }

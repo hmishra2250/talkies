@@ -313,6 +313,76 @@ return { switched, more: sent.length - count, said: nodes.toast.textContent };
     }
 
 
+def test_a_cleanup_level_taken_back_brings_its_six_switches_back(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        """
+const six = ["remove_fillers", "backtrack", "context_awareness"];
+let level = "custom";
+let switches = { remove_fillers: true, backtrack: false, context_awareness: false };
+const answer = () =>
+  ({ ok: true, settings: { switches, cleanup_level: level, cleanup_switches: six } });
+H.routes["/api/settings"] = answer;
+H.routes["/api/options"] = ({ body }) => {
+  if (body.key === "cleanup_level") {
+    level = body.value; // as the service: a level turns its switches, Custom leaves them
+    if (level !== "custom") switches = Object.fromEntries(six.map((key) => [key, true]));
+  } else {
+    switches = { ...switches, [body.key]: body.value };
+    level = "custom";
+  }
+  return answer();
+};
+await loadSettings();
+await setCleanupLevel("polished");
+const tried = { level, ...switches };
+await takeBack("undo");
+const back = { level, ...switches };
+await takeBack("redo");
+return { tried, back, again: { level, ...switches } };
+""",
+    )
+    on = {"remove_fillers": True, "backtrack": True, "context_awareness": True}
+    assert result["tried"] == result["again"] == {"level": "polished", **on}
+    assert result["back"] == {
+        "level": "custom",
+        "remove_fillers": True,
+        "backtrack": False,
+        "context_awareness": False,
+    }
+
+
+def test_a_language_taken_back_brings_the_models_it_changed_back(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        """
+const choice = (value, label) => ({ value, label, downloaded: true, speaks: true });
+let speech = { language: "en", model: "whisper:small.en", meeting_model: "v2" };
+H.routes["/api/speech"] = () => ({ ok: true, ...speech,
+  languages: ["en", "hi"].map((value) => ({ value, label: value, ready: true })),
+  models: [choice("qwen", "Qwen3-ASR"), choice("whisper:small.en", "Whisper small")],
+  meeting_models: [choice("", "The same as dictation"), choice("v2", "Parakeet v2")] });
+H.routes["/api/options"] = ({ body }) => {
+  speech = { ...speech, [body.key]: body.value };
+  if (body.value === "hi") Object.assign(speech, { model: "qwen", meeting_model: "" });
+  return { ok: true, settings: {} };
+};
+await loadSpeech();
+await saveSpeech("language", "hi");
+const said = nodes.toast.textContent;
+const tried = { ...speech };
+await takeBack("undo");
+return { said, tried, back: speech, now: nodes.toast.textContent };
+""",
+    )
+    assert result["said"] == (
+        "The speech model is now Qwen3-ASR. Meetings now use the same model as dictation"
+    )
+    assert result["tried"] == {"language": "hi", "model": "qwen", "meeting_model": ""}
+    assert result["back"] == {"language": "en", "model": "whisper:small.en", "meeting_model": "v2"}
+    assert result["now"] == "As it was"
+
+
 def test_what_is_gone_for_good_asks_first(tmp_path: Path) -> None:
     result = run_page(
         tmp_path,

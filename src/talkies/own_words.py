@@ -356,15 +356,17 @@ def _is_name(heard: Sequence[str], at: int, core: str) -> bool:
     return at > 0 and heard[at - 1][-1:] not in ".?!"
 
 
-def _allowed(heard: Sequence[str], place: Place, score: float, word: str) -> float:
+def _allowed(
+    heard: Sequence[str], place: Place, score: float, word: str, *, factor: float = 1.0
+) -> float:
     """How many points each piece of the user's word may cost here."""
 
     core = place.heard.strip(_MARKS).removesuffix("'s")
     if "".join(core.split()).casefold() == word.replace(" ", "").casefold():
-        return SAME_LETTERS
+        return SAME_LETTERS * factor
     if not ordinary(core):
-        return NO_WORD + max(0.0, score - ALIKE_FROM) * NO_WORD_ALIKE
-    return NAME_OR_WORD if _is_name(heard, place.at, core) else float("-inf")
+        return NO_WORD * factor + max(0.0, score - ALIKE_FROM) * NO_WORD_ALIKE
+    return NAME_OR_WORD * factor if _is_name(heard, place.at, core) else float("-inf")
 
 
 # ---- the sound --------------------------------------------------------------------------------

@@ -113,7 +113,13 @@ func permission() -> String {
     }
 }
 if CommandLine.arguments.contains("--preflight") {
-    print(permission())
+    // Older helpers already exit for --preflight. Negotiate without risking their
+    // unknown-argument behavior, which would otherwise start a global capture.
+    if CommandLine.arguments.contains("--app-scope-version") {
+        print("app-scope-v1")
+    } else {
+        print(permission())
+    }
     exit(0)
 }
 
@@ -134,10 +140,59 @@ var status = AudioObjectGetPropertyData(
 let testSeconds = CommandLine.arguments.firstIndex(of: "--test").flatMap {
     Double(CommandLine.arguments.dropFirst($0 + 1).first ?? "")
 }
+let appArgument = CommandLine.arguments.firstIndex(of: "--app")
+let checkedApp = CommandLine.arguments.firstIndex(of: "--check-app")
+let appBundle = (appArgument ?? checkedApp).map { at -> String in
+    guard CommandLine.arguments.indices.contains(at + 1) else { fail("app bundle ID is missing") }
+    let value = CommandLine.arguments[at + 1]
+    guard value.range(of: #"^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$"#, options: .regularExpression) != nil
+    else { fail("use an exact app bundle ID") }
+    return value
+}
+
+// Resolve from Core Audio's process identity, never a window title or a process name.
+func audioProcesses() -> [AudioObjectID] {
+    var property = address(kAudioHardwarePropertyProcessObjectList)
+    let system = AudioObjectID(kAudioObjectSystemObject)
+    var bytes = UInt32(0)
+    guard AudioObjectGetPropertyDataSize(system, &property, 0, nil, &bytes) == 0,
+          bytes > 0 else { return [] }
+    var objects = [AudioObjectID](repeating: 0, count: Int(bytes) / MemoryLayout<AudioObjectID>.size)
+    guard AudioObjectGetPropertyData(system, &property, 0, nil, &bytes, &objects) == 0
+    else { return [] }
+    return objects.filter { object in
+        guard object != kAudioObjectUnknown else { return false }
+        guard let wanted = appBundle else { return true }
+        var property = address(kAudioProcessPropertyBundleID)
+        var bundle: CFString? = nil
+        var size = UInt32(MemoryLayout<CFString?>.size)
+        return AudioObjectGetPropertyData(object, &property, 0, nil, &size, &bundle) == 0
+            && bundle.map { ($0 as String) == wanted } == true
+    }
+}
+if checkedApp != nil {
+    guard !audioProcesses().isEmpty else { fail("chosen app has no audio process; open its call first") }
+    print("ready")
+    exit(0)
+}
 let excluded: [AudioObjectID] = status == 0 && ownObject != kAudioObjectUnknown ? [ownObject] : []
 
 // ---- 1. a private, global tap ------------------------------------------------------------------
-let description = CATapDescription(stereoGlobalTapButExcludeProcesses: excluded)
+func captureDescription() -> CATapDescription? {
+    let result: CATapDescription
+    if appBundle != nil {
+        let processes = audioProcesses()
+        guard !processes.isEmpty else { return nil }
+        result = CATapDescription(stereoMixdownOfProcesses: processes)
+        if #available(macOS 26.0, *) { result.isProcessRestoreEnabled = true }
+    } else {
+        result = CATapDescription(stereoGlobalTapButExcludeProcesses: excluded)
+    }
+    return result
+}
+guard let description = captureDescription() else {
+    fail("chosen app has no audio process; system audio was not captured")
+}
 description.uuid = UUID()
 description.isPrivate = true
 description.muteBehavior = .unmuted
@@ -179,14 +234,7 @@ if status != 0 { AudioHardwareDestroyProcessTap(tap); fail("could not create the
 
 /// How many other programs play something now, silence included.
 func playing() -> Int {
-    var list = address(kAudioHardwarePropertyProcessObjectList)
-    var bytes = UInt32(0)
-    let system = AudioObjectID(kAudioObjectSystemObject)
-    guard AudioObjectGetPropertyDataSize(system, &list, 0, nil, &bytes) == 0 else { return 0 }
-    var programs = [AudioObjectID](
-        repeating: 0, count: Int(bytes) / MemoryLayout<AudioObjectID>.size)
-    guard AudioObjectGetPropertyData(system, &list, 0, nil, &bytes, &programs) == 0 else { return 0 }
-    return programs.filter { program in
+    return audioProcesses().filter { program in
         var running = address(kAudioProcessPropertyIsRunningOutput)
         var answer = UInt32(0)
         var length = UInt32(MemoryLayout<UInt32>.size)
@@ -334,7 +382,11 @@ if status != 0 { release(); fail("could not attach to the aggregate device", sta
 /// Make the tap anew beside the one that hands over only silence, and write that one from then on.
 /// On `recoveryQueue`. When any step fails the old one stays, and nothing was lost by trying.
 func remake(number: Int) {
-    let again = CATapDescription(stereoGlobalTapButExcludeProcesses: excluded)
+    guard let again = captureDescription() else {
+        log("capture chosen app unavailable; keeping scoped capture")
+        queue.async { remaking = false; watchdog.finished() }
+        return
+    }
     again.uuid = UUID()
     again.isPrivate = true
     again.muteBehavior = .unmuted

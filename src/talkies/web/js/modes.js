@@ -47,12 +47,13 @@ function modesPage() {
     <div class="grp" style="margin-top:16px">
       <div class="fr"><span><b>${esc(label)}</b><span class="s">${esc(detail)}</span></span><select class="pop" data-input="mode-default" aria-label="${esc(label)}">${defaults}</select></div>
     </div>
+    ${modeDictionaryEditor(view)}
     <div class="sh"><h2>Your modes</h2></div>
     <div class="cols-2 mode-cards">${view.modes.map((mode) => modeCard(mode, view)).join("")}</div>
     <details class="more-on"><summary>Which mode is used, and other ways to choose one</summary>
     <p class="note">${esc(view.order)} ${modeKeysNote()}</p>
     <p class="note">A mode can have cue words too: a short list to speak through. ${esc(view.with_a_transform)}</p>
-    <p class="note">In a terminal, <code>talkies mode</code> lists these and <code>talkies mode Exact</code> picks one for the next dictation.</p></details></div>`;
+    <p class="note">In a terminal, <code>talkies mode</code> lists these and <code>talkies mode Exact</code> picks one for the next dictation${commandFirst()}.</p></details></div>`;
 }
 
 function modeKeysNote() {
@@ -137,7 +138,7 @@ function modeModelNote(mode) {
 
 function modePlaces(mode) {
   const kinds = mode.kinds.map((kind) => MODE_KINDS[kind] || kind);
-  return [...kinds.map((kind) => kind.charAt(0).toLowerCase() + kind.slice(1)), ...mode.apps];
+  return [...kinds.map((kind) => kind.charAt(0).toLowerCase() + kind.slice(1)), ...mode.apps, ...(mode.sites || [])];
 }
 
 function modeWhere(mode) {
@@ -167,8 +168,10 @@ function modeRows(mode, view) {
   const apps = (S.settings?.apps || []).filter((app) => !has.has(app.toLowerCase())).map((app) => `<option value="apps:${esc(app)}">${esc(app)}</option>`);
   const rows = [
     `<div class="fr"><span><b>Used in</b><span class="s">${esc(modeTaken(mode))}</span>${chips.length ? `<span class="mode-cs">${chips.join("")}</span>` : ""}</span><select class="pop" data-input="mode-app" aria-label="Use ${name} in an app"><option value="">Add an app…</option>${kinds.length ? `<optgroup label="Kinds of app">${kinds.join("")}</optgroup>` : ""}${apps.length ? `<optgroup label="Apps you dictate into">${apps.join("")}</optgroup>` : ""}</select></div>`,
+    `<div class="fr"><span><b>Websites</b><span class="s">Exact hostnames, separated by commas. Adding one lets Talkies read the browser’s address locally at the start of a dictation. Mac browsers that expose their document address are supported; otherwise the app’s mode applies. Addresses aren’t saved.</span></span><input class="field" data-input="mode-text" data-key="sites" value="${esc(modeTyped(mode, "sites"))}" placeholder="mail.google.com, github.com" aria-label="Websites" autocomplete="off" spellcheck="false"></div>`,
     `<div class="fr"><span><b>Shortcut</b><span class="s">Hold to dictate in this mode; tap to use it next</span></span><span class="keyrow"><input class="field" data-input="mode-text" data-key="key" value="${esc(modeTyped(mode, "key"))}" placeholder="Control+Alt+E" aria-label="Shortcut" autocomplete="off" spellcheck="false"><button type="button" class="btn" data-action="mode-capture">Detect keys…</button></span></div>`,
   ];
+  rows.push(modeDictionaryRows(mode, view));
   if (!mode.built_in) rows.push(...modeOwnRows(mode, view));
   rows.push(
     `<div class="fr"><span><span class="s">${mode.built_in ? "Copy it to change how it cleans, give it a rewrite of its own or a language." : ""}</span></span><span class="acts"><button type="button" class="btn" data-action="mode-copy" data-name="${name}">Copy</button>${mode.built_in ? "" : `<button type="button" class="btn del" data-action="mode-remove" data-name="${name}">Remove</button>`}</span></div>`,
@@ -205,14 +208,18 @@ function modeOwnRows(mode, view) {
     `<details class="mode-sw"${S.modeSwitches ? " open" : ""}><summary data-action="mode-switches">What it cleans up</summary>${switches.join("")}</details>`,
     modeRewriteRow(mode),
     modeWritesRow(mode),
+    `<div class="fr"><span><b>Speech model</b><span class="s">Use either model chosen in ${pageLabel("settings")}. If the meeting model is unavailable, dictation’s model takes over.</span></span><select class="pop" data-input="mode-field" data-key="speech_source" aria-label="Speech model"><option value="">Dictation</option><option value="meeting"${mode.speech_source === "meeting" ? " selected" : ""}>Meetings</option></select></div>`,
+    `<div class="fr"><span><b>Local writing model</b><span class="s">Optional model name for local rewrites only. Your choice of where to send text stays the same.</span></span><input class="field" data-input="mode-text" data-key="local_model" value="${esc(modeTyped(mode, "local_model"))}" aria-label="Local writing model" maxlength="160" placeholder="As in ${pageLabel("settings")}" autocomplete="off" spellcheck="false"></div>`,
     modeCuesRow(mode, view),
     modeLookRow(mode),
   ];
-  if (view.languages.length) {
-    const options = view.languages.map((l) => `<option value="${esc(l.code)}"${l.code === mode.language ? " selected" : ""}>${esc(l.name)}</option>`).join("");
+  const useMeeting = mode.speech_source === "meeting" && view.meeting_languages;
+  const available = useMeeting ? view.meeting_languages : view.languages;
+  if (available.length) {
+    const options = available.map((l) => `<option value="${esc(l.code)}"${l.code === mode.language ? " selected" : ""}>${esc(l.name)}</option>`).join("");
     rows.push(`<div class="fr"><span><b>Language</b></span><select class="pop" data-input="mode-field" data-key="language" aria-label="Language"><option value="">As in ${pageLabel("settings")}</option>${options}</select></div>`);
   } else if (mode.language) {
-    rows.push(`<div class="fr"><span><b>Language</b><span class="s">${esc(view.language_note)}</span></span><span class="v">${esc(mode.language_name)}</span></div>`);
+    rows.push(`<div class="fr"><span><b>Language</b><span class="s">${esc(useMeeting ? view.meeting_language_note : view.language_note)}</span></span><span class="v">${esc(mode.language_name)}</span></div>`);
   }
   return rows;
 }
@@ -282,7 +289,7 @@ async function setModeText(key, value) {
     return;
   }
   if (key !== "name") {
-    await changeMode({ name: mode.name, fields: { [key]: value } }, key === "instruction" ? "Saved" : "");
+    await changeMode({ name: mode.name, fields: { [key]: key === "sites" ? value.split(",").map((s) => s.trim()).filter(Boolean) : value } }, key === "instruction" ? "Saved" : "");
     return;
   }
   const wanted = compact(value);
@@ -328,7 +335,9 @@ async function copyMode(name) {
   let copy = `${base} copy`;
   for (let n = 2; taken.has(copy.toLowerCase()); n += 1) copy = `${base} copy ${n}`;
   // How it cleans, not where it applies: an app and a shortcut belong to one mode.
-  const fields = { level: mode.level, instruction: mode.instruction, language: mode.language, writes: mode.writes || null, cues: mode.cues || [], ...mode.own };
+  const fields = { dictionaries: mode.dictionaries || [], personal_dictionary: mode.personal_dictionary !== false, level: mode.level, instruction: mode.instruction, language: mode.language, writes: mode.writes || null, cues: mode.cues || [], ...mode.own };
+  if (mode.local_model) fields.local_model = mode.local_model;
+  if (mode.speech_source) fields.speech_source = mode.speech_source;
   if (await changeMode({ name: copy, fields, adding: true }, `Made ${copy}`)) nameMode(copy);
 }
 
@@ -389,7 +398,7 @@ function paintModeState() {
 }
 
 // History: the mode a dictation was made in, when it wasn't Everyday, and what chose it.
-const MODE_WHY = { shortcut: "its shortcut was held", picked: "you picked it", app: "it is set for this app", default: "it was the default" };
+const MODE_WHY = { shortcut: "its shortcut was held", picked: "you picked it", app: "it is set for this app", site: "it is set for this website", default: "it was the default" };
 function modeNote(item) {
   const mode = item.metadata?.dictation_mode;
   if (!mode?.name) return "";
@@ -406,4 +415,122 @@ function uncheckedNote(rewrite) {
   if (rewrite.kind === "mode") return unchecked("mode", `data-action="mode-show" data-name="${esc(rewrite.name)}">Change that`);
   const group = rewrite.name ? "Transforms" : "Rewrite by app";
   return unchecked("rewrite", `data-page-link="settings" data-group="${group}">See its instruction in ${esc(pageLabel("settings"))} › ${group}`);
+}
+
+
+/* The lists of a client's or a project's words. What is typed in one stays in S.wordDrafts until it
+   is saved or thrown away, whatever else is pressed and whichever list is looked at meanwhile. */
+const wordLines = (entries) => Object.entries(entries).map(([heard, written]) => (heard === written ? heard : `${heard} = ${written}`)).join("\n");
+
+function modeDictionaryEditor(view) {
+  const lists = view.dictionaries || {};
+  const names = Object.keys(lists);
+  const draft = S.wordDrafts.get(S.wordSet);
+  const name = draft || names.includes(S.wordSet) ? S.wordSet : ""; // gone, with nothing typed in it
+  const entries = names.includes(name) ? lists[name] : {};
+  const options = [...names, ...[...S.wordDrafts.keys()].filter((n) => n && !names.includes(n))].map((n) => `<option value="${esc(n)}"${n === name ? " selected" : ""}>${esc(n)}${names.includes(n) ? "" : " (removed)"}</option>`).join("");
+  const users = wordSetModes(name).map((one) => one.mode);
+  const use = !names.includes(name) ? "" : `<span class="s">${users.length ? `${esc(listed(users))} ${users.length > 1 ? "use" : "uses"} it` : "No mode uses it yet"}</span>`;
+  return `<details class="more-on"${S.wordsOpen ? " open" : ""}><summary data-action="dictionary-open">Client and project dictionaries</summary>
+    <p class="note">Keep words for each client or project in a named list, then choose lists on a mode. Your personal dictionary stays on the Dictionary page. Later lists override earlier lists and personal spellings for the same spoken words.</p>
+    <div class="fr"><span><b>Dictionary</b>${use}</span><select class="pop" data-input="dictionary-choose" aria-label="Edit dictionary"><option value="">New dictionary…</option>${options}</select></div>
+    <div class="fr"><span><b>Name</b>${users.length ? '<span class="s">Another name here renames it, in its modes too</span>' : ""}</span><input class="field" data-input="word-set" data-region="dictionary-name" value="${esc(draft ? draft.name : name)}" maxlength="40" aria-label="Dictionary name" autocomplete="off"></div>
+    <div class="fr wide"><span><b>Words</b><span class="s">One per line. Write a word alone to teach its spelling, or “heard = written” to replace a mishearing. Emptying a list clears its words.</span></span><textarea class="field" data-input="word-set" data-region="dictionary-entries" data-was="${esc(JSON.stringify(entries))}" rows="6" aria-label="Dictionary words" spellcheck="false">${esc(draft ? draft.text : wordLines(entries))}</textarea></div>
+    <span class="acts"><button type="button" class="btn" data-action="dictionary-save">Save dictionary</button><button type="button" class="btn" data-action="dictionary-discard" data-region="dictionary-discard"${draft ? "" : " hidden"}>Discard changes</button>${names.includes(name) ? '<button type="button" class="btn" data-action="dictionary-remove">Remove dictionary</button>' : ""}</span><p class="form-state" data-region="dictionary-state" role="status">${esc(S.wordState)}</p></details>`;
+}
+
+// The modes that use a list, and where it is among those of each.
+function wordSetModes(name) {
+  const all = (S.modes?.modes || []).map((mode) => ({ mode: mode.name, at: (mode.dictionaries || []).indexOf(name) }));
+  return name ? all.filter((one) => one.at >= 0) : [];
+}
+
+// Typed in a list: kept, with the words it had on the page then, which another window may change.
+function keepWordSet() {
+  const [name, words] = [region("dictionary-name"), region("dictionary-entries")];
+  const before = S.wordDrafts.get(S.wordSet);
+  const was = before ? before.was : JSON.parse(words.dataset.was);
+  if (name.value === S.wordSet && words.value === wordLines(was)) S.wordDrafts.delete(S.wordSet);
+  else S.wordDrafts.set(S.wordSet, { name: name.value, text: words.value, was });
+  region("dictionary-discard").hidden = !S.wordDrafts.has(S.wordSet);
+}
+
+function discardWordSet() {
+  const [set, draft] = [S.wordSet, S.wordDrafts.get(S.wordSet)];
+  if (!draft) return;
+  const turn = (back) => () => {
+    if (back) S.wordDrafts.set(set, draft);
+    else S.wordDrafts.delete(set);
+    Object.assign(S, { wordSet: set, wordsOpen: true, wordState: "" });
+  };
+  turn(false)();
+  updatePage();
+  did({ said: "Discarded what you typed", undone: "What you typed is back", back: turn(true), again: turn(false) });
+}
+
+function modeDictionaryRows(mode, view) {
+  const selected = mode.dictionaries || [];
+  const names = [...new Set([...Object.keys(view.dictionaries || {}), ...selected])];
+  return `<div class="fr"><span><b>Personal dictionary</b><span class="s">The spellings on the Dictionary page</span></span><button type="button" class="sw" role="switch" aria-checked="${mode.personal_dictionary !== false}" data-action="mode-personal-dictionary" data-name="${esc(mode.name)}" aria-label="Personal dictionary"><span></span></button></div>
+    <div class="fr wide"><span><b>Client and project dictionaries</b><span class="s">Used only in this mode. Select several to combine them.</span></span><select class="field" multiple data-input="mode-dictionaries" data-name="${esc(mode.name)}" aria-label="Client and project dictionaries">${names.map(n => `<option value="${esc(n)}"${selected.includes(n) ? " selected" : ""}>${esc(n)}${view.dictionaries?.[n] ? "" : " (missing)"}</option>`).join("")}</select></div>`;
+}
+
+function wordEntries(text) {
+  const entries = {}, seen = new Set();
+  for (const line of text.split("\n").filter((one) => one.trim())) {
+    const at = line.indexOf("=");
+    const heard = (at < 0 ? line : line.slice(0, at)).trim();
+    const written = (at < 0 ? line : line.slice(at + 1)).trim();
+    if (seen.has(heard.toLowerCase())) throw new Error("The same spoken words appear twice");
+    seen.add(heard.toLowerCase());
+    Object.defineProperty(entries, heard, { value: written, enumerable: true });
+  }
+  return entries;
+}
+
+async function saveWordSet() {
+  const set = S.wordSet;
+  const draft = S.wordDrafts.get(set);
+  const listed = Object.keys(S.modes.dictionaries || {}).includes(set);
+  try {
+    const name = region("dictionary-name").value.trim().replace(/\s+/g, " ");
+    const entries = wordEntries(region("dictionary-entries").value);
+    const before = listed ? { name: set, entries: draft?.was || S.modes.dictionaries[set] } : null;
+    await turnWords(before, { name, entries });
+    S.wordDrafts.delete(set);
+    const after = { name: S.wordSet, entries: S.modes.dictionaries?.[S.wordSet] || entries };
+    if (!before) didWordSet(before, after, { said: `Added ${name}`, undone: `Removed ${name}` });
+    else if (name !== set) didWordSet(before, after, { said: `Renamed ${set} to ${name}`, undone: `${set} has its name back` });
+    else if (wordLines(before.entries) === wordLines(after.entries)) showToast(`Saved ${name}`);
+    else didWordSet(before, after, { said: Object.keys(entries).length ? `Saved ${name}` : `Cleared ${name}`, undone: `${name} is as it was` });
+  } catch (error) {
+    S.wordState = error.message;
+    if (listed && error.body) await wordSetRefused(set, draft);
+  }
+  updatePage();
+}
+
+// Refused as another window changed the list: what to do about it is said, with what it is now at hand.
+async function wordSetRefused(set, draft) {
+  await loadModes();
+  const now = S.modes?.dictionaries || {};
+  if (!S.modes || !draft) return;
+  if (!Object.keys(now).includes(set)) S.wordState += ". What you typed is still here: Save dictionary makes it a list again";
+  else if (wordLines(now[set]) !== wordLines(draft.was)) S.wordState += ". What you typed is still here: copy what you need, then Discard changes shows the list as it is now";
+}
+
+async function removeWordSet() {
+  const name = S.wordSet;
+  const before = { name, entries: S.modes.dictionaries[name] };
+  const used = wordSetModes(name);
+  const draft = S.wordDrafts.get(name);
+  try {
+    await turnWords(before, null);
+    S.wordDrafts.delete(name);
+    didWordSet(before, null, { said: `Removed ${name}${used.length ? `, which ${listed(used.map((one) => one.mode))} used` : ""}`, undone: `${name} is back`, used, draft });
+  } catch (error) {
+    S.wordState = error.message;
+    if (error.body) await loadModes();
+  }
+  updatePage();
 }

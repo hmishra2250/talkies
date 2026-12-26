@@ -46,6 +46,7 @@ from urllib.parse import urlsplit
 
 from . import outbound
 from .config import config_dir, locked_file, write_private_file
+from .platform import settings_page
 
 LOG = logging.getLogger(__name__)
 
@@ -202,6 +203,19 @@ def get(destination_id: str, path: Path | None = None) -> Destination:
         if destination.id == destination_id:
             return destination
     raise DestinationError("That destination no longer exists")
+
+
+def named(name: str, path: Path | None = None) -> Destination:
+    """The one the user calls ``name``, as Settings lists it, or that has it as its id."""
+
+    here = load(path)
+    for destination in here:
+        if name == destination.id or name.strip().casefold() == destination.name.casefold():
+            return destination
+    if not here:
+        raise DestinationError(f"Add a destination in {settings_page()}, Connections first")
+    there = ", ".join(destination.name for destination in here)
+    raise DestinationError(f"There is no destination called {name}. There are: {there}")
 
 
 def _write(path: Path, destinations: list[Destination]) -> None:
@@ -384,6 +398,8 @@ class Item:
     notes: str  # the write-up, Markdown
     my_notes: str  # what the user typed during it
     transcript: str  # one line per turn, with who spoke and when, for a meeting
+    crm: dict[str, str] = field(default_factory=dict)
+    sync_key: str = ""
 
     def has(self, part: str) -> bool:
         if part == "notes":
@@ -558,6 +574,10 @@ def webhook_body(item: Item, parts: list[str]) -> dict[str, Any]:
         body["my_notes"] = item.my_notes.strip() or None
     if "transcript" in parts:
         body["transcript"] = item.transcript.strip()
+    if item.kind == "meeting" and item.crm and item.sync_key:
+        body["crm"] = item.crm
+        encoded = json.dumps(body, sort_keys=True, ensure_ascii=True).encode()
+        body["sync"] = {"key": item.sync_key, "revision": hashlib.sha256(encoded).hexdigest()}
     return body
 
 

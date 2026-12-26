@@ -249,3 +249,26 @@ return { ...out, back: keptAndGone(S.hist.items).kept.map((one) => one.id) };
     assert result["chosen"] == 2 and result["stale"]
     assert not result["told"] and not result["end"]
     assert result["back"] == [5, 3, 2]
+
+
+def test_escape_closes_an_open_menu_and_nothing_else(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        """
+const seen = [];
+let open = true, focused = 0, stopped = 0;
+const summary = { focus: () => (focused += 1) };
+const menu = { removeAttribute: () => (open = false), querySelector: () => summary };
+const event = { target: nodes.page, preventDefault() {}, stopPropagation: () => (stopped += 1) };
+nodes.page.querySelector = (what) => (what === "details.more[open]" && open ? menu : null);
+nodes.page.contains = () => true;
+menuEscape({ ...event, key: "a" });
+seen.push([open, focused, stopped]);
+menuEscape({ ...event, key: "Escape" });
+seen.push([open, focused, stopped]);
+menuEscape({ ...event, key: "Escape" }); // the page's own again
+seen.push([open, focused, stopped]);
+return seen;
+""",
+    )
+    assert result == [[True, 0, 0], [False, 1, 1], [False, 1, 1]]

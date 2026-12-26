@@ -84,3 +84,36 @@ jobs:
         run: uv run --no-sync python scripts/build-mac-helpers.py "$RUNNER_TEMP/helpers"
       - name: Test
         run: uv run --no-sync python scripts/run-tests.py
+
+  mac-preview:
+    name: Try the Mac app from this PR
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      contains(github.event.pull_request.body, '[mac-preview]')
+    runs-on: macos-26
+    timeout-minutes: 45
+    # Build the same merge commit the tests run on, without release credentials.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+      - name: Build and check an ad hoc disk image
+        run: |
+          uv python install 3.12
+          scripts/package-macos.sh --online
+          scripts/check-dmg.sh dist/Talkies-*-arm64-adhoc.dmg
+          (cd dist && shasum -a 256 Talkies-*-arm64-adhoc.dmg > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Talkies-mac-preview-${{ github.sha }}
+          path: |
+            dist/Talkies-*-arm64-adhoc.dmg
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14

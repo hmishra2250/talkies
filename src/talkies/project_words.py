@@ -263,7 +263,7 @@ class ProjectWords:
         }
         if rule is not None:
             folders[shown(path)] = rule
-        save_project_folders(folders)
+        save_project_folders(folders, was=self._config().project_folders)
         self._config().project_folders = folders
         self.names.keep(lambda root, code: self._rule_of(root) in ((CODE,) if code else RULES[:2]))
         with self._lock:
@@ -297,7 +297,7 @@ class ProjectWords:
         }
         if written is not None:
             off[heard] = " ".join(written.split())
-        save_project_words_off(off)
+        save_project_words_off(off, was=self._config().project_words_off)
         self._config().project_words_off = off
         with self._lock:
             self.revision += 1

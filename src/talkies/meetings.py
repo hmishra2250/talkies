@@ -256,6 +256,21 @@ def _call_of(user: MicUser) -> MeetingSignal | None:
     return None
 
 
+def app_called(app_id: str) -> str:
+    """An app as a person knows it, by its bundle id: the id itself for one not known here."""
+
+    return CALL_APPS.get(app_id) or BROWSERS.get(app_id) or app_id
+
+
+def left_out(call: MeetingSignal, only: str) -> bool:
+    """Whether the others on ``call`` go unheard: the sound of the app ``only`` (a bundle id, ""
+    for every app) is all that is recorded, and the call is in another. An app may play its sound
+    through a helper named after it ("com.google.Chrome.helper"): that is the same one."""
+
+    one, other = f"{only}.".casefold(), f"{call.app_id}.".casefold()
+    return bool(only) and not one.startswith(other) and not other.startswith(one)
+
+
 def current_meeting(
     users: Iterable[MicUser] | None = None,
 ) -> MeetingSignal | None:

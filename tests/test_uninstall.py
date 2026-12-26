@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from talkies import uninstall
+from talkies import shell_command, uninstall
 from talkies.config import config_dir, data_dir, state_dir
 
 OURS = "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/talkies/"
@@ -39,6 +39,8 @@ def account(tmp_path, monkeypatch) -> Path:
 
     home = tmp_path / "home"
     monkeypatch.setenv("HOME", str(home))
+    for name in ("CODEX_HOME", "CLAUDE_CONFIG_DIR"):
+        monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
     monkeypatch.setattr(uninstall, "IS_MACOS", False)
     monkeypatch.setattr(uninstall.package, "info", lambda: {})
@@ -211,3 +213,56 @@ def test_on_a_mac_only_an_app_talkies_built_goes(account, monkeypatch) -> None:
     packaged = Path("/Applications/Talkies.app")
     monkeypatch.setattr(uninstall.macos_bundle, "running_bundle", lambda: packaged)
     assert uninstall.plan().last_step == "Drag /Applications/Talkies.app to the Bin"
+
+
+def _connected(home: Path) -> Path:
+    config = home / ".codex/config.toml"
+    config.parent.mkdir(parents=True)
+    config.write_text('model = "x"\n\n[mcp_servers.talkies]\ncommand = "talkies"\nargs = ["mcp"]\n')
+    (home / ".cursor").mkdir()  # here, and not connected
+    return config
+
+
+@pytest.mark.parametrize("typed", ["y", "n", ""])
+def test_it_offers_to_take_talkies_out_of_the_assistants(account, typed, capsys) -> None:
+    config = _connected(account)
+    before = config.read_text()
+    asked: list[str] = []
+    assert _go(Desk(), answer=lambda question: asked.append(question) or typed) == 0
+    said = capsys.readouterr().out
+    assert "Codex: " in said and str(config) in said and "Cursor" not in said
+    assert len(asked) == 1
+    if typed == "y":
+        assert config.read_text() == 'model = "x"\n'
+        assert "Codex no longer reads Talkies" in said
+    else:
+        assert config.read_text() == before
+        assert "talkies mcp install codex --remove" in said
+
+
+def test_the_assistants_are_named_where_nobody_can_answer(account, capsys) -> None:
+    config = _connected(account)
+    before = config.read_text()
+    assert _go(Desk(), dry_run=True) == 0
+    assert str(config) in capsys.readouterr().out
+    assert _go(Desk()) == 0
+    assert "talkies mcp install codex --remove" in capsys.readouterr().out
+    assert config.read_text() == before
+
+
+def test_a_talkies_that_goes_on_stays_connected(account) -> None:
+    config = _connected(account)
+    before = config.read_text()
+    assert _go(Desk(), answer=lambda _question: "y", quits="stuck") == 1
+    assert config.read_text() == before
+
+
+def test_the_command_that_settings_put_there_goes_too(account, capsys) -> None:
+    path = account / ".local/bin/talkies"
+    path.parent.mkdir(parents=True)
+    path.write_text("#!/bin/sh\necho mine\n")
+    assert _go(Desk()) == 0
+    assert path.exists()
+    path.write_text(f"#!/bin/sh\n{shell_command.MARK}\n")
+    assert _go(Desk()) == 0
+    assert not path.exists() and str(path) in capsys.readouterr().out

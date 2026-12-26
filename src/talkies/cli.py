@@ -2,11 +2,14 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import io
 import json
 import logging
 import os
 import shutil
 import socket
+import sqlite3
+import stat
 import subprocess
 import sys
 import time
@@ -18,12 +21,18 @@ from typing import Any
 from . import (
     build,
     client,
+    clips,
+    collections,
     gnome_window,
     one_service,
     outbound,
     own_words,
+    recording_inbox,
+    shared_words,
+    support,
     uninstall,
     update_flow,
+    why_not,
 )
 from .companion import ASSISTANTS, PRESETS
 from .config import (
@@ -32,6 +41,7 @@ from .config import (
     read_dashboard_token,
     runtime_dir,
     state_dir,
+    write_private_file,
 )
 from .daemon import Daemon, socket_path
 from .dashboard import write_launch_page
@@ -56,8 +66,9 @@ from .looking import looking
 from .macos_bundle import default_app_path, running_bundle
 from .mcp_install import CLIENTS as MCP_CLIENTS
 from .overlay import clock_text
-from .platform import IS_MACOS, python_command
-from .store import TranscriptStore
+from .platform import IS_MACOS, in_words, python_command
+from .store import TranscriptStore, is_private, meeting_title
+from .text import for_terminal
 from .writeup import DEFAULT_TEMPLATE
 
 # How long a service that has agreed to end may take: it saves what it records, and puts the
@@ -349,24 +360,32 @@ def ask_running(request: dict[str, Any]) -> dict[str, Any]:
     response = send_request(request, autostart=False)
     if response.get("unreachable"):
         message = "Talkies isn't running. `talkies dashboard` opens it."
+        if why := why_not.read():
+            message = f"Talkies isn't running. It couldn't start: {why}"
         response = {**response, "error": message, "not_running": True}
     return response
+
+
+def _say(text: str, **how: Any) -> None:
+    """``print``, for what can hold other people's words (text.for_terminal)."""
+
+    print(for_terminal(text), **how)
 
 
 def print_response(response: dict[str, Any], *, quiet: bool = False) -> int:
     if quiet:
         return 0 if response.get("ok") else 1
     if response.get("text"):
-        print(response["text"])
+        _say(response["text"])
     elif response.get("state"):
         state = response["state"]
         mode = response.get("mode")
-        print(f"{state}{f' ({mode})' if mode else ''}")
+        _say(f"{state}{f' ({mode})' if mode else ''}")
     if response.get("note_path"):
-        print(f"Saved: {response['note_path']}", file=sys.stderr)
+        _say(f"Saved: {response['note_path']}", file=sys.stderr)
     if not response.get("ok"):
         prefix = "" if response.get("not_running") else "talkies: "
-        print(f"{prefix}{response.get('error', 'unknown error')}", file=sys.stderr)
+        _say(f"{prefix}{response.get('error', 'unknown error')}", file=sys.stderr)
         return 1
     return 0
 
@@ -417,7 +436,41 @@ def _mac_checks(config: Any) -> dict[str, bool]:
     return checks
 
 
-def doctor() -> int:
+def doctor(report: Path | None = None) -> int:
+    """What Talkies runs on, what it needs and what went wrong: on the screen, and in ``report``
+    too, a file for whoever helps (support.py says what is never in it)."""
+
+    said = io.StringIO()
+    code = 1
+    try:
+        with contextlib.redirect_stdout(said):
+            for line in support.about():
+                print(line)
+            try:
+                code = _checks()
+            except Exception as exc:  # the rest is what is needed then
+                print(f"The checks stopped: {type(exc).__name__}")
+                logging.getLogger(__name__).debug("The checks stopped", exc_info=True)
+            for line in support.rest():
+                print(line)
+    finally:
+        text = support.without_home(said.getvalue())
+        sys.stdout.write(text)
+    if report is None:
+        return code
+    try:
+        support.write(report, text)
+    except FileExistsError:
+        print(f"talkies: {report} is there already; choose another name", file=sys.stderr)
+        return 2
+    except OSError as exc:
+        print(f"talkies: {in_words(exc)}", file=sys.stderr)
+        return 1
+    print(f"\nWritten to {report}. Read it before you send it to anybody.", file=sys.stderr)
+    return code
+
+
+def _checks() -> int:
     config = load_config()
     if IS_MACOS:
         return _doctor_report(config, _mac_checks(config))
@@ -495,17 +548,22 @@ def _doctor_report(config: Any, checks: dict[str, bool]) -> int:
 
     resolved = resolve_model(config.transcription)
     chosen = config.transcription.model
+    if "/" in resolved:  # a folder or a repository, whose name may be a client's
+        resolved = chosen = "one of your own"
     print(f"Model: {resolved}" + (f" ({chosen})" if chosen != resolved else ""))
     print(f"Offline inference: {'on' if config.transcription.offline else 'off'}")
     if not IS_MACOS:
         from .audio import default_monitor_source
 
-        monitor = default_monitor_source()
-        print(f"Meeting speaker audio: {monitor or 'no monitor source (is PulseAudio running?)'}")
+        monitor = default_monitor_source() if shutil.which("pactl") else None
+        found = (
+            "the computer's own sound" if monitor else "no monitor source (is PulseAudio running?)"
+        )
+        print(f"Meeting speaker audio: {found}")
     print(_voices_line(config))
     print(_write_up_line(config))
     response = send_request({"command": "status"}, autostart=False)
-    print(f"Daemon: {response.get('state', response.get('error'))}")
+    print(f"Daemon: {'not running' if response.get('unreachable') else response.get('state', '?')}")
     granted = response.get("permissions")
     if isinstance(granted, dict):
         # Reported by the daemon itself: macOS grants these per binary, so the terminal's
@@ -652,15 +710,60 @@ def _clock(seconds: float) -> str:
     )
 
 
+def _at_a_terminal() -> bool:
+    """Whether a person typed the command, rather than a shortcut or a program running it."""
+
+    return any(stream is not None and stream.isatty() for stream in (sys.stdin, sys.stdout))
+
+
+def _is_read() -> bool:
+    """Whether somebody reads what is printed: a person, or a program that keeps it, as an AI
+    assistant finding out what ``talkies`` is does. What a desktop shortcut prints goes nowhere."""
+
+    if _at_a_terminal():
+        return True
+    try:
+        kind = os.fstat(sys.stdout.fileno()).st_mode
+    except (AttributeError, OSError, ValueError):  # none, or closed
+        return False
+    return stat.S_ISFIFO(kind) or stat.S_ISREG(kind)
+
+
+def _export_benchmark(output: Path) -> int:
+    """talkies export-benchmark: corrected words beside their sound, in a file only the owner can
+    read. A file that is there is replaced only after a yes."""
+
+    if output.is_dir():
+        print(f"talkies: {output} is a folder: name a file in it", file=sys.stderr)
+        return 1
+    if output.exists():
+        answer = ""
+        if sys.stdin.isatty():
+            with contextlib.suppress(EOFError):
+                answer = input(f"{output} is there already. Replace it? [y/N] ")
+        if answer.strip().lower() not in {"y", "yes"}:
+            print(f"talkies: {output} is there already, and was left alone", file=sys.stderr)
+            return 1
+    store = TranscriptStore()
+    pairs = store.corrected_pairs()
+    write_private_file(output, json.dumps(pairs, indent=2) + "\n")
+    print(f"Wrote {len(pairs)} corrected pair{'' if len(pairs) == 1 else 's'} to {output}")
+    if kept_back := store.corrected_kept_back():
+        print(f"Left out {kept_back} that {'is' if kept_back == 1 else 'are'} private or discarded")
+    return 0
+
+
 def _fetch_model(model: str) -> int:
     """``_download_model``, saying so when "Never send anything" (or an unwritable record of
-    what left this computer) stops it."""
+    what left this computer) stops it, or anything else: no network, a full disk, a wrong name."""
 
     try:
         return _download_model(model)
     except outbound.Blocked as exc:
         print(f"talkies: {exc}", file=sys.stderr)
-        return 1
+    except Exception as exc:  # noqa: BLE001 - the hub's errors have no kind in common
+        print(f"talkies: couldn't download it: {_said(exc)}", file=sys.stderr)
+    return 1
 
 
 def _download_model(model: str) -> int:
@@ -777,6 +880,7 @@ def _download_nemotron() -> None:
 # MCP pipe (stdout is its protocol), a coding agent's hook, checks, and the macOS app.
 NO_SETUP = {
     "agent-waiting",
+    "reply",
     "daemon",
     "install",
     "setup",
@@ -809,11 +913,14 @@ def _models_size() -> str:
 def only_reads(args: argparse.Namespace) -> bool:
     """Whether a command only reports. Such a command never starts Talkies (``ask_running``).
     It skips ``_first_run`` too: setting Talkies up for this user starts it, and restarting it
-    after an upgrade would end a recording."""
+    after an upgrade would end a recording. CRM metadata edits likewise require an already
+    running service and must not trigger setup or a restart."""
 
     command, action = args.command, getattr(args, "action", None)
     return (
-        command in {"status", "history"}
+        command in {"status", "history", "captions", "draft", "format", "crm", "collection"}
+        or (command == "inbox" and (args.inbox_action != "scan" or not args.apply))
+        or (command == "shared-words" and args.shared_action in {None, "status"})
         or (command == "folders" and action in {None, "list"})
         or (command == "templates" and action in {None, "list", "show"})
         or (command == "mode" and not (args.clear or args.default or " ".join(args.name).strip()))
@@ -991,8 +1098,6 @@ def setup(*, open_window: bool = False, hotkey: str = HOTKEY, models: bool = Tru
 
 
 def import_wispr(args: argparse.Namespace) -> int:
-    import sqlite3
-
     from . import wispr
     from .config import save_initial_prompt, save_replacements
 
@@ -1039,20 +1144,75 @@ def import_wispr(args: argparse.Namespace) -> int:
     return 0
 
 
+HOTKEY_HELP = f"Linux: the keys that start a dictation ({HOTKEY.replace('%', '%%')} unless you say)"
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="talkies",
         description="Private, local-first dictation and meeting transcription",
     )
     parser.add_argument("--version", action="version", version=build())
-    subparsers = parser.add_subparsers(dest="command")
-    subparsers.add_parser("toggle", help="toggle dictation and paste into the active window")
-    subparsers.add_parser("note", help="toggle a recorded voice note")
+    subparsers = parser.add_subparsers(
+        dest="command", metavar="COMMAND", title="commands", help="talkies COMMAND --help says more"
+    )
+    subparsers.add_parser("toggle", help="start a dictation; again to finish and paste it")
+    subparsers.add_parser("note", help="start a voice note; again to save it")
     subparsers.add_parser(
         "command",
-        help="toggle Command Mode: say what to do with the selected text (needs a local model)",
+        help="Command Mode: say what to do with the selected text; again to do it",
     )
-    subparsers.add_parser("meeting", help="toggle a microphone + speaker meeting recording")
+    reply = subparsers.add_parser(
+        "reply", help="draft a reply to a text you give it, with a model on this computer"
+    )
+    reply.add_argument("instruction", nargs="+", help="what you want the reply to say")
+    reply.add_argument(
+        "--reference",
+        required=True,
+        metavar="FILE",
+        help="UTF-8 conversation or reference file; - reads piped input",
+    )
+    subparsers.add_parser(
+        "meeting", help="start recording a meeting, you and the call; again to save it"
+    )
+    crm = subparsers.add_parser(
+        "crm", help="see or attach a meeting's CRM IDs, or preview its webhook"
+    )
+    crm.add_argument("transcript_id", type=int, help="saved meeting ID")
+    crm.add_argument("--deal", default=None, help="exact deal ID")
+    crm.add_argument("--contact", default=None, help="exact contact ID")
+    crm.add_argument("--company", default=None, help="exact company ID")
+    crm.add_argument("--clear", action="store_true", help="remove all CRM links")
+    crm.add_argument(
+        "--preview", metavar="DESTINATION", help="what Share would send to this webhook, by name"
+    )
+    crm.add_argument("--transcript", action="store_true", help="include transcript in the preview")
+    from . import visual
+
+    visual.arguments(
+        subparsers.add_parser(
+            "visual", help="put a picture and what to do about it on one page, for a coding agent"
+        )
+    )
+    captions = subparsers.add_parser(
+        "captions", help="follow a meeting in two languages, with a model on this computer"
+    )
+    captions.add_argument("--to", required=True, help="translation language, such as French")
+    captions.add_argument("--server", default="", help="local OpenAI-compatible model URL")
+    captions.add_argument("--model", default="", help="local model name")
+    captions.add_argument("--interval", type=float, default=2, help="poll interval in seconds")
+    captions.add_argument(
+        "--timeout", type=float, default=15, help="translation timeout in seconds"
+    )
+    captions.add_argument(
+        "--json", action="store_true", help="print caption revisions as JSON lines"
+    )
+    captions.add_argument(
+        "--once", action="store_true", help="translate the current snapshot and end"
+    )
+
+    draft = subparsers.add_parser("draft", help="follow the words of a voice note as you speak")
+    draft.add_argument("--once", action="store_true", help="print one snapshot and close the view")
     mode = subparsers.add_parser(
         "mode",
         help="list the modes, or pick one for the next dictation, such as Exact",
@@ -1071,7 +1231,7 @@ def build_parser() -> argparse.ArgumentParser:
     start.add_argument(
         "--mode", choices=["dictation", "note", "meeting", "command"], default="dictation"
     )
-    subparsers.add_parser("stop", help="stop, transcribe, and deliver the active recording")
+    subparsers.add_parser("stop", help="finish what is being recorded, and paste or save it")
     subparsers.add_parser(
         "pause",
         help="pause the meeting, voice note or hands-free dictation being recorded: nothing is "
@@ -1176,11 +1336,13 @@ def build_parser() -> argparse.ArgumentParser:
     delivery = context.add_mutually_exclusive_group()
     delivery.add_argument("--copy", action="store_true", help="copy instead of pasting")
     delivery.add_argument("--print", action="store_true", help="print instead of pasting")
-    subparsers.add_parser("cancel", help="save the active recording without pasting")
+    subparsers.add_parser("cancel", help="stop recording without pasting; History keeps it")
     undo = subparsers.add_parser("undo", help="paste the last cancelled dictation")
-    undo.add_argument("transcript_id", nargs="?", type=int)
-    dashboard = subparsers.add_parser("dashboard", help="open the local dashboard")
-    dashboard.add_argument("--no-open", action="store_true", help="print the local URL only")
+    undo.add_argument(
+        "transcript_id", nargs="?", type=int, help="its number in talkies history (or the last one)"
+    )
+    dashboard = subparsers.add_parser("dashboard", help="open the Talkies window")
+    dashboard.add_argument("--no-open", action="store_true", help="only print its address")
     dashboard.add_argument("--page", help="the window's page to open, such as shortcuts")
     dashboard.add_argument(
         "--live-panel",
@@ -1189,25 +1351,41 @@ def build_parser() -> argparse.ArgumentParser:
         choices=("toggle", "show"),
         help="show the live panel (the live transcript and the meeting's chat), or hide it",
     )
-    subparsers.add_parser("status", help="show daemon and recording state")
-    history = subparsers.add_parser("history", help="show recent local transcripts")
-    history.add_argument("--limit", type=int, default=10)
+    subparsers.add_parser("status", help="whether Talkies is running, and recording")
+    formatter = subparsers.add_parser(
+        "format", help="print a dictation's final text, for a formatter of your own"
+    )
+    formatter.add_argument("transcript_id", nargs="?", type=int, help="a saved dictation's id")
+    formatter.add_argument("--latest", action="store_true", help="the latest eligible dictation")
+    formatter.add_argument(
+        "--follow", action="store_true", help="watch new final dictations as JSON lines"
+    )
+    history = subparsers.add_parser(
+        "history",
+        help="list recent dictations, voice notes and meetings, with their numbers",
+        description="The newest first, each with the number that clip, chat, speakers and the "
+        "other commands ask for. To find a meeting among the dictations: "
+        "talkies history --mode meeting",
+    )
+    history.add_argument("--limit", type=int, default=10, help="how many (10, at most 100)")
     history.add_argument("--search", metavar="TEXT", help="only those containing TEXT")
     history.add_argument(
         "--folder", metavar="NAME", help="only those in this folder (none: in no folder)"
     )
-    history.add_argument("--mode", choices=["dictation", "note", "meeting"])
+    history.add_argument(
+        "--mode", choices=["dictation", "note", "meeting"], help="only this kind of recording"
+    )
     folders = subparsers.add_parser(
         "folders", help="list, make, rename or delete folders, and file items in them"
     )
     folders_do = folders.add_subparsers(dest="action")
     folders_do.add_parser("list", help="every folder, with how many items (the default)")
     made = folders_do.add_parser("create", help="make a folder")
-    made.add_argument("name")
+    made.add_argument("name", help="what to call it")
     made.add_argument("--rule", default="", metavar="TEXT", help="meetings whose title has TEXT")
     renamed = folders_do.add_parser("rename", help="rename a folder")
     renamed.add_argument("folder", help="name or id")
-    renamed.add_argument("name")
+    renamed.add_argument("name", help="what to call it from now on")
     ruled = folders_do.add_parser(
         "rule", help="file meetings whose title contains TEXT here as they are saved"
     )
@@ -1216,7 +1394,7 @@ def build_parser() -> argparse.ArgumentParser:
     deleted = folders_do.add_parser("delete", help="delete a folder; what is in it stays")
     deleted.add_argument("folder", help="name or id")
     moved = folders_do.add_parser("move", help="file items in a folder (see talkies history)")
-    moved.add_argument("ids", type=int, nargs="+", metavar="ID")
+    moved.add_argument("ids", type=int, nargs="+", metavar="ID", help="their numbers there")
     where = moved.add_mutually_exclusive_group(required=True)
     where.add_argument("--to", metavar="FOLDER", help="name or id")
     where.add_argument("--out", action="store_true", help="take them out of their folder")
@@ -1244,7 +1422,7 @@ def build_parser() -> argparse.ArgumentParser:
         made = templates_do.add_parser(verb, help=about)
         if verb == "edit":
             made.add_argument("template", help="id or name")
-        made.add_argument("--name", required=verb == "add")
+        made.add_argument("--name", required=verb == "add", help="what to call it")
         made.add_argument(
             "--instructions", help="what the notes should cover, and how (or - to read stdin)"
         )
@@ -1264,15 +1442,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="install Talkies.app and open it at login (macOS), or the user service and "
         "GNOME hotkey (Linux)",
     )
-    install_parser.add_argument("--hotkey", default=HOTKEY)
+    install_parser.add_argument("--hotkey", default=HOTKEY, metavar="KEYS", help=HOTKEY_HELP)
     setup_parser = subparsers.add_parser(
         "setup",
         help="set Talkies up for this user: speech models, service and shortcuts (Linux)",
     )
-    setup_parser.add_argument("--hotkey", default=HOTKEY)
+    setup_parser.add_argument("--hotkey", default=HOTKEY, metavar="KEYS", help=HOTKEY_HELP)
     setup_parser.add_argument("--open", action="store_true", help=argparse.SUPPRESS)
     download = subparsers.add_parser(
-        "download-model", help="explicitly download a speech model for offline use"
+        "download-model", help="download a speech model, to use without a network"
     )
     download.add_argument(
         "model",
@@ -1281,19 +1459,28 @@ def build_parser() -> argparse.ArgumentParser:
         help="auto (the default for your language), voices, parakeet-tdt-0.6b-v3, "
         "qwen3-asr-0.6b, whisper:small.en, ...; cohere-transcribe-2.0-nano is experimental",
     )
-    benchmark = subparsers.add_parser("benchmark", help="compare local models on corrected audio")
-    benchmark.add_argument("manifest", type=Path)
-    benchmark.add_argument("--model", action="append", dest="models")
-    benchmark.add_argument("--output", type=Path)
-    benchmark.add_argument("--device")
-    benchmark.add_argument("--compute-type")
-    benchmark.add_argument("--language")
-    benchmark.add_argument("--beam-size", type=int)
+    benchmark = subparsers.add_parser(
+        "benchmark", help="compare speech models on dictations you corrected"
+    )
+    benchmark.add_argument("manifest", type=Path, help="the file export-benchmark wrote")
+    benchmark.add_argument(
+        "--model",
+        action="append",
+        dest="models",
+        help="a model to try, as in Settings; again for each more (your own, unless you name some)",
+    )
+    benchmark.add_argument("--output", type=Path, help="write the results to this file")
+    benchmark.add_argument("--device", help="cpu or cuda (the one in Settings)")
+    benchmark.add_argument("--compute-type", help="such as int8 (the one in Settings)")
+    benchmark.add_argument("--language", help="such as en, or auto (the one in Settings)")
+    benchmark.add_argument(
+        "--beam-size", type=int, help="higher is slower and may be more accurate"
+    )
     benchmark.add_argument("--online", action="store_true", help="allow model download")
     transcribe = subparsers.add_parser(
         "transcribe", help="transcribe audio or video files, as text or SRT/VTT subtitles"
     )
-    transcribe.add_argument("files", type=Path, nargs="+")
+    transcribe.add_argument("files", type=Path, nargs="+", help="the audio or video files")
     transcribe.add_argument(
         "-f",
         "--format",
@@ -1309,9 +1496,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     transcribe.add_argument("--model", help="a speech model other than the configured one")
     export = subparsers.add_parser(
-        "export-benchmark", help="write a manifest of corrected transcripts with retained audio"
+        "export-benchmark", help="list the dictations you corrected and their sound, for benchmark"
     )
-    export.add_argument("output", type=Path)
+    export.add_argument("output", type=Path, help="the file to write, such as manifest.json")
     wispr = subparsers.add_parser(
         "import-wispr",
         help="import your Wispr Flow dictionary (read-only, local) into Talkies",
@@ -1337,8 +1524,20 @@ def build_parser() -> argparse.ArgumentParser:
         help="also copy your past Wispr dictations into Talkies' History and Insights",
     )
     wispr.add_argument("--dry-run", action="store_true", help="show what would change")
+    clips.add_parser(subparsers)
     import_command.add_parsers(subparsers)
-    subparsers.add_parser("doctor", help="check local dependencies")
+    collections.add_parser(subparsers)
+    shared_words.add_parser(subparsers)
+    recording_inbox.add_parser(subparsers)
+    doctor_parser = subparsers.add_parser(
+        "doctor", help="check what Talkies needs, and what went wrong lately"
+    )
+    doctor_parser.add_argument(
+        "--report",
+        type=Path,
+        metavar="FILE",
+        help="write it to a file too, for support: no word you said and no names are in it",
+    )
     mcp = subparsers.add_parser(
         "mcp",
         help="let AI assistants read Talkies (MCP); `talkies mcp install claude-code` connects one",
@@ -1353,7 +1552,12 @@ def build_parser() -> argparse.ArgumentParser:
         "change and asks before making it, and keeps a copy of the file beside it. Nothing else "
         "in the file is touched.",
     )
-    connect.add_argument("client", choices=list(MCP_CLIENTS), help="which assistant")
+    connect.add_argument(
+        "client",
+        nargs="?",
+        choices=list(MCP_CLIENTS),
+        help="which assistant (without it, asks about each that is on this computer)",
+    )
     connect_how = connect.add_mutually_exclusive_group()
     connect_how.add_argument(
         "--print", action="store_true", help="show what to add, and change nothing"
@@ -1372,7 +1576,7 @@ def build_parser() -> argparse.ArgumentParser:
         "which folder. Claude Code, Codex or Cursor runs it, once you add it as a hook.",
     )
     waiting.add_argument("event", nargs="?", help="the hook's JSON (default: read from stdin)")
-    restart = subparsers.add_parser("restart", help="restart the background daemon")
+    restart = subparsers.add_parser("restart", help="restart Talkies in the background")
     if not IS_MACOS:  # there, quitting the app does it
         restart.add_argument(
             "--force",
@@ -1381,7 +1585,7 @@ def build_parser() -> argparse.ArgumentParser:
         )
     update_flow.add_parser(subparsers)
     uninstall.add_parser(subparsers)
-    subparsers.add_parser("daemon", help=argparse.SUPPRESS)
+    subparsers.add_parser("daemon")  # the service itself: without a help text it isn't listed
     subparsers.add_parser("tray", help="show Talkies' icon and menu in the top bar (Linux)")
     app = subparsers.add_parser("app", help="run the Talkies menu bar app (macOS)")
     app.add_argument("--show-window", action="store_true", help="open the Talkies window")
@@ -1509,9 +1713,57 @@ def _show_app_window() -> bool:
     return bool(bundle) and _open_app(bundle, show_window=True) == 0
 
 
+# Run by the computer or by another program, which keeps what they say in a log: there an error
+# is wanted whole.
+SERVICES = {"daemon", "app", "tray", "mcp"}
+
+
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    """The terminal command. What ordinarily goes wrong is said in a line, not a traceback: a file
+    or folder that can't be read or written, settings that can't be read, Ctrl-C while waiting."""
+
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    try:
+        return _run(args, parser)
+    except KeyboardInterrupt:
+        print(file=sys.stderr)  # the prompt goes below ^C
+        return 130
+    except BrokenPipeError:  # `talkies history | head`: what read it has had enough
+        with contextlib.suppress(OSError, ValueError), open(os.devnull, "w") as sink:
+            os.dup2(sink.fileno(), sys.stdout.fileno())
+        return 0
+    except (OSError, sqlite3.Error) as exc:
+        if args.command in SERVICES:
+            raise
+        print(f"talkies: {_said(exc)}", file=sys.stderr)
+        return 1
+
+
+def _said(exc: Exception) -> str:
+    """An error in a line of words: "/there/file: Permission denied"."""
+
+    if isinstance(exc, OSError) and exc.strerror:
+        return f"{exc.filename}: {exc.strerror}" if exc.filename else exc.strerror
+    if isinstance(exc, sqlite3.Error):
+        return f"couldn't read or write History: {exc}"
+    lines = str(exc).strip().splitlines()
+    return lines[0] if lines else type(exc).__name__
+
+
+def _run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     outbound.guard()  # nothing connects off this computer unrecorded, from here on
+    if args.command is None and _is_read():
+        # Help must not install shortcuts, download models or restart the service.
+        # A desktop shortcut with no reader still goes on to dictate.
+        parser.print_help()
+        return 0
+    if args.command == "clip":
+        return clips.run(args, open_store=TranscriptStore)
+    if args.command == "visual":
+        from . import visual
+
+        return visual.run(args)
     ending = args.command in {"stop", "cancel"}  # with nothing running, there is nothing to end
     pausing = args.command in {
         "pause",
@@ -1522,6 +1774,10 @@ def main(argv: list[str] | None = None) -> int:
     stop = None if ending or pausing or only_reads(args) else _first_run(args.command)
     if stop is not None:
         return stop
+    if args.command == "reply":
+        from .replies import command as reply_command
+
+        return reply_command(args)
     if args.command == "setup":
         if IS_MACOS:
             print("talkies: on macOS, run `talkies install`", file=sys.stderr)
@@ -1546,7 +1802,13 @@ def main(argv: list[str] | None = None) -> int:
             # A failure, so that they do: the user would be left without a Talkies.
             print("Another Talkies hasn’t shut down yet. Try again in a minute.", file=sys.stderr)
             return 1
-        Daemon().serve()
+        try:
+            daemon = Daemon()
+        except Exception as exc:
+            why_not.note(exc)  # for the menu and `talkies status`: nobody is there to ask
+            raise
+        why_not.clear()
+        daemon.serve()
         return 0
     if args.command == "install":
         if IS_MACOS and (bundle := running_bundle()):
@@ -1605,7 +1867,7 @@ def main(argv: list[str] | None = None) -> int:
             return _restart_macos()
         return _restart_linux(force=args.force)
     if args.command == "doctor":
-        return doctor()
+        return doctor(args.report)
     if args.command == "update":
         return update_flow.command(args)
     if args.command == "uninstall":
@@ -1672,6 +1934,10 @@ def main(argv: list[str] | None = None) -> int:
         if args.mcp_command == "install":
             from . import mcp_install
 
+            if args.client is None:
+                if args.print or args.remove or args.yes:
+                    build_parser().error(f"say which assistant: {', '.join(MCP_CLIENTS)}")
+                return mcp_install.offer()
             return mcp_install.run(
                 args.client, printing=args.print, removing=args.remove, yes=args.yes
             )
@@ -1688,12 +1954,45 @@ def main(argv: list[str] | None = None) -> int:
         return import_command.run(
             args, ask=send_request, load_config=load_config, open_store=TranscriptStore
         )
+    if args.command == "shared-words":
+        return shared_words.run(args, ask_running if only_reads(args) else send_request)
+    if args.command == "inbox":
+        first = ask_running if only_reads(args) else send_request
+        return recording_inbox.run(args, first, ask_running)
+    if args.command == "collection":
+        return collections.run(args, ask_running)
     if args.command == "export-benchmark":
-        pairs = TranscriptStore().corrected_pairs()
-        args.output.parent.mkdir(parents=True, exist_ok=True)
-        args.output.write_text(json.dumps(pairs, indent=2) + "\n", encoding="utf-8")
-        print(f"Wrote {len(pairs)} corrected pairs to {args.output}")
+        return _export_benchmark(args.output)
+    if args.command == "captions":
+        from . import captions
+
+        return captions.run(args, ask=ask_running, config=load_config())
+    if args.command == "format":
+        from . import formatters
+
+        if sum((args.transcript_id is not None, args.latest, args.follow)) != 1:
+            print("talkies: use format ID, format --latest, or format --follow", file=sys.stderr)
+            return 2
+        if args.follow:
+            try:
+                formatters.follow(TranscriptStore())
+            except KeyboardInterrupt:
+                pass
+            except BrokenPipeError:
+                # Avoid another failed stdout flush while Python exits after a closed pipe.
+                with contextlib.suppress(OSError, ValueError), open(os.devnull, "w") as sink:
+                    os.dup2(sink.fileno(), sys.stdout.fileno())
+            return 0
+        text = formatters.select(TranscriptStore(), args.transcript_id)
+        if text is None:
+            print("talkies: no eligible final dictation", file=sys.stderr)
+            return 1
+        print(text)
         return 0
+    if args.command == "crm":
+        from . import crm
+
+        return crm.run(args, ask=ask_running)
     if args.command == "history":
         return _history(args)
     if args.command == "folders":
@@ -1702,11 +2001,17 @@ def main(argv: list[str] | None = None) -> int:
         return _shadow(args)
     if args.command == "templates":
         return _templates(args)
+    if args.command == "draft":
+        from . import draft
+
+        return draft.run(args, ask_running)
     if args.command == "status":
         response = ask_running({"command": "status"})
         if response.get("not_running"):
             print(response["error"])  # on stdout: it is the answer
             return 1
+        for one in response.get("troubles") or []:
+            print(f"{one['text']}\n", file=sys.stderr)  # what reads the state reads that alone
         return print_response(response)
     if ending:
         response = ask_running({"command": args.command})
@@ -1735,7 +2040,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.print:
             response = ask_running({"command": "meeting_context", **options})
             if response.get("ok"):
-                print(response["text"], end="")
+                _say(response["text"], end="")
                 return 0
             return print_response(response, quiet=False)
         command = "copy_context" if args.copy else "paste_context"
@@ -1825,11 +2130,11 @@ def _pause(command: str) -> int:
 def _print_chat(thread: dict[str, Any] | None) -> None:
     for message in (thread or {}).get("messages") or []:
         if message["role"] == "you":
-            print(f"> {message['text']}")
+            _say(f"> {message['text']}")
         elif message["role"] == "assistant":
-            print(f"{message['text']}\n")
+            _say(f"{message['text']}\n")
         else:
-            print(f"({message['text']})")
+            _say(f"({message['text']})")
 
 
 def _chat(args: argparse.Namespace) -> int:
@@ -1848,14 +2153,14 @@ def _chat(args: argparse.Namespace) -> int:
             return print_response(response, quiet=False)
         if args.clear:
             kept = response.get("kept") or []
-            print(
+            _say(
                 "Chat cleared." + (f" {' and '.join(kept)} still has a copy of it." if kept else "")
                 if response.get("cleared")
                 else "There is no chat about this meeting."
             )
             return 1 if kept else 0
         if not response.get("thread"):
-            print(response.get("unavailable") or "No chat about this meeting yet.")
+            _say(response.get("unavailable") or "No chat about this meeting yet.")
         _print_chat(response.get("thread"))
         return 0
     question = " ".join(args.question).strip()
@@ -1865,7 +2170,7 @@ def _chat(args: argparse.Namespace) -> int:
     request = {"command": "chat_turn", "question": question, "preset": args.preset, **which}
     response = send_request(request)
     if response.get("ok") and response.get("needs_consent"):
-        print(response["consent"])
+        _say(response["consent"])
         agreed = bool(args.yes)
         if not agreed and sys.stdin.isatty():
             with contextlib.suppress(EOFError):
@@ -1888,8 +2193,8 @@ def _chat(args: argparse.Namespace) -> int:
     events = [m for m in response["thread"]["messages"][-4:] if m["role"] == "event"]
     for event in events[-1:]:
         if "new one" in event["text"]:
-            print(f"({event['text']})", file=sys.stderr)
-    print(response["answer"])
+            _say(f"({event['text']})", file=sys.stderr)
+    _say(response["answer"])
     return 0
 
 
@@ -1974,7 +2279,7 @@ def _people(response: dict[str, Any]) -> int:
         print("Talkies doesn't know anyone by voice yet: name a speaker after a meeting.")
     for person in people:
         meetings = f"{person['meetings']} meeting{'s' if person['meetings'] != 1 else ''}"
-        print(f"  {person['name']:<24} {meetings}, {_clock(person['seconds'])} heard")
+        _say(f"  {person['name']:<24} {meetings}, {_clock(person['seconds'])} heard")
     return 0
 
 
@@ -1982,7 +2287,7 @@ def _speakers(args: argparse.Namespace) -> int:
     if args.forget is not None:
         response = send_request({"command": "forget_person", "name": args.forget})
         if response.get("ok"):
-            print(f"Forgot {args.forget.strip()}'s voice; meetings keep the name.")
+            _say(f"Forgot {args.forget.strip()}'s voice; meetings keep the name.")
         return _people(response)
     if args.people:
         return _people(ask_running({"command": "people"}))
@@ -1990,7 +2295,7 @@ def _speakers(args: argparse.Namespace) -> int:
     if args.again:
         response = send_request({"command": "separate_voices", **meeting})
         if response.get("ok"):
-            print(
+            _say(
                 f"Telling the voices in meeting {response['transcript_id']} apart again; "
                 f"see them with talkies speakers {response['transcript_id']}"
             )
@@ -2000,7 +2305,7 @@ def _speakers(args: argparse.Namespace) -> int:
     for pair in args.name:
         voice, _, name = pair.partition("=")
         if not voice or not _:
-            print(f"Give --name as VOICE=NAME, e.g. them-2=Priya (got {pair!r})")
+            _say(f"Give --name as VOICE=NAME, e.g. them-2=Priya (got {pair!r})", file=sys.stderr)
             return 2
         response = send_request(
             {"command": "name_voice", "voice": voice.strip(), "name": name, **meeting}
@@ -2013,7 +2318,7 @@ def _speakers(args: argparse.Namespace) -> int:
         return print_response(response, quiet=False)
     status = response.get("status")
     done = f" {round(float(response['progress']) * 100)}%" if response.get("progress") else ""
-    print(
+    _say(
         f"Meeting {response['transcript_id']}"
         + {
             "working": f": telling the voices apart…{done}",
@@ -2031,12 +2336,15 @@ def _speakers(args: argparse.Namespace) -> int:
             hint = f"  (sounds like {voice['suggestion']['name']}?)"
         elif voice.get("invited"):
             hint = f"  ({voice['invited']}, the one person invited not named yet?)"
-        print(f"  {voice['voice']:<8} {voice['label']:<20} {talk}{voice['lines']} lines{hint}")
+        _say(f"  {voice['voice']:<8} {voice['label']:<20} {talk}{voice['lines']} lines{hint}")
     if not response.get("voices") and status != "working":
         print("  No one on the call was heard.")
     if response.get("invited"):
-        print(f"  Invited, not named yet: {', '.join(response['invited'])}")
+        _say(f"  Invited, not named yet: {', '.join(response['invited'])}")
     return 0
+
+
+UNTITLED = {"Meeting", "Voice note"}  # what one without a title is called: the row says so already
 
 
 def _history(args: argparse.Namespace) -> int:
@@ -2048,7 +2356,7 @@ def _history(args: argparse.Namespace) -> int:
         else:
             found = store.folder(args.folder)
             if found is None:
-                print(f"talkies: no folder called {args.folder!r}", file=sys.stderr)
+                _say(f"talkies: no folder called {args.folder!r}", file=sys.stderr)
                 return 2
             folder = int(found["id"])
     looked = looking(args.search) if (args.search or "").strip() else None
@@ -2064,9 +2372,16 @@ def _history(args: argparse.Namespace) -> int:
         else []
     )
     for item in rows:
-        preview = str(item["text"]).replace("\n", " ")[:100]
-        where = f"  [{item['folder_name']}]" if item.get("folder_name") else ""
-        print(f"{item['id']:>4}  {item['created_at']}  {item['mode']:<9}  {preview}{where}")
+        said = " ".join(str(item["text"]).split())
+        title = meeting_title(item) if item["mode"] in ("meeting", "note") else ""
+        if title and title not in UNTITLED:
+            said = f"{title[:60]}: {said}"
+        where = "  (private)" if is_private(item) else ""
+        where += f"  [{item['folder_name']}]" if item.get("folder_name") else ""
+        _say(f"{item['id']:>4}  {item['created_at']}  {item['mode']:<9}  {said[:100]}{where}")
+    if not rows:
+        looked_for = f"Nothing found for {args.search!r}." if looked is not None else "Nothing yet."
+        _say(looked_for, file=sys.stderr)
     return 0
 
 
@@ -2104,31 +2419,31 @@ def _folders(args: argparse.Namespace) -> int:
             for folder in folders:
                 count = f"{folder['count']} item{'s' if folder['count'] != 1 else ''}"
                 rule = f", meetings titled “…{folder['rule']}…”" if folder["rule"] else ""
-                print(f"  {folder['id']:>3}  {folder['name']:<30} {count}{rule}")
+                _say(f"  {folder['id']:>3}  {folder['name']:<30} {count}{rule}")
             return 0
         if action == "create":
             made = store.create_folder(args.name, args.rule)
-            print(f"Made {made['name']} (folder {made['id']})")
+            _say(f"Made {made['name']} (folder {made['id']})")
             return 0
         if action == "move":
             missing = [i for i in args.ids if store.get(i) is None]
             if missing:
                 raise ValueError(f"No item {', '.join(map(str, missing))} in History")
         if action == "move" and args.out:
-            print(f"Took {store.move_to_folder(args.ids, None)} out of their folder")
+            _say(f"Took {store.move_to_folder(args.ids, None)} out of their folder")
             return 0
         key = args.to if action == "move" else args.folder
         folder = store.folder(key)
         if folder is None:
-            print(f"talkies: no folder called {key!r}", file=sys.stderr)
+            _say(f"talkies: no folder called {key!r}", file=sys.stderr)
             return 2
         folder_id = int(folder["id"])
         if action == "rename":
             renamed = store.update_folder(folder_id, name=args.name)
-            print(f"Renamed {folder['name']} to {renamed['name']}")
+            _say(f"Renamed {folder['name']} to {renamed['name']}")
         elif action == "rule":
             changed = store.update_folder(folder_id, rule=args.text)
-            print(
+            _say(
                 f"Meetings whose title contains “{changed['rule']}” go in {changed['name']}"
                 if changed["rule"]
                 else f"{changed['name']} has no rule now"
@@ -2137,13 +2452,13 @@ def _folders(args: argparse.Namespace) -> int:
             moved = store.delete_folder(folder_id)
             items = f"{moved} item{'s' if moved != 1 else ''}"
             stay = "stays" if moved == 1 else "stay"
-            print(f"Deleted {folder['name']}; its {items} {stay} in History")
+            _say(f"Deleted {folder['name']}; its {items} {stay} in History")
         elif action == "move":
             moved = store.move_to_folder(args.ids, folder_id)
-            print(f"Moved {moved} to {folder['name']}")
+            _say(f"Moved {moved} to {folder['name']}")
         return 0
     except ValueError as exc:
-        print(f"talkies: {exc}", file=sys.stderr)
+        _say(f"talkies: {exc}", file=sys.stderr)
         return 1
 
 
@@ -2220,16 +2535,16 @@ def _calendar(args: argparse.Namespace) -> int:
         event = upcoming["event"]
         start = datetime.fromisoformat(event["start"]).astimezone().strftime("%H:%M")
         names = ", ".join(person["name"] for person in event.get("attendees") or [])
-        print(f"{start}  {event['title']}" + (f"  (with {names})" if names else ""))
+        _say(f"{start}  {event['title']}" + (f"  (with {names})" if names else ""))
         brief = upcoming.get("brief")
         if brief:
-            print(f"  {brief['headline']}")
+            _say(f"  {brief['headline']}")
             for item in brief.get("actions") or []:
-                print(f"  [ ] {item['text']}")
+                _say(f"  [ ] {item['text']}")
             for item in brief.get("decisions") or []:
-                print(f"  Decided: {item['text']}")
+                _say(f"  Decided: {item['text']}")
             for meeting in brief.get("meetings") or []:
-                print(f"  Meeting {meeting['id']}: {meeting['title']} ({meeting['why']})")
+                _say(f"  Meeting {meeting['id']}: {meeting['title']} ({meeting['why']})")
         return 0
     response = ask_running({"command": "calendar_status"})
     if not response.get("ok"):
@@ -2248,10 +2563,10 @@ def _calendar(args: argparse.Namespace) -> int:
         if upcoming:
             when = datetime.fromisoformat(upcoming["start"]).astimezone().strftime("%H:%M")
             then = f"; next: {upcoming['title']} at {when}"
-        print(f"Calendar: reading {source}, {response.get('events', 0)} events today{then}")
+        _say(f"Calendar: reading {source}, {response.get('events', 0)} events today{then}")
     else:
-        print(f"Calendar: {source}: {response.get('message') or state}")
-    print(f"Briefs before meetings: {'on' if response.get('brief') else 'off'}")
+        _say(f"Calendar: {source}: {response.get('message') or state}")
+    _say(f"Briefs before meetings: {'on' if response.get('brief') else 'off'}")
     return 0 if state in {"ok", "off"} else 1
 
 

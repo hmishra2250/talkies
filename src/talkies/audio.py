@@ -19,7 +19,7 @@ from typing import Any, BinaryIO
 
 from . import meetings, systap, wavparts
 from .config import AudioConfig
-from .platform import IS_MACOS, disk_full
+from .platform import IS_MACOS, disk_full, settings_page
 
 LOG = logging.getLogger(__name__)
 
@@ -41,6 +41,9 @@ class AudioError(RuntimeError):
 class NothingRecorded(AudioError):
     """The recording ended before any sound came, and nothing is known to be wrong: a key tapped,
     or let go while a headset was still being switched on. The pill says so, and nothing else."""
+
+
+ONE_APP_ON_A_MAC = "Recording the sound of one app works only on a Mac."
 
 
 class NoCallSound(AudioError):
@@ -501,6 +504,7 @@ class AudioRecorder:
     was_full: bool = False  # it did before a pause, and there was room again at the resume
     _watch: _ErrorWatch | None = None  # reads ffmpeg's error output while it records
     paused: bool = False  # nothing is captured: resume() goes on in the same file, stop() ends it
+    _system_audio_app: str = ""  # fixed for the recording, including after a pause
     _call_too: bool = False  # the recording has the call's side, so the parts after a pause do
     _appended: bool = False  # it went on after a pause, so its header lacks the real sizes
     _turn: Any = field(default_factory=threading.RLock, repr=False, compare=False)
@@ -513,6 +517,9 @@ class AudioRecorder:
         self._ended_before, self._appended = 0, False
         self.endings, self.full, self.was_full = [], None, False
         self._call_too = include_system_audio
+        self._system_audio_app = (
+            systap.app_bundle(self.config.system_audio_app) if include_system_audio else ""
+        )
         self._begin(destination)
 
     @_in_turn
@@ -616,9 +623,24 @@ class AudioRecorder:
             helper = systap.available() if IS_MACOS else None
             if helper is not None:
                 # The speaker side from a Core Audio process tap: no BlackHole, no routing.
-                tap = systap.start(helper)
+                try:
+                    tap = (
+                        systap.start(helper, app=self._system_audio_app)
+                        if self._system_audio_app
+                        else systap.start(helper)
+                    )
+                except RuntimeError as exc:
+                    raise NoCallSound(str(exc)) from exc
                 monitor, self.system_source = SYSTEM_AUDIO_PIPE, "tap"
             else:
+                if self._system_audio_app:
+                    # Never every app's sound instead: the user chose one.
+                    raise NoCallSound(
+                        f"Empty “Record audio from one app” in {settings_page()}, Meetings, or use "
+                        "macOS 14.2 or later with Talkies’ helper for the call’s sound."
+                        if IS_MACOS
+                        else f"Take system_audio_app out of config.toml. {ONE_APP_ON_A_MAC}"
+                    )
                 monitor = default_monitor_source()
                 self.system_source = "loopback" if IS_MACOS else "monitor"
                 self.monitor = None if IS_MACOS else monitor

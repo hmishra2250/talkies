@@ -71,6 +71,7 @@ const SETTING_WORDS = {
   stop_with_call: "end hang up zoom teams meet",
   open_live_panel: "live transcript window captions chat",
   recent_calls: "history missed detected",
+  system_audio_app: "bundle id call audio only one app zoom teams browser tab",
   meeting_model: "whisper parakeet engine",
   live_transcription: "real time live",
   separate_channels: "overlap crosstalk microphone two people",
@@ -89,6 +90,11 @@ const SETTING_WORDS = {
   meeting_brief: "prepare agenda reminder",
   meeting_reminder: "notification join alert",
   "destination-new": "slack notion zapier webhook integration export share",
+  terminal: "cli command line shell path type clip captions subtitles inbox phone collection publish crm hubspot reply visual screenshot draft format shared words",
+  "assistant-claude-code": "mcp ai connect agent anthropic terminal",
+  "assistant-claude-desktop": "mcp ai connect agent anthropic chat",
+  "assistant-codex": "mcp ai connect agent openai chatgpt terminal",
+  "assistant-cursor": "mcp ai connect agent editor",
   mcp_allow_changes: "mcp agent claude codex cursor",
   mcp_ask_by_voice: "mcp agent claude codex question",
   "move-from": "import migrate superwhisper wispr macwhisper export switch",
@@ -135,6 +141,7 @@ const SETTING_WITH = {
   calendar_ics: "calendar_source",
   shadow_model: "shadow_provider",
   edit_provider_model: "edit_provider",
+  terminal: "mcp_allow_changes",
   ...Object.fromEntries(["remove_fillers", "remove_verbal_tics", "backtrack", "spoken_lists", "spell_vocabulary", "context_awareness"].map((key) => [key, "cleanup_level"])),
 };
 
@@ -220,11 +227,32 @@ function findSettings(query, rows = settingRows()) {
     .sort((a, b) => b.score - a.score || a.order - b.order);
 }
 
+/* What was looked for here and is somewhere else: a page, the lists for clients, or what Help says,
+   by the names ⌘K has for them. The three that fit best. */
+const elsewhere = () => [...COMMANDS.filter((one) => ["word-lists", "file"].includes(one.id) && can(one)), ...pageCommands().filter((one) => one.page !== "settings"), ...helpCommands()];
+function findElsewhere(query) {
+  return elsewhere()
+    .map((command, order) => ({ command, order, fit: fitsName(query, { name: commandName(command), also: command.also }) }))
+    .filter(({ fit }) => fit && fit.tier <= OTHER_NAME)
+    .sort((a, b) => a.fit.tier - b.fit.tier || a.fit.at - b.fit.at || a.order - b.order)
+    .slice(0, 3)
+    .map(({ command }) => command);
+}
+
+function elsewhereHtml(query) {
+  const found = findElsewhere(query);
+  if (!found.length) return "";
+  const row = (command) => `<div class="fr"><span><b>${esc(commandName(command))}</b><span class="s">${esc(command.page ? "A page of its own" : command.detail?.() || "")}</span></span><button type="button" class="btn" data-action="set-elsewhere" data-id="${esc(command.id)}" aria-label="Open ${esc(commandName(command))}">Open</button></div>`;
+  return `<div class="sh"><h2>Not in ${esc(pageLabel("settings"))}, but in Talkies</h2></div><div class="grp">${found.map(row).join("")}</div>`;
+}
+
 /* The rows found, working where they are, under the name of the pane they are in: the pane with
-   the best one first. */
+   the best one first. Then what is found elsewhere. */
 function foundHtml(query) {
   const rows = settingRows();
   const found = findSettings(query, rows);
+  const beside = elsewhereHtml(query);
+  if (!found.length && beside) return `<p class="sr-only" role="status">No setting, but found elsewhere</p>${beside}`;
   if (!found.length) {
     return `<div class="set-none"><p class="set-t">No setting has “${esc(query)}”</p><p class="note">Try another word for it, or a shorter one: “mic”, “paste”, “delete”.</p><button type="button" class="btn" data-action="set-clear">Clear the search</button></div>`;
   }
@@ -248,7 +276,7 @@ function foundHtml(query) {
     if (loose.length) cards.push(["", loose.join("")]);
     return `<div class="sh"><h2>${esc(paneName(pane))}</h2><button type="button" class="link" data-action="set-show" data-id="${esc(here[0].id)}" aria-label="Show in ${esc(paneName(pane))}">Show there</button></div>${cards.map(([title, card]) => `${title ? `<p class="set-g">${esc(title)}</p>` : ""}<div class="grp">${card}</div>`).join("")}`;
   });
-  return `<p class="sr-only" role="status">${fmt(found.length)} ${plural(found.length, "setting")} found</p>${parts.join("")}`;
+  return `<p class="sr-only" role="status">${fmt(found.length)} ${plural(found.length, "setting")} found</p>${parts.join("")}${beside}`;
 }
 
 /* ---------- to a row ---------- */
@@ -288,6 +316,7 @@ function settingsAction(action, target) {
   if (action === "set-pane") openPane(target.dataset.pane);
   else if (action === "set-size") nativePost({ size: Number(target.dataset.step) });
   else if (action === "set-show") showSetting(target.dataset.id);
+  else if (action === "set-elsewhere") runCommand(elsewhere().find((one) => one.id === target.dataset.id));
   else if (action === "set-clear") searchSettings("", { focus: true });
   else if (action === "set-more") {
     const { id } = target.dataset;

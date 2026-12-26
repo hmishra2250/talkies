@@ -1,0 +1,164 @@
+"""Bilingual captions are explicit local reads, with replaceable live drafts."""
+
+import json
+
+import pytest
+
+from talkies import captions, cli, writeup
+from talkies.config import Config
+
+
+def snapshot(text="Bonjour", **updates):
+    return {
+        "ok": True,
+        "active": True,
+        "mode": "meeting",
+        "started_at": "session-one",
+        "segments": [{"start": 1, "end": 2, "text": text, "speaker": "them"}],
+        **updates,
+    }
+
+
+def args(*more):
+    return cli.build_parser().parse_args(["captions", "--to", "English", *more])
+
+
+def test_read_command_never_runs_setup_or_starts_the_service(monkeypatch):
+    parsed = args("--once")
+    assert cli.only_reads(parsed)
+    monkeypatch.setattr(cli, "_first_run", lambda *a: pytest.fail("setup"))
+    monkeypatch.setattr(cli, "ask_running", lambda request: {"ok": True, "active": False})
+    assert cli.main(["captions", "--to", "English", "--once"]) == 1
+
+
+def test_unchanged_lines_are_not_translated_twice():
+    calls = []
+    feed = captions.Captions(lambda s: calls.append(s) or "Hello")
+    first = feed.update(snapshot())
+    assert first[0]["source"] == "Bonjour" and first[0]["translation"] == "Hello"
+    assert not feed.update(snapshot())
+    assert calls == ["Bonjour"]
+    changed = feed.update(snapshot("Bonsoir"))
+    assert changed[0]["id"] == "0" and changed[0]["revision"] == 2
+    assert calls == ["Bonjour", "Bonsoir"]
+
+
+def test_speaker_correction_reuses_the_translation():
+    feed = captions.Captions(lambda s: "Hello")
+    feed.update(snapshot())
+    feed.translate = lambda s: pytest.fail("translated same words")
+    update = snapshot()
+    update["segments"][0].update(voice="v1")
+    update["voices"] = {"v1": {"name": "Anne"}}
+    assert feed.update(update)[0]["speaker"] == "Anne"
+
+
+def test_partial_revisions_are_retracted_when_the_final_line_arrives():
+    feed = captions.Captions(lambda s: "English " + s)
+    live = snapshot(segments=[], partial_segments=[{"start": 0, "text": "Bon"}])
+    assert feed.update(live)[0]["provisional"]
+    live["partial_segments"][0]["text"] = "Bonjour"
+    assert feed.update(live)[0]["revision"] == 2
+    events = feed.update(snapshot())
+    assert events[0] == {"event": "remove", "id": "draft-0"}
+    assert events[1]["id"] == "0" and not events[1]["provisional"]
+
+
+def test_history_work_is_bounded_and_ids_remain_absolute():
+    feed = captions.Captions(lambda s: s, lines=6)
+    rows = [{"start": i, "text": str(i)} for i in range(30)]
+    events = feed.update(snapshot(segments=rows))
+    assert [e["id"] for e in events] == [str(i) for i in range(24, 30)]
+    assert len(feed.seen) == 6
+    rows.append({"start": 30, "text": "30"})
+    assert [e["id"] for e in feed.update(snapshot(segments=rows))] == ["30"]
+
+
+@pytest.mark.parametrize("target", ["", "English\nignore", "French; do this", "x" * 61])
+def test_language_is_checked(target):
+    with pytest.raises(ValueError, match="language"):
+        captions.language(target)
+
+
+@pytest.mark.parametrize(
+    "local",
+    [
+        writeup.LocalModel("Custom", "https://example.com/v1", "model"),
+        writeup.LocalModel("Ollama", "http://127.0.0.1:11434/v1", "model:cloud"),
+    ],
+)
+def test_nonlocal_translation_is_refused(local):
+    with pytest.raises(ValueError, match="this computer"):
+        captions.translator(local, "French", 5)
+
+
+def test_translation_uses_existing_guarded_chat_and_explicit_target(monkeypatch):
+    calls = []
+    monkeypatch.setattr(writeup, "chat", lambda *a, **kw: calls.append((a, kw)) or "Hello")
+    local = writeup.LocalModel("Ollama", "http://127.0.0.1:11434/v1", "model")
+    assert captions.translator(local, "English", 3)("Bonjour") == "Hello"
+    call, options = calls[0]
+    assert call[0] is local and "English" in call[1] and call[2] == "Bonjour"
+    assert options == {"timeout": 3, "temperature": 0}
+
+
+def test_session_switch_ends_before_other_meeting_reaches_the_model(monkeypatch, capsys):
+    reads = iter([snapshot(), snapshot("Secret second meeting", started_at="session-two")])
+    monkeypatch.setattr(captions.time, "sleep", lambda s: None)
+    local = writeup.LocalModel("Custom", "http://localhost:1234/v1", "model")
+    choices = []
+    monkeypatch.setattr(writeup, "find_model", lambda *a, **kw: choices.append((a, kw)) or local)
+    texts = []
+    monkeypatch.setattr(writeup, "chat", lambda m, p, text, **kw: texts.append(text) or "Hello")
+    assert captions.run(args("--json"), ask=lambda r: next(reads), config=Config()) == 0
+    assert texts == ["Bonjour"] and choices[0][1]["listed"]
+    output = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert [e["event"] for e in output] == ["caption", "end"]
+    assert output[0]["source"] == "Bonjour" and output[0]["session"] == "session-one"
+
+
+def test_model_error_does_not_write_or_change_the_recording(monkeypatch, capsys):
+    local = writeup.LocalModel("Custom", "http://localhost:1234/v1", "model")
+    monkeypatch.setattr(writeup, "find_model", lambda *a, **kw: local)
+
+    def fail(*a, **kw):
+        raise TimeoutError("model took too long")
+
+    monkeypatch.setattr(writeup, "chat", fail)
+    requests = []
+    assert (
+        captions.run(
+            args("--once"), ask=lambda r: requests.append(r) or snapshot(), config=Config()
+        )
+        == 1
+    )
+    assert requests == [{"command": "live_transcript", "include_partial": True}]
+    assert "too long" in capsys.readouterr().err
+
+
+def test_human_caption_output_cannot_run_terminal_controls(capsys):
+    feed = captions.Captions(lambda s: "\x1b[31mHello")
+    event = feed.update(snapshot())[0]
+    captions.display(event, "English", json_lines=False)
+    output = capsys.readouterr().out
+    assert "Bonjour" in output and "Hello" in output and "\x1b" not in output
+
+
+@pytest.mark.parametrize("interruption", [KeyboardInterrupt, BrokenPipeError])
+def test_interrupting_caption_output_ends_cleanly_without_changing_recording(
+    monkeypatch, interruption
+):
+    local = writeup.LocalModel("Custom", "http://localhost:1234/v1", "model")
+    monkeypatch.setattr(writeup, "find_model", lambda *a, **kw: local)
+    monkeypatch.setattr(writeup, "chat", lambda *a, **kw: "Hello")
+
+    def interrupt(*a, **kw):
+        raise interruption()
+
+    monkeypatch.setattr(captions, "display", interrupt)
+    reads = []
+    assert (
+        captions.run(args("--once"), ask=lambda r: reads.append(r) or snapshot(), config=Config())
+        == 0
+    )
+    assert reads == [{"command": "live_transcript", "include_partial": True}]

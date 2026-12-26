@@ -12,7 +12,7 @@ sent or deleted than before (SETTINGS). The rest are left as they are here, what
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from . import modes, templates, words
@@ -41,6 +41,7 @@ PARTS = (
     "transforms",
     "settings",
     "write_up_templates",
+    "dictionaries",
 )
 SETTINGS = (
     "fit_cursor",
@@ -114,7 +115,13 @@ class _Bring:
         self.same = 0
         self.left = base.Left()
         self.added: dict[str, str] = {}  # dictionary entries, saved together
-        self.ones = [*self._words(), *self._snippets(), *self._modes(), *self._rewrites()]
+        self.ones = [
+            *self._words(),
+            *self._snippets(),
+            *self._dictionaries(),
+            *self._modes(),
+            *self._rewrites(),
+        ]
         self.ones += [*self._transforms(), *self._templates(), *self._styles(), *self._settings()]
         del self.ones[MOST:]
 
@@ -155,6 +162,33 @@ class _Bring:
 
             yield _One("snippets", said, text, now, add)
 
+    def _listed(self, name: str) -> str | None:
+        """The named dictionary here that ``name`` means, whatever its capitals."""
+
+        tidy = " ".join(name.split())
+        return next((key for key in self._config.dictionaries if _same(key, tidy)), None)
+
+    def _dictionaries(self) -> Iterator[_One]:
+        for given, entries in self._table("dictionaries").items():
+            name = self._listed(given) or given
+            if not isinstance(entries, dict):
+                self.left.count("dictionary Talkies can’t read", "dictionaries Talkies can’t read")
+                continue
+            now = self._config.dictionaries.get(name)
+            if entries == now:
+                self.same += 1
+                continue
+
+            def add(name: str = name, entries: Any = entries) -> None:
+                self._service.modes.dictionary(name, entries)
+
+            def said(value: Any) -> str:
+                return "\n".join(f"{heard} → {written}" for heard, written in value.items())
+
+            yield _One(
+                "dictionaries", name, said(entries), said(now) if now is not None else None, add
+            )
+
     # ---- modes ----
 
     def _modes(self) -> Iterator[_One]:
@@ -164,6 +198,9 @@ class _Bring:
                 self.left.count("mode Talkies can’t read", "modes Talkies can’t read")
                 continue
             mode = modes.from_table(name, table)
+            mode = replace(
+                mode, dictionaries=tuple(self._listed(one) or one for one in mode.dictionaries)
+            )
             saved = next(
                 (key for key in self._config.modes if key.casefold() == name.casefold()), None
             )
@@ -185,10 +222,17 @@ class _Bring:
         table = mode.table()
         built_in = modes.find(name, modes.BUILT_IN) is not None
         own = (*MODE_SWITCHES, *MODE_CHOICES, *MODE_TEXTS, MODE_CUES)
-        keys = MODE_LISTS if built_in else (*MODE_LISTS, *own)
+        keys = (
+            (*MODE_LISTS, "dictionaries", "personal_dictionary")
+            if built_in
+            else (*MODE_LISTS, *own, "dictionaries", "personal_dictionary")
+        )
         # What the file doesn't say is as in a mode that says nothing, not as it is here.
         plain = {"level": "settings", "writes": "", "instruction": "", "language": "", "key": ""}
+        plain.update(speech_source="", local_model="")
         plain[MODE_CUES] = ""
+        plain["dictionaries"] = []
+        plain["personal_dictionary"] = True
         fields = {key: table.get(key, [] if key in MODE_LISTS else plain.get(key)) for key in keys}
         others = [
             other
@@ -201,6 +245,13 @@ class _Bring:
             fields[key] = [one for one in fields[key] or [] if str(one).casefold() not in taken]
             dropped += [str(one) for one in table.get(key, []) if str(one).casefold() in taken]
         said = [f"{', '.join(dropped)} stays with the mode that has it here"] if dropped else []
+        # Its lists came before it, if they were to come: never one that isn't there.
+        lists = {one: self._listed(one) for one in fields["dictionaries"] or []}
+        fields["dictionaries"] = list(dict.fromkeys(here for here in lists.values() if here))
+        if gone := [one for one, here in lists.items() if here is None]:
+            word = "dictionaries" if len(gone) > 1 else "dictionary"
+            aren = "aren’t" if len(gone) > 1 else "isn’t"
+            said.append(f"it comes without its {word} {', '.join(gone)}, which {aren} here")
         shortcut = str(table.get("key") or "")
         fields.pop("key", None)
         # A switch the file doesn't name goes back to its level's (None says so).
@@ -386,9 +437,19 @@ def _mode_line(mode: Any) -> str:
     parts = [str(table.get("instruction") or "")]
     if level := table.get("level"):
         parts.append(f"cleanup: {level}")
+    if mode.speech_source:
+        parts.append("meeting speech model")
+    if mode.local_model:
+        parts.append(f"local writing model {mode.local_model}")
+    if lists := table.get("dictionaries"):
+        parts.append("dictionaries: " + ", ".join(lists))
+    if table.get("personal_dictionary") is False:
+        parts.append("without personal dictionary")
     where = [*table.get("apps", []), *table.get("kinds", [])]
     if where:
         parts.append(f"in {', '.join(map(str, where))}")
+    if hosts := table.get("sites"):
+        parts.append(f"on {', '.join(hosts)} (allows reading the browser address)")
     if key := table.get("key"):
         parts.append(f"shortcut {key}")
     return " · ".join(part for part in parts if part) or "As it comes"

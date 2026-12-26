@@ -16,6 +16,9 @@ little-endian). Each reply is one JSON line on the original stdout:
 After every request MLX's cache of freed buffers is cleared: without that the worker's footprint
 grew to 11.4 GB over Run 11's clips; with it Nano peaked at 1.83 GB.
 
+An explicit local 4-bit model can use ``--fast``; its requests may include ``words`` for a
+local acoustic vocabulary check. Stock weights keep the mlx-audio generation path.
+
 Only the standard library is imported at the top: Talkies' tests import this file without MLX.
 """
 
@@ -65,7 +68,13 @@ def serve(model: Any, requests: BinaryIO, replies: TextIO) -> None:
         data = read_exactly(requests, count * 4)
         try:
             samples = np.frombuffer(data, dtype="<f4").astype(np.float32)
-            text = model.transcribe(samples)
+            if getattr(model, "fast", None) is not None:
+                words = request.get("words") or []
+                if not isinstance(words, list) or not all(isinstance(word, str) for word in words):
+                    raise ValueError("not a list of vocabulary words")
+                text = model.fast.text(samples, tuple(words[:2000]))
+            else:
+                text = model.transcribe(samples)
             reply(replies, {"text": text, "peak_bytes": model.peak()})
         except Exception as exc:  # noqa: BLE001 - said to Talkies, which raises it there
             reply(replies, {"error": f"{type(exc).__name__}: {exc}"})
@@ -81,12 +90,22 @@ def reply(replies: TextIO, message: dict[str, Any]) -> None:
 class _Nano:
     """Nano through mlx-audio, called as Run 11 measured it."""
 
-    def __init__(self, folder: str) -> None:
+    def __init__(self, folder: str, *, fast: bool = False) -> None:
         import mlx.core as mx
         from mlx_audio.stt.utils import load_model
 
         self.mx = mx
         self.model = load_model(folder)
+        self.fast = None
+        if fast:
+            # -I omits the script directory. Only add this installed package's trusted root,
+            # never the working directory or an environment-provided Python search path.
+            from pathlib import Path
+
+            sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+            from talkies.nano_fast import FastNano
+
+            self.fast = FastNano(self.model)
 
     def transcribe(self, samples: Any) -> str:
         result = self.model.generate(self.mx.array(samples), language=LANGUAGE)
@@ -125,6 +144,7 @@ def stay_here() -> None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", required=True, help="the model's folder")
+    parser.add_argument("--fast", action="store_true", help="local 4-bit fast reader experiment")
     args = parser.parse_args(argv)
     # Replies go to the original stdout; everything else printed goes to stderr.
     replies = os.fdopen(os.dup(1), "w", encoding="utf-8")
@@ -132,10 +152,14 @@ def main(argv: list[str] | None = None) -> int:
     sys.stdout = sys.stderr
     stay_here()
     try:
-        model = _Nano(args.model)
+        model = _Nano(args.model, fast=args.fast)
         import numpy as np
 
-        model.transcribe(np.zeros(SAMPLE_RATE, dtype=np.float32))  # compile the kernels now
+        silence = np.zeros(SAMPLE_RATE, dtype=np.float32)
+        if model.fast is not None:
+            model.fast.text(silence)
+        else:
+            model.transcribe(silence)  # compile the kernels now
         model.release()
     except Exception as exc:  # noqa: BLE001 - said to Talkies, which shows it
         reply(replies, {"ready": False, "error": f"{type(exc).__name__}: {exc}"})
@@ -145,6 +169,7 @@ def main(argv: list[str] | None = None) -> int:
         {
             "ready": True,
             "device": "gpu",
+            "fast": args.fast,
             "mlx": _version("mlx"),
             "mlx_audio": _version("mlx-audio"),
             "weights_bytes": int(model.mx.get_active_memory()),

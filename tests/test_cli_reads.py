@@ -19,6 +19,10 @@ from talkies.importers import move
 # What each asks a Talkies that runs; None for those that read History's or a settings file.
 READS = {
     "status": "status",
+    "inbox": "recording_inbox",
+    "inbox status": "recording_inbox",
+    "inbox scan .": "recording_inbox",
+    "draft": "draft_snapshot",
     "transform": "status",
     "mode": "modes",
     "speakers": "voices",
@@ -30,6 +34,8 @@ READS = {
     "context --print --minutes 5": "meeting_context",
     "calendar": "calendar_status",
     "calendar --next": "calendar_next",
+    "shared-words": "shared_words",
+    "shared-words status": "shared_words",
     "history": None,
     "history --search importer": None,
     "folders": None,
@@ -75,7 +81,23 @@ ACTS = {
     *("pause", "resume", "read", "next-agent", "cue"),
     *("private", "write-up", "dashboard", "shadow", "import-wispr", "export-benchmark"),
     *("benchmark", "transcribe", "download-model", "install", "setup", "restart", "doctor"),
-    *("mcp", "agent-waiting", "daemon", "tray", "app", "build-app", "update", "uninstall"),
+    *(
+        "clip",
+        "visual",
+        "reply",
+        "captions",
+        "crm",
+        "collection",
+        "format",
+        "mcp",
+        "agent-waiting",
+        "daemon",
+        "tray",
+        "app",
+        "build-app",
+        "update",
+        "uninstall",
+    ),
 }
 
 
@@ -159,6 +181,23 @@ def test_a_package_is_neither_set_up_nor_restarted_by_it(
     assert started == []  # and it is still to do, for the next command that acts
     cli.main(["note"])
     assert started[0] == {"first": "setup", "upgraded": "program"}[needed]
+
+
+@pytest.mark.parametrize("needed", ["first", "upgraded"])
+def test_bare_help_leaves_package_setup_for_the_next_command(
+    needed: str,
+    started: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(cli, "IS_MACOS", False)
+    monkeypatch.setattr(cli, "_is_read", lambda: True)
+    monkeypatch.setattr(cli, "user_setup_needed", lambda: needed)
+    monkeypatch.setattr(cli, "busy", lambda: False)
+    monkeypatch.setattr(cli, "_upgraded", lambda: started.append("upgraded"))
+    assert cli.main([]) == 0
+    assert started == []
+    assert "usage: talkies" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("command", ["stop", "cancel"])

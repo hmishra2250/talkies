@@ -9,9 +9,9 @@ from collections.abc import Callable
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
-from . import languages, modes, speech_model
+from . import languages, modes, nano, sites, speech_model
 from .cleanup import CleanupProfile
-from .config import MODE_TEXTS, save_modes
+from .config import MODE_TEXTS, save_dictionaries, save_modes
 from .modes import Chosen, Mode
 from .transforms import guess
 
@@ -53,18 +53,42 @@ class ServiceModes:
 
     # ---- a dictation -------------------------------------------------------------------------
 
-    def choose(self, app: str | None, held: str | None, *, answering: bool = False) -> Chosen:
+    def choose(
+        self,
+        app: str | None,
+        held: str | None,
+        *,
+        answering: bool = False,
+        target: str | None = None,
+    ) -> Chosen:
         """The mode of the dictation starting now, into ``app``, with the shortcut of the mode
         ``held`` if one is. One ``answering`` a coding agent's question (questions.py) isn't the
         dictation a mode was picked for: the pick waits for that."""
 
-        return modes.choose(
-            self.all(),
+        everything = self.all()
+        # No browser read unless a user added a site and no explicit mode already wins.
+        picked = "" if answering else self.picked
+        host = ""
+        if (
+            not answering
+            and not modes.find(held, everything)
+            and not modes.find(picked, everything)
+            and any(mode.sites for mode in everything.values())
+        ):
+            host = sites.front_host(target)
+        chosen = modes.choose(
+            everything,
             held=held or "",
-            picked="" if answering else self.picked,
+            picked=picked,
+            host=host,
             app=app,
             default=self._service.config.behavior.default_mode,
         )
+        if chosen.mode.dictionaries or not chosen.mode.personal_dictionary:
+            return replace(
+                chosen, words=dict(chosen.mode.profile(self._service.config).replacements)
+            )
+        return chosen
 
     def used(self, chosen: Chosen | None) -> None:
         """A dictation in this mode is being recorded: a pick was for this one."""
@@ -124,7 +148,7 @@ class ServiceModes:
             taken = self.keys(config.transform_keys, but=old)
             key = self._service._transform_key(mode.key, others=taken)
             tables[mode.name]["key"] = key
-        save_modes(tables)
+        save_modes(tables, was=config.modes)
         config.modes = tables
         new = mode.name if mode else ""
         if self.picked.casefold() == old:
@@ -133,6 +157,55 @@ class ServiceModes:
             self._service.set_option("default_mode", new or modes.EVERYDAY)
         self._service._apply_transform_keys()
         return {"ok": True, "name": new}
+
+    def dictionary(
+        self,
+        name: object,
+        entries: object,
+        *,
+        previous: str = "",
+        adding: bool = False,
+        was: object = None,
+    ) -> dict[str, Any]:
+        """Add, change, rename (from ``previous``) or (``entries`` None) remove one named
+        dictionary; the modes that use it follow. A new one (``adding``) never replaces one that
+        is there, and one that isn't as it ``was`` when it was opened is left alone."""
+
+        name = " ".join(str(name or "").split())
+        if not name or len(name) > modes.MAX_NAME_CHARS:
+            raise ValueError("A dictionary name must be 1–40 characters")
+        config = self._service.config
+        there = next((k for k in config.dictionaries if k.casefold() == name.casefold()), None)
+        old = previous or name
+        if there is not None and (adding or there != old) and entries is not None:
+            raise ValueError(f"There is already a dictionary called {there}")
+        if old not in config.dictionaries and (previous or entries is None or was is not None):
+            raise ValueError(f"There is no dictionary called {old} now")
+        if was is not None and config.dictionaries[old] != was:
+            raise ValueError(f"{old} has changed since, so it was left as it is")
+        if entries is None:
+            values = {key: kept for key, kept in config.dictionaries.items() if key != old}
+        else:
+            if old not in config.dictionaries and len(config.dictionaries) >= 50:
+                raise ValueError("Talkies keeps up to 50 named dictionaries")
+            clean = _entries(entries)
+            # In its place, so a renamed one doesn't change which comes first.
+            values = {
+                (name if key == old else key): kept for key, kept in config.dictionaries.items()
+            }
+            values[name] = clean
+        tables = config.modes
+        if entries is None or name != old:
+            tables = _with_dictionary(tables, old, name if entries is not None else "")
+        with self._service.shared_words.dictionary_change(old, name if entries is not None else ""):
+            save_dictionaries(
+                values,
+                was=config.dictionaries,
+                modes=tables if tables != config.modes else None,
+                modes_were=config.modes,
+            )
+            config.dictionaries, config.modes = values, tables
+        return {"ok": True}
 
     # ---- shortcuts ---------------------------------------------------------------------------
 
@@ -173,7 +246,9 @@ class ServiceModes:
 
         service = self._service
         config = service.config
-        told, heard = self._languages()
+        told, heard = self._languages(service._model_name)
+        alternate = nano.meetings_model(config.transcription)
+        meeting, note = self._languages(alternate) if alternate else (told, heard)
         return {
             "ok": True,
             "order": modes.ORDER,
@@ -185,8 +260,11 @@ class ServiceModes:
             # The languages this speech model can be told, or why it isn't told one.
             "languages": told,
             "language_note": heard,
+            "meeting_languages": meeting,
+            "meeting_language_note": note,
             "example": EXAMPLE,
             # Lists of cue words to begin from (cues.py).
+            "dictionaries": dict(config.dictionaries),
             "cue_lists": [{"name": k, "cues": list(v)} for k, v in modes.CUE_LISTS.items()],
             "modes": [self._shown(mode, config) for mode in self.all().values()],
         }
@@ -207,11 +285,24 @@ class ServiceModes:
             "guess": guess(mode.instruction) if mode.instruction else "",
             "language": mode.language,
             "language_name": languages.name(mode.language) if mode.language else "",
+            "speech_source": mode.speech_source,
+            "local_model": mode.local_model,
             "apps": list(mode.apps),
             "kinds": list(mode.kinds),
+            "sites": list(mode.sites),
             "key": mode.key,
             "cues": list(mode.cues),
-            "trouble": modes.trouble(mode.name, config.modes.get(mode.name, {})),
+            "dictionaries": list(mode.dictionaries),
+            "personal_dictionary": mode.personal_dictionary,
+            "trouble": " ".join(
+                filter(
+                    None,
+                    (
+                        modes.trouble(mode.name, config.modes.get(mode.name, {})),
+                        self._not_here(mode),
+                    ),
+                )
+            ),
             # What the cleanup makes of the example, before any model has it.
             "after": self._service._cleaned(EXAMPLE, profile, app_name=None),
             "model": _model_part(profile),
@@ -219,8 +310,25 @@ class ServiceModes:
             "rewrites": sorted(profile.transforms, key=str.casefold),
         }
 
-    def _languages(self) -> tuple[list[dict[str, str]], str]:
-        name = self._service._model_name
+    def _not_here(self, mode: Mode) -> str:
+        """What the mode asks for that this computer doesn't have, and what happens instead."""
+
+        service, said = self._service, []
+        if mode.speech_source == "meeting":
+            chosen = nano.meetings_model(service.config.transcription)
+            if not chosen:
+                said.append(
+                    "Meetings have no speech model of their own, so this mode uses dictation’s."
+                )
+            elif problem := service._meeting_problem(chosen):
+                said.append(f"{problem}, so this mode uses dictation’s speech model.")
+        # Asked only for a mode that names a model, and where editing stays on this computer.
+        asked = mode.local_model and not service._cloud_choice()[0]
+        if asked and (problem := service.no_such_editor(mode.local_model)):
+            said.append(f"{problem}, so nothing is rewritten in this mode.")
+        return " ".join(said)
+
+    def _languages(self, name: str) -> tuple[list[dict[str, str]], str]:
         if not speech_model.takes_language(name):
             label = speech_model.version_label(name)
             return [], f"{label} isn’t told a language, so modes don’t set one"
@@ -228,6 +336,45 @@ class ServiceModes:
         return [
             {"code": c, "name": languages.name(c)} for c in sorted(codes, key=languages.name)
         ], ""
+
+
+def _entries(given: object) -> dict[str, str]:
+    """A dictionary's entries as they are kept; ValueError says, for the user, what can't be."""
+
+    if not isinstance(given, dict) or len(given) > 1000:
+        raise ValueError("A dictionary has up to 1,000 entries")
+    clean: dict[str, str] = {}
+    for heard, written in given.items():
+        if not isinstance(heard, str) or not isinstance(written, str):
+            raise ValueError("Dictionary entries are text")
+        heard, written = heard.strip(), written.strip()
+        if not heard or len(heard) > 200 or len(written) > 500:
+            raise ValueError(
+                "An entry needs words to find, up to 200 characters, and up to 500 to write"
+            )
+        if any(k.casefold() == heard.casefold() for k in clean):
+            raise ValueError("A dictionary has the same spoken words twice")
+        clean[heard] = written
+    return clean
+
+
+def _with_dictionary(
+    tables: dict[str, dict[str, Any]], old: str, new: str
+) -> dict[str, dict[str, Any]]:
+    """The [modes] table with the dictionary ``old`` called ``new``, or ("") in no mode's list."""
+
+    out = {}
+    for name, table in tables.items():
+        lists = table.get("dictionaries")
+        if isinstance(lists, list) and old in lists:
+            kept = [new if one == old else one for one in lists if new or one != old]
+            table = {**table, "dictionaries": kept}
+            if not kept:
+                del table["dictionaries"]
+            if not table and modes.find(name, modes.BUILT_IN):
+                continue  # as it comes: nothing to say
+        out[name] = table
+    return out
 
 
 def _model_part(profile: CleanupProfile) -> str:

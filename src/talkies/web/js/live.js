@@ -23,8 +23,11 @@ function followLive() {
 }
 
 // Claude Code, Codex and other assistants can follow the meeting themselves, through Talkies'
-// MCP server (mcp.py, live_meeting): said once, quietly.
-const LIVE_MCP = `<p class="note lp-mcp">Ask Claude Code or Codex about this meeting: Talkies’ MCP server gives them the live transcript (<code>talkies mcp</code>).</p>`;
+// MCP server (mcp.py, live_meeting): said once, quietly. No link: the panel is no place for Settings.
+const liveMcp = () => `<p class="note lp-mcp">Claude Code, Codex and others can follow this meeting too, once you connect them in ${pageLabel("settings")}, under Connections.</p>`;
+
+// Help is a page of the main window: the live panel, a small one over the call, only names it.
+const liveCaptions = () => `<p class="note lp-mcp">${compactView ? "Captions in a second language: see Help in Talkies’ window." : helpLink("more-captions", "Read it in two languages")}</p>`;
 
 // The live panel's Copy: the meeting so far, its last minutes, or one line, as plain text with
 // the speakers' names. The service puts it on the clipboard (a private meeting's on this Mac
@@ -71,12 +74,12 @@ function mountLive() {
       <div class="live-audio-warning" role="status" data-region="live-audio-warning" hidden></div>
       <div class="lines lp-lines" data-region="lp-lines"></div><p class="sr-only" data-region="lp-said" aria-live="polite"></p>
       <details class="lp-speakers" data-region="lp-speakers" hidden><summary>Speakers</summary><div data-region="lp-speaker-fields"></div></details>
-      <div class="lp-chat">${chatPanel({ started_at: S.live.started_at })}</div>${LIVE_MCP}</div>`;
+      <div class="lp-chat">${chatPanel({ started_at: S.live.started_at })}</div>${liveMcp()}${liveCaptions()}</div>`;
   } else {
     const about = last ? `<p class="note lp-last">Last meeting: ${esc([appName(last), shortWhen(last.created_at)].filter(Boolean).join(", "))}</p>` : "";
     nodes.page.innerHTML = `<div class="lp">
       <div class="lp-head"><b>Not recording</b><button type="button" class="btn pri" data-action="mtg-start">Start meeting</button></div>
-      ${last ? `${about}<div class="lp-chat grow">${chatPanel({ transcript_id: last.id })}</div>` : ""}${LIVE_MCP}</div>`;
+      ${last ? `${about}<div class="lp-chat grow">${chatPanel({ transcript_id: last.id })}</div>` : ""}${liveMcp()}</div>`;
   }
   liveFollow = true;
   const lines = region("lp-lines");

@@ -85,6 +85,7 @@ const PANE_GROUPS = {
   ],
   meetings: (c) => [
     ["", [...c.opt("meeting_detection"), ...calendarDetectionNote(c.settings, c.options), ...c.opt("always_record"), ...c.sw("calls"), ...recentCallRows(c.settings)]],
+    ...(mac() ? [["Call audio", soundAppRows(c.options)]] : []),
     ["Transcript", [...meetingModelRows(S.speech, c.service), ...c.sw("transcript")]],
     ["Who is speaking", voiceRows(c)],
     peopleGroup(),
@@ -96,7 +97,8 @@ const PANE_GROUPS = {
   connections: (c) => [
     calendarGroup(c.settings),
     destinationGroup(),
-    ["AI assistants", c.sw("assistants")],
+    assistantGroup(c.sw("assistants")),
+    terminalGroup(),
     moveGroup(),
   ],
   privacy: (c) => [

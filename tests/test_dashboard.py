@@ -1047,6 +1047,30 @@ def test_folders_are_made_filled_filtered_and_deleted_from_the_window(tmp_path: 
         handle.shutdown()
 
 
+def test_a_meetings_crm_ids_go_to_the_service_and_come_back_with_it(tmp_path: Path) -> None:
+    store = TranscriptStore(tmp_path / "history.sqlite3")
+    meeting = store.save(mode="meeting", text="hi", audio_path=None, note_path=None, metadata={})
+
+    class Linker(FakeService):
+        def handle(self, request: dict[str, object]) -> dict[str, object]:
+            if request["command"] != "crm_link":
+                return super().handle(request)
+            if "email" in request["crm"]:
+                return {"ok": False, "error": "CRM links accept only deal_id"}
+            store.update_metadata(request["transcript_id"], {"crm": request["crm"]})
+            return {"ok": True, "crm": request["crm"], "sync_key": "k"}
+
+    handle = start_dashboard(Linker(store), port=0, token=TOKEN)
+    url = f"{handle.url}api/transcripts/{meeting}/crm"
+    try:
+        made = _send_json(url, "POST", {"crm": {"deal_id": "D-1"}})
+        assert made["item"]["metadata"]["crm"] == {"deal_id": "D-1"}
+        code, refused, _ = _status(_post(url, {"crm": {"email": "a@b"}}))
+        assert (code, refused["error"]) == (400, "CRM links accept only deal_id")
+    finally:
+        handle.shutdown()
+
+
 def test_destinations_are_shown_without_secrets_and_sends_go_to_the_service(
     tmp_path: Path,
 ) -> None:

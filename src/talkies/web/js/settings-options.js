@@ -41,10 +41,10 @@ const SWITCHES = [
   ["search_by_meaning_older", "Reads older meetings too", "When off, meetings from before the last 90 days are found by their words alone", "finding"],
   ["stop_with_call", "Stops recording when the call ends", "When a Zoom, Teams or Meet call ends, the meeting is saved", "calls"],
   ["open_live_panel", "Opens the live panel when a meeting starts", "The live transcript and the meeting’s chat, in a small window", "calls", "It stays above the others where the desktop allows it. Show Live Panel in the top bar’s menu opens it any time."],
-  ["never_send", "Never send anything", "Also stops whatever you turn on later. Dictation works as before", "privacy", "Write-ups, edits and answers by Claude or Codex, Slack, Notion and webhooks, assistants reading from Talkies, handing a meeting to an app, calendar addresses, and downloads."],
+  ["never_send", "Never send anything", "Also stops whatever you turn on later. Dictation works as before", "privacy", "Write-ups, edits and answers by Claude or Codex, Slack, Notion and webhooks, assistants reading from Talkies, handing a meeting to an app, pages and words you share as a file, calendar addresses, and downloads."],
   ["hide_words_in_menu", "Hides my words in the menu", "For when others see your screen: it says how many words you said, not which", "privacy"],
   ["offline", "Never goes online to transcribe", "When off, a speech model that isn’t here may be downloaded as it loads", "network", "The Download button works either way."],
-  ["mcp_allow_changes", "Lets AI assistants rename speakers and add notes", "When off, assistants can only read", "assistants", "Through Talkies’ MCP server (talkies mcp), in Claude Code, Codex and others. Never in private or discarded meetings."],
+  ["mcp_allow_changes", "Lets AI assistants rename speakers, add notes and add words", "When off, assistants can only read", "assistants", "Through Talkies’ MCP server (talkies mcp), in Claude Code, Codex and others. Never in private or discarded meetings. The Dictionary page says which words an assistant added."],
   ["mcp_ask_by_voice", "Lets AI assistants ask you a question by voice", "The pill shows the question and who asks. Hold the talk key to answer, or decline", "assistants", "Your answer goes to that assistant and is not pasted. Talkies never starts listening by itself."],
   ["check_for_updates", "Checks for updates once a day", "Tells you when there is a newer Talkies. Nothing is downloaded until you click", "updates", "Asks GitHub which releases there are. GitHub sees this computer’s network address, as any website does; nothing about you or your recordings is sent."],
   ["restore_clipboard", "Puts back what was on the clipboard", "After pasting a dictation", "advanced"],
@@ -145,6 +145,7 @@ const OPTIONS = {
   notes_provider_model: ["Model for meeting notes", "Leave it empty for your plan’s usual one", "sonnet"],
   clipboard_restore_delay_ms: ["Puts it back after", "Longer, if a slow app pastes what was there before", [[150, "0.15 seconds"], [350, "0.35 seconds"], [750, "0.75 seconds"], [1500, "1.5 seconds"]]],
   model_idle_timeout_seconds: ["Frees the speech model’s memory after", "When you haven’t dictated for this long. The next dictation waits for it to load", [[300, minutes(5)], [1800, minutes(30)], [7200, minutes(120)], [0, "Never"]]],
+  system_audio_app: ["Record audio from one app", "A meeting then has your microphone and the sound of this app alone, from the next one on", "us.zoom.xos", "Browsers and FaceTime aren’t in the list: their sound comes from a helper with an ID of its own. For a call there, choose all of the Mac’s sound."],
   recorder: ["Records with", "Automatic uses the ffmpeg program", [["auto", "Automatic"], ["ffmpeg", "ffmpeg program"], ["pyav", "Built-in recorder (PyAV)"]]],
   sample_rate: ["Sample rate", "The speech models hear 16 kHz. Other rates turn off live transcription", [[16000, "16 kHz"], [22050, "22.05 kHz"], [32000, "32 kHz"], [44100, "44.1 kHz"], [48000, "48 kHz"]]],
   channels: ["Microphone channels", "Meetings always record two, you and the call", [[1, "Mono"], [2, "Stereo"]]],
@@ -198,6 +199,57 @@ function optionRows(options, keys, offered = {}) {
       }
       return `${settingRow(key, label, detail, control, { more })}${warning ? `<p class="why">${esc(warning)}</p>` : ""}`;
     });
+}
+
+// The one app a meeting's sound is taken from: picked from those on this Mac (S.soundApps), or by
+// its ID, for one kept elsewhere. S.soundOther: the field for the ID is open.
+function soundAppRows(options) {
+  const key = "system_audio_app";
+  if (!(key in options)) return [];
+  if (!S.soundApps) return optionRows(options, [key]); // an older service, or not read yet
+  const [label, detail, , more] = OPTIONS[key];
+  const value = options[key] || "";
+  const known = !value || S.soundApps.some((app) => app.id === value);
+  const one = (id, name) => `<option value="${esc(id)}"${!S.soundOther && id === value ? " selected" : ""}>${esc(name)}</option>`;
+  const group = (name, apps) => (apps.length ? `<optgroup label="${name}">${apps.map((app) => one(app.id, app.name)).join("")}</optgroup>` : "");
+  const list = `<select class="pop" data-input="sound-app" data-focus="sound-app" aria-label="${esc(label)}">${one("", "All of the Mac’s sound")}${known ? "" : one(value, value)}${group("Call apps", S.soundApps.filter((app) => app.calls))}${group("Other apps", S.soundApps.filter((app) => !app.calls))}<option value="other"${S.soundOther ? " selected" : ""}>Another app, by its ID…</option></select>`;
+  const rows = [settingRow(key, label, detail, list, { more })];
+  if (S.soundOther) {
+    const typed = key in S.optDraft ? S.optDraft[key] : value;
+    rows.push(settingRow("sound-app-id", "The app’s bundle ID", "As in us.zoom.xos", `<input class="field" data-input="option-text" data-key="${key}" data-focus="sound-app-id" value="${esc(typed)}" placeholder="us.zoom.xos" aria-label="The app’s bundle ID" spellcheck="false" autocomplete="off">`));
+  }
+  return rows;
+}
+
+async function pickSoundApp(value) {
+  S.soundOther = value === "other";
+  delete S.optDraft.system_audio_app;
+  if (!S.soundOther) {
+    await setValue("system_audio_app", value);
+    return;
+  }
+  updatePage();
+  nodes.page.querySelector('[data-focus="sound-app-id"]')?.focus();
+}
+
+async function typeSoundApp(value) {
+  await setValue("system_audio_app", value);
+  if (optionNow("system_audio_app") !== value) return; // refused: it stays, to be put right
+  S.soundOther = false; // the list has it now
+  const here = document.activeElement?.dataset?.focus === "sound-app-id";
+  if (here) document.activeElement.blur(); // a field being typed in is never drawn anew
+  updatePage();
+  if (here) nodes.page.querySelector('[data-focus="sound-app"]')?.focus();
+}
+
+async function loadSoundApps() {
+  if (!mac()) return;
+  try {
+    S.soundApps = (await getJson("/api/sound-apps")).apps || null;
+    if (S.page === "settings") updatePage();
+  } catch {
+    S.soundApps = null; /* an older service: the ID is typed */
+  }
 }
 
 // Saves a switch or a choice, and what the page has to look at again because of it.

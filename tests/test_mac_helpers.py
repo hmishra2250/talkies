@@ -178,6 +178,11 @@ def opening(tmp_path):
             tmp_path / "image" / python,
             f"""#!/bin/bash
 echo "$*" >> "{calls}"
+if [[ "$5" == transcribe && "$HEARS" == yes ]]; then
+    clip="$(basename "$8" .flac)"
+    sed -n "s/^$clip //p" "$SPEECH/said.txt"
+    exit
+fi
 n=$(grep -c ' status$' "{calls}")
 said="$(sed -n "${{n}}p" "{tmp_path}/answers")"
 [ "$n" -le {len(answers)} ] || said="$(tail -n 1 "{tmp_path}/answers")"
@@ -236,6 +241,21 @@ def test_a_release_that_never_answers_or_stops_again_fails(opening, tmp_path) ->
     shutil.rmtree(tmp_path / "Installed.app")
     stopped = opening(["idle", ""])
     assert stopped.returncode == 1 and "it started, then stopped" in stopped.stderr
+
+
+def test_a_release_has_to_write_down_what_is_said(opening, tmp_path) -> None:
+    speech = str(ROOT / "tests/data/speech")
+    heard = opening(["idle"], SPEECH=speech, HEARS="yes")
+    assert heard.returncode == 0, heard.stderr
+    calls = opening.calls.read_text().splitlines()
+    assert calls[-3] == "-I -B -m talkies download-model whisper:small.en"
+    assert calls[-2:] == [
+        f"-I -B -m talkies transcribe --model whisper:small.en {speech}/{clip}.flac"
+        for clip in ("5764-299665-0027", "2300-131720-0040")
+    ]
+    shutil.rmtree(tmp_path / "Installed.app")
+    deaf = opening(["idle"], SPEECH=speech)
+    assert deaf.returncode == 1 and "it doesn't write down what is said" in deaf.stderr
 
 
 @pytest.mark.parametrize("runner", ["", "self-hosted"])

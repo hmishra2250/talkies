@@ -174,6 +174,11 @@ Also: **Your day**, **Your year** and **Your things** on [Home](docs/guide.md#ho
 [model comparison on your own recordings](docs/guide.md#compare-models-and-benchmark-your-voice),
 and an [MCP server](docs/mcp.md) for Claude Desktop, Claude Code and other assistants.
 
+For a client project, [choose its dictionary and websites in Modes](docs/workflows.md),
+limit a Mac recording to the call app and export a short passage after the meeting.
+The [workflow guide](docs/workflows.md) also covers bilingual captions, a phone recording
+inbox, local 4-bit Nano and which tools currently need a terminal.
+
 ## Install
 
 Talkies is free and open source (MIT). Install it from a clone of this repository, with the one
@@ -203,7 +208,8 @@ git clone https://github.com/hmishra2250/talkies.git && cd talkies && ./scripts/
 The installer installs Talkies as an isolated `uv tool`, downloads the speech models, builds
 `~/Applications/Talkies.app`, adds a login item, and opens it. A microphone icon appears in the
 menu bar and the Talkies window opens. It needs the Xcode Command Line Tools
-(`xcode-select --install`).
+(`xcode-select --install`). At its end it asks, for each of Claude Code, Claude Desktop, Codex and
+Cursor on your Mac, whether to connect it to Talkies.
 
 macOS asks for three permissions, each naming **Talkies**: **Input Monitoring** (hearing the hold
 key), **Accessibility** (pasting, and keeping fn and Esc to Talkies while you dictate) and
@@ -219,7 +225,8 @@ git clone https://github.com/hmishra2250/talkies.git && cd talkies && ./install.
 
 The installer adds missing audio and desktop packages with `apt`, installs `uv` and Talkies,
 downloads the speech models, starts the `talkies.service` user service and the top-bar icon
-(`talkies-tray.service`), registers the GNOME fallback shortcut, and runs `talkies doctor`.
+(`talkies-tray.service`), registers the GNOME fallback shortcut, runs `talkies doctor`, and offers
+to connect the AI assistants on this computer.
 
 Both GNOME sessions work. On **Ubuntu on Xorg** nothing more is needed. On **Ubuntu** (Wayland,
 the default), GNOME asks once to allow remote interaction so Talkies can paste, and the hold key
@@ -459,8 +466,9 @@ Code, Codex, Claude Desktop and other clients: the live meeting (or only what is
 assistant last looked), recent meetings, transcripts with speaker names, your notes and
 write-ups, search, and prompts such as "Catch me up". Meeting text is marked as data, not
 instructions. It only reads, unless you turn on Settings › Connections › "Lets AI assistants rename
-speakers and add notes". Private meetings are left out. What a tool returns becomes part of your
-conversation with that assistant. Setup: [docs/mcp.md](docs/mcp.md).
+speakers, add notes and add words". Private meetings are left out. What a tool returns becomes part
+of your conversation with that assistant. Connect one in setup, in Settings › Connections, or with
+`talkies mcp install`. Setup: [docs/mcp.md](docs/mcp.md).
 
 </details>
 
@@ -643,7 +651,7 @@ Measure speech models on your own voice:
 | | macOS | Linux |
 | --- | --- | --- |
 | System | macOS 14+ on Apple silicon (meetings' built-in system audio needs 14.2+). An Intel Mac can install from source, with libraries Talkies hasn't been tested with | Ubuntu or Debian with GNOME, on Xorg or Wayland (GNOME 46+; Wayland needs the `input` group for the hold key); PulseAudio or PipeWire |
-| Memory and disk | About 2.6 GB free memory; 3 GB of disk for Parakeet v3 (2.5 GB) and Whisper `small.en` | About 1.5 GB free memory; 2 GB of disk (3 GB with an NVIDIA GPU of 6 GB) |
+| Memory and disk | About 2.6 GB free memory; 3.4 GB of disk for the models: Parakeet v3 (2.5 GB), Whisper `small.en` and the voice models | About 1.5 GB free memory; 2 GB of disk (3 GB with an NVIDIA GPU of 6 GB) |
 | Speaker separation | Voice models about 30 MB, plus Nemotron about 400 MB (optional; skipped with `speaker_separation = "classic"`) | Same |
 | GPU | Apple GPU through MLX | Optional NVIDIA GPU with cuBLAS for CUDA 12; falls back to the CPU without it |
 

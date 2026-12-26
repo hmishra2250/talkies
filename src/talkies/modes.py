@@ -26,7 +26,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from . import languages
+from . import languages, sites
 from .cleanup import EXACT as EXACT_FIELDS
 from .cleanup import LEVEL_SWITCHES, CleanupProfile
 from .config import MODE_CHOICES, MODE_CUES, MODE_LISTS, MODE_SWITCHES, MODE_TEXTS, TEXTS
@@ -55,7 +55,7 @@ CUE_LISTS: dict[str, tuple[str, ...]] = {
 # The order ``choose`` follows, as the window and the guide say it.
 ORDER = (
     "Talkies uses the mode whose shortcut you hold, then the one you picked for the next "
-    "dictation, then the one for the app in front, then your default."
+    "dictation, then the one for the website, then the app in front, then your default."
 )
 # A transform's shortcut held while dictating, whatever the mode (daemon._rewrite_for_app).
 WITH_A_TRANSFORM = (
@@ -95,10 +95,15 @@ class Mode:
     # What that writes, where the user chose: "edit" or "new". "": as the instruction reads, which
     # is never saved, so that a better guess reaches everyone who hasn't chosen (transforms.guess).
     writes: str = ""
+    speech_source: str = ""  # "meeting" uses the second engine already managed by the daemon
+    local_model: str = ""  # override only the model name, never where the text is sent
     language: str = ""  # for a speech model that is told one (transcriber.in_language)
     apps: tuple[str, ...] = ()  # where it applies by itself, by name
     kinds: tuple[str, ...] = ()  # and by kind of app (KINDS)
+    sites: tuple[str, ...] = ()  # exact hostnames; adding one allows reading the browser address
     key: str = ""  # its shortcut: held, a dictation in it; tapped, it is picked for the next
+    dictionaries: tuple[str, ...] = ()
+    personal_dictionary: bool = True
     cues: tuple[str, ...] = ()  # what to speak through, hands-free (cues.py)
 
     @property
@@ -118,10 +123,26 @@ class Mode:
         else:
             profile = settings
         own: dict[str, Any] = dict(self.switches)
+        replacements = (
+            {k.casefold(): (k, v) for k, v in settings.replacements.items()}
+            if self.personal_dictionary
+            else {}
+        )
+        for name in self.dictionaries:
+            # A client spelling overrides a personal spelling, including capitalization.
+            replacements.update(
+                {
+                    heard.casefold(): (heard, written)
+                    for heard, written in config.dictionaries.get(name, {}).items()
+                }
+            )
+        own["replacements"] = dict(replacements.values())
         if "snippets" in own:
             own["snippets"] = settings.snippets if own["snippets"] else {}
         if "styles" in own:
             own["styles"] = settings.styles if own["styles"] else None
+        if self.local_model:
+            own["local_model"] = self.local_model
         if self.language:
             own["language"] = self.language
         if self.instruction:
@@ -148,16 +169,24 @@ class Mode:
             said["level"] = self.level
             said.update({key: self.switches[key] for key in MODE_SWITCHES if key in self.switches})
             said.update({key: value for key in MODE_TEXTS if (value := getattr(self, key))})
+            if self.speech_source:
+                said["speech_source"] = self.speech_source
             if self.writes and self.instruction:
                 said["writes"] = self.writes
             if self.cues:
                 said[MODE_CUES] = list(self.cues)
         elif self.key:
             said["key"] = self.key
+        if self.dictionaries:
+            said["dictionaries"] = list(self.dictionaries)
+        if not self.personal_dictionary:
+            said["personal_dictionary"] = False
         if self.apps:
             said["apps"] = list(self.apps)
         if self.kinds:
             said["kinds"] = list(self.kinds)
+        if self.sites:
+            said["sites"] = list(self.sites)
         return said
 
 
@@ -186,6 +215,7 @@ class Chosen:
 
     mode: Mode
     why: str = "default"
+    words: Mapping[str, str] | None = None  # the chosen sets, fixed when the key goes down
 
 
 def choose(
@@ -194,6 +224,7 @@ def choose(
     held: str = "",
     picked: str = "",
     app: str | None = None,
+    host: str = "",
     default: str = "",
 ) -> Chosen:
     """The mode of a dictation starting now. The whole of the choosing order is here (and in
@@ -203,6 +234,7 @@ def choose(
     for why, mode in (
         ("shortcut", find(held, modes)),
         ("picked", find(picked, modes)),
+        ("site", for_site(host, modes)),
         ("app", for_app(app, modes)),
         ("default", find(default, modes)),
     ):
@@ -231,6 +263,15 @@ def for_app(app: str | None, modes: Mapping[str, Mode]) -> Mode | None:
     return next((mode for mode in modes.values() if kind in mode.kinds), None)
 
 
+def for_site(host: str, modes: Mapping[str, Mode]) -> Mode | None:
+    """A mode for precisely this hostname; no suffix, wildcard or path matching."""
+
+    host = sites.hostname(host)
+    if not host:
+        return None
+    return next((mode for mode in modes.values() if host in mode.sites), None)
+
+
 def kind_of(app: str) -> str | None:
     """The kind of app ``app`` is ("code" for a terminal), or None for one of no kind here."""
 
@@ -247,37 +288,79 @@ def of_recording(chosen: Chosen | None, config: Any, kind: str) -> CleanupProfil
 
     if chosen is None or kind != "dictation":
         return CleanupProfile.from_config(config, kind)
-    return chosen.mode.profile(config)
+    profile = chosen.mode.profile(config)
+    return (
+        replace(profile, replacements=dict(chosen.words)) if chosen.words is not None else profile
+    )
 
 
 def kept(chosen: Chosen | None) -> dict[str, Any]:
     """What History keeps of a dictation's mode. Nothing for Everyday, which is how every
     dictation without one was cleaned."""
 
-    if chosen is None or chosen.mode.name == EVERYDAY:
+    if chosen is None or (
+        chosen.mode.name == EVERYDAY
+        and not chosen.mode.dictionaries
+        and chosen.mode.personal_dictionary
+    ):
         return {}
     mode = chosen.mode
     # What it was, so that it can be used again once the user has removed it. Not its
     # instruction, which may be long, nor what it writes: the rewrite's own record has those
     # (daemon._rewrite_for_app).
     # Its cues are kept with where they were, once two of them have words (cues.py).
-    left_out = _WHERE | {"instruction", "writes", MODE_CUES}
-    said = {} if mode.built_in else {k: v for k, v in mode.table().items() if k not in left_out}
+    left_out = (_WHERE - {"dictionaries", "personal_dictionary"}) | {
+        "instruction",
+        "writes",
+        MODE_CUES,
+    }
+    said = {k: v for k, v in mode.table().items() if k not in left_out}
     return {"dictation_mode": {"name": mode.name, "why": chosen.why, **said}}
 
 
-_WHERE = frozenset({*MODE_LISTS, "key"})
+_WHERE = frozenset({*MODE_LISTS, "key", "dictionaries", "personal_dictionary"})
 
 
 def of_row(metadata: Mapping[str, Any], config: Any) -> Chosen | None:
     """The mode a dictation in History was made in: as it is now, or as it was then if the user
-    has removed it since. None when it kept none: Settings' cleanup."""
+    has removed it since. One that kept none was made in Everyday (``kept``): that, if it has a
+    dictionary of its own now, else None, Settings' cleanup."""
 
     record = metadata.get("dictation_mode")
     if not isinstance(record, dict) or not _tidy(record.get("name")):
-        return None
+        everyday = Chosen(of(config)[EVERYDAY])
+        return everyday if kept(everyday) else None
     name, why = _tidy(record["name"]), str(record.get("why") or "default")
     return Chosen(find(name, of(config)) or from_table(name, record), why)
+
+
+def learns(
+    metadata: Mapping[str, Any], config: Any, kind: str = "dictation"
+) -> tuple[dict[str, str], tuple[str, ...]]:
+    """For a word the user corrects in History: the replacements its text is cleaned with, and the
+    dictionaries the word may be added to, the mode's own lists first; "" is the personal one.
+
+    Only those the mode uses: elsewhere the word would be wrong again there, and a client's name
+    would be written into everybody else's dictations and meetings."""
+
+    chosen = of_row(metadata, config) if kind == "dictation" else None
+    if chosen is None:
+        return dict(config.replacements), ("",)
+    mode = chosen.mode
+    lists = [name for name in mode.dictionaries if name in config.dictionaries]
+    return (
+        dict(mode.profile(config).replacements),
+        (*lists, *([""] if mode.personal_dictionary else [])),
+    )
+
+
+def offered(pairs: list[dict[str, Any]], lists: tuple[str, ...]) -> list[dict[str, Any]]:
+    """Words to learn, each with the dictionaries to choose from ("lists") unless that is the
+    personal one alone. None where the mode uses no dictionary at all."""
+
+    if lists == ("",):
+        return pairs
+    return [{**pair, "lists": list(lists)} for pair in pairs] if lists else []
 
 
 # ---- config.toml -------------------------------------------------------------------------------
@@ -301,7 +384,7 @@ def from_table(name: str, table: Mapping[str, Any]) -> Mode:
     user should hear of is ``trouble``'s to say."""
 
     built_in = find(name, BUILT_IN)
-    apps, kinds = (
+    apps, kinds, hosts = (
         [entry for entry in map(_tidy, listed) if entry]
         if isinstance(listed := table.get(key), list)
         else []
@@ -310,7 +393,10 @@ def from_table(name: str, table: Mapping[str, Any]) -> Mode:
     where: dict[str, Any] = {
         "apps": tuple(dict.fromkeys(apps)),
         "kinds": tuple(kind for kind in KINDS if kind in kinds),
+        "sites": tuple(dict.fromkeys(host for value in hosts if (host := sites.hostname(value)))),
         "key": str(table.get("key") or "").strip(),
+        "dictionaries": _known_dictionaries(table.get("dictionaries", [])),
+        "personal_dictionary": table.get("personal_dictionary") is not False,
     }
     if built_in is not None:
         return replace(built_in, **where)
@@ -321,6 +407,8 @@ def from_table(name: str, table: Mapping[str, Any]) -> Mode:
         switches={k: table[k] for k in MODE_SWITCHES if isinstance(table.get(k), bool)},
         instruction=_lines(table.get("instruction")),
         writes=writes if (writes := table.get("writes")) in MODE_CHOICES["writes"] else "",
+        speech_source="meeting" if table.get("speech_source") == "meeting" else "",
+        local_model=_tidy(table.get("local_model")),
         language=_language(table.get("language")) or "",
         cues=_known_cues(table.get(MODE_CUES)),
         **where,
@@ -403,7 +491,15 @@ def changed(
     before = from_table(name, tables.get(old_key, {}) if old_key else {})
     mode = replace(before, **_checked(fields, before))
     table = {**(tables.get(old_key, {}) if old_key else {})}
-    for key in (*MODE_SWITCHES, *MODE_CHOICES, *MODE_TEXTS, *MODE_LISTS, MODE_CUES):
+    for key in (
+        *MODE_SWITCHES,
+        *MODE_CHOICES,
+        *MODE_TEXTS,
+        *MODE_LISTS,
+        MODE_CUES,
+        "dictionaries",
+        "personal_dictionary",
+    ):
         table.pop(key, None)  # what a newer Talkies added stays in the file
     table = {**table, **mode.table()}
     if old_key is not None:
@@ -428,19 +524,36 @@ def _checked(fields: Mapping[str, Any], before: Mode) -> dict[str, Any]:
     if fields.get("level", before.level) != before.level:
         switches = {}  # another level: its own switches, not the last one's exceptions
     for key, value in fields.items():
-        if key in MODE_SWITCHES:
+        if key == "dictionaries":
+            out[key] = _listed(value)
+        elif key == "personal_dictionary":
+            if not isinstance(value, bool):
+                raise ValueError("Personal dictionary is true or false")
+            out[key] = value
+        elif key in MODE_SWITCHES:
             if value is None:
                 switches.pop(key, None)  # as its level has it
             elif isinstance(value, bool):
                 switches[key] = value
             else:
                 raise ValueError("A switch is true or false")
-        elif key == "writes" and not value:
+        elif key in {"writes", "speech_source"} and not value:
             out[key] = ""  # back to the guess
         elif key in MODE_CHOICES:
             if value not in MODE_CHOICES[key]:
                 raise ValueError(f"{key}: one of " + ", ".join(MODE_CHOICES[key]))
             out[key] = value
+        elif key == "sites":
+            if not isinstance(value, list | tuple) or not all(isinstance(x, str) for x in value):
+                raise ValueError("Websites are a list of hostnames")
+            if len(value) > MAX_APPS:
+                raise ValueError(f"A mode has up to {MAX_APPS} websites")
+            hosts = [sites.hostname(x) for x in value]
+            if not all(hosts):
+                raise ValueError(
+                    "Use a hostname such as mail.google.com, without a path or wildcard"
+                )
+            out[key] = tuple(dict.fromkeys(hosts))
         elif key in MODE_LISTS:
             out[key] = _listed(value)
             if key == "kinds" and not set(out[key]) <= set(KINDS):
@@ -519,3 +632,10 @@ def _lines(value: object) -> str:
     text = re.sub(r"\r\n?", "\n", str(value or ""))
     text = re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", "", text)
     return re.sub(r"[ \t]+$", "", text, flags=re.MULTILINE).strip()
+
+
+def _known_dictionaries(value: object) -> tuple[str, ...]:
+    try:
+        return _listed(value)
+    except ValueError:
+        return ()

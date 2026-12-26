@@ -4,6 +4,19 @@ Talkies is released as two files: a disk image for Macs with Apple silicon and a
 Ubuntu 24.04. `.github/workflows/release.yml` builds both from a tag and leaves them in a draft
 release. The rest of this page is how each is built, checked, installed and removed.
 
+## Trying a change before release
+
+For a pull request from a branch in this repository, include `[mac-preview]` in its description
+when opening the PR. The next CI run builds the proposed merge on Apple silicon, mounts its
+disk image and runs the checks in `scripts/check-dmg.sh`. Editing the description alone doesn't
+start a run.
+
+On the run's **Summary** page, download **Talkies-mac-preview-…** under **Artifacts** within
+14 days. Unzip it and run `shasum -a 256 -c SHA256SUMS.txt` in the extracted folder. The image
+is signed ad hoc. Expect a macOS warning. This build is for testing reviewed changes and has
+no Apple notarization or automatic updates. It uses no release credentials and publishes no
+release. Check the test jobs separately before trying it.
+
 ## Releasing: what only the owner can do
 
 Once, in this order:
@@ -72,11 +85,13 @@ For each release:
    git tag -a v0.2.1 -m "Talkies 0.2.1" && git push origin v0.2.1      # or v0.2.1-preview.1
    ```
 
-4. Wait for the Release workflow. It runs the tests, builds every file, installs and removes the
-   Ubuntu package in a clean container, checks the Mac app inside the disk image and opens it on
-   another machine, and makes a **draft** release with checksums, the licences in each file and a
-   parts list (SBOM). It never publishes, and never changes a release that is published. The
-   draft doesn't wait for "Open the Mac app": if that job is red, find out why before publishing.
+4. Wait for the Release workflow. It runs the tests, builds every file, installs the Ubuntu package
+   in a clean container over the one released before, removes it, checks the Mac app inside the disk
+   image and opens it on another machine, and makes a **draft** release with checksums, the licences
+   in each file and a parts list (SBOM). Both apps also write down two known sentences. The Ubuntu
+   package uses Parakeet v3 and the Mac app uses Whisper small.en. Parakeet on a Mac still needs a
+   separate test. When any check fails there is no draft. It never publishes or changes a release
+   that is published.
 5. Open the draft on GitHub, read the notes through, and download and try the disk image and the
    Ubuntu package: on a Mac without ffmpeg, go through setup to the first dictation.
 6. Click **Publish release**. From then on Talkies offers it to people who check for updates.
@@ -162,10 +177,10 @@ macOS or later.
    before then says "Download the speech model first" and opens the window at that step. It is
    cached in `~/.cache/huggingface`. An install from before v3 keeps dictating with Parakeet v2;
    Home and the menu offer **Download the better speech model** (v3), and Talkies moves to it
-   once it is in, between dictations. Terminal users can still run:
+   once it is in, between dictations. Terminal users can still run (see 7 for the command):
 
    ```sh
-   /Applications/Talkies.app/Contents/Resources/python/bin/python3.12 -I -m talkies download-model auto
+   talkies download-model auto
    ```
 
    For telling speakers apart in meetings, run the same command with `voices` instead of `auto`.
@@ -173,6 +188,11 @@ macOS or later.
    or llama.cpp) when one runs. A teammate who uses Claude Code or Codex can pick it instead
    in Settings > Meetings > Write meeting notes with; Talkies says that transcripts then go to Anthropic or
    OpenAI and saves nothing until they confirm. Private meetings never leave the Mac.
+7. **The `talkies` command.** The disk image puts none in place. **Settings › Connections ›
+   Terminal command** does, with one press: a small script at `~/.local/bin/talkies` that runs the
+   app's own Python (`Contents/Resources/python/bin/python3.12 -I -m talkies`). It is never put over
+   another program's file, still works after an update or once a moved app was opened again, and is
+   taken away in the same place. If your shell doesn't look in that folder, the line to add is shown.
 
 ### ffmpeg
 
@@ -262,8 +282,9 @@ signed copy in `Contents/Helpers`.
 ### Uninstalling the Mac app
 
 Quit Talkies and drag it from Applications to the Bin. If **Open at Login** was on, that leaves its
-login item behind. To take that and the helpers Talkies made for itself out as well, run this
-first:
+login item behind, the `talkies` command if you had it put in place, and Talkies in the files of
+the AI assistants you connected. To take those and the helpers Talkies made for itself out as well,
+run this first:
 
 ```sh
 /Applications/Talkies.app/Contents/Resources/python/bin/python3.12 -I -m talkies uninstall
@@ -373,8 +394,9 @@ The speech models aren't in the package. Each user downloads them on first run.
 
 `scripts/check-deb.sh` checks a package in a clean container, never on a machine that has Talkies:
 it installs it with its dependencies, runs it as a user, upgrades an older package if given one,
-and removes and purges it, and fails if anything but the user's own files is left. The command is at
-the top of the script.
+and removes and purges it, and fails if anything but the user's own files is left. Given the
+recordings in `tests/data/speech`, it also has the package fetch its speech model and write one
+down. The command is at the top of the script.
 
 ### Installing it (for a teammate)
 

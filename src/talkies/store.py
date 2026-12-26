@@ -6,12 +6,14 @@ import json
 import logging
 import math
 import os
+import re
 import shutil
 import sqlite3
 import threading
 import wave
 from bisect import bisect_right
-from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
+from collections import Counter
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -377,6 +379,8 @@ class TranscriptStore:
 
     # Whether the file still holds what an earlier Talkies deleted.
     has_remains = False
+    # Whether this start put it in the place of a damaged one (history_rescue.py).
+    begun_anew = False
     # Seconds a connection waits for another's change to end; for Talkies' own clearing, which
     # does end, CLEARING_SECONDS.
     _waits = 5.0
@@ -1204,6 +1208,8 @@ class TranscriptStore:
         return [dict(row) for at, row in enumerate(rows) if not at or then[at] >= since]
 
     def get(self, transcript_id: int) -> dict[str, object] | None:
+        if isinstance(transcript_id, int) and abs(transcript_id) >= 1 << 63:
+            return None  # more than SQLite can be asked for
         with self._connect() as connection:
             connection.row_factory = sqlite3.Row
             row = connection.execute(
@@ -1934,10 +1940,11 @@ class TranscriptStore:
 
         A crash or restart during transcription leaves the WAV on disk with no row,
         which hides it from the dashboard. Recovered rows are marked failed so they
-        can be retried. What the user set while recording (Private, typed notes) comes from
-        the recording's sidecar; a meeting or note without a readable one is kept private.
+        can be retried. What the user set while recording (Private, typed notes), and the mode
+        of a dictation, come from the recording's sidecar; a meeting or note without a readable
+        one is kept private.
         One that can't be saved, on a full disk say, stays as it is for the next start, and
-        its sidecar with it.
+        its sidecar with it. In a history begun anew every one is private: what said so is gone.
         """
         if not recordings.is_dir():
             return []
@@ -1987,7 +1994,9 @@ class TranscriptStore:
         if health["signal"] == "empty":
             return None
         metadata: dict[str, object] = {
-            "error": "Transcription was interrupted. Audio recovered.",
+            "error": "Its words were lost with the damaged history. Audio recovered."
+            if self.begun_anew
+            else "Transcription was interrupted. Audio recovered.",
             "recovery": {**health, "reason": "interrupted", "wall_seconds": None},
         }
         if mode in {"note", "meeting"}:
@@ -2004,6 +2013,13 @@ class TranscriptStore:
                 metadata["chat_thread"] = chat  # its chat, to read on or clear
             if kept and isinstance(kept.get("pauses"), list) and kept["pauses"]:
                 metadata["pauses"] = kept["pauses"]
+        else:
+            if self.begun_anew:
+                metadata["private"] = True
+            made_in = (read_sidecar(path) or {}).get("dictation_mode")
+            if isinstance(made_in, dict):
+                # Cleaned in it when it is transcribed (modes.of_row).
+                metadata["dictation_mode"] = made_in
         return self.save(
             mode=mode,
             text="",
@@ -2253,21 +2269,29 @@ class TranscriptStore:
         if not terms:
             return {}
         kept = "FROM transcripts WHERE status NOT IN ('failed', 'cancelled')"
+        mark = f"SELECT count(*), max(id), sum(length(text)), max(edited_at) {kept}"
         with self._connect() as connection:
-            # Settings asks with every change of one: counted again only when a text has changed.
-            now = tuple(
-                connection.execute(
-                    f"SELECT count(*), max(id), sum(length(text)), max(edited_at) {kept}"
-                ).fetchone()
-            )
+
+            def texts(after: int, last: int) -> Iterator[str]:
+                between = f"SELECT text {kept} AND id > ? AND id <= ?"
+                return (text for (text,) in connection.execute(between, (after, last)))
+
+            # Settings asks with every change of one and after every dictation: what was said since
+            # is counted on, and all of it again only when an earlier text has changed.
+            now = tuple(connection.execute(mark).fetchone())
+            last = now[1] or 0
             was, counts = self._counted
-            counts = dict(counts) if was == now else {}
+            if was != now:
+                before = was[1] or 0 if was else 0
+                earlier = connection.execute(f"{mark} AND id <= ?", (before,)).fetchone()
+                if was == tuple(earlier):
+                    more = _count_terms(texts(before, last), list(counts))
+                    counts = {term: count + more[term] for term, count in counts.items()}
+                else:
+                    counts = {}
             missing = [term for term in terms if term not in counts]
-            texts = [row[0] for row in connection.execute(f"SELECT text {kept}")] if missing else []
-        # Found as plain text and only then looked at the ends of: a pattern for each word took
-        # half a second for ten in 8,000 dictations.
-        corpus = "\n".join(texts).lower()
-        counts |= {term: _whole_words(corpus, term.strip().lower()) for term in missing}
+            if missing:
+                counts = counts | _count_terms(texts(0, last), missing)
         self._counted = (now, counts)
         return {term: counts[term] for term in terms}
 
@@ -2340,6 +2364,17 @@ class TranscriptStore:
     @staticmethod
     def _prune_cutoff(retention_days: int) -> str:
         return (datetime.now().astimezone() - timedelta(days=retention_days)).isoformat()
+
+    def newest(self) -> datetime | None:
+        """When the last recording was made; None when there is none."""
+
+        with self._connect() as connection:
+            (last,) = connection.execute("SELECT max(created_at) FROM transcripts").fetchone()
+        try:
+            made = datetime.fromisoformat(str(last))
+        except ValueError:
+            return None
+        return made if made.tzinfo else made.astimezone()
 
     def count_prunable(self, retention_days: int, mode: str = "dictation") -> int:
         """How many recordings ``prune_audio`` would delete the audio of now."""
@@ -2480,11 +2515,22 @@ class TranscriptStore:
         return [dict(row) for row in rows]
 
     def corrected_pairs(self) -> list[dict[str, str]]:
+        """What the user corrected and still has the sound of, to measure a speech model on; never
+        a private or discarded recording's (``corrected_kept_back`` counts those)."""
+
+        return self._corrected(f"{self._NOT_PRIVATE} AND {self._NOT_DISCARDED}")
+
+    def corrected_kept_back(self) -> int:
+        """How many corrected recordings ``corrected_pairs`` leaves out, as private or discarded."""
+
+        return len(self._corrected(f"NOT ({self._NOT_PRIVATE} AND {self._NOT_DISCARDED})"))
+
+    def _corrected(self, which: str) -> list[dict[str, str]]:
         with self._connect() as connection:
             rows = connection.execute(
-                """SELECT audio_path, text FROM transcripts
+                f"""SELECT audio_path, text FROM transcripts
                    WHERE edited_at IS NOT NULL AND audio_path IS NOT NULL
-                     AND status != 'failed' ORDER BY id"""
+                     AND status != 'failed' AND {which} ORDER BY id"""
             ).fetchall()
         return [
             {"audio": audio_path, "reference": text}
@@ -2540,6 +2586,34 @@ def _whole_words(corpus: str, term: str) -> int:
         count += whole
         at = corpus.find(term, end if whole else at + 1)
     return count
+
+
+_WORDS = re.compile(r"\w+")
+
+
+def _count_terms(texts: Iterable[str], terms: list[str]) -> dict[str, int]:
+    """How often each of ``terms`` stands in ``texts`` as words of its own, in any case.
+
+    Each text is gone through once: two thousand terms searched one after another in all the
+    texts took 20 seconds. Single words are counted, and of the others only those are looked for
+    whose first word is there."""
+
+    wanted = {term: term.strip().lower() for term in terms}
+    phrases: dict[str, list[str]] = {}
+    for one in {one for one in wanted.values() if one and not _WORDS.fullmatch(one)}:
+        # One without a letter ("->") is under "", and looked for in every text.
+        first = _WORDS.search(one)
+        phrases.setdefault(first.group() if first else "", []).append(one)
+    counts: Counter[str] = Counter()
+    for text in texts if any(wanted.values()) else ():
+        folded = text.lower()
+        words = _WORDS.findall(folded)
+        counts.update(words)
+        for word in phrases.keys() & {"", *words}:
+            for phrase in phrases[word]:
+                if phrase in folded:
+                    counts[phrase] += _whole_words(folded, phrase)
+    return {term: counts[one] for term, one in wanted.items()}
 
 
 def _said(text: object, metadata: object) -> object:
@@ -2726,8 +2800,10 @@ def write_note(
     model: str | None = None,
     title: str = "",
     file: str = "",
+    recorded: bool = True,
 ) -> Path:
-    """``title`` and ``file``: those of a file added in the window, which wasn't recorded now."""
+    """``title`` and ``file``: those of a file added in the window. ``recorded``: whether
+    ``started_at`` is when it was recorded, rather than when it was added."""
 
     directory = data_dir() / ("meetings" if mode == "meeting" else "notes")
     stamp = started_at.astimezone().strftime("%Y-%m-%d_%H-%M-%S")
@@ -2750,7 +2826,7 @@ def write_note(
         directory,
         f"{stamp}-{mode}",
         f"# {title}\n\n"
-        f"- {'Added' if file else 'Recorded'}: "
+        f"- {'Recorded' if recorded else 'Added'}: "
         f"{started_at.astimezone().isoformat(timespec='seconds')}\n"
         + (f"- File: {file}\n" if file else "")
         + f"{invited_line}{audio_line}"
@@ -2785,6 +2861,7 @@ def write_sidecar(
     chat_thread: str | None = None,
     pauses: list[dict[str, Any]] | None = None,
     note_times: list[Any] | None = None,
+    dictation_mode: dict[str, Any] | None = None,
 ) -> None:
     path = recording_sidecar(audio)
     temporary = path.with_suffix(".json.tmp")
@@ -2795,6 +2872,8 @@ def write_sidecar(
         kept["pauses"] = pauses
     if note_times:
         kept["note_times"] = note_times
+    if dictation_mode:
+        kept["dictation_mode"] = dictation_mode
     temporary.write_text(json.dumps(kept), encoding="utf-8")
     temporary.replace(path)  # whole or not at all: a half-written one would read as unknown
 
@@ -2809,7 +2888,7 @@ def read_sidecar(audio: Path) -> dict[str, Any] | None:
 
 def meeting_title(row: dict[str, object]) -> str:
     """What a meeting is called: the title the user gave it, else the call it was ("Zoom
-    call"), else "Meeting". A voice note is a "Voice note"."""
+    call"), else "Meeting". A voice note is a "Voice note", a dictation a "Dictation"."""
 
     try:
         metadata = json.loads(str(row.get("metadata_json") or "{}"))
@@ -2825,6 +2904,8 @@ def meeting_title(row: dict[str, object]) -> str:
         return title
     if row.get("mode") == "note":
         return "Voice note"
+    if row.get("mode") == "dictation":
+        return "Dictation"  # its app is where the words went, not a call
     app = str(row.get("app_name") or "").strip()
     return f"{app} call" if app else "Meeting"
 

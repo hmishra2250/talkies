@@ -42,7 +42,7 @@ from pathlib import Path
 from threading import Lock
 from typing import Any, BinaryIO
 
-from . import chunks, outbound, parakeet, speech_model, transcriber
+from . import chunks, outbound, own_words, parakeet, speech_model, transcriber
 from .config import TranscriptionConfig
 from .live import find_speech
 from .platform import python_command
@@ -189,7 +189,16 @@ class EngineProcess:
         if samples is not None:
             audio = np.asarray(samples, dtype="<f4").tobytes()
             seconds = len(audio) / 4 / 16000
-        message = json.dumps({**request, "bytes": len(audio)}).encode() + b"\n" + audio
+        # Recording-scoped words cross only the anonymous pipe, never the child command or
+        # its load configuration. Snapshot before waiting for another recording's request.
+        vocabulary = (
+            list(own_words.wanted()) if request["op"] in {"transcribe", "samples", "words"} else []
+        )
+        message = (
+            json.dumps({**request, "bytes": len(audio), "vocabulary": vocabulary}).encode()
+            + b"\n"
+            + audio
+        )
         limit = ANSWER_SECONDS + ANSWER_PER_SECOND * seconds
         with self._lock:
             process = self._ensure()
@@ -369,22 +378,32 @@ def serve(requests: BinaryIO, replies: BinaryIO) -> None:
 
 
 def _run(engine: Any, request: dict[str, Any], audio: bytes) -> Any:
-    engine = transcriber.in_language(engine, request.get("language") or "")
-    if request["op"] == "transcribe":
-        return engine.transcribe(Path(request["path"]))
-    import numpy as np
+    vocabulary = request.get("vocabulary", [])
+    if (
+        not isinstance(vocabulary, list)
+        or len(vocabulary) > own_words.MOST_WORDS
+        or any(not isinstance(word, str) for word in vocabulary)
+    ):
+        raise ValueError("Invalid recording vocabulary")
+    # Legacy requests explicitly hear no scoped words. Restore the prior context on errors
+    # too, so one client never leaves its names behind for the next recording.
+    with own_words.listening_for(vocabulary):
+        engine = transcriber.in_language(engine, request.get("language") or "")
+        if request["op"] == "transcribe":
+            return engine.transcribe(Path(request["path"]))
+        import numpy as np
 
-    samples = np.frombuffer(audio, dtype="<f4").astype(np.float32)
-    if request["op"] == "language":
-        return transcriber.spoken_language(engine, samples)
-    if request["op"] == "speech":
-        return find_speech(samples, 16000)
-    if request["op"] == "chances":
-        return chunks.speech_chances(samples).tolist()
-    words = getattr(engine, "transcribe_words", None)
-    if request["op"] == "words" and words is not None:
-        return words(samples, careful=request["careful"])
-    return engine.transcribe_samples(samples)
+        samples = np.frombuffer(audio, dtype="<f4").astype(np.float32)
+        if request["op"] == "language":
+            return transcriber.spoken_language(engine, samples)
+        if request["op"] == "speech":
+            return find_speech(samples, 16000)
+        if request["op"] == "chances":
+            return chunks.speech_chances(samples).tolist()
+        words = getattr(engine, "transcribe_words", None)
+        if request["op"] == "words" and words is not None:
+            return words(samples, careful=request["careful"])
+        return engine.transcribe_samples(samples)
 
 
 def _answer(

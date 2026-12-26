@@ -167,6 +167,35 @@ return { status: part("status-access"), main: part("step-main"), done: done() };
     assert "Privacy_Accessibility" in result["main"]
 
 
+@pytest.mark.parametrize(
+    ("missing", "says"),
+    [
+        (["microphone"], "Until then, Talkies can’t hear what you say."),
+        (["accessibility"], "Until then, Talkies can’t write for you."),
+        (["input_monitoring"], "Until then, Talkies can’t hear your key."),
+        (
+            ["input_monitoring", "accessibility", "microphone"],
+            "Until then, Talkies can’t hear your key, write for you or hear what you say.",
+        ),
+    ],
+)
+def test_the_permissions_step_names_what_does_not_work_yet(
+    tmp_path: Path, missing: list[str], says: str
+) -> None:
+    result = run_page(
+        tmp_path,
+        SETUP
+        + f"const missing = {json.dumps(missing)};"
+        + """
+for (const item of setup.access) item.state = missing.includes(item.key) ? "needed" : "allowed";
+await open();
+await step("access");
+return part("step-on");
+""",
+    )
+    assert f">{says}<" in result
+
+
 def test_after_a_restart_the_window_loads_the_page_again(tmp_path: Path) -> None:
     result = run_page(
         tmp_path,
@@ -400,6 +429,31 @@ return { access, key: part("step-state") };
     assert "Starting again" in access["status"] and "access" not in access["done"]
     assert "Accessibility is on. Talkies is starting again to use it" in access["line"]
     assert "Restart Talkies" not in access["main"] and "Restart Talkies" not in result["key"]
+
+
+def test_the_talk_key_step_says_what_the_restart_waits_for(tmp_path: Path) -> None:
+    """Accessibility allowed while the speech model downloads: Talkies starts again only then."""
+
+    result = run_page(
+        tmp_path,
+        SETUP
+        + """
+setup.access[0].state = setup.access[1].state = "allowed";
+setup.talk_key = { on: true, works: false, needs_restart: true };
+setup.starting_again = true;
+service = { ...service, model_ready: false, model_download: { state: "downloading", percent: 40 } };
+await open();
+await step("key");
+const waits = part("step-state");
+service = { ...service, model_ready: true, model_download: {} };
+await open();
+await step("key");
+return { waits, then: part("step-state") };
+""",
+    )
+    assert "Talkies starts again when the speech model is here" in result["waits"]
+    assert "Restart Talkies" not in result["waits"]
+    assert result["then"] == ""  # the line above the page says that it is starting again
 
 
 def test_on_wayland_the_step_says_what_to_run_and_x11_has_no_such_step(tmp_path: Path) -> None:

@@ -47,6 +47,7 @@ from .calendars import masked
 from .config import option_values, switch_values
 from .llm import notes_providers
 from .looking import Looking, looking
+from .platform import in_words
 from .store import has_recording, meeting_title
 from .transforms import edit_provider_choices
 
@@ -576,19 +577,25 @@ class _DashboardContext:
             raise DashboardError(HTTPStatus.BAD_REQUEST, str(exc)) from exc
         return {"ok": True, "name": exports.file_name(row, fmt), "text": text}
 
-    def learned(self, before: str, after: str) -> list[dict[str, str]]:
-        """Dictionary entries an edit suggests (see text.learn_corrections)."""
+    def learned(self, transcript_id: int, before: str, after: str) -> list[dict[str, Any]]:
+        """Dictionary entries an edit suggests (see text.learn_corrections), and for which of the
+        mode's dictionaries (modes.learns)."""
 
+        from . import modes
         from .text import learn_corrections, vocabulary_terms
 
         config = getattr(self.target, "config", None)
         if config is None or not before:
             return []
-        replacements = dict(getattr(config, "replacements", {}) or {})
+        if hasattr(self.target, "learns"):
+            replacements, lists = self.target.learns(transcript_id)
+        else:
+            replacements, lists = dict(getattr(config, "replacements", {}) or {}), ("",)
         prompt = getattr(getattr(config, "transcription", None), "initial_prompt", "") or ""
-        return learn_corrections(
+        pairs = learn_corrections(
             before, after, replacements, vocabulary_terms(prompt, replacements)
         )
+        return modes.offered(pairs, lists)
 
     def set_status(self, transcript_id: int, status: str) -> dict[str, object]:
         if status not in VALID_STATUSES:
@@ -929,6 +936,13 @@ class _DashboardContext:
             response = {**response, "item": self.get(transcript_id)}
         return response
 
+    def crm_link(self, transcript_id: int, payload: dict[str, object]) -> dict[str, object]:
+        """The IDs a meeting has in the user's CRM, all of them at once; the item with them."""
+
+        crm = payload.get("crm")
+        self.command({"command": "crm_link", "transcript_id": transcript_id, "crm": crm})
+        return {"ok": True, "item": self.get(transcript_id)}
+
     def templates(self) -> dict[str, object]:
         from .templates import all_templates
 
@@ -1206,8 +1220,22 @@ class _DashboardContext:
         return self.settings()
 
     def change_mode(self, payload: dict[str, object]) -> dict[str, object]:
-        """Add, change, rename or (no fields) remove a mode; the modes as they then are."""
+        """Add, change, rename or (no fields) remove a mode, or a dictionary (no entries); the
+        modes as they then are."""
 
+        if "dictionary" in payload:
+            removing = "entries" in payload and payload["entries"] is None
+            self.service_call(
+                {
+                    "command": "remove_dictionary" if removing else "set_dictionary",
+                    "name": payload.get("dictionary"),
+                    "entries": payload.get("entries"),
+                    "previous": str(payload.get("previous") or ""),
+                    "adding": bool(payload.get("adding")),
+                    "was": payload.get("was"),
+                }
+            )
+            return self.command({"command": "modes"})
         fields = payload.get("fields")
         request: dict[str, object] = {
             "command": "remove_mode" if fields is None else "set_mode",
@@ -1303,7 +1331,7 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
             self._send_error(exc)
         except Exception as exc:
             self._send_json(
-                {"ok": False, "error": str(exc)}, status=HTTPStatus.INTERNAL_SERVER_ERROR
+                {"ok": False, "error": in_words(exc)}, status=HTTPStatus.INTERNAL_SERVER_ERROR
             )
 
     def do_PATCH(self) -> None:
@@ -1314,13 +1342,13 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
             text = str(payload.get("text", ""))
             before = str(self.server.context.get(transcript_id).get("text") or "")
             item = self.server.context.update_text(transcript_id, text)
-            learned = self.server.context.learned(before, text)
+            learned = self.server.context.learned(transcript_id, before, text)
             self._send_json({"ok": True, "item": item, "learned": learned})
         except DashboardError as exc:
             self._send_error(exc)
         except Exception as exc:
             self._send_json(
-                {"ok": False, "error": str(exc)}, status=HTTPStatus.INTERNAL_SERVER_ERROR
+                {"ok": False, "error": in_words(exc)}, status=HTTPStatus.INTERNAL_SERVER_ERROR
             )
 
     def do_POST(self) -> None:
@@ -1439,6 +1467,10 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
             if parsed.path.startswith("/api/transcripts/") and parsed.path.endswith("/send"):
                 transcript_id = self._transcript_id(parsed.path.removesuffix("/send"))
                 self._send_json(self.server.context.send(transcript_id, self._read_json()))
+                return
+            if parsed.path.startswith("/api/transcripts/") and parsed.path.endswith("/crm"):
+                transcript_id = self._transcript_id(parsed.path.removesuffix("/crm"))
+                self._send_json(self.server.context.crm_link(transcript_id, self._read_json()))
                 return
             if parsed.path == "/api/folders/move":
                 self._send_json(self.server.context.move_to_folder(self._read_json()))
@@ -1592,6 +1624,7 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                             "command": "dismiss_learned",
                             "heard": str(payload.get("heard") or ""),
                             "written": str(payload.get("written") or ""),
+                            "lists": payload.get("lists"),
                         }
                     )
                 )
@@ -1654,7 +1687,7 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
             self._send_error(exc)
         except Exception as exc:
             self._send_json(
-                {"ok": False, "error": str(exc)}, status=HTTPStatus.INTERNAL_SERVER_ERROR
+                {"ok": False, "error": in_words(exc)}, status=HTTPStatus.INTERNAL_SERVER_ERROR
             )
 
     def do_PUT(self) -> None:
@@ -1675,7 +1708,7 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
             self._send_error(exc)
         except Exception as exc:
             self._send_json(
-                {"ok": False, "error": str(exc)}, status=HTTPStatus.INTERNAL_SERVER_ERROR
+                {"ok": False, "error": in_words(exc)}, status=HTTPStatus.INTERNAL_SERVER_ERROR
             )
 
     def log_message(self, _format: str, *_args: object) -> None:
@@ -1900,6 +1933,9 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/shapes":
             self._send_json(context.service_call({"command": "note_shapes"}))
+            return
+        if path == "/api/sound-apps":
+            self._send_json({"ok": True, "apps": app_icons.with_sound()})
             return
         if path == "/api/app-icon":
             picture = app_icons.icon(_first(query, "name") or "")

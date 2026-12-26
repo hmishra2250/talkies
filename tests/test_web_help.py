@@ -3,10 +3,19 @@ the one button that mends it, and is found in the words of somebody who doesn't 
 
 from __future__ import annotations
 
+import html
+import json
+import re
+import shlex
 from pathlib import Path
 
 import pytest
 from test_web_app import NODE, run_page
+
+from talkies import cli
+
+DOCS = Path(__file__).parents[1] / "docs"
+GUIDE = "https://github.com/hmishra2250/talkies/blob/main/docs/"
 
 pytestmark = pytest.mark.skipif(NODE is None, reason="node runs the window's script")
 
@@ -172,3 +181,164 @@ return out;
         "shut": False,
         "back": "history",
     }
+
+
+TEN = {
+    "captions",
+    "clip",
+    "collection",
+    "crm",
+    "draft",
+    "format",
+    "inbox",
+    "reply",
+    "shared-words",
+    "visual",
+}
+
+
+def test_help_leads_to_what_has_a_command_and_no_page_of_its_own(tmp_path: Path) -> None:
+    """Nothing in the window led to these ten, nor to the guide: the README alone had them."""
+
+    result = run_page(
+        tmp_path,
+        READY
+        + """
+await look();
+const more = () => region("help-more").innerHTML;
+const ids = [...more().matchAll(/data-id="(more-[a-z-]+)"/g)].map((one) => one[1]);
+const out = { ids, shut: more(), open: {} };
+for (const id of ids) {
+  openQuestion(id);
+  const html = more();
+  out.open[id] = {
+    command: html.match(/data-text="([^"]*)"/)?.[1],
+    page: html.match(/class="qa-a"[\\s\\S]*?href="([^"]*)"/)?.[1],
+  };
+}
+return out;
+""",
+    )
+    assert {name.removeprefix("more-") for name in result["ids"]} == TEN
+    parser = cli.build_parser()
+    for name, shown in result["open"].items():
+        words = shlex.split(html.unescape(shown["command"]).split(" | ")[0])
+        assert words[:2] == ["talkies", name.removeprefix("more-")]
+        parser.parse_args(words[1:])  # it can be typed as it stands
+        assert shown["page"].startswith(GUIDE)
+        assert (DOCS / shown["page"].removeprefix(GUIDE)).is_file()
+    links = re.findall(r'<a [^>]*href="([^"]*)" target="_blank" rel="noopener', result["shut"])
+    assert links == [f"{GUIDE}guide.md", f"{GUIDE}workflows.md"]
+    assert 'data-setting="terminal"' in result["shut"]
+
+
+# What is typed, and what has to be found by it: a command, a page, a question or a setting (its
+# row). In the palette it is the first that Return would take; in Settings' search it is shown.
+FINDS = {
+    "client dictionary": "word-lists",
+    "project dictionary": "word-lists",
+    "website": "help website",
+    "default mode": "page modes",
+    "bundle id": "setting system_audio_app",
+    "call audio": "setting system_audio_app",
+    "start at login": "help login",
+    "subtitles": "help subtitles",
+    "srt": "help subtitles",
+    "phone": "help more-inbox",
+    "team dictionary": "help more-shared-words",
+    "screenshot": "help more-visual",
+    "translate": "help more-captions",
+    "captions": "help more-captions",
+    "hubspot": "help more-crm",
+    "crm": "help more-crm",
+    "publish": "help more-collection",
+    "clip": "help more-clip",
+    "draft a reply": "help more-reply",
+    "live typing": "help more-draft",
+    "formatter": "help more-format",
+}
+# These have a command that does it at once, or a page, which comes before Help.
+PALETTE_FIRST = {"default mode": "mode-default", "captions": "live-panel"}
+
+
+@pytest.mark.parametrize("where", ["palette", "settings"])
+def test_words_people_type_find_what_has_a_command_only(tmp_path: Path, where: str) -> None:
+    result = run_page(
+        tmp_path,
+        READY
+        + f"""
+H.routes["/api/settings"] = () => ({{ ok: true, settings: {{ switches: {{ paste }},
+  options: {{ system_audio_app: "", default_mode: "Everyday" }} }} }});
+H.routes["/api/modes"] = () => ({{ ok: true, default: "Everyday", next: null, order: "",
+  modes: [{{ name: "Everyday" }}], limits: {{}}, dictionaries: {{}} }});
+await look();
+S.modes = await getJson("/api/modes");
+const palette = (typed) => rowsNow(typed).map((row) => row.id);
+const settings = (typed) => [...findSettings(typed).map((row) => `setting ${{row.id}}`),
+  ...findElsewhere(typed).map((one) => one.id)];
+return Object.fromEntries({json.dumps(list(FINDS))}.map((typed) => [typed, {where}(typed)]));
+""",
+        search="?shell=native",
+    )
+    for typed, wanted in FINDS.items():
+        found = result[typed]
+        assert wanted in found or PALETTE_FIRST.get(typed) == found[0], (typed, found)
+        if where == "palette":
+            assert found[0] in {wanted, PALETTE_FIRST.get(typed)}, (typed, found)
+
+
+def test_a_search_in_settings_opens_what_is_elsewhere(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        READY
+        + """
+await look();
+go("settings");
+await H.advance(0);
+await H.settle();
+searchSettings("hubspot");
+const html = region("set-body").innerHTML;
+settingsAction("set-elsewhere", { dataset: { id: "help more-crm" } });
+await H.advance(0);
+await H.settle();
+return { html, page: S.page, open: S.help.open };
+""",
+    )
+    assert "Not in Settings, but in Talkies" in result["html"]
+    assert 'data-action="set-elsewhere" data-id="help more-crm"' in result["html"]
+    assert "No setting has" not in result["html"]
+    assert (result["page"], result["open"]) == ("help", "more-crm")
+
+
+def test_the_dictionary_a_file_and_a_live_meeting_lead_to_their_entry(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        READY
+        + """
+await look();
+const links = (html) => [...html.matchAll(/data-action="help-open" data-id="([^"]+)"/g)]
+  .map((one) => one[1]);
+go("dictionary");
+await H.advance(0);
+const words = links(nodes.page.innerHTML);
+const none = filesList();
+S.files = [{ id: "f1", name: "a.m4a", state: "waiting" }];
+const file = links(filesList());
+const live = links(liveCaptions());
+const target = { dataset: { action: "help-open", id: "more-inbox" } };
+onClick({ target: { closest: (sel) => (sel === "[data-action]" ? target : null) } });
+await H.advance(0);
+return { words, none, file, live, page: S.page, open: S.help.open,
+  known: moreRows().map((row) => row[0]) };
+""",
+    )
+    assert result["words"] == ["more-shared-words"]
+    assert result["none"] == "" and result["file"] == ["more-inbox"]
+    assert result["live"] == ["more-captions"]
+    assert {*result["words"], *result["file"], *result["live"]} <= set(result["known"])
+    assert (result["page"], result["open"]) == ("help", "more-inbox")
+
+
+def test_the_small_live_window_names_help_and_does_not_open_it(tmp_path: Path) -> None:
+    result = run_page(tmp_path, "return liveCaptions();", search="?compact=1")
+    assert "see Help in Talkies’ window" in result and "help-open" not in result

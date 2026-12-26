@@ -375,6 +375,38 @@ def test_a_language_applies_at_once_between_recordings_and_is_saved(
     assert load_config().transcription.language == "de"  # and kept for the next start
 
 
+def test_going_back_to_a_language_brings_back_the_models_it_was_used_with(
+    tmp_path: Path, monkeypatch
+) -> None:
+    instance, _warmed = _service(tmp_path, monkeypatch, V3, V2, qwen.MODEL, "small.en")
+    monkeypatch.setattr(qwen, "unsupported", lambda: None)
+    config = instance.config.transcription
+
+    def after(**changes: str) -> tuple[str, str]:
+        for key, value in changes.items():
+            assert _set(instance, key, value)["ok"]
+        saved = load_config().transcription
+        assert (saved.model, saved.meeting_model) == (config.model, config.meeting_model)
+        return saved.model, saved.meeting_model
+
+    _set(instance, "language", "en")
+    # Automatic stays what was chosen, whichever model a language needs meanwhile.
+    assert after(language="hi") == (qwen.MODEL, "")
+    assert after(language="en") == ("auto", "")
+    # A model chosen by hand comes back too, also after two languages that don't know it.
+    assert after(model="whisper:small.en", meeting_model=V2) == ("whisper:small.en", V2)
+    assert after(language="hi") == (qwen.MODEL, "")
+    assert after(language="de") == ("auto", "")
+    assert after(language="en") == ("whisper:small.en", V2)
+    # One chosen by hand meanwhile is the user's: it stays.
+    after(language="hi")
+    assert after(model=qwen.MODEL, language="en") == (qwen.MODEL, V2)
+    # Nor does one come back that would have to be downloaded, while the one at work will do.
+    after(model="auto", language="hi")
+    _have(monkeypatch, qwen.MODEL)
+    assert after(language="en")[0] == qwen.MODEL
+
+
 def test_a_choice_made_during_a_recording_waits_for_it_to_end(tmp_path: Path, monkeypatch) -> None:
     instance, _warmed = _service(tmp_path, monkeypatch)
     old = instance.transcriber

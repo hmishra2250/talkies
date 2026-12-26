@@ -17,6 +17,10 @@ async function onClick(event) {
     await moveAction(action, target);
     return;
   }
+  if (action.startsWith("connect-")) {
+    await connectAction(action, target);
+    return;
+  }
   if (PROOF_ACTIONS[action]) {
     await PROOF_ACTIONS[action](target);
     return;
@@ -47,6 +51,17 @@ async function onClick(event) {
     case "reconnect":
       await refreshAll();
       break;
+    case "trouble-seen": {
+      const { troubles } = await sendJson("/api/troubles/seen", "POST", { short: target.dataset.short });
+      S.service = { ...S.service, troubles };
+      renderBanner();
+      // The next one's OK, or, where there is none, the page's own link, or the button for the
+      // sidebar where that is folded (focus() does nothing on what isn't shown).
+      const next = nodes.banner.hidden ? nodes.nav.querySelector('[aria-current="page"]') : nodes.banner.querySelector("button");
+      next?.focus();
+      if (next && document.activeElement !== next) document.querySelector('[data-action="side"]')?.focus();
+      break;
+    }
     case "model-download":
       await downloadModel();
       break;
@@ -216,6 +231,9 @@ async function onClick(event) {
       }
       chooseRow(Number(target.dataset.id));
       break;
+    case "help-open":
+      await goHelp(target.dataset.id);
+      break;
     case "help-ask":
       openQuestion(target.dataset.id);
       break;
@@ -266,7 +284,7 @@ async function onClick(event) {
       break;
     case "learn-add": {
       const pair = S.learned?.pairs[Number(target.dataset.index)];
-      if (pair && (await updateReplacement(pair.heard, pair.written))) {
+      if (pair && (await updateReplacement(pair.heard, pair.written, target.dataset.list))) {
         S.learned.pairs = S.learned.pairs.filter((p) => p !== pair);
       }
       updateHistory();
@@ -328,7 +346,7 @@ async function onClick(event) {
       break;
     case "app-learn-add":
     case "app-learn-dismiss":
-      await answerAppLearned(Number(target.dataset.index), action === "app-learn-add");
+      await answerAppLearned(Number(target.dataset.index), action === "app-learn-add", target.dataset.list);
       break;
     case "learn-dismiss":
       S.learned = null;
@@ -487,6 +505,23 @@ async function onClick(event) {
     case "mode-app-remove":
       await moveModeApp(target.dataset.field, target.dataset.value, false);
       break;
+    case "dictionary-save":
+      await saveWordSet();
+      break;
+    case "dictionary-remove":
+      await removeWordSet();
+      break;
+    case "dictionary-discard":
+      discardWordSet();
+      break;
+    case "dictionary-open":
+      S.wordsOpen = !S.wordsOpen; // as the mode's switches: a redraw keeps it open
+      break;
+    case "mode-personal-dictionary": {
+      const mode = findMode(target.dataset.name);
+      if (mode) await changeMode({name:mode.name,fields:{personal_dictionary:mode.personal_dictionary === false}});
+      break;
+    }
     case "mode-switches":
       S.modeSwitches = !S.modeSwitches; // the summary opens itself; a redraw keeps it open
       break;
@@ -539,6 +574,15 @@ async function onClick(event) {
       break;
     case "share-open":
       if (item) await openShare(item);
+      break;
+    case "crm-open":
+      if (item) openCrm(item);
+      break;
+    case "crm-close":
+      closeCrm();
+      break;
+    case "crm-remove":
+      if (item) await saveCrm(item.id, {});
       break;
     case "send-close":
       S.send = null;
@@ -710,6 +754,8 @@ function onInput(event) {
     S.tx.text = event.target.value;
   } else if (kind === "tx-key") {
     S.tx.key = event.target.value;
+  } else if (kind === "crm-id") {
+    if (S.crm) S.crm.ids[event.target.dataset.key] = event.target.value;
   } else if (kind?.startsWith("dest-") && kind !== "dest-auto" && kind !== "dest-kind" && kind !== "dest-parent-kind") {
     const key = { "dest-name": "name", "dest-url": "url", "dest-token": "token", "dest-parent-id": "parent_id", "dest-title-property": "title_property" }[kind];
     if (key) S.dest[key] = event.target.value;
@@ -723,6 +769,8 @@ function onInput(event) {
     S.tpl[kind.slice(4)] = event.target.value;
   } else if (kind === "mode-text") {
     S.modeDraft[event.target.dataset.key] = event.target.value;
+  } else if (kind === "word-set") {
+    keepWordSet();
   } else if (kind === "calendar-ics") {
     S.calAddress = event.target.value;
   } else if (kind === "option-text") {
@@ -822,6 +870,15 @@ function onChange(event) {
     moveModeApp(field, name.join(":"), true);
     return;
   }
+  if (event.target.dataset.input === "dictionary-choose") {
+    Object.assign(S, { wordSet: event.target.value, wordState: "", wordsOpen: true });
+    updatePage();
+    return;
+  }
+  if (event.target.dataset.input === "mode-dictionaries") {
+    changeMode({name:event.target.dataset.name,fields:{dictionaries:[...event.target.selectedOptions].map(o => o.value)}});
+    return;
+  }
   if (event.target.dataset.input === "mode-field" && S.modeOpen) {
     changeMode({ name: S.modeOpen, fields: { [event.target.dataset.key]: event.target.value } });
     return;
@@ -847,7 +904,15 @@ function onChange(event) {
     setValue(key, number === "true" ? Number(event.target.value) : event.target.value);
     return;
   }
+  if (event.target.dataset.input === "sound-app") {
+    pickSoundApp(event.target.value);
+    return;
+  }
   if (event.target.dataset.input === "option-text") {
+    if (event.target.dataset.key === "system_audio_app" && S.soundApps) {
+      typeSoundApp(event.target.value.trim());
+      return;
+    }
     setValue(event.target.dataset.key, event.target.value.trim());
     return;
   }
@@ -954,6 +1019,11 @@ async function onSubmit(event) {
     event.preventDefault();
     if (S.page === "meeting" && nextVoice(voiceForm)) return;
     voiceForm.querySelector("input")?.blur(); // the change event saves it
+    return;
+  }
+  if (event.target.closest('[data-form="crm"]')) {
+    event.preventDefault();
+    if (S.crm) await saveCrm(S.crm.id, S.crm.ids);
     return;
   }
   const destForm = event.target.closest('[data-form="dest"]');

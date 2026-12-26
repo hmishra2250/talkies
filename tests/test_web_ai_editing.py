@@ -55,6 +55,35 @@ await H.advance(0);
 """
 
 
+def test_with_never_send_anything_on_no_pane_says_that_text_is_sent(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        SETTINGS
+        + """
+state.provider = "claude-cli";
+const meetings = "Meeting transcripts are sent to Anthropic (Claude).";
+const more = () => ({ ...settings(), notes_provider: "claude-cli", notes_providers: [
+  { id: "local", label: "A model" },
+  { id: "claude-cli", name: "Claude Code", label: "Claude Code", consent: meetings }] });
+H.routes["/api/settings"] = () => ({ ok: true, settings: more() });
+const shown = async () => {
+  await loadSettings();
+  return [editGroup, notesGroup, rewriteGroup].map((group) => groupHtml(group(S.settings)));
+};
+const before = await shown();
+SWITCHES_ON.never_send = true;
+return { before, after: await shown(), consent: [CONSENT, meetings] };
+""",
+    )
+    edit, notes, rewrite = result["before"]
+    assert result["consent"][0] in edit and result["consent"][1] in notes
+    assert "Claude Code (Anthropic) rewrites what you dictate" in rewrite
+    for group in result["after"]:
+        assert ">Never send anything</button> is on: nothing leaves" in group
+        assert "Claude Code isn’t used" in group
+        assert "sent to" not in group and "rewrites what you dictate" not in group
+
+
 def test_cleanup_is_one_level_and_custom_shows_its_switches(tmp_path: Path) -> None:
     result = run_page(
         tmp_path,

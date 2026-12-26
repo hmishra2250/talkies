@@ -2,7 +2,8 @@
 
 The dictionary is one table of config.toml, what is heard -> what is written, and says of no entry
 who put it there. Those an import added are in its own record (importers.move); those Talkies
-offered and the user took are noted here, in a private file, so that the page can say so. A note
+offered and the user took, and those an AI assistant added for them (``talkies mcp``), are noted
+here, in a private file, so that the page can say so. A note
 holds only as long as the entry is as it was added: once changed, it is the user's own.
 """
 
@@ -11,11 +12,13 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
+import re
 from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
 from .config import locked_file, state_dir, write_private_file
+from .text import common_word
 
 LOG = logging.getLogger(__name__)
 
@@ -23,6 +26,8 @@ LOG = logging.getLogger(__name__)
 # misspelled in History (misspelled.py).
 FIXED, FOUND = "fix", "found"
 MOST_AT_ONCE = 2000
+# What an AI assistant may add in one go, and how long a name and a way it is heard may be.
+MOST_BY_ASSISTANT, NAME_CHARS, HEARD_CHARS, MOST_HEARD = 200, 60, 100, 10
 
 
 def _path() -> Path:
@@ -55,7 +60,8 @@ def remember(entries: Mapping[str, str], source: str, now: Mapping[str, str]) ->
 
 
 def origins(now: Mapping[str, str]) -> dict[str, str]:
-    """Phrase -> "fix", "found", or the name of the app it was brought over from."""
+    """Phrase -> "fix", "found", or the name of the app it was brought over from, or of the
+    assistant that added it."""
 
     out = {phrase: note[1] for phrase, note in _read().items() if now.get(phrase) == note[0]}
     from .importers.move import added_words
@@ -66,7 +72,9 @@ def origins(now: Mapping[str, str]) -> dict[str, str]:
 
 
 def _change_words(service: Any, request: dict[str, Any]) -> dict[str, Any]:
-    """{"set": {heard: written}, "remove": [heard], "source": ""}: all of it or none, saved once."""
+    """{"set": {heard: written}, "remove": [heard], "source": ""}: all of it or none, saved once.
+    "dictionary": in the client's list of that name, not the user's own; what those words were
+    there comes back as "was"."""
 
     entries = request.get("set") or {}
     remove = request.get("remove") or []
@@ -75,11 +83,83 @@ def _change_words(service: Any, request: dict[str, Any]) -> dict[str, Any]:
     if len(entries) + len(remove) > MOST_AT_ONCE:
         raise ValueError(f"That is more than {MOST_AT_ONCE:,} words at once")
     entries = {_line(heard): str(written).strip() for heard, written in entries.items()}
+    if name := _line(request.get("dictionary") or ""):
+        return {"ok": True, "was": service.change_list(name, entries, _lines(remove))}
     service.add_replacements(entries, _lines(remove))
     source = request.get("source")
     if source in (FIXED, FOUND):
         remember(entries, source, service.config.replacements)
     return {"ok": True}
+
+
+def _add_words(service: Any, request: dict[str, Any]) -> dict[str, Any]:
+    """{"words": [{"written": "kubectl", "heard": ["cube control"]}], "agent": "Claude Code"}: names
+    an AI assistant adds for the user, while they let assistants make changes. It only ever adds:
+    what the user has stays as it is, and is given back as ``kept``. All of it or none."""
+
+    if refused := service._assistant_refusal({"via": "mcp"}):
+        raise ValueError(refused)
+    given = request.get("words")
+    if not isinstance(given, list) or not given:
+        raise ValueError("Which words to add is missing")
+    if len(given) > MOST_BY_ASSISTANT:
+        raise ValueError(f"That is more than {MOST_BY_ASSISTANT} words at once")
+    have = {phrase.casefold(): text for phrase, text in service.config.replacements.items()}
+    entries: dict[str, str] = {}
+    kept: list[str] = []
+    for one in given:
+        written, heard = _by_assistant(one)
+        # By itself too, so that its capitals are put right.
+        for phrase in heard if _everyday(written) else (written, *heard):
+            there = have.get(phrase.casefold())
+            if there is None:
+                entries[phrase] = have[phrase.casefold()] = written
+            elif there != written:
+                kept.append(phrase)
+    if entries:
+        service.add_replacements(entries)
+        agent = _line(request.get("agent") or "")[:NAME_CHARS]
+        source = "an AI assistant" if agent in ("", FIXED, FOUND) else agent
+        remember(entries, source, service.config.replacements)
+    return {"ok": True, "added": list(dict.fromkeys(entries.values())), "kept": kept}
+
+
+def _by_assistant(one: object) -> tuple[str, list[str]]:
+    """A name and the ways it is heard, checked more closely than what the user types: somebody on
+    a call may have talked the assistant into it, and every later dictation is written by it."""
+
+    heard = one.get("heard") or [] if isinstance(one, dict) else None
+    if not isinstance(heard, list) or not isinstance(one, dict):
+        raise ValueError(
+            "Each word needs how it is written, and may have a list of how it is heard"
+        )
+    written, heard = _line(one.get("written") or ""), _lines(heard)
+    if len(heard) > MOST_HEARD:
+        raise ValueError(f"“{written}”: at most {MOST_HEARD} ways it is heard")
+    for text, most in ((written, NAME_CHARS), *((phrase, HEARD_CHARS) for phrase in heard)):
+        if not text or len(text) > most or not text.isprintable() or not _WORD.search(text):
+            raise ValueError(f"A word must be 1–{most} characters on one line, with a letter in it")
+    others = [phrase for phrase in heard if phrase.casefold() != written.casefold()]
+    if others and all(word.islower() and common_word(word) for word in _WORD.findall(written)):
+        raise ValueError(f"“{written}” is everyday words: only names and terms can be added")
+    for phrase in others or [written]:
+        if _everyday(phrase):
+            raise ValueError(
+                f"“{phrase}” is an everyday word: wherever the user says it, “{written}” would be "
+                "written. Leave it out"
+            )
+    return written, others
+
+
+_WORD = re.compile(r"[^\W\d_]+")
+
+
+def _everyday(text: str) -> bool:
+    """One word of the language and nothing more, whatever its capitals: the dictionary looks for
+    it in any."""
+
+    found = _WORD.findall(text)
+    return len(found) == 1 and common_word(found[0].lower())
 
 
 def _line(text: object) -> str:
@@ -91,7 +171,8 @@ def _lines(texts: Iterable[object]) -> list[str]:
 
 
 READS: dict[str, str] = {}
-WRITES = {"/api/words": ("change_words", ("set", "remove", "source"))}
+WRITES = {"/api/words": ("change_words", ("set", "remove", "source", "dictionary"))}
 COMMANDS: dict[str, Callable[[Any, dict[str, Any]], dict[str, Any]]] = {
     "change_words": _change_words,
+    "add_words": _add_words,
 }

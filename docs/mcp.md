@@ -9,8 +9,8 @@ a brief, or tell you what was decided this month, with the time and words of eac
 To connect one: `talkies mcp install claude-code` (or `claude-desktop`, `codex`, `cursor`). See
 [Setup](#setup). If you are the assistant, read [for-assistants.md](for-assistants.md) first.
 
-It reads by default. It cannot start, stop or delete a recording. Two tools that change a meeting
-(rename a speaker, add to its notes) are offered only when you turn them on (see
+It reads by default. It cannot start, stop or delete a recording. Three tools that change something
+(rename a speaker, add to a meeting's notes, add words to your dictionary) are offered only when you turn them on (see
 [Letting an assistant make changes](#letting-an-assistant-make-changes)), and so is one that asks
 you a question (see [Letting an assistant ask you](#letting-an-assistant-ask-you)). It also offers
 prompts that put the meeting into the chat with a request such as "catch me up" (see
@@ -29,6 +29,7 @@ prompts that put the meeting into the chat with a request such as "catch me up" 
 | `list_folders` | Your folders, with how many items are in each and any title rule. |
 | `rename_speaker` `{speaker, name, id?}` | Only when changes are on. Names a speaker, given as the transcript labels them ("Speaker 2", "Them", a name) or by voice id (`them-2`). |
 | `add_note` `{text, id?}` | Only when changes are on. Adds text at the end of a meeting's typed notes. |
+| `add_words` `{words}` | Only when changes are on. Adds names and terms to your dictionary, each with how it is `written` and, if known, how it is `heard` ("cube control" for kubectl). |
 | `ask_user_by_voice` `{question, options?}` | Only when asking is on. Shows the user one question of up to 200 characters and returns what they say. `options` are two to four short answers to choose from (up to 40 characters each), shown as 1 to 4. |
 
 Without `id`, `rename_speaker` and `add_note` change the meeting being recorded now; with `id`,
@@ -39,7 +40,8 @@ a saved one.
 Lines carry the names you gave the speakers, during the call (with Settings › Meetings › "Labels
 the speakers during the call") or afterwards in History. Speakers you haven't named read "You",
 "Them" or "Speaker 2". Your typed notes come with the transcript, and so does a saved meeting's
-write-up. If you corrected the transcript after the write-up was made, the write-up is marked
+write-up. What an assistant added to the notes is given apart from yours, and said to be an
+assistant's (`notes_by_assistant` in a structured result). If you corrected the transcript after the write-up was made, the write-up is marked
 "Summary written before the transcript was corrected", as in the meeting's note in History.
 
 To leave any of these out, set `notes`, `write_up` or `speaker_names` to `false`; all three
@@ -63,8 +65,8 @@ don't matter.
 
 A meeting shows the lines that match, three at most, as `[12:43] Priya: …`, so an assistant can cite
 the moment; the structured result has their exact start and end. Each result says where the match
-was and quotes it: `match.where` is `title`, `name`, `invited`, `write_up`, `notes` (your own) or
-`words`, or `heard` when only the words first heard have it, which are not quoted. `match.apart` is
+was and quotes it: `match.where` is `title`, `name`, `invited`, `write_up`, `notes` (your own, or
+with `match.by_assistant` one that an assistant added) or `words`, or `heard` when only the words first heard have it, which are not quoted. `match.apart` is
 true where the words stand apart, and `match.without` lists those that are missing.
 
 ### Reading on from a line
@@ -165,9 +167,9 @@ are left out the same way (`get_transcript` says it was discarded) until you res
 
 ### Letting an assistant make changes
 
-Turn on **Settings › Connections › Lets AI assistants rename speakers and add notes** (in
+Turn on **Settings › Connections › Lets AI assistants rename speakers, add notes and add words** (in
 `config.toml`: `mcp_allow_changes = true` under `[behavior]`). It is off by default. While it is
-off, `rename_speaker` and `add_note` are not listed, and a call to them is refused.
+off, `rename_speaker`, `add_note` and `add_words` are not listed, and a call to them is refused.
 
 - The changes go through the running Talkies app, the same way as a change you make in the
   window. A saved meeting's History entry and its Markdown note are updated one writer at a
@@ -177,6 +179,11 @@ off, `rename_speaker` and `add_note` are not listed, and a call to them is refus
   setting, so a stale session can't get round it.
 - `rename_speaker` won't give a speaker a name another speaker already has, because Talkies
   would merge the two. Do that yourself in History.
+- `add_words` only adds, up to 200 words at a time. A word you have already stays as you wrote it,
+  and the assistant is told so. A single everyday word ("ten", "linear") can't be made to read as
+  something else, not even with a capital. On Linux this needs the system's word list, which the
+  installer adds. The Dictionary page says which assistant added a word, and removes it as any
+  other.
 - Clients read the tool list when a session starts. After you turn the setting on or off, start
   a new session, or reconnect with `/mcp` in Claude Code.
 - During a meeting, a note an assistant adds shows up in the window's notes box. If you are
@@ -236,7 +243,9 @@ The live transcript comes from the running Talkies daemon. If Talkies isn't runn
 
 ## Setup
 
-With Talkies installed, one command connects an assistant on the same computer:
+In the window, **Settings › Connections › AI assistants** lists Claude Code, Claude Desktop, Codex
+and Cursor with how each stands, and connects or disconnects one with a press; setup has the same
+step. In a terminal, one command does it (without a name, it asks about each one that is here):
 
 ```sh
 talkies mcp install claude-code      # or claude-desktop, codex, cursor
@@ -336,7 +345,7 @@ argument `mcp`. The server speaks newline-delimited JSON-RPC 2.0. It accepts pro
 - **The tools read unless you allow changes.** The reading tools mark themselves `readOnlyHint`
   and call only read methods. If you have no history yet, the server doesn't create the
   database. It never starts Talkies: if the daemon isn't running, `live_meeting` reports that.
-  `rename_speaker` and `add_note` exist only with the setting on (see
+  `rename_speaker`, `add_note` and `add_words` exist only with the setting on (see
   [Letting an assistant make changes](#letting-an-assistant-make-changes)), and
   `ask_user_by_voice` only with its own.
 - **Meeting text is marked as data** (see [above](#meeting-text-is-marked-as-data)). Prompts

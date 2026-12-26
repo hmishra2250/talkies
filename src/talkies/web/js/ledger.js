@@ -90,6 +90,7 @@ function privacyRows(switches) {
 }
 
 const YOURS = ["sent", "handed", "read"];
+const SHARED_FILES = ["collection", "shared_words"]; // written in a folder of yours, for others to read
 const WHY = {
   write_up: "To write up notes",
   ask: "To answer a question about your meetings",
@@ -100,6 +101,8 @@ const WHY = {
   shadow: "To clean up a dictation a second time",
   send_to: "Send to",
   share: "To give notes to somebody",
+  collection: "Written on a page you share",
+  shared_words: "Written in a file of words you share",
   model: "A download",
   calendar: "To read your calendar",
   join: "You joined a call",
@@ -137,6 +140,7 @@ function tripWhy(trip) {
   if (trip.kind === "handed") return "You put a meeting into it";
   const why = WHY[trip.why] || "";
   if (trip.kind === "fetched" && trip.what) return trip.what[0].toUpperCase() + trip.what.slice(1);
+  if (trip.why === "shared_words" && trip.what) return `${why}, from ${trip.what}`;
   if (trip.why === "send_to" && trip.what) return `Send to: ${trip.what.replace("my_notes", "your own notes")}`;
   return why;
 }
@@ -145,6 +149,8 @@ function tripWhy(trip) {
 function tripEnd(trip) {
   const yours = YOURS.includes(trip.kind);
   if (trip.state === "blocked") return "Stopped by Never send anything";
+  if (trip.state === "unsent" && SHARED_FILES.includes(trip.why)) return "Couldn’t be written, so nothing was shared";
+  if (trip.state === "failed" && SHARED_FILES.includes(trip.why)) return "It was written, but something went wrong right after";
   if (trip.state === "unsent") return yours ? "Couldn’t be reached, so nothing was sent" : "Couldn’t be reached";
   if (trip.state === "failed") return yours ? "It went, but the answer was an error or never came" : "Didn’t finish";
   if (trip.state === "going") return "Under way";

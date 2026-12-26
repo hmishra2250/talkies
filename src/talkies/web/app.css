@@ -305,6 +305,7 @@ html[data-shell="native"] .sidebar, html[data-shell="native"] .toolbar { display
 }
 .banner[data-tone="error"] { background: color-mix(in srgb, var(--danger) 16%, transparent); }
 .banner .btn { margin-left: auto; }
+.banner .long { flex: 1 1 320px; min-width: 0; overflow-wrap: anywhere; font-weight: 400; }
 
 .scroller { flex: 1; overflow: auto; min-height: 0; }
 /* When content scrolls under the toolbar, it fades out under it rather than being cut. */
@@ -892,6 +893,7 @@ html[data-skin="gnome"] .day ~ .day, html[data-skin="gnome"] .head + .day { marg
 
 /* Files being transcribed, above the days: a name, where it has got to, and Cancel or Open. */
 .files { margin-bottom: 24px; }
+.files + .note { margin: -14px 0 24px; }
 .row.file { align-items: center; }
 .row.file .say { -webkit-line-clamp: 1; }
 .row.file .app-n { font-variant-numeric: tabular-nums; }
@@ -960,6 +962,8 @@ html[data-skin="gnome"] .player .time { font-size: 13px; }
 [data-region="app-learned"] > .side-note:first-child { border-top: 0; padding-top: 0; } /* the Dictionary's first line */
 .learn-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; }
 .learn-row > .btn, .learn-row > .acts { flex: none; }
+.learn-row.many { flex-wrap: wrap; } /* a button for each of its dictionaries */
+.learn-row.many > .acts { flex: 0 1 auto; }
 .learn-row .s { display: block; font-size: 11.5px; line-height: 16px; color: var(--ink2); }
 html[data-skin="gnome"] .learn-row .s { font-size: 13px; line-height: 18px; }
 .writeup { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 12px; }
@@ -1683,6 +1687,10 @@ html[data-skin] .sw[aria-checked="true"] { background: var(--on); }
 .more-i::after { content: ""; position: absolute; inset: -2px; }
 .more-i svg { width: 14px; height: 14px; }
 .more-i:hover, .more-i[aria-expanded="true"] { color: var(--accInk); }
+.fr .s.set-more, .fr .s.said { white-space: pre-wrap; overflow-wrap: anywhere; }
+.fr .s.said { margin-top: 4px; }
+.grp > .to-run { margin: 0 16px; }
+.grp:has(> .to-run:last-child) { padding-bottom: 12px; }
 .fr .s.set-more { margin-top: 4px; padding-left: 8px; box-shadow: inset 2px 0 0 var(--hair); color: var(--ink2); }
 .grp > [data-row]:first-child { border-top-left-radius: 14px; border-top-right-radius: 14px; }
 .grp > [data-row]:last-child { border-bottom-left-radius: 14px; border-bottom-right-radius: 14px; }
@@ -1843,6 +1851,13 @@ html[data-skin] .mt-title button { cursor: text; }
 .mt-rename { margin: 0 0 0 -8px; }
 .mt-rename input { width: 100%; height: 32px; padding: 0 8px; border: 0; border-radius: 8px; outline: 2px solid var(--accInk); background: none; font: 600 26px/32px var(--f-disp); letter-spacing: -0.015em; }
 .mt-facts { margin: 6px 0 0; display: flex; flex-wrap: wrap; font-size: 13px; line-height: 20px; color: var(--ink2); font-variant-numeric: tabular-nums; }
+.mt-no { padding: 0; border: 0; background: none; color: inherit; font: inherit; }
+.mt-no:hover { color: var(--ink1); text-decoration: underline; text-underline-offset: 3px; }
+.mt-no:focus-visible { outline: 2px solid var(--accInk); outline-offset: 2px; border-radius: 4px; }
+.crm-ids { display: flex; flex-wrap: wrap; gap: 8px 12px; width: 100%; max-width: 600px; }
+.why .link + .link { margin-left: 8px; }
+.crm-ids label { flex: 1 1 140px; display: grid; gap: 4px; font-size: 12.5px; color: var(--ink2); }
+.crm-ids .field { width: 100%; margin: 0; }
 .mt-facts > span:not(:last-child)::after { content: "·"; margin: 0 8px; }
 .mt-folder { position: relative; display: inline-flex; align-items: center; gap: 3px; border-radius: 5px; }
 .mt-folder svg { width: 11px; height: 11px; }
@@ -2591,7 +2606,7 @@ html[data-skin="gnome"] .due-in { font-size: 13px; }
 .sh-foot .note { margin: 0; max-width: none; }
 .sh-foot .acts { margin: 0; flex-wrap: wrap; }
 .sh-to { display: flex; align-items: center; gap: 8px; font-size: 13px; line-height: 18px; }
-.sh-more { margin-left: auto; }
+.sh-more { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
 .sh-more .link { font-size: 13px; }
 @media (max-width: 640px) {
   .sh-paper.marks::before { right: 0; }
@@ -2600,6 +2615,24 @@ html[data-skin="gnome"] .due-in { font-size: 13px; }
   .sh-b:is(.item, .step) .sh-m { padding-left: 16px; }
   .sh-more { margin-left: 0; }
 }
+
+/* ---------- A clip cut out of a meeting (clip.js) ---------- */
+
+.cl-times { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.cl-times .field { width: 88px; font-variant-numeric: tabular-nums; }
+.cl-times .btn { min-width: 92px; }
+.cl-lines { flex: 1 1 auto; min-height: 120px; overflow-y: auto; scrollbar-width: thin; padding: 4px 14px 16px; }
+.cl-l { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 0 8px; padding: 6px 10px; border-radius: 8px; font-size: 14px; line-height: 20px; overflow-wrap: anywhere; cursor: default; content-visibility: auto; contain-intrinsic-size: auto 32px; }
+.cl-l .when { font-size: 12px; color: var(--ink2); font-variant-numeric: tabular-nums; }
+.cl-l:hover { background: var(--hover); }
+.cl-l[aria-selected="true"] { background: var(--sel); box-shadow: inset 3px 0 0 var(--accInk); border-radius: 0; }
+.cl-l:not([aria-selected="true"]) + .cl-l[aria-selected="true"], .cl-l[aria-selected="true"]:first-child { border-radius: 8px 8px 0 0; }
+.cl-l[aria-selected="true"]:has(+ .cl-l:not([aria-selected="true"])), .cl-l[aria-selected="true"]:last-child { border-end-end-radius: 8px; border-end-start-radius: 8px; }
+.cl-l:focus-visible { outline: 2px solid var(--accInk); outline-offset: -2px; }
+.clip .sh-foot .acts { align-items: center; gap: 10px 14px; }
+.clip .sh-foot .acts > .pri { margin-left: auto; }
+.clip .sh-foot p[role="status"] { margin: 0; }
+.cl-path.field { width: 220px; }
 
 /* ---------- Voice notes: History's list and pane, of the notes alone (notes.js) ---------- */
 
@@ -2653,6 +2686,7 @@ html[data-skin] .nsh .seg button.cant { font-weight: 400; color: var(--ink3); }
 /* ---------- Help (help.js) ---------- */
 
 .help-top { margin-bottom: 28px; }
+[data-region="help-more"] > .sh:first-child { margin-top: 28px; }
 .checks { margin: 0 0 28px; padding: 0; list-style: none; }
 .help-top .acts { margin-top: 18px; }
 .hc > span:first-child > b { display: grid; grid-template-columns: 20px minmax(0, 1fr); align-items: center; column-gap: 10px; }
@@ -2673,6 +2707,9 @@ html[data-skin] .nsh .seg button.cant { font-weight: 400; color: var(--ink3); }
 .qa-a { padding: 4px 16px 16px; max-width: 68ch; }
 .qa-a p { margin: 0 0 10px; line-height: 1.55; color: var(--ink2); }
 .qa-a .acts { margin-top: 12px; }
+.qa-a > :last-child { margin-bottom: 0; }
+.qa-a .to-run { flex-wrap: nowrap; }
+.qa-a .to-run .btn { flex: none; }
 @media (prefers-reduced-motion: reduce) { .qa-q svg { transition: none; } }
 
 /* What few people need to know, under what everybody does. */

@@ -40,6 +40,11 @@ under General, opens it.
   recorded or saved.
 - **Talk key.** Press it and its keycap lights up; nothing is recorded while this step is open.
 - **What to keep.** See [below](#what-talkies-keeps).
+- **Connect your assistants.** Lists which of Claude Code, Claude Desktop, Codex and Cursor are on
+  this computer, with what each would then read, and connects one with a press ([more](mcp.md)).
+  With none here, setup passes it by. If you can't type `talkies` in a terminal yet, as after
+  installing the Mac disk image, one press here puts the command in place. Both are in **Settings ›
+  Connections** too.
 - **Try it.** Read a line aloud into a text field on the page. It shows what Talkies heard and
   what it tidied, lets you try another, and then ticks off your first dictation in another app.
   If nothing arrives it says what failed: the key wasn't seen, the microphone was silent (with its
@@ -250,6 +255,8 @@ The text stays until you delete it, unless you choose otherwise for dictations: 
 for** (below the choice) deletes older ones for good, words and all, after a day, a week, a month, 3
 months or a year. Voice notes, meetings and any dictation you put in a folder stay. It says how many
 it would delete at once and waits for you; after that it looks every hour, by this computer's clock.
+If that clock has moved on by more than a week since Talkies last looked, nothing old is deleted for
+another day, in case it is wrong.
 One you take out of its folder, or whose folder you delete, is kept for that long once more. Insights and Your year
 count only what is there.
 
@@ -695,7 +702,7 @@ microphone that was unplugged don't count.
 
 ### Other sound
 
-**Settings → While you dictate → Other sound while you dictate** says what happens to music, videos
+**Settings → Speech → Other sound while you dictate** says what happens to music, videos
 and calls while you dictate or record a voice note. While a voice note is paused, other sound is
 back as it was. It never applies to a meeting recording.
 
@@ -857,7 +864,9 @@ is kept all the same, in case it was meant as a dictation: more than six words i
 under its Discarded filter. Shift counts only when you hold it for this: still down from a capital
 letter you just typed, it is let be.
 
-After a change the pill offers **Undo**, and **Remember**, which adds the word to your dictionary.
+After a change the pill offers **Undo**, and **Remember**, which adds the word to your dictionary, or
+to [a client's](scoped-words.md) when the dictation was made in a mode that uses one. Where the mode
+uses both, it asks which.
 History keeps both versions. The change is made where the dictation was pasted, with the checks
 [spoken edits](#spoken-edits) have, up to 10 minutes after. Where Talkies can't check (a terminal,
 text typed over since), the corrected text is on the clipboard and the pill says so.
@@ -1035,10 +1044,19 @@ A mode is a way to dictate, with a name. Three come ready, and there is nothing 
 | **Polished** | The Polished [cleanup level](#cleanup-levels), whatever level Settings has. It needs a model under [Edit text with](#who-edits-text), and sends the dictation away if that is Claude Code or Codex |
 
 Talkies uses the mode whose shortcut you hold, then the one you picked for the next dictation,
-then the one for the app in front, then your default. It is settled as you press the key, so
+then a matching [website on a Mac](site-modes.md), then the app in front, then your default.
+It is settled as you press the key, so
 changing apps while you speak doesn't change it. The pill shows the mode's name when it isn't
 your default.
 
+- **By client or project** — Attach [named dictionaries](scoped-words.md) and choose whether
+  to include the personal list. Lists affect the dictated words, not access to History.
+- **By website** — Adding exact hostnames on the **Modes** page allows Talkies to read the
+  foreground browser's document address on a Mac to choose a mode. Review imported site rules.
+- **By model** — Custom modes can select the speech engine set for dictation or meetings.
+  If the meeting engine is unavailable, the dictation engine takes over. Enter a local writing
+  model name to override the model for local rewrites. The mode's card says when this computer has
+  no such model. This keeps the existing provider and server settings. See [workflows and limitations](workflows.md).
 - **By app:** on the **Modes** page, choose apps, or a kind of app: messages, email, or
   terminals, code editors and coding agents. An app has one mode, and its own comes before its
   kind's. No app has one to begin with: Everyday is used everywhere, terminals included, since what
@@ -1412,7 +1430,8 @@ Corrections are made in the window: select a history item, choose **Fix a word**
 before you have saved and your changes are kept until Talkies' window closes: the item says so, and
 **Go on** takes you back to them. When you fixed a name or term that sounds like what was heard ("Kriya" to Priya, "use effect" to
 useEffect, "github" to GitHub), Talkies offers to add it to [your dictionary](#your-dictionary), so
-it comes out right next time. A term typed in lowercase counts when it is no English word ("radish"
+it comes out right next time. In a mode with a [client dictionary](scoped-words.md) it offers that
+one first, by name, and your own only if the mode uses it. A term typed in lowercase counts when it is no English word ("radish"
 to redis). Nothing is added without a click. Everyday words ("their" to "they're"), days and dates,
 numbers, case and punctuation, rewrites, and words the dictionary already fixes are not suggested:
 run over 883 of Wispr Flow's own style edits it suggested one entry, and over the benchmark's
@@ -1476,7 +1495,7 @@ before the microphone is on. Links are read by their site and blocks of code are
 
 The voices are this computer's own, and nothing is sent anywhere: on a Mac the system's (more can be
 added in System Settings → Accessibility → Spoken Content), and on Linux those of
-`speech-dispatcher`, if it is installed; there the word being read isn't shown. **Settings → Read
+`speech-dispatcher`, if it is installed; there the word being read isn't shown. **Settings → Keys → Read
 aloud** has the shortcut, the voice with a sample, and the speed. `talkies read` does what the key
 does.
 
@@ -1499,7 +1518,7 @@ on Linux), and the field splits into what is heard and what is written. Paste a 
 line or with commas between, and it shows what would be added before you add it; what you already
 have is pointed out and stays as it is. Press a word to change it or the ways it is heard, and
 Backspace to delete it (⌘Z brings it back). Each word says how often it was written, and whether it
-came from another app or from a fix.
+came from another app, from a fix, or from an AI assistant you let add words.
 
 ### Learns from your fixes
 
@@ -1660,7 +1679,8 @@ and use** fetches the model (1.9 GB) and the PyTorch runtime it runs on (about 1
 1.4 GB on Linux, more with an NVIDIA GPU) into an environment of its own, made with
 [uv](https://docs.astral.sh/uv/). The Speech model picker marks Qwen3-ASR as suggested for Hindi.
 Nothing switches by itself: a Hindi setup from before keeps Whisper until you choose Qwen3-ASR,
-and English keeps Parakeet. From a terminal:
+and English keeps Parakeet. Go back to another language, by choice or with Undo, and the models you
+had chosen for dictation and meetings are back with it. From a terminal:
 
 ```bash
 talkies download-model qwen3-asr-0.6b
@@ -1757,6 +1777,8 @@ talkies export-benchmark ~/.local/share/talkies/benchmark/manifest.json
 talkies benchmark ~/.local/share/talkies/benchmark/manifest.json --model small.en --output ~/.local/share/talkies/benchmark/report.json
 ```
 
+Private and discarded recordings are left out, and it says how many. The file can be read by your
+account alone, and one that is there already is replaced only after you say yes.
 `talkies benchmark` uses already-downloaded models by default. Add `--online` only when you want
 it to download a missing model. More in [benchmark.md](benchmark.md).
 
@@ -2046,11 +2068,14 @@ every measurement are in [meetings.md](meetings.md).
   clients read the live meeting (and only what is new since they last looked) and your history,
   with speaker names, your notes and write-ups, and offers prompts such as "Catch me up" and "This
   week's calls". `talkies mcp install claude-code` (or `claude-desktop`, `codex`, `cursor`)
-  connects one, after showing the exact change and asking. It can list the decisions and action items of many meetings, each with its time
+  connects one, after showing the exact change and asking, and so does a button in **Settings ›
+  Connections**.
+  It can list the decisions and action items of many meetings, each with its time
   and quote, and a Claude Code plugin turns a call into a brief to build from. Meeting
   text reaches the assistant marked as data, not instructions. With Settings › Connections › "Lets
-  AI assistants rename speakers and add notes" on (off by default), an assistant can also
-  rename a speaker or add to a meeting's notes, never in a private or discarded one. With "Lets
+  AI assistants rename speakers, add notes and add words" on (off by default), an assistant can also
+  rename a speaker or add to a meeting's notes, never in a private or discarded one, and add names
+  to [your dictionary](#your-dictionary) ("add our repo's names to Talkies"). With "Lets
   AI assistants ask you a question by voice" on (off by default), a coding agent can show you a
   question in the pill: hold the talk key to answer, or press Esc (macOS) or **Decline**. Your
   words go back to the agent that asked and are not pasted. Talkies never starts listening by
@@ -2169,6 +2194,7 @@ time. The record never holds the words themselves.
 | --- | --- |
 | Anthropic or OpenAI, through Claude Code or Codex | A write-up, an answer about your meetings, an edit, a rewrite or the shadow cleanup, if you chose one of them |
 | Slack, Notion, or a webhook's address | You pressed Send, or turned on auto-send |
+| A file you share: a [collection](collections.md) or a list of [shared words](shared-words.md) | You made or refreshed the page, or a word on the list changed. Talkies writes the file in your folder; whatever syncs that folder carries it off |
 | Claude, ChatGPT or the app in front | You put a meeting into it: **Ask**, or pasting the meeting's context |
 | Claude Code, Codex, Cursor and others | An assistant read something through Talkies' MCP server, was given a prompt from it (the week's calls, say), or was told what you answered by voice. Reading the same thing again within 15 minutes is one line, counted |
 | Downloads and links, under their own heading | Models from Hugging Face, a model Ollama fetches for your notes, what Qwen3-ASR or Nano needs from PyPI, a calendar's address, a call link you opened with Join. Nothing of yours is sent for these; the other end sees your internet address |
@@ -2262,8 +2288,8 @@ app adds a menu bar icon and a window that shows the pages, so nothing opens in 
   libraries still made for it, which Talkies hasn't been tested with.
 - **Xcode Command Line Tools** (`xcode-select --install`): the installer compiles Talkies.app's
   small launcher with `clang`.
-- **About 2.6 GB of free memory** and 3 GB of disk for the speech models (Parakeet v3, 2.5 GB,
-  and Whisper `small.en`, the fallback).
+- **About 2.6 GB of free memory** and 3.4 GB of disk for the models (Parakeet v3, 2.5 GB, Whisper
+  `small.en`, the fallback, and those that tell voices apart).
 
 ### Install from source
 
@@ -2409,7 +2435,8 @@ select it as the output. `talkies doctor` says which one meetings use.
 
 ### Logs
 
-Logs are in `~/Library/Logs/talkies/` (`app.log` and `daemon.log`).
+Logs are in `~/Library/Logs/talkies/` (`app.log` and `daemon.log`). `talkies doctor` sums up the last
+errors in them.
 
 ## Linux
 
@@ -2503,7 +2530,7 @@ speech model and microphone, the talk key and voice note key, **Recordings** (wh
 and for how long), **Meetings** (the speech model for meetings, what
 happens when a call starts, and how voices are told apart), **Meeting notes** (the local
 model's server and name, or the subscription's model) and **Advanced**: clipboard restore and
-its delay, whether AI assistants may rename speakers and add notes (MCP) or ask you a question
+its delay, whether AI assistants may rename speakers, add notes and add words (MCP) or ask you a question
 by voice, when the speech model's memory is released, how Talkies records and how the speech
 model runs. **Privacy** has **Never send anything** and
 [the record of what left](#what-left-this-computer). Everything is saved to
@@ -2540,7 +2567,13 @@ setting, and Settings then doesn't offer it. Rates other than 16 kHz turn off li
 transcription and the pill's live words, since the speech models hear 16 kHz.
 
 Changing `config.toml` by hand still works; run `talkies restart` afterwards so the service
-reads it again.
+reads it again. Talkies starts even if there is a mistake in it: it leaves out the lines it can't
+read and says which they are, in the window, in the menu and in `talkies status`. Until you have
+corrected them, **Never send anything** is on and nothing old is deleted. If you change a setting in
+the window before that, Talkies writes the file anew and keeps yours beside it as
+`config.damaged-` and the date. A value Talkies doesn't know counts as the default, and is named in
+the same places; one about privacy or about how long things are kept counts as the careful choice. Words, snippets, modes and
+rewrites you add there meanwhile stay when the window saves others.
 
 Useful defaults:
 
@@ -2674,6 +2707,13 @@ uses the model at once, without a restart.
 | How big the window's text is (Linux) | `~/.local/state/talkies/text-size` |
 | How far setup got | `~/.local/state/talkies/setup.json` |
 | Logs (macOS) | `~/Library/Logs/talkies/` |
+| Logs (Linux) | `journalctl --user -u talkies.service` |
+| Why the last start failed; when Talkies last looked at the clock | `~/.local/state/talkies/why-not.json`; `~/.local/state/talkies/last-seen.json` |
+
+If the history database is damaged, Talkies begins a new one with every recording it can still read,
+and says so. The old file stays beside it as `history.damaged-` and the date, with everything that was in it,
+also what you delete from History later: delete it once you don't need it. Sound whose words were
+lost comes back in History, private, to be transcribed again.
 
 The same paths are used on macOS and Linux. Cancelled dictations are saved in history so they can
 be undone or corrected. Dictation audio is kept for 14 days by default, then pruned from history
@@ -2685,9 +2725,43 @@ Talkies' folders are private to your account (0700, files 0600). The window's da
 `127.0.0.1` only, and each request needs a key made at each launch (see
 [architecture.md](architecture.md)).
 
+## Back up and move to another computer
+
+Three folders hold all that is yours, on a Mac and on Linux:
+
+| Folder | What is in it |
+| --- | --- |
+| `~/.config/talkies` | Settings, dictionary, snippets, modes, write-up templates, send-to destinations |
+| `~/.local/state/talkies` | History: every word, write-up, folder and to-do, and the meetings' chats |
+| `~/.local/share/talkies` | Recordings, and the Markdown files of notes and meetings |
+
+**To back up**, quit Talkies first, so that nothing is written meanwhile: **Quit Talkies** in the
+menu bar on a Mac, `systemctl --user stop talkies.service` on Linux. Copy the three folders together,
+as history says which recording belongs to which words. Then open Talkies again. In the third folder
+`bin` and `runtimes` can be left out: Talkies makes the first itself, and offers the second as a
+download again. Keep the copy somewhere safe: anybody who has it can read and hear
+everything, and it holds the keys to your calendar and send-to destinations.
+
+**To put it back**, or to move to a computer of the same kind where your home folder has the same
+path (`/Users/ana` on both, say): install Talkies there, quit it, and put the three folders in place
+of those it made. The speech model downloads again when you ask, or copy `~/.cache/huggingface` too.
+A Mac asks for its permissions again.
+
+**Where the home folder has another path**, or from a Mac to Linux or back, don't copy the
+recordings: history knows them by their full path, so each would turn up a second time, as a
+recording that was never transcribed. Do this instead:
+
+1. On the old computer, choose **Settings › Privacy › Your things** and **Take everything out…**.
+   The folder it writes has the sound beside the words, to keep and to listen to.
+2. Quit Talkies on both, and copy `~/.local/state/talkies/history.sqlite3` to the same place on the
+   new one. All the words are in History there, without their sound.
+3. Open Talkies on the new computer, and take in `Words and settings.json` from that folder with
+   **Bring things in from another computer** ([Your things](#your-things)). The talk key, the
+   microphone and the permissions are chosen anew.
+
 ## Updates
 
-**Settings → Updates → Check for updates** (also **Check for Updates…** in the menu, and
+**Settings → General → Updates** (also **Check for Updates…** in the menu, and
 `talkies update` in a terminal) asks GitHub which releases there are and shows what changed.
 Nothing asks by itself unless you turn on **Checks for updates once a day**, which is off. GitHub
 then sees this computer's network address, as any website does; nothing about you or your
@@ -2719,7 +2793,7 @@ preview releases too.
 keyboard shortcuts it added to GNOME, the app a source install built, and the helpers it made for
 itself. `talkies uninstall --dry-run` only lists what would go and stay. It refuses while something
 is being recorded or saved, and ends by naming the last step, which it can't do itself.
-If you connected an AI assistant, disconnect it first (`talkies mcp install claude-code --remove`).
+It names the AI assistants you connected, and offers to take Talkies out of their files too.
 
 | Installed from | Last step |
 | --- | --- |
@@ -2742,6 +2816,8 @@ talkies cancel          # stop without pasting; keep the transcript in history
 talkies undo            # paste the most recent cancelled dictation
 talkies note            # start/stop a voice note; save Markdown + audio (Ctrl+Super+N on GNOME)
 talkies meeting         # start/stop mic + default speaker capture
+talkies captions        # follow the meeting in two languages (--to French; see docs/captions.md)
+talkies draft           # follow a voice note's words as you speak (--once; see docs/live-typing.md)
 talkies pause           # pause a meeting, voice note or hands-free dictation: nothing is captured
 talkies resume          # go on recording it
 talkies cue             # hands-free in a mode with cue words: the next one (talkies cue back: the one before)
@@ -2752,12 +2828,21 @@ talkies write-up        # write up the latest meeting (--template ID|NAME, --wit
 talkies templates       # write-up templates: list, show, add, edit, duplicate, delete
 talkies folders         # list, create (--rule), rename, rule, delete; move IDs --to FOLDER | --out
 talkies private on      # keep the meeting being recorded (or one by id) away from assistants
+talkies clip ID FOLDER  # keep a passage's sound and words (--start S --end S; see docs/meeting-clips.md)
+talkies visual          # a picture and what to do about it on one page (see docs/visual-context.md)
+talkies collection      # write-ups you choose on one page: preview, create, refresh (see docs/collections.md)
+talkies crm ID          # a meeting's CRM links (--deal, --contact, --company; see docs/crm.md)
 talkies speakers        # the latest meeting's speakers (--name them-2=Priya, --again, --people)
 talkies calendar        # whether the calendar can be read (--next: the next meeting's brief; --allow)
 talkies command         # Command Mode: run, say what to do, run again
 talkies mode NAME       # dictate next in a mode, such as Exact; no name lists them (--clear, --default)
 talkies transform NAME  # rewrite the selected text with a transform; no name lists them
+talkies reply "say yes"  # draft a reply to the text in --reference FILE (see docs/context-replies.md)
+talkies format --latest # a dictation's final text, for a formatter of your own (see docs/formatters.md)
+talkies read            # read the selected text aloud, or the last dictation; again stops it
 talkies transcribe      # audio or video files to text, SRT, VTT or JSON
+talkies inbox           # bring in recordings from a folder your phone syncs (see docs/recording-inbox.md)
+talkies shared-words    # share words through a file: publish, follow, apply (see docs/shared-words.md)
 talkies import          # another dictation app's words and transcripts (--apply, --undo)
 talkies export-dictionary   # your dictionary and snippets as CSV or JSON
 talkies import-wispr    # Wispr Flow's dictionary, and --history
@@ -2768,14 +2853,19 @@ talkies next-agent      # go to the coding agent that has waited longest, or the
 talkies agent-waiting   # for a coding agent's hook: notify that it needs you (see docs/agent-loop.md)
 talkies dashboard       # open the window (--no-open prints the URL)
 talkies download-model  # download a speech model: auto, voices, or a model name
-talkies export-benchmark / benchmark   # see Compare models and benchmark your voice
+talkies export-benchmark   # list the dictations you corrected, with their sound
+talkies benchmark       # compare speech models on them (see Compare models and benchmark your voice)
+talkies shadow export   # the shadow cleanup's versions of your dictations, as a file
 talkies setup           # Linux: speech models, service and shortcuts for this user (the .deb runs it)
 talkies install         # macOS: Talkies.app and its login item; Linux: the service and GNOME shortcut
 talkies build-app       # macOS: build Talkies.app only
+talkies app             # macOS: the menu bar app (opening Talkies does this)
+talkies tray            # Linux: the icon in the top bar (its service does this)
 talkies status          # whether Talkies is running, and recording
 talkies history         # --search TEXT, --folder NAME|none, --mode dictation|note|meeting
-talkies doctor
-talkies restart
+talkies doctor          # what Talkies needs and what went wrong lately; --report FILE writes it to a
+                        # file for support, without a word you said or a name: read it, then send it
+talkies restart         # start Talkies again (Linux: --force, even while it is busy)
 talkies update          # ask GitHub for a newer Talkies, and get it (--check, --yes, --previews)
 talkies uninstall       # take Talkies out of this account; recordings stay (--dry-run, --delete-data)
 ```

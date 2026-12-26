@@ -52,6 +52,7 @@ const S = {
   // Settings' destination form: open for a new one, or editing one (its id), with what is typed.
   dest: { open: false, editing: "", kind: "webhook", name: "", url: "", token: "", parent_kind: "page", parent_id: "", title_property: "Name", error: "", fields: {} },
   // The Send to panel of the item shown: where, which parts, what would go, and how it went.
+  crm: null, // the CRM IDs being typed (send.js)
   send: null, // { id, destination, parts: [], preview, loading, busy, error }
   titleEdit: null, // { id, text }: a meeting or note being renamed
   further: null, // the short note whose write-up and chat were asked for (notes.js)
@@ -138,6 +139,12 @@ const S = {
   modeDraft: {},
   modeSwitches: false,
   modeState: "",
+  // Its lists of a client's words: the one chosen to change ("" for a new one), whether they show,
+  // and by list what is typed and not saved: { name, text, was: its words when it was opened }.
+  wordSet: "",
+  wordsOpen: false,
+  wordDrafts: new Map(),
+  wordState: "",
   // What left this computer (ledger.js): the counts Home and Settings show, and the page's list.
   left: null,
   trips: { who: "", items: [], more: false, loaded: false },
@@ -148,6 +155,8 @@ const S = {
   again: null, // { id, offered, modes, mode }: Transcribe again for the item shown (again.js)
   spoken: null, // { id, mode, why }: its rewrite didn't come, and the words as spoken are offered
   calAddress: "", // Settings' calendar address as typed, before saving
+  soundApps: null, // the apps a meeting's sound can be taken from: [{ id, name, calls }]
+  soundOther: false, // one of another place is chosen by its ID
   optDraft: {}, // Settings' text fields (the notes model's address, ...) as typed, before saving
 };
 S.hist = S.lists.history;
@@ -309,7 +318,7 @@ async function load(page, { fresh = false } = {}) {
     } else if (page === "settings") {
       // Listed afresh each time Settings opens: a microphone plugged in since shows up, and a
       // setting changed elsewhere (the menu bar, another window, the CLI) shows as it is now.
-      await Promise.all([loadSettings(), loadSpeech(), loadTemplates(), loadFolders(), loadDestinations(), loadLeft(), S.settings?.calendar?.names ? loadCalendar() : null, loadUpdate()]);
+      await Promise.all([loadSettings(), loadSpeech(), loadTemplates(), loadFolders(), loadDestinations(), loadConnections(), loadLeft(), loadSoundApps(), S.settings?.calendar?.names ? loadCalendar() : null, loadUpdate()]);
     }
   } catch (error) {
     if (page === "meeting" && S.meeting && !S.meeting.item) S.meeting.error = error.message;

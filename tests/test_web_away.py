@@ -169,3 +169,37 @@ def test_a_missing_permission_opens_its_list_and_says_what_a_switch_already_on_m
     assert f"Talkies needs {names} to hear the talk key and paste." in result["says"]
     assert "If the switch is on already, turn it off and on again." in result["says"]
     assert f"?{pane}" in result["says"]
+
+
+def test_files_that_couldnt_be_read_are_told_one_at_a_time_until_ok(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        WINDOW
+        + """
+const history = { short: "Your history was damaged", text: "The old file is kept: <b>x</b>." };
+const settings = { short: "config.toml can’t be read at line 12", text: "Correct line 12." };
+service.troubles = [history, settings];
+const seen = [];
+H.routes["/api/troubles/seen"] = ({ body }) => {
+  seen.push(body.short);
+  service.troubles = service.troubles.slice(1);
+  return { ok: true, troubles: service.troubles };
+};
+const first = await look();
+const press = async (short) => {
+  const button = { dataset: { action: "trouble-seen", short } };
+  onClick({ target: { closest: (sel) => (sel === "[data-action]" ? button : null) } });
+  await H.advance(0);
+  await H.settle();
+};
+await press(history.short);
+const second = await look();
+await press(settings.short);
+return { first, second, last: await look(), seen };
+""",
+    )
+    assert "The old file is kept: &lt;b&gt;x&lt;/b&gt;." in result["first"]["says"]
+    assert "line 12" not in result["first"]["says"] and result["first"]["tone"] == "error"
+    assert "Correct line 12." in result["second"]["says"]
+    assert result["last"]["says"] == ""
+    assert result["seen"] == ["Your history was damaged", "config.toml can’t be read at line 12"]

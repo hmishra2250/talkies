@@ -626,6 +626,12 @@ def _kept_name(service: Any) -> str:
     return _name(getattr(service.config.behavior, "your_name", ""))
 
 
+def name_for(service: Any, row: dict[str, Any]) -> str:
+    """What "you" reads as until the user says otherwise."""
+
+    return _kept_name(service) or _offered(json.loads(str(row.get("metadata_json") or "{}")))
+
+
 def _offered(metadata: dict[str, Any]) -> str:
     calendar = metadata.get("calendar")
     known = str(calendar.get("you") or "") if isinstance(calendar, dict) else ""
@@ -716,7 +722,7 @@ def show(service: Any, request: dict[str, Any]) -> dict[str, Any]:
     row = _row(service, request)
     metadata = json.loads(str(row.get("metadata_json") or "{}"))
     kept = _kept_name(service)
-    me = _name(request["name"]) if "name" in request else kept or _offered(metadata)
+    me = _name(request["name"]) if "name" in request else name_for(service, row)
     made = _made(service, request, row, me)
     out = [str(one) for one in request.get("out") or []]
     given = made.without(out)

@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any, BinaryIO
 
 from .config import data_dir, locked_file
-from .platform import IS_MACOS
+from .platform import IS_MACOS, settings_page
 
 LOG = logging.getLogger(__name__)
 
@@ -276,9 +276,51 @@ def _read_diagnostics(stream: BinaryIO, said: _Began | None = None) -> None:
                 LOG.warning("System audio capture reported an error")
 
 
-def start(path: Path) -> subprocess.Popen[bytes]:
+def app_bundle(value: object) -> str:
+    """An exact Core Audio bundle ID, empty for the full system output."""
+
+    if not isinstance(value, str) or len(value) > 200:
+        raise ValueError("Use an app bundle ID, such as us.zoom.xos")
+    value = value.strip()
+    if value and re.fullmatch(r"[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+", value) is None:
+        raise ValueError("Use an app bundle ID, such as us.zoom.xos")
+    return value
+
+
+def start(path: Path, *, app: str = "") -> subprocess.Popen[bytes]:
+    app = app_bundle(app)
+    if app:
+        try:
+            # --preflight is understood by older helpers and never captures audio.
+            # Unknown flags alone would make those helpers start a global tap.
+            capability = subprocess.run(
+                [str(path), "--preflight", "--app-scope-version"],
+                capture_output=True,
+                timeout=5,
+                check=False,
+            )
+            if capability.returncode != 0 or capability.stdout.strip() != b"app-scope-v1":
+                raise RuntimeError(
+                    "Update the system audio helper to record one app; nothing was captured"
+                )
+            ready = subprocess.run(
+                [str(path), "--check-app", app], capture_output=True, timeout=5, check=False
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise RuntimeError(
+                "Could not check the chosen audio app; nothing was captured"
+            ) from exc
+        if ready.returncode != 0 or ready.stdout.strip() != b"ready":
+            # What to do comes first: the menu shows 80 characters.
+            raise RuntimeError(
+                f"Open {app}, or change “Record audio from one app” in {settings_page()}, Meetings."
+                " Only that app’s sound is to be recorded, and it isn’t open"
+            )
     process = subprocess.Popen(
-        [str(path)], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+        [str(path), *(["--app", app] if app else [])],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
     )
     if process.stderr is not None:
         said = _BEGAN[process] = _Began()

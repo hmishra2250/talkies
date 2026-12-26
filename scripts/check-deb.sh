@@ -5,6 +5,9 @@
 #
 #   docker run --rm -v "$PWD/dist:/debs:ro" -v "$PWD/scripts/check-deb.sh:/check-deb.sh:ro" \
 #     ubuntu:24.04 bash /check-deb.sh /debs/talkies_<build>_amd64.deb [/debs/OLDER.deb]
+#
+# With tests/data/speech at /speech and scripts/hears.py at /hears.py it also fetches the speech
+# model (about 670 MB) and has the package write down two known sentences.
 set -euo pipefail
 
 NEW="${1:?check-deb.sh needs a package}"
@@ -77,6 +80,14 @@ for name, version in (("Gtk", "4.0"), ("Adw", "1"), ("WebKit", "6.0")):
     gi.require_version(name, version)
 from gi.repository import Adw, Gtk, WebKit  # noqa: E402, F401
 PYTHON
+
+if [[ -d /speech ]]; then
+  step "It hears, with a model it fetches"
+  # In a home of its own: what a download leaves behind isn't one of the files compared below.
+  mkdir -m 700 /tmp/hears && chown tester /tmp/hears
+  as_user env HOME=/tmp/hears python3 -I /hears.py /speech parakeet-tdt-0.6b-v3 talkies ||
+    die "it doesn't write down what is said"
+fi
 
 step "Its service, menu entry and icon"
 apt-get install -y -qq desktop-file-utils systemd >/dev/null 2>&1

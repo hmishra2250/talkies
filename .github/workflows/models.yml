@@ -12,6 +12,7 @@ on:
       - src/talkies/parakeet.py
       - scripts/check-linux-speech.py
       - scripts/check-models.py
+      - scripts/hears.py
       - .github/workflows/models.yml
       - uv.lock
 

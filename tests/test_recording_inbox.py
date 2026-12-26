@@ -1,0 +1,281 @@
+import hashlib
+import json
+import os
+import time
+import types
+from datetime import datetime
+from pathlib import Path
+
+import pytest
+from test_files import Engine, wait, write_wav
+from test_service import service
+
+from talkies import cli, recording_inbox
+from talkies.store import is_private
+
+
+@pytest.fixture
+def inbox(tmp_path, monkeypatch):
+    t = service(tmp_path, monkeypatch)
+    t.transcriber = Engine()
+    monkeypatch.setattr(t, "model_ready", lambda: True)
+    monkeypatch.setattr(recording_inbox.time, "time", lambda: 10**11)
+
+    def decode(source, target, **kwargs):
+        assert source.read_bytes().startswith(b"sound")
+        write_wav(target, 2)
+        return 2
+
+    monkeypatch.setattr("talkies.files.decode.to_wav", decode)
+    folder = tmp_path / "phone"
+    folder.mkdir()
+    yield t, folder
+    t.files.close()
+
+
+def scan(t, folder, apply=False):
+    value = t.handle(
+        {"command": "recording_inbox", "action": "scan", "folder": str(folder), "apply": apply}
+    )
+    assert value["ok"]
+    return wait(
+        lambda: (r if not r["running"] else None) if (r := t.recording_inbox.command({})) else None
+    )
+
+
+def test_preview_then_import_private_preserves_sources_and_deduplicates(inbox):
+    t, folder = inbox
+    path = folder / "Phone memo.M4A"
+    path.write_bytes(b"sound from a phone")
+    duplicate = folder / "renamed.wav"
+    duplicate.write_bytes(path.read_bytes())
+    preview = scan(t, folder)
+    assert {r["state"] for r in preview["items"]} == {"ready"}
+    assert not t.store.recent()
+    result = scan(t, folder, True)
+    assert sorted(r["state"] for r in result["items"]) == ["already imported", "done"]
+    row = t.store.recent()[0]
+    assert is_private(row)
+    assert (
+        json.loads(row["metadata_json"])["inbox_sha256"]
+        == hashlib.sha256(path.read_bytes()).hexdigest()
+    )
+    assert path.read_bytes() == duplicate.read_bytes() == b"sound from a phone"
+    assert {r["state"] for r in scan(t, folder, True)["items"]} == {"already imported"}
+
+
+def test_recent_incomplete_empty_and_symlink_files_wait_or_stay_out(inbox, monkeypatch):
+    t, folder = inbox
+    (folder / "part.m4a.download").write_bytes(b"sound")
+    (folder / ".hidden.m4a").write_bytes(b"sound")
+    (folder / "empty.mp3").write_bytes(b"")
+    path = folder / "recent.mp3"
+    path.write_bytes(b"sound")
+    (folder / "linked.mp3").symlink_to(path)
+    (folder / "subfolder").mkdir()
+    monkeypatch.setattr(recording_inbox.time, "time", lambda: path.stat().st_mtime + 1)
+    rows = scan(t, folder, True)["items"]
+    assert not any(r["name"] in {"part.m4a.download", "linked.mp3", ".hidden.m4a"} for r in rows)
+    assert next(r for r in rows if r["name"] == "recent.mp3")["state"] == "waiting"
+    assert next(r for r in rows if r["name"] == "empty.mp3")["state"] == "skipped"
+
+
+def test_failed_decode_can_retry_and_success_receipt_survives_row_deletion(inbox, monkeypatch):
+    t, folder = inbox
+    path = folder / "broken.wav"
+    path.write_bytes(b"bad audio")
+    failed = scan(t, folder, True)
+    assert failed["items"][0]["state"] == "failed"
+    path.write_bytes(b"sound repaired")
+    assert scan(t, folder, True)["items"][0]["state"] == "done"
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    with t.store._connect() as connection:
+        connection.execute("DELETE FROM transcripts")
+    assert recording_inbox.known(t.store, digest)
+    assert scan(t, folder, True)["items"][0]["state"] == "already imported"
+
+
+def test_crash_receipt_is_recovered_from_saved_metadata(inbox):
+    t, folder = inbox
+    digest = hashlib.sha256(b"old source").hexdigest()
+    t.store.save(
+        mode="meeting",
+        text="Heard locally",
+        audio_path=None,
+        note_path=None,
+        metadata={"inbox_sha256": digest, "private": True},
+    )
+    assert recording_inbox.known(t.store, digest)
+    with t.store._connect() as connection:
+        assert connection.execute(
+            "SELECT 1 FROM recording_inbox WHERE sha256=?", (digest,)
+        ).fetchone()
+
+
+def test_changed_source_never_reaches_file_job(inbox, monkeypatch):
+    t, folder = inbox
+    path = folder / "changing.wav"
+    path.write_bytes(b"sound first")
+    original = t.files.receive
+
+    def change(key, source, length):
+        path.write_bytes(b"sound other")
+        return original(key, source, length)
+
+    monkeypatch.setattr(t.files, "receive", change)
+    result = scan(t, folder, True)
+    assert result["items"][0]["state"] == "failed"
+    assert not t.store.recent()
+
+
+def test_receipt_failure_does_not_lose_the_saved_recording(inbox, monkeypatch):
+    import sqlite3
+
+    t, folder = inbox
+    (folder / "memo.wav").write_bytes(b"sound from phone")
+    original = recording_inbox.remember
+
+    def unavailable(*_args):
+        raise sqlite3.OperationalError("locked")
+
+    monkeypatch.setattr(recording_inbox, "remember", unavailable)
+    result = scan(t, folder, True)
+    assert result["items"][0]["state"] == "done"
+    assert len(t.store.recent()) == 1
+    monkeypatch.setattr(recording_inbox, "remember", original)
+    assert scan(t, folder, True)["items"][0]["state"] == "already imported"
+
+
+def test_cli_and_invalid_options(inbox):
+    t, folder = inbox
+    args = cli.build_parser().parse_args(["inbox", "scan", str(folder), "--watch"])
+    assert recording_inbox.run(args, lambda _: pytest.fail("must not ask")) == 2
+    for settle in [0, float("nan"), -1]:
+        assert not t.handle(
+            {
+                "command": "recording_inbox",
+                "action": "scan",
+                "folder": str(folder),
+                "settle": settle,
+            }
+        )["ok"]
+    link = folder.parent / "folderlink"
+    link.symlink_to(folder)
+    memo = folder / "memo.wav"
+    memo.write_bytes(b"sound")
+    for place, said in [
+        (link, "is a link. Choose the folder itself"),
+        (folder.parent / "nowhere", "There is no folder at"),
+        (memo, "is a file. Choose the folder it is in"),
+    ]:
+        answer = t.handle({"command": "recording_inbox", "action": "scan", "folder": str(place)})
+        assert not answer["ok"] and said in answer["error"]
+
+
+def test_an_import_keeps_the_date_of_its_recording(inbox):
+    t, folder = inbox
+    recorded = datetime(2026, 3, 5, 16, 40).astimezone()
+    for name, when in [("old.wav", recorded.timestamp()), ("dateless.wav", 0)]:
+        path = folder / name
+        path.write_bytes(b"sound of " + name.encode())
+        os.utime(path, (when, when))
+    items = {row["name"]: row for row in scan(t, folder, True)["items"]}
+    old = t.store.get(items["old.wav"]["transcript_id"])
+    assert datetime.fromisoformat(old["created_at"]) == recorded
+    assert "2026-03-05" in str(old["note_path"])
+    assert "- Recorded: 2026-03-05T16:40:00" in Path(old["note_path"]).read_text()
+    dateless = t.store.get(items["dateless.wav"]["transcript_id"])
+    assert datetime.fromisoformat(dateless["created_at"]).year >= 2026
+    assert "- Added: " in Path(dateless["note_path"]).read_text()
+
+
+def watch(t, folder, *, passes, between=lambda n: None, ask_again=None):
+    """The command watching ``folder``, stopped after ``passes``: its exit code."""
+
+    args = cli.build_parser().parse_args(["inbox", "scan", str(folder), "--apply", "--watch"])
+    seen = 0
+
+    def sleep(seconds):
+        nonlocal seen
+        if seconds < 5:
+            return time.sleep(0.01)
+        seen += 1
+        if seen == passes:
+            raise KeyboardInterrupt
+        between(seen)
+
+    with pytest.MonkeyPatch.context() as patch:
+        clock = types.SimpleNamespace(sleep=sleep, time=recording_inbox.time.time)
+        patch.setattr(recording_inbox, "time", clock)
+        return recording_inbox.run(args, t.handle, ask_again or t.handle)
+
+
+def test_a_watch_does_not_try_a_failed_recording_again_until_it_changes(inbox, monkeypatch, capsys):
+    t, folder = inbox
+    silent, good = folder / "silent.wav", folder / "good.wav"
+    silent.write_bytes(b"bad audio")
+    good.write_bytes(b"sound from a phone")
+    added, read = [], []
+    add, digest = t.files.add, hashlib.file_digest
+    monkeypatch.setattr(t.files, "add", lambda *a, **k: added.append(a[0]) or add(*a, **k))
+    monkeypatch.setattr(hashlib, "file_digest", lambda *a: read.append(1) or digest(*a))
+    assert watch(t, folder, passes=4) == 1
+    assert sorted(added) == ["good.wav", "silent.wav"] and len(read) == 2
+    out, err = capsys.readouterr()
+    assert out.count("silent.wav") == 1 and out.count("good.wav") == 1  # only what changed
+    assert "Couldn’t be imported: silent.wav" in err
+
+    def repaired(turn):
+        if turn == 1:
+            silent.write_bytes(b"sound repaired")
+
+    added.clear()
+    assert watch(t, folder, passes=3, between=repaired) == 0  # asked again, then changed
+    assert added == ["silent.wav", "silent.wav"]
+
+
+def test_a_recording_cancelled_in_the_window_is_not_brought_back_by_the_watch(inbox, monkeypatch):
+    t, folder = inbox
+    (folder / "memo.wav").write_bytes(b"sound from a phone")
+    asked = []
+
+    def cancelled(*_args):
+        asked.append(1)
+        raise recording_inbox.files.FileError("Cancelled")
+
+    monkeypatch.setattr(t.files, "receive", cancelled)
+    watch(t, folder, passes=3)
+    assert len(asked) == 1
+
+
+def test_one_scan_says_that_an_import_failed(inbox, capsys):
+    t, folder = inbox
+    (folder / "broken.wav").write_bytes(b"bad audio")
+    args = cli.build_parser().parse_args(["inbox", "scan", str(folder), "--apply"])
+    assert recording_inbox.run(args, t.handle) == 1
+    out, err = capsys.readouterr()
+    assert json.loads(out)["items"][0]["state"] == "failed"
+    assert err == "talkies: Couldn’t be imported: broken.wav\n"
+    (folder / "broken.wav").write_bytes(b"sound repaired")
+    assert recording_inbox.run(args, t.handle) == 0
+
+
+def test_a_watch_never_starts_talkies_again(inbox, monkeypatch, capsys):
+    t, folder = inbox
+    started = []
+    monkeypatch.setattr(cli.outbound, "guard", lambda: None)
+    monkeypatch.setattr(cli, "send_request", lambda request: started.append(1) or t.handle(request))
+    gone = {"ok": False, "not_running": True, "error": "Talkies isn't running."}
+    quit_after = iter([False])
+
+    def running(request):
+        if request["action"] == "status":
+            return t.handle(request)
+        return gone if next(quit_after, True) else t.handle(request)
+
+    monkeypatch.setattr(cli, "ask_running", running)
+    clock = types.SimpleNamespace(sleep=lambda s: time.sleep(0.01), time=recording_inbox.time.time)
+    monkeypatch.setattr(recording_inbox, "time", clock)
+    assert cli.main(["inbox", "scan", str(folder), "--apply", "--watch"]) == 1
+    assert len(started) == 1
+    assert capsys.readouterr().err == "Talkies isn't running.\n"

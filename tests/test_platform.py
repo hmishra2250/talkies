@@ -81,4 +81,5 @@ def test_only_settings_page_names_the_settings_page() -> None:
         ("daemon.py", "Assistants can only read Talkies: turn o"),  # to an assistant
         ("daemon.py", "The calendar is off: turn on Settings › "),  # in the terminal
         ("outbound.py", "The user has turned on “Never send anyth"),  # to an assistant
+        ("shell_command.py", "# Put here by Talkies (Settings, Connect"),  # what tells its script
     ]

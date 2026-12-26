@@ -20,7 +20,7 @@ from talkies.dashboard import start_dashboard
 from talkies.project_folder import FrontProject
 from talkies.project_terms import Name, Project
 from talkies.service_modes import ServiceModes
-from talkies.writeup import command_prompt
+from talkies.writeup import LocalModel, command_prompt
 
 SAID = "Um, so we ship on Tuesday, no, Wednesday."
 CLEAN = "So we ship on Wednesday."
@@ -207,6 +207,55 @@ def test_an_instruction_too_long_is_not_used_and_says_so(talkies, monkeypatch, c
     _set(talkies, "Long", instruction="Keep\nevery name.")
     assert _dictate(talkies, "Slack", dictation_mode="Long")["text"] == "We ship on Wednesday."
     assert asked[-1].startswith("Instruction: Keep\nevery name.\n\n<dictation>\n")
+
+
+def _said_of(instance, name: str) -> str:
+    [shown] = [m for m in instance.handle({"command": "modes"})["modes"] if m["name"] == name]
+    return shown["trouble"]
+
+
+def test_a_writing_model_that_is_not_here_is_said_on_the_card(talkies, monkeypatch) -> None:
+    asked = []
+
+    def servers(url, model="", *, listed=False, timeout=None):
+        asked.append(model)
+        if model and model not in ("qwen3:8b", "llama3.2"):
+            return None
+        return LocalModel("Ollama", "http://127.0.0.1:11434/v1", model or "qwen3:8b")
+
+    monkeypatch.setattr("talkies.daemon.find_model", servers)
+    _set(talkies, "Tidy", instruction="Fix the grammar")
+    assert _said_of(talkies, "Tidy") == "" and asked == []  # names none: nobody is asked
+    _set(talkies, "Tidy", local_model="llama3.2")
+    assert _said_of(talkies, "Tidy") == ""
+    _set(talkies, "Tidy", local_model="lama3.2")
+    assert _said_of(talkies, "Tidy") == (
+        "No model on this computer is called lama3.2, so nothing is rewritten in this mode."
+    )
+    _set(talkies, "Tidy", local_model="gpt-oss:120b-cloud")
+    assert "Ollama cloud model" in _said_of(talkies, "Tidy")
+    # Nobody answers, so nobody can say: the card has its own words for that.
+    monkeypatch.setattr("talkies.daemon.find_model", lambda *_a, **_k: None)
+    _set(talkies, "Tidy", local_model="lama3.2")
+    assert _said_of(talkies, "Tidy") == ""
+    # Edited by Claude Code or Codex, the name isn't used.
+    monkeypatch.setattr("talkies.daemon.find_model", servers)
+    monkeypatch.setattr(talkies, "_cloud_choice", lambda: (True, None))
+    assert _said_of(talkies, "Tidy") == ""
+
+
+def test_the_meeting_model_where_there_is_none_is_said_on_the_card(talkies, monkeypatch) -> None:
+    _set(talkies, "Long ones", speech_source="meeting")
+    talkies.config.transcription.meeting_model = ""
+    assert _said_of(talkies, "Long ones") == (
+        "Meetings have no speech model of their own, so this mode uses dictation’s."
+    )
+    talkies.config.transcription.meeting_model = "small"
+    monkeypatch.setattr(speech_model, "on_disk", lambda _name: False)
+    said = _said_of(talkies, "Long ones")
+    assert said.endswith("isn’t downloaded, so this mode uses dictation’s speech model.")
+    monkeypatch.setattr(speech_model, "on_disk", lambda _name: True)
+    assert _said_of(talkies, "Long ones") == ""
 
 
 def test_a_modes_rewrite_that_is_no_edit_is_held_back(talkies, monkeypatch) -> None:
@@ -900,3 +949,38 @@ return kept.map((mode) => modeNote(row(mode)));
     assert result[0] == ""
     assert result[1] == '<p class="why">Dictated in A &lt;b&gt;: it is set for this app.</p>'
     assert result[2] == '<p class="why">Dictated in A.</p>'
+
+
+def test_mode_can_use_the_meeting_engine_for_dictation_and_retry(talkies, monkeypatch):
+    alternate = FakeTranscriber()
+    alternate.transcribe = lambda _path: ("Using the second engine.", {"model": "alternate"})
+    monkeypatch.setattr(talkies, "_meeting_engine", lambda: (alternate, None))
+    assert _set(talkies, "Two", speech_source="meeting", language="en")["ok"]
+    done = _dictate(talkies, dictation_mode="Two")
+    assert done["text"] == "Using the second engine."
+    assert _retry(talkies, done) == "Using the second engine."
+    assert _dictate(talkies)["text"] == CLEAN
+    assert not _set(talkies, "Two", speech_source="other")["ok"]
+    assert _set(talkies, "Two", speech_source="")["ok"]
+    assert _dictate(talkies, dictation_mode="Two")["text"] == CLEAN
+
+
+def test_local_model_name_stays_with_one_mode(talkies, monkeypatch):
+    from talkies.writeup import LocalModel
+
+    seen = []
+
+    def find(url, model, **_):
+        seen.append((url, model))
+        return LocalModel("Ollama", url, model)
+
+    _model(monkeypatch, "Hello.")
+    monkeypatch.setattr("talkies.daemon.find_model", find)
+    talkies.config.behavior.notes_model = "default"
+    talkies.config.behavior.notes_model_url = "http://localhost:11434/v1"
+    assert _set(talkies, "Client", local_model="draft:7b", instruction="Write a reply")["ok"]
+    assert _set(talkies, "Office", instruction="Write a reply")["ok"]
+    assert load_config().modes["Client"]["local_model"] == "draft:7b"
+    assert _dictate(talkies, dictation_mode="Client")["ok"]
+    assert _dictate(talkies, dictation_mode="Office")["ok"]
+    assert seen == [(talkies.config.behavior.notes_model_url, m) for m in ["draft:7b", "default"]]

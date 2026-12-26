@@ -292,6 +292,31 @@ def test_list_meetings(store: TranscriptStore) -> None:
     assert [item["id"] for item in limited["structuredContent"]["items"]] == [failed]
 
 
+def test_list_meetings_goes_by_when_they_were_not_by_number(store: TranscriptStore) -> None:
+    """One brought in from another app keeps its date and gets a new number."""
+
+    now = datetime.now().astimezone()
+    note = save(store, "note", "Said yesterday.", created_at=now - timedelta(days=1))
+    save(store, "meeting", "Held in spring.", created_at=now - timedelta(days=200))
+    older = save(store, "meeting", "Held last week.", created_at=now - timedelta(days=7))
+    listed = call("list_meetings", {"limit": 2}, store=store)["structuredContent"]["items"]
+    assert [item["id"] for item in listed] == [note, older]
+
+
+def test_a_dictation_is_not_called_a_call(store: TranscriptStore) -> None:
+    dictated = save(store, "dictation", "ship it", app_name="Ghostty")
+    result = call("get_transcript", {"id": dictated}, store=store)
+    assert inner(result["content"][0]["text"]) == "ship it"
+    assert "App: Ghostty" in result["content"][0]["text"]
+
+
+def test_a_number_too_large_for_history_is_no_transcript(store: TranscriptStore) -> None:
+    save(store, "meeting", "Hello.")
+    for tool in ("get_transcript", "get_decisions", "get_action_items"):
+        result = call(tool, {"id": int("9" * 23)}, store=store)
+        assert result["isError"] and "No transcript with id" in result["content"][0]["text"]
+
+
 def test_list_meetings_without_history(tmp_path: Path) -> None:
     result = call("list_meetings")
     assert result["isError"] is False

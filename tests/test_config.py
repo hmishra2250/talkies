@@ -2,8 +2,10 @@ import sys
 import threading
 from pathlib import Path
 
+from test_service import service
+
 from talkies import config as settings
-from talkies.config import load_config, save_hold_key, save_replacements
+from talkies.config import config_dir, load_config, save_hold_key, save_replacements
 
 
 def test_partial_config_keeps_defaults(tmp_path: Path) -> None:
@@ -333,3 +335,93 @@ def test_two_settings_saved_at_once_are_both_kept(tmp_path: Path, monkeypatch) -
     second.join(60)
     saved = load_config(path)
     assert saved.behavior.never_send is True and saved.replacements == {"talkys": "Talkies"}
+
+
+BY_HAND = """
+[replacements]
+"by hand" = "ByHand"
+"was one" = "Changed by hand"
+
+[snippets]
+"my sign off" = "By hand"
+
+[styles]
+"Notes" = "casual"
+
+[transforms]
+"Notes" = "By hand"
+
+[named_transforms]
+"By hand" = "Make it short"
+
+[transform_keys]
+"By hand" = "Control+Alt+B"
+
+[project_words_off]
+"by hand" = "ByHand"
+
+[dictionaries]
+"Atlas" = { "by hand" = "ByHand" }
+"Hand made" = { "one" = "One" }
+
+[modes]
+"By hand" = { level = "exact" }
+"Atlas work" = { level = "light", cues = "By hand" }
+"""
+
+
+def test_lines_written_by_hand_while_talkies_runs_outlast_a_save_from_the_window(
+    tmp_path: Path, monkeypatch
+) -> None:
+    talkies = service(tmp_path, monkeypatch)
+    talkies.config.replacements = {"was one": "One", "gone": "Gone"}
+    talkies.config.dictionaries = {"Atlas": {}}
+    talkies.config.modes = {"Atlas work": {"level": "light"}}
+    path = config_dir() / "config.toml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(BY_HAND.replace('"by hand" =', '"gone" = "Gone"\n"by hand" =', 1))
+
+    talkies.add_replacements({"window": "Window"}, remove=["gone"])
+    talkies.update_snippet("my address", "1 Example Street")
+    talkies.set_app_style("Mail", "formal")
+    talkies.update_transform("Mail", "Be brief")
+    talkies.update_named_transform("Shorter", "Make it shorter")
+    talkies.project_words.leave("window", "Window")
+    talkies.modes.dictionary("Borealis", {"bore alice": "Borealis"}, adding=True)
+    talkies.modes.update("Atlas work", {"dictionaries": ["Atlas"]})
+
+    saved = load_config(path)
+    assert saved.replacements == {
+        "by hand": "ByHand",
+        "was one": "Changed by hand",
+        "window": "Window",
+    }
+    assert set(saved.snippets) == {"my sign off", "my address"}
+    assert saved.styles["Notes"] == "casual" and saved.styles["Mail"] == "formal"
+    assert set(saved.transforms) == {"Notes", "Mail"}
+    assert {"By hand", "Shorter"} <= set(saved.named_transforms)
+    assert saved.transform_keys["By hand"] == "Control+Alt+B"
+    assert set(saved.project_words_off) == {"by hand", "window"}
+    assert saved.dictionaries == {
+        "Atlas": {"by hand": "ByHand"},
+        "Hand made": {"one": "One"},
+        "Borealis": {"bore alice": "Borealis"},
+    }
+    assert saved.modes["By hand"] == {"level": "exact"}
+    assert saved.modes["Atlas work"]["dictionaries"] == ["Atlas"]
+    assert saved.modes["Atlas work"]["cues"] == "By hand"
+
+
+def test_what_the_window_changes_too_is_as_the_window_has_it(tmp_path: Path) -> None:
+    path = tmp_path / "config.toml"
+    path.write_text('[replacements]\n"Both" = "By hand"\n"new" = "By hand"\n')
+    was = {"both": "Before", "Both": "Before"}
+    save_replacements({"Both": "Window", "New": "Window"}, path, was=was)
+    assert load_config(path).replacements == {"Both": "Window", "New": "Window"}
+    # One with a slip in it is kept beside the new one, which has what could be read of it.
+    slip = '[replacements]\nBoth = Window\n"typed" = "By hand"\n'
+    path.write_text(slip)
+    save_replacements({"one": "One"}, path, was={})
+    assert load_config(path).replacements == {"one": "One", "typed": "By hand"}
+    (kept,) = tmp_path.glob("config.damaged-*.toml")
+    assert kept.read_text() == slip

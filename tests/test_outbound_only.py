@@ -146,7 +146,7 @@ MAY_START = {
     ("terminals.py", "osascript"): "picks the tab of the agent that waits, in Terminal or iTerm2 "
     "on this Mac: the scripts are fixed, and are given only the name of a terminal device",
     ("mcp_install.py", "claude"): "`claude mcp add` and `remove`, which the user typed a command "
-    "for: they change Claude Code's own settings and carry no words",
+    "or pressed a button for: they change Claude Code's own settings and carry no words",
     ("project_names.py", "git"): "lists a repository's files and branches with no protocol "
     "allowed (protocol.allow=never) and no hook run, so it can't fetch",
     ("updater.py", "open"): "the new Talkies.app",

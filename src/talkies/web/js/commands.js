@@ -162,7 +162,7 @@ const COMMANDS = [
   { id: "dictate", group: RECORDING, name: "Start dictating, hands-free", also: ["dictation", "record", "talk", "speak", "listen", "without holding a key", "keep listening", "long dictation"], icon: "mic", anywhere: () => handsFreeCaps(), when: () => canRecord() && S.service?.model_ready !== false, here: () => S.page === "home", run: dictate },
   { id: "note", group: RECORDING, name: "Record a voice note", also: ["new note", "memo", "start a note"], icon: "note", anywhere: () => noteCaps(), when: canRecord, here: () => ["home", "notes"].includes(S.page), keys: ["mod+n"], run: startNote },
   { id: "meeting", group: RECORDING, name: "Record a meeting", also: ["start a call", "new meeting"], icon: "people", when: canRecord, here: () => ["home", "meetings"].includes(S.page), keys: ["mod+shift+m"], run: startMeeting },
-  { id: "file", group: RECORDING, name: "Transcribe a file", also: ["audio", "video", "import", "upload", "open"], icon: "file", when: () => !S.offline, here: () => S.page === "home", keys: ["mod+o"], run: () => nodes.filePick.click() },
+  { id: "file", group: RECORDING, name: "Transcribe a file", also: ["audio", "video", "import", "upload", "open", "video to text"], icon: "file", when: () => !S.offline, here: () => S.page === "home", keys: ["mod+o"], run: () => nodes.filePick.click() },
   { id: "copy-last", group: RECORDING, name: "Copy the last dictation", also: ["clipboard", "paste"], icon: "copy", anywhere: () => (mac() ? caps(["⌃", "⌘", "C"], true) : ""), when: () => !S.offline && Boolean(S.count), run: () => tell("/api/last/copy", {}, `Copied. Paste anywhere with ${mac() ? "⌘V" : "Ctrl+V"}.`) },
   { id: "panel", group: RECORDING, name: "Find what you said, from any app", also: ["panel", "search", "history", "overlay", "spotlight"], icon: "search", anywhere: panelCaps, when: () => mac() && !S.offline && S.service?.panel_key != null, rare: true, run: () => tell("/api/panel", {}) },
   { id: "correct", group: RECORDING, name: "Correct the last dictation by voice", also: ["change one word", "wrong word", "fix a word", "say it again", "misheard", "typo"], icon: "pen", anywhere: correctCaps, when: () => Boolean(correctCaps()), run: () => go("shortcuts") },
@@ -185,6 +185,8 @@ const COMMANDS = [
   { id: "write-up", group: THIS, name: "Write up the notes", also: ["summarise", "summarize", "summary", "minutes"], icon: "note", when: () => canWriteUp(openThing()), here: () => true, detail: () => S.notesModel?.model || `On ${where()}`, run: () => (S.notesModel ? press("write-up", { id: String(openThing().id), with: "local" }) : press("notes-here", { id: String(openThing().id) })) },
   { id: "move", group: THIS, name: "Move to a folder", also: ["file", "project", "organise"], icon: "folder", when: () => Boolean(openThing()), here: () => true, detail: () => openThing()?.folder || "", choices: () => folderChoices([S.sel], openThing()?.folder_id ?? null) },
   { id: "share-open", group: THIS, name: "Share the notes", also: ["send notes", "email", "mail", "pdf", "slack", "notion", "webhook", "send to an app", "export"], icon: "share", keys: ["s"], when: () => canShare(openThing()), here: () => true, run: () => press("share-open") },
+  { id: "clip", group: THIS, name: "Cut a clip", also: ["excerpt", "part of the recording", "passage", "extract", "highlight", "trim", "share the sound"], icon: "save", when: () => canClip(openThing()), detail: () => "Its sound, text and subtitles", run: () => openClip(openThing()) },
+  { id: "crm-ids", group: THIS, name: () => (Object.keys(crmOf(openThing())).length ? "Change its CRM IDs" : "Add its CRM IDs"), also: ["crm", "hubspot", "salesforce", "pipedrive", "deal", "contact", "company"], icon: "pen", when: () => canCrm(openThing()), detail: () => "They go with it to a webhook", run: () => openCrm(openThing()) },
   { id: "save-as", group: THIS, name: "Save as a file", also: ["export", "download", "markdown", "subtitles"], icon: "save", when: () => isLong(openThing()) && Boolean(openThing().text), choices: () => fileFormats(openThing()).map(([format, name]) => ({ id: `save ${format}`, icon: "file", name, run: () => press("save-as", { format }) })) },
   { id: "private", group: THIS, name: () => (openThing()?.metadata?.private ? "Let assistants see it" : "Make it private"), also: ["hide", "secret", "confidential", "private"], icon: "lock", when: () => isLong(openThing()), run: () => press("private", { id: String(S.sel), ...(openThing().metadata?.private ? { on: "1" } : {}) }) },
   { id: "compare", group: THIS, name: "Compare speech models on it", also: ["whisper", "parakeet"], icon: "sliders", when: () => Boolean(openThing()?.audio_path) && openThing().status !== "failed", rare: true, run: () => press("compare-open") },
@@ -210,10 +212,11 @@ const COMMANDS = [
   { id: "mode-next", group: CHANGE, name: "Switch mode for the next dictation", also: ["use a mode", "exact", "polished", "everyday"], icon: "sliders", when: () => Boolean(S.modes?.modes?.length), here: () => S.page === "modes", short: "Next dictation", detail: () => S.modes.next || S.modes.default, choices: () => modeChoices(S.modes.next || S.modes.default, nextMode) },
   { id: "mode-default", group: CHANGE, name: "Change the default mode", also: ["always use a mode"], icon: "sliders", when: () => Boolean(S.modes?.modes?.length), here: () => S.page === "modes", short: "Default mode", detail: () => S.modes.default, choices: () => modeChoices(S.modes.default, setDefaultMode) },
   { id: "microphone", group: CHANGE, name: "Change microphone", also: ["mic", "input", "audio device", "headset"], icon: "mic", when: () => Boolean(S.speech?.microphones?.length), here: () => S.page === "settings", short: "Microphone", detail: () => microphoneChoices(S.speech).find((choice) => choice.value === microphoneNow(S.speech))?.text || "", choices: () => microphoneChoices(S.speech).map((choice) => ({ id: `mic ${choice.value}`, icon: "mic", name: choice.text, checked: choice.value === microphoneNow(S.speech), run: () => saveSpeech("microphone", choice.value) })) },
-  { id: "language", group: CHANGE, name: "Change the language you speak", also: ["speech language", "hindi", "translate"], icon: "ask", when: () => Boolean(S.speech?.languages?.length), short: "Language", detail: () => S.speech.languages.find((choice) => choice.value === S.speech.language)?.label || "", choices: () => S.speech.languages.map((choice) => ({ id: `language ${choice.value}`, icon: "ask", name: choice.label, checked: choice.value === S.speech.language, run: () => setLanguage(choice.value) })) },
+  { id: "language", group: CHANGE, name: "Change the language you speak", also: ["speech language", "hindi"], icon: "ask", when: () => Boolean(S.speech?.languages?.length), short: "Language", detail: () => S.speech.languages.find((choice) => choice.value === S.speech.language)?.label || "", choices: () => S.speech.languages.map((choice) => ({ id: `language ${choice.value}`, icon: "ask", name: choice.label, checked: choice.value === S.speech.language, run: () => setLanguage(choice.value) })) },
   { id: "background", group: CHANGE, name: "Change the window’s background", also: ["dark", "light", "appearance", "theme", "colour", "color", "gradient"], icon: "side", rare: true, when: () => Boolean(S.settings), short: "Background", detail: () => `Dark or light follows ${where()}`, choices: () => BACKGROUNDS.map(([value, name]) => ({ id: `background ${value}`, icon: "side", name, checked: (S.settings?.background || "rich") === value, run: () => setBackground({ value }) })) },
   { id: "never-send", group: CHANGE, name: () => (S.settings?.switches?.never_send ? "Allow sending again" : "Never send anything"), also: ["offline", "private", "privacy", "cloud", "local only"], icon: "lock", rare: true, when: () => "never_send" in (S.settings?.switches || {}), here: () => S.page === "left", run: () => setNeverSend(!S.settings.switches.never_send) },
   { id: "word", group: CHANGE, name: "Add a word to the dictionary", also: ["vocabulary", "spelling", "new word", "name"], icon: "book", when: () => !S.offline, here: () => S.page === "dictionary", ask: { hint: "The word, or what is heard -> what is meant", does: (typed) => wordSaid(typed), run: addWord } },
+  { id: "word-lists", group: CHANGE, name: "Client and project dictionaries", also: ["client dictionary", "project dictionary", "client words", "client names", "named dictionary", "word list", "separate dictionary"], icon: "book", when: () => !S.offline, detail: () => "On the Modes page", run: () => openWordLists() },
   { id: "snippet", group: CHANGE, name: "Add a snippet", also: ["shortcut text", "template", "expansion"], icon: "book", here: () => S.page === "dictionary", run: () => toField("dictionary", '[name="trigger"]') },
   { id: "todo-add", group: CHANGE, name: "Add a to-do", also: ["task", "reminder", "action item", "remember to"], icon: "tick", when: () => !S.offline, here: () => S.page === "todos", ask: ownAsk },
   { id: "folder", group: CHANGE, name: "New folder", also: ["project", "make a folder", "create"], icon: "folder", when: () => !S.offline, ask: newFolderAsk([]) },
@@ -238,7 +241,7 @@ const COMMANDS = [
 // Each page is a command too: the sidebar's, in its order, with ⌘1 to ⌘8, then the others.
 const PAGE_ALSO = {
   home: ["start", "today"], history: ["dictations", "transcripts", "past"], insights: ["stats", "statistics", "numbers", "words per minute"],
-  dictionary: ["vocabulary", "words", "names", "spelling", "snippets", "replacements"], notes: ["memos"], meetings: ["calls", "ask"], modes: ["exact", "polished"],
+  dictionary: ["vocabulary", "words", "names", "spelling", "snippets", "replacements"], notes: ["memos"], meetings: ["calls", "ask"], modes: ["exact", "polished", "default mode"],
   shortcuts: ["talk key", "hotkeys"], settings: ["preferences", "options"], todos: ["tasks", "action items"], left: ["sent", "cloud", "privacy", "network"],
   day: ["yesterday", "stand-up", "standup", "what did I do", "week"], year: ["2026", "wrapped", "review", "picture"],
   things: ["export", "backup", "back up", "import", "disk space", "storage", "move to another computer"],
@@ -382,6 +385,20 @@ async function findOnPage() {
     field.focus();
     field.select?.();
   } else if (toolSpec()?.kind === "search") nativePost({ find: true });
+}
+
+// Folded away on the Modes page: opened there, with the cursor where a list is chosen. Only once
+// the page has all it shows: drawn again, it is folded.
+async function openWordLists() {
+  go("modes");
+  await sleep(0);
+  await load("modes");
+  const at = nodes.page.querySelector('[data-input="dictionary-choose"]');
+  const lists = at?.closest("details");
+  if (!lists) return;
+  lists.open = true;
+  lists.scrollIntoView?.({ block: "start" });
+  at.focus({ preventScroll: true });
 }
 
 async function toField(page, which) {

@@ -15,8 +15,14 @@ destination or an assistant, a file the user copied. The window says so.
 
 from __future__ import annotations
 
+import contextlib
+import json
 from collections.abc import Callable
+from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any
+
+from .config import write_private_file
 
 EVERYTHING, AUDIO_FOR_DAYS, TEXT_ONLY, CUSTOM = "everything", "audio_days", "text_only", "custom"
 PRESETS = (EVERYTHING, AUDIO_FOR_DAYS, TEXT_ONLY)
@@ -35,6 +41,53 @@ DAYS = {
 }
 VOICES = "remember_voices"
 WORDS = "dictation_text_retention_days"  # 0: always
+
+
+# A clock this far ahead of the last time Talkies looked at it may be wrong: nothing is deleted
+# until it has gone on from there for as long as WAIT.
+FAR_AHEAD = timedelta(days=7)
+WAIT = timedelta(days=1)
+_WRITTEN_AGAIN = timedelta(minutes=10)  # nothing hangs on a few minutes
+
+
+class Clock:
+    """Whether the computer's clock can be gone by to delete what is old. One that is set far ahead,
+    by a slip or an empty battery, would make everything old at once. Talkies can't tell that from
+    a long holiday, so after either it waits a day; a clock put right meanwhile is just seen."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self._seen: datetime | None = None
+        self._doubted: datetime | None = None  # what the clock said when it had jumped
+        with contextlib.suppress(OSError, ValueError, KeyError, TypeError):
+            kept = json.loads(path.read_text(encoding="utf-8"))
+            self._seen = datetime.fromisoformat(kept["seen"])
+            if kept.get("doubted"):
+                self._doubted = datetime.fromisoformat(kept["doubted"])
+
+    def agrees(self, newest: Callable[[], datetime | None], now: datetime | None = None) -> bool:
+        """``newest``: when the last recording was made, for the first look there ever was."""
+
+        now = now or datetime.now().astimezone()
+        seen = self._seen or newest() or now
+        doubted = self._doubted
+        if now - seen <= FAR_AHEAD:
+            seen, doubted = now, None
+        elif doubted is None or now < doubted:
+            doubted = now
+        elif now - doubted >= WAIT:
+            seen, doubted = now, None
+        self._keep(seen, doubted)
+        return doubted is None
+
+    def _keep(self, seen: datetime, doubted: datetime | None) -> None:
+        fresh = self._seen is not None and abs(seen - self._seen) < _WRITTEN_AGAIN
+        if fresh and doubted == self._doubted:
+            return
+        self._seen, self._doubted = seen, doubted
+        kept = {"seen": seen.isoformat(), "doubted": doubted.isoformat() if doubted else None}
+        with contextlib.suppress(OSError):  # a full disk: it is known until Talkies ends
+            write_private_file(self.path, json.dumps(kept))
 
 
 def settings_for(preset: str, days: int = DEFAULT_DAYS) -> dict[str, bool | int]:

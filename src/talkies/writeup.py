@@ -25,6 +25,9 @@ from urllib.request import Request
 
 from . import brief, notefile, port_owner
 
+# Failures callers can show without disclosing the local model’s response.
+LOCAL_MODEL_ERRORS = (OSError, ValueError, http.client.HTTPException)
+
 # Template -> (label, what to write). Every template asks for the same skeleton, so write-ups of
 # different kinds of meetings still read alike.
 TEMPLATES: dict[str, tuple[str, str]] = {

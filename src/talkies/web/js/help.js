@@ -5,7 +5,8 @@
    Opened from ⌘K, in whatever words ("not working", "how to dictate"), from Home while Talkies is
    new, and from Settings. Its first half looks for what is wrong instead of listing what might be:
    the keys, what the system allows, the speech model, pasting, and what became of the last
-   dictation. S.help: `last`, that dictation; `open`, the question open; `checked`, once looked. */
+   dictation. Then what people ask, and what else Talkies can do in a terminal. S.help: `last`, that
+   dictation; `open`, the question open; `checked`, once looked. */
 
 S.help = { last: null, open: "", checked: false };
 
@@ -127,6 +128,12 @@ const QUESTIONS = [
     () => `<p>Choose how much Talkies tidies: from only the words, to leaving out “um” and what you took back. History always has what you really said.</p><div class="acts">${settingButton("cleanup_level", "How much to clean up")}</div>`],
   ["call", "How do I record a call?", ["meeting", "zoom", "teams", "record", "call", "notes of a meeting"],
     () => `<p>Press Record a meeting when it begins. Nobody joins the call, and both sides are written down on ${where()}. Tell the others that you are recording.</p><div class="acts">${pageButton("meetings", "Open Meetings")}</div>`],
+  ["website", "Can it write differently for one client or website?", ["website", "site", "web page", "browser", "url", "domain", "per app", "for each client", "gmail"],
+    () => `<p>Yes, with a mode of its own. Make one under Modes and say there how it writes and which words it knows. Then give it a shortcut${mac() ? ", or name the apps and the websites it is for" : ", or name the apps it is for"}.</p><p>The words of each client go into a list of their own, under Client and project dictionaries.</p><div class="acts">${pageButton("modes", "Open Modes")}</div>`],
+  ["subtitles", "How do I get subtitles for a video?", ["subtitles", "srt", "vtt", "webvtt", "subtitle file", "closed captions", "caption file"],
+    () => `<p>Drop the video on this window, or press Transcribe a file. When it is in History, open it, press More and choose Save as Subtitles, SRT. Meetings and voice notes have the same.</p><div class="acts">${pageButton("history", "Open History")}</div>`],
+  ["login", "Does it start by itself when I log in?", ["start at login", "open at login", "launch at startup", "start at startup", "autostart", "automatically start", "login item", "boot", "startup"],
+    () => (mac() ? "<p>Yes, once Open at Login is ticked in Talkies’ menu, under its icon in the menu bar. Choose it there to turn it on or off.</p>" : "<p>Yes. The installer sets that up, and Talkies then waits in the background for your key.</p>")],
   ["bigger", "Can I make the text bigger?", ["bigger", "larger", "small letters", "zoom", "read", "eyes", "font"],
     () => `<p>Press ${keysHtml(mac() ? "⌘" : "Ctrl", "+")} for bigger and ${keysHtml(mac() ? "⌘" : "Ctrl", "−")} for smaller, on any page.</p><div class="acts">${settingButton("text_size", "Text size")}</div>`],
 ];
@@ -140,23 +147,75 @@ function keepSentence() {
   return `${words} ${sound}`;
 }
 
+// Questions, each with its answer under it while it is open: [id, question, , answer].
+const askedRows = (rows) => `<div class="grp asked">${rows.map(([id, question, , answer]) => {
+  const open = S.help.open === id;
+  return `<div class="qa"><button type="button" class="qa-q" data-action="help-ask" data-id="${id}" data-focus="ask-${id}" aria-expanded="${open}"${open ? ` aria-controls="answer-${id}"` : ""}><span>${esc(question)}</span>${svg("down")}</button>${open ? `<div class="qa-a" id="answer-${id}">${answer()}</div>` : ""}</div>`;
+}).join("")}</div>`;
+
 function helpQuestions() {
-  return `<div class="sh"><h2>What people ask</h2></div><div class="grp asked">${QUESTIONS.map(([id, question, , answer]) => {
-    const open = S.help.open === id;
-    return `<div class="qa"><button type="button" class="qa-q" data-action="help-ask" data-id="${id}" data-focus="ask-${id}" aria-expanded="${open}"${open ? ` aria-controls="answer-${id}"` : ""}><span>${esc(question)}</span>${svg("down")}</button>${open ? `<div class="qa-a" id="answer-${id}">${answer()}</div>` : ""}</div>`;
-  }).join("")}</div><p class="note">For everything else, press ${keysHtml(mac() ? "⌘" : "Ctrl", "K")} and type what you want in your own words. ${keysHtml("?")} shows the keys of this window.</p>`;
+  return `<div class="sh"><h2>What people ask</h2></div>${askedRows(QUESTIONS)}<p class="note">For everything else, press ${keysHtml(mac() ? "⌘" : "Ctrl", "K")} and type what you want in your own words. ${keysHtml("?")} shows the keys of this window.</p>`;
+}
+
+/* ---- what else it can do ---- */
+
+// The guide on the web. Nothing is fetched from there: the link opens in the browser.
+const GUIDE = "https://github.com/hmishra2250/talkies/blob/main/docs/";
+const guideLink = (page, label, look = "link") => `<a class="${look}" href="${GUIDE}${page}" target="_blank" rel="noopener noreferrer">${label}</a>`;
+
+/* What has a command and no page of its own, under what it is about: id (its command's name with
+   "more-"), what somebody wants of it, other words for that (⌘K and Settings' search), what it does,
+   the command to copy, and its page of the guide. */
+const MORE = [
+  ["Meetings", [
+    ["more-clip", "Send a client only the two minutes that matter", ["clip", "cut", "excerpt", "extract", "highlight", "part of a recording", "send a part", "trim"],
+      "Saves the sound, the text and the subtitles of one part of a meeting in a new folder. A meeting’s page does it too: press Share there, then Cut a clip.", "talkies clip 42 ~/Desktop/decision --start 90 --end 135", "meeting-clips.md"],
+    ["more-captions", "Read a call in two languages while people talk", ["captions", "translate", "translation", "live translation", "bilingual", "interpreter", "foreign language", "two languages", "live subtitles"],
+      "Shows what is said and its translation side by side, from a writing model on this computer. Check names and numbers before you quote them.", "talkies captions --to French", "captions.md"],
+    ["more-collection", "Give a client one page with every update", ["collection", "client updates", "publish", "web page", "status page", "client page", "portal", "report"],
+      "Puts the write-ups you choose on one page, which you can bring up to date later. You see it before it is saved.", "talkies collection preview --ids 42 57 --title \"Project updates\"", "collections.md"],
+    ["more-crm", "Put a meeting with its deal in your CRM", ["crm", "hubspot", "salesforce", "pipedrive", "deal", "contact", "customer", "account"],
+      "Keeps the IDs of the deal, the contact and the company with a meeting, and sends them along when you send it to a webhook. You can add them in the window too: open the meeting, press “Find or do” at the top left, and type CRM.", "talkies crm 42 --deal DEAL-42 --contact CONTACT-9", "crm.md"],
+  ]],
+  ["Writing", [
+    ["more-reply", "Answer a long thread by saying what you want", ["reply", "draft a reply", "answer an email", "respond", "thread", "conversation", "write back"],
+      "Writes a reply from the messages you give it and one sentence of yours, with the model on this computer. It only shows it: you copy what you like.", "talkies reply 'Friday works, ask whether 2 pm is okay' --reference thread.txt", "context-replies.md"],
+    ["more-visual", "Show what is wrong on a screen, and say it", ["visual", "screenshot", "screen shot", "picture", "image", "slide", "bug report", "mark up", "annotate"],
+      "Makes one page of a picture and what you said about it, for a colleague or a coding agent. You choose the picture: Talkies never watches the screen for it.", "talkies visual --capture --instruction \"Move this button beside search\" --output issue.html", "visual-context.md"],
+    ["more-draft", "Read a voice note while you are still talking", ["draft", "live typing", "words as i speak", "live preview", "real time"],
+      "Shows the words of the voice note being recorded, as they come and change.", "talkies draft", "live-typing.md"],
+    ["more-format", "Run what you dictate through a script of your own", ["format", "formatter", "script", "pipe", "json", "automation", "hook"],
+      "Hands your last dictation, or each new one, to a program you wrote.", "talkies format --latest | my-formatter", "formatters.md"],
+  ]],
+  ["Your phone and your team", [
+    ["more-inbox", "Bring in what you recorded on your phone", ["inbox", "phone", "iphone", "android", "voice memos", "mobile", "folder of recordings", "watch a folder", "recorder"],
+      "Transcribes the recordings in a folder your phone fills. It lists them first: add --apply to bring them in.", "talkies inbox scan ~/Phone-recordings", "recording-inbox.md"],
+    ["more-shared-words", "Spell names the same way as your whole team", ["shared words", "team dictionary", "team glossary", "shared dictionary", "company dictionary", "colleagues", "share my words", "company words"],
+      "One of you puts a list of words in a folder you all have. The others see what changed, and say yes to it.", "talkies shared-words publish ~/Shared/Talkies-words.json", "shared-words.md"],
+  ]],
+];
+const moreRows = () => MORE.flatMap(([, rows]) => rows);
+
+const moreAnswer = (what, command, page) =>
+  `<p>${esc(what)}</p><div class="to-run"><code>${esc(command)}</code><button type="button" class="btn" data-action="setup-copy" data-text="${esc(command)}" data-focus="copy-${page}" aria-label="Copy the command">Copy</button></div>${/ (?:clip|crm|--ids) \d/.test(command) ? '<p>The number is the meeting’s own. It stands under the meeting’s title: press it there to copy it.</p>' : ""}<p>${guideLink(page, "Read how it works")}</p>`;
+
+function helpMore() {
+  const groups = MORE.map(([title, rows]) => `<p class="set-g">${esc(title)}</p>${askedRows(rows.map(([id, name, also, what, command, page]) => [id, name, also, () => moreAnswer(what, command, page)]))}`).join("");
+  return `<div class="sh tall"><h2>What else Talkies can do</h2></div><p class="note">You run these in a terminal. If yours doesn’t know <code>talkies</code> yet, <button type="button" class="link" data-page-link="settings" data-setting="terminal" data-focus="help-command">put the command in place</button> in ${esc(pageLabel("settings"))}, Connections.</p>${groups}
+    <p class="note">${guideLink("guide.md", "Read the whole guide")} or ${guideLink("workflows.md", "see how the parts work together for clients")}. Both open in your browser.</p>`;
 }
 
 /* ---- the page ---- */
 
 function mountHelp() {
-  nodes.page.innerHTML = '<div data-region="help-nothing"></div><div data-region="help-asked"></div>';
+  nodes.page.innerHTML = '<div data-region="help-nothing"></div><div data-region="help-asked"></div><div data-region="help-more"></div>';
 }
 
 function updateHelp() {
   if (!region("help-nothing")) return;
   draw(region("help-nothing"), helpNothing());
   draw(region("help-asked"), helpQuestions());
+  draw(region("help-more"), helpMore());
 }
 
 function openQuestion(id) {
@@ -176,8 +235,13 @@ async function goHelp(id = "") {
   at?.scrollIntoView?.({ block: "center" });
 }
 
-// What ⌘K finds of it: the page itself under what somebody types when nothing works, and each question.
+// From the page somebody is on to the entry about it.
+const helpLink = (id, label) => `<button type="button" class="link" data-action="help-open" data-id="${id}">${esc(label)}</button>`;
+
+// What ⌘K finds of it: the page itself under what somebody types when nothing works, each question,
+// and each thing Talkies can also do.
 const helpCommands = () => [
   { id: "help", group: ABOUT_APP, name: "Nothing appears when I talk", also: ["help", "not working", "doesn't work", "nothing happens", "no text", "no words", "broken", "problem", "it didn't write anything", "support", "troubleshoot", "trouble", "wrong", "not listening", "can't hear me"], icon: "ask", rare: true, detail: () => "Help looks for what is wrong", run: () => goHelp() },
   ...QUESTIONS.map(([id, name, also]) => ({ id: `help ${id}`, group: ABOUT_APP, name, also, icon: "ask", rare: true, detail: () => "Help", run: () => goHelp(id) })),
+  ...moreRows().map(([id, name, also]) => ({ id: `help ${id}`, group: ABOUT_APP, name, also, icon: "next", rare: true, detail: () => "Help", run: () => goHelp(id) })),
 ];

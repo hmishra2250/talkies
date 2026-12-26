@@ -2,12 +2,13 @@
 
 import json
 import re
+import shlex
 import tomllib
 from pathlib import Path
 
 import pytest
 
-from talkies import agent_waiting, mcp
+from talkies import agent_waiting, cli, mcp
 from talkies.mcp_install import CLIENTS
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -44,6 +45,43 @@ def test_links_lead_somewhere(page: str) -> None:
             assert anchor in {
                 re.sub(r"[^\w\- ]", "", heading.lower()).replace(" ", "-") for heading in headings
             }, link
+
+
+def commands() -> set[str]:
+    """What ``talkies --help`` lists."""
+
+    (every,) = (one for one in cli.build_parser()._actions if one.dest == "command")
+    listed = {one.dest for one in every._choices_actions}
+    assert set(every.choices) - listed == {"daemon"}  # the service itself, which nobody types
+    return listed
+
+
+def test_the_guide_lists_every_command() -> None:
+    reference = read("docs/guide.md").split("## CLI reference\n\n```bash\n", 1)[1]
+    reference = reference.split("```")[0]
+    given = re.findall(r"^talkies ([a-z-]+)", reference, re.MULTILINE)
+    assert set(given) == commands()
+    for line in reference.strip().splitlines():
+        assert "# " in line, f"says nothing of what it does: {line}"
+    for page in re.findall(r"docs/[a-z-]+\.md", reference):
+        assert (ROOT / page).exists(), page
+
+
+def test_the_help_shows_no_command_that_nobody_types() -> None:
+    said = cli.build_parser().format_help()
+    assert "SUPPRESS" not in said and "daemon" not in said
+
+
+def test_assistants_are_given_commands_there_are(monkeypatch) -> None:
+    monkeypatch.setenv("COLUMNS", "200")
+    page = read("docs/for-assistants.md")
+    rows = re.findall(r"^\|[^|]+\| (`talkies .*) \|$", page, re.MULTILINE)
+    given = [line for row in rows for line in re.findall(r"`talkies ([^`]+)`", row)]
+    assert {"clip", "inbox", "crm", "collection", "captions", "draft"} <= {
+        line.split()[0] for line in given
+    }
+    for line in given:
+        cli.build_parser().parse_args(shlex.split(line))  # exits with what is wrong
 
 
 def test_the_install_command_is_given_for_clients_there_are() -> None:

@@ -19,6 +19,8 @@ from . import (
     brief,
     calendars,
     clients,
+    clips,
+    connections,
     corrections,
     day,
     did,
@@ -37,7 +39,7 @@ from . import (
 )
 from .config import runtime_dir, write_private_file
 from .looking import Looking
-from .platform import IS_MACOS
+from .platform import IS_MACOS, in_words
 
 # What the page asks for: path -> daemon command.
 READS = {
@@ -86,6 +88,8 @@ WRITES = {
     "/api/panel": ("panel", ()),
     "/api/panel/paste": ("panel_paste", ("transcript_id", "what", "copy")),
     "/api/panel/join": ("panel_join", ("start",)),
+    # What the banner says of a damaged settings file or history was read: {"short"}, its name.
+    "/api/troubles/seen": ("trouble_seen", ("short",)),
 }
 PAGE = 500  # the most rows one search gives
 ENDS_WITHIN_SECONDS = 60.0  # longer than Talkies takes to let go of everything
@@ -454,6 +458,7 @@ COMMANDS: dict[str, Callable[[Any, dict[str, Any]], dict[str, Any]]] = {
     "setup_did": _setup_did,
     "setup_ask_to_paste": _ask_to_paste,
     "restart_service": _restart,
+    "trouble_seen": lambda service, request: service.trouble_seen(str(request.get("short") or "")),
     "set_retention": _set_retention,
     "home_recall": _home_recall,
     "home_todos": _home_todos,
@@ -480,6 +485,8 @@ for _page in (
     next_call,
     own_todos,
     clients,
+    clips,
+    connections,
 ):
     READS |= _page.READS
     WRITES |= _page.WRITES
@@ -492,4 +499,4 @@ def run(service: Any, request: dict[str, Any]) -> dict[str, Any]:
     try:
         return COMMANDS[str(request["command"])](service, request)
     except (ValueError, TypeError, RuntimeError, OSError) as exc:
-        return {"ok": False, "error": str(exc)}
+        return {"ok": False, "error": in_words(exc)}

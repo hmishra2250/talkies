@@ -97,10 +97,10 @@ jobs:
     name: Open the Mac app
     needs: macos
     if: ${{ !cancelled() && needs.macos.result == 'success' }}
-    # A runner that has only the disk image. The draft doesn't wait for this: a failure here turns
-    # the run red, for whoever is about to publish the draft (docs/distribution.md).
+    # A runner that has only the disk image. The draft waits for this: an app that doesn't open, or
+    # doesn't write down what is said, is never offered to the owner to publish.
     runs-on: macos-26
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -109,7 +109,10 @@ jobs:
         with:
           name: mac
           path: dist
+      # It answers within a minute or two; the model to hear with is another 490 MB to download.
       - run: scripts/open-mac-app.sh dist/Talkies-*.dmg
+        env:
+          SPEECH: tests/data/speech
 
   linux:
     name: Ubuntu package
@@ -136,10 +139,18 @@ jobs:
           uv export --frozen --no-dev --format cyclonedx1.5 --quiet -o dist/sbom.cdx.json
       - name: The Python package, for a Mac or Linux
         run: scripts/release-wheel.sh dist
-      - name: Install and remove it in a clean Ubuntu
+      - name: The package people have now
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/release-older-deb.sh "$GITHUB_REF_NAME" dist/older
+      # The model it hears with is about 670 MB to download: some two minutes of this job's sixty.
+      - name: Install it over the older one, have it hear, and remove it, in a clean Ubuntu
         run: |
+          older="$(cd dist && find older -name "*.deb")"
           docker run --rm -v "$PWD/dist:/debs:ro" -v "$PWD/scripts/check-deb.sh:/check-deb.sh:ro" \
-            ubuntu:24.04 bash /check-deb.sh "/debs/$(basename dist/talkies_*_amd64.deb)"
+            -v "$PWD/scripts/hears.py:/hears.py:ro" -v "$PWD/tests/data/speech:/speech:ro" \
+            ubuntu:24.04 bash /check-deb.sh "/debs/$(basename dist/talkies_*_amd64.deb)" \
+            ${older:+"/debs/$older"}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ubuntu
@@ -154,8 +165,8 @@ jobs:
 
   draft:
     name: Draft release
-    needs: [macos, linux]
-    if: ${{ !cancelled() && github.ref_type == 'tag' && needs.macos.result == 'success' && needs.linux.result == 'success' }}
+    needs: [macos, opens, linux]
+    if: ${{ !cancelled() && github.ref_type == 'tag' && needs.macos.result == 'success' && needs.opens.result == 'success' && needs.linux.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

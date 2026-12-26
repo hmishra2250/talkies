@@ -24,6 +24,7 @@ import os
 import re
 import secrets
 import shutil
+import sqlite3
 import threading
 import time
 from collections.abc import Callable
@@ -87,6 +88,8 @@ class Job:
     eta: float | None = None  # seconds left to transcribe
     transcript_id: int | None = None
     error: str = ""
+    inbox_sha256: str | None = None  # explicit recording inbox import, private by default
+    made: datetime | None = None  # when it was recorded, where its file says so
     sending: bool = False  # the window's request for it is open
     touched: float = field(default_factory=time.monotonic)
     cancelled: threading.Event = field(default_factory=threading.Event)
@@ -154,7 +157,14 @@ class FileJobs:
             jobs = [job.public() for job in self._jobs.values()]
         return {"ok": True, "files": jobs, "max_bytes": MAX_BYTES}
 
-    def add(self, name: Any, size: Any) -> dict[str, Any]:
+    def add(
+        self,
+        name: Any,
+        size: Any,
+        *,
+        inbox_sha256: str | None = None,
+        made: datetime | None = None,
+    ) -> dict[str, Any]:
         """Make room for a file the window is about to send, or say why it can't come."""
 
         if not isinstance(size, int) or isinstance(size, bool) or size <= 0:
@@ -175,7 +185,8 @@ class FileJobs:
         suffix = Path(label).suffix.lower()
         key = secrets.token_hex(8)
         path = self.folder / f"{key}{suffix if re.fullmatch(r'[.][a-z0-9]{1,5}', suffix) else ''}"
-        job = Job(id=key, name=label or "Recording", bytes=size, path=path)
+        name = label or "Recording"
+        job = Job(key, name, size, path, inbox_sha256=inbox_sha256, made=made)
         with self._lock:
             if self._closed:
                 raise FileError("Talkies is stopping")
@@ -341,7 +352,7 @@ class FileJobs:
         sound.parent.mkdir(parents=True, exist_ok=True)
         os.replace(wav, sound)
         try:
-            return _keep(self.service, job, sound, transcript, now, took)
+            return _keep(self.service, job, sound, transcript, job.made or now, took)
         except BaseException:
             sound.unlink(missing_ok=True)
             raise
@@ -479,7 +490,7 @@ def _keep(
     service: Any, job: Job, sound: Path, transcript: _Transcript, now: datetime, took: float
 ) -> Path | None:
     """The History row and Markdown note of a transcribed file, as a meeting's are made: what
-    was said, with the user's dictionary applied and nothing reformatted."""
+    was said, with the user's dictionary applied and nothing reformatted. ``now``: its date."""
 
     engine, notice = transcript.engine()
     spoken = transcript.language[0] if transcript.language else None
@@ -496,9 +507,11 @@ def _keep(
     note = write_note(
         "meeting", format_segments(segments), sound if keep else None, now,
         model=speech_model.version_label(model), title=job.title, file=job.name,
+        recorded=job.made is not None,
     )  # fmt: skip
     metadata = {
         "file": file,
+        **({"inbox_sha256": job.inbox_sha256, "private": True} if job.inbox_sha256 else {}),
         "title": job.title,
         "segments": segments,
         "model": model,
@@ -519,6 +532,14 @@ def _keep(
         duration_seconds=job.seconds,
         created_at=now,
     )
+    if job.inbox_sha256:
+        from .recording_inbox import remember
+
+        try:
+            remember(service.store, job.inbox_sha256)
+        except (OSError, sqlite3.Error):
+            # Its hash is in the saved row too; the next scan repairs this receipt.
+            LOG.exception("Recording inbox receipt could not be saved")
     service._file_meeting(job.transcript_id)
     if voices:
         return sound

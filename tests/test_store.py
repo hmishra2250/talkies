@@ -418,6 +418,47 @@ def test_words_are_counted_again_once_a_text_changes(tmp_path: Path) -> None:
     assert store.term_counts(terms) == {"Kubernetes": 1, "naïve": 0, "ubern": 0}
 
 
+def test_only_what_was_said_since_is_counted_on(tmp_path: Path, monkeypatch) -> None:
+    """Settings asks after every dictation: with a long history and many words, going through all
+    of it each time kept the page waiting for 20 seconds."""
+
+    from talkies import store as module
+
+    store = TranscriptStore(tmp_path / "history.sqlite3")
+    read: list[str] = []
+    count = module._count_terms
+
+    def counted(texts, terms):
+        texts = list(texts)
+        read.extend(texts)
+        return count(texts, terms)
+
+    monkeypatch.setattr(module, "_count_terms", counted)
+
+    def save(text: str) -> int:
+        return store.save(mode="dictation", text=text, audio_path=None, note_path=None, metadata={})
+
+    terms = ["Atlas Kit", "Priya", "C++", "->", "never said"]
+    assert set(store.term_counts(terms).values()) == {0}  # an empty history has a first one too
+    first = save("Priya -> atlas kit, in C++. Priya's")
+    save("the Atlas Kits and the atlas  kit")
+    counts = {"Atlas Kit": 1, "Priya": 2, "C++": 1, "->": 1, "never said": 0}
+    assert store.term_counts(terms) == counts
+    read.clear()
+    third = save("Ask priya about Atlas Kit atlas kit")
+    assert store.term_counts(terms) == counts | {"Atlas Kit": 3, "Priya": 3}
+    assert read == ["Ask priya about Atlas Kit atlas kit"]
+    read.clear()
+    assert store.term_counts(terms)["Priya"] == 3
+    assert read == []
+    # An earlier one corrected or gone, with a new one or without: all are counted again.
+    store.update_text(first, "Nobody")
+    save("Priya")
+    assert store.term_counts(terms)["Priya"] == 2
+    store.set_status(third, "cancelled")
+    assert store.term_counts(terms)["Priya"] == 1
+
+
 def test_term_counts_match_whole_words_case_insensitively(tmp_path: Path) -> None:
     store = TranscriptStore(tmp_path / "history.sqlite3")
     for text, status in (

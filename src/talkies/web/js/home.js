@@ -262,10 +262,15 @@ function homeFix() {
   const fetching = ["downloading", "loading"].includes(service.model_download?.state) && service.model_download_for !== "meetings";
   const rows = [];
   if (!S.offline && (service.model_ready === false || service.model_upgrade || fetching)) rows.push(modelStep(service, false));
-  const needed = (S.setup?.access || []).filter((item) => item.state === "needed");
+  const asked = (S.setup?.access || []).filter((item) => item.state === "needed");
+  const allow = '<button type="button" class="btn" data-action="setup-open" data-step="access">Put it right</button>';
+  if (asked.some((item) => item.key === "microphone")) {
+    rows.push(homeRow('<span class="tick"></span>', "Talkies can’t hear you yet", "macOS isn’t letting it use the microphone.", allow));
+  }
+  const needed = asked.filter((item) => item.key !== "microphone");
   // On a Mac the banner above the page says so already.
   if (needed.length && !service.permissions) {
-    rows.push(homeRow('<span class="tick"></span>', needed.some((item) => item.key === "keyboards") ? "Talkies can’t hear the talk key yet" : "Talkies can’t paste into other apps yet", "", '<button type="button" class="btn" data-action="setup-open" data-step="access">Put it right</button>'));
+    rows.push(homeRow('<span class="tick"></span>', needed.some((item) => item.key === "keyboards") ? "Talkies can’t hear the talk key yet" : "Talkies can’t paste into other apps yet", "", allow));
   }
   const lost = S.recall?.to_retry;
   if (lost?.count) rows.push(lostRow(lost));

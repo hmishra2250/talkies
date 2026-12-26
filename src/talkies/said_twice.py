@@ -82,7 +82,27 @@ _TWICE = re.compile(
     r"(?<![\w'’-])([\w'’]+)(?:,?[ \t]+\1)+(?![\w'’-])(?! mark\b| point\b)", re.IGNORECASE
 )
 _WORD = re.compile(r"[\w'’]+")
-_SENTENCE_END = re.compile(r"[.!?;:\n]")
+_ENDS = ".!?;:\n"
+_SENTENCE_END = re.compile(f"[{_ENDS}]")
+
+
+def last_mark(text: str, end: int, marks: str = ".!?") -> int:
+    """Where the last of ``marks`` before ``end`` is, or the start of the text. What concerns only
+    the sentence before a word is looked for from there, not in all that was said."""
+
+    last = 0
+    for mark in marks:
+        last = max(last, text.rfind(mark, last, end))
+    return last
+
+
+def _sentence_before(text: str, end: int) -> str:
+    return _SENTENCE_END.split(text[last_mark(text, end, _ENDS) : end])[-1]
+
+
+def _sentence_after(text: str, start: int) -> str:
+    stop = _SENTENCE_END.search(text, start)
+    return text[start : stop.start() if stop else len(text)]
 
 
 def once(text: str) -> str:
@@ -100,7 +120,7 @@ def _kept(text: str, match: re.Match[str]) -> str:
         return said
     if key in _ENDS_NOTHING or len(key) == 1:
         return word
-    sentence = _SENTENCE_END.split(text[: match.start()])[-1]
+    sentence = _sentence_before(text, match.start())
     clause = sentence.rpartition(",")[2]
     before = [each.casefold() for each in _WORD.findall(clause)]
     previous = before[-1] if before else ""
@@ -114,14 +134,14 @@ def _kept(text: str, match: re.Match[str]) -> str:
         return (said if len(copies) == 2 else f"{word} {word}") if meant else word
     # "If you want to run run the tests, start it": with the main clause still to come, only one
     # of them was meant.
-    later = _SENTENCE_END.split(text[match.end() :])[0].partition(",")[2]
+    later = _sentence_after(text, match.end()).partition(",")[2]
     to_come = "," not in said and len(_WORD.findall(later)) > 2
     return said if len(copies) == 2 and _ends_a_clause(before) and not to_come else word
 
 
 def _hindi_around(text: str, match: re.Match[str]) -> bool:
-    before = _WORD.findall(_SENTENCE_END.split(text[: match.start()])[-1])[-_AROUND:]
-    after = _WORD.findall(_SENTENCE_END.split(text[match.end() :])[0])[:_AROUND]
+    before = _WORD.findall(_sentence_before(text, match.start()))[-_AROUND:]
+    after = _WORD.findall(_sentence_after(text, match.end()))[:_AROUND]
     return any(word.casefold() in _HINDI for word in (*before, *after))
 
 
