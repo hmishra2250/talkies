@@ -342,3 +342,23 @@ return { words, none, file, live, page: S.page, open: S.help.open,
 def test_the_small_live_window_names_help_and_does_not_open_it(tmp_path: Path) -> None:
     result = run_page(tmp_path, "return liveCaptions();", search="?compact=1")
     assert "see Help in Talkies’ window" in result and "help-open" not in result
+
+
+def test_help_that_could_not_look_does_not_say_that_all_is_well(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        READY
+        + """
+H.routes["/api/setup"] = () => ({ ok: false, error: "busy" });
+S.setup = undefined; // never told
+const [unknown] = await look();
+const under = region("help-nothing").innerHTML;
+H.routes["/api/setup"] = () => setup;
+await poll();
+return { unknown, hears: under.includes("Talkies hears your talk key"),
+  then: region("help-nothing").innerHTML };
+""",
+    )
+    assert result["unknown"].startswith("Talkies couldn’t check your keys")
+    assert result["hears"] is False
+    assert "Everything Talkies needs is in place" in result["then"]

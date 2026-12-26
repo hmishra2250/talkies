@@ -55,11 +55,12 @@ function helpChecks() {
         ? { ok: false, name: `${system} isn’t letting Talkies ${keysRefused ? "hear your key or write for you" : "use the microphone"} yet`, how: "You turn that on once. Talkies shows you where.", act: stepButton("access", "Show me where", true) }
         : { ok: true, name: `${system} lets Talkies listen, and write where your cursor is`, act: "" }]
       : []),
-    heard,
+    // Not told is not the same as nothing missing.
+    ...(S.setup ? [heard] : [{ ok: false, name: "Talkies couldn’t check your keys and what it is allowed to do", how: "It looks again by itself, every few seconds.", act: "" }]),
     S.settings?.switches?.paste === false
       ? { ok: false, name: "Writing into other apps is turned off", how: `Your words are kept and copied, for you to paste with ${mac() ? "⌘V" : "Ctrl+V"}.`, act: settingButton("paste", "Turn it on", true) }
       : { ok: true, name: "Your words are written where the cursor is", act: "" },
-    ...(refused.includes("microphone") ? [] : [{ ok: true, name: `The microphone: ${stepStatus("microphone")[0]}`, act: stepButton("microphone", "Test it") }]),
+    ...(!S.setup || refused.includes("microphone") ? [] : [{ ok: true, name: `The microphone: ${stepStatus("microphone")[0]}`, act: stepButton("microphone", "Test it") }]),
   ];
 }
 
