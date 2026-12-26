@@ -500,7 +500,7 @@ MODE_CHOICES: dict[str, tuple[str, ...]] = {
 # text, at most this long (an instruction may have several lines, the others one),
 MODE_TEXTS: dict[str, int] = {"instruction": 4_000, "language": 10, "key": 60, "local_model": 160}
 # and lists: the apps it applies in, by name and by kind (text.CATEGORIES, but for "other").
-MODE_LISTS = ("apps", "kinds")
+MODE_LISTS = ("apps", "kinds", "sites")
 # Its cue words (cues.py): a list too, or one line of words between commas.
 MODE_CUES = "cues"
 # The table each switch, choice and text above is in, when it isn't [behavior] (a number's is

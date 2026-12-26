@@ -9,7 +9,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
-from . import languages, modes, speech_model
+from . import languages, modes, sites, speech_model
 from .cleanup import CleanupProfile
 from .config import MODE_TEXTS, save_modes
 from .modes import Chosen, Mode
@@ -53,15 +53,34 @@ class ServiceModes:
 
     # ---- a dictation -------------------------------------------------------------------------
 
-    def choose(self, app: str | None, held: str | None, *, answering: bool = False) -> Chosen:
+    def choose(
+        self,
+        app: str | None,
+        held: str | None,
+        *,
+        answering: bool = False,
+        target: str | None = None,
+    ) -> Chosen:
         """The mode of the dictation starting now, into ``app``, with the shortcut of the mode
         ``held`` if one is. One ``answering`` a coding agent's question (questions.py) isn't the
         dictation a mode was picked for: the pick waits for that."""
 
+        everything = self.all()
+        # No browser read unless a user added a site and no explicit mode already wins.
+        picked = "" if answering else self.picked
+        host = ""
+        if (
+            not answering
+            and not modes.find(held, everything)
+            and not modes.find(picked, everything)
+            and any(mode.sites for mode in everything.values())
+        ):
+            host = sites.front_host(target)
         return modes.choose(
-            self.all(),
+            everything,
             held=held or "",
-            picked="" if answering else self.picked,
+            picked=picked,
+            host=host,
             app=app,
             default=self._service.config.behavior.default_mode,
         )
@@ -211,6 +230,7 @@ class ServiceModes:
             "local_model": mode.local_model,
             "apps": list(mode.apps),
             "kinds": list(mode.kinds),
+            "sites": list(mode.sites),
             "key": mode.key,
             "cues": list(mode.cues),
             "trouble": modes.trouble(mode.name, config.modes.get(mode.name, {})),

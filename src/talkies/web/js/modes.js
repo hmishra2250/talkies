@@ -137,7 +137,7 @@ function modeModelNote(mode) {
 
 function modePlaces(mode) {
   const kinds = mode.kinds.map((kind) => MODE_KINDS[kind] || kind);
-  return [...kinds.map((kind) => kind.charAt(0).toLowerCase() + kind.slice(1)), ...mode.apps];
+  return [...kinds.map((kind) => kind.charAt(0).toLowerCase() + kind.slice(1)), ...mode.apps, ...(mode.sites || [])];
 }
 
 function modeWhere(mode) {
@@ -167,6 +167,7 @@ function modeRows(mode, view) {
   const apps = (S.settings?.apps || []).filter((app) => !has.has(app.toLowerCase())).map((app) => `<option value="apps:${esc(app)}">${esc(app)}</option>`);
   const rows = [
     `<div class="fr"><span><b>Used in</b><span class="s">${esc(modeTaken(mode))}</span>${chips.length ? `<span class="mode-cs">${chips.join("")}</span>` : ""}</span><select class="pop" data-input="mode-app" aria-label="Use ${name} in an app"><option value="">Add an app…</option>${kinds.length ? `<optgroup label="Kinds of app">${kinds.join("")}</optgroup>` : ""}${apps.length ? `<optgroup label="Apps you dictate into">${apps.join("")}</optgroup>` : ""}</select></div>`,
+    `<div class="fr"><span><b>Websites</b><span class="s">Exact hostnames, separated by commas. Adding one lets Talkies read the browser’s address locally at the start of a dictation. Mac browsers that expose their document address are supported; otherwise the app’s mode applies. Addresses aren’t saved.</span></span><input class="field" data-input="mode-text" data-key="sites" value="${esc(modeTyped(mode, "sites"))}" placeholder="mail.google.com, github.com" aria-label="Websites" autocomplete="off" spellcheck="false"></div>`,
     `<div class="fr"><span><b>Shortcut</b><span class="s">Hold to dictate in this mode; tap to use it next</span></span><span class="keyrow"><input class="field" data-input="mode-text" data-key="key" value="${esc(modeTyped(mode, "key"))}" placeholder="Control+Alt+E" aria-label="Shortcut" autocomplete="off" spellcheck="false"><button type="button" class="btn" data-action="mode-capture">Detect keys…</button></span></div>`,
   ];
   if (!mode.built_in) rows.push(...modeOwnRows(mode, view));
@@ -284,7 +285,7 @@ async function setModeText(key, value) {
     return;
   }
   if (key !== "name") {
-    await changeMode({ name: mode.name, fields: { [key]: value } }, key === "instruction" ? "Saved" : "");
+    await changeMode({ name: mode.name, fields: { [key]: key === "sites" ? value.split(",").map((s) => s.trim()).filter(Boolean) : value } }, key === "instruction" ? "Saved" : "");
     return;
   }
   const wanted = compact(value);
@@ -393,7 +394,7 @@ function paintModeState() {
 }
 
 // History: the mode a dictation was made in, when it wasn't Everyday, and what chose it.
-const MODE_WHY = { shortcut: "its shortcut was held", picked: "you picked it", app: "it is set for this app", default: "it was the default" };
+const MODE_WHY = { shortcut: "its shortcut was held", picked: "you picked it", app: "it is set for this app", site: "it is set for this website", default: "it was the default" };
 function modeNote(item) {
   const mode = item.metadata?.dictation_mode;
   if (!mode?.name) return "";

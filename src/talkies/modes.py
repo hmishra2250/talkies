@@ -26,7 +26,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from . import languages
+from . import languages, sites
 from .cleanup import EXACT as EXACT_FIELDS
 from .cleanup import LEVEL_SWITCHES, CleanupProfile
 from .config import MODE_CHOICES, MODE_CUES, MODE_LISTS, MODE_SWITCHES, MODE_TEXTS, TEXTS
@@ -55,7 +55,7 @@ CUE_LISTS: dict[str, tuple[str, ...]] = {
 # The order ``choose`` follows, as the window and the guide say it.
 ORDER = (
     "Talkies uses the mode whose shortcut you hold, then the one you picked for the next "
-    "dictation, then the one for the app in front, then your default."
+    "dictation, then the one for the website, then the app in front, then your default."
 )
 # A transform's shortcut held while dictating, whatever the mode (daemon._rewrite_for_app).
 WITH_A_TRANSFORM = (
@@ -100,6 +100,7 @@ class Mode:
     language: str = ""  # for a speech model that is told one (transcriber.in_language)
     apps: tuple[str, ...] = ()  # where it applies by itself, by name
     kinds: tuple[str, ...] = ()  # and by kind of app (KINDS)
+    sites: tuple[str, ...] = ()  # exact hostnames; adding one allows reading the browser address
     key: str = ""  # its shortcut: held, a dictation in it; tapped, it is picked for the next
     cues: tuple[str, ...] = ()  # what to speak through, hands-free (cues.py)
 
@@ -164,6 +165,8 @@ class Mode:
             said["apps"] = list(self.apps)
         if self.kinds:
             said["kinds"] = list(self.kinds)
+        if self.sites:
+            said["sites"] = list(self.sites)
         return said
 
 
@@ -200,6 +203,7 @@ def choose(
     held: str = "",
     picked: str = "",
     app: str | None = None,
+    host: str = "",
     default: str = "",
 ) -> Chosen:
     """The mode of a dictation starting now. The whole of the choosing order is here (and in
@@ -209,6 +213,7 @@ def choose(
     for why, mode in (
         ("shortcut", find(held, modes)),
         ("picked", find(picked, modes)),
+        ("site", for_site(host, modes)),
         ("app", for_app(app, modes)),
         ("default", find(default, modes)),
     ):
@@ -235,6 +240,15 @@ def for_app(app: str | None, modes: Mapping[str, Mode]) -> Mode | None:
             return mode
     kind = kind_of(name)
     return next((mode for mode in modes.values() if kind in mode.kinds), None)
+
+
+def for_site(host: str, modes: Mapping[str, Mode]) -> Mode | None:
+    """A mode for precisely this hostname; no suffix, wildcard or path matching."""
+
+    host = sites.hostname(host)
+    if not host:
+        return None
+    return next((mode for mode in modes.values() if host in mode.sites), None)
 
 
 def kind_of(app: str) -> str | None:
@@ -307,7 +321,7 @@ def from_table(name: str, table: Mapping[str, Any]) -> Mode:
     user should hear of is ``trouble``'s to say."""
 
     built_in = find(name, BUILT_IN)
-    apps, kinds = (
+    apps, kinds, hosts = (
         [entry for entry in map(_tidy, listed) if entry]
         if isinstance(listed := table.get(key), list)
         else []
@@ -316,6 +330,7 @@ def from_table(name: str, table: Mapping[str, Any]) -> Mode:
     where: dict[str, Any] = {
         "apps": tuple(dict.fromkeys(apps)),
         "kinds": tuple(kind for kind in KINDS if kind in kinds),
+        "sites": tuple(dict.fromkeys(host for value in hosts if (host := sites.hostname(value)))),
         "key": str(table.get("key") or "").strip(),
     }
     if built_in is not None:
@@ -449,6 +464,17 @@ def _checked(fields: Mapping[str, Any], before: Mode) -> dict[str, Any]:
             if value not in MODE_CHOICES[key]:
                 raise ValueError(f"{key}: one of " + ", ".join(MODE_CHOICES[key]))
             out[key] = value
+        elif key == "sites":
+            if not isinstance(value, list | tuple) or not all(isinstance(x, str) for x in value):
+                raise ValueError("Websites are a list of hostnames")
+            if len(value) > MAX_APPS:
+                raise ValueError(f"A mode has up to {MAX_APPS} websites")
+            hosts = [sites.hostname(x) for x in value]
+            if not all(hosts):
+                raise ValueError(
+                    "Use a hostname such as mail.google.com, without a path or wildcard"
+                )
+            out[key] = tuple(dict.fromkeys(hosts))
         elif key in MODE_LISTS:
             out[key] = _listed(value)
             if key == "kinds" and not set(out[key]) <= set(KINDS):

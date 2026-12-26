@@ -2115,7 +2115,10 @@ class TalkiesService:
         chosen = None
         if mode == "dictation":
             chosen = self.modes.choose(
-                app_name, dictation_mode, answering=question is not None or recording.correct
+                app_name,
+                dictation_mode,
+                answering=question is not None or recording.correct,
+                target=target_window_id,
             )
         recording.chosen = chosen
         # A voice note goes with meetings while dictation is on the experimental Nano.
