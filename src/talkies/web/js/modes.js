@@ -525,9 +525,9 @@ async function removeWordSet() {
   const used = wordSetModes(name);
   const draft = S.wordDrafts.get(name);
   try {
-    await turnWords(before, null);
+    const file = await turnWords(before, null);
     S.wordDrafts.delete(name);
-    didWordSet(before, null, { said: `Removed ${name}${used.length ? `, which ${listed(used.map((one) => one.mode))} used` : ""}`, undone: `${name} is back`, used, draft });
+    didWordSet(before, null, { said: `Removed ${name}${used.length ? `, which ${listed(used.map((one) => one.mode))} used` : ""}`, undone: `${name} is back`, used, draft, file });
   } catch (error) {
     S.wordState = error.message;
     if (error.body) await loadModes();

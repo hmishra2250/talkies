@@ -39,8 +39,8 @@ atomic revision check across devices. Keep one writer and use a folder with vers
 in case another writer changes the file at the same instant.
 
 Renaming a client dictionary keeps publishing that dictionary. Removing it disconnects its
-publisher and leaves the shared file as it was. Recreating the dictionary, including Undo, does
-not reconnect it. Publish again explicitly to share its words. To go on in the same file, so that
+publisher and leaves the shared file as it was; the window names the file. Recreating the
+dictionary, including Undo, does not reconnect it, and Undo says so. Publish again explicitly to share its words. To go on in the same file, so that
 nobody has to follow another one, delete that file first.
 
 ## Follow the list

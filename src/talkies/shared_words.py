@@ -133,11 +133,12 @@ class SharedWords:
                 self.error = published.problem(exc) if isinstance(exc, OSError) else str(exc)
 
     @contextlib.contextmanager
-    def dictionary_change(self, old: str, name: str) -> Iterator[None]:
+    def dictionary_change(self, old: str, name: str) -> Iterator[str]:
         """Keep the publisher tied to this dictionary while its local settings change.
         Removal retires it permanently. An interrupted rename leaves it disconnected; one whose
         settings couldn't be written changed nothing, and leaves it as it was.
-        Shared-volume I/O never holds this lock."""
+        Shared-volume I/O never holds this lock. Gives the file that a removal leaves without
+        its publisher, "" for none."""
 
         with self.local:
             state = {}
@@ -150,7 +151,7 @@ class SharedWords:
                 else:
                     state = {}
             try:
-                yield
+                yield str(state["path"]) if state and not name else ""
             except Exception:
                 if state:
                     with contextlib.suppress(OSError):

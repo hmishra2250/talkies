@@ -13,6 +13,7 @@ from . import languages, modes, nano, sites, speech_model
 from .cleanup import CleanupProfile
 from .config import MODE_TEXTS, save_dictionaries, save_modes
 from .modes import Chosen, Mode
+from .platform import tilde
 from .transforms import guess
 
 if TYPE_CHECKING:
@@ -197,7 +198,8 @@ class ServiceModes:
         tables = config.modes
         if entries is None or name != old:
             tables = _with_dictionary(tables, old, name if entries is not None else "")
-        with self._service.shared_words.dictionary_change(old, name if entries is not None else ""):
+        change = self._service.shared_words.dictionary_change
+        with change(old, name if entries is not None else "") as shared:
             save_dictionaries(
                 values,
                 was=config.dictionaries,
@@ -206,7 +208,11 @@ class ServiceModes:
                 renamed=(old, name) if entries is not None and name != old else None,
             )
             config.dictionaries, config.modes = values, tables
-        return {"ok": True}
+        if not shared:
+            return {"ok": True}
+        # Nobody else would say so: those who follow the file go on with what is in it.
+        file = tilde(shared)
+        return {"ok": True, "unshared": file, "message": f"{file} no longer gets its words"}
 
     # ---- shortcuts ---------------------------------------------------------------------------
 

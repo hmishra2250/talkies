@@ -1229,7 +1229,7 @@ class _DashboardContext:
 
         if "dictionary" in payload:
             removing = "entries" in payload and payload["entries"] is None
-            self.service_call(
+            changed = self.service_call(
                 {
                     "command": "remove_dictionary" if removing else "set_dictionary",
                     "name": payload.get("dictionary"),
@@ -1239,7 +1239,9 @@ class _DashboardContext:
                     "was": payload.get("was"),
                 }
             )
-            return self.command({"command": "modes"})
+            # With the shared file it was the list for, if that ended (shared_words.py).
+            ended = {"unshared": changed["unshared"]} if "unshared" in changed else {}
+            return {**self.command({"command": "modes"}), **ended}
         fields = payload.get("fields")
         request: dict[str, object] = {
             "command": "remove_mode" if fields is None else "set_mode",

@@ -574,3 +574,50 @@ return { did, renamed, used, draft, theirs, apps: modes[0].apps };
     assert result["theirs"]["lists"] == {"Atlas": {"theirs": "Theirs"}}
     assert result["theirs"]["said"] == "Atlas has changed since, so it was left as it is"
     assert result["apps"] == ["Slack"]
+
+
+@pytest.mark.skipif(NODE is None, reason="node runs the page")
+def test_removing_a_shared_list_says_what_becomes_of_the_file_and_undo_does_too(tmp_path):
+    result = run_page(
+        tmp_path,
+        LISTS
+        + """
+let shared = ["Atlas"];
+const plain = H.routes["/api/modes"];
+H.routes["/api/modes"] = (request) => {
+  const { dictionary: name, entries } = request.body || {};
+  const answer = plain(request);
+  if (name === undefined || entries !== null || !shared.includes(name)) return answer;
+  shared = [];
+  return { ...answer, unshared: "~/Shared/words.json" };
+};
+const said = [];
+const step = async (what) => {
+  await what();
+  await H.advance(0);
+  said.push(nodes.toast.textContent);
+};
+await press("dictionary-open");
+choose("Atlas");
+await step(() => press("dictionary-remove"));
+await step(() => takeBack("undo"));
+await step(() => takeBack("redo"));
+choose("");
+type("name", "Cobalt"); type("entries", "co belt = Cobalt");
+await step(() => press("dictionary-save"));
+shared = ["Cobalt"]; // published since, in the terminal
+await step(() => takeBack("undo"));
+await step(() => takeBack("redo"));
+return said;
+""",
+    )
+    gone = ". ~/Shared/words.json no longer gets its words"
+    back = ", but ~/Shared/words.json no longer gets its words: publish them again"
+    assert result == [
+        f"Removed Atlas, which Atlas work used{gone}",
+        f"Atlas is back{back}",
+        f"Removed Atlas, which Atlas work used{gone}",
+        "Added Cobalt",
+        f"Removed Cobalt{gone}",
+        f"Added Cobalt{back}",
+    ]
