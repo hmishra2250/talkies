@@ -14,6 +14,7 @@ from test_llm import claude_result, codex_events, fake_cli
 from test_service import SilentTranscriber, service
 
 from talkies import chat
+from talkies.config import state_dir
 from talkies.daemon import ActiveRecording, TalkiesService
 from talkies.live import Segment
 from talkies.llm import ClaudeCLI, CodexCLI, ProviderError, SessionMissing, ToolUseAttempted
@@ -320,7 +321,10 @@ def test_claude_deletes_a_chats_session_with_purge_or_by_its_file(
     kept.mkdir(parents=True)
     (kept / f"{SID}.jsonl").write_text("{}")
     assert ClaudeCLI(executable).forget_session(SID, folder)
-    assert json.loads(record.read_text())["argv"] == ["purge", "-y", str(folder)]
+    seen = json.loads(record.read_text())
+    assert seen["argv"] == ["purge", "-y", str(folder)]
+    # Not in /tmp, where another account could leave settings for it.
+    assert Path(seen["cwd"]) == state_dir().resolve()
     assert not kept.exists()  # the fake's purge did nothing: the file went by itself
     # Another session's file in the same folder would stay.
     kept.mkdir(parents=True)
