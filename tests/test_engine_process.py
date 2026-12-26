@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 from test_heard import recorded
 
-from talkies import chunks, engine_process, heard, outbound, speech_model, transcriber
+from talkies import chunks, engine_process, heard, outbound, own_words, speech_model, transcriber
 from talkies.config import TranscriptionConfig
 from talkies.engine_process import EngineProcess
 from talkies.transcriber import ModelUnavailableError, TranscriptionError
@@ -24,7 +24,7 @@ from talkies.transcriber import ModelUnavailableError, TranscriptionError
 CHILD = """
 import os, socket, sys, time
 from dataclasses import replace
-from talkies import engine_process, outbound, transcriber
+from talkies import engine_process, outbound, own_words, transcriber
 
 class Engine:
     backend = "made/up"
@@ -60,8 +60,17 @@ class Timed(Engine):
     def transcribe_words(self, samples, *, careful=False):
         return [(0.0, 1.0, "careful" if careful else "quick", [0.25]), (1.0, 2.0, "b", None)]
 
+class Scoped(Timed):
+    def transcribe(self, path):
+        _, metadata = super().transcribe(path)
+        return "|".join(own_words.wanted()), metadata
+    def transcribe_samples(self, samples):
+        return [(0.0, 1.0, "|".join(own_words.wanted()))]
+    def transcribe_words(self, samples, *, careful=False):
+        return [(0.0, 1.0, "|".join(own_words.wanted()), None)]
+
 transcriber.make_transcriber = lambda config, **how: (
-    {"whisper": Engine, "told": Told}.get(config.initial_prompt, Timed))(config)
+    {"whisper": Engine, "told": Told, "scoped": Scoped}.get(config.initial_prompt, Timed))(config)
 raise SystemExit(engine_process.main())
 """
 
@@ -432,3 +441,61 @@ def test_numbers_from_numpy_pass() -> None:
     replies = io.BytesIO()
     engine_process._answer(replies, Engine(), ("hello", {"probability": np.float32(0.5)}))
     assert json.loads(replies.getvalue())["result"] == ["hello", {"probability": 0.5}]
+
+
+@pytest.mark.parametrize("operation", ["file", "samples", "words"])
+def test_recording_vocabulary_crosses_real_child_without_leaking_between_clients(engine, operation):
+    one = engine("scoped")
+
+    def hear():
+        if operation == "file":
+            return one.transcribe(Path("recording"))[0]
+        if operation == "words" and one.transcribe_words is None:
+            one.load()  # the fake child offers word times, unlike the planned Whisper
+        method = one.transcribe_words if operation == "words" else one.transcribe_samples
+        return method(np.ones(16))[0][2]
+
+    assert not one.loaded
+    with own_words.listening_for(["ClientOne", "ClientOne"]):
+        assert hear() == "ClientOne"  # includes the first lazy child start
+    with own_words.listening_for(["ClientTwo"]):
+        assert hear() == "ClientTwo"
+    assert hear() == ""
+    assert own_words.wanted() == ()
+
+
+def test_recording_vocabulary_survives_child_restart(engine, tmp_path):
+    one = engine("scoped")
+    path = tmp_path / "crash once"
+    path.touch()
+    with own_words.listening_for(["ClientOne"]):
+        assert one.transcribe(path)[0] == "ClientOne"
+    assert one.transcribe(Path("recording"))[0] == ""
+
+
+def test_failed_recording_does_not_leave_its_vocabulary_in_child(engine, caplog):
+    one = engine("scoped")
+    with (
+        own_words.listening_for(["PrivateClient"]),
+        pytest.raises(TranscriptionError, match="can't read it"),
+    ):
+        one.transcribe(Path("bad"))
+    assert one.transcribe(Path("recording"))[0] == ""
+    assert "PrivateClient" not in caplog.text
+
+
+def test_legacy_worker_requests_explicitly_clear_vocabulary():
+    class Engine:
+        def transcribe(self, path):
+            return own_words.wanted()
+
+    with own_words.listening_for(["OuterClient"]):
+        assert engine_process._run(Engine(), {"op": "transcribe", "path": "clip"}, b"") == ()
+        assert own_words.wanted() == ("OuterClient",)
+
+
+@pytest.mark.parametrize("vocabulary", ["PrivateClient", ["PrivateClient", 3], ["x"] * 2001])
+def test_invalid_vocabulary_does_not_echo_private_values(vocabulary):
+    with pytest.raises(ValueError, match="^Invalid recording vocabulary$"):
+        engine_process._run(None, {"vocabulary": vocabulary}, b"")
+    assert own_words.wanted() == ()
