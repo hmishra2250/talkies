@@ -19,6 +19,7 @@ from .project_terms import (
     everyday_word,
     one_of,
 )
+from .said_twice import last_mark
 from .spoken_code import write_code
 from .spoken_marks import bullet_points, keep_mentions, release
 from .spoken_numbers import write_numbers
@@ -165,6 +166,42 @@ _SENTENCE_START = re.compile(r"(?:^|[.!?][\"')\]]?\s+|\n\s*)$")
 _CAPITAL = "\x00"
 
 
+# What stands right before a word is asked of every filler, name and correction. Searching the
+# text from its start for each took minutes for a meeting of hours, so each search begins where
+# the earliest match could: ``pattern.search(text, from, end)`` still knows the text's real start.
+def _spaces_back(text: str, end: int) -> int:
+    """Where the white space before ``end`` begins."""
+
+    while end and text[end - 1].isspace():
+        end -= 1
+    return end
+
+
+def _words_back(text: str, end: int, words: int = 6) -> int:
+    """Where the last ``words`` before ``end`` begin."""
+
+    while words and end:
+        end = _spaces_back(text, end)
+        while end and not text[end - 1].isspace():
+            end -= 1
+        words -= 1
+    return end
+
+
+def _opens_sentence(text: str, end: int) -> bool:
+    """Whether a sentence or a line starts at ``end``."""
+
+    # A mark and a closing quote are the most that stand before the space.
+    since = max(0, _spaces_back(text, end) - 2)
+    return _SENTENCE_START.search(text, since, end) is not None
+
+
+def _paused(text: str, end: int) -> bool:
+    """Whether a comma is the last thing before ``end``."""
+
+    return text.endswith(",", 0, _spaces_back(text, end))
+
+
 def remove_fillers(text: str, language: str = "") -> str:
     """Drop um, uh, er and hmm with the commas around them; a sentence they began is
     capitalised again ("Um, so we can" -> "So we can"). ``language``: the one set, if any."""
@@ -174,7 +211,7 @@ def remove_fillers(text: str, language: str = "") -> str:
     def drop(match: re.Match[str]) -> str:
         if match.group("sound").casefold() in words:
             return match.group(0)
-        return _CAPITAL if _SENTENCE_START.search(text[: match.start()]) else " "
+        return _CAPITAL if _opens_sentence(text, match.start()) else " "
 
     value = _FILLER.sub(drop, text)
     value = re.sub(_CAPITAL + r"[\s,]*(\w)?", lambda m: (m.group(1) or "").upper(), value).replace(
@@ -216,13 +253,14 @@ def remove_hesitations(text: str, language: str = "") -> str:
     def drop(match: re.Match[str]) -> str:
         if match.group("sound").casefold() in words:
             return match.group(0)
-        before = text[: match.start()]
+        start = match.start()
+        since = _words_back(text, start, 2)
         paused = "," in match.group("before")
-        if not paused and _NOT_HESITATION.search(before):
+        if not paused and _NOT_HESITATION.search(text, since, start):
             return match.group(0)
-        if _SENTENCE_START.search(before):
+        if _opens_sentence(text, start):
             return _CAPITAL
-        clause = paused and match.group("after") and not _MID_PHRASE.search(before)
+        clause = paused and match.group("after") and not _MID_PHRASE.search(text, since, start)
         return ", " if clause else " "
 
     value = _HESITATION.sub(drop, text)
@@ -338,19 +376,33 @@ _TIC = re.compile(
     r"(?P<tic>[Yy]ou know|I mean|[Ll]ike|[Yy]eah)"
     r"(?![\w'’-])(?P<after>[ \t]*,)?"
 )
-_WORD_BEFORE = re.compile(r"([\w'’]+)[^\w'’]*$")
-_WORD_AFTER = re.compile(r"^[^\w'’]*([\w'’]+)")
+_WORD_AFTER = re.compile(r"[^\w'’]*([\w'’]+)")
+
+
+def _word_before(text: str, end: int) -> str:
+    """The last word before ``end``, whatever marks follow it."""
+
+    def in_word(letter: str) -> bool:
+        return letter.isalnum() or letter in "_'’"
+
+    while end and not in_word(text[end - 1]):
+        end -= 1
+    start = end
+    while start and in_word(text[start - 1]):
+        start -= 1
+    return text[start:end]
 
 
 def _like_goes(text: str, match: re.Match[str], previous: str, following: str) -> bool:
     """Whether this "like" is plainly a filler: between pauses, or in one of a few patterns."""
 
-    lead, end = text[: match.start("tic")], match.end("tic")
-    start = _SENTENCE_START.search(lead) is not None
-    joins = _JOINS.search(lead) is not None
-    said_of = _BE.search(lead)
+    at, end = match.start("tic"), match.end("tic")
+    since = _words_back(text, at)
+    start = _opens_sentence(text, at)
+    joins = _JOINS.search(text, since, at) is not None
+    said_of = _BE.search(text, since, at)
     person = said_of is not None and said_of.group("person") is not None
-    paused = lead.rstrip().endswith(",")
+    paused = _paused(text, at)
     if match.group("after") and (start or joins or paused):
         if following[:1].isdigit() or following.casefold() in _LIKE_NUMBERS:
             return False  # about: "like, ten minutes"
@@ -358,7 +410,7 @@ def _like_goes(text: str, match: re.Match[str], previous: str, following: str) -
             return False  # an example: "a model, like, VLM"
         if person:
             return _OF_A_PERSON.match(text, end) is not None
-        if _LIKE_ASKED.search(lead):
+        if _LIKE_ASKED.search(text, since, at):
             return True
         listed = said_of is None and _LIKE_LISTED.match(text, end) is not None
         plural = len(previous) > 3 and previous.endswith("s") and not previous.endswith("ss")
@@ -368,28 +420,30 @@ def _like_goes(text: str, match: re.Match[str], previous: str, following: str) -
     return bool(
         (said_of and (_LIKE_DOING if person else _LIKE_VERY).match(text, end))
         or (joins and _LIKE_CLAUSE.match(text, end))
-        or (_HAS.search(lead) and _LIKE_A.match(text, end))
+        or (_LIKE_A.match(text, end) and _HAS.search(text, last_mark(text, at), at))
     )
 
 
 def _you_know_goes(text: str, match: re.Match[str], previous: str) -> bool:
     """Whether this "you know" is plainly a filler, and not what somebody knows."""
 
-    lead, end = text[: match.start("tic")], match.end("tic")
+    at, end = match.start("tic"), match.end("tic")
     if previous in _YOU_KNOW_KEEP_AFTER or previous in ("know", "knows"):
         return False
-    paused = lead.rstrip().endswith(",")
+    paused = _paused(text, at)
+    since = _words_back(text, at)
+    known = _KNOWN.search(text, last_mark(text, at), at) is not None
     if match.group("after"):
-        opens = _SENTENCE_START.search(lead) or _AND_YOU_KNOW.search(lead)
-        if paused or (opens and not _KNOWN.search(lead)):
+        opens = _opens_sentence(text, at) or _AND_YOU_KNOW.search(text, since, at)
+        if paused or (opens and not known):
             return not _YOU_KNOW_ASKS.match(text, match.end())
-    if _KNOWN.search(lead):
+    if known:
         return False
     if paused:
         return _ENDS_HERE.match(text, end) is not None
     if previous in _HARD:
         return match.group("after") is not None or _ENDS_HERE.match(text, end) is not None
-    return bool(_IT_IS.search(lead) and _YOU_KNOW_THEN.match(text, end))
+    return bool(_IT_IS.search(text, since, at) and _YOU_KNOW_THEN.match(text, end))
 
 
 def _yeah_goes(text: str, match: re.Match[str], previous: str) -> bool:
@@ -397,11 +451,11 @@ def _yeah_goes(text: str, match: re.Match[str], previous: str) -> bool:
 
     if previous in _YEAH_KEEP_AFTER:
         return False
-    lead = text[: match.start("tic")]
+    at = match.start("tic")
     ends = _ENDS_HERE.match(text, match.end()) is not None
-    if lead.rstrip().endswith(","):
+    if _paused(text, at):
         return match.group("after") is not None or ends
-    joins = _JOINS.search(lead) is not None
+    joins = _JOINS.search(text, _words_back(text, at), at) is not None
     return joins or (previous == "so" and (match.group("after") is not None or ends))
 
 
@@ -418,28 +472,28 @@ def remove_verbal_tics(text: str) -> str:
 
     def drop(match: re.Match[str]) -> str:
         tic = match.group("tic").casefold()
-        before_text = text[: match.start()]
-        start = _SENTENCE_START.search(before_text) is not None
-        word_before = _WORD_BEFORE.search(before_text)
-        previous = word_before.group(1).casefold() if word_before and not start else ""
+        before = match.start()
+        start = _opens_sentence(text, before)
+        previous = "" if start else _word_before(text, before).casefold()
         if tic == "like":
-            word_after = _WORD_AFTER.search(text[match.end("tic") :])
+            word_after = _WORD_AFTER.match(text, match.end("tic"))
             goes = _like_goes(text, match, previous, word_after.group(1) if word_after else "")
         elif tic == "you know":
             goes = _you_know_goes(text, match, previous)
         elif tic == "i mean":
             opens = _I_MEAN_OPENS.match(text, match.end("tic"))
-            goes = start and bool(opens or (match.group("after") and not before_text.strip()))
+            alone = match.group("after") and _spaces_back(text, before) == 0
+            goes = start and bool(opens or alone)
         else:
             goes = not start and _yeah_goes(text, match, previous)
         if not goes:
             return match.group(0)
         if start:
             return _CAPITAL
-        if tic != "yeah" and _JOINS.search(before_text):
+        if tic != "yeah" and _JOINS.search(text, _words_back(text, before), before):
             return " "  # "but like, why" -> "but why"
         # "it's hard you know, but" -> "it's hard, but": the comma after it ended a clause.
-        paused = text[: match.start("tic")].rstrip().endswith(",")
+        paused = _paused(text, match.start("tic"))
         return ", " if match.group("after") and not paused else " "
 
     value = _TIC.sub(drop, text)
@@ -527,6 +581,7 @@ _SCRATCH = re.compile(
 _CONDITION = re.compile(
     r"\b(?:if|when|whenever|unless|where|in case)\b[^.!?।॥\n]*,\s*$", re.IGNORECASE
 )
+_ENDS = ".!?।॥"
 # A danda ends a Hindi sentence, a space after it or not.
 _BOUNDARY = re.compile(r"[.!?]\s+|[।॥]\s*|\n")
 # "Do not forget that", "don't cancel that": an instruction, not a retraction.
@@ -651,16 +706,19 @@ def _goes_on(more: list[str], kind: str, *, clock: bool, takes_back: bool) -> bo
 def _scratch(value: str) -> str:
     position = 0
     while match := _SCRATCH.search(value, position):
-        said_before = value[: match.start()]
+        start = match.start()
+        since = _words_back(value, start, 2)
         never_mind = match.group(0).casefold().startswith("never")
-        if _NEGATED.search(said_before) or (never_mind and _CONDITION.search(said_before)):
+        if _NEGATED.search(value, since, start) or (
+            never_mind and _CONDITION.search(value, last_mark(value, start, _ENDS), start)
+        ):
             position = match.end()
             continue
         if (
             match.group(0)[-1:].isalpha()
             and re.match(r"\s+[\w'’]", value[match.end() :])
             and (
-                _SCRATCH_VERB_BEFORE.search(value[: match.start()])
+                _SCRATCH_VERB_BEFORE.search(value, since, start)
                 or _SCRATCH_OBJECT_AFTER.match(value, match.end())
             )
         ):
@@ -671,15 +729,27 @@ def _scratch(value: str) -> str:
         if before and before[-1] in ".!?।॥\n":
             # "Meet at noon. Scratch that." takes back the whole previous sentence.
             before = before[:-1].rstrip()
-        ends = [boundary.end() for boundary in _BOUNDARY.finditer(before)]
-        kept = before[: ends[-1]] if ends else ""
+        kept = before[: _last_boundary(before)]
         if kept and kept[-1] not in " \n":
             kept += " "
         if after and (not kept.strip() or kept.rstrip()[-1:] in ".!?।॥" or kept.endswith("\n")):
             after = after[0].upper() + after[1:]
         value = (kept + after).strip() if kept.strip() else after
-        position = 0
+        # On from the seam, and a few words before it: more was said the same way across it.
+        position = _words_back(value, min(len(kept.lstrip()), len(value)), 8)
     return value
+
+
+def _last_boundary(text: str) -> int:
+    """Where the last sentence of ``text`` begins."""
+
+    at = len(text)
+    while at:
+        at = last_mark(text, at, _ENDS)
+        ends = [boundary.end() for boundary in _BOUNDARY.finditer(text, at)]
+        if ends:
+            return ends[-1]
+    return 0
 
 
 # "Move lunch to one? Actually no, let's say one thirty.": the correction is a sentence of its own.
@@ -692,6 +762,11 @@ _NO_LETS_SAY = re.compile(
 )
 
 
+# A correction is of one of the last four words, judged by the two before it. What was said before
+# them stays in one piece: splitting a whole meeting for each correction took seconds.
+_LOOKED_AT = 8
+
+
 def _correct_after(value: str, taken: list[tuple[str, str, str]] | None = None) -> str:
     """ "Can we move lunch to one? Actually no, let's say one thirty." -> "Can we move lunch to
     one thirty?": only the last word before it, and only for another of its kind."""
@@ -700,7 +775,7 @@ def _correct_after(value: str, taken: list[tuple[str, str, str]] | None = None) 
     while match := _NO_LETS_SAY.search(value, position):
         position = match.end()
         before, new_words = value[: match.start()], match.group("new").split()
-        old_words = before.split(" ")
+        old_words = before.rsplit(" ", _LOOKED_AT)
         kind = _kind(old_words[-1])
         clock = _CLOCK.search(match.group("new")) is not None
         if (
@@ -710,7 +785,7 @@ def _correct_after(value: str, taken: list[tuple[str, str, str]] | None = None) 
             or _kind(new_words[0]) != kind
             or not _goes_on(new_words[1:], str(kind), clock=clock, takes_back=False)
             or _part_of_longer(old_words[:-1], str(kind), new_words)
-            or _DENIED.search(before)
+            or _DENIED.search(before, last_mark(before, len(before), _ENDS))
         ):
             continue
         end = match.group("end") if match.group("end") != "," else match.group("stop")
@@ -740,13 +815,13 @@ def _correct(value: str, taken: list[tuple[str, str, str]] | None = None) -> str
         if before.rstrip()[-1:] in "।॥":  # after a Hindi sentence: new words, as above
             continue
         # "When I say five, I mean five sharp": a definition, not a correction.
-        if "mean" in marks and _I_MEAN_DEFINES.search(before):
+        if "mean" in marks and _I_MEAN_DEFINES.search(before, last_mark(before, len(before))):
             continue
         if marks.startswith(("no", "make", "i mean")) and not match.group("pause"):
             continue  # "there are no 3", "these 2 make it 5", "by noon I mean midday"
         if marks.endswith("wait") and not match.group("after"):
             continue
-        if _DENIED.search(before):
+        if _DENIED.search(before, last_mark(before, len(before), _ENDS)):
             continue
         restated = _RESTATED.match(tail)
         if not restated:
@@ -771,7 +846,7 @@ def _correct(value: str, taken: list[tuple[str, str, str]] | None = None) -> str
         if (not takes_back or (kind == "name" and "sorry" in marks)) and not _THEN.match(rest):
             continue
         clock = _CLOCK.search(tail[:end]) is not None
-        old_words = before.split(" ")
+        old_words = before.rsplit(" ", _LOOKED_AT)
         # The corrected word is among the last few before the marker, of the same kind.
         for back in range(1, min(4, len(old_words)) + 1):
             index = len(old_words) - back
@@ -968,6 +1043,7 @@ _LIST_NOT_AFTER = {
 }
 _LIST_BOUNDARY = re.compile(r"(?:^|[.:;!?]\s+|,\s+(?:and\s+)?)$", re.IGNORECASE)
 _LIST_WORD = re.compile(r"[A-Za-z']+")
+_OF_ALL = re.compile(r"\s*of\s+all", re.IGNORECASE)
 _LIST_SENTENCE_END = re.compile(r"[.!?](?=\s|$)")
 
 
@@ -999,9 +1075,10 @@ def _markers(text: str) -> list[tuple[int, int, bool]] | None:
                 rf"(?<![\w'])(?:{alternatives})(?![\w'])", text[position:], re.IGNORECASE
             ):
                 start, end = position + candidate.start(), position + candidate.end()
-                before = _LIST_WORD.findall(text[:start])
-                after = _LIST_WORD.findall(text[end:])
-                strong = bool(_LIST_BOUNDARY.search(text[:start]))
+                before = _LIST_WORD.findall(text, _words_back(text, start, 1), start)
+                after = _LIST_WORD.search(text, end)
+                since = _words_back(text, start, 3)
+                strong = _LIST_BOUNDARY.search(text, since, start) is not None
                 if family == 2 and not strong:
                     continue
                 if not after:
@@ -1010,13 +1087,13 @@ def _markers(text: str) -> list[tuple[int, int, bool]] | None:
                 if family == 0 and not strong and before and before[-1].lower() in _LIST_NOT_BEFORE:
                     continue
                 # "First, to grow revenue": a comma after it marks an item, whatever follows.
-                listed = text[end:].startswith(",") or text[start:end].lower() in (
+                listed = text.startswith(",", end) or text[start:end].lower() in (
                     "finally",
                     "lastly",
                 )
-                if family == 0 and not listed and after[0].lower() in _LIST_NOT_AFTER:
+                if family == 0 and not listed and after.group().lower() in _LIST_NOT_AFTER:
                     continue
-                if family == 0 and index == 0 and re.match(r"\s*of\s+all", text[end:], re.I):
+                if family == 0 and index == 0 and _OF_ALL.match(text, end):
                     continue
                 match = (start, end, strong)
                 break
@@ -1342,8 +1419,14 @@ def _plain_name(term: str) -> bool:
     return term.isalpha() and term[:1].isupper() and term[1:].islower()
 
 
+_AFTER_STOP = re.compile(r"(?:^|[.!?:]\s+|\n)$")
+
+
 def _starts_sentence(text: str, start: int) -> bool:
-    return re.search(r"(?:^|[.!?:]\s+|\n)$", text[:start]) is not None
+    """Whether a sentence, a line or what follows a colon starts at ``start``."""
+
+    since = max(0, _spaces_back(text, start) - 1)
+    return _AFTER_STOP.search(text, since, start) is not None
 
 
 def _heard_in_lowercase(text: str, start: int, heard: str) -> bool:
@@ -1352,6 +1435,8 @@ def _heard_in_lowercase(text: str, start: int, heard: str) -> bool:
     return heard[1:].islower() and (heard[:1].islower() or _starts_sentence(text, start))
 
 
+_NAME_BEFORE = re.compile(r"([^\W\d_][\w'’.-]*)\s+$")
+_NAME_AFTER = re.compile(r"\s+([^\W\d_][\w'’-]*)")
 _TITLES = frozenset({"mr", "mrs", "ms", "mx", "dr", "prof", "sir", "st"})
 
 
@@ -1361,12 +1446,12 @@ def _in_longer_name(text: str, token: re.Match[str]) -> bool:
     def name(word: str) -> bool:
         return word[:1].isupper() and word != "I" and not common_word(word)
 
-    before = re.search(r"([^\W\d_][\w'’.-]*)\s+$", text[: token.start()])
+    before = _NAME_BEFORE.search(text, _words_back(text, token.start(), 1), token.start())
     if before:
         word = before.group(1).rstrip(".")
         if word.casefold() in _TITLES or name(word):
             return True
-    after = re.match(r"\s+([^\W\d_][\w'’-]*)", text[token.end() :])
+    after = _NAME_AFTER.match(text, token.end())
     return after is not None and name(after.group(1))
 
 
@@ -1506,7 +1591,7 @@ def apply_context(text: str, terms: list[str], *, vocabulary: list[str] | None =
         key = heard.casefold()
         if key in shown or key in mine or common_word(heard):
             return heard
-        starts = re.search(r"(?:^|[.!?:]\s+|\n)$", text[: match.start()]) is not None
+        starts = _starts_sentence(text, match.start())
         if starts and not _COMMON:
             return heard  # a capital starting a sentence says nothing without the word list
         scored = sorted(

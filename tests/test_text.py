@@ -879,3 +879,59 @@ def test_a_new_sentence_that_corrects_nothing_for_certain_stays(said: str) -> No
 )
 def test_like_between_two_pauses_in_a_question_is_a_filler(said: str, written: str) -> None:
     assert remove_verbal_tics(said) == written
+
+
+def test_a_long_text_takes_no_longer_a_word_than_a_short_one(monkeypatch) -> None:
+    """Hours of a meeting are cleaned as one text. Every rule looks around a word, never back to
+    the start of all that was said: letters read are counted, as a clock can't be trusted here."""
+
+    from talkies import text as cleaning
+
+    read = 0
+
+    class Counted:
+        """A pattern that says how much text it was given to look through."""
+
+        def __init__(self, pattern) -> None:
+            self.pattern = pattern
+
+        def search(self, text, since=0, end=None):
+            nonlocal read
+            end = len(text) if end is None else end
+            found = self.pattern.search(text, since, end)
+            read += (found.start() if found else end) - since
+            return found
+
+    looking_back = "_SENTENCE_START _AFTER_STOP _NAME_BEFORE _JOINS _BE _HAS _LIKE_ASKED"
+    looking_back += " _AND_YOU_KNOW _KNOWN _IT_IS _NOT_HESITATION _MID_PHRASE _LIST_BOUNDARY"
+    looking_back += " _DENIED _I_MEAN_DEFINES _NEGATED _CONDITION _SCRATCH_VERB_BEFORE"
+    for name in looking_back.split():
+        monkeypatch.setattr(cleaning, name, Counted(getattr(cleaning, name)))
+
+    said = (
+        "Um, we asked Jithub about the camera, like, today, and it was you know the best. "
+        "I know we need like a better cache, you know, but like, why, uh, not? "
+        "Meet on Tuesday, no, Wednesday. When I say noon, I mean noon. First we eat. "
+        "Never mind the shelf. Please scratch that line from the plan, and yeah, it works. "
+    )
+    words = ["Priya", "GitHub", "AtlasKit"]
+
+    def looked_through(times: int) -> int:
+        nonlocal read
+        read = 0
+        for hesitations in (False, True):
+            normalize_text(
+                said * times,
+                fillers=not hesitations,
+                hesitations=hesitations,
+                backtrack=True,
+                tics=True,
+                lists=True,
+                vocabulary=words,
+                context=["Marcus"],
+            )
+        return read
+
+    short, long = looked_through(10), looked_through(80)
+    assert short > 0
+    assert long < 12 * short  # 8 times the words; read from the start each time it is 64
