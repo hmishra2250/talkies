@@ -2263,6 +2263,7 @@ def _outcomes_dict(row: dict[str, Any], found: outcomes.Outcomes) -> dict[str, A
     return {
         "id": int(row["id"]),
         "title": meeting_title(row),
+        "created_at": row.get("created_at"),  # and so _items_read names the meeting
         "local_time": _local_time(row.get("created_at")),
         "source": found.source,
         **({"unconfirmed": True} if _unconfirmed(found).startswith(" (unconf") else {}),
