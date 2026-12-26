@@ -4,6 +4,8 @@ brings over what can be read of it, and says so until that was seen."""
 from __future__ import annotations
 
 import json
+import os
+import shutil
 import sqlite3
 import time
 from pathlib import Path
@@ -11,8 +13,9 @@ from pathlib import Path
 import pytest
 from test_service import _write_wav, service
 
-from talkies import history_rescue
+from talkies import history_rescue, recording_inbox
 from talkies.config import state_dir
+from talkies.platform import in_words
 from talkies.store import TranscriptStore, is_private
 
 PAGE = 4096
@@ -122,6 +125,146 @@ def test_sound_without_its_words_comes_back_private(tmp_path, monkeypatch) -> No
     assert "lost with the damaged history" in str(row)
 
 
+def test_it_comes_back_private_at_a_later_start_too(tmp_path, monkeypatch) -> None:
+    """Talkies ended, or the disk was full, before it was in the new history."""
+
+    first = service(tmp_path, monkeypatch)
+    spoiled(first.store.database, zero_the_header)
+    history_rescue.opened(first.store.database)
+    folder = tmp_path / "data" / "talkies" / "recordings"
+    folder.mkdir(parents=True, exist_ok=True)
+    _write_wav(folder / "2026-12-20_10-00-00-000000-dictation.wav")
+    instance = service(tmp_path, monkeypatch)
+    (row,) = instance.store.recent(limit=10)
+    assert is_private(row) and "lost with the damaged history" in str(row)
+
+
+def leaves(database: Path, words: bytes) -> list[int]:
+    """The pages that hold rows with these words."""
+
+    data = database.read_bytes()
+    pages = [data[at : at + PAGE] for at in range(0, len(data), PAGE)]
+    return [number for number, page in enumerate(pages) if page[:1] == b"\x0d" and words in page]
+
+
+def readable(database: Path, last: int, what: str = "*") -> list[int]:
+    found = []
+    with sqlite3.connect(database) as connection:
+        for number in range(1, last + 1):
+            try:
+                ask = f"SELECT {what} FROM transcripts WHERE id = {number}"
+                found += [number] if connection.execute(ask).fetchone() else []
+            except sqlite3.DatabaseError:
+                continue
+    return found
+
+
+@pytest.mark.parametrize("broken", [(3,), (0, 5, 6), (-1,), (2, -2, -1)])
+def test_every_row_that_can_be_read_comes_over_also_beside_a_broken_page(tmp_path, broken) -> None:
+    database = tmp_path / "history.sqlite3"
+    filled(database)
+    TranscriptStore(database)
+    pages = leaves(database, b": tea at four")
+
+    def noise(data: bytearray) -> None:
+        for one in broken:
+            data[pages[one] * PAGE : (pages[one] + 1) * PAGE] = b"\x5a\xa5" * (PAGE // 2)
+
+    spoiled(database, noise)
+    whole = readable(database, 400)
+    assert 300 < len(whole) < 400
+    store = history_rescue.opened(database)
+    assert sorted(row["id"] for row in store.recent(limit=1000)) == whole
+
+
+def test_a_long_meeting_keeps_its_words_when_only_its_lines_are_broken(tmp_path) -> None:
+    database = tmp_path / "history.sqlite3"
+    store = TranscriptStore(database)
+    for number in range(1, 6):
+        store.save(
+            mode="meeting",
+            text=f"Meeting {number}. " + "We ship on Friday. " * 40,
+            audio_path=None,
+            note_path=None,
+            metadata={"title": f"M{number}", "segments": [f"LINES-{number} " * 6000]},
+        )
+
+    def one_page_of_the_third(data: bytearray) -> None:
+        page = data.index(b"LINES-3 " * 400) // PAGE + 3
+        assert b"LINES-3" in data[page * PAGE : (page + 1) * PAGE]
+        data[page * PAGE : page * PAGE + 4] = b"\xff\xff\xff\xff"  # where it goes on
+
+    spoiled(database, one_page_of_the_third)
+    rows = {row["id"]: row for row in history_rescue.opened(database).recent(limit=10)}
+    assert sorted(rows) == [1, 2, 3, 4, 5]
+    assert rows[3]["text"].startswith("Meeting 3.") and is_private(rows[3])
+    assert not is_private(rows[2]) and "LINES-2" in rows[2]["metadata_json"]
+
+
+@pytest.mark.parametrize("room", [12, 40, None])
+def test_without_room_on_the_disk_nothing_is_changed_and_it_is_said(
+    tmp_path, monkeypatch, room
+) -> None:
+    database = tmp_path / "history.sqlite3"
+    filled(database)
+    old = spoiled(database, two_noise_pages)
+    connect = TranscriptStore._connect
+
+    def limited(self, waits=None):
+        connection = connect(self, waits)
+        if "anew" in self.database.name:
+            connection.execute(f"PRAGMA max_page_count = {room}")
+        return connection
+
+    with monkeypatch.context() as full:
+        if room:
+            full.setattr(TranscriptStore, "_connect", limited)
+        else:
+            nearly = shutil.disk_usage(tmp_path)._replace(free=1000)
+            full.setattr(history_rescue.shutil, "disk_usage", lambda _path: nearly)
+        with pytest.raises(OSError, match="Make room, then start Talkies again") as said:
+            history_rescue.opened(database)
+    assert "MB free on the disk" in in_words(said.value)
+    assert database.read_bytes() == old
+    assert [one.name for one in tmp_path.iterdir()] == ["history.sqlite3"]
+    assert len(history_rescue.opened(database).recent(limit=1000)) > 300
+
+
+def test_cut_off_between_its_last_two_steps_the_next_start_finishes_it(
+    tmp_path, monkeypatch
+) -> None:
+    database = tmp_path / "history.sqlite3"
+    filled(database)
+    spoiled(database, two_noise_pages)
+
+    def no_links(*_paths) -> None:
+        raise OSError("this disk has no links")
+
+    replace = os.replace
+
+    def cut_off(old, new) -> None:
+        if Path(new) == database:
+            raise KeyboardInterrupt
+        replace(old, new)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(history_rescue.os, "link", no_links)
+        patch.setattr(history_rescue.os, "replace", cut_off)
+        with pytest.raises(KeyboardInterrupt):
+            history_rescue.opened(database)
+    assert not database.exists()
+    store = history_rescue.opened(database)
+    assert len(store.recent(limit=1000)) > 300 and history_rescue.trouble(store)
+
+
+def test_a_recording_folder_doesnt_bring_in_again_what_was_deleted(tmp_path) -> None:
+    database = tmp_path / "history.sqlite3"
+    filled(database)
+    recording_inbox.remember(TranscriptStore(database), "abc" * 10)
+    spoiled(database, two_noise_pages)
+    assert recording_inbox.known(history_rescue.opened(database), "abc" * 10)
+
+
 def test_a_journal_beside_the_old_file_goes_with_it(tmp_path) -> None:
     database = tmp_path / "history.sqlite3"
     filled(database, 20)
@@ -167,7 +310,7 @@ def test_a_broken_page_that_opening_doesnt_read_is_found_at_the_start(tmp_path) 
     spoiled(database, last_row)
     TranscriptStore(database)  # nothing is noticed here
     store = history_rescue.opened(database)
-    assert store.begun_anew and len(store.recent(limit=1000)) > 350
+    assert history_rescue.trouble(store) and len(store.recent(limit=1000)) > 350
 
 
 def test_an_empty_file_and_a_sound_one_are_opened_as_ever(tmp_path) -> None:

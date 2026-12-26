@@ -2,8 +2,10 @@
 
 It is kept under a dated name, never deleted, and a new one is begun with whatever can still be read
 from it, so that Talkies starts and records. Only damage counts: a history that another program
-holds, or that Talkies may not open, is left as it is (``damaged``). The new history remembers
-where the old one is until the person has seen it (``trouble``, ``seen``).
+holds, or that Talkies may not open, is left as it is (``damaged``). So is a damaged one while the
+disk has no room for the new: Talkies says so instead of starting, and brings it over at the next
+start. The new history remembers where the old one is until the person has seen it (``trouble``,
+``seen``).
 
 Recordings whose rows are gone come back as every recording without one does, to be transcribed
 again (TranscriptStore.recover_orphaned_audio), as private ones: whether they were can't be told.
@@ -15,25 +17,34 @@ import contextlib
 import json
 import logging
 import os
+import shutil
 import sqlite3
 import time
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from .config import state_dir
-from .platform import tilde
-from .store import RECORDING_MODES, TranscriptStore, keep_in_memory
+from .platform import disk_full, tilde
+from .store import BEGUN_ANEW, RECORDING_MODES, TranscriptStore, keep_in_memory
 
 LOG = logging.getLogger(__name__)
 SET_ASIDE = "set_aside"  # meta: the old file, when, and how many recordings came over
 # Folders first: a recording says which one it is in.
 _TABLES = ("folders", "transcripts", "voice_samples", "own_todos")
 _WORKED_OUT = {"search_text", "word_count"}  # by Talkies, from the rest
-_FARTHEST = 2**40  # further on than any row
 _AT_ONCE = 200
+_SPARE = 20_000_000  # bytes left free beside the new history
 LOOK_SECONDS = 3.0
+# What reading a broken page or row ends in: damage, a disk that can't read it, a length that was
+# never written.
+_UNREADABLE = {
+    sqlite3.SQLITE_CORRUPT,
+    sqlite3.SQLITE_NOTADB,
+    sqlite3.SQLITE_IOERR,
+    sqlite3.SQLITE_TOOBIG,
+}
 # Room in the file that nothing uses: every row can be read.
 HARMLESS = ("never used",)
 _BESIDE = ("-journal", "-wal", "-shm")  # what SQLite puts next to a database
@@ -53,6 +64,9 @@ def opened(database: Path | None = None) -> TranscriptStore:
     """The history. A damaged one is set aside, and a new one begun with what can be read."""
 
     database = database or state_dir() / "history.sqlite3"
+    anew = database.with_name("history.anew.sqlite3")
+    if anew.exists() and not database.exists():
+        _finish(anew, database)
     try:
         store = TranscriptStore(database)
         with contextlib.closing(store._connect(waits=0)) as connection:
@@ -64,18 +78,29 @@ def opened(database: Path | None = None) -> TranscriptStore:
             raise
         why = str(exc)
     LOG.error("The history is damaged (%s): keeping it aside and beginning a new one", why)
-    anew = database.with_name("history.anew.sqlite3")
-    for name in (anew, *(Path(f"{anew}{end}") for end in _BESIDE)):
-        name.unlink(missing_ok=True)  # one that was cut short
-    fresh = TranscriptStore(anew)
-    anew.chmod(0o600)
-    brought = _bring_over(database, fresh)
     aside = _free_name(database)
-    with fresh._connect() as connection:
-        about = {"file": str(aside), "brought": brought}
-        connection.execute(
-            "INSERT OR REPLACE INTO meta VALUES (?, ?)", (SET_ASIDE, json.dumps(about))
-        )
+    _remove(anew)  # one that was cut short
+    try:
+        if shutil.disk_usage(database.parent).free < database.stat().st_size + _SPARE:
+            raise _no_room(database)
+        fresh = TranscriptStore(anew)
+        anew.chmod(0o600)
+        brought = _bring_over(database, fresh)
+        with contextlib.closing(fresh._connect()) as connection, connection:
+            about = {"file": str(aside), "brought": brought}
+            connection.executemany(
+                "INSERT OR REPLACE INTO meta VALUES (?, ?)",
+                [
+                    (SET_ASIDE, json.dumps(about)),
+                    (BEGUN_ANEW, datetime.now().astimezone().isoformat()),
+                ],
+            )
+    except (sqlite3.Error, OSError) as exc:
+        # Not all of it came over: the old one stays where it is, for the next start.
+        _remove(anew)
+        if disk_full(exc):
+            raise _no_room(database) from exc
+        raise
     # The old one has its new name before the new one takes its place: cut off anywhere here,
     # nothing is lost, and the next start does it again. What SQLite left beside the old one would
     # be read as the new one's, and goes with it.
@@ -88,9 +113,29 @@ def opened(database: Path | None = None) -> TranscriptStore:
         os.replace(database, aside)
     os.replace(anew, database)
     LOG.warning("Began a new history with %d recording(s) of the damaged one", brought)
-    store = TranscriptStore(database)
-    store.begun_anew = True
-    return store
+    return TranscriptStore(database)
+
+
+def _finish(anew: Path, database: Path) -> None:
+    """On a disk without links the old one was renamed, and Talkies cut off before the new one took
+    its name: a whole one, which says where the old one is, takes it now."""
+
+    with contextlib.suppress(sqlite3.Error), contextlib.closing(sqlite3.connect(anew)) as made:
+        if made.execute("SELECT 1 FROM meta WHERE key = ?", (SET_ASIDE,)).fetchone():
+            os.replace(anew, database)
+
+
+def _remove(database: Path) -> None:
+    for name in (database, *(Path(f"{database}{end}") for end in _BESIDE)):
+        name.unlink(missing_ok=True)
+
+
+def _no_room(database: Path) -> OSError:
+    needed = (database.stat().st_size + _SPARE) // 1_000_000 + 1
+    return OSError(
+        f"Talkies’ history is damaged, and to save what can still be read it needs {needed:,} MB "
+        "free on the disk. Nothing was changed. Make room, then start Talkies again."
+    )
 
 
 def broken(connection: sqlite3.Connection) -> str:
@@ -119,59 +164,78 @@ def _free_name(database: Path) -> Path:
 
 def _bring_over(database: Path, fresh: TranscriptStore) -> int:
     """What can still be read, into the new history, under the same numbers; how many recordings.
-    New ones are numbered well after them: a number means one recording to the rest of Talkies."""
+    New ones are numbered well after them: a number means one recording to the rest of Talkies.
+    Only what can't be read is stepped over: an error of the new history is raised."""
 
     counted = 0
     last = database.stat().st_size // 200  # more than the rows it can have held
-    try:
-        with (
-            contextlib.closing(sqlite3.connect(database, timeout=5)) as old,
-            contextlib.closing(fresh._connect()) as new,
-        ):
+    with (
+        contextlib.closing(sqlite3.connect(database, timeout=5)) as old,
+        contextlib.closing(fresh._connect()) as new,
+    ):
+        old.text_factory = lambda data: data.decode("utf-8", "replace")
+        try:
             keep_in_memory(old)
             old.execute("PRAGMA query_only = ON")
             # SQLite's own way to read a file that is shorter than it says it is.
             old.execute("PRAGMA writable_schema = ON")
-            old.text_factory = lambda data: data.decode("utf-8", "replace")
-            for table in _TABLES:
-                try:
-                    number = _bring_table(old, new, table)
-                except sqlite3.DatabaseError as exc:
-                    if not (damaged(exc) or "no such table" in str(exc)):
-                        raise
-                    LOG.warning("Nothing of %s could be read from the damaged history", table)
-                    continue
-                if table == "transcripts":
-                    counted = number
-            (top,) = new.execute("SELECT coalesce(max(id), 0) FROM transcripts").fetchone()
-            new.execute(
-                "INSERT OR REPLACE INTO meta VALUES ('last_number', ?)", (max(top, last) + 1000,)
-            )
-            new.commit()
-    except sqlite3.Error:  # a full disk, say: what came over until then is there
-        LOG.exception("Reading the damaged history stopped")
+        except sqlite3.Error as exc:
+            if not _unreadable(exc):
+                raise
+        for table in _TABLES:
+            number = _bring_table(old, new, table, last)
+            if table == "transcripts":
+                counted = number
+        _bring_receipts(old, new, last)
+        (top,) = new.execute("SELECT coalesce(max(id), 0) FROM transcripts").fetchone()
+        new.execute(
+            "INSERT OR REPLACE INTO meta VALUES ('last_number', ?)", (max(top, last) + 1000,)
+        )
+        new.commit()
     return counted
 
 
-def _bring_table(old: sqlite3.Connection, new: sqlite3.Connection, table: str) -> int:
-    there = [row[1] for row in old.execute(f"PRAGMA table_info({table})")]
+def _bring_table(old: sqlite3.Connection, new: sqlite3.Connection, table: str, last: int) -> int:
     here = {row[1] for row in new.execute(f"PRAGMA table_info({table})")} - _WORKED_OUT
-    columns = [name for name in there if name in here and name != "id"]
+    columns = [name for name in _columns(old, table) if name in here and name != "id"]
     if not columns:
+        LOG.warning("Nothing of %s could be read from the damaged history", table)
         return 0
-    names = ", ".join(["id", *columns])
-    into = f"INSERT OR IGNORE INTO {table} ({names}) VALUES ({', '.join('?' * (len(columns) + 1))})"
     brought = 0
-    for row in _rows(old, f"SELECT {names} FROM {table}"):
+    for row in _rows(old, table, columns, last):
         values = dict(zip(["id", *columns], row, strict=True))
         if table == "transcripts" and not _recording(values):
             continue
+        # What couldn't be read of it is as in a new row.
+        kept = {name: value for name, value in values.items() if value is not None}
+        into = f"INSERT OR IGNORE INTO {table} ({', '.join(kept)})"
         with contextlib.suppress(sqlite3.IntegrityError):  # half a row
-            brought += new.execute(into, tuple(values.values())).rowcount
+            brought += new.execute(
+                f"{into} VALUES ({', '.join('?' * len(kept))})", tuple(kept.values())
+            ).rowcount
             if brought % _AT_ONCE == 0:
                 new.commit()
     new.commit()
     return brought
+
+
+def _bring_receipts(old: sqlite3.Connection, new: sqlite3.Connection, last: int) -> None:
+    """Which files the recording folder brought in: one deleted since isn't brought in again."""
+
+    if _columns(old, "recording_inbox"):
+        new.execute("CREATE TABLE IF NOT EXISTS recording_inbox (sha256 TEXT PRIMARY KEY)")
+        for _, digest in _rows(old, "recording_inbox", ["sha256"], last):
+            if isinstance(digest, str):
+                new.execute("INSERT OR IGNORE INTO recording_inbox VALUES (?)", (digest,))
+
+
+def _columns(old: sqlite3.Connection, table: str) -> list[str]:
+    try:
+        return [row[1] for row in old.execute(f"PRAGMA table_info({table})")]
+    except sqlite3.Error as exc:
+        if not _unreadable(exc):
+            raise
+        return []
 
 
 def _recording(row: dict[str, Any]) -> bool:
@@ -192,42 +256,79 @@ def _recording(row: dict[str, Any]) -> bool:
     return True
 
 
-def _rows(old: sqlite3.Connection, select: str) -> Iterator[tuple[Any, ...]]:
-    """Every row that can be read, by number, stepping over the pages that can't."""
+def _unreadable(exc: sqlite3.Error) -> bool:
+    return (getattr(exc, "sqlite_errorcode", None) or 0) & 0xFF in _UNREADABLE
 
+
+def _rows(
+    old: sqlite3.Connection, table: str, columns: Sequence[str], last: int
+) -> Iterator[tuple[Any, ...]]:
+    """Every row that can be read, its number first. Read on from one to the next while that goes;
+    where it ends in a broken page, number by number: SQLite gives up the good rows beside such a
+    page together with it."""
+
+    select = f"SELECT rowid, {', '.join(columns)} FROM {table}"
     at = 0
+    end = None
     while True:
         try:
-            for row in old.execute(f"{select} WHERE id > ? ORDER BY id", (at,)):
+            for row in old.execute(f"{select} WHERE rowid > ? ORDER BY rowid", (at,)):
                 yield row
                 at = int(row[0])
             return
-        except sqlite3.DatabaseError as exc:
-            if not damaged(exc):
+        except sqlite3.Error as exc:
+            if not _unreadable(exc):
                 raise
-        step = 1
-        while not _readable(old, select, at + step):
-            step *= 2
-            if step > _FARTHEST:
-                return
-        low, high = step // 2, step  # the first that can be read again is between the two
-        while high - low > 1:
-            middle = (low + high) // 2
-            if _readable(old, select, at + middle):
-                high = middle
-            else:
-                low = middle
-        at += high
+        if end is None:
+            end = _highest(old, table) or at + 2 * last + 2000
+        found = None
+        while found is None and at < end:
+            at += 1
+            found = _row(old, table, columns, at)
+        if found is None:
+            return
+        yield found
 
 
-def _readable(old: sqlite3.Connection, select: str, after: int) -> bool:
+def _row(
+    old: sqlite3.Connection, table: str, columns: Sequence[str], number: int
+) -> tuple[Any, ...] | None:
+    """One row. Of a long one, whose words and lines take many pages, what can be read of it: the
+    rest is None."""
+
+    def read(what: str) -> tuple[Any, ...] | None:
+        return old.execute(f"SELECT {what} FROM {table} WHERE rowid = ?", (number,)).fetchone()
+
     try:
-        old.execute(f"{select} WHERE id > ? ORDER BY id LIMIT 1", (after,)).fetchone()
-    except sqlite3.DatabaseError as exc:
-        if not damaged(exc):
+        return read(f"rowid, {', '.join(columns)}")
+    except sqlite3.Error as exc:
+        if not _unreadable(exc):
             raise
-        return False
-    return True
+    row: list[Any] = [number]
+    for column in columns:
+        try:
+            row.append((read(column) or (None,))[0])
+        except sqlite3.Error as exc:
+            if not _unreadable(exc):
+                raise
+            if len(row) == 1:  # not even how it begins: its own page is broken
+                return None
+            row.append(None)
+    return tuple(row)
+
+
+def _highest(old: sqlite3.Connection, table: str) -> int:
+    """The number of the last row, 0 when it can't be told. An index knows it too, on pages of its
+    own."""
+
+    asked = [f"SELECT max(rowid) FROM {table}"]
+    with contextlib.suppress(sqlite3.Error):
+        names = [str(row[1]) for row in old.execute(f"PRAGMA index_list({table})")]
+        asked += [f'SELECT max(+rowid) FROM {table} INDEXED BY "{name}"' for name in names]
+    for ask in asked:
+        with contextlib.suppress(sqlite3.Error, TypeError):
+            return int(old.execute(ask).fetchone()[0])
+    return 0
 
 
 def trouble(store: TranscriptStore) -> dict[str, Any] | None:

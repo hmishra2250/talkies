@@ -29,6 +29,7 @@ LOG = logging.getLogger(__name__)
 MIN_WPM_SAMPLE_SECONDS = 1.0
 MAX_PLAUSIBLE_WPM = 350
 RECORDING_MODES = {"dictation", "note", "meeting"}
+BEGUN_ANEW = "begun_anew"  # meta: when this history took a damaged one's place (history_rescue.py)
 EMPTY_WAV_BYTES = 44
 # "Time saved" compares each dictation with typing it at this speed, a common average for adults
 # (the typing_wpm setting changes it).
@@ -379,8 +380,6 @@ class TranscriptStore:
 
     # Whether the file still holds what an earlier Talkies deleted.
     has_remains = False
-    # Whether this start put it in the place of a damaged one (history_rescue.py).
-    begun_anew = False
     # Seconds a connection waits for another's change to end; for Talkies' own clearing, which
     # does end, CLEARING_SECONDS.
     _waits = 5.0
@@ -1992,7 +1991,8 @@ class TranscriptStore:
         of a dictation, come from the recording's sidecar; a meeting or note without a readable
         one is kept private.
         One that can't be saved, on a full disk say, stays as it is for the next start, and
-        its sidecar with it. In a history begun anew every one is private: what said so is gone.
+        its sidecar with it. Those older than a history begun anew (history_rescue.py) are all
+        private: what said so is gone.
         """
         if not recordings.is_dir():
             return []
@@ -2006,6 +2006,9 @@ class TranscriptStore:
                          AND json_extract(metadata_json, '$.voices_audio') IS NOT NULL"""
                 )
             }
+            row = connection.execute("SELECT value FROM meta WHERE key = ?", (BEGUN_ANEW,))
+            begun = row.fetchone()
+        begun_anew = datetime.fromisoformat(begun[0]) if begun else None
         recovered: list[int] = []
         waiting: dict[Path, Exception] = {}  # sidecars of those that couldn't be saved now
         for path in sorted(recordings.glob("*.wav")):
@@ -2013,7 +2016,7 @@ class TranscriptStore:
                 continue
             try:
                 # Once one has waited for another program in vain, the rest don't.
-                added = self._recover(path, wait=0.0 if waiting else None)
+                added = self._recover(path, begun_anew, wait=0.0 if waiting else None)
             except Exception as exc:  # noqa: BLE001 - one is no reason to lose the others
                 waiting[recording_sidecar(path)] = exc
                 continue
@@ -2032,18 +2035,21 @@ class TranscriptStore:
                 sidecar.unlink(missing_ok=True)
         return recovered
 
-    def _recover(self, path: Path, *, wait: float | None) -> int | None:
+    def _recover(
+        self, path: Path, begun_anew: datetime | None, *, wait: float | None
+    ) -> int | None:
         """The recording's row, unless there is nothing in it."""
 
         if path.stat().st_size <= EMPTY_WAV_BYTES:
             return None
         created_at, mode = _recording_identity(path)
+        lost = begun_anew is not None and created_at < begun_anew
         health = inspect_audio(path)
         if health["signal"] == "empty":
             return None
         metadata: dict[str, object] = {
             "error": "Its words were lost with the damaged history. Audio recovered."
-            if self.begun_anew
+            if lost
             else "Transcription was interrupted. Audio recovered.",
             "recovery": {**health, "reason": "interrupted", "wall_seconds": None},
         }
@@ -2062,7 +2068,7 @@ class TranscriptStore:
             if kept and isinstance(kept.get("pauses"), list) and kept["pauses"]:
                 metadata["pauses"] = kept["pauses"]
         else:
-            if self.begun_anew:
+            if lost:
                 metadata["private"] = True
             made_in = (read_sidecar(path) or {}).get("dictation_mode")
             if isinstance(made_in, dict):
