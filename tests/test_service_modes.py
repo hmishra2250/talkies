@@ -937,6 +937,26 @@ return {
 
 
 @pytest.mark.skipif(NODE is None, reason="node runs the window's script")
+def test_a_private_dictation_is_not_offered_to_a_company_again(tmp_path) -> None:
+    result = run_page(
+        tmp_path,
+        """
+const shown = (edit_provider, more) => {
+  S.settings = { edit_provider };
+  const transform = { app: "Mail", original: "a b", ...more.transform };
+  return rewriteNote({ id: 1, metadata: { transform, private: more.private } });
+};
+const guard = { reason: "It added a name" };
+const held = { transform: { fallback: "Held", guard, proposed: "c d" } };
+return [["claude-cli", {}], ["claude-cli", { private: true }], ["local", { private: true }],
+  ["claude-cli", { private: true, ...held }]].map(([to, more]) => shown(to, more));
+""",
+    )
+    assert ["xform-retry" in one for one in result] == [True, False, True, False]
+    assert "xform-undo" in result[1] and "xform-use" in result[3]  # what was written is still here
+
+
+@pytest.mark.skipif(NODE is None, reason="node runs the window's script")
 def test_history_says_which_mode(tmp_path) -> None:
     result = run_page(
         tmp_path,

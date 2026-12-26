@@ -980,7 +980,8 @@ doesn't answer within `behavior.transform_timeout_seconds` (4 s, local) or
 dictation is longer than 6,000 characters, or you press Cancel, the dictation is pasted as
 spoken and the pill says why; so it is when the rewrite [doesn't hold
 up](#kept-your-words) against what you said. History shows what you said, with **Use what you
-said** and **Rewrite again**.
+said** and **Rewrite again**. One you marked private is
+rewritten again only by a model on this computer.
 
 ### The talk key on Linux
 

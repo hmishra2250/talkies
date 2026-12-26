@@ -652,7 +652,8 @@ function rewriteNote(item, busy) {
   const t = item.metadata.transform;
   const app = esc(t.app || appName(item));
   const cloud = editor(S.settings || {});
-  const again = `<button type="button" class="btn" data-action="xform-retry"${busy ? " disabled" : ""}${cloud ? ` title="Sends what you said to ${esc(cloud.company || cloud.name)}"` : ""}>Rewrite again${cloud ? ` with ${esc(cloud.name)}` : ""}</button>`;
+  // A private one goes to no company (daemon.py refuses it), and to a model on this computer as ever.
+  const again = cloud && item.metadata.private ? "" : `<button type="button" class="btn" data-action="xform-retry"${busy ? " disabled" : ""}${cloud ? ` title="Sends what you said to ${esc(cloud.company || cloud.name)}"` : ""}>Rewrite again${cloud ? ` with ${esc(cloud.name)}` : ""}</button>`;
   let what;
   let buttons = again;
   if (t.fallback && t.guard) return heldCard(item, busy, again);

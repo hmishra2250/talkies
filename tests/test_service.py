@@ -218,6 +218,36 @@ def test_a_meetings_notes_alone_are_copied(tmp_path: Path, monkeypatch) -> None:
     assert instance.injector.value == notes  # nothing else was copied
 
 
+def test_a_private_dictation_is_copied_on_this_mac_alone(tmp_path: Path, monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from talkies import daemon
+
+    instance = service(tmp_path, monkeypatch)
+    monkeypatch.setattr(daemon, "IS_MACOS", True)
+    local: list[str] = []
+    monkeypatch.setattr(
+        daemon.macos_pasteboard, "copy_this_mac_only", lambda text: local.append(text) or True
+    )
+    # In front is something that takes no text, so an earlier dictation is copied instead.
+    shown = SimpleNamespace(field="page", writable=False, terminal=False, target="Reader")
+    instance.injector.capture_target = lambda: "Reader"
+    instance.injector.capture_place = lambda _target: shown
+    said = {"mode": "dictation", "audio_path": None, "note_path": None}
+    for private in (False, True):
+        number = instance.store.save(**said, text="the words", metadata={"private": private})
+        for ways in (
+            lambda number=number: instance.paste_said(number, or_copy=True),
+            lambda: instance.paste_last(paste=False),
+        ):
+            instance.injector.value = ""
+            local.clear()
+            assert ways()["delivery"] == "clipboard"
+            assert (instance.injector.value, local) == (
+                ("", ["the words"]) if private else ("the words", [])
+            )
+
+
 def test_the_users_own_notes_of_a_meeting_can_be_copied(tmp_path: Path, monkeypatch) -> None:
     instance = service(tmp_path, monkeypatch)
     saved = {"text": "words", "audio_path": None, "note_path": None, "mode": "meeting"}

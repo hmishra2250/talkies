@@ -4618,6 +4618,13 @@ class TalkiesService:
             edit=edit,
             cloud=cloud is not None,
         ) as edit:
+
+            def gate(kill: Callable[[], None]) -> Callable[[], None]:
+                # Asked as it leaves: it may have been made private since the button was pressed.
+                if item and item[0] is not None and is_private(self.store.get(item[0])):
+                    raise ProviderError(f"Not sent: {in_words(shapes.PRIVATE)}")
+                return edit.gate(kill)
+
             result = rewrite(
                 text,
                 app,
@@ -4631,7 +4638,7 @@ class TalkiesService:
                 cloud=cloud,
                 cancel=edit.cancel,
                 gate=outbound.about(
-                    edit.gate,
+                    gate,
                     "shape" if contract else "rewrite",
                     words=outbound.words(text),
                     items=[item] if item else [],
@@ -4915,6 +4922,8 @@ class TalkiesService:
             record = {key: value for key, value in record.items() if key != "fallback"}
             record = {**record, "used": True, "undone": False}
         elif action == "retry":
+            if self._rewriter()["to"] and is_private(row):  # and again as it would leave
+                raise ValueError(shapes.PRIVATE)
             kind = record.get("kind")
             held = own = None
             if kind == "mode":
@@ -4961,6 +4970,8 @@ class TalkiesService:
                 return {"ok": True, "transcript_id": transcript_id, "text": original + copied}
             if result.fallback:
                 # The row keeps what it had: a failed retry changes nothing.
+                if self._rewriter()["to"] and is_private(self.store.get(transcript_id)):
+                    raise ValueError(shapes.PRIVATE)  # made so meanwhile: that is why
                 return {"ok": False, "error": f"Not rewritten: {result.fallback}"}
             text, record = result.text, result.metadata
         else:
@@ -6898,8 +6909,10 @@ class TalkiesService:
             # Off a Mac nothing in front may only mean that it can't be told (Wayland).
             paste = bool(found.target or not IS_MACOS) and not shown
         self._typed = None  # spoken edits act on a fresh dictation only
-        self.injector.inject(text, paste=paste)
-        if not paste:
+        if paste:
+            self.injector.inject(text, paste=True)
+        else:
+            self._copy(item, text)
             self._say_now({"kind": "done", "message": "Copied", "detail": "Copied"})
         return {
             "ok": True,
@@ -6911,7 +6924,10 @@ class TalkiesService:
         """Deliver the most recent non-empty dictation, cancelled or not, to the focused app."""
         item = self._last_dictation()
         self._typed = None  # spoken edits act on a fresh dictation only
-        self.injector.inject(str(item["text"]), paste=paste)
+        if paste:
+            self.injector.inject(str(item["text"]), paste=True)
+        else:
+            self._copy(item, str(item["text"]))
         return {
             "ok": True,
             "transcript_id": item["id"],
@@ -8608,14 +8624,18 @@ class TalkiesService:
             if not item or not str(item["text"]):
                 raise ValueError("Transcript is unavailable or empty")
             text = str(item["text"])
-        if IS_MACOS and item is not None and is_private(item):
-            # Not through pbcopy: Universal Clipboard would offer it to the user's other
-            # devices. On this Mac alone, or not at all.
-            if not macos_pasteboard.copy_this_mac_only(text):
-                raise ValueError("Couldn't copy this private meeting on this Mac alone")
-        else:
-            self.injector.inject(text, paste=False)
+        self._copy(item, text)
         return {"ok": True, "transcript_id": transcript_id, "delivery": "clipboard"}
+
+    def _copy(self, item: dict[str, Any] | None, text: str) -> None:
+        """Put the text of an item of History on the clipboard, a private one's on this Mac alone:
+        through pbcopy, Universal Clipboard would offer it to the user's other devices."""
+
+        if not (IS_MACOS and item is not None and is_private(item)):
+            self.injector.inject(text, paste=False)
+        elif not macos_pasteboard.copy_this_mac_only(text):
+            what = {"meeting": "meeting", "note": "voice note"}.get(str(item["mode"]), "dictation")
+            raise ValueError(f"Couldn't copy this private {what} on this Mac alone")
 
     def _watch_edits(
         self,
