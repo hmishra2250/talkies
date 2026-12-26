@@ -275,6 +275,7 @@ async function changeMode(body, done = "", field = "") {
     const undone = body.fields === null ? `${body.name} is back` : made ? `Removed ${body.name}` : `${body.previous || body.name} is as it was`;
     didModes(before, { said: done || `Changed ${body.name}`, undone, was: body.previous, name: body.name });
     sayInMode("");
+    if (body.previous && S.modeOpen === body.previous) S.modeOpen = body.name; // renamed, and still open
     if (body.fields) for (const key of Object.keys(body.fields)) delete S.modeDraft[key];
     updatePage();
     return true;
@@ -304,13 +305,8 @@ async function setModeText(key, value) {
     await changeMode({ name: mode.name, fields: { [key]: value } }, key === "instruction" ? "Saved" : "", key);
     return;
   }
-  const wanted = compact(value);
-  S.modeOpen = wanted;
-  if (await changeMode({ name: wanted, previous: mode.name, fields: {} }, "", key)) {
-    delete S.modeDraft.name;
-  } else {
-    S.modeOpen = mode.name;
-  }
+  if (!(await changeMode({ name: compact(value), previous: mode.name, fields: {} }, "", key))) return;
+  delete S.modeDraft.name;
   updatePage();
 }
 

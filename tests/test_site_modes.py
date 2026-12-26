@@ -245,3 +245,38 @@ return { refused, taken, secret, back: said(), sent };
     assert "whole website" in result["taken"]["toast"]
     assert result["secret"] == wrong and result["back"] == ["", ""]
     assert result["sent"][-1] == "https://me:secret@evil.example/x"
+
+
+@pytest.mark.skipif(NODE is None, reason="node runs the page")
+def test_a_name_emptied_or_taken_is_refused_under_its_field_and_a_good_one_is_kept(tmp_path):
+    result = run_page(
+        tmp_path,
+        """
+const work = { name: "Work", built_in: false, level: "settings", switches: {}, base: {}, own: {},
+  kinds: [], apps: [], sites: [], cues: [], dictionaries: [], personal_dictionary: true };
+let modes = [work, { ...work, name: "Mail" }];
+const view = () => JSON.parse(JSON.stringify({ ok: true, default: "Work", next: "", kinds: [],
+  languages: [], cue_lists: [], limits: { name: 40 }, dictionaries: {}, modes }));
+H.routes["/api/modes"] = ({ method, body }) => {
+  if (method === "GET") return view();
+  if (!body.name) return { ok: false, error: "The name must be 1–40 characters" };
+  if (body.name === "Mail") return { ok: false, error: "There is already a mode called Mail" };
+  modes = [{ ...work, name: body.name }, modes[1]];
+  return view();
+};
+go("modes");
+await H.advance(0);
+openMode("Work");
+const name = async (value) => {
+  await setModeText("name", value);
+  await H.advance(0);
+  return [region("mode-said-name").textContent || region("mode-said-name").innerHTML,
+    S.modeState, S.modeOpen, nodes.toast.textContent];
+};
+return [await name(""), await name("Mail"), await name("Client work")];
+""",
+    )
+    empty, taken, kept = result
+    assert empty[1:] == ["The name must be 1–40 characters", "Work", ""]
+    assert taken[1:3] == ["There is already a mode called Mail", "Work"]
+    assert kept[1:3] == ["", "Client work"]
