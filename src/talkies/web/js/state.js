@@ -206,6 +206,12 @@ const draftNote = (item) =>
    its name is read out and Tab comes to its first control. It can be focused only for that time: a
    click beside everything on it is no reason to. */
 let pageOpen = "";
+// To what had the keyboard before, if it is still there, and else to the page.
+function giveBack(before) {
+  if (before && before !== document.body && before.isConnected) before.focus({ preventScroll: true });
+  else focusPage();
+}
+
 function focusPage() {
   nodes.page.setAttribute("tabindex", "-1");
   nodes.page.focus({ preventScroll: true });

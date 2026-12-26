@@ -507,3 +507,46 @@ return seen;
 """,
     )
     assert result == [["body", "Talkies"], ["page", "Pilot, Talkies"], ["button", "Insights, Talkies"]]
+
+
+def test_escape_in_find_gives_the_keyboard_back(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        """
+const meeting = { id: 7, mode: "meeting", status: "saved", text: "hello", words: 1,
+  duration_seconds: 60, created_at: new Date().toISOString(),
+  metadata: { title: "Pilot", segments: [{ start: 0, end: 2, text: "hello", speaker: "you" }] } };
+H.routes["/api/history"] = () => ({ ok: true, items: [meeting] });
+H.routes["/api/transcripts/7"] = () => ({ ok: true, item: meeting });
+go("meeting-7");
+await H.advance(0);
+const share = Object.assign(new H.El("button"), { isConnected: true });
+share.focus();
+openFind();
+const inField = document.activeElement.dataset.input;
+closeFind();
+const back = document.activeElement === share;
+document.activeElement = document.body;
+openFind();
+closeFind();
+return [inField, back, document.activeElement === nodes.page];
+""",
+    )
+    assert result == ["mt-find", True, True]
+
+
+def test_an_error_that_is_closed_gives_the_keyboard_back(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        """
+const row = Object.assign(new H.El("button"), { isConnected: true });
+showToast("It went wrong", "error");
+const dismiss = nodes.toast.querySelector('[data-x="1"]') || new H.El("button");
+nodes.toast.children.set("dismiss", dismiss);
+beforeToast = row;
+dismiss.focus();
+closeToast();
+return [nodes.toast.hidden, document.activeElement === row];
+""",
+    )
+    assert result == [True, True]

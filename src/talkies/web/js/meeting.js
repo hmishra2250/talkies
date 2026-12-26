@@ -489,11 +489,14 @@ function paintHits() {
     : `<kbd aria-hidden="true">/</kbd>`);
 }
 
+let beforeFind = null; // what had the keyboard, and has it again after
+
 function openFind() {
   const item = shownItem();
   if (!item || S.editing) return;
   if (!twoColumns(item) && meetingTab(item) !== "words") showTab("words");
   const field = nodes.page.querySelector('[data-input="mt-find"]');
+  if (document.activeElement !== field) beforeFind = document.activeElement;
   field?.focus();
   field?.select?.();
 }
@@ -502,7 +505,7 @@ function closeFind() {
   const field = nodes.page.querySelector('[data-input="mt-find"]');
   if (field) {
     field.value = "";
-    field.blur();
+    if (document.activeElement === field) giveBack(beforeFind);
   }
   lookInMeeting("");
 }
