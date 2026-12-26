@@ -147,6 +147,7 @@ def test_codex_runs_read_only_with_the_prompt_on_stdin(tmp_path: Path, monkeypat
     work = Path(seen["cwd"]).resolve()
     assert Path(argv[argv.index("-C") + 1]).resolve() == work
     assert Path(argv[argv.index("-o") + 1]).resolve().parent != work  # beside it, not in it
+    assert "project_root_markers=[]" in seen["argv"]  # nothing from /tmp, which is everybody's
     for flag in ("--skip-git-repo-check", "--ephemeral", "--ignore-user-config"):
         assert flag in argv
     # Its tools are turned off where Codex allows it, so a command a transcript asks for

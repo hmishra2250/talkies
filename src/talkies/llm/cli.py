@@ -39,6 +39,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import outbound
+from ..config import state_dir
 from .base import ProviderError, SendingOff, SessionMissing, ToolUseAttempted
 
 LOG = logging.getLogger(__name__)
@@ -538,9 +539,12 @@ class _CLIProvider:
 
 
 def _run_quietly(argv: list[str], executable: str, timeout: float = 30) -> tuple[int, str]:
-    """A CLI's housekeeping command (no prompt): (exit code, what it said)."""
+    """A CLI's housekeeping command (no prompt): (exit code, what it said). Run in Talkies' own
+    folder: in Linux's /tmp every account can leave settings for a CLI to find."""
 
+    folder = state_dir()
     try:
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
         done = subprocess.run(
             argv,
             stdin=subprocess.DEVNULL,
@@ -548,7 +552,7 @@ def _run_quietly(argv: list[str], executable: str, timeout: float = 30) -> tuple
             text=True,
             timeout=timeout,
             env=child_env(executable),
-            cwd=tempfile.gettempdir(),
+            cwd=folder,
             check=False,
         )
     except (OSError, subprocess.SubprocessError) as exc:
@@ -795,6 +799,10 @@ class CodexCLI(_CLIProvider):
             "feedback.enabled=false",
             "-c",
             "check_for_update_on_startup=false",
+            # No AGENTS.md or settings from the folders above: with a .git left in Linux's /tmp,
+            # Codex would take what any account puts there for the project's.
+            "-c",
+            "project_root_markers=[]",
             *features,
             "--skip-git-repo-check",
             *([] if keep or resume else ["--ephemeral"]),
