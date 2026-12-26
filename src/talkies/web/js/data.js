@@ -254,7 +254,7 @@ async function loadNotesModel({ fresh = false } = {}) {
     S.notesModel = response.model || null;
     S.templates = response.templates || [];
   } catch {
-    S.notesModel = null;
+    S.notesModel = undefined; // not known, which isn't nobody (nobodyAnswers)
   }
   // Nobody can write: whether a model is on its way, asked for before this page was opened.
   if (!S.notesModel && !S.notesHere) await loadNotesHere();

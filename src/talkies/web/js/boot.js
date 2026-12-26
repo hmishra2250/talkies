@@ -61,7 +61,7 @@ function boot() {
   window.addEventListener("hashchange", () => {
     if (takeKey()) {
       // A new key: everything the old one was refused is asked for again. A refusal still
-      // marks History loaded (showing it) and the notes model as none, so those are forgotten.
+      // marks History loaded (showing it), so that is forgotten.
       forgetLoaded();
       route();
       refreshAll();
