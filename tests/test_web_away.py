@@ -203,3 +203,37 @@ return { first, second, last: await look(), seen };
     assert "Correct line 12." in result["second"]["says"]
     assert result["last"]["says"] == ""
     assert result["seen"] == ["Your history was damaged", "config.toml can’t be read at line 12"]
+
+
+def test_history_opened_while_talkies_was_away_is_there_once_it_is_back(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        WINDOW
+        + """
+const row = { id: 5, mode: "dictation", status: "pasted", text: "hello there", words: 2,
+  created_at: new Date().toISOString(), metadata: {} };
+H.routes["/api/history"] = () => {
+  if (!there) throw new TypeError("refused");
+  return { ok: true, items: [row] };
+};
+const says = () => region("list").innerHTML;
+const shown = () => says().includes("hello there");
+there = false;
+await loadHealth();
+go("history");
+await H.advance(0);
+const away = [says().includes("Couldn’t load history"), shown()];
+there = true;
+await poll();
+await H.settle();
+const back = shown();
+// One request that failed, with Talkies there all the time.
+H.routes["/api/history"] = () => ({ ok: false, error: "busy" });
+await load("history", { fresh: true });
+const failed = shown();
+H.routes["/api/history"] = () => ({ ok: true, items: [row] });
+await poll();
+return { away, back, failed, again: shown() };
+""",
+    )
+    assert result == {"away": [True, False], "back": True, "failed": False, "again": True}

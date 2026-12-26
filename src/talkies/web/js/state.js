@@ -281,6 +281,7 @@ async function poll() {
 async function load(page, { fresh = false } = {}) {
   try {
     if (page === "home") {
+  if (onList() && S.hist.error) await load(S.page);
       await Promise.all([loadInsights(7), loadRecent(), loadRecall(), loadSetup(), loadLeft(), S.service?.state === "recording" ? loadLive() : null, loadNotesModel()]);
     } else if (page === "insights") {
       await Promise.all([loadInsights(S.insightDays), loadMisspelled()]);
