@@ -425,3 +425,25 @@ return { folded, open, again: shown() };
 """,
     )
     assert result == {"folded": [False, False], "open": [True, True], "again": [False, False]}
+
+
+def test_a_question_that_was_never_asked_is_still_in_its_field(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + CHAT
+        + """
+H.routes["/api/history"] = () => ({ ok: true, items: [meeting(7)] });
+H.routes["/api/meeting/chat"] = () => ({ ok: true, thread: null, busy: false, model: claude,
+  consent: "", history_note: "" });
+H.routes["/api/meeting/chat/ask"] = () => { throw new TypeError("Failed to fetch"); };
+go("meetings");
+await H.advance(0);
+typeChat("What did Priya promise?");
+await sendChat();
+await H.advance(0);
+return { field: chatBox().value, html: chatText() };
+""",
+    )
+    assert result["field"] == "What did Priya promise?"
+    assert "Talkies isn’t answering" in result["html"] and "Failed to fetch" not in result["html"]

@@ -196,7 +196,10 @@ async function askChat({ question = "", preset = "", consent = "" } = {}) {
     S.chat.asking = false;
     S.chat.busy = false;
     await loadChat(); // the thread says what went wrong, with the question
-    if (!S.chat.thread?.messages?.some((message) => message.error)) S.chat.error = error.message;
+    if (!S.chat.thread?.messages?.some((message) => message.error)) {
+      S.chat.error = error.message;
+      S.chat.draft ||= typed; // it was never asked: still in its field, to be sent again
+    }
   } finally {
     if (current()) {
       S.chat.asking = false;
