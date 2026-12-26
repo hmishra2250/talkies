@@ -13,10 +13,13 @@ import contextlib
 import json
 import logging
 import re
-from collections.abc import Callable, Iterable, Mapping
+import unicodedata
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any
 
+from . import respeak, roman
 from .config import locked_file, state_dir, write_private_file
 from .text import common_word
 
@@ -28,6 +31,10 @@ FIXED, FOUND = "fix", "found"
 MOST_AT_ONCE = 2000
 # What an AI assistant may add in one go, and how long a name and a way it is heard may be.
 MOST_BY_ASSISTANT, NAME_CHARS, HEARD_CHARS, MOST_HEARD = 200, 60, 100, 10
+# How much like the name a way it is heard must sound (respeak.alike). "cube control" is 0.65 of
+# kubectl, "engine x" 0.74 of nginx; "list the files" is 0.29 of "rm -rf". Nearly the same where
+# little else tells a name from other words: "dis approve" is 0.69 of Approve, "can't" 0.78 of Can.
+SOUNDS_LIKE, SOUNDS_THE_SAME = 0.6, 0.88
 
 
 def _path() -> Path:
@@ -104,24 +111,46 @@ def _add_words(service: Any, request: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("Which words to add is missing")
     if len(given) > MOST_BY_ASSISTANT:
         raise ValueError(f"That is more than {MOST_BY_ASSISTANT} words at once")
-    have = {phrase.casefold(): text for phrase, text in service.config.replacements.items()}
+    config = service.config
+    have = {phrase.casefold(): text for phrase, text in config.replacements.items()}
+    # What the user's words, their clients' and their snippets are written or said by: an entry
+    # for one of those would change what they do.
+    lists = (config.replacements, *config.dictionaries.values())
+    theirs = {text.casefold(): text for words in lists for text in words.values()}
+    theirs |= {trigger.casefold(): trigger for trigger in config.snippets}
     entries: dict[str, str] = {}
     kept: list[str] = []
     for one in given:
         written, heard = _by_assistant(one)
+        if have.get(written.casefold(), written) != written:
+            kept.append(written)  # it would be written another way in its turn
+            continue
+        its_parts = set(_parts(written))
         # By itself too, so that its capitals are put right.
         for phrase in heard if _everyday(written) else (written, *heard):
             there = have.get(phrase.casefold())
-            if there is None:
+            if there is None and all(
+                theirs.get(part.casefold(), written) in its_parts for part in _parts(phrase)
+            ):
                 entries[phrase] = have[phrase.casefold()] = written
             elif there != written:
                 kept.append(phrase)
+        theirs.setdefault(written.casefold(), written)
+    added = list(dict.fromkeys(entries.values()))
     if entries:
         service.add_replacements(entries)
         agent = _line(request.get("agent") or "")[:NAME_CHARS]
         source = "an AI assistant" if agent in ("", FIXED, FOUND) else agent
         remember(entries, source, service.config.replacements)
-    return {"ok": True, "added": list(dict.fromkeys(entries.values())), "kept": kept}
+        service._say(
+            {
+                "kind": "done",
+                "message": "New in your dictionary",
+                "detail": added[0] if len(added) == 1 else f"{len(added)} words",
+                "auto_hide_ms": 4000,
+            }
+        )
+    return {"ok": True, "added": added, "kept": kept}
 
 
 def _by_assistant(one: object) -> tuple[str, list[str]]:
@@ -139,6 +168,11 @@ def _by_assistant(one: object) -> tuple[str, list[str]]:
     for text, most in ((written, NAME_CHARS), *((phrase, HEARD_CHARS) for phrase in heard)):
         if not text or len(text) > most or not text.isprintable() or not _WORD.search(text):
             raise ValueError(f"A word must be 1–{most} characters on one line, with a letter in it")
+    if not _like_a_name(written):
+        raise ValueError(
+            f"“{written}” isn’t written like a name, which has letters, digits and . - _ / + # & "
+            f"in it: {BY_HAND}"
+        )
     others = [phrase for phrase in heard if phrase.casefold() != written.casefold()]
     if others and all(word.islower() and common_word(word) for word in _WORD.findall(written)):
         raise ValueError(f"“{written}” is everyday words: only names and terms can be added")
@@ -148,10 +182,67 @@ def _by_assistant(one: object) -> tuple[str, list[str]]:
                 f"“{phrase}” is an everyday word: wherever the user says it, “{written}” would be "
                 "written. Leave it out"
             )
+    for phrase in others:
+        if not _sounds_like(phrase, written):
+            raise ValueError(f"“{phrase}” doesn’t sound like “{written}”: {BY_HAND}")
     return written, others
 
 
+BY_HAND = "if the user wants it, they can add it themselves on Talkies’ Dictionary page"
 _WORD = re.compile(r"[^\W\d_]+")
+# Marks a name has, and where: "O'Brien", ".NET", "C++", "C#", "src/app.ts", "AT&T", "Reed & Moss".
+# Elsewhere they are a command's or a link's: "/clear", "-rf", "~/", "a && b", "../x", "https://".
+_NOT_A_NAMES = re.compile(r"(?:^|\s)(?!\.?\w|& )|\.\.|//|/(?:\s|$)|#\w|&(?!\s?[A-Z])|&.*&")
+# Said in words: "c sharp", "node dot js".
+_SAID = {"#": " sharp ", "+": " plus ", "&": " and ", ".": " dot ", "/": " slash "}
+_NO = {"no", "not", "never", "none", "nor", "without", "cannot", "dont", "cant", "wont"}
+
+
+def _like_a_name(written: str) -> bool:
+    """Nothing in it that a terminal or a browser would take for more than a name."""
+
+    kinds = (unicodedata.category(char)[0] in "LMN" or char in " .'’-_/+#&" for char in written)
+    return all(kinds) and not _NOT_A_NAMES.search(written)
+
+
+def _sounds_like(heard: str, written: str) -> bool:
+    """Whether ``heard`` can be what speech recognition made of somebody saying ``written``. Word
+    by word where they have some in common: "do not merge" and "Do merge" sound much alike, but for
+    the word that matters."""
+
+    if roman.has_devanagari(heard):
+        heard = roman.romanized(heard)
+    said = re.sub(r"[#+&./]", lambda mark: _SAID[mark[0]], written)
+    return any(_same_words(heard.split(), one.split()) for one in (written, said))
+
+
+def _same_words(heard: list[str], written: list[str]) -> bool:
+    changes = SequenceMatcher(
+        None, [word.casefold() for word in heard], [word.casefold() for word in written], False
+    ).get_opcodes()
+    for what, start, end, first, last in changes:
+        if what == "equal":
+            continue
+        ours, theirs = " ".join(heard[start:end]), " ".join(written[first:last])
+        names = [word.lower() for word in _WORD.findall(theirs) if len(word) > 1]
+        # Without the system's word list every word may be an everyday one.
+        everyday = names and (all(map(common_word, names)) or not common_word("the"))
+        no = any(
+            word.replace("'", "").replace("’", "") in _NO or word.endswith(("n't", "n’t"))
+            for word in f"{ours} {theirs}".casefold().split()
+        )
+        if respeak.alike(ours, theirs) < (SOUNDS_THE_SAME if everyday or no else SOUNDS_LIKE):
+            return False
+    return True
+
+
+def _parts(phrase: str) -> Iterator[str]:
+    """Every run of whole words in it, itself too."""
+
+    words = phrase.split()
+    for start in range(len(words)):
+        for end in range(start + 1, len(words) + 1):
+            yield " ".join(words[start:end])
 
 
 def _everyday(text: str) -> bool:
