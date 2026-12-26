@@ -69,6 +69,10 @@ def test_sites_save_move_and_stay_out_of_history(tmp_path):
     assert chosen.mode.name == "Two"
     assert "github.com" not in str(modes.kept(chosen))
     assert chosen.mode.sites == ("github.com",)
+    from talkies.bring import _mode_line
+
+    preview = _mode_line(chosen.mode)
+    assert "github.com" in preview and "allows reading the browser address" in preview
     with pytest.raises(ValueError, match="hostname"):
         modes.changed(tables, "Two", {"sites": ["https://example.com/private"]})
 
