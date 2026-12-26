@@ -9655,6 +9655,13 @@ class TalkiesService:
                 return self.recording_inbox.command(request)
             except (OSError, ValueError) as exc:
                 return {"ok": False, "error": str(exc)}
+        if command == "collection":
+            from . import collections
+
+            try:
+                return collections.command(self, request)
+            except (OSError, ValueError, sqlite3.Error) as exc:
+                return {"ok": False, "error": str(exc)}
         if command == "learned":
             return self.learned()
         if command in {"project_names", "misspelled"} and request.get("do") is None:

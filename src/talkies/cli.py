@@ -19,6 +19,7 @@ from . import (
     build,
     client,
     clips,
+    collections,
     gnome_window,
     one_service,
     outbound,
@@ -1395,6 +1396,7 @@ def build_parser() -> argparse.ArgumentParser:
     wispr.add_argument("--dry-run", action="store_true", help="show what would change")
     clips.add_parser(subparsers)
     import_command.add_parsers(subparsers)
+    collections.add_parser(subparsers)
     shared_words.add_parser(subparsers)
     recording_inbox.add_parser(subparsers)
     subparsers.add_parser("doctor", help="check local dependencies")
@@ -1761,6 +1763,8 @@ def main(argv: list[str] | None = None) -> int:
         return shared_words.run(args, ask_running if only_reads(args) else send_request)
     if args.command == "inbox":
         return recording_inbox.run(args, ask_running if only_reads(args) else send_request)
+    if args.command == "collection":
+        return collections.run(args, ask_running)
     if args.command == "export-benchmark":
         pairs = TranscriptStore().corrected_pairs()
         args.output.parent.mkdir(parents=True, exist_ok=True)
