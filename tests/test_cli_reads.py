@@ -75,7 +75,17 @@ ACTS = {
     *("pause", "resume", "read", "next-agent", "cue"),
     *("private", "write-up", "dashboard", "shadow", "import-wispr", "export-benchmark"),
     *("benchmark", "transcribe", "download-model", "install", "setup", "restart", "doctor"),
-    *("mcp", "agent-waiting", "daemon", "tray", "app", "build-app", "update", "uninstall"),
+    *(
+        "visual",
+        "mcp",
+        "agent-waiting",
+        "daemon",
+        "tray",
+        "app",
+        "build-app",
+        "update",
+        "uninstall",
+    ),
 }
 
 

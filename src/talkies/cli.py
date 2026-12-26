@@ -1055,6 +1055,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="toggle Command Mode: say what to do with the selected text (needs a local model)",
     )
     subparsers.add_parser("meeting", help="toggle a microphone + speaker meeting recording")
+    from . import visual
+
+    visual.arguments(
+        subparsers.add_parser("visual", help="make a local picture and instruction packet")
+    )
     mode = subparsers.add_parser(
         "mode",
         help="list the modes, or pick one for the next dictation, such as Exact",
@@ -1516,6 +1521,10 @@ def _show_app_window() -> bool:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     outbound.guard()  # nothing connects off this computer unrecorded, from here on
+    if args.command == "visual":
+        from . import visual
+
+        return visual.run(args)
     ending = args.command in {"stop", "cancel"}  # with nothing running, there is nothing to end
     pausing = args.command in {
         "pause",

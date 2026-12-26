@@ -123,3 +123,27 @@ def too_little(parts: list[str], title: str = "") -> bool:
     """Whether Accessibility gave next to nothing: the window's title and a few words at most."""
 
     return sum(len(part) for part in parts if part != title) < TOO_LITTLE
+
+
+def read_file(image: Path) -> list[str]:
+    """Read an explicitly chosen image locally, without a screen capture."""
+    if not IS_MACOS:
+        return []
+    helper = available()
+    if helper is None:
+        return []
+    try:
+        done = subprocess.run(
+            [str(helper), "--file", str(image.resolve())],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+        lines = json.loads(done.stdout or "[]")
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return []
+    if done.returncode != 0 or not isinstance(lines, list):
+        return []
+    bounded = "\n".join(line for line in lines[:300] if isinstance(line, str))[:8000]
+    return bounded.splitlines()

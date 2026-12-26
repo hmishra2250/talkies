@@ -17,6 +17,7 @@
 // (Talkies, which launched this); without it this prints [] and exits 3.
 import CoreGraphics
 import Foundation
+import ImageIO
 import ScreenCaptureKit
 import Vision
 
@@ -101,6 +102,15 @@ if arguments.contains("--request") {
 func value(_ flag: String) -> String? {
     guard let index = arguments.firstIndex(of: flag), index + 1 < arguments.count else { return nil }
     return arguments[index + 1]
+}
+// A file was selected deliberately. It needs no Screen Recording permission.
+if let file = value("--file") {
+    guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: file) as CFURL, nil),
+        let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
+    else { emit([]); exit(2) }
+    do { emit(try recognise(image, fast: false)) }
+    catch { emit([]); exit(2) }
+    exit(0)
 }
 guard let pid = value("--pid").flatMap({ pid_t($0) }),
     let number = value("--window").flatMap({ CGWindowID($0) })
