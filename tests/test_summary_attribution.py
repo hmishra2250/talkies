@@ -56,7 +56,10 @@ def test_speaker_changes_during_generation_do_not_relabel_the_write_up_as_curren
     assert "Priya: Yes" in _note(instance, meeting)
 
 
-def test_old_write_up_cannot_supply_decisions_or_action_owners_to_home():
+def test_what_an_old_write_up_says_is_shown_as_out_of_date():
+    """One name corrected took a meeting's to-dos off Home and To-dos without a word, and Home
+    said that it had no notes. They stay, and say that they are from before."""
+
     now = datetime.now().astimezone()
     row = {
         "id": 1,
@@ -71,17 +74,19 @@ def test_old_write_up_cannot_supply_decisions_or_action_owners_to_home():
             }
         ),
     }
-    assert meeting_recall.todos([row], since=now - timedelta(days=1)) == []
+    (item,) = meeting_recall.todos([row], since=now - timedelta(days=1))
+    assert item["say"] == "Ship Friday" and item["stale"]
     recall = meeting_recall.recall([row], now=now)
-    assert recall["actions"] == recall["decisions"] == []
-    assert recall["meetings"] == 1 and recall["written"] == 0
-    assert not meeting_recall.ended([row], now=now)[0]["written"]
+    assert [one["stale"] for one in recall["actions"] + recall["decisions"]] == [True, True]
+    assert recall["meetings"] == recall["written"] == 1
+    (ended,) = meeting_recall.ended([row], now=now)
+    assert ended["written"] and ended["stale"]
     metadata = json.loads(row["metadata_json"])
     metadata["calendar"] = {"uid": "weekly"}
     row["metadata_json"] = json.dumps(metadata)
     found = brief.build({"uid": "weekly"}, [row])
-    assert found["actions"] == found["decisions"] == []
-    assert not found["meetings"][0]["written"]
+    assert found["actions"] and found["decisions"]
+    assert found["meetings"][0]["written"] and found["meetings"][0]["stale"]
 
 
 def test_late_speaker_separation_invalidates_old_action_owners(tmp_path, monkeypatch):
@@ -177,9 +182,9 @@ def test_notes_changes_refresh_the_summary_warning_without_losing_personal_secti
 
 
 @pytest.mark.parametrize("basis", ["text-only", "new"])
-def test_home_reads_a_current_write_up_and_not_an_old_one(tmp_path, monkeypatch, basis):
+def test_home_tells_a_current_write_up_from_an_old_one(tmp_path, monkeypatch, basis):
     """Home's rows come without what was said, by which a write-up is told to be current: every
-    one looked old, and Home and To-dos were empty."""
+    one looked old."""
 
     instance = service(tmp_path, monkeypatch)
     meeting = _voiced_meeting(instance)
@@ -194,11 +199,13 @@ def test_home_reads_a_current_write_up_and_not_an_old_one(tmp_path, monkeypatch,
     def shown():
         todos = instance.handle({"command": "home_todos"})["items"]
         home = instance.handle({"command": "home_recall"})
-        return [one["say"] for one in todos], [one["text"] for one in home["decisions"]]
+        return [
+            (one.get("say") or one["text"], "stale" in one) for one in todos + home["decisions"]
+        ]
 
-    assert shown() == (["Send the contract"], ["Launch in March"])
+    assert shown() == [("Send the contract", False), ("Launch in March", False)]
     instance._name_voice("them", "Priya", meeting)
     assert notefile.summary_is_stale(instance.store.get(meeting))
-    assert shown() == ([], [])
+    assert shown() == [("Send the contract", True), ("Launch in March", True)]
     (listed,) = instance.store.written_since(None)
     assert listed["summary_stale"] and not {"text", "whole"} & set(listed)

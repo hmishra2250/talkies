@@ -33,7 +33,7 @@ function briefBody(brief) {
   parts.push(
     `<div class="sect">Earlier meetings</div>${meetings
       .map((meeting) => {
-        const what = [meeting.why, meeting.written ? "" : "no notes written up"].filter(Boolean).join(", ");
+        const what = [meeting.why, meeting.written ? (meeting.stale ? "notes out of date" : "") : "no notes written up"].filter(Boolean).join(", ");
         return `<button type="button" class="row" data-action="open-item" data-id="${meeting.id}"><span><span class="say">${esc(meeting.title)}</span><span class="app-n">${esc(what)}</span></span><span class="tm">${esc(shortWhen(meeting.created_at))}</span></button>`;
       })
       .join("")}`,

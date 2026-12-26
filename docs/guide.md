@@ -1471,9 +1471,10 @@ note are made one at a time, each reading the file again first, so two of them a
 undo each other. That covers Talkies' own changes: an edit your editor saves in the same instant
 Talkies writes the note can still be lost. A write-up made before the transcript was corrected (or
 transcribed again) is marked "Summary written before the transcript was corrected", in History, in
-the note and in what is sent, with **Rewrite** beside it in History. If the note can't be written (a
-full disk, a read-only folder), the fix is kept in History, the note keeps its earlier version
-whole, and Talkies says which file still has it.
+the note and in what is sent, with **Rewrite** beside it in History. So is one made before you named
+a speaker or changed your notes. Its to-dos and decisions stay on Home and in To-dos, and say "notes
+out of date". If the note can't be written (a full disk, a read-only folder), the fix is kept in
+History, the note keeps its earlier version whole, and Talkies says which file still has it.
 
 **Copy** puts saved text on the clipboard; paste it into the desired application. **Discard** (⌫)
 takes an item out of the list. It is kept under **Discarded**, in the list's filter and in a line at

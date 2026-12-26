@@ -567,9 +567,7 @@ def build(
     decisions: list[dict[str, Any]] = []
     actions: list[dict[str, Any]] = []
     for _score, created, row, metadata, why in scored[:MAX_MEETINGS]:
-        summary = (
-            "" if notefile.summary_is_stale(row, metadata) else str(metadata.get("summary") or "")
-        )
+        summary = str(metadata.get("summary") or "")
         parts = sections(summary) if summary else {"decisions": [], "actions": []}
         meeting_id = int(row.get("id") or 0)
         open_items = [text for text, done in parts["actions"] if not done]
@@ -581,6 +579,7 @@ def build(
                 or (f"{row['app_name']} call" if row.get("app_name") else "Meeting"),
                 "why": why,
                 "written": bool(summary),
+                **({"stale": True} if notefile.summary_is_stale(row, metadata) else {}),
                 "decisions": len(parts["decisions"]),
                 "actions": len(open_items),
             }
