@@ -1213,14 +1213,17 @@ class _DashboardContext:
         return self.settings()
 
     def change_mode(self, payload: dict[str, object]) -> dict[str, object]:
-        """Add, change, rename or (no fields) remove a mode; the modes as they then are."""
+        """Add, change, rename or (no fields) remove a mode, or a dictionary (no entries); the
+        modes as they then are."""
 
         if "dictionary" in payload:
+            removing = "entries" in payload and payload["entries"] is None
             self.service_call(
                 {
-                    "command": "set_dictionary",
+                    "command": "remove_dictionary" if removing else "set_dictionary",
                     "name": payload.get("dictionary"),
                     "entries": payload.get("entries"),
+                    "previous": str(payload.get("previous") or ""),
                     "adding": bool(payload.get("adding")),
                     "was": payload.get("was"),
                 }

@@ -12,7 +12,7 @@ from test_service_modes import _dictate, _set, _start
 from test_web_app import NODE, run_page
 
 from talkies import modes, own_words
-from talkies.config import Config, load_config, save_dictionaries, save_modes
+from talkies.config import Config, config_dir, load_config, save_dictionaries, save_modes
 from talkies.store import recording_sidecar
 
 
@@ -276,6 +276,19 @@ def test_dictionary_endpoint_and_imported_names_are_previewed(talkies):
             },
         )
         assert result["modes"][-1]["dictionaries"] == ["Client"]
+        result = _send_json(
+            f"{handle.url}api/modes",
+            "POST",
+            {"dictionary": "Acme", "previous": "Client", "entries": {"plim see": "Plimsy"}},
+        )
+        assert result["modes"][-1]["dictionaries"] == ["Acme"]
+        gone = _send_json(f"{handle.url}api/modes", "POST", {"dictionary": "Acme", "entries": None})
+        assert gone["dictionaries"] == {} and gone["modes"][-1]["dictionaries"] == []
+        _send_json(
+            f"{handle.url}api/modes",
+            "POST",
+            {"dictionary": "Client", "entries": {"plim see": "Plimsy"}, "adding": True},
+        )
     finally:
         handle.shutdown()
     assert not talkies.handle({"command": "set_dictionary", "name": "client", "entries": {}})["ok"]
@@ -316,6 +329,35 @@ def test_a_list_changed_since_it_was_opened_is_left_as_it_is(talkies):
     gone = talkies.handle({**mine, "name": "Borealis", "was": opened})
     assert gone["error"] == "There is no dictionary called Borealis now"
     assert set(load_config().dictionaries) == {"Atlas"}
+
+
+def test_a_renamed_or_removed_list_takes_the_modes_that_use_it_along(talkies):
+    words = {"at less": "Atlas"}
+    for name in ("Atlas", "Borealis"):
+        talkies.modes.dictionary(name, words, adding=True)
+    _set(talkies, "Atlas work", dictionaries=["Atlas", "Borealis"], personal_dictionary=False)
+    _set(talkies, "Everyday", dictionaries=["Atlas"])
+    rename = {"command": "set_dictionary", "previous": "Atlas", "entries": words}
+    taken = talkies.handle({**rename, "name": "borealis"})
+    assert taken["error"] == "There is already a dictionary called Borealis"
+    assert talkies.handle({**rename, "name": "Atlas Corp", "was": words})["ok"]
+    saved = load_config()
+    assert list(saved.dictionaries) == ["Atlas Corp", "Borealis"]
+    assert saved.modes["Atlas work"]["dictionaries"] == ["Atlas Corp", "Borealis"]
+    assert saved.modes["Everyday"]["dictionaries"] == ["Atlas Corp"]
+    assert talkies.modes.find("Atlas work").profile(talkies.config).replacements == words
+    # Its capitals alone are another name too.
+    assert talkies.handle({**rename, "previous": "Atlas Corp", "name": "ATLAS"})["ok"]
+    remove = {"command": "remove_dictionary", "name": "ATLAS"}
+    changed = talkies.handle({**remove, "was": {"other": "Other"}})
+    assert changed["error"] == "ATLAS has changed since, so it was left as it is"
+    assert talkies.handle({**remove, "was": words})["ok"]
+    saved = load_config()
+    assert saved.dictionaries == {"Borealis": words}
+    assert saved.modes["Atlas work"]["dictionaries"] == ["Borealis"]
+    assert "Everyday" not in saved.modes  # as it comes again
+    assert "ATLAS" not in (config_dir() / "config.toml").read_text()
+    assert talkies.handle(remove)["error"] == "There is no dictionary called ATLAS now"
 
 
 # The window's editor of lists: a stand-in for the service that keeps them as service_modes.py does.
@@ -423,3 +465,61 @@ return { taken, after, atlas, back, stale, fresh, unsaved: hasUnsavedWork(), sen
     assert result["fresh"] == "at less = Atlas\nvantolio = Vantolio\ntheirs = Theirs"
     assert result["unsaved"] is False
     assert [one["was"] for one in result["sent"] if "was" in one] == [both]
+
+
+@pytest.mark.skipif(NODE is None, reason="node runs the page")
+def test_undo_puts_a_list_back_as_it_was_and_nothing_else(tmp_path):
+    result = run_page(
+        tmp_path,
+        LISTS
+        + """
+const now = () => ({ lists: { ...dictionaries }, modes: modes.map((mode) => mode.dictionaries),
+  said: nodes.toast.textContent });
+const undo = async (way = "undo") => { await takeBack(way); await H.advance(0); return now(); };
+const did = [];
+const step = async (action) => { await press(action); did.push(now(), await undo()); };
+await press("dictionary-open");
+await changeMode({ name: "Everyday", fields: { apps: ["Slack"] } }); // the older step
+choose("Atlas");
+type("entries", "");
+await step("dictionary-save");
+type("name", "Atlas Corp");
+await step("dictionary-save");
+const renamed = await undo("redo");
+await undo();
+const used = page().includes("Atlas work uses it");
+type("entries", "half typed"); // comes back with the list
+await step("dictionary-remove");
+const draft = box("entries").value;
+await press("dictionary-discard");
+choose("");
+type("name", " Cobalt "); type("entries", "co belt = Cobalt");
+await step("dictionary-save");
+// Changed elsewhere since: Undo leaves it, says so, and takes nothing else back instead.
+choose("Atlas");
+type("entries", "mine");
+await press("dictionary-save");
+dictionaries = { Atlas: { theirs: "Theirs" } };
+const theirs = await undo();
+return { did, renamed, used, draft, theirs, apps: modes[0].apps };
+""",
+    )
+    before = {"at less": "Atlas", "vantolio": "Vantolio"}
+    both = {"lists": {"Atlas": before}, "modes": [[], ["Atlas", "Borealis"]]}
+    cleared, back, renamed, back_again, removed, restored, made, unmade = result["did"]
+    assert cleared == {**both, "lists": {"Atlas": {}}, "said": "Cleared Atlas"}
+    assert back == {**both, "said": "Atlas is as it was"}
+    assert renamed["lists"] == {"Atlas Corp": before}
+    assert renamed["modes"] == [[], ["Atlas Corp", "Borealis"]]
+    assert renamed["said"] == "Renamed Atlas to Atlas Corp"
+    assert back_again == {**both, "said": "Atlas has its name back"}
+    assert result["renamed"] == renamed and result["used"]
+    assert removed["lists"] == {} and removed["modes"] == [[], ["Borealis"]]
+    assert removed["said"] == "Removed Atlas, which Atlas work used"
+    assert restored == {**both, "said": "Atlas is back"}
+    assert result["draft"] == "half typed"
+    assert made["said"] == "Added Cobalt" and made["lists"]["Cobalt"] == {"co belt": "Cobalt"}
+    assert unmade == {**both, "said": "Removed Cobalt"}
+    assert result["theirs"]["lists"] == {"Atlas": {"theirs": "Theirs"}}
+    assert result["theirs"]["said"] == "Atlas has changed since, so it was left as it is"
+    assert result["apps"] == ["Slack"]

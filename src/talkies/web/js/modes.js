@@ -428,13 +428,21 @@ function modeDictionaryEditor(view) {
   const draft = S.wordDrafts.get(S.wordSet);
   const name = draft || names.includes(S.wordSet) ? S.wordSet : ""; // gone, with nothing typed in it
   const entries = names.includes(name) ? lists[name] : {};
-  const options = [...names, ...(name && !names.includes(name) ? [name] : [])].map((n) => `<option value="${esc(n)}"${n === name ? " selected" : ""}>${esc(n)}${names.includes(n) ? "" : " (removed)"}</option>`).join("");
+  const options = [...names, ...[...S.wordDrafts.keys()].filter((n) => n && !names.includes(n))].map((n) => `<option value="${esc(n)}"${n === name ? " selected" : ""}>${esc(n)}${names.includes(n) ? "" : " (removed)"}</option>`).join("");
+  const users = wordSetModes(name).map((one) => one.mode);
+  const use = !names.includes(name) ? "" : `<span class="s">${users.length ? `${esc(listed(users))} ${users.length > 1 ? "use" : "uses"} it` : "No mode uses it yet"}</span>`;
   return `<details class="more-on"${S.wordsOpen ? " open" : ""}><summary data-action="dictionary-open">Client and project dictionaries</summary>
     <p class="note">Keep words for each client or project in a named list, then choose lists on a mode. Your personal dictionary stays on the Dictionary page. Later lists override earlier lists and personal spellings for the same spoken words.</p>
-    <div class="fr"><span><b>Dictionary</b></span><select class="pop" data-input="dictionary-choose" aria-label="Edit dictionary"><option value="">New dictionary…</option>${options}</select></div>
-    <div class="fr"><span><b>Name</b></span><input class="field" data-input="word-set" data-region="dictionary-name" value="${esc(draft ? draft.name : name)}" maxlength="40" aria-label="Dictionary name" autocomplete="off"></div>
+    <div class="fr"><span><b>Dictionary</b>${use}</span><select class="pop" data-input="dictionary-choose" aria-label="Edit dictionary"><option value="">New dictionary…</option>${options}</select></div>
+    <div class="fr"><span><b>Name</b>${users.length ? '<span class="s">Another name here renames it, in its modes too</span>' : ""}</span><input class="field" data-input="word-set" data-region="dictionary-name" value="${esc(draft ? draft.name : name)}" maxlength="40" aria-label="Dictionary name" autocomplete="off"></div>
     <div class="fr wide"><span><b>Words</b><span class="s">One per line. Write a word alone to teach its spelling, or “heard = written” to replace a mishearing. Emptying a list clears its words.</span></span><textarea class="field" data-input="word-set" data-region="dictionary-entries" data-was="${esc(JSON.stringify(entries))}" rows="6" aria-label="Dictionary words" spellcheck="false">${esc(draft ? draft.text : wordLines(entries))}</textarea></div>
-    <span class="acts"><button type="button" class="btn" data-action="dictionary-save">Save dictionary</button><button type="button" class="btn" data-action="dictionary-discard" data-region="dictionary-discard"${draft ? "" : " hidden"}>Discard changes</button></span><p class="form-state" data-region="dictionary-state" role="status">${esc(S.wordState)}</p></details>`;
+    <span class="acts"><button type="button" class="btn" data-action="dictionary-save">Save dictionary</button><button type="button" class="btn" data-action="dictionary-discard" data-region="dictionary-discard"${draft ? "" : " hidden"}>Discard changes</button>${names.includes(name) ? '<button type="button" class="btn" data-action="dictionary-remove">Remove dictionary</button>' : ""}</span><p class="form-state" data-region="dictionary-state" role="status">${esc(S.wordState)}</p></details>`;
+}
+
+// The modes that use a list, and where it is among those of each.
+function wordSetModes(name) {
+  const all = (S.modes?.modes || []).map((mode) => ({ mode: mode.name, at: (mode.dictionaries || []).indexOf(name) }));
+  return name ? all.filter((one) => one.at >= 0) : [];
 }
 
 // Typed in a list: kept, with the words it had on the page then, which another window may change.
@@ -485,13 +493,16 @@ async function saveWordSet() {
   const draft = S.wordDrafts.get(set);
   const listed = Object.keys(S.modes.dictionaries || {}).includes(set);
   try {
-    const name = region("dictionary-name").value.trim();
+    const name = region("dictionary-name").value.trim().replace(/\s+/g, " ");
     const entries = wordEntries(region("dictionary-entries").value);
-    const was = draft?.was || S.modes.dictionaries?.[set];
-    S.modes = await sendJson("/api/modes", "POST", { dictionary: name, entries, ...(listed ? { was } : { adding: true }) });
+    const before = listed ? { name: set, entries: draft?.was || S.modes.dictionaries[set] } : null;
+    await turnWords(before, { name, entries });
     S.wordDrafts.delete(set);
-    Object.assign(S, { wordSet: name, wordState: "" });
-    showToast("Saved dictionary");
+    const after = { name: S.wordSet, entries: S.modes.dictionaries?.[S.wordSet] || entries };
+    if (!before) didWordSet(before, after, { said: `Added ${name}`, undone: `Removed ${name}` });
+    else if (name !== set) didWordSet(before, after, { said: `Renamed ${set} to ${name}`, undone: `${set} has its name back` });
+    else if (wordLines(before.entries) === wordLines(after.entries)) showToast(`Saved ${name}`);
+    else didWordSet(before, after, { said: Object.keys(entries).length ? `Saved ${name}` : `Cleared ${name}`, undone: `${name} is as it was` });
   } catch (error) {
     S.wordState = error.message;
     if (listed && error.body) await wordSetRefused(set, draft);
@@ -506,4 +517,20 @@ async function wordSetRefused(set, draft) {
   if (!S.modes || !draft) return;
   if (!Object.keys(now).includes(set)) S.wordState += ". What you typed is still here: Save dictionary makes it a list again";
   else if (wordLines(now[set]) !== wordLines(draft.was)) S.wordState += ". What you typed is still here: copy what you need, then Discard changes shows the list as it is now";
+}
+
+async function removeWordSet() {
+  const name = S.wordSet;
+  const before = { name, entries: S.modes.dictionaries[name] };
+  const used = wordSetModes(name);
+  const draft = S.wordDrafts.get(name);
+  try {
+    await turnWords(before, null);
+    S.wordDrafts.delete(name);
+    didWordSet(before, null, { said: `Removed ${name}${used.length ? `, which ${listed(used.map((one) => one.mode))} used` : ""}`, undone: `${name} is back`, used, draft });
+  } catch (error) {
+    S.wordState = error.message;
+    if (error.body) await loadModes();
+  }
+  updatePage();
 }

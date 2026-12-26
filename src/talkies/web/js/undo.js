@@ -255,6 +255,37 @@ function didModes(before, { said, undone, was = "", name = "" }, options) {
   }, options);
 }
 
+/* Client and project dictionaries (modes.js): one change to one list, from what it was to what it is,
+   { name, entries } or null for none. The service is told what it should find, and leaves alone a list
+   that another window has changed since. ``used``: the modes one is removed from, and where in each;
+   ``draft``: what was typed in it and not saved. */
+
+async function turnWords(from, to, used = []) {
+  const send = async (body) => {
+    S.modes = await sendJson("/api/modes", "POST", body);
+  };
+  if (!to) await send({ dictionary: from.name, entries: null, was: from.entries });
+  else if (!from) await send({ dictionary: to.name, entries: to.entries, adding: true });
+  else await send({ dictionary: to.name, entries: to.entries, was: from.entries, ...(to.name === from.name ? {} : { previous: from.name }) });
+  for (const { mode, at } of to ? used : []) {
+    const lists = findMode(mode)?.dictionaries;
+    if (lists && !lists.includes(to.name)) await send({ name: mode, fields: { dictionaries: [...lists.slice(0, at), to.name, ...lists.slice(at)] } });
+  }
+  Object.assign(S, { wordSet: to?.name || "", wordState: "", wordsOpen: true });
+}
+
+function didWordSet(before, after, { said, undone, used, draft }) {
+  const back = async () => {
+    await turnWords(after, before, used);
+    if (draft) S.wordDrafts.set(before.name, draft);
+  };
+  const again = async () => {
+    await turnWords(before, after);
+    if (draft) S.wordDrafts.delete(before.name);
+  };
+  did({ said, undone, back, again });
+}
+
 /* Settings: a switch or a choice. */
 
 // The value a setting has now, wherever the service lists it.

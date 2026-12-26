@@ -501,6 +501,9 @@ async function onClick(event) {
     case "dictionary-save":
       await saveWordSet();
       break;
+    case "dictionary-remove":
+      await removeWordSet();
+      break;
     case "dictionary-discard":
       discardWordSet();
       break;

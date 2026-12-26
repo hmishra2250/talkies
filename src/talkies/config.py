@@ -1313,20 +1313,32 @@ def save_modes(modes: dict[str, dict[str, Any]], path: Path | None = None) -> No
 
     path = path or config_dir() / "config.toml"
     original = _to_change(path)
+    _atomic_write_toml(path, _with_modes(original, modes))
+
+
+def _with_modes(original: str, modes: dict[str, dict[str, Any]]) -> str:
     while own := re.search(_header(r"modes[ \t]*\.[^\n\]]+"), plain := _plain(original)):
         after = re.search(_ANY_SECTION, plain[own.end() :])
         end = own.end() + after.start() if after else len(original)
         comments = re.search(_LAST_COMMENTS, plain[own.end() : end]) if after else None
         about_next = original[end - len(comments.group(0)) : end] if comments else ""
         original = original[: own.start()] + about_next + original[end:]
-    _atomic_write_toml(path, _with_table(original, "modes", modes, in_order=True))
+    return _with_table(original, "modes", modes, in_order=True)
 
 
 @_one_at_a_time
-def save_dictionaries(values: dict[str, dict[str, str]], path: Path | None = None) -> None:
-    """Save named sets in one table, preserving all other settings."""
+def save_dictionaries(
+    values: dict[str, dict[str, str]],
+    path: Path | None = None,
+    *,
+    modes: dict[str, dict[str, Any]] | None = None,
+) -> None:
+    """Save named sets in one table, preserving all other settings; with ``modes``, those that
+    use them too, in the same write: a rename never lands without its modes."""
     path = path or config_dir() / "config.toml"
     original = _to_change(path)
+    if modes is not None:
+        original = _with_modes(original, modes)
     while own := re.search(_header(r"dictionaries[ \t]*\.[^\n\]]+"), plain := _plain(original)):
         after = re.search(_ANY_SECTION, plain[own.end() :])
         end = own.end() + after.start() if after else len(original)

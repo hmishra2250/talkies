@@ -8,7 +8,10 @@ mode controls whether those personal replacements are included.
 Selected lists are applied in their displayed order after the personal list. If two lists have
 the same spoken words, ignoring capitalization, the later list supplies the spelling. Lists
 are shared definitions and can be selected in several modes. Clearing a named list removes its
-words without changing the modes that select it. An unselected list never contributes words.
+words without changing the modes that select it. Saving a list under another name renames it, and
+the modes that select it follow. Remove dictionary takes the list out of them, and Undo puts both
+back. A new list can't take a name that is in use, and a list changed in another window since you
+opened it isn't overwritten. An unselected list never contributes words.
 
 When you correct a word in a dictation, Talkies offers to add it to the lists of its mode, by name,
 and to the personal list only if the mode uses that one too. A word from a client's work reaches

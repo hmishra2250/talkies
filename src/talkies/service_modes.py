@@ -159,40 +159,46 @@ class ServiceModes:
         return {"ok": True, "name": new}
 
     def dictionary(
-        self, name: object, entries: object, *, adding: bool = False, was: object = None
+        self,
+        name: object,
+        entries: object,
+        *,
+        previous: str = "",
+        adding: bool = False,
+        was: object = None,
     ) -> dict[str, Any]:
-        """Replace one explicitly named dictionary without changing other sets: never one that is
-        there with a new one (``adding``), nor one that isn't as it ``was`` when it was opened."""
+        """Add, change, rename (from ``previous``) or (``entries`` None) remove one named
+        dictionary; the modes that use it follow. A new one (``adding``) never replaces one that
+        is there, and one that isn't as it ``was`` when it was opened is left alone."""
+
         name = " ".join(str(name or "").split())
         if not name or len(name) > modes.MAX_NAME_CHARS:
             raise ValueError("A dictionary name must be 1–40 characters")
         config = self._service.config
         there = next((k for k in config.dictionaries if k.casefold() == name.casefold()), None)
-        if there is not None and (adding or there != name):
+        old = previous or name
+        if there is not None and (adding or there != old) and entries is not None:
             raise ValueError(f"There is already a dictionary called {there}")
-        if was is not None and there is None:
-            raise ValueError(f"There is no dictionary called {name} now")
-        if was is not None and config.dictionaries[name] != was:
-            raise ValueError(f"{name} has changed since, so it was left as it is")
-        if there is None and len(config.dictionaries) >= 50:
-            raise ValueError("Talkies keeps up to 50 named dictionaries")
-        if not isinstance(entries, dict) or len(entries) > 1000:
-            raise ValueError("A dictionary has up to 1,000 entries")
-        clean: dict[str, str] = {}
-        for heard, written in entries.items():
-            if not isinstance(heard, str) or not isinstance(written, str):
-                raise ValueError("Dictionary entries are text")
-            heard, written = heard.strip(), written.strip()
-            if not heard or len(heard) > 200 or len(written) > 500:
-                raise ValueError(
-                    "An entry needs words to find, up to 200 characters, and up to 500 to write"
-                )
-            if any(k.casefold() == heard.casefold() for k in clean):
-                raise ValueError("A dictionary has the same spoken words twice")
-            clean[heard] = written
-        values = {**config.dictionaries, name: clean}
-        save_dictionaries(values)
-        config.dictionaries = values
+        if old not in config.dictionaries and (previous or entries is None or was is not None):
+            raise ValueError(f"There is no dictionary called {old} now")
+        if was is not None and config.dictionaries[old] != was:
+            raise ValueError(f"{old} has changed since, so it was left as it is")
+        if entries is None:
+            values = {key: kept for key, kept in config.dictionaries.items() if key != old}
+        else:
+            if old not in config.dictionaries and len(config.dictionaries) >= 50:
+                raise ValueError("Talkies keeps up to 50 named dictionaries")
+            clean = _entries(entries)
+            # In its place, so a renamed one doesn't change which comes first.
+            values = {
+                (name if key == old else key): kept for key, kept in config.dictionaries.items()
+            }
+            values[name] = clean
+        tables = config.modes
+        if entries is None or name != old:
+            tables = _with_dictionary(tables, old, name if entries is not None else "")
+        save_dictionaries(values, modes=tables if tables != config.modes else None)
+        config.dictionaries, config.modes = values, tables
         return {"ok": True}
 
     # ---- shortcuts ---------------------------------------------------------------------------
@@ -324,6 +330,45 @@ class ServiceModes:
         return [
             {"code": c, "name": languages.name(c)} for c in sorted(codes, key=languages.name)
         ], ""
+
+
+def _entries(given: object) -> dict[str, str]:
+    """A dictionary's entries as they are kept; ValueError says, for the user, what can't be."""
+
+    if not isinstance(given, dict) or len(given) > 1000:
+        raise ValueError("A dictionary has up to 1,000 entries")
+    clean: dict[str, str] = {}
+    for heard, written in given.items():
+        if not isinstance(heard, str) or not isinstance(written, str):
+            raise ValueError("Dictionary entries are text")
+        heard, written = heard.strip(), written.strip()
+        if not heard or len(heard) > 200 or len(written) > 500:
+            raise ValueError(
+                "An entry needs words to find, up to 200 characters, and up to 500 to write"
+            )
+        if any(k.casefold() == heard.casefold() for k in clean):
+            raise ValueError("A dictionary has the same spoken words twice")
+        clean[heard] = written
+    return clean
+
+
+def _with_dictionary(
+    tables: dict[str, dict[str, Any]], old: str, new: str
+) -> dict[str, dict[str, Any]]:
+    """The [modes] table with the dictionary ``old`` called ``new``, or ("") in no mode's list."""
+
+    out = {}
+    for name, table in tables.items():
+        lists = table.get("dictionaries")
+        if isinstance(lists, list) and old in lists:
+            kept = [new if one == old else one for one in lists if new or one != old]
+            table = {**table, "dictionaries": kept}
+            if not kept:
+                del table["dictionaries"]
+            if not table and modes.find(name, modes.BUILT_IN):
+                continue  # as it comes: nothing to say
+        out[name] = table
+    return out
 
 
 def _model_part(profile: CleanupProfile) -> str:
