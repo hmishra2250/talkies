@@ -33,8 +33,9 @@ list names in History.
 Take everything out includes named lists in Words and settings.json and the readable
 Dictionary.md. Bring things in previews each list separately. A list differing from one already
 on this computer is not preselected, so you can choose whether to replace it. Modes and their
-list selections are also brought in. If you bring in a mode without its dictionary, the mode
-shows that list as missing and no words from that list are applied.
+list selections are also brought in, and find a list you have under the same name, whatever its
+capitals. If you bring in a mode without its dictionary, the mode comes without that list and
+Talkies says so.
 
 For a file edited by hand, the equivalent settings are
 

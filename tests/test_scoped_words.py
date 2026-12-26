@@ -236,6 +236,31 @@ def test_export_and_selective_import_preserve_lists_and_resolve_conflicts(talkie
     assert load_config().dictionaries["Client"] == {"plim see": "Plimsy"}
 
 
+def test_bringing_in_finds_a_list_whatever_its_capitals_and_never_points_at_none(talkies):
+    from talkies import bring
+
+    talkies.modes.dictionary("acme", {"plim see": "Plimsy"}, adding=True)
+    given = {
+        "dictionaries": {"Acme": {"plim see": "Other"}, "Borealis": {"bore alice": "Borealis"}},
+        "modes": {"Client": {"dictionaries": ["Acme", "Borealis"], "sites": ["client.example"]}},
+    }
+    ones = {one["id"]: one for one in bring.look(talkies, given)["items"]}
+    acme, client = ones["dictionaries:acme"], ones["modes:client"]
+    assert acme["name"] == "acme" and "Plimsy" in acme["here"] and "Other" in acme["there"]
+    assert "here" not in ones["dictionaries:borealis"]
+    # The mode alone: it uses the list that is here, and says which isn't.
+    done = bring.bring(talkies, given, [client["id"]])["done"]
+    assert done[0]["note"] == "it comes without its dictionary Borealis, which isn’t here"
+    assert talkies.config.modes["Client"]["dictionaries"] == ["acme"]
+    # With its lists, it has them all, and the one here is changed, not doubled.
+    everything = bring.bring(talkies, given, list(ones))
+    assert not everything["refused"] and not any("note" in one for one in everything["done"])
+    assert load_config().dictionaries["acme"] == {"plim see": "Other"}
+    assert set(load_config().dictionaries) == {"acme", "Borealis"}
+    assert load_config().modes["Client"]["dictionaries"] == ["acme", "Borealis"]
+    assert bring.look(talkies, given)["items"] == []
+
+
 def test_retranscribing_keeps_dictionary_after_custom_mode_is_removed(talkies):
     talkies.config.replacements = {"plim see": "Personal"}
     talkies.modes.dictionary("Client", {"plim see": "Plimsy"})

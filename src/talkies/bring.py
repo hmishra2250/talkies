@@ -12,7 +12,7 @@ sent or deleted than before (SETTINGS). The rest are left as they are here, what
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from . import modes, templates, words
@@ -162,8 +162,15 @@ class _Bring:
 
             yield _One("snippets", said, text, now, add)
 
+    def _listed(self, name: str) -> str | None:
+        """The named dictionary here that ``name`` means, whatever its capitals."""
+
+        tidy = " ".join(name.split())
+        return next((key for key in self._config.dictionaries if _same(key, tidy)), None)
+
     def _dictionaries(self) -> Iterator[_One]:
-        for name, entries in self._table("dictionaries").items():
+        for given, entries in self._table("dictionaries").items():
+            name = self._listed(given) or given
             if not isinstance(entries, dict):
                 self.left.count("dictionary Talkies can’t read", "dictionaries Talkies can’t read")
                 continue
@@ -191,6 +198,9 @@ class _Bring:
                 self.left.count("mode Talkies can’t read", "modes Talkies can’t read")
                 continue
             mode = modes.from_table(name, table)
+            mode = replace(
+                mode, dictionaries=tuple(self._listed(one) or one for one in mode.dictionaries)
+            )
             saved = next(
                 (key for key in self._config.modes if key.casefold() == name.casefold()), None
             )
@@ -235,6 +245,13 @@ class _Bring:
             fields[key] = [one for one in fields[key] or [] if str(one).casefold() not in taken]
             dropped += [str(one) for one in table.get(key, []) if str(one).casefold() in taken]
         said = [f"{', '.join(dropped)} stays with the mode that has it here"] if dropped else []
+        # Its lists came before it, if they were to come: never one that isn't there.
+        lists = {one: self._listed(one) for one in fields["dictionaries"] or []}
+        fields["dictionaries"] = list(dict.fromkeys(here for here in lists.values() if here))
+        if gone := [one for one, here in lists.items() if here is None]:
+            word = "dictionaries" if len(gone) > 1 else "dictionary"
+            aren = "aren’t" if len(gone) > 1 else "isn’t"
+            said.append(f"it comes without its {word} {', '.join(gone)}, which {aren} here")
         shortcut = str(table.get("key") or "")
         fields.pop("key", None)
         # A switch the file doesn't name goes back to its level's (None says so).
