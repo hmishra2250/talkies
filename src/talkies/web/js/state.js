@@ -86,6 +86,7 @@ const S = {
   serviceSig: "",
   live: null,
   meetings: null,
+  mtgError: "", // why they couldn't be loaded, if so
   olderMeetings: null, // where the next page of them starts, while there are more
   // Ask about your meetings: the question typed, and where asking it has got to ("" until asked,
   // "searching", "asking", "done", "error"), with the service's answer or refusal.
@@ -282,6 +283,7 @@ async function poll() {
     await load(S.page, { fresh: true });
   }
   if (onList() && S.hist.error) await load(S.page);
+  if (S.page === "meetings" && S.mtgError) await loadMeetings().then(updatePage, () => {});
   if (S.page === "left") await pollTrips();
   if (S.page === "home") await pollHome();
   if (S.page === "help") {
