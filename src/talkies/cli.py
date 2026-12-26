@@ -1286,7 +1286,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="keep the meeting being recorded (or a saved one) away from AI assistants",
     )
     private.add_argument("state", choices=["on", "off"], nargs="?", default="on")
-    private.add_argument("transcript_id", nargs="?", type=int, help="a saved meeting's id")
+    private.add_argument(
+        "transcript_id", nargs="?", type=int, help="a saved meeting's, note's or dictation's id"
+    )
     speakers = subparsers.add_parser(
         "speakers",
         help="list, name or tell apart again the speakers in a meeting (the latest by default)",
@@ -2091,7 +2093,7 @@ def _run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         request = {"command": args.command}
     response = send_request(request)
     if args.command == "private" and response.get("ok"):
-        which = f"Meeting {args.transcript_id}" if args.transcript_id else "This recording"
+        which = f"Recording {args.transcript_id}" if args.transcript_id else "This recording"
         print(
             f"{which} is private: Talkies won't hand it to AI assistants."
             if response.get("private")

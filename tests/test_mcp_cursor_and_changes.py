@@ -60,6 +60,31 @@ class FakeDaemon:
         return response
 
 
+def test_a_dictation_made_private_is_kept_from_assistants(tmp_path, monkeypatch) -> None:
+    """What setup and Settings say of a connected assistant: never a private one, of any kind."""
+
+    talkies = service(tmp_path, monkeypatch)
+    said = [
+        talkies.store.save(
+            mode="dictation", text=text, audio_path=None, note_path=None, metadata={}
+        )
+        for text in ("the Plimsy password", "Plimsy is fine")
+    ]
+    with talkies.store._connect() as connection:
+        connection.execute("UPDATE transcripts SET status = 'pasted'")
+
+    def found() -> str:
+        return text_of(call("search_transcripts", {"query": "Plimsy"}, store=talkies.store))
+
+    assert "password" in found()
+    marked = {"command": "set_private", "transcript_id": said[0], "private": True}
+    assert talkies.handle(marked)["ok"]
+    assert "password" not in found() and "Plimsy is fine" in found()
+    refused = call("get_transcript", {"transcript_id": said[0]}, store=talkies.store)
+    assert refused["isError"] and "password" not in text_of(refused)
+    assert talkies.handle({**marked, "private": False})["ok"] and "password" in found()
+
+
 # 1. The cursor ---------------------------------------------------------------------------------
 
 

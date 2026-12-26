@@ -57,7 +57,7 @@ function moreSheet(item, open) {
     row("Recording", failed ? "" : `${againRow(item, busy)}${item.audio_path ? '<div class="acts"><button type="button" class="btn" data-action="compare-open">Compare models…</button></div>' : ""}`),
     folderRow([item.id], item.folder_id),
     failed || !long || !item.text ? "" : row("Save as", `<div class="acts">${saveFormats(item).map(([format, label]) => `<button type="button" class="btn" data-action="save-as" data-format="${format}">${label}</button>`).join("")}</div>`),
-    failed || !long ? "" : row("Sharing", `<div class="acts">${privateSwitch(Boolean(item.metadata?.private), item.id)}<span class="note">${kept ? "Kept away from AI assistants" : "Can be shared with AI assistants"}</span></div>${sendButton(item)}`),
+    failed ? "" : row("Sharing", `<div class="acts">${privateSwitch(Boolean(item.metadata?.private), item.id)}<span class="note">${kept ? "Kept away from AI assistants" : "Can be shared with AI assistants"}</span></div>${long ? sendButton(item) : ""}`),
     item.status === "cancelled" ? row("Discarded", '<div class="acts"><button type="button" class="btn del" data-action="delete-ask">Delete permanently…</button></div>') : "",
   ];
   return `<div class="it-more" data-region="item-more" role="group" aria-label="More"${open ? "" : " hidden"}>${rows.join("")}</div>`;

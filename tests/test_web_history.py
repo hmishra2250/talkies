@@ -139,7 +139,7 @@ return { said: detailCard(item(1)), row: histRow(item(1), { selectable: true }),
     assert places == sorted(places)
     assert "<span>2 words</span>, <span>20 a minute</span>, <span>6 s</span>" in said
     assert "hidden>" in said[said.index('class="it-more"') :]  # folded, and all there
-    for kept in ("compare-open", "Folder"):
+    for kept in ("compare-open", "Folder", "Make private"):
         assert kept in said[said.index('class="it-more"') :]
     for kept in ("save-as", "Make private"):
         assert kept in result["meeting"]

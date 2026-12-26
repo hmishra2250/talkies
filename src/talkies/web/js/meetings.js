@@ -32,7 +32,7 @@ function meetingShape() {
 }
 
 function privateSwitch(on, id) {
-  return `<button type="button" class="chip priv" data-action="private" data-on="${on ? "1" : ""}"${id != null ? ` data-id="${id}"` : ""} aria-pressed="${on}" title="Private meetings are never handed to Claude, ChatGPT or other assistants">${on ? "Private" : "Make private"}</button>`;
+  return `<button type="button" class="chip priv" data-action="private" data-on="${on ? "1" : ""}"${id != null ? ` data-id="${id}"` : ""} aria-pressed="${on}" title="What is private is never handed to Claude, ChatGPT or other assistants">${on ? "Private" : "Make private"}</button>`;
 }
 
 function askPanel(title) {
