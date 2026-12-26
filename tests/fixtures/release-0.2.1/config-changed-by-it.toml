@@ -1,0 +1,276 @@
+# Talkies stays offline after its speech model has been downloaded.
+
+[audio]
+# "auto" picks the best microphone connected: a headset, then an external microphone, then the
+# built-in one (never a virtual device or an iPhone). "default" uses the system's choice; or
+# name one, as Settings lists it.
+microphone = "Invented mic"
+sample_rate = 16000
+channels = 1
+system_audio_app = "com.example.calls"
+[transcription]
+# Benchmark other models on corrected recordings before changing the default.
+# "auto" uses Parakeet v3 when installed (faster and more accurate; English and 24 other European
+# languages), Whisper for English on an NVIDIA GPU (large-v3-turbo if it has 6 GB, otherwise
+# small.en), else Whisper small. Experimental, and never picked by "auto":
+# "cohere-transcribe-2.0-nano" (English dictation on Apple silicon; meetings and voice notes stay
+# on Parakeet v3; `talkies download-model` it first).
+model = "auto"
+# The model meetings are transcribed with: empty for the one above, or a model named as above
+# ("parakeet-tdt-0.6b-v3", "whisper:small.en"). Settings, Meetings.
+meeting_model = ""
+device = "auto"
+compute_type = "auto"
+language = "hi"
+beam_size = 1
+vad_filter = true
+initial_prompt = ""
+# Transcribing never contacts the network. The speech model is downloaded only when you ask:
+# the Download button on the window's Home page, or `talkies download-model`.
+offline = true
+# Release the model's memory (about 1 GB) after this many idle seconds; the next dictation then
+# waits for it to load again. Set to 0 to keep the model warm indefinitely.
+model_idle_timeout_seconds = 1800
+# Optional Mac Parakeet v3 experiment. Applies to every v3 use, including meetings.
+experimental_v3_log_offset = false
+
+[behavior]
+paste = false
+# If you move while a dictation is transcribed: "follow" pastes where you are now, "ask" pastes
+# only where you started and otherwise asks on the pill, "return" goes back there by itself.
+paste_where = "follow"
+# After a hands-free dictation of a minute or more: "offer" to look it over in blocks once it is
+# pasted, "always" do so before anything is pasted, or "off".
+look_over = "offer"
+# Paste a long dictation into a coding agent in pieces, so that it stays readable there.
+readable_terminals = false
+# Fit the first capital, the space and the full stop to the text around the cursor.
+fit_cursor = false
+# "Type in Slack, running late" pastes in Slack, if it is running. Whether "press enter" at the
+# end of one sends it, and your own names for apps ("editor = Visual Studio Code, chat = Slack").
+voice_routing = false
+voice_routing_return = false
+app_aliases = ""
+# What others call you: "You" in a write-up reads so in the notes you share.
+your_name = ""
+restore_clipboard = true
+clipboard_restore_delay_ms = 350
+keep_dictation_audio = true
+dictation_audio_retention_days = 14
+# Days to keep dictations at all, words included; 0 keeps them always. Those in a folder stay.
+# Typed here, older ones are deleted at the next start without asking; Settings asks first.
+dictation_text_retention_days = 0
+keep_note_audio = true
+# Days to keep voice note and meeting audio; 0 keeps it always. The text stays. Typed here,
+# audio already older is deleted at the next start without asking; Settings asks first.
+note_audio_retention_days = 0
+keep_meeting_audio = true
+meeting_audio_retention_days = 0
+live_transcription = true
+# "zoom_meet" records Zoom and Google Meet and offers other calls.
+# "notify" offers to record a call that starts, "auto" records it, "off" ignores calls.
+# "calendar" records calls your calendar has a meeting for and offers the others (needs
+# calendar_names; without it, as "notify").
+meeting_detection = "notify"
+# Calls to record by themselves whatever is chosen above: "Zoom, Google Meet".
+always_record = ""
+# Stop a meeting recording when the call it records ends (when calls are detected).
+stop_with_call = true
+# Open the live panel (the live transcript and the meeting's chat, over the call) when a
+# meeting starts.
+open_live_panel = false
+# Write up meetings with a model on this computer (Ollama, LM Studio, llama-server). Empty
+# finds one by itself; set e.g. "http://127.0.0.1:11434/v1" and "llama3.2" to choose.
+notes_model_url = ""
+notes_model = ""
+# Or write them up with a subscription you already have: "claude-cli" (Claude Code) or
+# "codex-cli" (OpenAI Codex). These send the meeting's transcript to Anthropic or OpenAI;
+# private meetings never are. "local" uses the model above.
+notes_provider = "local"
+notes_provider_model = ""
+# Name meetings after your calendar's events, and offer who was invited as speaker names.
+# Read on this computer: "system" (Calendar on a Mac, GNOME Calendar on Linux) or "ics" (the
+# https address or .ics file in calendar_ics, fetched by Talkies at most every 15 minutes).
+calendar_names = false
+calendar_source = "system"
+calendar_ics = ""
+# Before a meeting: earlier meetings with the same name or people, decisions, open actions.
+meeting_brief = false
+# A minute before a meeting with a call link, Join opens it and records. As a meeting in
+# person starts, an offer to record it. Never records without a click.
+meeting_reminder = true
+spoken_commands = true
+# Drop um, uh, er and hmm from transcripts.
+remove_fillers = true
+# "Scratch that", "never mind" and "at 2, actually 3" take back what you just said.
+backtrack = true
+# End a dictation with "press enter" to paste it and press Return (to send a chat message).
+press_enter_command = true
+# On a Mac, in a hands-free dictation: Return ends it, pastes it and presses Return; Shift and
+# Return ends and pastes it.
+return_finishes = false
+# Say only "change Tuesday to Wednesday", "delete that" or "make that a list" to edit the
+# dictation you just pasted (within 2 minutes, in the same app).
+spoken_edits = false
+spoken_code = false
+spoken_numbers = true
+# Hindi in Latin letters, as people type it: "kal milte hain" instead of Devanagari.
+latin_hindi = false
+file_mentions = false
+# Spoken lists ("First, ... Second, ...", "bullet point ...") are written as lists.
+spoken_lists = true
+# Leave out "you know", "I mean", filler "like" and words said twice (not in meetings).
+remove_verbal_tics = true
+# After a meeting, tell apart the people on the call (Speaker 1, 2, ...; name them in History).
+separate_speakers = true
+# And during the meeting: Speaker 1, 2, ... in the live transcript (needs Nemotron; about
+# 0.7 GB of memory while a meeting records).
+live_speakers = false
+# How: "auto" (Nemotron once downloaded, else the classic way), "nemotron" or "classic".
+speaker_separation = "auto"
+# Transcribe your microphone and the call each by itself: more of two people talking at once
+# is kept, but it takes longer.
+separate_channels = false
+# Name people you named in earlier meetings by their voice (voiceprints stay on this computer).
+remember_voices = true
+# Ask your meetings finds lines by what they mean, not only by their words. It needs a model
+# (EmbeddingGemma 2, 207 MB), which Settings downloads; everything stays on this computer.
+search_by_meaning = false
+# Read meetings from before the last 90 days for that too. Otherwise they are found by their words
+# alone. Per hour of talk, about 3 minutes of an Apple M5's processor, on mains power only.
+search_by_meaning_older = false
+# Your dictionary words are spelled your way when the transcript nearly has them.
+spell_vocabulary = true
+# Spell names as the window you dictate into shows them (read there, never stored).
+context_awareness = true
+# Fixing a dictation where it was pasted suggests adding the word to your dictionary.
+learn_from_edits = true
+# On a Mac, read an app's window from the screen when it shows no text otherwise (needs the
+# Screen Recording permission; the picture is never kept).
+screen_ocr = false
+# Other sound while you dictate or record a note (not meetings): "leave" it, "lower" it, "mute"
+# it, or "pause" music and mute the rest. Put back as it was afterwards.
+other_sound = "leave"
+# A short tone when a dictation or note starts and stops.
+sound_cues = false
+# Show the words heard so far in the pill while you dictate.
+live_words = false
+# End a hands-free dictation, and paste it, once you have stopped talking: "off", or after a
+# "short" (2.5 seconds), "normal" (3.5) or "long" (6) silence.
+finish_when_quiet = "off"
+# Put what you copy while you dictate into the text: "why is this null" with a copy at "this" is
+# "why is [1] null", and what you copied follows (Mac only).
+copy_while_talking = false
+# A long dictation (over 12 or 24 seconds, by how fast this computer is): "whole" transcribes it
+# again in one go once you let go, if that adds under 0.3 seconds, which makes fewer mistakes;
+# "pieces" joins what was transcribed as you spoke; "pauses" transcribes all of it at each pause
+# too, so that it is ready when you let go, and uses more battery (Linux only; on a Mac it is
+# "whole").
+dictation_text = "whole"
+# Dictations stop and are transcribed after this many minutes (0: no limit).
+max_dictation_minutes = 10
+# Insights' time saved compares each dictation with typing it at this many words a minute.
+typing_wpm = 40
+hold_key = "Fn"
+hold_hotkey = true
+# On a Mac, the hold key and this key record a voice note, and again save it ("" for none).
+note_key = "n"
+# On a Mac, Control + Command + this key pauses a recording, and goes on with it ("" for none).
+pause_key = "p"
+# On a Mac, Control, Command and this key open the panel of what you said last ("" for none).
+panel_key = "k"
+# On a Mac, Control + Command + this key goes to the coding agent waiting longest ("" for none).
+agent_key = "j"
+# A mouse's side button that talks as the hold key does: "back", "forward" or "off".
+talk_button = "off"
+# With this key held too, the hold key corrects the last dictation: say the right word, and only
+# that is changed. "shift", "control", "alt" (Option), "super" (Command) or "off".
+correct_key = "shift"
+# This key reads the selected text aloud, or the last dictation; again, or Esc, stops it ("" for
+# none). read_voice is a voice of this computer ("" for its default); read_speed 1 is a normal pace.
+read_key = "Control+Super+r"
+read_voice = ""
+read_speed = 1.0
+# Seconds a rewrite by app (below) may take before the dictation is pasted as spoken.
+transform_timeout_seconds = 4
+# Who edits text (Command Mode, transforms, Rewrite by app, the Polished level): "local" (the
+# model above), or "claude-cli" / "codex-cli", which send that text to Anthropic or OpenAI.
+edit_provider = "local"
+# Check each edit a model makes before it is pasted: one that answers you, does what you said, or
+# loses or changes a name, a number or a "not" is held back, and your words are pasted instead.
+check_edits = true
+# Shadow cleanup: a second cleanup of each pasted dictation, kept beside it in History to compare
+# (never pasted). "" is off; "editor" (a .gguf file in shadow_model, run by llama-server on this
+# computer), "local" (the model above), or "claude" / "codex", which send each dictation to
+# Anthropic or OpenAI. Private dictations and meetings never have one.
+shadow_provider = ""
+shadow_model = ""
+# Ask GitHub once a day whether there is a newer Talkies. Off, Talkies asks only when you do
+# (Settings, General, or `talkies update`). Nothing is downloaded either way until you say so.
+check_for_updates = false
+# Nothing leaves this computer while this is true, whatever else is chosen here: no Claude Code
+# or Codex, no send to Slack, Notion or a webhook, no assistant reading through MCP, no calendar
+# address, no download. What has left is listed in the window under "What left this computer".
+never_send = true
+# The menu bar's menu shows how your last dictations begin, to paste one again. True: it says how
+# many words each has instead, for a screen that others see.
+hide_words_in_menu = false
+# Days a line stays in that list; 0 keeps them all. The list says since when it counts.
+left_retention_days = 0
+# How much dictations are cleaned up: "none", "light", "standard", "polished" or "custom".
+# A level sets the six cleanup switches above (they apply only with "custom"); empty follows
+# the switches.
+cleanup_level = ""
+# The mode a dictation uses unless its shortcut, your pick or the app says another ([modes]).
+default_mode = "Everyday"
+
+# Modes: ways to dictate. Everyday is the settings above, Exact keeps every word, and Polished
+# has a model smooth it. A mode applies in its apps, and in its kinds of app: "messages", "email"
+# or "code" (terminals, code editors and coding agents). Add your own, or say where one applies,
+# one line each, such as:
+# "Client email" = { level = "polished", apps = ["Mail"], key = "Control+Alt+e" }
+# "Exact" = { kinds = ["code"] }
+# "Ask" = { instruction = "Answer my question in two sentences.", writes = "new" }
+# "Brief" = { cues = ["Goal", "What I see", "Leave alone", "Done when"] }
+[modes]
+"Client mail" = { local_model = "qwen3:4b", speech_source = "meeting", dictionaries = ["Atlas"], personal_dictionary = false, sites = ["mail.example.com"], level = "settings", instruction = "Write as a short email" }
+
+[window]
+# The colour behind the window: "rich" (the shoreline gradient), "subtle" or "off".
+background = "off"
+
+# Rewrite dictations into an app before they are pasted, with the model behavior.edit_provider
+# names (this computer's unless you chose Claude Code or Codex). None by default; for example:
+# "Slack" = "Turn this into a short, friendly Slack message". If the model isn't running or takes
+# too long, the dictation is pasted as said.
+[transforms]
+"Slack" = "Make it friendly"
+
+# Transforms: select text and press a transform's shortcut to rewrite it, or hold the shortcut and
+# speak to dictate and then rewrite. Shortcuts go under [transform_keys], e.g. "Fix grammar" =
+# "Control+Alt+g". An empty table here means no transforms.
+[named_transforms]
+"Shorter" = "Make it shorter"
+
+[transform_keys]
+"Shorter" = "Control+Alt+s"
+
+[styles]
+"messages" = "casual"
+"Notes" = "formal"
+
+# Exact, case-insensitive phrase substitutions applied after transcription.
+[replacements]
+"foo bar" = "FooBar"
+"line “x”" = "a\\b \"c\"\nd"
+"talkys" = "Talkies"
+
+[snippets]
+"my address" = "1 Invented Road\nNowhere"
+
+[project_folders]
+"atlas" = "/invented/atlas"
+
+[dictionaries]
+"Atlas" = { "atlas kit" = "AtlasKit", "line “x”" = "a\\b \"c\"\nd" }
+"Birla" = { "be la" = "Birla" }
