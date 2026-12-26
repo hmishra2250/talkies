@@ -618,11 +618,8 @@ function meetingKey(event) {
 
 // Escape closes what is open, the topmost first; with nothing open it goes back.
 function escapeMeeting(on) {
-  const open = nodes.page.querySelector("details.more[open]");
-  if (open) {
-    open.removeAttribute("open");
-    open.querySelector("summary")?.focus();
-  } else if (S.editing) {
+  if (closeMenu()) return;
+  if (S.editing) {
     stopEditing(shownItem());
     updateMeeting();
   } else if (S.titleEdit) {
@@ -639,9 +636,24 @@ function escapeMeeting(on) {
 }
 document.addEventListener("keydown", meetingKey);
 
+// Speed, Save as… and More, on every page that has one: whether one was open to be closed.
+function closeMenu() {
+  const open = nodes.page.querySelector("details.more[open]");
+  open?.removeAttribute("open");
+  open?.querySelector("summary")?.focus();
+  return Boolean(open);
+}
+
+// Before the page's own keys: with a menu open, Escape closes that and nothing else.
+function menuEscape(event) {
+  if (event.key !== "Escape" || !nodes.page.contains(event.target) || !closeMenu()) return;
+  event.preventDefault();
+  event.stopPropagation();
+}
+document.addEventListener("keydown", menuEscape, true);
+
 // A menu closes when something else is pressed, or one of its own choices was.
 document.addEventListener("click", (event) => {
-  if (S.page !== "meeting") return;
   for (const menu of nodes.page.querySelectorAll("details.more[open]")) {
     if (!menu.contains(event.target) || event.target.closest('[role="menuitem"]')) menu.removeAttribute("open");
   }
