@@ -1093,6 +1093,25 @@ def test_run_passes_the_way_on_only_when_asked(tmp_path: Path, monkeypatch) -> N
     assert seen[1][-2:] == ["--method", "classic"]
 
 
+def test_a_long_file_is_given_as_long_as_a_long_meeting(tmp_path: Path, monkeypatch) -> None:
+    """A file of hours lost its voices, and with them its words, after half an hour."""
+
+    given = []
+
+    def fake(command, *, timeout, **_kwargs):
+        given.append(timeout)
+        raise subprocess.TimeoutExpired(command, timeout)
+
+    monkeypatch.setattr(diarize.subprocess, "run", fake)
+    sound = tmp_path / "a.wav"
+    for hours in (0.1, 6):
+        with sound.open("wb") as file:
+            file.truncate(int(hours * 3600 * 32000))  # 16 kHz, one channel: nothing is written
+        with pytest.raises(RuntimeError, match="^Telling voices apart failed: it took too long$"):
+            diarize.run(sound)
+    assert given == [diarize.TIMEOUT_SECONDS, 3 * 3600]
+
+
 # Review fixes (Codex, PR #1).
 
 

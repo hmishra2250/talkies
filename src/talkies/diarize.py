@@ -1541,18 +1541,26 @@ def run_enroll(paths: list[Path], *, timeout: float = 300) -> dict[str, Any] | N
     return json.loads(done.stdout)
 
 
+def _seconds_for(path: Path) -> float:
+    """How long telling the voices of a recording apart may take: TIMEOUT_SECONDS, or as long as
+    half of its 16 kHz tracks play when that is more."""
+
+    return max(TIMEOUT_SECONDS, path.stat().st_size / 32000 / 2 if path.exists() else 0)
+
+
 def run(
     path: Path,
     *,
     channel: int = 1,
     num_speakers: int = 0,
     offline: bool = True,
-    timeout: float = TIMEOUT_SECONDS,
+    timeout: float | None = None,
     method: str = "",
 ) -> dict[str, Any]:
     """``separate`` on one channel of a recording, in a process of its own.
 
-    ``method`` (see ``METHODS``) is left to the process when empty: it reads the setting.
+    ``method`` (see ``METHODS``) is left to the process when empty: it reads the setting. It is
+    given as long as _seconds_for says.
     """
 
     command = python_command("talkies.diarize", str(path), "--channel", str(channel))
@@ -1562,9 +1570,13 @@ def run(
         command += ["--method", method]
     if not offline:
         command.append("--download")
-    done = subprocess.run(
-        command, capture_output=True, text=True, timeout=timeout, env=child_environment()
-    )
+    timeout = _seconds_for(path) if timeout is None else timeout
+    try:
+        done = subprocess.run(
+            command, capture_output=True, text=True, timeout=timeout, env=child_environment()
+        )
+    except subprocess.TimeoutExpired as late:  # which names the command, and the file in it
+        raise RuntimeError("Telling voices apart failed: it took too long") from late
     if done.returncode != 0:
         detail = (done.stderr or "").strip().splitlines()[-1:] or [f"exit {done.returncode}"]
         raise RuntimeError(f"Telling voices apart failed: {detail[0]}")
@@ -1591,14 +1603,14 @@ def run_channels(
     """``separate`` on each of ``channels`` in turn, in one process of its own.
 
     Each channel's result, or the exception that stopped it: one channel failing leaves the
-    others' results. ``progress(channel, share)`` hears how far each has got. It is given
-    TIMEOUT_SECONDS, or as long as half of a recording's 16 kHz tracks play when that is more.
+    others' results. ``progress(channel, share)`` hears how far each has got. It is given as
+    long as _seconds_for says.
     """
 
     import threading
 
     if timeout is None:
-        timeout = max(TIMEOUT_SECONDS, path.stat().st_size / 32000 / 2 if path.exists() else 0)
+        timeout = _seconds_for(path)
     command = python_command("talkies.diarize", str(path), "--lines")
     for channel in channels:
         command += ["--channel", str(channel)]
