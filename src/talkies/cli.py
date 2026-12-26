@@ -813,7 +813,7 @@ def only_reads(args: argparse.Namespace) -> bool:
 
     command, action = args.command, getattr(args, "action", None)
     return (
-        command in {"status", "history"}
+        command in {"status", "history", "draft"}
         or (command == "folders" and action in {None, "list"})
         or (command == "templates" and action in {None, "list", "show"})
         or (command == "mode" and not (args.clear or args.default or " ".join(args.name).strip()))
@@ -1053,6 +1053,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="toggle Command Mode: say what to do with the selected text (needs a local model)",
     )
     subparsers.add_parser("meeting", help="toggle a microphone + speaker meeting recording")
+    draft = subparsers.add_parser("draft", help="stream a voice note as local draft snapshots")
+    draft.add_argument("--once", action="store_true", help="print one snapshot and close the view")
     mode = subparsers.add_parser(
         "mode",
         help="list the modes, or pick one for the next dictation, such as Exact",
@@ -1702,6 +1704,10 @@ def main(argv: list[str] | None = None) -> int:
         return _shadow(args)
     if args.command == "templates":
         return _templates(args)
+    if args.command == "draft":
+        from . import draft
+
+        return draft.run(args, ask_running)
     if args.command == "status":
         response = ask_running({"command": "status"})
         if response.get("not_running"):

@@ -19,6 +19,7 @@ from talkies.importers import move
 # What each asks a Talkies that runs; None for those that read History's or a settings file.
 READS = {
     "status": "status",
+    "draft": "draft_snapshot",
     "transform": "status",
     "mode": "modes",
     "speakers": "voices",
