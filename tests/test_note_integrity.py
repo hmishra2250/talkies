@@ -390,11 +390,11 @@ def test_an_invitation_puts_no_picture_or_link_in_the_note(tmp_path, monkeypatch
     assert top.startswith(
         r"# [Team] Budget !\[\](https://example.com/seen.png) [Join\](https://example.com/in) \]("
     )
-    assert r"- Invited: Mallory !\[\](https" in top and r", \<img src=" in top
+    assert r"- Invited: Mallory !\[\](https" in top and ", &lt;img src=" in top
     assert transcript.endswith(
         "[00:00] Mallory !\\[\\](https://example.com/seen.png): a < b, and c\n"
     )
-    assert not re.search(r"(?<!\\)\]\(|!\[|(?<!\\)<img", path.read_text())
+    assert not re.search(r"(?<!\\)\]\(|!\[|<img", path.read_text())
 
 
 @pytest.mark.parametrize(
@@ -402,20 +402,39 @@ def test_an_invitation_puts_no_picture_or_link_in_the_note(tmp_path, monkeypatch
     [
         (f"- Ship it{SEEN} now", "- Ship it now"),
         ('![the plan](https://example.com/a.png?d=said "x")', "the plan"),
-        ("![a [b] c](https://example.com/a.png)", "[a [b] c](https://example.com/a.png)"),
-        ("!![](x)[plan](https://example.com/a.png)", "[plan](https://example.com/a.png)"),
+        ("![a [b] c](https://example.com/a.png)", "!\\[a [b] c](https://example.com/a.png)"),
+        ("!![](x)[plan](https://example.com/a.png)", "!\\[plan](https://example.com/a.png)"),
         (
             "![plan][1]\n\n[1]: https://example.com/a.png",
-            "[plan][1]\n\n[1]: https://example.com/a.png",
+            "![plan][1]\n\n\\[1]: https://example.com/a.png",
         ),
-        ('<img src="https://example.com/a.png">', '\\<img src="https://example.com/a.png">'),
+        ('<img src="https://example.com/a.png">', '&lt;img src="https://example.com/a.png">'),
         (
             "<p style='background:url(//example.com/a)'>",
-            "\\<p style='background:url(//example.com/a)'>",
+            "&lt;p style='background:url(//example.com/a)'>",
         ),
+        # In a block of HTML a backslash is no escape, and a tag may begin within another.
+        ("<div>\n<img <b src=//example.com/a>", "<div>\n&lt;img &lt;b src=//example.com/a>"),
+        ("> <img\n> src=//example.com/a>", "> &lt;img\n> src=//example.com/a>"),
         ("[the plan](https://example.com/plan)", "[the plan](https://example.com/plan)"),
         ("a <br> b, 1 < 2, `x[0]!`", "a <br> b, 1 < 2, `x[0]!`"),
     ],
 )
 def test_a_write_up_has_links_but_no_pictures(written: str, kept: str) -> None:
     assert notefile.with_summary("# Call\n", written) == f"# Call\n\n## Summary\n\n{kept}\n\n"
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "if (![1, 2].includes(x)) return;",
+        "let v = vec![0; 4]; let first = items![0];",
+        "#![no_std]",
+        "class Box<T extends Item = Base> {}",
+        "Map<string, List<number>>, a <- b, `<T = string>`",
+    ],
+)
+def test_code_in_a_write_up_or_an_assistants_note_is_as_it_was_written(code: str) -> None:
+    # "![" is a "not" before a list, and without it the code says the opposite.
+    for written in (code, f"Use `{code}` there.", f"```\n{code}\n```"):
+        assert notefile.without_pictures(written) == written

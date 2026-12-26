@@ -325,3 +325,21 @@ def test_talkies_ending_leaves_no_half_folder(tmp_path: Path, monkeypatch) -> No
     assert "already" in daemon.handle({"command": "take_out", "folder": str(out)})["error"]
     daemon.takeout.close()
     assert not list(out.iterdir()) and not window_home.busy_with(daemon)
+
+
+def test_a_picture_in_a_meetings_chat_is_fetched_by_nobody(tmp_path: Path, monkeypatch) -> None:
+    from talkies.chat import Thread
+
+    daemon, out = daemon_with_things(tmp_path, monkeypatch)
+    meeting = next(row for row in daemon.store.search(limit=9) if row["mode"] == "meeting")
+    thread = Thread.new()
+    thread.add("you", "What about ![June](https://example.com/q.png)?")
+    thread.add(
+        "assistant", "**Go.** ![](https://example.com/a.png?said=Go) See [this](https://x.y)."
+    )
+    daemon.chats.save(thread)
+    daemon.store.update_metadata(meeting["id"], {"chat_thread": thread.id})
+    _state, folder = take(daemon, out)
+    page = next(folder.rglob("*Plans a b.md")).read_text()
+    assert "**Answer:** **Go.**  See [this](https://x.y)." in page
+    assert "**You asked:** What about !\\[June\\](https" in page and "![" not in page

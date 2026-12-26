@@ -19,6 +19,7 @@ import json
 import os
 import re
 import threading
+from bisect import bisect_left
 from pathlib import Path
 from typing import Any
 
@@ -133,14 +134,36 @@ def transcript_body(text: str) -> str:
 
 
 # What Markdown takes for a link, a picture or a tag that may load one (it says where something is,
-# as "<img src=...", or how it looks). A backslash before it makes it text.
-_LINK = re.compile(r"(\\*)(\]\()")
-_TAG = re.compile(r"(\\*)(<(?:(?=[a-z][\w:-]*[\s/][^<>]*=)|(?=style|script)))", re.IGNORECASE)
+# as "<img src=...", or how it looks). A backslash makes the first two text; a tag's "<" is written
+# "&lt;", as after a line with "<div>" on it a backslash is only one more letter. In code either is
+# seen, and what is code can't be told for sure from here (a backtick pairs with one some lines
+# above), so code is left as it is only where it can't be any of these: "<T extends Item = Base>".
+_LINK = re.compile(r"(?<!\\)(\\*)(\]\()")
+_TYPES = r"\w+(?:\s+extends\s+[\w.]+)?\s*=\s*[\w.]+\s*>"  # no address fits in that
+_TAG = re.compile(rf"<(?:(style|script)|(?!{_TYPES})[a-z][^\s/<>]*(?=[\s/<]))", re.IGNORECASE)
 _PICTURE = re.compile(r"!\[([^\[\]]*)\]\([^()\s]*(?:\s+\"[^\"]*\")?\)")
+# "[name]: address" at the start of a line, for a picture written "![name]" anywhere in the file.
+_ADDRESS = re.compile(r"^([ \t>*+\-\d.)]*)(\[(?=(?:[^\[\]\\]|\\.)+\]:))", re.MULTILINE)
+_BLANK_LINES = re.compile(r"(\n[ \t\r]*\n)")
 
 
 def _escaped(found: re.Match[str]) -> str:
     return found[0] if len(found[1]) % 2 else f"{found[1]}\\{found[2]}"
+
+
+def _without_tags(text: str) -> str:
+    # A ">" that starts a line may be a quotation's, and closes nothing.
+    looked = re.finditer(r"^[ \t>]+|([=>])", text, re.MULTILINE)
+    marks = [found.start() for found in looked if found[1]]
+
+    def seen(found: re.Match[str]) -> str:
+        after = bisect_left(marks, found.end())
+        says = (
+            after < len(marks) and text[marks[after]] == "="
+        )  # before it closes, or it never does
+        return f"&lt;{found[0][1:]}" if found[1] or says else found[0]
+
+    return _TAG.sub(seen, text)
 
 
 def as_words(text: str) -> str:
@@ -148,16 +171,21 @@ def as_words(text: str) -> str:
     are. A picture in an invitation's title would be fetched as the note is opened, and tell its
     sender so."""
 
-    return _TAG.sub(_escaped, _LINK.sub(_escaped, text.replace("![", "!\\[")))
+    return _without_tags(_LINK.sub(_escaped, text.replace("![", "!\\[")))
 
 
 def without_pictures(text: str) -> str:
     """A write-up without its pictures, each its description instead: a model may have been talked
     into one, whose address says something of the meeting to whoever has the website. Links stay:
-    nothing is fetched until one is clicked."""
+    nothing is fetched until one is clicked. So does the "!" of ``if (![1, 2].includes(x))``."""
 
-    text = re.sub(r"!+\[", "[", _PICTURE.sub(r"\1", text))
-    return _TAG.sub(_escaped, text)
+    def paragraph(block: str) -> str:
+        # What is left of a picture has its address later in the same paragraph.
+        last = max(block.rfind("]("), 0)
+        return block[:last].replace("![", "!\\[") + block[last:]
+
+    text = "".join(map(paragraph, _BLANK_LINES.split(_PICTURE.sub(r"\1", text))))
+    return _without_tags(_ADDRESS.sub(r"\1\\\2", text))
 
 
 def summary_section(summary: str, *, stale: bool = False) -> str:
