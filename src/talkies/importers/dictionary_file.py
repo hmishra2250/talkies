@@ -11,6 +11,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import re
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -25,6 +26,10 @@ _WRITE = ("write", "written", "replacement", "with", "to", "replace", "expansion
 _WORD = ("word", "words", "term", "terms", "vocabulary")
 _WORD_LISTS = ("words", "vocabulary", "dictionary", "custom_words", "vocabularyWords")
 _PAIR_LISTS = ("replacements", "wordReplacements")
+# A spreadsheet works out a cell that begins with one of these, which may fetch a page or start a
+# program, and a word may have come with somebody else's list. With an apostrophe before it, it is
+# text. One that has its own apostrophe there gets another, so that taking one off gives it back.
+_FORMULA = re.compile(r"'*[=+\-@\t\r]")
 
 
 # ---- out -------------------------------------------------------------------------------------
@@ -50,9 +55,10 @@ def write(replacements: dict[str, str], snippets: dict[str, str], kind: str = "c
     out = io.StringIO()
     writer = csv.writer(out, lineterminator="\n")
     writer.writerow(("kind", "heard", "write"))
-    writer.writerows(("word", "", word) for word in words)
-    writer.writerows(("replacement", *pair) for pair in pairs)
-    writer.writerows(("snippet", *pair) for pair in saved)
+    rows = [("word", "", word) for word in words]
+    rows += [("replacement", *pair) for pair in pairs] + [("snippet", *pair) for pair in saved]
+    for row in rows:
+        writer.writerow(f"'{cell}" if _FORMULA.match(cell) else cell for cell in row)
     return out.getvalue()
 
 
@@ -100,7 +106,9 @@ def _from_table(text: str, out: Settings) -> None:
     for row in lines:
 
         def cell(index: int | None, row: list[str] = row) -> str:
-            return row[index] if index is not None and index < len(row) else ""
+            text = row[index] if index is not None and index < len(row) else ""
+            ours = kind is not None and text.startswith("'") and _FORMULA.match(text)
+            return text[1:] if ours else text
 
         said, text = cell(heard), cell(written)
         if cell(kind).casefold() == "snippet":
