@@ -47,6 +47,12 @@ def test_hold_key_advice_names_the_group_command(monkeypatch) -> None:
     assert "Log out and back in" in wayland.hold_key_advice()
 
 
+@pytest.mark.parametrize("program", ["xfce4-terminal", "mate-terminal", "qterminal", "lxterminal"])
+def test_a_terminal_known_under_x11_is_one_here_too(program) -> None:
+    assert program in injector.TERMINAL_WINDOW_CLASSES
+    assert wayland.is_terminal(f"wayland:7:{program}")
+
+
 def test_targets_carry_the_app_name_and_pid() -> None:
     target = "wayland:4242:gnome-terminal-server"
     assert wayland.target_name(target) == "gnome-terminal-server"
