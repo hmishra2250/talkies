@@ -86,6 +86,7 @@ NO_PLACE = {
     "A clock that is far ahead",
     "A Talkies moved to another computer or home folder",
     "When people talk over each other, a meeting can miss whole phrases,",
+    "On Ubuntu 24.04, tried in a container with a pretend microphone,",
     "On a Mac, allow Talkies again",
     "On Linux, `talkies download-model` fetches a better Parakeet v3",
     "You can go back to 0.2.1",
