@@ -1745,6 +1745,8 @@ def _said(exc: Exception) -> str:
 
     if isinstance(exc, OSError) and exc.strerror:
         return f"{exc.filename}: {exc.strerror}" if exc.filename else exc.strerror
+    if isinstance(exc, sqlite3.Error) and (said := in_words(exc)) != str(exc):
+        return said
     if isinstance(exc, sqlite3.Error):
         return f"couldn't read or write History: {exc}"
     lines = str(exc).strip().splitlines()
