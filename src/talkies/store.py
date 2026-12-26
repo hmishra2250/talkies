@@ -2850,7 +2850,7 @@ def read_sidecar(audio: Path) -> dict[str, Any] | None:
 
 def meeting_title(row: dict[str, object]) -> str:
     """What a meeting is called: the title the user gave it, else the call it was ("Zoom
-    call"), else "Meeting". A voice note is a "Voice note"."""
+    call"), else "Meeting". A voice note is a "Voice note", a dictation a "Dictation"."""
 
     try:
         metadata = json.loads(str(row.get("metadata_json") or "{}"))
@@ -2866,6 +2866,8 @@ def meeting_title(row: dict[str, object]) -> str:
         return title
     if row.get("mode") == "note":
         return "Voice note"
+    if row.get("mode") == "dictation":
+        return "Dictation"  # its app is where the words went, not a call
     app = str(row.get("app_name") or "").strip()
     return f"{app} call" if app else "Meeting"
 

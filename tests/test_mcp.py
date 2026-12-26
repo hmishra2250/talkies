@@ -303,6 +303,13 @@ def test_list_meetings_goes_by_when_they_were_not_by_number(store: TranscriptSto
     assert [item["id"] for item in listed] == [note, older]
 
 
+def test_a_dictation_is_not_called_a_call(store: TranscriptStore) -> None:
+    dictated = save(store, "dictation", "ship it", app_name="Ghostty")
+    result = call("get_transcript", {"id": dictated}, store=store)
+    assert inner(result["content"][0]["text"]) == "ship it"
+    assert "App: Ghostty" in result["content"][0]["text"]
+
+
 def test_a_number_too_large_for_history_is_no_transcript(store: TranscriptStore) -> None:
     save(store, "meeting", "Hello.")
     for tool in ("get_transcript", "get_decisions", "get_action_items"):
