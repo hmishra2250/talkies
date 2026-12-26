@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from talkies import cli, mcp, speech_model, subtitles
+from talkies import cli, mcp, replies, speech_model, subtitles
 from talkies.store import TranscriptStore
 
 
@@ -180,3 +180,57 @@ def test_a_number_too_large_for_history_is_no_recording(capsys) -> None:
     assert cli.main(["folders", "move", huge, "--out"]) == 1
     assert "Traceback" not in capsys.readouterr().err
     assert TranscriptStore().get(-int(huge)) is None
+
+
+# --- other people's words -------------------------------------------------------------------------
+
+NASTY = "Pri\x1b]52;c;aGk=\x07ya\x9b2J \u202eRaman\r"
+SHOWN = "Pri]52;c;aGk=ya2J Raman"
+
+
+def answers(monkeypatch: pytest.MonkeyPatch, response: dict) -> None:
+    monkeypatch.setattr(cli, "send_request", lambda *_a, **_k: {"ok": True, **response})
+
+
+def shown(capsys) -> str:
+    said = capsys.readouterr()
+    assert not [c for c in said.out + said.err if c < " " and c not in "\n\t"]
+    assert not set("\x1b\x07\x9b\u202e\r") & set(said.out + said.err)
+    return said.out
+
+
+def test_escape_codes_in_other_peoples_words_never_reach_the_terminal(
+    home, monkeypatch, capsys
+) -> None:
+    voice = {"voice": "them-1", "label": NASTY, "lines": 3, "hint": {"name": NASTY, "why": "said"}}
+    answers(monkeypatch, {"transcript_id": 1, "voices": [voice], "invited": [NASTY]})
+    assert cli.main(["speakers", "1"]) == 0
+    assert shown(capsys).count(SHOWN) == 3
+    answers(monkeypatch, {"people": [{"name": NASTY, "meetings": 1, "seconds": 60}]})
+    assert cli.main(["speakers", "--people"]) == 0 and SHOWN in shown(capsys)
+    answers(monkeypatch, {"answer": NASTY, "thread": {"messages": []}})
+    assert cli.main(["chat", "who?"]) == 0 and SHOWN in shown(capsys)
+    answers(monkeypatch, {"text": f"Them: {NASTY}\n\tand on\n"})
+    assert cli.main(["context", "--print"]) == 0
+    assert shown(capsys) == f"Them: {SHOWN}\n\tand on\n"
+    monkeypatch.setattr(cli, "send_request", lambda *_a, **_k: {"ok": False, "error": NASTY})
+    assert cli.main(["speakers", "1"]) == 1
+    shown(capsys)
+    store = TranscriptStore()
+    folder = store.create_folder(NASTY.replace("\r", ""), "")
+    store.move_to_folder([save(NASTY, mode="meeting")], int(folder["id"]))
+    assert cli.main(["folders"]) == 0 and SHOWN in shown(capsys)
+    assert cli.main(["history"]) == 0 and shown(capsys).count(SHOWN) == 2
+
+
+def test_a_drafted_reply_is_shown_without_escape_codes(home, monkeypatch, capsys) -> None:
+    (home / "thread.txt").write_text("Friday?")
+    monkeypatch.setattr(replies, "draft", lambda *_a: NASTY)
+    assert cli.main(["reply", "Say yes", "--reference", str(home / "thread.txt")]) == 0
+    assert SHOWN in shown(capsys)
+
+
+def test_a_formatter_is_given_a_dictation_as_it_is(capsys) -> None:
+    made = save("a\x1b[0m b")
+    assert cli.main(["format", str(made)]) == 0
+    assert capsys.readouterr().out == "a\x1b[0m b\n"

@@ -69,6 +69,7 @@ from .mcp_install import CLIENTS as MCP_CLIENTS
 from .overlay import clock_text
 from .platform import IS_MACOS, in_words, python_command
 from .store import TranscriptStore
+from .text import for_terminal
 from .writeup import DEFAULT_TEMPLATE
 
 # How long a service that has agreed to end may take: it saves what it records, and puts the
@@ -366,20 +367,26 @@ def ask_running(request: dict[str, Any]) -> dict[str, Any]:
     return response
 
 
+def _say(text: str, **how: Any) -> None:
+    """``print``, for what can hold other people's words (text.for_terminal)."""
+
+    print(for_terminal(text), **how)
+
+
 def print_response(response: dict[str, Any], *, quiet: bool = False) -> int:
     if quiet:
         return 0 if response.get("ok") else 1
     if response.get("text"):
-        print(response["text"])
+        _say(response["text"])
     elif response.get("state"):
         state = response["state"]
         mode = response.get("mode")
-        print(f"{state}{f' ({mode})' if mode else ''}")
+        _say(f"{state}{f' ({mode})' if mode else ''}")
     if response.get("note_path"):
-        print(f"Saved: {response['note_path']}", file=sys.stderr)
+        _say(f"Saved: {response['note_path']}", file=sys.stderr)
     if not response.get("ok"):
         prefix = "" if response.get("not_running") else "talkies: "
-        print(f"{prefix}{response.get('error', 'unknown error')}", file=sys.stderr)
+        _say(f"{prefix}{response.get('error', 'unknown error')}", file=sys.stderr)
         return 1
     return 0
 
@@ -1994,7 +2001,7 @@ def _run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         if args.print:
             response = ask_running({"command": "meeting_context", **options})
             if response.get("ok"):
-                print(response["text"], end="")
+                _say(response["text"], end="")
                 return 0
             return print_response(response, quiet=False)
         command = "copy_context" if args.copy else "paste_context"
@@ -2084,11 +2091,11 @@ def _pause(command: str) -> int:
 def _print_chat(thread: dict[str, Any] | None) -> None:
     for message in (thread or {}).get("messages") or []:
         if message["role"] == "you":
-            print(f"> {message['text']}")
+            _say(f"> {message['text']}")
         elif message["role"] == "assistant":
-            print(f"{message['text']}\n")
+            _say(f"{message['text']}\n")
         else:
-            print(f"({message['text']})")
+            _say(f"({message['text']})")
 
 
 def _chat(args: argparse.Namespace) -> int:
@@ -2107,14 +2114,14 @@ def _chat(args: argparse.Namespace) -> int:
             return print_response(response, quiet=False)
         if args.clear:
             kept = response.get("kept") or []
-            print(
+            _say(
                 "Chat cleared." + (f" {' and '.join(kept)} still has a copy of it." if kept else "")
                 if response.get("cleared")
                 else "There is no chat about this meeting."
             )
             return 1 if kept else 0
         if not response.get("thread"):
-            print(response.get("unavailable") or "No chat about this meeting yet.")
+            _say(response.get("unavailable") or "No chat about this meeting yet.")
         _print_chat(response.get("thread"))
         return 0
     question = " ".join(args.question).strip()
@@ -2124,7 +2131,7 @@ def _chat(args: argparse.Namespace) -> int:
     request = {"command": "chat_turn", "question": question, "preset": args.preset, **which}
     response = send_request(request)
     if response.get("ok") and response.get("needs_consent"):
-        print(response["consent"])
+        _say(response["consent"])
         agreed = bool(args.yes)
         if not agreed and sys.stdin.isatty():
             with contextlib.suppress(EOFError):
@@ -2147,8 +2154,8 @@ def _chat(args: argparse.Namespace) -> int:
     events = [m for m in response["thread"]["messages"][-4:] if m["role"] == "event"]
     for event in events[-1:]:
         if "new one" in event["text"]:
-            print(f"({event['text']})", file=sys.stderr)
-    print(response["answer"])
+            _say(f"({event['text']})", file=sys.stderr)
+    _say(response["answer"])
     return 0
 
 
@@ -2233,7 +2240,7 @@ def _people(response: dict[str, Any]) -> int:
         print("Talkies doesn't know anyone by voice yet: name a speaker after a meeting.")
     for person in people:
         meetings = f"{person['meetings']} meeting{'s' if person['meetings'] != 1 else ''}"
-        print(f"  {person['name']:<24} {meetings}, {_clock(person['seconds'])} heard")
+        _say(f"  {person['name']:<24} {meetings}, {_clock(person['seconds'])} heard")
     return 0
 
 
@@ -2241,7 +2248,7 @@ def _speakers(args: argparse.Namespace) -> int:
     if args.forget is not None:
         response = send_request({"command": "forget_person", "name": args.forget})
         if response.get("ok"):
-            print(f"Forgot {args.forget.strip()}'s voice; meetings keep the name.")
+            _say(f"Forgot {args.forget.strip()}'s voice; meetings keep the name.")
         return _people(response)
     if args.people:
         return _people(ask_running({"command": "people"}))
@@ -2249,7 +2256,7 @@ def _speakers(args: argparse.Namespace) -> int:
     if args.again:
         response = send_request({"command": "separate_voices", **meeting})
         if response.get("ok"):
-            print(
+            _say(
                 f"Telling the voices in meeting {response['transcript_id']} apart again; "
                 f"see them with talkies speakers {response['transcript_id']}"
             )
@@ -2259,7 +2266,7 @@ def _speakers(args: argparse.Namespace) -> int:
     for pair in args.name:
         voice, _, name = pair.partition("=")
         if not voice or not _:
-            print(f"Give --name as VOICE=NAME, e.g. them-2=Priya (got {pair!r})")
+            _say(f"Give --name as VOICE=NAME, e.g. them-2=Priya (got {pair!r})")
             return 2
         response = send_request(
             {"command": "name_voice", "voice": voice.strip(), "name": name, **meeting}
@@ -2272,7 +2279,7 @@ def _speakers(args: argparse.Namespace) -> int:
         return print_response(response, quiet=False)
     status = response.get("status")
     done = f" {round(float(response['progress']) * 100)}%" if response.get("progress") else ""
-    print(
+    _say(
         f"Meeting {response['transcript_id']}"
         + {
             "working": f": telling the voices apart…{done}",
@@ -2290,11 +2297,11 @@ def _speakers(args: argparse.Namespace) -> int:
             hint = f"  (sounds like {voice['suggestion']['name']}?)"
         elif voice.get("invited"):
             hint = f"  ({voice['invited']}, the one person invited not named yet?)"
-        print(f"  {voice['voice']:<8} {voice['label']:<20} {talk}{voice['lines']} lines{hint}")
+        _say(f"  {voice['voice']:<8} {voice['label']:<20} {talk}{voice['lines']} lines{hint}")
     if not response.get("voices") and status != "working":
         print("  No one on the call was heard.")
     if response.get("invited"):
-        print(f"  Invited, not named yet: {', '.join(response['invited'])}")
+        _say(f"  Invited, not named yet: {', '.join(response['invited'])}")
     return 0
 
 
@@ -2307,7 +2314,7 @@ def _history(args: argparse.Namespace) -> int:
         else:
             found = store.folder(args.folder)
             if found is None:
-                print(f"talkies: no folder called {args.folder!r}", file=sys.stderr)
+                _say(f"talkies: no folder called {args.folder!r}", file=sys.stderr)
                 return 2
             folder = int(found["id"])
     looked = looking(args.search) if (args.search or "").strip() else None
@@ -2325,7 +2332,7 @@ def _history(args: argparse.Namespace) -> int:
     for item in rows:
         preview = str(item["text"]).replace("\n", " ")[:100]
         where = f"  [{item['folder_name']}]" if item.get("folder_name") else ""
-        print(f"{item['id']:>4}  {item['created_at']}  {item['mode']:<9}  {preview}{where}")
+        _say(f"{item['id']:>4}  {item['created_at']}  {item['mode']:<9}  {preview}{where}")
     return 0
 
 
@@ -2363,31 +2370,31 @@ def _folders(args: argparse.Namespace) -> int:
             for folder in folders:
                 count = f"{folder['count']} item{'s' if folder['count'] != 1 else ''}"
                 rule = f", meetings titled “…{folder['rule']}…”" if folder["rule"] else ""
-                print(f"  {folder['id']:>3}  {folder['name']:<30} {count}{rule}")
+                _say(f"  {folder['id']:>3}  {folder['name']:<30} {count}{rule}")
             return 0
         if action == "create":
             made = store.create_folder(args.name, args.rule)
-            print(f"Made {made['name']} (folder {made['id']})")
+            _say(f"Made {made['name']} (folder {made['id']})")
             return 0
         if action == "move":
             missing = [i for i in args.ids if store.get(i) is None]
             if missing:
                 raise ValueError(f"No item {', '.join(map(str, missing))} in History")
         if action == "move" and args.out:
-            print(f"Took {store.move_to_folder(args.ids, None)} out of their folder")
+            _say(f"Took {store.move_to_folder(args.ids, None)} out of their folder")
             return 0
         key = args.to if action == "move" else args.folder
         folder = store.folder(key)
         if folder is None:
-            print(f"talkies: no folder called {key!r}", file=sys.stderr)
+            _say(f"talkies: no folder called {key!r}", file=sys.stderr)
             return 2
         folder_id = int(folder["id"])
         if action == "rename":
             renamed = store.update_folder(folder_id, name=args.name)
-            print(f"Renamed {folder['name']} to {renamed['name']}")
+            _say(f"Renamed {folder['name']} to {renamed['name']}")
         elif action == "rule":
             changed = store.update_folder(folder_id, rule=args.text)
-            print(
+            _say(
                 f"Meetings whose title contains “{changed['rule']}” go in {changed['name']}"
                 if changed["rule"]
                 else f"{changed['name']} has no rule now"
@@ -2396,13 +2403,13 @@ def _folders(args: argparse.Namespace) -> int:
             moved = store.delete_folder(folder_id)
             items = f"{moved} item{'s' if moved != 1 else ''}"
             stay = "stays" if moved == 1 else "stay"
-            print(f"Deleted {folder['name']}; its {items} {stay} in History")
+            _say(f"Deleted {folder['name']}; its {items} {stay} in History")
         elif action == "move":
             moved = store.move_to_folder(args.ids, folder_id)
-            print(f"Moved {moved} to {folder['name']}")
+            _say(f"Moved {moved} to {folder['name']}")
         return 0
     except ValueError as exc:
-        print(f"talkies: {exc}", file=sys.stderr)
+        _say(f"talkies: {exc}", file=sys.stderr)
         return 1
 
 
@@ -2479,16 +2486,16 @@ def _calendar(args: argparse.Namespace) -> int:
         event = upcoming["event"]
         start = datetime.fromisoformat(event["start"]).astimezone().strftime("%H:%M")
         names = ", ".join(person["name"] for person in event.get("attendees") or [])
-        print(f"{start}  {event['title']}" + (f"  (with {names})" if names else ""))
+        _say(f"{start}  {event['title']}" + (f"  (with {names})" if names else ""))
         brief = upcoming.get("brief")
         if brief:
-            print(f"  {brief['headline']}")
+            _say(f"  {brief['headline']}")
             for item in brief.get("actions") or []:
-                print(f"  [ ] {item['text']}")
+                _say(f"  [ ] {item['text']}")
             for item in brief.get("decisions") or []:
-                print(f"  Decided: {item['text']}")
+                _say(f"  Decided: {item['text']}")
             for meeting in brief.get("meetings") or []:
-                print(f"  Meeting {meeting['id']}: {meeting['title']} ({meeting['why']})")
+                _say(f"  Meeting {meeting['id']}: {meeting['title']} ({meeting['why']})")
         return 0
     response = ask_running({"command": "calendar_status"})
     if not response.get("ok"):
@@ -2507,10 +2514,10 @@ def _calendar(args: argparse.Namespace) -> int:
         if upcoming:
             when = datetime.fromisoformat(upcoming["start"]).astimezone().strftime("%H:%M")
             then = f"; next: {upcoming['title']} at {when}"
-        print(f"Calendar: reading {source}, {response.get('events', 0)} events today{then}")
+        _say(f"Calendar: reading {source}, {response.get('events', 0)} events today{then}")
     else:
-        print(f"Calendar: {source}: {response.get('message') or state}")
-    print(f"Briefs before meetings: {'on' if response.get('brief') else 'off'}")
+        _say(f"Calendar: {source}: {response.get('message') or state}")
+    _say(f"Briefs before meetings: {'on' if response.get('brief') else 'off'}")
     return 0 if state in {"ok", "off"} else 1
 
 

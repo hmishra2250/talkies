@@ -9,6 +9,7 @@ from typing import Any, TextIO
 
 from . import published, writeup
 from .config import load_config
+from .text import for_terminal
 
 MAX_REFERENCE = 16_000
 MAX_INSTRUCTION = 4_000
@@ -101,5 +102,5 @@ def command(args: Any) -> int:
         print(f"talkies reply: {message}", file=sys.stderr)
         return 1
     print("Draft for review. Nothing was inserted, copied or saved by Talkies.", file=sys.stderr)
-    print(result)
+    print(for_terminal(result))
     return 0

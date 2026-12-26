@@ -38,6 +38,19 @@ SPOKEN_COMMANDS = (
 )
 
 
+# What a terminal obeys rather than shows (escape codes begin with one of the first), what turns
+# the direction of the text around it, and halves of letters no terminal can be sent.
+_OBEYED = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069\ud800-\udfff]")
+
+
+def for_terminal(text: object) -> str:
+    """``text`` as a terminal may be given it. A name from an invitation, a title or a model's
+    answer is other people's: an escape code in one could clear the screen, or fill the clipboard.
+    New lines and tabs stay. Not for what a program reads (``talkies format``, JSON)."""
+
+    return _OBEYED.sub("", str(text))
+
+
 def spoken_layout(text: str) -> str:
     """ "Dear Sam new line thanks" -> "Dear Sam\nthanks", unless the words are a noun, a name or
     a mention in the sentence ("a new line", "New Line Cinema"; see spoken_marks.py)."""
