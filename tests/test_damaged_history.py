@@ -177,6 +177,36 @@ def test_every_row_that_can_be_read_comes_over_also_beside_a_broken_page(tmp_pat
     assert sorted(row["id"] for row in store.recent(limit=1000)) == whole
 
 
+@pytest.mark.parametrize("number", [2**40, 3])
+def test_a_last_number_that_is_damage_too_neither_ends_it_early_nor_keeps_it_counting(
+    tmp_path, number
+) -> None:
+    database = tmp_path / "history.sqlite3"
+    filled(database)
+    TranscriptStore(database)
+    pages = leaves(database, b": tea at four")
+
+    def noise(data: bytearray) -> None:
+        data[pages[2] * PAGE : (pages[2] + 1) * PAGE] = b"\x5a\xa5" * (PAGE // 2)
+        last = pages[-1] * PAGE  # a page of cells, the last of which has the highest number
+        cells = int.from_bytes(data[last + 3 : last + 5], "big")
+        cell = last + 8 + 2 * (cells - 1)
+        at = last + int.from_bytes(data[cell : cell + 2], "big")
+        # A length that can't be, then the number, as SQLite writes both.
+        parts = [number >> shift & 0x7F for shift in range(42, -1, -7)]
+        said = bytes([*(one | 0x80 for one in parts[:-1]), parts[-1]])
+        data[at : at + 51] = b"\xff\xff\xff\x7f" + said + b"\xff" * 40
+
+    spoiled(database, noise)
+    with sqlite3.connect(database) as connection:
+        assert connection.execute("SELECT max(id) FROM transcripts").fetchone() == (number,)
+    whole = [one for one in readable(database, 400) if one != number or number > 400]
+    began = time.monotonic()
+    kept = {row["id"] for row in history_rescue.opened(database).recent(limit=1000)}
+    assert time.monotonic() - began < 20
+    assert kept >= set(whole) and len(kept) > 350
+
+
 def test_a_long_meeting_keeps_its_words_when_only_its_lines_are_broken(tmp_path) -> None:
     database = tmp_path / "history.sqlite3"
     store = TranscriptStore(database)

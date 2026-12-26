@@ -34,6 +34,7 @@ SET_ASIDE = "set_aside"  # meta: the old file, when, and how many recordings cam
 # Folders first: a recording says which one it is in.
 _TABLES = ("folders", "transcripts", "voice_samples", "own_todos")
 _WORKED_OUT = {"search_text", "word_count"}  # by Talkies, from the rest
+_FARTHEST = 2**40  # further on than any row
 _AT_ONCE = 200
 _SPARE = 20_000_000  # bytes left free beside the new history
 LOOK_SECONDS = 3.0
@@ -246,6 +247,8 @@ def _recording(row: dict[str, Any]) -> bool:
 
     try:
         datetime.fromisoformat(str(row["created_at"]))
+        if not 0 < row["id"] < _FARTHEST:
+            return False
         if row["mode"] not in RECORDING_MODES or not isinstance(row["text"], str):
             return False
     except (KeyError, ValueError):
@@ -268,29 +271,31 @@ def _rows(
 ) -> Iterator[tuple[Any, ...]]:
     """Every row that can be read, its number first. Read on from one to the next while that goes;
     where it ends in a broken page, number by number: SQLite gives up the good rows beside such a
-    page together with it."""
+    page together with it. A number read from the damage is never counted up to, or gone by."""
 
     select = f"SELECT rowid, {', '.join(columns)} FROM {table}"
     at = 0
-    end = None
+    done: set[int] = set()
+    numbers: Iterator[int] | None = None
     while True:
         try:
             for row in old.execute(f"{select} WHERE rowid > ? ORDER BY rowid", (at,)):
                 yield row
                 at = int(row[0])
+                done.add(at)
             return
         except sqlite3.Error as exc:
             if not _unreadable(exc):
                 raise
-        if end is None:
-            end = _highest(old, table) or at + 2 * last + 2000
-        found = None
-        while found is None and at < end:
-            at += 1
-            found = _row(old, table, columns, at)
+        if numbers is None:
+            numbers = _numbers(old, table, at, last)
+        tried = (_row(old, table, columns, one) for one in numbers if one not in done)
+        found = next((row for row in tried if row is not None), None)
         if found is None:
             return
         yield found
+        at = int(found[0])
+        done.add(at)
 
 
 def _row(
@@ -320,18 +325,27 @@ def _row(
     return tuple(row)
 
 
-def _highest(old: sqlite3.Connection, table: str) -> int:
-    """The number of the last row, 0 when it can't be told. An index knows it too, on pages of its
-    own."""
+def _numbers(old: sqlite3.Connection, table: str, at: int, last: int) -> Iterator[int]:
+    """The numbers a row may have, to be asked for one by one. An index has them too, on pages of
+    its own: one that can be read to its end says which is the last. Else as many as there can be,
+    and those further on that an index names (a rescue before this one left some out)."""
 
-    asked = [f"SELECT max(rowid) FROM {table}"]
+    most = 2 * last + 2000
+    named: set[int] = set()
+    ends = []
     with contextlib.suppress(sqlite3.Error):
-        names = [str(row[1]) for row in old.execute(f"PRAGMA index_list({table})")]
-        asked += [f'SELECT max(+rowid) FROM {table} INDEXED BY "{name}"' for name in names]
-    for ask in asked:
-        with contextlib.suppress(sqlite3.Error, TypeError):
-            return int(old.execute(ask).fetchone()[0])
-    return 0
+        for index in [str(row[1]) for row in old.execute(f"PRAGMA index_list({table})")]:
+            with contextlib.suppress(sqlite3.Error):
+                listed = set()
+                for (one,) in old.execute(f'SELECT +rowid FROM {table} INDEXED BY "{index}"'):
+                    listed.add(int(one))
+                    named.add(int(one))
+                ends.append(max((one for one in listed if one <= most), default=0))
+    end = max(ends, default=most)
+    yield from range(1, end + 1)
+    yield from sorted(one for one in named if one > end)
+    if not ends and at > most:
+        yield from range(at + 1, at + most + 1)
 
 
 def trouble(store: TranscriptStore) -> dict[str, Any] | None:
