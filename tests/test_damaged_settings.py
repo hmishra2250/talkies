@@ -1,6 +1,7 @@
 """A config.toml with a slip in it: Talkies starts with what can be read, on the safe side, says
 which line it is, and never loses the person's file."""
 
+import os
 import tomllib
 from pathlib import Path
 
@@ -216,3 +217,16 @@ def test_the_file_talkies_writes_has_nothing_to_say(path) -> None:
     config = load_config(path)
     assert config.troubles == [] and config == settings.Config(replacements=config.replacements)
     assert tomllib.loads(DEFAULT_CONFIG)
+
+
+def test_a_config_that_is_a_link_stays_one_and_its_target_is_written(path, tmp_path) -> None:
+    own = tmp_path / "dotfiles" / "talkies.toml"
+    own.parent.mkdir()
+    own.write_text(GOOD, encoding="utf-8")
+    own.chmod(0o640)
+    path.symlink_to(os.path.relpath(own, path.parent))
+    save_setting("behavior", "paste", True, path)
+    assert path.is_symlink()
+    assert tomllib.loads(own.read_text(encoding="utf-8"))["behavior"]["paste"] is True
+    assert own.stat().st_mode & 0o777 == 0o640
+    assert [one.name for one in own.parent.iterdir()] == ["talkies.toml"]

@@ -1245,8 +1245,10 @@ def _to_change(path: Path) -> str:
 
 
 def _atomic_write_toml(path: Path, content: str) -> None:
-    """Validate TOML, then replace the file atomically, keeping its permissions."""
+    """Validate TOML, then replace the file atomically, keeping its permissions. Where ``path`` is
+    a link (dotfiles kept elsewhere), the file it points to is written, and the link stays."""
     tomllib.loads(content)
+    path = Path(os.path.realpath(path))
     with tempfile.NamedTemporaryFile(
         mode="w", encoding="utf-8", dir=path.parent, prefix=path.name + ".", delete=False
     ) as handle:
