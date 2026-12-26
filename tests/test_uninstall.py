@@ -4,6 +4,7 @@ they type that they want them gone, and leaves everything that isn't Talkies' al
 from __future__ import annotations
 
 import argparse
+import re
 import subprocess
 from pathlib import Path
 
@@ -162,6 +163,71 @@ def test_a_folder_inside_that_is_a_link_goes_only_if_it_is_plainly_talkies(
     assert len(_files(tmp_path / "disk")) == (0 if ours else 2)
     assert ("models are deleted." in said) is ours
     assert (f"was left: {disk}" in said) is not ours
+
+
+def test_a_persons_own_files_in_a_folder_called_talkies_stay_and_are_named(
+    account, tmp_path, capsys
+) -> None:
+    ours = "2026-12-20_10-00-00-000001-meeting.wav"
+    (data_dir() / "recordings/a.wav").rename(data_dir() / "recordings" / ours)
+    mine = _moved(data_dir() / "recordings", tmp_path / "Documents/Talkies")
+    (mine / "Clients").mkdir()
+    (mine / "Clients/Acme.docx").write_text("x")
+    (mine / "Contract.pdf").write_text("x")
+    elsewhere = tmp_path / "elsewhere/talkies"  # which a link of the person's own leads to
+    (elsewhere / "recordings").mkdir(parents=True)
+    (elsewhere / "recordings" / ours).write_text("x")
+    (mine / "Clients/older").symlink_to(elsewhere / "recordings")
+    assert _go(Desk(), dry_run=True) == 0
+    said = capsys.readouterr().out
+    assert "Not Talkies' own there, so it would stay: Clients, Contract.pdf\n" in said
+    assert _delete_all() == 1
+    said = capsys.readouterr().out
+    assert _files(tmp_path / "Documents") == {"Acme.docx", "Contract.pdf"}
+    assert _files(elsewhere) == {ours}
+    assert f"was left: {mine / 'Contract.pdf'}" in said and "are deleted" not in said
+    assert not data_dir().exists()
+
+
+def test_a_folder_on_another_disk_that_cant_be_looked_into_is_left_and_named(
+    account, tmp_path, capsys
+) -> None:
+    disk = _moved(data_dir() / "recordings", tmp_path / "disk/talkies")
+    disk.chmod(0)
+    try:
+        assert _delete_all() == 1
+    finally:
+        disk.chmod(0o700)
+    said = capsys.readouterr().out
+    assert f"was left: {disk}\n" in said and "are deleted" not in said
+    assert _files(disk) == {"a.wav"}
+
+
+def test_a_link_further_down_is_named_and_followed_too(account, tmp_path, capsys) -> None:
+    (data_dir() / "recordings/2025").mkdir()
+    (data_dir() / "recordings/2025/2025-12-20_10-00-00-000001-meeting.wav").write_text("x")
+    disk = _moved(data_dir() / "recordings/2025", tmp_path / "disk/old")
+    theirs = _moved(data_dir() / "recordings/a.wav", tmp_path / "disk/theirs/a.wav")
+    assert _go(Desk(), dry_run=True) == 0
+    said = capsys.readouterr().out
+    assert f"recordings/2025 in it is a link to {disk}\n" in said
+    assert f"recordings/a.wav in it is a link to {theirs}, which would stay\n" in said
+    assert _delete_all() == 1
+    assert _files(tmp_path / "disk") == {"a.wav"}
+    assert f"was left: {theirs}" in capsys.readouterr().out
+
+
+def test_every_name_talkies_gives_in_its_folders_is_known() -> None:
+    """One that isn't would be left behind where the folder is a link."""
+
+    source = Path(uninstall.__file__).parent
+    for folder, kind in (("data", "data"), ("state", "state"), ("config", "settings")):
+        given = {
+            name.partition(".")[0]
+            for path in source.rglob("*.py")
+            for name in re.findall(rf'{folder}_dir\(\) / "([^"]+)"', path.read_text())
+        }
+        assert len(given) > 2 and given <= uninstall.NAMES[kind]
 
 
 def test_settings_kept_among_somebodys_dotfiles_are_left_and_named(

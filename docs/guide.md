@@ -2874,8 +2874,8 @@ It names the AI assistants you connected, and offers to take Talkies out of thei
 (`~/.local/share/talkies`), history (`~/.local/state/talkies`), settings (`~/.config/talkies`), logs
 on a Mac, and the speech models in `~/.cache/huggingface/hub`. To delete those as well, run
 `talkies uninstall --delete-data` and type "delete my recordings" when it asks. It can't be undone.
-Where one of these folders is a link, what it leads to goes too if it is plainly Talkies' own;
-otherwise it stays, and you are told where it is.
+Where one of these folders, or something in it, is a link, what it leads to goes too if it is plainly
+Talkies' own. Anything else there stays, and you are told what and where it is.
 
 ## CLI reference
 
