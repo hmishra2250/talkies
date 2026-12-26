@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import io
 import json
 import logging
 import os
@@ -26,6 +27,7 @@ from . import (
     own_words,
     recording_inbox,
     shared_words,
+    support,
     uninstall,
     update_flow,
     why_not,
@@ -61,7 +63,7 @@ from .looking import looking
 from .macos_bundle import default_app_path, running_bundle
 from .mcp_install import CLIENTS as MCP_CLIENTS
 from .overlay import clock_text
-from .platform import IS_MACOS, python_command
+from .platform import IS_MACOS, in_words, python_command
 from .store import TranscriptStore
 from .writeup import DEFAULT_TEMPLATE
 
@@ -424,7 +426,41 @@ def _mac_checks(config: Any) -> dict[str, bool]:
     return checks
 
 
-def doctor() -> int:
+def doctor(report: Path | None = None) -> int:
+    """What Talkies runs on, what it needs and what went wrong: on the screen, and in ``report``
+    too, a file for whoever helps (support.py says what is never in it)."""
+
+    said = io.StringIO()
+    code = 1
+    try:
+        with contextlib.redirect_stdout(said):
+            for line in support.about():
+                print(line)
+            try:
+                code = _checks()
+            except Exception as exc:  # the rest is what is needed then
+                print(f"The checks stopped: {type(exc).__name__}")
+                logging.getLogger(__name__).debug("The checks stopped", exc_info=True)
+            for line in support.rest():
+                print(line)
+    finally:
+        text = support.without_home(said.getvalue())
+        sys.stdout.write(text)
+    if report is None:
+        return code
+    try:
+        support.write(report, text)
+    except FileExistsError:
+        print(f"talkies: {report} is there already; choose another name", file=sys.stderr)
+        return 2
+    except OSError as exc:
+        print(f"talkies: {in_words(exc)}", file=sys.stderr)
+        return 1
+    print(f"\nWritten to {report}. Read it before you send it to anybody.", file=sys.stderr)
+    return code
+
+
+def _checks() -> int:
     config = load_config()
     if IS_MACOS:
         return _doctor_report(config, _mac_checks(config))
@@ -507,12 +543,15 @@ def _doctor_report(config: Any, checks: dict[str, bool]) -> int:
     if not IS_MACOS:
         from .audio import default_monitor_source
 
-        monitor = default_monitor_source()
-        print(f"Meeting speaker audio: {monitor or 'no monitor source (is PulseAudio running?)'}")
+        monitor = default_monitor_source() if shutil.which("pactl") else None
+        found = (
+            "the computer's own sound" if monitor else "no monitor source (is PulseAudio running?)"
+        )
+        print(f"Meeting speaker audio: {found}")
     print(_voices_line(config))
     print(_write_up_line(config))
     response = send_request({"command": "status"}, autostart=False)
-    print(f"Daemon: {response.get('state', response.get('error'))}")
+    print(f"Daemon: {'not running' if response.get('unreachable') else response.get('state', '?')}")
     granted = response.get("permissions")
     if isinstance(granted, dict):
         # Reported by the daemon itself: macOS grants these per binary, so the terminal's
@@ -1405,7 +1444,15 @@ def build_parser() -> argparse.ArgumentParser:
     collections.add_parser(subparsers)
     shared_words.add_parser(subparsers)
     recording_inbox.add_parser(subparsers)
-    subparsers.add_parser("doctor", help="check local dependencies")
+    doctor_parser = subparsers.add_parser(
+        "doctor", help="check what Talkies needs, and what went wrong lately"
+    )
+    doctor_parser.add_argument(
+        "--report",
+        type=Path,
+        metavar="FILE",
+        help="write it to a file too, for support: no word you said and no names are in it",
+    )
     mcp = subparsers.add_parser(
         "mcp",
         help="let AI assistants read Talkies (MCP); `talkies mcp install claude-code` connects one",
@@ -1688,7 +1735,7 @@ def main(argv: list[str] | None = None) -> int:
             return _restart_macos()
         return _restart_linux(force=args.force)
     if args.command == "doctor":
-        return doctor()
+        return doctor(args.report)
     if args.command == "update":
         return update_flow.command(args)
     if args.command == "uninstall":

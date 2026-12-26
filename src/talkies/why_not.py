@@ -21,7 +21,12 @@ def path() -> Path:
 
 
 def note(error: BaseException) -> None:
-    about = {"why": in_words(error), "at": f"{datetime.now().astimezone():%Y-%m-%d %H:%M}"}
+    kind = type(error).__name__
+    about = {
+        "why": in_words(error),
+        "kind": kind,
+        "at": f"{datetime.now().astimezone():%Y-%m-%d %H:%M}",
+    }
     with contextlib.suppress(OSError):  # a full or read-only disk: the log has it
         write_private_file(path(), json.dumps(about))
 
@@ -34,7 +39,17 @@ def clear() -> None:
 def read() -> str:
     """The reason, in a sentence or two; "" when the last start went well."""
 
+    return _kept("why")
+
+
+def kind() -> str:
+    """The kind of error it was, for the report for support: the reason may name a file."""
+
+    return _kept("kind")
+
+
+def _kept(what: str) -> str:
     try:
-        return str(json.loads(path().read_text(encoding="utf-8"))["why"])
+        return str(json.loads(path().read_text(encoding="utf-8"))[what])
     except (OSError, ValueError, KeyError, TypeError):
         return ""

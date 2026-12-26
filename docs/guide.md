@@ -2420,7 +2420,8 @@ select it as the output. `talkies doctor` says which one meetings use.
 
 ### Logs
 
-Logs are in `~/Library/Logs/talkies/` (`app.log` and `daemon.log`).
+Logs are in `~/Library/Logs/talkies/` (`app.log` and `daemon.log`). `talkies doctor` sums up the last
+errors in them.
 
 ## Linux
 
@@ -2690,6 +2691,8 @@ uses the model at once, without a restart.
 | How big the window's text is (Linux) | `~/.local/state/talkies/text-size` |
 | How far setup got | `~/.local/state/talkies/setup.json` |
 | Logs (macOS) | `~/Library/Logs/talkies/` |
+| Logs (Linux) | `journalctl --user -u talkies.service` |
+| Why the last start failed; when Talkies last looked at the clock | `~/.local/state/talkies/why-not.json`; `~/.local/state/talkies/last-seen.json` |
 
 If the history database is damaged, Talkies begins a new one with every recording it can still read,
 and says so. The old file stays beside it as `history.damaged-` and the date. Sound whose words were
@@ -2794,7 +2797,8 @@ talkies install         # macOS: Talkies.app and its login item; Linux: the serv
 talkies build-app       # macOS: build Talkies.app only
 talkies status          # whether Talkies is running, and recording
 talkies history         # --search TEXT, --folder NAME|none, --mode dictation|note|meeting
-talkies doctor
+talkies doctor          # what Talkies needs and what went wrong lately; --report FILE writes it to a
+                        # file for support, without a word you said or a name: read it, then send it
 talkies restart
 talkies update          # ask GitHub for a newer Talkies, and get it (--check, --yes, --previews)
 talkies uninstall       # take Talkies out of this account; recordings stay (--dry-run, --delete-data)

@@ -234,7 +234,7 @@ def wrong_value(path: Path, line: int, name: str, used: object) -> dict[str, Any
     return trouble(
         path,
         f"{path.name}: {name} has a value Talkies doesn’t know",
-        f"{where}: {name} has a value Talkies doesn’t know, so it is {value} for now. "
+        f"{where}: {name} has a value Talkies doesn’t know, so it is “{value}” for now. "
         f"Correct it in {tilde(path)}, or choose it in {settings_page()}.",
         line=line,
         kind="value",

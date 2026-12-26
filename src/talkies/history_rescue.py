@@ -55,7 +55,8 @@ def opened(database: Path | None = None) -> TranscriptStore:
     database = database or state_dir() / "history.sqlite3"
     try:
         store = TranscriptStore(database)
-        why = _broken(store)
+        with contextlib.closing(store._connect(waits=0)) as connection:
+            why = broken(connection)
         if not why:
             return store
     except sqlite3.DatabaseError as exc:
@@ -92,18 +93,19 @@ def opened(database: Path | None = None) -> TranscriptStore:
     return store
 
 
-def _broken(store: TranscriptStore) -> str:
+def broken(connection: sqlite3.Connection) -> str:
     """What SQLite finds wrong with the file's pages, "" for nothing: opening it reads few of them,
     and one that is broken would only be met by the page that lists what is in it. 0.05 s for a
     history of 100 MB; one that takes longer than LOOK_SECONDS is taken as sound."""
 
     until = time.monotonic() + LOOK_SECONDS
-    with contextlib.closing(store._connect(waits=0)) as connection:
-        connection.set_progress_handler(lambda: time.monotonic() > until, 10_000)
-        try:
-            found = [str(row[0]) for row in connection.execute("PRAGMA quick_check(20)")]
-        except sqlite3.OperationalError:  # taking too long, or in use: opened a moment ago
-            return ""
+    connection.set_progress_handler(lambda: time.monotonic() > until, 10_000)
+    try:
+        found = [str(row[0]) for row in connection.execute("PRAGMA quick_check(20)")]
+    except sqlite3.OperationalError:  # taking too long, or in use: opened a moment ago
+        return ""
+    finally:
+        connection.set_progress_handler(None, 0)
     wrong = [one for one in found if one != "ok" and not any(one.endswith(e) for e in HARMLESS)]
     return wrong[0].splitlines()[0] if wrong else ""
 
