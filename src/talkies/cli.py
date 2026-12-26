@@ -817,7 +817,8 @@ def only_reads(args: argparse.Namespace) -> bool:
 
     command, action = args.command, getattr(args, "action", None)
     return (
-        command in {"status", "history"}
+        command in {"status", "history", "captions"}
+        or (command == "inbox" and (args.inbox_action != "scan" or not args.apply))
         or (command == "shared-words" and args.shared_action in {None, "status"})
         or (command == "folders" and action in {None, "list"})
         or (command == "templates" and action in {None, "list", "show"})
@@ -1073,6 +1074,23 @@ def build_parser() -> argparse.ArgumentParser:
     visual.arguments(
         subparsers.add_parser("visual", help="make a local picture and instruction packet")
     )
+    captions = subparsers.add_parser(
+        "captions", help="live bilingual meeting captions using a local writing model"
+    )
+    captions.add_argument("--to", required=True, help="translation language, such as French")
+    captions.add_argument("--server", default="", help="local OpenAI-compatible model URL")
+    captions.add_argument("--model", default="", help="local model name")
+    captions.add_argument("--interval", type=float, default=2, help="poll interval in seconds")
+    captions.add_argument(
+        "--timeout", type=float, default=15, help="translation timeout in seconds"
+    )
+    captions.add_argument(
+        "--json", action="store_true", help="print caption revisions as JSON lines"
+    )
+    captions.add_argument(
+        "--once", action="store_true", help="translate the current snapshot and end"
+    )
+
     mode = subparsers.add_parser(
         "mode",
         help="list the modes, or pick one for the next dictation, such as Exact",
@@ -1731,6 +1749,10 @@ def main(argv: list[str] | None = None) -> int:
         args.output.write_text(json.dumps(pairs, indent=2) + "\n", encoding="utf-8")
         print(f"Wrote {len(pairs)} corrected pairs to {args.output}")
         return 0
+    if args.command == "captions":
+        from . import captions
+
+        return captions.run(args, ask=ask_running, config=load_config())
     if args.command == "history":
         return _history(args)
     if args.command == "folders":
