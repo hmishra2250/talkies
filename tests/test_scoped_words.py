@@ -654,3 +654,35 @@ return { sent: sent.length, said: state(), saved: dictionaries.Borealis,
         "shown": ["Borealis", "Plimsy\nQuux"],
         "unsaved": True,
     }
+
+
+@pytest.mark.skipif(NODE is None, reason="node runs the page")
+def test_a_word_spelled_with_a_sign_stays_when_another_is_added(tmp_path):
+    """A line nobody touched is the word it was, whatever a new line like it would mean."""
+
+    result = run_page(
+        tmp_path,
+        LISTS
+        + """
+const spelled = { "ptr->next": "ptr->next", "x=1": "x=1", "C→D": "C→D", "a->b": "A to B",
+  "thin arrow": "->", "a = b": "a = b", a: "b" };
+const as_kept = wordEntries(wordLines(spelled), spelled);
+dictionaries.Atlas = { ...spelled };
+await loadModes();
+await press("dictionary-open");
+choose("Atlas");
+type("entries", `${box("entries").value}\nMoss -> Moos`);
+await press("dictionary-save");
+return { as_kept, saved: dictionaries.Atlas, state: state() };
+""",
+    )
+    spelled = {
+        "ptr->next": "ptr->next",
+        "x=1": "x=1",
+        "C→D": "C→D",
+        "a->b": "A to B",
+        "thin arrow": "->",
+        "a = b": "a = b",
+        "a": "b",
+    }
+    assert result == {"as_kept": spelled, "saved": {**spelled, "Moss": "Moos"}, "state": ""}

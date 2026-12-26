@@ -507,12 +507,20 @@ function modeDictionaryRows(mode, view) {
     <div class="fr wide"><span><b>Client and project dictionaries</b><span class="s">Used only in this mode. Select several to combine them.</span></span><select class="field" multiple data-input="mode-dictionaries" data-name="${esc(mode.name)}" aria-label="Client and project dictionaries">${names.map(n => `<option value="${esc(n)}"${selected.includes(n) ? " selected" : ""}>${esc(n)}${view.dictionaries?.[n] ? "" : " (missing)"}</option>`).join("")}</select></div>`;
 }
 
-function wordEntries(text) {
+// ``was``: the list as it was drawn. What is as it was drawn is what it was: "ptr->next" by itself may
+// be a word spelled so, and typed anew it is a mishearing.
+function wordEntries(text, was = {}) {
   const entries = {}, seen = new Set();
-  for (const line of text.split("\n").filter((one) => one.trim())) {
+  const drawn = Object.entries(was).map((one) => ({ one, lines: wordLines(Object.fromEntries([one])).split("\n") }));
+  const left = text.split("\n");
+  while (left.length) {
+    const at = drawn.findIndex(({ lines }) => lines.every((line, i) => line === left[i]));
+    const [kept] = at < 0 ? [] : drawn.splice(at, 1);
+    const [line] = left.splice(0, kept?.lines.length || 1);
+    if (!line.trim()) continue;
     // The first sign parts them: what is written may be an arrow or an equals sign itself.
     const [, before, after] = line.match(/^(.*?)(?:->|→|=)(.*)$/) || [, line, line];
-    const [heard, written] = [before.trim(), after.trim()];
+    const [heard, written] = kept?.one || [before.trim(), after.trim()];
     if (seen.has(heard.toLowerCase())) throw new Error("The same spoken words appear twice");
     seen.add(heard.toLowerCase());
     Object.defineProperty(entries, heard, { value: written, enumerable: true });
@@ -528,8 +536,9 @@ async function saveWordSet() {
   const listed = Object.keys(S.modes.dictionaries || {}).includes(set);
   try {
     const name = region("dictionary-name").value.trim().replace(/\s+/g, " ");
-    const entries = wordEntries(region("dictionary-entries").value);
-    const before = listed ? { name: set, entries: draft?.was || S.modes.dictionaries[set] } : null;
+    const was = draft?.was || S.modes.dictionaries[set];
+    const entries = wordEntries(region("dictionary-entries").value, was);
+    const before = listed ? { name: set, entries: was } : null;
     await turnWords(before, { name, entries });
     const since = S.wordDrafts.get(set);
     S.wordDrafts.delete(set);
