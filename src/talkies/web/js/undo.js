@@ -87,7 +87,9 @@ async function showStep(step) {
     if (ids.length > 1) S.multi = new Set(listed.length > 1 ? listed : []);
     else if (S.sel !== ids[0]) showItem(ids[0]);
     updateHistory();
-    if (document.activeElement === document.body) focusRow();
+    // Never left on another row than the one the keys are for.
+    const at = document.activeElement;
+    if (at === document.body || at.dataset?.action === "select") focusRow();
     return undefined;
   }
   if (step.page === S.page) updatePage();
