@@ -43,6 +43,7 @@ function boot() {
   nodes.page.addEventListener("keydown", onKey);
   nodes.page.addEventListener("change", onChange);
   nodes.page.addEventListener("paste", pasteWords);
+  nodes.page.addEventListener("focusout", (event) => event.target === nodes.page && nodes.page.removeAttribute("tabindex"));
   nodes.banner.addEventListener("click", onClick);
   // These two lie over the page, and have links to a setting and to earlier meetings.
   for (const sheet of [answererSheet, callSheet]) sheet.addEventListener("click", onClick);
