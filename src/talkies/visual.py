@@ -18,7 +18,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from . import fixed_lines, ocr
+from . import fixed_lines, ocr, published
 from .platform import IS_MACOS
 
 MAX_IMAGE = 12 * 1024 * 1024
@@ -151,6 +151,8 @@ def run(args: argparse.Namespace, store: Any = None) -> int:
     try:
         if args.output.suffix.lower() != ".html":
             raise ValueError("Give the packet a new .html filename")
+        if args.ocr and not IS_MACOS:
+            raise ValueError("Talkies reads the text in a picture on a Mac only. Leave out --ocr")
         instruction = args.instruction
         if args.dictation is not None or args.meeting is not None:
             if store is None:
@@ -213,5 +215,8 @@ def run(args: argparse.Namespace, store: Any = None) -> int:
         print(f"Saved {args.output}. Open it to review before sharing.")
         return 0
     except (OSError, ValueError, subprocess.SubprocessError) as error:
-        print(f"talkies: {error}", file=sys.stderr)
+        said = published.problem(error) if isinstance(error, OSError) else str(error)
+        if isinstance(error, subprocess.SubprocessError):
+            said = "No screenshot was selected in time"
+        print(f"talkies: {said}", file=sys.stderr)
         return 1

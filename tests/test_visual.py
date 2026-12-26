@@ -87,6 +87,7 @@ def test_invalid_and_oversized_images_are_rejected(args, monkeypatch):
 
 def test_local_ocr_is_only_requested_explicitly(args, monkeypatch):
     reads = []
+    monkeypatch.setattr(visual, "IS_MACOS", True)
     monkeypatch.setattr(ocr, "read_file", lambda path: reads.append(path) or ["Revenue 42"])
     assert visual.run(args) == 0 and reads == []
     args.output.unlink()
@@ -198,3 +199,26 @@ def test_visual_does_not_export_unavailable_history(args, kind, status, private)
     }
     assert visual.run(args, SimpleNamespace(get=lambda _id: row)) == 1
     assert not args.output.exists()
+
+
+def test_reading_text_from_a_picture_is_said_to_need_a_mac(args, monkeypatch, capsys):
+    monkeypatch.setattr(visual, "IS_MACOS", False)
+    args.ocr = True
+    assert visual.run(args) == 1 and not args.output.exists()
+    assert capsys.readouterr().err == (
+        "talkies: Talkies reads the text in a picture on a Mac only. Leave out --ocr\n"
+    )
+
+
+def test_a_packet_that_cannot_be_written_is_said_in_words(args, tmp_path, capsys):
+    args.output.write_text("mine")
+    assert visual.run(args) == 1
+    args.output = tmp_path / "nowhere" / "packet.html"
+    assert visual.run(args) == 1
+    args.image = tmp_path / "gone.png"
+    assert visual.run(args) == 1
+    assert capsys.readouterr().err.splitlines() == [
+        f"talkies: There is already something at {tmp_path / 'packet.html'}. Choose a new name",
+        f"talkies: There is no folder at {tmp_path / 'nowhere'}",
+        f"talkies: {tmp_path / 'gone.png'} isn’t there",
+    ]

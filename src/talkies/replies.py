@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 from typing import Any, TextIO
 
-from . import writeup
+from . import published, writeup
 from .config import load_config
 
 MAX_REFERENCE = 16_000
@@ -81,16 +81,23 @@ def reference_text(given: str, source: TextIO) -> str:
 
 def command(args: Any) -> int:
     """Print a reviewable draft. Never insert, send, copy or persist either input."""
+    message = ""
     try:
         reference = reference_text(args.reference, sys.stdin)
-        result = draft(" ".join(args.instruction), reference, load_config().behavior)
-    except writeup.LOCAL_MODEL_ERRORS as exc:
-        # A server's error may contain private text. Only our own bounded messages are shown.
-        message = (
-            str(exc)
-            if isinstance(exc, DraftError)
-            else "Could not read the reference or local model"
-        )
+    except DraftError as exc:
+        message = str(exc)
+    except UnicodeError:
+        name = "The piped text" if args.reference == "-" else args.reference
+        message = f"{name} isn’t UTF-8 text"
+    except OSError as exc:
+        message = published.problem(exc)
+    if not message:
+        try:
+            result = draft(" ".join(args.instruction), reference, load_config().behavior)
+        except writeup.LOCAL_MODEL_ERRORS as exc:
+            # A server's error may contain private text. Only our own bounded messages are shown.
+            message = str(exc) if isinstance(exc, DraftError) else "Could not use the local model"
+    if message:
         print(f"talkies reply: {message}", file=sys.stderr)
         return 1
     print("Draft for review. Nothing was inserted, copied or saved by Talkies.", file=sys.stderr)

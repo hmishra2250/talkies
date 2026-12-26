@@ -115,3 +115,15 @@ def test_errors_do_not_print_private_reference_or_partial_model_output(monkeypat
     captured = capsys.readouterr()
     assert captured.out == "" and "SECRET" not in captured.err
     assert "usable draft" in captured.err
+
+
+def test_a_reference_that_cannot_be_read_is_named(tmp_path, capsys):
+    def reply(file):
+        assert replies.command(SimpleNamespace(reference=str(file), instruction=["Reply"])) == 1
+        return capsys.readouterr().err
+
+    assert reply(tmp_path / "gone.txt") == f"talkies reply: {tmp_path / 'gone.txt'} isn’t there\n"
+    assert reply(tmp_path) == f"talkies reply: {tmp_path} is a folder\n"
+    latin = tmp_path / "latin.txt"
+    latin.write_bytes("Café".encode("latin-1"))
+    assert reply(latin) == f"talkies reply: {latin} isn’t UTF-8 text\n"
