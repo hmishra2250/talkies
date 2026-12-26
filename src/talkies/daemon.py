@@ -6158,7 +6158,6 @@ class TalkiesService:
                     if not notefile.update(
                         path,
                         add_notes=added,
-                        summary=str(metadata.get("summary") or "") or None,
                         stale=notefile.summary_is_stale(row, metadata),
                     ):
                         note_error = (
@@ -7944,7 +7943,6 @@ class TalkiesService:
                 notefile.update(
                     path,
                     my_notes=(before, after),
-                    summary=str(metadata.get("summary") or "") or None,
                     stale=notefile.summary_is_stale(row, metadata),
                 )
             except notefile.NoteWriteError as exc:

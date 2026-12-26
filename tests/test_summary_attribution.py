@@ -209,3 +209,31 @@ def test_home_tells_a_current_write_up_from_an_old_one(tmp_path, monkeypatch, ba
     assert shown() == [("Send the contract", True), ("Launch in March", True)]
     (listed,) = instance.store.written_since(None)
     assert listed["summary_stale"] and not {"text", "whole"} & set(listed)
+
+
+@pytest.mark.parametrize("how", ["typed", "added by an assistant"])
+def test_a_note_leaves_the_summary_as_the_user_changed_it(tmp_path, monkeypatch, how):
+    """Only the line that says it is out of date goes in, and out again."""
+
+    instance = service(tmp_path, monkeypatch)
+    meeting = _voiced_meeting(instance)
+    _local_writer(monkeypatch)
+    instance.write_up_meeting(transcript_id=meeting)
+    _wait_for_write_up(instance)
+    path = Path(instance.store.get(meeting)["note_path"])
+    mine = path.read_text().replace("- Transfer approved", "- Transfer approved\n- Priya signs it")
+    path.write_text(mine)
+    if how == "typed":
+        write = {"command": "write_my_notes", "id": meeting, "text": "Call the bank", "was": ""}
+        assert instance.handle(write)["ok"]
+    else:
+        instance.add_meeting_note(meeting, "Call the bank")
+    note = path.read_text()
+    assert f"{notefile.STALE_LINE}\n\n- Transfer approved\n- Priya signs it\n" in note
+    assert "## My notes\n\nCall the bank" in note
+    write = {"command": "write_my_notes", "id": meeting, "text": "", "was": "Call the bank"}
+    assert instance.handle(write)["ok"]
+    assert path.read_text() == mine
+    path.write_text(mine.replace("## Summary", "## What we said"))
+    instance.add_meeting_note(meeting, "Call them")
+    assert "## Summary" not in path.read_text()  # taken out in the editor, it stays out

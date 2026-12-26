@@ -31,6 +31,8 @@ MY_NOTES_HEADING = "## My notes\n"
 STALE_SUMMARY = "Summary written before the transcript was corrected"
 STALE_LINE = f"> {STALE_SUMMARY}. Write it up again in Talkies to bring it up to date."
 
+_STALE = re.compile(rf"^{re.escape(STALE_LINE)}(?:\n\n?|\Z)", re.MULTILINE)
+
 _SECTION = re.compile(r"^## ", re.MULTILINE)
 _locks: dict[str, threading.RLock] = {}
 _locks_guard = threading.Lock()
@@ -210,6 +212,22 @@ def with_summary(note: str, summary: str, *, stale: bool = False) -> str:
     return note[:start] + summary_section(summary, stale=stale) + note[end:]
 
 
+def with_stale_line(note: str, stale: bool) -> str:
+    """The note with the line that says its write-up is out of date, or without it. The rest of
+    its Summary stays, also as the user changed it in their editor: no new write-up was made."""
+
+    first = _SECTION.search(note)
+    if first is None or not note.startswith(SUMMARY_HEADING, first.start()):
+        return note
+    start = first.start() + len(SUMMARY_HEADING)
+    following = _SECTION.search(note, start)
+    end = following.start() if following else len(note)
+    section = _STALE.sub("", note[start:end])
+    if stale:
+        section = f"\n{STALE_LINE}\n\n" + section.removeprefix("\n")
+    return note[:start] + section + note[end:]
+
+
 def _headings(note: str, heading: str) -> list[re.Match[str]]:
     """Where a "## heading" line starts a section: at the start of a line, outside fenced code
     (a "### Transcript" or an example in ``` fences is not one)."""
@@ -378,7 +396,7 @@ def update(
     *,
     transcript: str | None = None,
     summary: str | None = None,
-    stale: bool = False,
+    stale: bool | None = None,
     add_notes: str | None = None,
     my_notes: tuple[str, str] | None = None,
     model: str | None = None,
@@ -386,6 +404,8 @@ def update(
     """Put a new transcript and/or write-up in an existing note, keeping everything else;
     ``add_notes`` goes at the end of its "## My notes" (an assistant's note, say); ``my_notes``
     is those before and after the user changed them (with_my_notes).
+    ``stale``: whether the write-up is out of date; without ``summary`` only the line
+    that says so goes in or out.
     ``model``: the speech model that transcribed it, named among the facts at the top.
 
     False if there is no note there (the user deleted or moved it): nothing is written.
@@ -400,7 +420,9 @@ def update(
             raise NoteWriteError(path, exc) from exc
         changed = note
         if summary:
-            changed = with_summary(changed, summary, stale=stale)
+            changed = with_summary(changed, summary, stale=bool(stale))
+        elif stale is not None:
+            changed = with_stale_line(changed, stale)
         if transcript is not None:
             changed = with_transcript(changed, transcript)
         if add_notes:
