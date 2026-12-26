@@ -252,9 +252,10 @@ def trouble(store: TranscriptStore) -> dict[str, Any] | None:
         "line": 0,
         "short": "Your history was damaged",
         "text": (
-            f"Your history was damaged. {what} The old file is kept: {tilde(aside)}. If you have a "
-            "backup of history.sqlite3, quit Talkies and put it back in the same folder. Sound "
-            "whose words were lost is in History, to be transcribed again."
+            f"Your history was damaged. {what} The old file is kept, with all that was in it: "
+            f"{tilde(aside)}. Delete it once you don’t need it. If you have a backup of "
+            "history.sqlite3, quit Talkies and put it back in the same folder. Sound whose words "
+            "were lost is in History, to be transcribed again."
         ),
     }
 

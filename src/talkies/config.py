@@ -914,11 +914,13 @@ _SAFE: dict[str, object] = {
     "context_awareness": False,
     "learn_from_edits": False,
 }
-# Values of settings that aren't in CHOICES, as the window has a way of its own to change them.
+# Values that aren't in CHOICES, most as the window has a way of its own to change those settings.
 _MORE_CHOICES: dict[str, tuple[str, ...]] = {
     "shadow_provider": SHADOW_PROVIDERS,
     "cleanup_level": ("", *LEVELS, CUSTOM),
     "calendar_source": ("system", "ics"),
+    # Those of CTranslate2 that Settings doesn't offer.
+    "compute_type": ("int8_float32", "int8_bfloat16", "int16", "bfloat16"),
 }
 _TABLES = (
     "audio",
@@ -959,7 +961,7 @@ def _fits(key: str, value: object, default: object) -> bool:
     if isinstance(value, bool):
         return False
     if key in CHOICES or key in _MORE_CHOICES:
-        return value in (CHOICES.get(key) or _MORE_CHOICES[key])
+        return value in (*CHOICES.get(key, ()), *_MORE_CHOICES.get(key, ()))
     if key in NUMBERS:
         _table, kind, low, high = NUMBERS[key]
         if not isinstance(value, int | float) or not low <= value <= high:

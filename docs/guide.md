@@ -2695,7 +2695,8 @@ uses the model at once, without a restart.
 | Why the last start failed; when Talkies last looked at the clock | `~/.local/state/talkies/why-not.json`; `~/.local/state/talkies/last-seen.json` |
 
 If the history database is damaged, Talkies begins a new one with every recording it can still read,
-and says so. The old file stays beside it as `history.damaged-` and the date. Sound whose words were
+and says so. The old file stays beside it as `history.damaged-` and the date, with everything that was in it,
+also what you delete from History later: delete it once you don't need it. Sound whose words were
 lost comes back in History, private, to be transcribed again.
 
 The same paths are used on macOS and Linux. Cancelled dictations are saved in history so they can

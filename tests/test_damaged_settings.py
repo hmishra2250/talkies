@@ -204,6 +204,12 @@ def test_every_setting_with_a_value_of_another_kind_leaves_talkies_usable(path) 
             assert [one["line"] for one in config.troubles] == [2], key
 
 
+def test_a_precision_that_settings_doesnt_offer_is_no_mistake(path) -> None:
+    path.write_text('[transcription]\ncompute_type = "int16"\n', encoding="utf-8")
+    config = load_config(path)
+    assert config.transcription.compute_type == "int16" and config.troubles == []
+
+
 def test_a_heading_that_is_a_value_is_said_and_behavior_is_safe(path) -> None:
     path.write_text("behavior = 3\nsnippets = 'none'\n", encoding="utf-8")
     config = load_config(path)
