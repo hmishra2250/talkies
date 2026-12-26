@@ -108,6 +108,33 @@ return row("assistant-claude-code");
     assert 'role="alert">Claude Code refused: no' in result and "Connect Claude Code" in result
 
 
+def test_a_list_that_cant_be_made_says_why(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        HERE
+        + """
+H.routes["/api/connections"] = () => ({ ok: false, error: "Talkies can’t look in ~/.codex" });
+setup.access = [];
+setup.steps = ["microphone", "key", "keep"];
+await open();
+await settle();
+await step("assistants");
+const inSetup = part("step-main");
+await settings();
+const failed = row("assistants-failed");
+H.routes["/api/connections"] = all3;
+go("home");
+await settle();
+go("settings");
+await settle();
+return { inSetup, failed, then: row("assistants-failed"), claude: row("assistant-claude-code") };
+""",
+    )
+    assert "Talkies can’t look in ~/.codex" in result["inSetup"]
+    assert "Talkies can’t look in ~/.codex" in result["failed"]
+    assert result["then"] == "" and "Connect Claude Code" in result["claude"]
+
+
 def test_the_terminal_command_is_put_in_place_and_taken_away(tmp_path: Path) -> None:
     result = run_page(
         tmp_path,

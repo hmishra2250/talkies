@@ -39,7 +39,7 @@ def _assistant(service: Any, request: dict[str, Any]) -> dict[str, Any]:
         said = change(key)
     except mcp_install.InstallError as exc:
         # What to add by hand is in the assistant's row.
-        why = str(exc)
+        why = str(exc).replace(f"{Path.home()}/", "~/")
         raise ValueError(f"{why.rpartition('. ')[0]}." if why.endswith(":") else why) from exc
     # What it can read is said on the page already.
     said = said.replace(f"\n{mcp_install.WHAT_IT_READS}", "").replace(f"{Path.home()}/", "~/")
