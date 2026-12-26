@@ -29,7 +29,7 @@ to stop using the feature.
 | [Record a call app](meeting-inputs.md) | Choose its Mac bundle ID | Application scope, including any sound from that app. Verify audio before relying on it. |
 | [Keep a meeting image](visual-context.md) | Pair a chosen image with a timed meeting passage | Separate HTML file outside History. Private meetings are excluded. |
 | [Change a microphone](meeting-inputs.md#change-microphones-without-ending-the-meeting) | Pause, change input and resume | Output selection stays with the OS. No seamless in-call device picker. |
-| [Share personal words](shared-words.md) | Publish a list into a synced folder | One publisher. Readers approve a revision. |
+| [Share words](shared-words.md) | Publish your own list, some of it or one client's into a synced folder | One publisher. Readers approve a revision. |
 | [Follow a voice note](live-typing.md) | Read changing drafts with `talkies draft` | Terminal output only. It never edits another app's field. |
 | [Reply in context](context-replies.md) | Supply a thread and an instruction to a local model | Preview only. No automatic reading of conversations. |
 | [Select models by mode](guide.md#modes) | Choose either configured speech engine and a local rewrite model | Custom modes. Local model names do not change the configured provider. |

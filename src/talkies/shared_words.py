@@ -6,25 +6,31 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import stat
-import sys
 import threading
 from pathlib import Path
 from typing import Any
 
-from . import published
+from . import outbound, published
 from .config import save_snippets, state_dir
 
 FORMAT = "talkies-shared-words-1"
 MAX_BYTES = 256_000
 MAX_ENTRIES = 2000
+# What would make a word look other than it is when it is reviewed: control characters, halves of
+# a character, and those that turn the direction text is read in.
+_HIDDEN = re.compile(
+    "[\\x00-\\x1f\\x7f-\\x9f\\ud800-\\udfff\\u061c\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069]"
+)
 
 
 def _read(path: Path) -> tuple[dict[str, Any], str]:
     descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+        os.close(descriptor)
+        raise ValueError("Choose a regular JSON file")
     with os.fdopen(descriptor, "rb") as source:
-        if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
-            raise ValueError("Choose a regular JSON file")
         raw = source.read(MAX_BYTES + 1)
     if len(raw) > MAX_BYTES:
         raise ValueError("Shared words file is too large")
@@ -48,27 +54,40 @@ def _entries(value: dict[str, Any]) -> dict[str, dict[str, str]]:
         seen = set()
         for key, text in entries.items():
             if (
-                not isinstance(key, str)
-                or not key.strip()
+                not key.strip()
                 or key != key.strip()
                 or len(key) > 100
-                or any(ord(c) < 32 for c in key)
+                or _HIDDEN.search(key)
                 or key.casefold() in seen
                 or not isinstance(text, str)
                 or not text.strip()
                 or len(text) > limit
-                or any(ord(c) < 32 and c not in "\n\t" for c in text)
+                or _HIDDEN.search(text.replace("\n", "").replace("\t", ""))
             ):
-                raise ValueError("Shared words has an invalid or duplicate entry")
+                shown = "".join(c if c.isprintable() else "?" for c in key[:60])
+                raise ValueError(
+                    f"Shared words has an entry that can’t be shared: “{shown}”. An entry has up "
+                    f"to 100 characters and stands for 1 to {limit:,}, is there once, and has no "
+                    "control or direction-changing characters"
+                )
             seen.add(key.casefold())
         result[kind] = entries
     return result
 
 
-def _write(path: Path, value: dict[str, Any], *, new: bool = False, expected: str = "") -> str:
+def _bytes(value: dict[str, Any]) -> bytes:
     raw = (json.dumps(value, ensure_ascii=False, indent=2) + "\n").encode()
     if len(raw) > MAX_BYTES:
         raise ValueError("Shared words file is too large")
+    return raw
+
+
+def _digest(value: dict[str, Any]) -> str:
+    return hashlib.sha256(_bytes(value)).hexdigest()
+
+
+def _write(path: Path, value: dict[str, Any], *, new: bool = False, expected: str = "") -> str:
+    raw = _bytes(value)
     if new:
         published.create(path, raw)
     else:
@@ -78,7 +97,11 @@ def _write(path: Path, value: dict[str, Any], *, new: bool = False, expected: st
                 raise ValueError("Shared file changed elsewhere; publishing paused")
 
         published.replace(path, raw, check=check)
-    return hashlib.sha256(raw).hexdigest()
+    return _digest(value)
+
+
+def _count(number: int, one: str) -> str:
+    return f"{number:,} {one}{'' if number == 1 else 's'}"
 
 
 class SharedWords:
@@ -104,36 +127,124 @@ class SharedWords:
                     self._update(state, generation)
                 self.error = ""
             except (OSError, ValueError) as exc:
-                # No words or paths in logs. Last known words remain available offline.
-                self.error = type(exc).__name__
+                # For status to say, not for a log. Last known words remain available offline.
+                self.error = published.problem(exc) if isinstance(exc, OSError) else str(exc)
 
     def _check(self, generation: int) -> None:
         if self.generation != generation:
             raise ValueError("Shared words disconnected")
 
-    def _update(self, state: dict[str, Any], generation: int) -> None:
+    def _update(self, state: dict[str, Any], generation: int) -> str:
+        """Write what the owner changed, or say why publishing is paused."""
+
         path = Path(state["path"])
         payload, revision = _read(path)
         _entries(payload)
-        if state["role"] == "publisher":
+        if state["role"] != "publisher":
+            return ""
+        # Cut off between the file and its receipt, the file is the one that was being written.
+        if revision not in {state["revision"], state.get("writing")}:
+            raise ValueError("Shared file changed elsewhere; publishing paused")
+        if outbound.never():
+            return f"Paused: {outbound.switch()}"
+        name = state.get("dictionary", "")
+        if name and name not in self.service.config.dictionaries:
+            return f"Paused: there is no dictionary called {name} any more"
+        changed = []
+        for kind, current in self._current(name).items():
+            # Publish only keys the owner originally chose. Deletions do not propagate.
+            for key in state["keys"][kind]:
+                if key in current and payload[kind].get(key) != current[key]:
+                    payload[kind][key] = current[key]
+                    changed.append(f"{key} {current[key]}")
+        _entries(payload)
+        if not changed:
             if revision != state["revision"]:
-                raise ValueError("Shared file changed elsewhere; publishing paused")
-            for kind, current in self._current().items():
-                # Publish only keys the owner originally chose. Deletions do not propagate.
-                payload[kind].update({k: current[k] for k in state["keys"][kind] if k in current})
-            _entries(payload)
-            encoded = (json.dumps(payload, ensure_ascii=False, indent=2) + "\n").encode()
-            if hashlib.sha256(encoded).hexdigest() != revision:
-                self._check(generation)
-                state["revision"] = _write(path, payload, expected=revision)
-                with self.local:
-                    self._check(generation)
-                    _write(self.path, state)
+                self._save({**state, "revision": revision}, generation)
+            return ""
+        writing = {**state, "revision": revision, "writing": _digest(payload)}
+        with outbound.leave(self._trip(path, name, changed), left=False) as going:
+            self._save(writing, generation, writing=True)
+            _write(path, payload, expected=revision)
+            going.left = True
+            self._save({**writing, "revision": writing["writing"]}, generation)
+        return ""
 
-    def _current(self) -> dict[str, dict[str, str]]:
-        return {"words": self.service.config.replacements, "snippets": self.service.config.snippets}
+    def _save(self, state: dict[str, Any], generation: int, *, writing: bool = False) -> None:
+        if not writing:
+            state.pop("writing", None)
+        with self.local:
+            self._check(generation)
+            _write(self.path, state)
+
+    @staticmethod
+    def _trip(path: Path, name: str, entries: list[str]) -> outbound.Trip:
+        what = f"the dictionary {name}" if name else "your personal dictionary"
+        count = outbound.words(*entries)
+        return outbound.Trip(outbound.SENT, path.name, "shared_words", what, count)
+
+    def _current(self, name: str = "") -> dict[str, dict[str, str]]:
+        """The words of the personal dictionary, or of the one called ``name``."""
+
+        config = self.service.config
+        words = config.dictionaries.get(name, {}) if name else config.replacements
+        return {"words": words, "snippets": config.snippets}
+
+    def _publish(self, path: Path, request: dict[str, Any]) -> tuple[dict[str, Any], str]:
+        """A new file with the words chosen: what to remember of it, and what is in it."""
+
+        asked = " ".join(str(request.get("dictionary") or "").split())
+        named = {name.casefold(): name for name in self.service.config.dictionaries}
+        if asked and asked.casefold() not in named:
+            there = f"There are: {', '.join(named.values())}" if named else "There are none yet"
+            raise ValueError(f"There is no client dictionary called {asked}. {there}")
+        name = named[asked.casefold()] if asked else ""
+        source = f"the dictionary {name}" if name else "your personal dictionary"
+        words = dict(self._current(name)["words"])
+        chosen = request.get("words")
+        if chosen is not None:
+            if not isinstance(chosen, list) or any(not isinstance(k, str) for k in chosen):
+                raise ValueError("Choose words as they are listed in the dictionary")
+            keys = {k.casefold(): k for k in words}
+            if missing := [k for k in chosen if k.casefold() not in keys]:
+                raise ValueError(f"Not in {source}: {', '.join(missing)}")
+            words = {keys[k.casefold()]: words[keys[k.casefold()]] for k in chosen}
+        snippets = self.service.config.snippets if request.get("include_snippets") is True else {}
+        payload = {"format": FORMAT, "words": words, "snippets": dict(snippets)}
+        _entries(payload)
+        entries = [f"{k} {v}" for kind in ("words", "snippets") for k, v in payload[kind].items()]
+        with outbound.leave(self._trip(path, name, entries), left=False) as going:
+            try:
+                revision = _write(path, payload, new=True)
+            except FileExistsError:
+                # Cut off before it was connected, it is the same file already.
+                revision = _digest(payload)
+                if os.path.islink(path) or _read(path)[1] != revision:
+                    raise
+            going.left = True
+        state = {
+            "role": "publisher",
+            "path": str(path),
+            "revision": revision,
+            "keys": {kind: list(payload[kind]) for kind in ("words", "snippets")},
+            **({"dictionary": name} if name else {}),
+        }
+        which = f"chosen from {source}" if chosen is not None else f"all of {source}"
+        said = f"The file has {_count(len(words), 'word')}: {which}"
+        if snippets:
+            said += f", and {_count(len(snippets), 'snippet')}"
+        if chosen is None and not name:
+            said += ". To share only some, disconnect, then publish with --dictionary or --words"
+        return state, said
 
     def command(self, request: dict[str, Any]) -> dict[str, Any]:
+        try:
+            return self._command(request)
+        except OSError as exc:
+            raise ValueError(published.problem(exc)) from exc
+
+    def _command(self, request: dict[str, Any]) -> dict[str, Any]:
+        said = ""
         action = request.get("action", "status")
         if action == "disconnect":
             with self.local:
@@ -155,21 +266,7 @@ class SharedWords:
                 ):
                     raise ValueError("Choose a file in an existing folder")
                 if action == "publish":
-                    payload = {
-                        "format": FORMAT,
-                        "words": dict(self.service.config.replacements),
-                        "snippets": dict(self.service.config.snippets)
-                        if request.get("include_snippets") is True
-                        else {},
-                    }
-                    _entries(payload)
-                    revision = _write(path, payload, new=True)
-                    state = {
-                        "role": "publisher",
-                        "path": str(path),
-                        "revision": revision,
-                        "keys": {kind: list(payload[kind]) for kind in ("words", "snippets")},
-                    }
+                    state, said = self._publish(path, request)
                 else:
                     payload, _ = _read(path)
                     _entries(payload)
@@ -185,8 +282,20 @@ class SharedWords:
             if not state:
                 return {"ok": True, "connected": False}
             if state["role"] == "publisher":
-                self._update(state, generation)
-                return {"ok": True, "connected": True, "role": "publisher", "path": state["path"]}
+                if action == "apply":
+                    raise ValueError("This computer publishes the list, so it has none to approve")
+                paused = self._update(state, generation)
+                return {
+                    "ok": True,
+                    "connected": True,
+                    "role": "publisher",
+                    "path": state["path"],
+                    **({"dictionary": state["dictionary"]} if state.get("dictionary") else {}),
+                    "words": len(state["keys"]["words"]),
+                    "snippets": len(state["keys"]["snippets"]),
+                    **({"message": said} if said else {}),
+                    **({"paused": paused} if paused else {}),
+                }
             incoming, revision = _read(Path(state["path"]))
             values = _entries(incoming)
             if action == "apply":
@@ -271,6 +380,10 @@ def add_parser(subparsers: Any) -> None:
         sub = actions.add_parser(action)
         sub.add_argument("path", type=Path)
         if action == "publish":
+            sub.add_argument("--dictionary", metavar="NAME", help="publish this client dictionary")
+            sub.add_argument(
+                "--words", nargs="+", metavar="KEY", help="publish only these entries of it"
+            )
             sub.add_argument("--include-snippets", action="store_true")
     actions.add_parser("status")
     actions.add_parser("disconnect")
@@ -281,13 +394,8 @@ def add_parser(subparsers: Any) -> None:
 
 def run(args: argparse.Namespace, ask: Any) -> int:
     request = {"command": "shared_words", "action": args.shared_action or "status"}
-    for key in ("path", "include_snippets", "revision", "use_shared"):
-        if hasattr(args, key):
-            value = getattr(args, key)
+    for key in ("path", "dictionary", "words", "include_snippets", "revision", "use_shared"):
+        value = getattr(args, key, None)
+        if value is not None:
             request[key] = str(value.expanduser().absolute()) if isinstance(value, Path) else value
-    result = ask(request)
-    if result.get("not_running"):
-        print(result["error"], file=sys.stderr)
-        return 1
-    print(json.dumps(result, ensure_ascii=False, indent=2))
-    return 0 if result.get("ok") else 1
+    return published.said(ask(request))

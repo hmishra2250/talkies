@@ -3,7 +3,7 @@ import json
 import pytest
 from test_service import service
 
-from talkies import cli, shared_words
+from talkies import cli, ledger, outbound, shared_words
 from talkies.config import load_config
 
 
@@ -124,6 +124,11 @@ def test_snippets_require_approval_and_only_data_is_allowed(tmp_path, monkeypatc
     [
         {"format": shared_words.FORMAT, "words": {"x": "One", "X": "Two"}, "snippets": {}},
         {"format": shared_words.FORMAT, "words": {"x": "One\x1b[0m"}, "snippets": {}},
+        {"format": shared_words.FORMAT, "words": {"x": "One\x9b"}, "snippets": {}},
+        {"format": shared_words.FORMAT, "words": {"x": "evil\u202eylno"}, "snippets": {}},
+        {"format": shared_words.FORMAT, "words": {"\u2067x": "One"}, "snippets": {}},
+        {"format": shared_words.FORMAT, "words": {}, "snippets": {"x": "a\nb\u202e"}},
+        {"format": shared_words.FORMAT, "words": {"x": "\ud800"}, "snippets": {}},
         {"format": shared_words.FORMAT, "words": {}, "snippets": [], "exec": "sh"},
     ],
 )
@@ -135,14 +140,19 @@ def test_invalid_payload_is_rejected(value):
 def test_existing_path_symlink_and_fifo_are_not_overwritten_or_read(tmp_path, monkeypatch):
     t, path = publisher(tmp_path, monkeypatch)
     t.shared_words.command({"action": "disconnect"})
+    changed(path, words={"somebody": "Else's"})
     original = path.read_bytes()
-    with pytest.raises(FileExistsError):
+    with pytest.raises(ValueError, match="There is already something at .*shared.json"):
         t.shared_words.command({"action": "publish", "path": str(path)})
     assert path.read_bytes() == original
     link = tmp_path / "link.json"
     link.symlink_to(path)
-    with pytest.raises(OSError):
+    with pytest.raises(ValueError, match="is a link"):
         t.shared_words.command({"action": "follow", "path": str(link)})
+    with pytest.raises(ValueError, match="regular JSON file"):
+        t.shared_words.command({"action": "follow", "path": str(tmp_path)})
+    with pytest.raises(ValueError, match="gone.json isn’t there"):
+        t.shared_words.command({"action": "follow", "path": str(tmp_path / "gone.json")})
     import os
 
     fifo = tmp_path / "fifo"
@@ -221,3 +231,128 @@ def test_an_update_keeps_who_may_read_the_file(tmp_path, monkeypatch):
     assert json.loads(path.read_text())["words"] == {"plim see": "Plimsee"}
     assert path.stat().st_mode & 0o777 == 0o644
     assert t.shared_words.path.stat().st_mode & 0o777 == 0o600  # Talkies' own stays its owner's
+
+
+def test_never_send_anything_pauses_the_publisher_and_says_why(tmp_path, monkeypatch):
+    t, path = publisher(tmp_path, monkeypatch)
+    before = path.read_bytes()
+    monkeypatch.setattr(outbound, "never", lambda: True)
+    t.config.replacements["plim see"] = "Plimsee"
+    t.shared_words.poll()
+    assert path.read_bytes() == before
+    status = t.handle({"command": "shared_words"})
+    assert status["ok"] and status["paused"] == f"Paused: {outbound.switch()}"
+    t.shared_words.command({"action": "disconnect"})
+    other = tmp_path / "other.json"
+    refused = t.handle({"command": "shared_words", "action": "publish", "path": str(other)})
+    assert refused == {"ok": False, "error": outbound.refusal(outbound.SENT)}
+    assert not other.exists()
+
+
+def test_paused_updates_go_out_once_sending_is_allowed_again(tmp_path, monkeypatch):
+    t, path = publisher(tmp_path, monkeypatch)
+    monkeypatch.setattr(outbound, "never", lambda: True)
+    t.config.replacements["plim see"] = "Plimsee"
+    t.shared_words.poll()
+    monkeypatch.setattr(outbound, "never", lambda: False)
+    t.shared_words.poll()
+    assert json.loads(path.read_text())["words"] == {"plim see": "Plimsee"}
+    assert "paused" not in t.handle({"command": "shared_words"})
+
+
+def test_the_record_has_what_was_published_and_nothing_when_nothing_changed(tmp_path, monkeypatch):
+    t, path = publisher(tmp_path, monkeypatch)
+    t.shared_words.poll()
+    (first,) = ledger.trips()
+    assert (first["kind"], first["who"], first["why"]) == ("sent", "shared.json", "shared_words")
+    assert first["what"] == "your personal dictionary" and first["words"] == 3
+    t.config.replacements["plim see"] = "Plimsee"
+    t.shared_words.poll()
+    assert [trip["state"] for trip in ledger.trips()] == [ledger.DONE, ledger.DONE]
+    assert "lims" not in json.dumps(ledger.trips())  # never the words
+
+
+@pytest.mark.parametrize("before_the_file", [True, False])
+def test_an_update_cut_off_before_its_receipt_heals_itself(tmp_path, monkeypatch, before_the_file):
+    t, path = publisher(tmp_path, monkeypatch)
+    t.config.replacements["plim see"] = "Plimsee"
+    original = shared_words._write
+
+    def cut_off(target, value, **options):
+        if target == path and before_the_file:
+            raise KeyboardInterrupt
+        original(target, value, **options)
+        if target == path:
+            raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch, pytest.raises(KeyboardInterrupt):
+        patch.setattr(shared_words, "_write", cut_off)
+        t.shared_words.poll()
+    t.config.replacements["plim see"] = "PlimSee"
+    t.shared_words.poll()
+    assert not t.shared_words.error
+    assert json.loads(path.read_text())["words"] == {"plim see": "PlimSee"}
+    changed(path, words={"elsewhere": "Elsewhere"})  # still noticed
+    t.shared_words.poll()
+    assert "changed elsewhere" in t.shared_words.error
+
+
+def test_publishing_cut_off_before_it_was_connected_can_be_done_again(tmp_path, monkeypatch):
+    t, path = publisher(tmp_path, monkeypatch)
+    t.shared_words.path.unlink()
+    again = t.shared_words.command({"action": "publish", "path": str(path)})
+    assert again["connected"]
+    t.config.replacements["plim see"] = "Plimsee"
+    t.shared_words.poll()
+    assert json.loads(path.read_text())["words"] == {"plim see": "Plimsee"}
+
+
+def test_one_client_dictionary_is_published_without_the_personal_words(tmp_path, monkeypatch):
+    t, path = publisher(tmp_path, monkeypatch)
+    t.shared_words.command({"action": "disconnect"})
+    t.config.dictionaries = {"Atlas": {"atlas kit": "AtlasKit"}, "Borealis": {"bore": "Bore"}}
+    client = tmp_path / "atlas.json"
+    asked = {"action": "publish", "path": str(client), "dictionary": "atlas"}
+    result = t.shared_words.command(asked)
+    assert result["message"] == "The file has 1 word: all of the dictionary Atlas"
+    assert json.loads(client.read_text())["words"] == {"atlas kit": "AtlasKit"}
+    t.config.dictionaries["Atlas"] = {"atlas kit": "Atlaskit", "later": "Later"}
+    t.config.replacements["atlas kit"] = "PERSONAL"
+    t.shared_words.poll()
+    assert json.loads(client.read_text())["words"] == {"atlas kit": "Atlaskit"}
+    del t.config.dictionaries["Atlas"]
+    assert "no dictionary called Atlas" in t.shared_words.command({})["paused"]
+    assert json.loads(client.read_text())["words"] == {"atlas kit": "Atlaskit"}
+    t.shared_words.command({"action": "disconnect"})
+    asked = {"action": "publish", "path": str(tmp_path / "no.json"), "dictionary": "Atlas"}
+    with pytest.raises(ValueError, match="no client dictionary called Atlas. There are: Borealis"):
+        t.shared_words.command(asked)
+
+
+def test_chosen_words_are_published_alone_and_all_of_them_is_said(tmp_path, monkeypatch):
+    t, path = publisher(tmp_path, monkeypatch)
+    t.shared_words.command({"action": "disconnect"})
+    t.config.replacements = {"plim see": "Plimsy", "price": "PRIVATE"}
+    some = tmp_path / "some.json"
+    asked = {"action": "publish", "path": str(some), "words": ["Plim See"]}
+    result = t.shared_words.command(asked)
+    assert result["message"] == "The file has 1 word: chosen from your personal dictionary"
+    assert json.loads(some.read_text())["words"] == {"plim see": "Plimsy"}
+    t.shared_words.command({"action": "disconnect"})
+    whole = tmp_path / "whole.json"
+    with pytest.raises(ValueError, match="Not in your personal dictionary: nowhere"):
+        t.shared_words.command({"action": "publish", "path": str(whole), "words": ["nowhere"]})
+    assert not whole.exists()
+    result = t.shared_words.command({"action": "publish", "path": str(whole)})
+    assert result["message"].startswith("The file has 2 words: all of your personal dictionary.")
+
+
+def test_the_publisher_has_nothing_to_apply_and_errors_are_words_on_stderr(
+    tmp_path, monkeypatch, capsys
+):
+    t, path = publisher(tmp_path, monkeypatch)
+    monkeypatch.setattr(cli, "send_request", t.handle)
+    monkeypatch.setattr(cli.outbound, "guard", lambda: None)
+    assert cli.main(["shared-words", "apply", "nope"]) == 1
+    out, err = capsys.readouterr()
+    assert out == "" and err.startswith("talkies: This computer publishes the list")

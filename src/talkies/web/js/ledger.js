@@ -139,6 +139,7 @@ function tripWhy(trip) {
   if (trip.kind === "handed") return "You put a meeting into it";
   const why = WHY[trip.why] || "";
   if (trip.kind === "fetched" && trip.what) return trip.what[0].toUpperCase() + trip.what.slice(1);
+  if (trip.why === "shared_words" && trip.what) return `${why}, from ${trip.what}`;
   if (trip.why === "send_to" && trip.what) return `Send to: ${trip.what.replace("my_notes", "your own notes")}`;
   return why;
 }
