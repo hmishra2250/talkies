@@ -2016,7 +2016,7 @@ every measurement are in [meetings.md](meetings.md).
     that CLI, and Talkies asks you to confirm when you choose it.
 
   Either way the write-up is saved in the meeting and at the top of its Markdown note.
-  **With Claude** or **With ChatGPT** (`--with claude|chatgpt`) instead opens that assistant with
+  The button **Claude** or **ChatGPT** (`--with claude|chatgpt`) instead opens that assistant with
   the transcript, like Ask; its answer stays in the assistant and is not brought back.
 - **Your own templates.** Settings › Meetings › Write-up templates lists the built-in templates and yours.
   **New template** takes a name, instructions (what to write, for whom, how long) and, if you

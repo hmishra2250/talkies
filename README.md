@@ -50,8 +50,8 @@
   writes "dash dash dry run" as `--dry-run` and leaves out nothing but "um" and "uh". Copy a line
   while you talk and it goes in below your words; think aloud for two minutes, and
   [look it over](docs/guide.md#look-it-over) before the agent gets it. ⌃⌘J goes to the agent that
-  has waited longest for you. An assistant such as Claude Code can read your meetings through
-  [MCP](docs/mcp.md), if you connect it.
+  has waited longest for you. An assistant such as Claude Code can read your dictations, voice notes
+  and meetings through [MCP](docs/mcp.md), if you connect it.
 - **You can hear that it's true.** Every decision and to-do in a write-up plays the moment it rests
   on, and one nothing was found for says so.
 - **More than dictation.** Voice notes, meetings with who-said-what, questions answered from your
@@ -326,7 +326,7 @@ More: [Dictation reference](docs/guide.md#dictation).
   the room with you can be named but aren't recognised later.
 - **Write up** a summary, decisions and action items from a template. A model on your computer
   (Ollama, LM Studio or llama-server, on `localhost` only) or Claude Code or Codex writes it and
-  it is saved at the top of the meeting's Markdown note. **With Claude** or **With ChatGPT** opens
+  it is saved at the top of the meeting's Markdown note. The button **Claude** or **ChatGPT** opens
   that assistant with the transcript instead; the answer stays there.
 - **Your own templates.** Settings › Meetings › Write-up templates: give a template a name, instructions
   and, if you like, the sections to use. Built-in templates can't be changed but can be
@@ -459,7 +459,7 @@ with its own cleanup, shortcut and, if you like, a rewrite by a model. More:
 </details>
 
 <details>
-<summary><b>MCP</b>: let Claude or another assistant read your meetings</summary>
+<summary><b>MCP</b>: let Claude or another assistant read your dictations, voice notes and meetings</summary>
 
 `talkies mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server for Claude
 Code, Codex, Claude Desktop and other clients: the live meeting (or only what is new since the
