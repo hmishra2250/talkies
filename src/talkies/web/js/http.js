@@ -47,19 +47,30 @@ function endToast() {
   else nodes.toast.hidden = true;
 }
 
+// Every request goes by here. Where nobody answers, that is said in the window's own words: the
+// browser's differ from one to the next. Such an error has no ``body``, as nothing was refused, and
+// what was asked can be asked again (undo.js, my-notes.js).
+async function reach(path, options) {
+  try {
+    return await fetch(path, options);
+  } catch {
+    throw new Error("Talkies isn’t answering");
+  }
+}
+
 async function getJson(path) {
-  return readResponse(await fetch(path, { headers: keyHeaders({ Accept: "application/json" }) }));
+  return readResponse(await reach(path, { headers: keyHeaders({ Accept: "application/json" }) }));
 }
 
 // A picture the service has, or null: an <img> can't send the page's key.
 async function getBlob(path) {
-  const response = await fetch(path, { headers: keyHeaders() });
+  const response = await reach(path, { headers: keyHeaders() });
   return response.ok && response.status !== 204 ? response.blob() : null;
 }
 
 async function sendJson(path, method, body) {
   return readResponse(
-    await fetch(path, {
+    await reach(path, {
       method,
       headers: keyHeaders({ Accept: "application/json", "Content-Type": "application/json" }),
       body: JSON.stringify(body),
@@ -70,7 +81,7 @@ async function sendJson(path, method, body) {
 // A file's own bytes, as the browser reads them: never the whole of it in memory.
 async function sendFile(path, file) {
   return readResponse(
-    await fetch(path, {
+    await reach(path, {
       method: "PUT",
       headers: keyHeaders({ Accept: "application/json", "Content-Type": "application/octet-stream" }),
       body: file,
