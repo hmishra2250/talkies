@@ -225,3 +225,72 @@ return { said, again, none: page().includes("None of them is on this computer"),
 """,
     )
     assert result == {"said": True, "again": True, "none": True, "cleared": True}
+
+
+def test_a_selected_dictionary_is_previewed_and_applied_only_when_confirmed(tmp_path: Path):
+    result = run_page(
+        tmp_path,
+        MOVE
+        + """
+globalThis.btoa = value => value === 'A,B' ? 'QSxC' : '';
+const before = page().includes('Choose file…') && page().includes('Dictionary file');
+const fallback = H.routes['/api/import'];
+H.routes['/api/import'] = request => {
+  const answer = fallback(request);
+  if (request.body?.app === 'file') {
+    answer.app = 'file'; answer.name = 'Dictionary file';
+    if (request.body.action === 'preview') {
+      answer.kinds = [{ key: 'replacements', new: 1, already: 1, on: true,
+        samples: ['<i>A</i> → B'] }];
+      answer.left = ['1 dictionary entry conflicts with an existing entry; your entry is kept'];
+    }
+  }
+  return answer;
+};
+await moveFile({ value: '', files: [{ name: '<img>.csv', size: 3,
+  arrayBuffer: async () => new Uint8Array([65,44,66]).buffer }] });
+const preview = page();
+const appliedBefore = asked.some(r => r.action === 'apply');
+await click({ action: 'move-apply' });
+const applied = asked.find(r => r.action === 'apply');
+return { before, appliedBefore,
+  escaped: preview.includes('&lt;img&gt;.csv') && !preview.includes('<img>.csv'),
+  notice: preview.includes('Remove later covers all dictionary file imports')
+    && preview.includes('your entry is kept'),
+  applied, cleared: S.move.upload === null };
+""",
+    )
+    assert result == {
+        "before": True,
+        "appliedBefore": False,
+        "escaped": True,
+        "notice": True,
+        "applied": {
+            "action": "apply",
+            "app": "file",
+            "kinds": ["replacements"],
+            "upload": {"name": "<img>.csv", "data": "QSxC"},
+        },
+        "cleared": True,
+    }
+
+
+def test_oversized_file_is_refused_before_reading_and_cancel_clears_bytes(tmp_path: Path):
+    result = run_page(
+        tmp_path,
+        MOVE
+        + """
+let read = false;
+await moveFile({ value: '', files: [{ name: 'Names.csv', size: 5000001,
+  arrayBuffer: async () => { read = true; return new ArrayBuffer(0); } }] });
+const refused = !read && asked.length === 0 && page().includes('up to 5 MB');
+S.move.upload = { name: 'Names.csv', data: 'private' };
+S.move.found = { app: 'file' };
+await click({ action: 'move-cancel' });
+const cancelled = S.move.upload === null && S.move.found === null;
+S.move.upload = { name: 'Names.csv', data: 'private' };
+go('history'); await H.advance(0);
+return { refused, cancelled, left: S.move.upload === null };
+""",
+    )
+    assert result == {"refused": True, "cancelled": True, "left": True}

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import base64
+import binascii
 import hashlib
 import hmac
 import json
@@ -10,6 +12,7 @@ import re
 import secrets
 import sqlite3
 import sys
+import tempfile
 import threading
 import webbrowser
 from dataclasses import dataclass, replace
@@ -83,6 +86,7 @@ def web_script() -> str:
 
 WEB_BUILD = _web_build()
 MAX_BODY_BYTES = 64_000
+MAX_IMPORT_BODY_BYTES = 12_000_000  # an 8 MiB file encoded as base64
 MAX_FOLDER_BYTES = 2_000_000  # the numbers of a folder's items
 # A meeting's notes may be long (the daemon takes up to 100,000 characters, refusing more):
 # room for that many, even written as JSON escapes.
@@ -571,7 +575,39 @@ class _DashboardContext:
         request = {
             key: payload[key] for key in ("action", "app", "kinds", "worked_on") if key in payload
         }
-        response = self.service_call({"command": "import", **request})
+        if "upload" in payload:
+            upload = payload["upload"]
+            if request.get("app") != "file" or request.get("action") not in {"preview", "apply"}:
+                raise DashboardError(HTTPStatus.BAD_REQUEST, "Choose a dictionary file to preview")
+            if not isinstance(upload, dict):
+                raise DashboardError(HTTPStatus.BAD_REQUEST, "Choose a dictionary file")
+            name, encoded = upload.get("name"), upload.get("data")
+            suffix = Path(name).suffix.casefold() if isinstance(name, str) else ""
+            limit = 8 * 1024 * 1024 if suffix == ".hexwords" else 5_000_000
+            if suffix not in {".csv", ".json", ".hexwords", ".txt"}:
+                raise DashboardError(
+                    HTTPStatus.BAD_REQUEST, "Choose a CSV, JSON, Hex words or text file"
+                )
+            if not isinstance(encoded, str) or len(encoded) > 4 * ((limit + 2) // 3):
+                raise DashboardError(HTTPStatus.BAD_REQUEST, "That dictionary file is too large")
+            try:
+                data = base64.b64decode(encoded, validate=True)
+            except (ValueError, binascii.Error) as exc:
+                raise DashboardError(
+                    HTTPStatus.BAD_REQUEST, "That dictionary file could not be read"
+                ) from exc
+            if len(data) > limit:
+                raise DashboardError(HTTPStatus.BAD_REQUEST, "That dictionary file is too large")
+            # Only the bytes selected in the window are read. The original name is never a path.
+            # Its private, short-lived copy lets the existing CLI parser and ledger do the work.
+            with tempfile.TemporaryDirectory(prefix="talkies-dictionary-") as temporary:
+                path = Path(temporary) / ("dictionary" + suffix)
+                with path.open("xb") as handle:
+                    path.chmod(0o600)
+                    handle.write(data)
+                response = self.service_call({"command": "import", **request, "folder": str(path)})
+        else:
+            response = self.service_call({"command": "import", **request})
         if request.get("action") in {"apply", "undo"}:
             response = {**response, "settings": self.settings()}
         return response
@@ -1508,7 +1544,9 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                 )
                 return
             if parsed.path == "/api/import":
-                self._send_json(self.server.context.import_from(self._read_json()))
+                self._send_json(
+                    self.server.context.import_from(self._read_json(MAX_IMPORT_BODY_BYTES))
+                )
                 return
             if parsed.path == "/api/destinations":
                 self._send_json(self.server.context.change_destination(self._read_json()))

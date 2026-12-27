@@ -292,3 +292,105 @@ def test_hex_words_are_previewed_applied_once_and_undone(
     assert cli.main(["import", "file", "--undo"]) == 0
     assert load_config().replacements == {}
     assert file.read_bytes() == before
+
+
+def _upload(name: str, data: bytes) -> dict:
+    import base64
+
+    return {"name": name, "data": base64.b64encode(data).decode("ascii")}
+
+
+def test_selected_file_is_previewed_before_import_and_removed_with_all_files(
+    home: Path, tmp_path: Path, monkeypatch
+) -> None:
+    instance = service(tmp_path, monkeypatch)
+    context = _DashboardContext.from_target(instance)
+    instance.config.replacements = {"Atlas": "My existing name"}
+    source = b"Term (required),Sounds like\nAtlas,at lass\nNova,no va\n"
+    request = {"app": "file", "upload": _upload("../../Names.csv", source)}
+    found = context.import_from({"action": "preview", **request})
+    assert any("conflict" in line for line in found["left"])
+    assert "no va" not in instance.config.replacements
+    assert not move._ledger_path().exists()
+    done = context.import_from({"action": "apply", "kinds": ["words", "replacements"], **request})
+    assert done["added"]["words"] == 1
+    assert instance.config.replacements["Atlas"] == "My existing name"
+    assert instance.config.replacements["no va"] == "Nova"
+    assert "folder" not in str(done)
+    context.import_from({"action": "undo", "app": "file"})
+    assert instance.config.replacements == {"Atlas": "My existing name"}
+
+
+@pytest.mark.parametrize(
+    "upload",
+    [
+        None,
+        {},
+        {"name": "words.csv", "data": "%%%%"},
+        {"name": "words.exe", "data": ""},
+        {"name": "words.hexwords", "data": ""},
+        {"name": "words.csv", "data": "A" * 6_666_669},
+    ],
+)
+def test_invalid_file_upload_cannot_read_a_page_supplied_path(
+    home: Path, tmp_path: Path, monkeypatch, upload
+) -> None:
+    instance = service(tmp_path, monkeypatch)
+    context = _DashboardContext.from_target(instance)
+    with pytest.raises(DashboardError):
+        context.import_from(
+            {"action": "preview", "app": "file", "upload": upload, "folder": str(home)}
+        )
+    assert not move._ledger_path().exists()
+
+
+def test_file_transport_is_private_and_cleaned_even_when_parser_refuses(
+    home: Path, tmp_path: Path, monkeypatch
+) -> None:
+    instance = service(tmp_path, monkeypatch)
+    original = instance.handle
+    paths = []
+
+    def tracked(request):
+        if "folder" in request:
+            path = Path(request["folder"])
+            assert path.stat().st_mode & 0o777 == 0o600
+            paths.append(path)
+        return original(request)
+
+    monkeypatch.setattr(instance, "handle", tracked)
+    context = _DashboardContext.from_target(instance)
+    with pytest.raises(DashboardError):
+        context.import_from(
+            {"action": "preview", "app": "file", "upload": _upload("Words.json", b'{"bad":')}
+        )
+    assert paths and not paths[0].exists() and not paths[0].parent.exists()
+    with pytest.raises(DashboardError):
+        context.import_from(
+            {"action": "apply", "app": "aqua", "upload": _upload("Words.csv", b"A,B")}
+        )
+
+
+def test_dictionary_upload_accepts_a_file_larger_than_the_normal_json_body(
+    home: Path, tmp_path: Path, monkeypatch
+) -> None:
+    from test_dashboard import _send_json
+
+    from talkies.dashboard import start_dashboard
+
+    instance = service(tmp_path, monkeypatch)
+    # Most of this file is an empty row. This exercises the upload body cap without adding
+    # thousands of terms or changing settings while the file is merely previewed.
+    source = b"Term (required),Sounds like\nSyntheticName,sin thetic\n" + b" " * 70_000
+    handle = start_dashboard(instance, port=0, token="test-token")
+    try:
+        found = _send_json(
+            f"{handle.url}api/import",
+            "POST",
+            {"action": "preview", "app": "file", "upload": _upload("Names.csv", source)},
+            headers={"X-Talkies-Token": "test-token"},
+        )
+        assert found["ok"] and any(k["key"] == "words" for k in found["kinds"])
+        assert "SyntheticName" not in instance.config.replacements
+    finally:
+        handle.shutdown()

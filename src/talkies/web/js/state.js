@@ -235,6 +235,9 @@ function route() {
   const opened = key.match(/^meeting-(\d+)$/); // a past meeting's own page
   const looked = key.match(/^look-(\d+)$/); // a dictation to look over, from the pill (Linux)
   S.page = opened ? "meeting" : looked ? "history" : NAV.some((n) => n[0] === key) || key === "live" || OTHER_PAGES.includes(key) ? key : "home";
+  if (from === "settings" && S.page !== "settings" && S.move) {
+    Object.assign(S.move, { upload: null, fileRequest: null, found: null, on: {}, error: "" });
+  }
   if (from === "modes" && S.page !== "modes") {
     S.modeExample = undefined;
     S.modePreview = null;

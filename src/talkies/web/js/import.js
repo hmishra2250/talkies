@@ -33,10 +33,13 @@ function moveGroup() {
     rows = shown.flatMap((app) => (m.found?.app === app.key ? movePreviewRows(m) : m.undoing === app.key ? [moveUndoRow(app, m)] : [moveAppRow(app, m)]));
     if (!shown.length) rows.push(`<div class="fr"><span><b>None of them is on this computer</b><span class="s">Talkies looked for ${names}</span></span><button type="button" class="btn" data-action="move-look">Look again</button></div>`);
   }
+  const fileRow = `<div class="fr"><span><b>Dictionary from a file</b><span class="s">CSV, JSON, Hex words (.hexwords) or one word per line. Preview before importing. Existing entries keep their current spelling</span></span><input type="file" accept=".csv,.json,.hexwords,.txt" data-input="move-file" aria-label="Dictionary file" hidden><button type="button" class="btn" data-action="move-pick"${m.busy ? " disabled" : ""}>Choose file…</button></div>`;
+  if (m.found?.app === "file" && !m.apps?.some(app => app.key === "file")) rows.push(...movePreviewRows(m));
+  rows.push(fileRow);
   const state = m.error ? `<p class="form-state err" role="alert">${esc(m.error)}</p>` : m.done ? `<p class="form-state" role="status">${esc(m.done)}</p>` : "";
   if (state) rows.push(`<div class="move-state">${state}</div>`);
   rows[0] = named("move-from", rows[0]);
-  return ["Move from another app", rows, `Nothing is changed in the other app, and importing sends nothing anywhere. For a folder from another computer, or a CSV, JSON or Hex words (.hexwords) dictionary, run <code>talkies import --help</code> in a terminal${commandFirst()}.`, true];
+  return ["Move from another app", rows, `Nothing is changed in the other app, and importing sends nothing anywhere. For an app’s folder from another computer, run <code>talkies import --help</code> in a terminal${commandFirst()}.`, true];
 }
 
 function moveAppRow(app, m) {
@@ -58,6 +61,7 @@ function moveUndoRow(app, m) {
   const busy = m.busy === app.key;
   const name = esc(app.name);
   const mine = moveWorkedOn(app.worked_on);
+  if (app.key === "file") return `<div class="fr" role="alertdialog" aria-label="Remove imported dictionaries?"><span><b>Remove entries from all imported dictionary files?</b><span class="s">This covers every dictionary file you have imported. Entries you changed since stay. Your original files are untouched</span></span><span class="acts"><button type="button" class="btn del" data-action="move-undo-yes" data-app="file"${busy ? " disabled" : ""}>${busy ? "Removing…" : "Remove imported entries"}</button><button type="button" class="btn" data-action="move-cancel"${busy ? " disabled" : ""}>Cancel</button></span></div>`;
   const [title, about, verb, doing] = app.imported
     ? [`Remove what came from ${name}?`, `Its words and transcripts leave Talkies.${mine ? ` What you’ve worked on since stays in History: ${mine}.` : ""} Dictionary entries you’ve changed since stay too, and ${name} isn’t touched`, "Remove", "Removing…"]
     : [`Delete ${mine} you’ve worked on?`, `From ${name}, with your corrections, titles, notes and write-ups. This can’t be undone`, "Delete", "Deleting…"];
@@ -73,7 +77,7 @@ function movePreviewRows(m) {
   const past = ["dictations", "notes", "meetings"].some((key) => m.on[key]);
   const alone = (key) => (key === "audio" && !past) || (key === "apps" && !m.on.modes);
   const rows = [
-    `<div class="fr"><span><b>${esc(found.name)}</b><span class="s">${fresh.length ? "Choose what to bring over" : found.kinds.length ? "Everything it has is already here" : "Nothing in it that Talkies can keep"}</span></span></div>`,
+    `<div class="fr"><span><b>${esc(found.app === "file" ? m.upload?.name || found.name : found.name)}</b><span class="s">${fresh.length ? "Choose what to bring over" : found.kinds.length ? "Everything it has is already here" : "Nothing in it that Talkies can keep"}</span></span></div>`,
   ];
   for (const kind of fresh) {
     const what = [kind.bytes ? moveSize(kind.bytes) : "", kind.note || MOVE_WHAT[kind.key] || ""].filter(Boolean).join(". ");
@@ -89,7 +93,7 @@ function movePreviewRows(m) {
   }
   const some = fresh.some((kind) => !["audio", "apps"].includes(kind.key) && m.on[kind.key]);
   const go = fresh.length ? `<button type="button" class="btn pri" data-action="move-apply"${busy || !some ? " disabled" : ""}>${busy ? "Importing…" : "Import"}</button>` : "";
-  rows.push(`<div class="fr"><span class="s">${fresh.length ? "You can take it out again from here" : ""}</span><span class="acts" style="margin:0">${go}<button type="button" class="btn" data-action="move-cancel"${busy ? " disabled" : ""}>${fresh.length ? "Cancel" : "Close"}</button></span></div>`);
+  rows.push(`<div class="fr"><span class="s">${fresh.length ? (found.app === "file" ? "Replacements apply across apps. Remove later covers all dictionary file imports" : "You can take it out again from here") : ""}</span><span class="acts" style="margin:0">${go}<button type="button" class="btn" data-action="move-cancel"${busy ? " disabled" : ""}>${fresh.length ? "Cancel" : "Close"}</button></span></div>`);
   return rows;
 }
 
@@ -110,13 +114,15 @@ async function moveAsk(busy, ask, then) {
 const moveSend = (action, app, more = {}) => () => sendJson("/api/import", "POST", { action, app, ...more });
 
 async function moveLook() {
-  await moveAsk("look", () => getJson("/api/import"), (response) => Object.assign(S.move, { apps: response.apps, found: null, undoing: "" }));
+  await moveAsk("look", () => getJson("/api/import"), (response) => Object.assign(S.move, { apps: response.apps, upload: null, found: null, undoing: "" }));
 }
 
 async function moveAction(action, target) {
   const m = S.move;
   const key = target.dataset.app;
-  if (action === "move-open") {
+  if (action === "move-pick") {
+    nodes.page.querySelector('[data-input="move-file"]')?.click();
+  } else if (action === "move-open") {
     // From the Dictionary: to the row itself, with the apps already looked for.
     showSetting("move-from");
     await moveLook();
@@ -124,7 +130,7 @@ async function moveAction(action, target) {
     await moveLook();
   } else if (action === "move-preview") {
     await moveAsk(key, moveSend("preview", key), (response) => {
-      Object.assign(m, { found: response, undoing: "", left: false, on: Object.fromEntries(response.kinds.map((kind) => [kind.key, kind.on && kind.new > 0])) });
+      Object.assign(m, { found: response, upload: null, undoing: "", left: false, on: Object.fromEntries(response.kinds.map((kind) => [kind.key, kind.on && kind.new > 0])) });
     });
   } else if (action === "move-kind") {
     m.on[target.dataset.key] = !m.on[target.dataset.key];
@@ -132,7 +138,7 @@ async function moveAction(action, target) {
   } else if (action === "move-left") {
     m.left = !m.left; // the browser opens it; this is for the next time the page is drawn
   } else if (action === "move-cancel") {
-    Object.assign(m, { found: null, undoing: "", error: "" });
+    Object.assign(m, { found: null, upload: null, undoing: "", error: "" });
     updatePage();
   } else if (action === "move-undo") {
     // What the user has worked on is counted now, for the question to say: the list doesn't.
@@ -144,7 +150,7 @@ async function moveAction(action, target) {
     });
   } else if (action === "move-apply") {
     const kinds = m.found.kinds.filter((kind) => kind.new && m.on[kind.key] && (kind.key !== "apps" || m.on.modes)).map((kind) => kind.key);
-    await moveAsk(m.found.app, moveSend("apply", m.found.app, { kinds }), (response) => {
+    await moveAsk(m.found.app, moveSend("apply", m.found.app, { kinds, ...(m.found.app === "file" ? { upload: m.upload } : {}) }), (response) => {
       moved(response, `Imported from ${response.name}: ${moveCounts(response.added) || "nothing new"}.`);
     });
   } else if (action === "move-undo-yes") {
@@ -163,7 +169,7 @@ async function moveAction(action, target) {
 function moved(response, done) {
   const m = S.move;
   if (response.settings) S.settings = response.settings;
-  Object.assign(m, { found: null, undoing: "", done });
+  Object.assign(m, { found: null, upload: null, undoing: "", done });
   cannot(`What came from another app is taken out in ${pageLabel("settings")}, with Remove`);
   staleLists();
   S.meetings = null;
@@ -179,4 +185,31 @@ async function refreshAfterMove() {
     // The list as it was: looked for again with the button.
   }
   if (S.page === "settings") updatePage();
+}
+
+/* File bytes remain in this window until Apply, Cancel or leaving Settings. */
+async function moveFile(input) {
+  const file = input.files?.[0];
+  if (!file || S.move.busy) return;
+  input.value = "";
+  const suffix = file.name.split(".").pop().toLowerCase();
+  const limit = suffix === "hexwords" ? 8 * 1024 * 1024 : 5000000;
+  if (!["csv", "json", "hexwords", "txt"].includes(suffix) || file.size > limit) {
+    Object.assign(S.move, { found: null, upload: null, error: "Choose a CSV, JSON, Hex words or text file, up to 5 MB (8 MiB for Hex words)" });
+    updatePage();
+    return;
+  }
+  const request = Symbol();
+  Object.assign(S.move, { fileRequest: request, found: null, upload: null });
+  await moveAsk("file", async () => {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    let binary = "";
+    for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
+    const upload = { name: file.name, data: btoa(binary) };
+    const found = await sendJson("/api/import", "POST", { action: "preview", app: "file", upload });
+    return { upload, found };
+  }, ({ upload, found }) => {
+    if (S.page !== "settings" || S.move.fileRequest !== request) return;
+    Object.assign(S.move, { upload, found, undoing: "", left: false, on: Object.fromEntries(found.kinds.map(kind => [kind.key, kind.on && kind.new > 0])) });
+  });
 }

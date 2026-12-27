@@ -242,6 +242,17 @@ def _sort_settings(plan: _Plan, settings: Settings, entry: dict[str, Any], confi
         taken = {name.casefold() for name in here[kind]}
         taken |= {name.casefold() for name in _added(entry, kind)}
         entries: dict[str, str] = getattr(settings, kind)
+        if plan.app is FILE:
+            current = {name.casefold(): value for name, value in here[kind].items()}
+            conflicts = sum(
+                name.casefold() in current and current[name.casefold()] != value
+                for name, value in entries.items()
+            )
+            plan.left.count(
+                "dictionary entry conflicts with an existing entry. Your entry is kept",
+                "dictionary entries conflict with existing entries. Your entries are kept",
+                conflicts,
+            )
         new = {name: value for name, value in entries.items() if name.casefold() not in taken}
         if kind == "styles":  # what the app gets already is nothing to add
             new = {app: style for app, style in new.items() if style_for(app, here[kind]) != style}

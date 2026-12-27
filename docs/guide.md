@@ -1443,7 +1443,12 @@ doesn't work it out as a formula. What came from files is taken out with
 
 ### Coming from Hex
 
-Export a Hex words file and preview it with `talkies import names.hexwords`. Talkies reads
+Export a Hex words file. In **Settings → Move from another app**, choose **Choose file…**
+and review what will be added before pressing **Import**. Existing entries keep their current
+spelling, and the preview explains conflicts and unsupported rules. Replacements apply across
+apps. **Remove…** covers every dictionary file imported so far and keeps entries changed since.
+
+You can also preview with `talkies import names.hexwords`. Talkies reads
 version 1 vocabulary and replacements. A Hex vocabulary CSV also works if you keep the
 **Term (required)** and **Sounds like** headings. The term is the spelling you want.
 For example, a term of “Talkies” with “talk keys, talk ease” adds the word “Talkies” and two

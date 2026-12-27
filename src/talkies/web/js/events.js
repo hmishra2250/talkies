@@ -834,6 +834,10 @@ function onInput(event) {
 
 function onChange(event) {
   if (keepChange(event.target)) return;
+  if (event.target.dataset.input === "move-file") {
+    moveFile(event.target);
+    return;
+  }
   if (event.target.dataset.input?.startsWith("things-")) {
     thingsChange(event.target);
     return;
